@@ -1,0 +1,194 @@
+import { readFileSync, statSync } from 'fs';
+import { CONFIG, SOURCES, resolveNewest, editorLogPath } from './config.js';
+import { parseVerseBuildLine, parseRuntimeErrorLine, deduplicateErrors } from './error-parser.js';
+
+const BUILD_START_RE = /GatherAllVersePackages\(\) took/;
+const BUILD_SUCCESS_RE = /VerseBuild:\s*SUCCESS\s*--\s*Build complete/;
+const BUILD_FAILED_RE = /Global Verse compile.*finished:\s*FAILED/;
+const VERSE_BUILD_LINE_RE = /VerseBuild:\s*(Error|Warning):/;
+const RUNTIME_ERROR_LINE_RE = /LogVerse:\s*(Error|Warning):/;
+
+// Categorized signatures for cross-source session diagnostics. These are the
+// things that actually explain "passed validation but the playtest won't load":
+// Verse runtime errors, hard crashes, server/beacon disconnects, and GameThread
+// hitches/hangs (a server hang shows as the latter with no Verse error).
+const SIGNATURES = {
+  verse: /LogVerse:\s*(Error|Warning):/,
+  crash: /(Fatal error|Assertion failed|=== Critical error|Unhandled Exception|appError|EXCEPTION_ACCESS_VIOLATION|GPU Crash)/i,
+  disconnect: /(Connection TIMED OUT|NetworkFailure|Failed to connect to beacon|LoadingNewContent - Initial failure|ServerConnectionLost|TravelFailure|PendingConnectionLost)/i,
+  hitch: /(HITCHHUNTER: Hitch in GameThread of ([0-9.]+) ms|Hitch detected on gamethread \(frame hasn't finished for\s*([0-9.]+)ms)/i,
+};
+
+function readTail(path, maxLines = CONFIG.maxScanLines) {
+  const content = readFileSync(path, 'utf-8');
+  const lines = content.split('\n').map((l) => l.replace(/\r$/, ''));
+  return lines.slice(Math.max(0, lines.length - maxLines));
+}
+
+/** Read the newest editor log's tail. */
+function readLogLines(maxLines = CONFIG.maxScanLines) {
+  const logPath = editorLogPath();
+  try {
+    statSync(logPath);
+  } catch {
+    throw new Error(`Editor log not found: ${logPath}`);
+  }
+  return readTail(logPath, maxLines);
+}
+
+function findBuildBlocks(lines) {
+  const blocks = [];
+  let i = lines.length - 1;
+  while (i >= 0) {
+    if (BUILD_SUCCESS_RE.test(lines[i]) || BUILD_FAILED_RE.test(lines[i])) {
+      const status = BUILD_SUCCESS_RE.test(lines[i]) ? 'success' : 'failed';
+      const endIdx = i;
+      let startIdx = i;
+      while (startIdx > 0) {
+        startIdx--;
+        if (BUILD_START_RE.test(lines[startIdx])) break;
+      }
+      blocks.unshift({ startIdx, endIdx, status });
+      i = startIdx - 1;
+    } else {
+      i--;
+    }
+  }
+  return blocks;
+}
+
+export function getVerseErrors() {
+  const lines = readLogLines();
+  const blocks = findBuildBlocks(lines);
+  if (blocks.length === 0) return { errors: [], warnings: [], buildFound: false };
+
+  const lastBlock = blocks[blocks.length - 1];
+  const errors = [];
+  const warnings = [];
+  for (let i = lastBlock.startIdx; i <= lastBlock.endIdx; i++) {
+    if (VERSE_BUILD_LINE_RE.test(lines[i])) {
+      const parsed = parseVerseBuildLine(lines[i]);
+      if (parsed) (parsed.severity === 'error' ? errors : warnings).push(parsed);
+    }
+  }
+  return {
+    errors: deduplicateErrors(errors),
+    warnings: deduplicateErrors(warnings),
+    buildFound: true,
+    buildStatus: lastBlock.status,
+    logFile: editorLogPath(),
+  };
+}
+
+export function getBuildStatus() {
+  const result = getVerseErrors();
+  if (!result.buildFound) return { status: 'no_build_found', errorCount: 0, warningCount: 0 };
+  return {
+    status: result.buildStatus,
+    errorCount: result.errors.length,
+    warningCount: result.warnings.length,
+    logFile: result.logFile,
+  };
+}
+
+/**
+ * Runtime LogVerse errors. Now scans BOTH the newest editor log and the Fortnite
+ * client log (server Verse output relays to one or the other depending on the
+ * session), deduped, with source attribution.
+ */
+export function getRuntimeErrors() {
+  const out = [];
+  const seen = new Set();
+  for (const key of ['editor', 'client']) {
+    const path = resolveNewest(key);
+    if (!path) continue;
+    let lines;
+    try {
+      lines = readTail(path);
+    } catch {
+      continue;
+    }
+    for (const line of lines) {
+      if (RUNTIME_ERROR_LINE_RE.test(line)) {
+        const parsed = parseRuntimeErrorLine(line);
+        if (parsed && !seen.has(parsed.message)) {
+          seen.add(parsed.message);
+          out.push({ ...parsed, source: SOURCES[key].label });
+        }
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * Concurrent multi-source session diagnostics. Reads the newest file of every
+ * source and surfaces categorized findings — the one-call answer to "why did the
+ * playtest fail to load." Hitches are summarized (they flood); everything else
+ * returns the last few matches per source with attribution.
+ */
+export async function getSessionDiagnostics({ tailLines = 20000, perCategory = 8 } = {}) {
+  const keys = Object.keys(SOURCES);
+  const results = await Promise.all(
+    keys.map(async (key) => {
+      const path = resolveNewest(key);
+      if (!path) return { key, path: null };
+      let lines;
+      try {
+        lines = readTail(path, tailLines);
+      } catch (e) {
+        return { key, path, error: e.message };
+      }
+      const found = { verse: [], crash: [], disconnect: [] };
+      let hitchCount = 0;
+      let worstHitchMs = 0;
+      for (const line of lines) {
+        if (SIGNATURES.verse.test(line)) found.verse.push(line.trim());
+        if (SIGNATURES.crash.test(line)) found.crash.push(line.trim());
+        if (SIGNATURES.disconnect.test(line)) found.disconnect.push(line.trim());
+        const h = SIGNATURES.hitch.exec(line);
+        if (h) {
+          hitchCount++;
+          const ms = parseFloat(h[2] || h[3] || '0');
+          if (ms > worstHitchMs) worstHitchMs = ms;
+        }
+      }
+      const lastN = (arr) => arr.slice(-perCategory);
+      return {
+        key,
+        label: SOURCES[key].label,
+        path,
+        verse: lastN(found.verse),
+        crashes: lastN(found.crash),
+        disconnects: lastN(found.disconnect),
+        hitches: { count: hitchCount, worstMs: worstHitchMs },
+      };
+    })
+  );
+
+  const sources = {};
+  let anyVerse = 0;
+  let anyCrash = 0;
+  let anyDisconnect = 0;
+  let worstHitch = 0;
+  for (const r of results) {
+    sources[r.key] = r;
+    if (r.verse) anyVerse += r.verse.length;
+    if (r.crashes) anyCrash += r.crashes.length;
+    if (r.disconnects) anyDisconnect += r.disconnects.length;
+    if (r.hitches && r.hitches.worstMs > worstHitch) worstHitch = r.hitches.worstMs;
+  }
+
+  return {
+    summary: {
+      verseErrorLines: anyVerse,
+      crashLines: anyCrash,
+      disconnectLines: anyDisconnect,
+      worstHitchMs: worstHitch,
+      // A server-side Verse hang shows as bad hitches + disconnects with NO verse
+      // error line; a clean Verse runtime error shows verseErrorLines > 0.
+      likelyHang: anyVerse === 0 && (worstHitch > 250 || anyDisconnect > 0),
+    },
+    sources,
+  };
+}
