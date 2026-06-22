@@ -207,6 +207,30 @@ Parse `LogVerse` runtime errors and warnings from the log. These are errors that
 
 Runtime errors are deduplicated by message content.
 
+## Editor Automation Tools
+
+These tools drive the **live UEFN editor** by running validated `unreal` Python
+through the in-editor relay (`run_editor_python` / `uefn_pyrelay.py`). They are
+modeled on UE 5.8's official SceneTools / ActorTools / ObjectTools. Requires the
+relay armed and UEFN open with a project loaded. Read-only tools are safe to call
+freely; mutating tools change the open level.
+
+| Tool | Mutating? | Description |
+|------|-----------|-------------|
+| `list_level_actors` | no | List actors (label/class/path) in the open level; optional substring `filter`, `limit`. |
+| `get_actor_details` | no | Full details for one actor by `identifier` (label/path/name): transform + all components. |
+| `list_device_classes` | no | Placeable creative device blueprint classes from `/Game/Creative/Devices`; returns the `load_path` for `place_device`. Optional `filter`, `limit`. |
+| `place_device` | yes | Spawn a device/actor by `classPath` at `location`/`rotation`, optional `label`. Use a `load_path` from `list_device_classes`. |
+| `set_actor_transform` | yes | Move/rotate/scale an actor by `identifier`; any of `location`/`rotation`/`scale` may be omitted. |
+| `get_scene_graph` | no | UE 5.8 scene-graph summary: entity-carrying actors, prefab/level-instance actors, component histogram. |
+| `delete_actor` | yes | Delete an actor by `identifier` (cleanup companion to `place_device`). |
+
+**Device placement (verified):** UEFN creative devices are
+`BlueprintGeneratedClass` assets under `/Game/Creative/Devices/...`. Load with
+`unreal.load_class(None, "<package>.<name>_C")` and place with
+`EditorActorSubsystem.spawn_actor_from_class`. Example `load_path`:
+`/Game/Creative/Devices/Button/BP_Creative_Button.BP_Creative_Button_C`.
+
 ## Log Format
 
 The server parses the UEFN editor log file. Here are the key patterns it recognizes:
@@ -306,13 +330,16 @@ export const CONFIG = {
 
 ```
 uefn-mcp/
-  index.js              # MCP server entry point -- registers all 4 tools
+  index.js              # MCP server entry point -- registers all tools
   package.json          # Node.js package manifest (type: module)
   src/
-    config.js           # Log path, project root, and tuning constants
-    error-parser.js     # Regex-based line parsers and deduplication
-    log-parser.js       # Log file reading, build block detection, error extraction
-    build-watcher.js    # Filesystem watcher for live build tailing
+    config.js               # Log path, project root, and tuning constants
+    error-parser.js         # Regex-based line parsers and deduplication
+    log-parser.js           # Log file reading, build block detection, error extraction
+    build-watcher.js        # Filesystem watcher for live build tailing
+    verse-workflow-client.js # Native Verse Workflow Server client (compile/push)
+    editor-python-client.js  # In-editor Python relay client (run_editor_python)
+    editor-tools.js          # Editor automation snippet builders (scene/actor/device tools)
 ```
 
 ## Troubleshooting
