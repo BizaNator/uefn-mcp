@@ -5,7 +5,30 @@ import { getVerseErrors, getBuildStatus, getRuntimeErrors, getSessionDiagnostics
 import { watchBuild } from './src/build-watcher.js';
 import { VerseWorkflowClient } from './src/verse-workflow-client.js';
 import { runEditorPython } from './src/editor-python-client.js';
+import {
+  buildListLevelActors,
+  buildGetActorDetails,
+  buildListDeviceClasses,
+  buildPlaceDevice,
+  buildSetActorTransform,
+  buildGetSceneGraph,
+  buildDeleteActor,
+} from './src/editor-tools.js';
 import { CONFIG } from './src/config.js';
+
+// Shared helper for the editor-automation tools: run a Python snippet in the
+// live editor and surface its JSON `result` (or the relay error) to the caller.
+async function runEditorTool(code, timeoutSec = 40) {
+  try {
+    const out = await runEditorPython(code, { timeoutMs: timeoutSec * 1000 });
+    if (!out.ok) {
+      return { content: [{ type: 'text', text: JSON.stringify(out, null, 2) }], isError: true };
+    }
+    return { content: [{ type: 'text', text: JSON.stringify(out.result ?? out, null, 2) }] };
+  } catch (err) {
+    return { content: [{ type: 'text', text: `Error: ${err.message}` }], isError: true };
+  }
+}
 
 const server = new McpServer({
   name: 'uefn-mcp',
@@ -185,6 +208,93 @@ server.tool(
       return { content: [{ type: 'text', text: `Error: ${err.message}` }], isError: true };
     }
   }
+);
+
+// ===========================================================================
+// Editor automation toolset (run_editor_python wrappers)
+// Modeled on UE 5.8 SceneTools / ActorTools / ObjectTools. Each tool runs a
+// validated `unreal` Python snippet inside the live UEFN editor via the relay.
+// Requires the relay armed (uefn_pyrelay.py) and UEFN open with a project loaded.
+// ===========================================================================
+
+// Tool: list_level_actors (read-only)
+server.tool(
+  'list_level_actors',
+  'List actors in the currently open UEFN level (labels, classes, paths). Read-only. Optionally filter by a case-insensitive substring matched against label or class. Use to inventory the scene before inspecting or modifying it.',
+  {
+    filter: z.string().optional().describe('Case-insensitive substring to match against actor label or class name'),
+    limit: z.number().optional().describe('Max actors to return (default 500)'),
+  },
+  async ({ filter, limit }) => runEditorTool(buildListLevelActors({ filter, limit }))
+);
+
+// Tool: get_actor_details (read-only)
+server.tool(
+  'get_actor_details',
+  "Get full details for one actor in the open UEFN level by label, full path, or internal name: transform (location/rotation/scale), class, and all components. Read-only. Resolves by label first, then path/name.",
+  {
+    identifier: z.string().describe('Actor label, full object path, or internal name'),
+  },
+  async ({ identifier }) => runEditorTool(buildGetActorDetails({ identifier }))
+);
+
+// Tool: list_device_classes (read-only)
+server.tool(
+  'list_device_classes',
+  'List placeable UEFN creative device blueprint classes discovered from the asset registry under /Game/Creative/Devices. Read-only. Returns each device name, package, and the load_path to pass to place_device. Optionally filter by a case-insensitive substring.',
+  {
+    filter: z.string().optional().describe('Case-insensitive substring to match against device name or package'),
+    limit: z.number().optional().describe('Max devices to return (default 300)'),
+  },
+  async ({ filter, limit }) => runEditorTool(buildListDeviceClasses({ filter, limit }), 90)
+);
+
+// Tool: place_device (MUTATING)
+server.tool(
+  'place_device',
+  'Spawn a creative device or actor by class path into the open UEFN level at a location/rotation, returning the new actor (label/path/transform). MUTATING — modifies the level. Use a load_path from list_device_classes (object class path like "/Game/.../Foo.Foo_C"); a plain package path is also accepted and "_C" is appended. Remove placements with delete_actor.',
+  {
+    classPath: z.string().describe('Device/actor class path. Object path (".../Foo.Foo_C") or package path (".../Foo").'),
+    location: z.array(z.number()).length(3).optional().describe('World location [x, y, z] (default [0,0,0])'),
+    rotation: z.array(z.number()).length(3).optional().describe('Rotation [pitch, yaw, roll] in degrees (default [0,0,0])'),
+    label: z.string().optional().describe('Optional actor label to assign to the spawned actor'),
+  },
+  async ({ classPath, location, rotation, label }) =>
+    runEditorTool(buildPlaceDevice({ classPath, location, rotation, label }), 60)
+);
+
+// Tool: set_actor_transform (MUTATING)
+server.tool(
+  'set_actor_transform',
+  'Move, rotate, and/or scale an actor in the open UEFN level by label/path/name. MUTATING. Any of location/rotation/scale may be omitted to leave that component unchanged. Returns the updated actor details.',
+  {
+    identifier: z.string().describe('Actor label, full object path, or internal name'),
+    location: z.array(z.number()).length(3).optional().describe('New world location [x, y, z]'),
+    rotation: z.array(z.number()).length(3).optional().describe('New rotation [pitch, yaw, roll] in degrees'),
+    scale: z.array(z.number()).length(3).optional().describe('New 3D scale [x, y, z]'),
+  },
+  async ({ identifier, location, rotation, scale }) =>
+    runEditorTool(buildSetActorTransform({ identifier, location, rotation, scale }))
+);
+
+// Tool: get_scene_graph (read-only)
+server.tool(
+  'get_scene_graph',
+  'Summarize the open UEFN level as a UE 5.8 scene graph: actors carrying Entity components, prefab/level-instance actors, and a component-class histogram. Read-only. Empty entity/prefab sections mean the level is not using the new entity/prefab authoring.',
+  {
+    limit: z.number().optional().describe('Max entries per section (default 200)'),
+  },
+  async ({ limit }) => runEditorTool(buildGetSceneGraph({ limit }))
+);
+
+// Tool: delete_actor (MUTATING)
+server.tool(
+  'delete_actor',
+  'Delete an actor from the open UEFN level by label/path/name. MUTATING. Companion to place_device for cleaning up spawned actors. Returns whether the deletion succeeded.',
+  {
+    identifier: z.string().describe('Actor label, full object path, or internal name'),
+  },
+  async ({ identifier }) => runEditorTool(buildDeleteActor({ identifier }))
 );
 
 // Start the server
