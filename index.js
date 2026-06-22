@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { getVerseErrors, getBuildStatus, getRuntimeErrors, getSessionDiagnostics } from './src/log-parser.js';
 import { watchBuild } from './src/build-watcher.js';
 import { VerseWorkflowClient } from './src/verse-workflow-client.js';
+import { runEditorPython } from './src/editor-python-client.js';
 import { CONFIG } from './src/config.js';
 
 const server = new McpServer({
@@ -164,6 +165,24 @@ server.tool(
       return { content: [{ type: 'text', text: `Error: ${err.message}` }], isError: true };
     } finally {
       client.close();
+    }
+  }
+);
+
+// Tool: run_editor_python (NATIVE editor automation via the in-editor relay)
+server.tool(
+  'run_editor_python',
+  'Run Python INSIDE the live UEFN editor (full `unreal` API, executed on the game thread) via the file-drop relay. UEFN does not expose UE Python Remote Execution, so this bridges through a watched folder. Requires the relay armed (uefn_pyrelay.py in the editor Python console) and UEFN open. Set `RESULT = <value>` in your code to return a JSON value. Returns {ok, stdout, result, error}. Use for editor automation: inspect/place/configure devices, scene graph, project state.',
+  {
+    code: z.string().describe('Python source to run in the editor (unreal module available)'),
+    timeout: z.number().optional().describe('Timeout in seconds (default 30)'),
+  },
+  async ({ code, timeout }) => {
+    try {
+      const out = await runEditorPython(code, { timeoutMs: (timeout || 30) * 1000 });
+      return { content: [{ type: 'text', text: JSON.stringify(out, null, 2) }], isError: !out.ok };
+    } catch (err) {
+      return { content: [{ type: 'text', text: `Error: ${err.message}` }], isError: true };
     }
   }
 );
