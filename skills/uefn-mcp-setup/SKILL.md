@@ -1,0 +1,61 @@
+---
+name: uefn-mcp-setup
+description: Set up uefn-mcp on this machine for a user's UEFN project — find the project, configure env vars, install + arm the in-editor Python relay, and verify the Verse-build and editor-Python channels. Use when a user is adding/installing uefn-mcp.
+---
+
+# uefn-mcp setup
+
+Goal: get uefn-mcp working against the user's own UEFN project with minimal manual steps.
+uefn-mcp gives an agent two live channels into a **running** UEFN editor:
+
+- **`compile_project` / `push_verse_changes`** — native Verse build over the editor's
+  Verse Workflow Server (TCP `127.0.0.1:1962`). No VS Code / vscode-mcp needed.
+- **`run_editor_python`** — runs Python inside the editor (full `unreal` API) via a
+  loopback relay we arm in the editor's Python console.
+
+Work one step at a time; confirm with the user before changing their project files.
+
+## 1. Install the server
+- Ensure Node 18+ is installed (`node --version`).
+- From the uefn-mcp repo: `npm install`.
+- Register uefn-mcp with the user's MCP client (Claude Code / Cursor / Claude Desktop) as a
+  **stdio** server running `node <repo>/index.js`. It must run on the **same machine as UEFN**.
+
+## 2. Find the project (ask, then confirm)
+- Ask the user for their `.uefnproject` (or search common locations:
+  `%USERPROFILE%\Documents`, their dev drive, Perforce/URC workspaces).
+- Record: the project folder and its `…\Content\Verse\` directory (may be under
+  `Plugins\<Plugin>\Content\Verse\` for plugin-based projects).
+
+## 3. Configure env (paths differ per machine — that's why these are env vars)
+Set for the uefn-mcp process (in the MCP client config `env`, or a `.env`):
+- `UEFN_PROJECT_ROOT` = the project's `Content\Verse\` path (forward slashes ok).
+- `UEFN_RELAY_HOST` / `UEFN_RELAY_PORT` — default `127.0.0.1` / `8765` (only change on conflict).
+- `VERSE_WORKFLOW_HOST` / `VERSE_WORKFLOW_PORT` — default `127.0.0.1` / `1962`.
+- `UEFN_LOG_DIR` / `FORTNITE_LOG_DIR` — usually leave unset; they default to
+  `%LOCALAPPDATA%\UnrealEditorFortnite|FortniteGame\Saved\Logs`, correct on the editor host.
+
+## 4. Install + arm the in-editor relay
+- Copy `uefn_pyrelay.py` (repo root) into a stable folder, e.g. `<project>\uefnmcp\uefn_pyrelay.py`.
+- For auto-arm on every launch: copy `init_unreal.py` (repo root) into the project's
+  `Content\Python\init_unreal.py`, editing its path to point at the relay. (Auto-arm needs
+  Python enabled at editor startup; otherwise use the manual arm below.)
+- Manual arm (always works): in the **UEFN Python console**, run:
+  ```python
+  import runpy; runpy.run_path(r'<path>\uefn_pyrelay.py')
+  ```
+  Expect: `UEFN-MCP socket relay ARMED on 127.0.0.1:8765`.
+- Note: UEFN does **not** expose UE's Python Remote Execution, so this relay is required for
+  `run_editor_python` (the Verse-build channel works without it).
+
+## 5. Verify (editor must be open with the project loaded)
+- `compile_project` → expect `{ ok: true, ... "SUCCESS -- Build complete." }`.
+- `run_editor_python` with `import unreal; RESULT = unreal.SystemLibrary.get_engine_version()`
+  → expect the engine version string back.
+- If `compile_project` errors "cannot reach :1962" → editor isn't open / project not loaded.
+- If `run_editor_python` times out → relay isn't armed (re-run step 4).
+
+## Notes
+- Remote clients: don't point them at the relay; expose **uefn-mcp itself** over the network
+  (MCP SSE) and connect clients to that — the relay stays loopback-only on the editor host.
+- The relay runs editor Python on the **game thread**; keep individual calls quick.
