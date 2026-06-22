@@ -1,45 +1,52 @@
 // Copyright BrainDead Guild.
 //
-// Run Python INSIDE the live UEFN editor via the file-drop relay (uefn_pyrelay.py,
-// armed in the editor's Python console). UEFN doesn't expose UE's Python Remote
-// Execution, so we bridge through a watched folder: write a .py command file, the
-// in-editor relay runs it on the game thread (full `unreal` API) and writes back
-// a JSON result. No sockets, no multicast, no firewall — local file I/O on HYDRA.
+// Run Python INSIDE the live UEFN editor via the localhost socket relay
+// (uefn_pyrelay.py, armed in the editor's Python console). UEFN doesn't expose
+// UE's Python Remote Execution, so we bridge through a loopback TCP server the
+// relay runs inside the editor: send one JSON request, the relay executes it on
+// the game thread (full `unreal` API) and returns one JSON line. Loopback-only,
+// so no firewall rule and no file share — uefn-mcp connects locally on the host.
 
-import { randomUUID } from 'crypto';
-import { writeFile, rename, readFile, unlink } from 'fs/promises';
-import { existsSync } from 'fs';
-import path from 'path';
+import net from 'net';
 
-const DEFAULT_RELAY_DIR = process.env.UEFN_RELAY_DIR || 'A:/BrainDeadPipeline/rexec';
-
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const HOST = process.env.UEFN_RELAY_HOST || '127.0.0.1';
+const PORT = Number(process.env.UEFN_RELAY_PORT) || 8765;
 
 /**
  * Send Python to the live editor and await its result.
  * Set `RESULT = <value>` in your code to return a value.
- * Resolves to { id, ok, stdout, result, error }.
+ * Resolves to { ok, stdout, result, error }.
  */
-export async function runEditorPython(code, { timeoutMs = 30_000, relayDir = DEFAULT_RELAY_DIR } = {}) {
-  const id = 'mcp-' + randomUUID().slice(0, 8);
-  const stage = path.join(relayDir, id + '.stage.py');     // write outside the watched dir
-  const dest = path.join(relayDir, 'in', id + '.py');       // atomic move into the watched dir
-  const outFile = path.join(relayDir, 'out', id + '.json');
-
-  await writeFile(stage, code, 'utf8');
-  await rename(stage, dest);
-
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    if (existsSync(outFile)) {
-      const raw = await readFile(outFile, 'utf8');
-      try { await unlink(outFile); } catch { /* best effort */ }
-      return JSON.parse(raw);
-    }
-    await sleep(150);
-  }
-  throw new Error(
-    `Editor Python relay timed out after ${timeoutMs}ms. Is the relay armed in the UEFN ` +
-    `Python console (uefn_pyrelay.py) and the editor running?`
-  );
+export function runEditorPython(code, { timeoutMs = 30_000, host = HOST, port = PORT } = {}) {
+  return new Promise((resolve, reject) => {
+    const sock = net.createConnection(port, host);
+    let buf = '';
+    let done = false;
+    const finish = (fn, arg) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      try { sock.destroy(); } catch { /* ignore */ }
+      fn(arg);
+    };
+    const timer = setTimeout(
+      () => finish(reject, new Error(`Editor relay timed out after ${timeoutMs}ms — is it armed and UEFN open?`)),
+      timeoutMs
+    );
+    sock.on('connect', () => {
+      sock.write(JSON.stringify({ code, timeout: Math.ceil(timeoutMs / 1000) }) + '\n', 'utf8');
+    });
+    sock.on('data', (d) => {
+      buf += d.toString('utf8');
+      const nl = buf.indexOf('\n');
+      if (nl >= 0) {
+        try { finish(resolve, JSON.parse(buf.slice(0, nl))); }
+        catch (e) { finish(reject, e); }
+      }
+    });
+    sock.on('error', (e) => finish(
+      reject,
+      new Error(`Cannot reach editor relay ${host}:${port} — is the relay armed (uefn_pyrelay.py) and UEFN open? (${e.code || e.message})`)
+    ));
+  });
 }
