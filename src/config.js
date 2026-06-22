@@ -3,8 +3,10 @@ import { join } from 'path';
 import { readdirSync, statSync } from 'fs';
 
 const L = (...p) => join(homedir(), 'AppData', 'Local', ...p);
-const UEFN_LOGS = L('UnrealEditorFortnite', 'Saved', 'Logs');
-const FN_LOGS = L('FortniteGame', 'Saved', 'Logs');
+// Log roots are configurable so uefn-mcp can run on any UEFN machine (e.g. the
+// HYDRA build host) with non-default install paths — not just the original box.
+const UEFN_LOGS = process.env.UEFN_LOG_DIR || L('UnrealEditorFortnite', 'Saved', 'Logs');
+const FN_LOGS = process.env.FORTNITE_LOG_DIR || L('FortniteGame', 'Saved', 'Logs');
 
 // All log sources we scan. Each entry: a directory + a filename matcher. UEFN
 // rotates logs (UnrealEditorFortnite.log -> _2.log -> backups), so we resolve the
@@ -19,9 +21,16 @@ export const SOURCES = {
 };
 
 export const CONFIG = {
-  projectRoot: 'C:/GameDev/P4/bizanator_Eros_Dev_2540/UEFN/CityOfBrains/Plugins/CityOfBrains/Content/Verse/',
+  projectRoot: process.env.UEFN_PROJECT_ROOT ||
+    'C:/GameDev/P4/bizanator_Eros_Dev_2540/UEFN/CityOfBrains/Plugins/CityOfBrains/Content/Verse/',
   watchTimeout: 120_000,
   maxScanLines: 50_000,
+  // The running UEFN editor hosts the Verse Workflow Server (build/push) here.
+  // Override host/port for remote or non-default setups (e.g. the HYDRA host).
+  verseWorkflow: {
+    host: process.env.VERSE_WORKFLOW_HOST || '127.0.0.1',
+    port: Number(process.env.VERSE_WORKFLOW_PORT) || 1962,
+  },
 };
 
 /** Resolve the newest existing file for a source key (by mtime), or null. */

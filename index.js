@@ -3,6 +3,8 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { z } from 'zod';
 import { getVerseErrors, getBuildStatus, getRuntimeErrors, getSessionDiagnostics } from './src/log-parser.js';
 import { watchBuild } from './src/build-watcher.js';
+import { VerseWorkflowClient } from './src/verse-workflow-client.js';
+import { CONFIG } from './src/config.js';
 
 const server = new McpServer({
   name: 'uefn-mcp',
@@ -111,6 +113,57 @@ server.tool(
         content: [{ type: 'text', text: `Error: ${err.message}` }],
         isError: true,
       };
+    }
+  }
+);
+
+// Tool: compile_project (NATIVE build — replaces vscode-mcp pushVerseChanges)
+server.tool(
+  'compile_project',
+  'Trigger a Verse compile in the RUNNING UEFN editor via its Verse Workflow Server (TCP 127.0.0.1:1962) and wait for the result. Native — needs no VS Code and no third-party vscode-mcp. Returns error/warning counts, the build log, and collected log messages. Requires UEFN to be open with the project loaded.',
+  {
+    timeout: z.number().optional().describe('Build timeout in seconds (default 180)'),
+  },
+  async ({ timeout }) => {
+    const client = new VerseWorkflowClient(CONFIG.verseWorkflow);
+    try {
+      await client.connect();
+      const result = await client.compileProject({ timeoutMs: (timeout || 180) * 1000 });
+      const numErrors = result.numErrors || 0;
+      const out = {
+        ok: numErrors === 0,
+        numErrors,
+        numWarnings: result.numWarnings || 0,
+        message: result.message,
+        buildState: client.buildState,
+        logs: client.logs,
+      };
+      return { content: [{ type: 'text', text: JSON.stringify(out, null, 2) }] };
+    } catch (err) {
+      return { content: [{ type: 'text', text: `Error: ${err.message}` }], isError: true };
+    } finally {
+      client.close();
+    }
+  }
+);
+
+// Tool: push_verse_changes (NATIVE "Push Verse Changes" hot-reload)
+server.tool(
+  'push_verse_changes',
+  'Push Verse changes into the running UEFN session (the "Push Verse Changes" hot-reload) via the editor Verse Workflow Server — natively, no vscode-mcp. Requires UEFN open with the project loaded.',
+  {
+    verseOnly: z.boolean().optional().describe('Push only Verse changes (default true)'),
+  },
+  async ({ verseOnly }) => {
+    const client = new VerseWorkflowClient(CONFIG.verseWorkflow);
+    try {
+      await client.connect();
+      const result = await client.pushChanges(verseOnly !== false);
+      return { content: [{ type: 'text', text: JSON.stringify({ ok: true, result, logs: client.logs }, null, 2) }] };
+    } catch (err) {
+      return { content: [{ type: 'text', text: `Error: ${err.message}` }], isError: true };
+    } finally {
+      client.close();
     }
   }
 );
