@@ -48,8 +48,18 @@ Set for the uefn-mcp process (in the MCP client config `env`, or a `.env`):
 - Note: UEFN does **not** expose UE's Python Remote Execution, so this relay is required for
   `run_editor_python` (the Verse-build channel works without it).
 
+## 4b. Seed a Verse smoke device (auto-configures the compiler)
+A brand-new UEFN project has no Verse, so there's nothing to compile. Seed one:
+- Create `<project>\Content\Verse\scripts\` and copy `verse-scaffold/scripts/hello.verse`
+  (a minimal `creative_device` with `OnBegin … Print("uefn-mcp")`) into it.
+- The Verse compiler auto-discovers `.verse` files under `Content\Verse\` — no manifest needed.
+- This doubles as the compiler smoke test in step 5. Generated/lesson Verse can later be
+  dropped into the same folder and gated by `compile_project`.
+
 ## 5. Verify (editor must be open with the project loaded)
-- `compile_project` → expect `{ ok: true, ... "SUCCESS -- Build complete." }`.
+- `compile_project` → expect `{ ok: true, numErrors: 0, ... "SUCCESS -- Build complete." }`
+  (this confirms the Verse compiler is live; a broken file would return `buildState: Errors`
+  with diagnostics naming the file).
 - `run_editor_python` with `import unreal; RESULT = unreal.SystemLibrary.get_engine_version()`
   → expect the engine version string back.
 - If `compile_project` errors "cannot reach :1962" → editor isn't open / project not loaded.
