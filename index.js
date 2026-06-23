@@ -5,6 +5,7 @@ import { getVerseErrors, getBuildStatus, getRuntimeErrors, getSessionDiagnostics
 import { watchBuild } from './src/build-watcher.js';
 import { VerseWorkflowClient } from './src/verse-workflow-client.js';
 import { runEditorPython } from './src/editor-python-client.js';
+import { takeScreenshot } from './src/screenshot.js';
 import {
   buildListLevelActors,
   buildGetActorDetails,
@@ -295,6 +296,34 @@ server.tool(
     identifier: z.string().describe('Actor label, full object path, or internal name'),
   },
   async ({ identifier }) => runEditorTool(buildDeleteActor({ identifier }))
+);
+
+// Tool: take_screenshot (viewport capture so an agent can SEE the level)
+server.tool(
+  'take_screenshot',
+  'Capture the live UEFN editor viewport as a high-res PNG so you can SEE the current level/content (placed devices, layout). Requires UEFN open + the relay armed. Returns the image inline.',
+  {
+    width: z.number().optional().describe('Width px (default 1280)'),
+    height: z.number().optional().describe('Height px (default 720)'),
+    timeout: z.number().optional().describe('Seconds to wait for the render (default 20)'),
+  },
+  async ({ width, height, timeout }) => {
+    try {
+      const s = await takeScreenshot({
+        width: width || 1280,
+        height: height || 720,
+        timeoutMs: (timeout || 20) * 1000,
+      });
+      return {
+        content: [
+          { type: 'text', text: `Viewport screenshot ${s.width}x${s.height} (${s.bytes} bytes): ${s.path}` },
+          { type: 'image', data: s.base64, mimeType: 'image/png' },
+        ],
+      };
+    } catch (err) {
+      return { content: [{ type: 'text', text: `Error: ${err.message}` }], isError: true };
+    }
+  }
 );
 
 // Start the server
