@@ -7,6 +7,16 @@ import { VerseWorkflowClient } from './src/verse-workflow-client.js';
 import { runEditorPython } from './src/editor-python-client.js';
 import { takeScreenshot } from './src/screenshot.js';
 import {
+  cuScreenshot,
+  cuClick,
+  cuMove,
+  cuType,
+  cuKey,
+  cuHotkey,
+  cuScroll,
+  cuDrag,
+} from './src/computer-use.js';
+import {
   buildListLevelActors,
   buildGetActorDetails,
   buildListDeviceClasses,
@@ -443,6 +453,112 @@ server.tool(
       return { content: [{ type: 'text', text: `Error: ${err.message}` }], isError: true };
     }
   }
+);
+
+// ===========================================================================
+// Computer-Use toolset (UEFN-256/258) — OS-level desktop control.
+// These drive the standalone CU bridge (uefn_cu_bridge.py on :8766), a SEPARATE
+// desktop process from the in-editor relay. The relay can only see the game
+// VIEWPORT and the `unreal` API; it CANNOT screenshot or click the Slate editor
+// chrome (Details panel, menus, dropdowns) — UEFN's Slate UI isn't
+// Win32/UIAutomation-accessible. Use these for the GUI-only steps that have no
+// API path: clicking "Build Verse Code", publishing, and wiring @editable
+// device refs in the Details panel. Coordinates are absolute desktop pixels;
+// take a cu_screenshot first to locate targets.
+// ===========================================================================
+
+// Tool: cu_screenshot (read-only — captures the full desktop incl. editor chrome)
+server.tool(
+  'cu_screenshot',
+  'Capture the FULL desktop of the UEFN editor host (or a region) as a PNG via the Computer-Use bridge, so a vision agent can SEE the Slate editor chrome — Details panel, menus, dropdowns, toolbars — that the viewport-only take_screenshot cannot show. Returns the image inline. Requires uefn_cu_bridge.py running in the interactive desktop session (auto-launched by the project init_unreal.py alongside the relay). Take this first to find click coordinates for cu_click.',
+  {
+    region: z.array(z.number()).length(4).optional().describe('Optional crop region [x, y, width, height] in desktop pixels; omit for the full screen'),
+    timeout: z.number().optional().describe('Timeout in seconds (default 30)'),
+  },
+  async ({ region, timeout }) => cuScreenshot({ region, timeoutMs: (timeout || 30) * 1000 })
+);
+
+// Tool: cu_click (MUTATING — OS mouse click)
+server.tool(
+  'cu_click',
+  'Click the mouse at absolute desktop coordinates on the UEFN editor host via the Computer-Use bridge. MUTATING — injects a real OS click into the live desktop. Use to operate the Slate editor chrome (buttons, menus, Details-panel widgets) that has no API. Locate the target with cu_screenshot first. Supports left/right/middle button and multi-click (e.g. clicks=2 for double-click).',
+  {
+    x: z.number().describe('Absolute desktop X pixel'),
+    y: z.number().describe('Absolute desktop Y pixel'),
+    button: z.enum(['left', 'right', 'middle']).optional().describe('Mouse button (default left)'),
+    clicks: z.number().optional().describe('Number of clicks (default 1; 2 = double-click)'),
+  },
+  async ({ x, y, button, clicks }) => cuClick({ x, y, button, clicks })
+);
+
+// Tool: cu_move (MUTATING — OS mouse move, e.g. to reveal hover state)
+server.tool(
+  'cu_move',
+  'Move the mouse cursor to absolute desktop coordinates on the UEFN editor host via the Computer-Use bridge without clicking. MUTATING (moves the real cursor). Useful to reveal hover tooltips/state before a cu_screenshot, or to position before a drag.',
+  {
+    x: z.number().describe('Absolute desktop X pixel'),
+    y: z.number().describe('Absolute desktop Y pixel'),
+    duration: z.number().optional().describe('Glide duration in seconds (default 0 = instant)'),
+  },
+  async ({ x, y, duration }) => cuMove({ x, y, duration })
+);
+
+// Tool: cu_type (MUTATING — OS keyboard text)
+server.tool(
+  'cu_type',
+  'Type text into the currently focused field on the UEFN editor host via the Computer-Use bridge (OS keystrokes). MUTATING. Click the target field with cu_click first to focus it. For non-text keys use cu_key / cu_hotkey.',
+  {
+    text: z.string().describe('Text to type into the focused field'),
+    interval: z.number().optional().describe('Seconds between keystrokes (default 0)'),
+  },
+  async ({ text, interval }) => cuType({ text, interval })
+);
+
+// Tool: cu_key (MUTATING — single key press)
+server.tool(
+  'cu_key',
+  'Press a single named key on the UEFN editor host via the Computer-Use bridge (OS keystroke). MUTATING. Names follow pyautogui (e.g. "enter", "esc", "tab", "f5", "delete", "up"). For combos use cu_hotkey.',
+  {
+    name: z.string().describe('pyautogui key name, e.g. "enter", "esc", "tab", "delete", "f5"'),
+  },
+  async ({ name }) => cuKey({ name })
+);
+
+// Tool: cu_hotkey (MUTATING — key combo)
+server.tool(
+  'cu_hotkey',
+  'Press a key combination on the UEFN editor host via the Computer-Use bridge (OS keystroke, keys pressed together then released). MUTATING. Pass ordered modifier+key, e.g. ["ctrl","s"] to save or ["alt","f4"] (avoid the latter on the editor!). Names follow pyautogui.',
+  {
+    keys: z.array(z.string()).min(1).describe('Ordered keys to chord, e.g. ["ctrl","shift","s"]'),
+  },
+  async ({ keys }) => cuHotkey({ keys })
+);
+
+// Tool: cu_scroll (MUTATING — mouse wheel)
+server.tool(
+  'cu_scroll',
+  'Scroll the mouse wheel on the UEFN editor host via the Computer-Use bridge. MUTATING. Positive amount scrolls up, negative down. Optionally scroll at a specific point (x,y), e.g. to scroll the Details panel. Locate with cu_screenshot first.',
+  {
+    amount: z.number().describe('Wheel clicks; positive = up, negative = down'),
+    x: z.number().optional().describe('Optional X pixel to scroll at (default current cursor)'),
+    y: z.number().optional().describe('Optional Y pixel to scroll at (default current cursor)'),
+  },
+  async ({ amount, x, y }) => cuScroll({ amount, x, y })
+);
+
+// Tool: cu_drag (MUTATING — press-move-release)
+server.tool(
+  'cu_drag',
+  'Drag the mouse from one absolute desktop point to another on the UEFN editor host via the Computer-Use bridge (press at start, move, release at end). MUTATING. Use for slider widgets, reordering, or drag-and-drop in the Slate UI. Locate endpoints with cu_screenshot first.',
+  {
+    x1: z.number().describe('Start X pixel'),
+    y1: z.number().describe('Start Y pixel'),
+    x2: z.number().describe('End X pixel'),
+    y2: z.number().describe('End Y pixel'),
+    button: z.enum(['left', 'right', 'middle']).optional().describe('Mouse button (default left)'),
+    duration: z.number().optional().describe('Drag duration in seconds (default 0.25)'),
+  },
+  async ({ x1, y1, x2, y2, button, duration }) => cuDrag({ x1, y1, x2, y2, button, duration })
 );
 
 // Start the server

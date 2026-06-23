@@ -1,0 +1,52 @@
+// Copyright BrainDead Guild.
+//
+// Talk to the standalone Computer-Use desktop bridge (uefn_cu_bridge.py) over a
+// loopback socket. The in-editor relay (uefn_pyrelay.py, :8765) can only see the
+// game VIEWPORT and the `unreal` API — it cannot screenshot the Slate editor
+// chrome (Details panel, menus) nor inject OS mouse/keyboard. The CU bridge is a
+// SEPARATE desktop process (:8766) running in the interactive session that
+// captures the full screen and drives pyautogui. One JSON request per
+// connection, one JSON line back — same framing as the editor relay.
+
+import net from 'net';
+
+const HOST = process.env.CU_BRIDGE_HOST || '127.0.0.1';
+const PORT = Number(process.env.CU_BRIDGE_PORT) || 8766;
+
+/**
+ * Send one command to the CU bridge and await its JSON reply.
+ * Resolves to the bridge's response object (e.g. { ok, ... }).
+ */
+export function callBridge(payload, { timeoutMs = 30_000, host = HOST, port = PORT } = {}) {
+  return new Promise((resolve, reject) => {
+    const sock = net.createConnection(port, host);
+    let buf = '';
+    let done = false;
+    const finish = (fn, arg) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      try { sock.destroy(); } catch { /* ignore */ }
+      fn(arg);
+    };
+    const timer = setTimeout(
+      () => finish(reject, new Error(`CU bridge timed out after ${timeoutMs}ms — is uefn_cu_bridge.py running on ${host}:${port}?`)),
+      timeoutMs
+    );
+    sock.on('connect', () => {
+      sock.write(JSON.stringify(payload) + '\n', 'utf8');
+    });
+    sock.on('data', (d) => {
+      buf += d.toString('utf8');
+      const nl = buf.indexOf('\n');
+      if (nl >= 0) {
+        try { finish(resolve, JSON.parse(buf.slice(0, nl))); }
+        catch (e) { finish(reject, e); }
+      }
+    });
+    sock.on('error', (e) => finish(
+      reject,
+      new Error(`Cannot reach CU bridge ${host}:${port} — is uefn_cu_bridge.py running in the interactive desktop session? (${e.code || e.message})`)
+    ));
+  });
+}

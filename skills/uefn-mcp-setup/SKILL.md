@@ -12,6 +12,15 @@ uefn-mcp gives an agent two live channels into a **running** UEFN editor:
   Verse Workflow Server (TCP `127.0.0.1:1962`). No VS Code / vscode-mcp needed.
 - **`run_editor_python`** — runs Python inside the editor (full `unreal` API) via a
   loopback relay we arm in the editor's Python console.
+- **`cu_screenshot` / `cu_click` / `cu_type` / `cu_key` / `cu_hotkey` / `cu_scroll` /
+  `cu_drag` / `cu_move`** — OS-level Computer-Use over a **standalone desktop bridge**
+  (`uefn_cu_bridge.py`, loopback `127.0.0.1:8766`). The relay above only sees the game
+  VIEWPORT and the `unreal` API; it **cannot** screenshot or click the Slate editor chrome
+  (Details panel, menus, dropdowns), and UEFN's Slate UI is not Win32/UIAutomation-accessible.
+  The bridge is a separate, non-UEFN process running in the interactive desktop session that
+  captures the full screen and injects OS mouse/keyboard via pyautogui — needed for the
+  GUI-only steps with no API path (Build Verse Code, publish/version code, @editable
+  device-ref wiring).
 
 Work one step at a time; confirm with the user before changing their project files.
 
@@ -47,6 +56,25 @@ Set for the uefn-mcp process (in the MCP client config `env`, or a `.env`):
   Expect: `UEFN-MCP socket relay ARMED on 127.0.0.1:8765`.
 - Note: UEFN does **not** expose UE's Python Remote Execution, so this relay is required for
   `run_editor_python` (the Verse-build channel works without it).
+
+## 4c. Computer-Use desktop bridge (auto-armed with the relay)
+The `init_unreal.py` from step 4 also **auto-launches the Computer-Use bridge** alongside the
+relay — one UEFN launch arms BOTH `:8765` (relay) and `:8766` (CU bridge). Zero manual setup.
+- One-time prereq: a **standalone (non-UEFN) Python** with `pyautogui` + `pillow`
+  (`pip install pyautogui pillow`). UEFN's embedded Python can't host a desktop process and
+  doesn't have pyautogui. `init_unreal.py` auto-discovers `pythonw.exe` (override with
+  `UEFN_CU_PYTHONW`); on HYDRA it's `C:\Users\Home\miniconda3\pythonw.exe`.
+- Copy `uefn_cu_bridge.py` (repo root) next to `uefn_pyrelay.py` (override path with
+  `UEFN_CU_BRIDGE`). `init_unreal.py` spawns it **detached** (`DETACHED_PROCESS`), idempotent
+  (skips if `:8766` is already bound), and defensive (never breaks editor startup if pyautogui
+  is missing).
+- The bridge **must** run in the interactive desktop session (console session 1), not session 0,
+  to see the desktop. A UEFN-spawned child inherits that session. To start it manually outside
+  UEFN, use a scheduled task with `/it` (interactive) or run it from the logged-in desktop —
+  an SSH-spawned process won't see the screen.
+- Client env: `CU_BRIDGE_HOST` / `CU_BRIDGE_PORT` (default `127.0.0.1` / `8766`).
+- Verify: `cu_screenshot` → returns an inline PNG of the FULL editor desktop (you should see
+  the Details panel / Outliner / menus, not just the viewport).
 
 ## 4b. Seed a Verse smoke device (auto-configures the compiler)
 A brand-new UEFN project has no Verse, so there's nothing to compile. Seed one:
