@@ -224,12 +224,30 @@ freely; mutating tools change the open level.
 | `set_actor_transform` | yes | Move/rotate/scale an actor by `identifier`; any of `location`/`rotation`/`scale` may be omitted. |
 | `get_scene_graph` | no | UE 5.8 scene-graph summary: entity-carrying actors, prefab/level-instance actors, component histogram. |
 | `delete_actor` | yes | Delete an actor by `identifier` (cleanup companion to `place_device`). |
+| `list_assets` | no | Search the asset registry by `path`/`keyword`/`assetClass` (default `StaticMesh` under `/Game`); returns name, package `path`, class, `load_path` for `place_prop`. |
+| `place_prop` | yes | Spawn a `StaticMesh` asset (Fortnite prop/gallery/environment mesh) as a `FortStaticMeshActor` at `location`/`rotation`/`scale`, optional `label`. Use a `path` from `list_assets`. |
+| `get_actor_properties` | no | Reflection dump of an actor's editor properties (probes `get_editor_property` over `dir(actor)`); optional name `filter`. Use to discover property names. |
+| `set_actor_property` | yes | Set one editor property by name via `set_editor_property`; length-3 arrays coerce to `Vector`/`Rotator`. Returns before/after. |
+| `duplicate_actor` | yes | Duplicate an actor by `identifier`, optional `offset` + `label`. |
+| `set_actor_folder` | yes | Move an actor into an outliner `folder` (e.g. `"Room/Props"`) for scene grouping. |
+| `save_editor` | yes | Save dirty map+content packages silently (avoids the blocking "Select Content to Save" modal). **Persists the open level** — opt-in; do not use during a shared/corpus session. |
 
 **Device placement (verified):** UEFN creative devices are
 `BlueprintGeneratedClass` assets under `/Game/Creative/Devices/...`. Load with
 `unreal.load_class(None, "<package>.<name>_C")` and place with
 `EditorActorSubsystem.spawn_actor_from_class`. Example `load_path`:
 `/Game/Creative/Devices/Button/BP_Creative_Button.BP_Creative_Button_C`.
+
+**Static-mesh / prop placement (verified, UEFN-246):** Fortnite content lives in
+the asset registry as `StaticMesh` assets. Load with
+`unreal.load_object(None, "<package>")` and place with
+`EditorActorSubsystem.spawn_actor_from_object(mesh, loc, rot)` → a
+`FortStaticMeshActor`. Useful content roots discovered on UE 5.8:
+`/Game/Creative/Sets` (galleries / prop sets — `GrayBox` floors+walls+stairs,
+`PropSets/Primitives` basic shapes), `/Game/Environments` (13k+ meshes),
+`/Game/Athena` (props). Example floor:
+`/Game/Creative/Sets/GrayBox/Meshes/S_SetName_Floor` (512×512, top at +Z 16);
+wall: `.../S_SetName_Wall_01` (512 wide × 384 tall).
 
 ## Log Format
 
