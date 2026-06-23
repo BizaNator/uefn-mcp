@@ -80,12 +80,13 @@ correct; it's now two maintained tools + one legacy.
 (See the project `Content/Verse/CLAUDE.md` for the canonical version.)
 1. **RESEARCH** → `verse-cortex` (`search_api_docs` for "how do I call X", `search_verse_code` for "how did we do Y", `get_verse_file`).
 2. **WRITE** → edit Verse; bulk/boilerplate via **`verse-gen`** (CLI).
-3. **BUILD** → `vscode-mcp` `execute_command("verseWorkflow.pushVerseChanges")`, or `Ctrl+Shift+B` in UEFN.
+3. **BUILD** → `uefn-mcp` `compile_project` (native Verse Workflow Server, no VS Code needed), or `Ctrl+Shift+B` in UEFN.
 4. **CHECK** → `uefn-mcp` `get_build_status` / `get_verse_errors` (compile), then `get_runtime_errors` / `get_session_diagnostics` (runtime/playtest).
 5. Loop until green + clean.
 
 verse-cortex answers "what's correct," uefn-mcp answers "what broke," verse-gen
-writes the repetitive parts, vscode-mcp pushes the build.
+writes the repetitive parts. `compile_project` / `push_verse_changes` replace the
+old vscode-mcp dependency — no VS Code required.
 
 ---
 
@@ -93,16 +94,18 @@ writes the repetitive parts, vscode-mcp pushes the build.
 - **`verse-gen`** — Python codegen CLI at `C:\GameDev\tools\verse-gen`. Generates
   Verse from JSON (tags, resources, wordlists, puppet clips, puppet rigs). Invoked
   via `python generate.py --type <type> --input … --output …`.
-- **`vscode-mcp`** — third-party IDE bridge (LSP diagnostics, build trigger, symbol
-  lookup). **Workspace path must use a lowercase drive letter** or the pipe won't connect.
+- **`vscode-mcp`** — *(legacy, optional)* third-party IDE bridge (LSP diagnostics,
+  build trigger, symbol lookup). Build triggering is now replaced by `uefn-mcp`'s
+  native `compile_project` / `push_verse_changes` tools. **Workspace path must use
+  a lowercase drive letter** or the pipe won't connect if you still use it.
 
 ---
 
 ## Open items / for whoever's assigned
-- **Archive or banner `verse-mcp`** so it stops causing this confusion.
-- **uefn-mcp:** make log roots configurable (non-default UEFN install paths / other
-  machines); tune the `likelyHang` heuristic; add a smoke test; consider publishing
-  `node_modules` install instructions in the README.
-- **verse-cortex:** record its local source path + host here.
-- Decide whether `uefn-mcp` + `verse-cortex` (+ `verse-gen`) want a shared meta-README
-  or a `BizaNator` org grouping.
+- **Archive or banner `verse-mcp`** (https://github.com/BizaNator/verse-mcp) on
+  GitHub so it stops causing this confusion — add a README banner pointing to
+  `uefn-mcp` (logs/build) + `verse-cortex` (knowledge). Ticket: UEFN-243.
+- **verse-cortex** local path: `/opt/verse-cortex` on BRAINZ (Linux host). See
+  that repo's `CLAUDE.md` for service management and crawler details.
+- Decide whether `uefn-mcp` + `verse-cortex` (+ `verse-gen`) want a shared
+  meta-README or a `BizaNator` org grouping.

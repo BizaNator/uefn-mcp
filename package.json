@@ -4,6 +4,11 @@
   "description": "MCP server for parsing UEFN Verse build logs",
   "main": "index.js",
   "type": "module",
+  "scripts": {
+    "test": "node scripts/smoke.js",
+    "smoke": "node scripts/smoke.js",
+    "smoke:offline": "node scripts/smoke.js --no-ping"
+  },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.12.1"
   }

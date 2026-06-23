@@ -11,9 +11,10 @@ import { randomUUID } from 'crypto';
 import { readFile, stat } from 'fs/promises';
 import { existsSync } from 'fs';
 import { runEditorPython } from './editor-python-client.js';
+import { CONFIG } from './config.js';
 
 // Forward slashes work for both UE python paths and Node fs on Windows.
-const SHOTS_DIR = process.env.UEFN_SHOTS_DIR || 'A:/BrainDeadPipeline/rexec/shots';
+const SHOTS_DIR = CONFIG.shotsDir;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /**
