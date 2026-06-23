@@ -14,12 +14,29 @@
 //     /Game/Creative/Sets (galleries / prop sets), /Game/Athena (props).
 //   - Gallery / prop-set content lives under /Game/Creative/Sets/<Set>/Meshes
 //     (GrayBox floors+walls+stairs, PropSets/Primitives basic shapes, etc.).
-//   - A StaticMesh is placed by loading it (unreal.load_object) and calling
-//     EditorActorSubsystem.spawn_actor_from_object(mesh, loc, rot) — this yields
-//     a FortStaticMeshActor. Verified by placing + reading back + destroying one.
 //   - Actor properties are read/written with get_editor_property /
 //     set_editor_property; the readable set is discovered by iterating dir(actor)
 //     and probing get_editor_property (31 scalar props on a FortStaticMeshActor).
+//
+// VALID-CONTENT FINDING (UEFN-257, verified on HYDRA 2026-06-22 via the
+// FortEditorValidatorSubsystem):
+//   - Spawning a raw StaticMesh with spawn_actor_from_object yields a
+//     FortStaticMeshActor that holds a DIRECT reference to the mesh asset. UEFN
+//     validation (FortValidator_FortExposedAssets + AssetValidator_AssetReference-
+//     Restrictions) marks every such actor INVALID: "references disallowed object
+//     .../S_*.S_* / illegally references ...". All 45 INVALID actors in the corpus
+//     level were exactly these; all 86 VALID actors were creative-prop blueprints
+//     or devices. So spawn_actor_from_object is the WRONG placement for content.
+//   - The CORRECT placeable prop is the creative-prop BlueprintGeneratedClass that
+//     WRAPS the mesh — e.g. /Game/Creative/Sets/Glass/BuildingPieces/CP_Glass_Floor
+//     .CP_Glass_Floor_C, /Game/Creative/Sets/PropSets/Primitives/.../CP_L_Primitive_
+//     *_C. These are placed exactly like devices: unreal.load_class(None, <obj>+"_C")
+//     then spawn_actor_from_class. The spawned actor is the CP_*_C class (components
+//     BaseBuildingStaticMeshComponent + BoundingBoxComponent + ToyOptionsComponent),
+//     and validates VALID — because the level only references the allowed blueprint,
+//     not a disallowed raw mesh. ~1,249 such prop BPs live under /Game/Creative/Sets
+//     (PrincessCastle, ArtDeco_Bank, PropSets, MilitaryBase, Glass, GrayBox, ...).
+//   So: place_prop now spawns the prop BLUEPRINT CLASS, not a raw StaticMesh.
 
 // Shared Python prelude: actor lookup + safe serialization helpers. Inlined (not
 // imported) because the relay compiles each snippet in a fresh namespace.
@@ -93,14 +110,17 @@ function withPrelude(body) {
 
 // ---------------------------------------------------------------------------
 // 1. list_assets — search the asset registry by path / keyword / class.
-//    Returns name + package path + class for matching assets. The default class
-//    is StaticMesh (the placeable content most relevant to scene building); pass
-//    another class (e.g. "Blueprint", "Material", "SkeletalMesh") to widen.
+//    Returns name + package path + (for blueprints) a place-ready class load_path.
+//    The default class is BlueprintGeneratedClass: these are the VALID, placeable
+//    creative props (CP_*_C, themed-set BPs) — placing a raw StaticMesh instead
+//    fails UEFN validation (see place_prop). Default path is /Game/Creative/Sets,
+//    where the ~1,249 prop blueprints live. Pass assetClass="StaticMesh" to inspect
+//    raw meshes, or another class ("Material", "SkeletalMesh") to widen.
 // ---------------------------------------------------------------------------
-export function buildListAssets({ path = '/Game', keyword = '', assetClass = 'StaticMesh', limit = 50 } = {}) {
-  const p = JSON.stringify(path || '/Game');
+export function buildListAssets({ path = '/Game/Creative/Sets', keyword = '', assetClass = 'BlueprintGeneratedClass', limit = 50 } = {}) {
+  const p = JSON.stringify(path || '/Game/Creative/Sets');
   const kw = JSON.stringify(keyword || '');
-  const cls = JSON.stringify(assetClass || 'StaticMesh');
+  const cls = JSON.stringify(assetClass || 'BlueprintGeneratedClass');
   const lim = Number.isFinite(limit) ? Math.max(1, Math.floor(limit)) : 50;
   return withPrelude(`
 _path = ${p}
@@ -110,35 +130,51 @@ _filter = unreal.ARFilter(
     package_paths=[_path], recursive_paths=True,
     class_names=[_cls] if _cls else [],
 )
+_is_bp = (_cls == "BlueprintGeneratedClass")
 _out = []
 _total = 0
 for _a in _AR.get_assets(_filter):
-    _name = str(_a.asset_name)
+    _name = str(_a.asset_name)          # for a BP this is "Foo_C"
     _pkg = str(_a.package_name)
     if _kw and _kw not in _name.lower() and _kw not in _pkg.lower():
         continue
+    # For prop blueprints, place_prop wants the CLASS path: <pkg>.<obj>_C. The
+    # registry already gives "Foo_C"; the object name is "Foo".
+    if _is_bp:
+        _obj = _name[:-2] if _name.endswith("_C") else _name
+        _load = _pkg + "." + _obj + "_C"
+    else:
+        _load = _pkg + "." + _name
     _total += 1
     if len(_out) < ${lim}:
         _out.append({
             "name": _name,
             "path": _pkg,
             "class": str(_a.asset_class_path.asset_name),
-            "load_path": _pkg + "." + _name,
+            "load_path": _load,
         })
 RESULT = {
     "matched": _total,
     "returned": len(_out),
     "assets": _out,
-    "note": "Place a StaticMesh with place_prop using its 'path' or 'load_path'.",
+    "note": ("Place a creative prop with place_prop using its 'load_path' (a CP_*_C "
+             "blueprint class). Useful prop roots: /Game/Creative/Sets/PropSets/"
+             "Primitives (basic shapes), /Game/Creative/Sets/Glass|GrayBox|ArtDeco_"
+             "Bank|PrincessCastle (themed sets)."),
 }
 `);
 }
 
 // ---------------------------------------------------------------------------
-// 2. place_prop — spawn a StaticMesh asset as an actor at a transform.
-//    asset_path may be a package path ("/Game/.../Foo") or an object path
-//    ("/Game/.../Foo.Foo"); both resolve via unreal.load_object. The resulting
-//    actor is a FortStaticMeshActor. Remove placements with delete_actor.
+// 2. place_prop — spawn a VALID creative prop (a CP_*_C blueprint class) at a
+//    transform. asset_path is a creative-prop blueprint, given as a class object
+//    path ("/Game/.../CP_Foo.CP_Foo_C") or a plain package path ("/Game/.../CP_Foo",
+//    in which case ".<obj>_C" is appended). Spawned via load_class +
+//    spawn_actor_from_class, exactly like a device — this is what UEFN validation
+//    accepts. (UEFN-257: spawning a raw StaticMesh instead yields a
+//    FortStaticMeshActor that holds a disallowed direct mesh reference and FAILS
+//    validation. place_prop now REFUSES raw StaticMesh paths and tells you so.)
+//    Remove placements with delete_actor.
 // ---------------------------------------------------------------------------
 export function buildPlaceProp({ assetPath, location = [0, 0, 0], rotation = [0, 0, 0], scale, label }) {
   const ap = JSON.stringify(assetPath);
@@ -148,30 +184,49 @@ export function buildPlaceProp({ assetPath, location = [0, 0, 0], rotation = [0,
   const lbl = label ? JSON.stringify(label) : 'None';
   return withPrelude(`
 _ap = ${ap}
-_mesh = None
+# If the path has no "." in its leaf, treat it as a package path and append the
+# blueprint class suffix: /Game/.../CP_Foo -> /Game/.../CP_Foo.CP_Foo_C
+if "." not in _ap.rsplit("/", 1)[-1]:
+    _obj = _ap.rsplit("/", 1)[-1]
+    _ap = _ap + "." + _obj + "_C"
+
+# Guard against the old (invalid) usage: a raw StaticMesh path. Detect it and
+# refuse with guidance rather than spawning a validation-failing FortStaticMeshActor.
+_probe = None
 try:
-    _mesh = unreal.load_object(None, _ap)
+    _probe = unreal.load_object(None, _ap)
 except Exception:
-    _mesh = None
-if _mesh is None:
-    RESULT = {"error": "Could not load asset " + _ap + " — check the path (use list_assets to find valid paths)."}
-elif not isinstance(_mesh, unreal.StaticMesh):
-    RESULT = {"error": _ap + " loaded as " + _mesh.get_class().get_name() + ", not a StaticMesh. place_prop only spawns static meshes."}
+    _probe = None
+if isinstance(_probe, unreal.StaticMesh):
+    RESULT = {"error": (_ap + " is a raw StaticMesh. Placing it would create a "
+                        "FortStaticMeshActor that FAILS UEFN validation (disallowed "
+                        "direct mesh reference). Use a creative-prop blueprint class "
+                        "instead (a CP_*_C under /Game/Creative/Sets) — find one with "
+                        "list_assets.")}
 else:
-    _l = ${loc}; _r = ${rot}
-    _loc = unreal.Vector(float(_l[0]), float(_l[1]), float(_l[2]))
-    _rot = unreal.Rotator(float(_r[0]), float(_r[1]), float(_r[2]))
-    _actor = _EAS.spawn_actor_from_object(_mesh, _loc, _rot)
-    if _actor is None:
-        RESULT = {"error": "spawn_actor_from_object returned None for " + _ap}
+    _cls = None
+    try:
+        _cls = unreal.load_class(None, _ap)
+    except Exception:
+        _cls = None
+    if _cls is None:
+        RESULT = {"error": ("Could not load prop class " + _ap + " — check the path "
+                            "(use list_assets to find valid CP_*_C blueprint props).")}
     else:
-        _scl = ${scl}
-        if _scl is not None:
-            _actor.set_actor_scale3d(unreal.Vector(float(_scl[0]), float(_scl[1]), float(_scl[2])))
-        _lbl = ${lbl}
-        if _lbl:
-            _actor.set_actor_label(_lbl)
-        RESULT = {"spawned": _actor_full(_actor)}
+        _l = ${loc}; _r = ${rot}
+        _loc = unreal.Vector(float(_l[0]), float(_l[1]), float(_l[2]))
+        _rot = unreal.Rotator(float(_r[0]), float(_r[1]), float(_r[2]))
+        _actor = _EAS.spawn_actor_from_class(_cls, _loc, _rot)
+        if _actor is None:
+            RESULT = {"error": "spawn_actor_from_class returned None for " + _ap}
+        else:
+            _scl = ${scl}
+            if _scl is not None:
+                _actor.set_actor_scale3d(unreal.Vector(float(_scl[0]), float(_scl[1]), float(_scl[2])))
+            _lbl = ${lbl}
+            if _lbl:
+                _actor.set_actor_label(_lbl)
+            RESULT = {"spawned": _actor_full(_actor)}
 `);
 }
 
