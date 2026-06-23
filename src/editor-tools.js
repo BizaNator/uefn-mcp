@@ -257,6 +257,65 @@ RESULT = {
 }
 
 // ---------------------------------------------------------------------------
+// 8. check_validation — run UEFN data validation over the level's actors and
+//    report pass/fail + per-actor messages, WITHOUT the GUI build/Play step.
+//    Uses FortEditorValidatorSubsystem.is_object_valid(actor, SCRIPT), which runs
+//    the registered validators on each actor (incl. FortValidator_FortExposedAssets
+//    + AssetValidator_AssetReferenceRestrictions) and returns
+//    Valid/Invalid/NotValidated + error/warning Text arrays, with NO message-log
+//    side effects. This is the programmatic self-check for the build loop: a clean
+//    project has invalid_count == 0. The most common failure is a FortStaticMeshActor
+//    (raw-mesh prop) illegally referencing a disallowed mesh — fix by re-placing the
+//    prop as a CP_*_C blueprint via place_prop. (UEFN-257)
+// ---------------------------------------------------------------------------
+export function buildCheckValidation({ filter = '', includeValid = false, limit = 200 } = {}) {
+  const f = JSON.stringify(filter || '');
+  const inc = includeValid ? 'True' : 'False';
+  const lim = Number.isFinite(limit) ? Math.max(1, Math.floor(limit)) : 200;
+  return withPrelude(`
+_evs = unreal.get_editor_subsystem(unreal.EditorValidatorSubsystem)
+if _evs is None:
+    RESULT = {"error": "EditorValidatorSubsystem unavailable in this editor build."}
+else:
+    _uc = unreal.DataValidationUsecase.SCRIPT
+    _filter = ${f}.lower()
+    _invalid = []
+    _valid = []
+    _n_valid = 0; _n_invalid = 0; _n_not = 0
+    for _a in _all_actors():
+        _b = _actor_brief(_a)
+        if _filter and _filter not in _b["label"].lower() and _filter not in _b["class"].lower():
+            continue
+        try:
+            _r, _errs, _warns = _evs.is_object_valid(_a, _uc)
+        except Exception as _e:
+            continue
+        _rs = str(_r)
+        if "INVALID" in _rs:
+            _n_invalid += 1
+            if len(_invalid) < ${lim}:
+                _e = dict(_b)
+                _e["errors"] = [str(_x) for _x in _errs]
+                _e["warnings"] = [str(_x) for _x in _warns]
+                _invalid.append(_e)
+        elif "VALID" in _rs:
+            _n_valid += 1
+            if ${inc} and len(_valid) < ${lim}:
+                _valid.append(_b)
+        else:
+            _n_not += 1
+    RESULT = {
+        "passed": _n_invalid == 0,
+        "valid_count": _n_valid,
+        "invalid_count": _n_invalid,
+        "not_validated_count": _n_not,
+        "invalid": _invalid,
+        "valid": _valid if ${inc} else "<omitted; set include_valid=true to list>",
+    }
+`);
+}
+
+// ---------------------------------------------------------------------------
 // 7. delete_actor — remove an actor (companion to place_device for cleanup).
 // ---------------------------------------------------------------------------
 export function buildDeleteActor({ identifier }) {

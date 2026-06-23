@@ -14,6 +14,7 @@ import {
   buildSetActorTransform,
   buildGetSceneGraph,
   buildDeleteActor,
+  buildCheckValidation,
 } from './src/editor-tools.js';
 import {
   buildListAssets,
@@ -307,6 +308,19 @@ server.tool(
   async ({ identifier }) => runEditorTool(buildDeleteActor({ identifier }))
 );
 
+// Tool: check_validation (read-only)
+server.tool(
+  'check_validation',
+  'Run UEFN data validation over the open level\'s actors and report pass/fail + per-actor messages WITHOUT a GUI build/Play. Read-only. Uses FortEditorValidatorSubsystem.is_object_valid (same validators the GUI runs, incl. asset-reference restrictions) with no message-log side effects. Returns {passed, valid_count, invalid_count, invalid:[{label,class,errors,warnings}]}. The build loop should call this to self-check: passed==true / invalid_count==0 means the level is clean. The usual failure is a FortStaticMeshActor referencing a disallowed raw mesh — re-place that content as a CP_*_C prop via place_prop.',
+  {
+    filter: z.string().optional().describe('Case-insensitive substring to limit which actors are validated (matched on label or class)'),
+    includeValid: z.boolean().optional().describe('Also list the actors that passed (default false; only invalid actors are detailed)'),
+    limit: z.number().optional().describe('Max actors to detail per bucket (default 200)'),
+  },
+  async ({ filter, includeValid, limit }) =>
+    runEditorTool(buildCheckValidation({ filter, includeValid, limit }), 120)
+);
+
 // ===========================================================================
 // Asset / prop / property toolset (UEFN-246) — run_editor_python wrappers.
 // Place Fortnite static-mesh content (galleries, prop sets, environment meshes)
@@ -317,11 +331,11 @@ server.tool(
 // Tool: list_assets (read-only)
 server.tool(
   'list_assets',
-  'Search the UEFN asset registry for content (static meshes, galleries, prop sets, materials, blueprints) by path, keyword, and class. Read-only. Defaults to StaticMesh under /Game. Returns name, package path, class, and a load_path to pass to place_prop. Useful Fortnite content roots: /Game/Creative/Sets (galleries/prop sets: GrayBox floors+walls, PropSets/Primitives shapes), /Game/Environments (13k+ meshes), /Game/Athena (props).',
+  'Search the UEFN asset registry for placeable creative-prop blueprints by path, keyword, and class. Read-only. Defaults to BlueprintGeneratedClass under /Game/Creative/Sets — these are the VALID props place_prop spawns (CP_*_C, themed-set BPs). Returns name, package path, class, and a place-ready load_path (the CP_*_C class path). Useful prop roots: /Game/Creative/Sets/PropSets/Primitives (basic shapes: cube/cone/cylinder/pyramid/sphere), /Game/Creative/Sets/Glass | GrayBox | ArtDeco_Bank | PrincessCastle | MilitaryBase (themed sets). Pass assetClass="StaticMesh" to inspect raw meshes (NOT directly placeable — they fail validation), or another class ("Material", "SkeletalMesh") to widen.',
   {
-    path: z.string().optional().describe('Asset registry package path to search under (default "/Game")'),
+    path: z.string().optional().describe('Asset registry package path to search under (default "/Game/Creative/Sets")'),
     keyword: z.string().optional().describe('Case-insensitive substring matched against asset name or path'),
-    assetClass: z.string().optional().describe('Asset class to filter by (default "StaticMesh"; e.g. "Blueprint", "Material", "SkeletalMesh"). Empty string = any class.'),
+    assetClass: z.string().optional().describe('Asset class to filter by (default "BlueprintGeneratedClass" = placeable props; e.g. "StaticMesh", "Material", "SkeletalMesh"). Empty string = any class.'),
     limit: z.number().optional().describe('Max assets to return (default 50)'),
   },
   async ({ path, keyword, assetClass, limit }) =>
@@ -331,9 +345,9 @@ server.tool(
 // Tool: place_prop (MUTATING)
 server.tool(
   'place_prop',
-  'Spawn a StaticMesh asset (Fortnite prop / gallery mesh / environment mesh) as an actor in the open UEFN level at a location/rotation/scale, returning the new actor. MUTATING. Use an asset path from list_assets (package path ".../Foo" or object path ".../Foo.Foo"). The spawned actor is a FortStaticMeshActor. Remove placements with delete_actor.',
+  'Spawn a VALID creative prop (a CP_*_C blueprint class) into the open UEFN level at a location/rotation/scale, returning the new actor. MUTATING. Use a load_path from list_assets (a prop blueprint class path like "/Game/Creative/Sets/.../CP_Foo.CP_Foo_C"; a plain package path ".../CP_Foo" is also accepted and ".<obj>_C" is appended). Spawned via spawn_actor_from_class so the placement passes UEFN validation. NOTE: a raw StaticMesh path is REFUSED — placing a bare mesh creates a FortStaticMeshActor that fails validation (disallowed direct mesh reference); pick the CP_*_C prop that wraps the mesh instead. Remove placements with delete_actor; verify with check_validation.',
   {
-    assetPath: z.string().describe('StaticMesh asset path (package ".../Foo" or object ".../Foo.Foo")'),
+    assetPath: z.string().describe('Creative-prop blueprint class path (object ".../CP_Foo.CP_Foo_C" or package ".../CP_Foo")'),
     location: z.array(z.number()).length(3).optional().describe('World location [x, y, z] (default [0,0,0])'),
     rotation: z.array(z.number()).length(3).optional().describe('Rotation [pitch, yaw, roll] in degrees (default [0,0,0])'),
     scale: z.array(z.number()).length(3).optional().describe('3D scale [x, y, z] (default unchanged)'),
