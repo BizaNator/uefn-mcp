@@ -99,22 +99,36 @@ flow, with EXACTLY which steps are relay/tag-automatable vs vision-only:
    generates the VerseClass assets to disk
    (`/<proj>/_Verse.Verse-scripts-<FOLDER>-<class> [VerseClass]`, visible in the
    AssetRegistry). NO vision click needed for this.
-7. **Place the Verse device — VISION-ONLY (relay-spawn does NOT work).** KEY
-   FINDING (2026-06-23): after `compile_project` the generated `VerseClass`
-   loads via `load_object`/`load_class` (no `_C`), but is a bare script class
-   (no Actor super) → `spawn_actor_from_class` rejects it
-   ("Cannot nativize 'Class' as 'ActorClass'"). You CAN relay-spawn the generic
-   wrapper `/CRD_VerseDevices/VerseDevice.VerseDevice_C`, but its binding to a
-   specific VerseClass is in private serialized data NOT exposed to the Python
-   API (not in `ToyOptionsComponent_C`, not a reflected editor property). So
-   binding a placed Verse device to its logic is still **drag-from-Content-
-   Browser (vision)** — confirms UEFN-256's blocker. `compile_project`
-   generating the VerseClass does NOT make it relay-placeable.
-8. **Launch playtest = `cu_hotkey ["alt","p"]` (Alt+P).** Push Verse =
-   **F6** (`cu_hotkey ["F6"]`); F5 = Refresh Selection. `push_verse_changes`
-   (:1962) and F6 both require a RUNNING playtest — they hang/error with no
-   session.
-9. **Publish — VISION-ONLY** (in-editor publish modal / Creator Portal).
+7. **Place the Verse device — VISION (drag-in), PROVEN RELIABLE RECIPE
+   (2026-06-23).** The generated `VerseClass` is a bare script class (no Actor
+   super) → not relay-spawnable (`spawn_actor_from_class` rejects it; the generic
+   `VerseDevice_C` wrapper's binding is private serialized data). Dragging the
+   asset from the Content Browser is what mints the bound `VerseDevice_C` actor.
+   **The drag-in WORKS via a single `cu_drag`** — full recipe in the "Proven CU
+   recipes" section below. Verify success by actor count + class
+   (`VerseDevice_C` actor whose label contains your device name) and
+   `check_validation` (stays clean). Because of tag-discovery (step 4) there is
+   NO @editable binding step — once the `VerseDevice_C` exists it just works.
+8. **Launch playtest = `cu_hotkey ["alt","p"]` (Alt+P) — PROVEN.** Click the
+   viewport first to focus it, then Alt+P. Spin-up ~60-90s (Fortnite load
+   screen → "Game in Progress" + spawned character). Confirm via
+   `get_session_diagnostics` (Match State EnteringMap→WaitingToStart→InProgress
+   in FortniteGame.log = it ran) and a `cu_screenshot`. Push Verse = **F6**
+   (`cu_hotkey ["F6"]`); F5 = Refresh Selection. `push_verse_changes` (:1962)
+   and F6 both require a RUNNING playtest. **Stop cleanly:** the editor toolbar's
+   stop control flips "Game in Progress" → "Session Disconnected" / "Launch
+   Session" — that's the graceful stop (better than killing FortniteClient).
+9. **Publish — VISION + WEB PORTAL boundary (mapped 2026-06-23).** In-editor:
+   **Project ▾** toolbar dropdown → CREATOR PORTAL section has *Upload to Private
+   Version…* (enabled — cooks+uploads a private/draft build), *Manage Team…*,
+   *Publish Project…* (**GREYED/DISABLED** until the project is registered as a
+   published island in the Creator Portal), and *Open Creator Portal…* (opens
+   create.fortnite.com). **The in-editor flow ENDS at "Upload to Private
+   Version".** Getting an island CODE requires the web Creator Portal
+   (create.fortnite.com) to register/publish the island — do NOT force web auth
+   from the agent. So: Upload to Private Version (in-editor, automatable via the
+   menu recipe) → register/publish island on create.fortnite.com (human/web) →
+   "Publish Project…" then unlocks in-editor.
 
 **Validation gotcha:** Alt+P pops "Run Validation Fix-up?" if ANY actor fails
 validation. Raw `FortStaticMeshActor`s (pre-fix lesson props) fail
@@ -122,8 +136,56 @@ AssetReferenceRestrictions and BLOCK the whole-project playtest. CP_*_C props +
 BP_Creative_*_C devices validate clean. Don't blind-click "Run Fix-up" (it can
 mutate other scenes) — clean the offending actors or playtest a clean project.
 
-**Net automation verdict:** steps 1-6 + the hotkeys are fully relay/tag/CU-
-automatable. Vision is required ONLY for (7) the Verse-device drag-in binding and
-(9) publish. The earlier hope that compile_project makes the device relay-
-spawnable is DISPROVEN — it generates the VerseClass but not a bindable
-placeable actor.
+**Net automation verdict:** steps 1-8 are fully relay/tag/CU-automatable
+end-to-end (drag-in + Alt+P playtest both PROVEN via CU). Only the public
+*Publish* (island code) needs the web Creator Portal. compile_project generates
+the VerseClass but not a bindable placeable actor — the drag-in is what binds it.
+
+## ★ Proven CU recipes for Slate (THE reusable techniques, 2026-06-23)
+The CU bridge (:8766) tools — `cu_screenshot`/`cu_click`/`cu_move`/`cu_drag`/
+`cu_key`/`cu_hotkey`/`cu_type` — drive the desktop at 1920x1080. Screenshots are
+large; crop with `region:[x,y,w,h]` and save/inspect a PNG. Driver:
+`python3 /tmp/wl/mcp.py <tool> '<json>'` (also `raw.py` to save screenshot PNGs).
+
+### Recipe A — DRAG the compiled Verse device into the level (PROVEN)
+1. **Navigate the Content Browser to the device** (persistent panel — click+
+   screenshot is safe here, NOT a dropdown):
+   - Expand the project content node in the source tree (bottom-left, e.g.
+     "PipelineBuild Collection" → `All > PipelineBuild > Verse`).
+   - Click the **Verse** folder, then click the **search box** ("Search Verse")
+     and `cu_type` the device name (e.g. `working_loop`). The search is recursive
+     → the `working_loop_device` **Verse Class** asset (cube icon) appears as the
+     single result.
+2. **Single `cu_drag`** from the asset thumbnail center to the viewport center,
+   e.g. `cu_drag {x1:<asset>,y1:<asset>,x2:450,y2:350,duration:1.2}`. One
+   mouse-down→move→up. A ~1.2s duration lets UEFN register the drop and mint the
+   `VerseDevice_C` wrapper. (Logic device — drop location is irrelevant for
+   tag-discovery.)
+3. **Verify by API, not vision:** actor count +1 and a new `VerseDevice_C` actor
+   whose label contains the device name; `check_validation` stays clean. This is
+   far more reliable than reading the viewport.
+
+### Recipe B — Slate menus/dropdowns (auto-dismiss workaround, PROVEN)
+UEFN Slate dropdowns auto-dismiss between a `cu_click` and a *separate* later
+`cu_screenshot`. The fix that WORKS: **fire the click and the screenshot in ONE
+shell command with no wait between** so the menu is still open when captured, e.g.
+`python3 mcp.py cu_click '{...}' >/dev/null 2>&1 ; python3 raw.py cu_screenshot '{"region":[...]}'`.
+Then read coords off that crop and click items in subsequent paired commands.
+- Use **full-desktop coordinates** for clicks (a region crop's local coords are
+  NOT desktop coords — scale them back: desktop = region_origin + crop_xy).
+- `cu_move` to an item first, then `cu_click` the same point (hover then click)
+  improves Slate hit registration.
+- Keyboard-nav (`cu_key` enter/tab/arrows) is UNRELIABLE on these menus — Tab
+  opened the chat overlay, Enter didn't activate a hover-highlighted item. Prefer
+  precise move+click on the menu item over keyboard-nav.
+- The in-session Esc menu ("End Game"/"Respawn"/"Island settings") is a stable
+  overlay; to STOP a playtest cleanly, prefer the **editor toolbar stop control**
+  (flips to "Session Disconnected") over the in-session End Game button (its
+  hit-rect is finicky) or over killing the FortniteClient process.
+
+### Recipe C — Publish menu (Project ▾ dropdown)
+Click the **Project ▾** toolbar button, capture in the same command (Recipe B).
+The CREATOR PORTAL section: *Upload to Private Version…* (enabled) is the
+in-editor endpoint; *Publish Project…* is greyed until the island is registered
+on create.fortnite.com; *Open Creator Portal…* opens the web portal. Island code
+= web portal step (don't force web auth from the agent).
