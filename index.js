@@ -15,6 +15,15 @@ import {
   buildGetSceneGraph,
   buildDeleteActor,
 } from './src/editor-tools.js';
+import {
+  buildListAssets,
+  buildPlaceProp,
+  buildGetActorProperties,
+  buildSetActorProperty,
+  buildDuplicateActor,
+  buildSetActorFolder,
+  buildSaveEditor,
+} from './src/asset-tools.js';
 import { CONFIG } from './src/config.js';
 
 // Shared helper for the editor-automation tools: run a Python snippet in the
@@ -296,6 +305,102 @@ server.tool(
     identifier: z.string().describe('Actor label, full object path, or internal name'),
   },
   async ({ identifier }) => runEditorTool(buildDeleteActor({ identifier }))
+);
+
+// ===========================================================================
+// Asset / prop / property toolset (UEFN-246) — run_editor_python wrappers.
+// Place Fortnite static-mesh content (galleries, prop sets, environment meshes)
+// and read/write arbitrary actor properties via UE reflection. Companion to the
+// device toolset above. Validated against live HYDRA editor (UE 5.8) 2026-06-22.
+// ===========================================================================
+
+// Tool: list_assets (read-only)
+server.tool(
+  'list_assets',
+  'Search the UEFN asset registry for content (static meshes, galleries, prop sets, materials, blueprints) by path, keyword, and class. Read-only. Defaults to StaticMesh under /Game. Returns name, package path, class, and a load_path to pass to place_prop. Useful Fortnite content roots: /Game/Creative/Sets (galleries/prop sets: GrayBox floors+walls, PropSets/Primitives shapes), /Game/Environments (13k+ meshes), /Game/Athena (props).',
+  {
+    path: z.string().optional().describe('Asset registry package path to search under (default "/Game")'),
+    keyword: z.string().optional().describe('Case-insensitive substring matched against asset name or path'),
+    assetClass: z.string().optional().describe('Asset class to filter by (default "StaticMesh"; e.g. "Blueprint", "Material", "SkeletalMesh"). Empty string = any class.'),
+    limit: z.number().optional().describe('Max assets to return (default 50)'),
+  },
+  async ({ path, keyword, assetClass, limit }) =>
+    runEditorTool(buildListAssets({ path, keyword, assetClass, limit }), 90)
+);
+
+// Tool: place_prop (MUTATING)
+server.tool(
+  'place_prop',
+  'Spawn a StaticMesh asset (Fortnite prop / gallery mesh / environment mesh) as an actor in the open UEFN level at a location/rotation/scale, returning the new actor. MUTATING. Use an asset path from list_assets (package path ".../Foo" or object path ".../Foo.Foo"). The spawned actor is a FortStaticMeshActor. Remove placements with delete_actor.',
+  {
+    assetPath: z.string().describe('StaticMesh asset path (package ".../Foo" or object ".../Foo.Foo")'),
+    location: z.array(z.number()).length(3).optional().describe('World location [x, y, z] (default [0,0,0])'),
+    rotation: z.array(z.number()).length(3).optional().describe('Rotation [pitch, yaw, roll] in degrees (default [0,0,0])'),
+    scale: z.array(z.number()).length(3).optional().describe('3D scale [x, y, z] (default unchanged)'),
+    label: z.string().optional().describe('Optional actor label to assign'),
+  },
+  async ({ assetPath, location, rotation, scale, label }) =>
+    runEditorTool(buildPlaceProp({ assetPath, location, rotation, scale, label }), 60)
+);
+
+// Tool: get_actor_properties (read-only)
+server.tool(
+  'get_actor_properties',
+  "Reflection-based dump of an actor's editor properties (by label/path/name). Read-only. Probes every property exposed via get_editor_property and returns those that serialize cleanly (scalars, vectors, names, object refs). Use to discover settable property names for set_actor_property. Optionally filter property names by substring.",
+  {
+    identifier: z.string().describe('Actor label, full object path, or internal name'),
+    filter: z.string().optional().describe('Case-insensitive substring to filter property names'),
+  },
+  async ({ identifier, filter }) => runEditorTool(buildGetActorProperties({ identifier, filter }))
+);
+
+// Tool: set_actor_property (MUTATING)
+server.tool(
+  'set_actor_property',
+  'Set one editor property on an actor via UE reflection (by label/path/name). MUTATING. Generalizes set_actor_transform to any property exposed via get/set_editor_property. Arrays of length 3 are coerced to Vector/Rotator to match the property type. Returns before/after values. Discover property names with get_actor_properties.',
+  {
+    identifier: z.string().describe('Actor label, full object path, or internal name'),
+    property: z.string().describe('Property name (snake_case as shown by get_actor_properties, e.g. "hidden")'),
+    value: z.any().describe('New value (scalar, string, bool, or [x,y,z] for Vector/Rotator properties)'),
+  },
+  async ({ identifier, property, value }) =>
+    runEditorTool(buildSetActorProperty({ identifier, property, value }))
+);
+
+// Tool: duplicate_actor (MUTATING)
+server.tool(
+  'duplicate_actor',
+  'Duplicate an existing actor in the open UEFN level (by label/path/name), optionally offset and relabeled. MUTATING. Useful for laying out repeated scene elements. Returns the new actor details.',
+  {
+    identifier: z.string().describe('Actor label, full object path, or internal name to duplicate'),
+    offset: z.array(z.number()).length(3).optional().describe('Location offset [x, y, z] from the original (default [0,0,0])'),
+    label: z.string().optional().describe('Optional label for the duplicate'),
+  },
+  async ({ identifier, offset, label }) =>
+    runEditorTool(buildDuplicateActor({ identifier, offset, label }))
+);
+
+// Tool: set_actor_folder (MUTATING)
+server.tool(
+  'set_actor_folder',
+  'Move an actor into an outliner folder for scene grouping (by label/path/name). MUTATING. Folder paths use "/" separators (e.g. "ButtonRoom/Props"). Returns the actor and folder.',
+  {
+    identifier: z.string().describe('Actor label, full object path, or internal name'),
+    folder: z.string().describe('Outliner folder path (e.g. "ButtonRoom/Props")'),
+  },
+  async ({ identifier, folder }) => runEditorTool(buildSetActorFolder({ identifier, folder }))
+);
+
+// Tool: save_editor (MUTATING — persists the open level; OPT-IN)
+server.tool(
+  'save_editor',
+  'Save all dirty map + content packages in the open UEFN editor silently (EditorLoadingAndSavingUtils.save_dirty_packages), avoiding the blocking "Select Content to Save" modal that can freeze the editor/relay after placements. MUTATING — this persists the currently open LEVEL, so do NOT call it during a shared/corpus session where the level must stay untouched. Use after a batch of placements when you intend to keep them.',
+  {
+    saveMapPackages: z.boolean().optional().describe('Save dirty map (level) packages (default true)'),
+    saveContentPackages: z.boolean().optional().describe('Save dirty content packages (default true)'),
+  },
+  async ({ saveMapPackages, saveContentPackages }) =>
+    runEditorTool(buildSaveEditor({ saveMapPackages, saveContentPackages }))
 );
 
 // Tool: take_screenshot (viewport capture so an agent can SEE the level)
