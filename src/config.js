@@ -8,6 +8,11 @@ const L = (...p) => join(homedir(), 'AppData', 'Local', ...p);
 const UEFN_LOGS = process.env.UEFN_LOG_DIR || L('UnrealEditorFortnite', 'Saved', 'Logs');
 const FN_LOGS = process.env.FORTNITE_LOG_DIR || L('FortniteGame', 'Saved', 'Logs');
 
+// ── Relay / bridge host:port overrides ─────────────────────────────────────
+// UEFN_RELAY_HOST / UEFN_RELAY_PORT  — in-editor Python relay (uefn_pyrelay.py)
+// CU_BRIDGE_HOST  / CU_BRIDGE_PORT   — Computer-Use desktop bridge (uefn_cu_bridge.py)
+// VERSE_WORKFLOW_HOST / VERSE_WORKFLOW_PORT — native Verse Workflow build server
+
 // All log sources we scan. Each entry: a directory + a filename matcher. UEFN
 // rotates logs (UnrealEditorFortnite.log -> _2.log -> backups), so we resolve the
 // NEWEST matching file by mtime at read time rather than hardcoding one path —
@@ -21,16 +26,37 @@ export const SOURCES = {
 };
 
 export const CONFIG = {
+  // Verse source root: error paths that begin with this prefix are shortened to
+  // relative paths in the `file` field. Override for non-default UEFN projects.
   projectRoot: process.env.UEFN_PROJECT_ROOT ||
     'C:/GameDev/P4/bizanator_Eros_Dev_2540/UEFN/CityOfBrains/Plugins/CityOfBrains/Content/Verse/',
+
   watchTimeout: 120_000,
   maxScanLines: 50_000,
+
   // The running UEFN editor hosts the Verse Workflow Server (build/push) here.
   // Override host/port for remote or non-default setups (e.g. the HYDRA host).
   verseWorkflow: {
     host: process.env.VERSE_WORKFLOW_HOST || '127.0.0.1',
     port: Number(process.env.VERSE_WORKFLOW_PORT) || 1962,
   },
+
+  // In-editor Python relay (uefn_pyrelay.py). Override for remote HYDRA setups.
+  relay: {
+    host: process.env.UEFN_RELAY_HOST || '127.0.0.1',
+    port: Number(process.env.UEFN_RELAY_PORT) || 8765,
+  },
+
+  // Standalone Computer-Use bridge (uefn_cu_bridge.py). Override for remote use.
+  cuBridge: {
+    host: process.env.CU_BRIDGE_HOST || '127.0.0.1',
+    port: Number(process.env.CU_BRIDGE_PORT) || 8766,
+  },
+
+  // Directory where viewport screenshots are written (shared between Node and
+  // the in-editor Python relay so both sides can see the file). Must be a path
+  // accessible from the UEFN editor host. Forward slashes work on Windows too.
+  shotsDir: process.env.UEFN_SHOTS_DIR || 'A:/BrainDeadPipeline/rexec/shots',
 };
 
 /** Resolve the newest existing file for a source key (by mtime), or null. */
