@@ -178,7 +178,8 @@ export async function captureDeviceDetailsPanels(opts = {}) {
         if (shot.base64 === prevB64) break; // panel stopped scrolling
         prevB64 = shot.base64;
         n += 1;
-        const fileName = String(n).padStart(2, '0') + '.png';
+        // Descriptive, SEO-friendly file name (not 01.png): <slug>-details-panel-N.png.
+        const fileName = `${slug}-details-panel-${n}.png`;
         writeFileSync(`${nasDir}\\${fileName}`, Buffer.from(shot.base64, 'base64'));
         summary.images++;
         // scroll down inside the panel for the next slice
