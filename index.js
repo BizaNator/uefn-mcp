@@ -35,6 +35,8 @@ import {
   buildSetActorFolder,
   buildSaveEditor,
 } from './src/asset-tools.js';
+import { renderDeviceThumbnails } from './src/device-icons.js';
+import { captureDeviceDetailsPanels } from './src/device-panels.js';
 import { CONFIG } from './src/config.js';
 
 // Shared helper for the editor-automation tools: run a Python snippet in the
@@ -559,6 +561,61 @@ server.tool(
     duration: z.number().optional().describe('Drag duration in seconds (default 0.25)'),
   },
   async ({ x1, y1, x2, y2, button, duration }) => cuDrag({ x1, y1, x2, y2, button, duration })
+);
+
+// ===========================================================================
+// Device-art capture toolset — export UEFN device/character content-drawer
+// ICONS and device DETAILS-panel screenshots straight from the live editor.
+// Fills the gap the pak extractor misses (classic editor-rendered devices whose
+// icons live under a pak path it doesn't scan). Requires the relay armed
+// (project loaded) + the CU bridge running; writes PNGs to the verseisland NAS
+// drop zone the BRAINZ ingest normalizes. See src/device-icons.js / device-panels.js.
+// ===========================================================================
+
+// Tool: render_device_thumbnail (device/character content-drawer icons -> alpha PNG)
+server.tool(
+  'render_device_thumbnail',
+  'Capture UEFN device (or character/outfit) content-drawer ICONS as alpha-preserved PNGs, straight from the live editor — the clean path for the classic editor-rendered creative devices (button, trigger, hud_message, score_manager, item_granter, speaker, matchmaking_portal, teleporter, …) whose icon textures the pak extractor misses. PRIMARY path: finds each device\'s content-drawer icon Texture2D and renders it to a render target via the engine Widget3DPassThrough materials, reconstructing true 8-bit alpha with a 3-pass composite (shipped textures have no editor source art, so a plain texture export writes nothing). Writes T-Icon-Device-<Name>.png (or T-Icon-Character-<Name>.png) to the verseisland NAS drop zone (device-icons\\ / character-icons\\) that the BRAINZ ingest normalizes into data/media/fn-icons. Idempotent (skips existing unless force). Requires the editor relay armed (project loaded) and asset-extractor/extract.env with SMB_*/OUT_ROOT. class="character" walks each AthenaCharacterItemDefinition\'s dependencies to its icon texture (complements pak-extracted character icons).',
+  {
+    class: z.enum(['device', 'character']).optional().describe('Icon class to capture (default "device")'),
+    filter: z.string().optional().describe('Case-insensitive substring to limit which devices/characters are captured'),
+    limit: z.number().optional().describe('Max icons to render this run (default: all matched)'),
+    resolution: z.number().optional().describe('Override output square size in px (default: the texture\'s native size)'),
+    force: z.boolean().optional().describe('Re-render icons that already exist on the NAS (default false = skip existing)'),
+    dryRun: z.boolean().optional().describe('List what would be rendered without rendering or touching the NAS'),
+    timeout: z.number().optional().describe('Per-icon render timeout in seconds (default 60)'),
+  },
+  async ({ class: cls, filter, limit, resolution, force, dryRun, timeout }) => {
+    try {
+      return await renderDeviceThumbnails({ class: cls, filter, limit, resolution, force, dryRun, timeout });
+    } catch (err) {
+      return { content: [{ type: 'text', text: `Error: ${err.message}` }], isError: true };
+    }
+  }
+);
+
+// Tool: capture_device_details_panel (settings-panel screenshots for tutorials/site)
+server.tool(
+  'capture_device_details_panel',
+  'Screenshot each creative device\'s DETAILS panel (its user-facing device options/settings UI) for tutorials and the site. Places the device far out in the level, selects it so the pinned far-right Details panel shows its options, screenshots that region via the Computer-Use bridge, scrolls to capture long panels as multiple numbered images, then deletes the spawned actor. Writes device-panels\\<device-slug>\\NN.png to the verseisland NAS. MUTATING (places + always deletes one actor per device, far from the play area; never saves the level). Requires the editor relay armed, the CU bridge running (uefn_cu_bridge.py :8766), and the Details panel pinned to the far right. Assumes a fixed far-right region — override panelWidth/panelX/topY/bottomMargin if the layout differs.',
+  {
+    filter: z.string().optional().describe('Case-insensitive substring to limit which device classes are captured'),
+    limit: z.number().optional().describe('Max devices to capture this run'),
+    panelWidth: z.number().optional().describe('Width in px of the far-right Details region (default 470)'),
+    panelX: z.number().optional().describe('Left X of the region (default: screen width - panelWidth)'),
+    topY: z.number().optional().describe('Top Y of the region (default 96)'),
+    bottomMargin: z.number().optional().describe('Bottom margin in px (default 48)'),
+    maxImages: z.number().optional().describe('Max scrolled images per device (default 6; stops early when the panel stops changing)'),
+    scrollAmount: z.number().optional().describe('Wheel clicks per scroll step, negative = down (default -8)'),
+    dryRun: z.boolean().optional().describe('List target devices + the capture region without placing or screenshotting'),
+  },
+  async ({ filter, limit, panelWidth, panelX, topY, bottomMargin, maxImages, scrollAmount, dryRun }) => {
+    try {
+      return await captureDeviceDetailsPanels({ filter, limit, panelWidth, panelX, topY, bottomMargin, maxImages, scrollAmount, dryRun });
+    } catch (err) {
+      return { content: [{ type: 'text', text: `Error: ${err.message}` }], isError: true };
+    }
+  }
 );
 
 // Start the server
