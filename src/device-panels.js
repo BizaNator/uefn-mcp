@@ -131,12 +131,18 @@ export async function captureDeviceDetailsPanels(opts = {}) {
   const region = [panelX, topY, panelWidth, Math.max(200, H - topY - bottomMargin)];
   const scrollAt = { x: panelX + Math.floor(panelWidth / 2), y: topY + Math.floor((H - topY - bottomMargin) / 2) };
 
-  // Enumerate target devices.
-  const en = await runEditorPython(buildListDeviceClassesLite({ filter }), { timeoutMs: 90000 });
-  if (!en.ok) {
-    return { content: [{ type: 'text', text: JSON.stringify({ error: 'enumerate failed', detail: en }, null, 2) }], isError: true };
+  // Target devices: an explicit {slug, load_path} list (e.g. the digest-driven
+  // sweep) takes precedence; otherwise enumerate /Game/Creative/Devices BPs.
+  let devices;
+  if (Array.isArray(opts.devices) && opts.devices.length) {
+    devices = opts.devices.map((d) => ({ name: d.name || d.slug, load_path: d.load_path, slug: d.slug }));
+  } else {
+    const en = await runEditorPython(buildListDeviceClassesLite({ filter }), { timeoutMs: 90000 });
+    if (!en.ok) {
+      return { content: [{ type: 'text', text: JSON.stringify({ error: 'enumerate failed', detail: en }, null, 2) }], isError: true };
+    }
+    devices = (en.result && en.result.devices) || [];
   }
-  let devices = (en.result && en.result.devices) || [];
   if (limit) devices = devices.slice(0, limit);
 
   const nas = loadNasConfig();
@@ -151,9 +157,9 @@ export async function captureDeviceDetailsPanels(opts = {}) {
     return { content: [{ type: 'text', text: JSON.stringify({ error: 'NAS not mapped', detail: mapped.error }, null, 2) }], isError: true };
   }
 
-  const summary = { total: devices.length, captured: 0, images: 0, failed: 0, region, nas_root: nasRoot, failures: [] };
+  const summary = { total: devices.length, captured: 0, images: 0, failed: 0, region, panelX, panelWidth, nas_root: nasRoot, failures: [] };
   for (const d of devices) {
-    const slug = slugify(d.name);
+    const slug = d.slug || slugify(d.name);
     const nasDir = `${nasRoot}\\${slug}`;
     let placed = null;
     try {
@@ -163,7 +169,7 @@ export async function captureDeviceDetailsPanels(opts = {}) {
       }
       placed = pr.result.path;
       try { mkdirSync(nasDir, { recursive: true }); } catch { /* exists */ }
-      await sleep(700); // let the Details panel populate
+      await sleep(800); // let the Details panel populate (no Escape — it deselects)
 
       let n = 0; let prevB64 = '';
       for (let i = 0; i < maxImages; i++) {
