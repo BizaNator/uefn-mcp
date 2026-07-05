@@ -45,12 +45,34 @@ const _HERE = dirname(fileURLToPath(import.meta.url));
 const COMBINE_PY = join(_HERE, '..', 'device_icon_combine.py');
 const PY_EXE = process.env.ICON_PYTHON || 'C:/Users/Home/miniconda3/python.exe';
 
-const STAGE = {
-  device: process.env.DEVICE_ICON_STAGE || 'A:/BrainDeadPipeline/rexec/device-icons',
-  character: process.env.CHARACTER_ICON_STAGE || 'A:/BrainDeadPipeline/rexec/character-icons',
+// Palette-category config. `device` uses the icon-texture-name scan; the rest are
+// DEFINITION-driven (walk each placeable definition's dependencies to its icon
+// Texture2D). All share the same 3-pass texture render + host alpha composite.
+// Each: filePrefix (→ T-Icon-<Cat>-<Name>.png so the BRAINZ ingest normalizes),
+// nasDir (assets\raw\<dir>\), and for def categories the def class + name/path
+// scoping. NOTE: BR cosmetic outfits (AthenaCharacterItemDefinition) are a
+// SEPARATE category from the UEFN-spawnable NPC `character` set (FortTandem-
+// CharacterData) — they land in distinct dirs by owner request.
+const CATEGORIES = {
+  device: { mode: 'device-texture', filePrefix: 'T-Icon-Device-', nasDir: 'device-icons' },
+  outfit: {
+    mode: 'def', defClass: 'AthenaCharacterItemDefinition', namePrefixes: ['CID_', 'Character_'],
+    filePrefix: 'T-Icon-Outfit-', nasDir: 'outfit-icons',
+  },
+  character: {
+    mode: 'def', defClass: 'FortTandemCharacterData', namePrefixes: ['NPCCharacterData_', 'TandemCharacterData_', 'Character'],
+    filePrefix: 'T-Icon-Character-', nasDir: 'character-icons',
+  },
+  companion: {
+    // Cosmetic companion pets ship clean UI icons under /CosmeticCompanions.
+    mode: 'texture-path', pathFilter: '/CosmeticCompanions', nameContains: 'companion',
+    filePrefix: 'T-Icon-Companion-', nasDir: 'companion-icons',
+  },
 };
-const NAS_SUBDIR = { device: 'device-icons', character: 'character-icons' };
-const FILE_PREFIX = { device: 'T-Icon-Device-', character: 'T-Icon-Character-' };
+
+function stageRootFor(cat) {
+  return (process.env.ICON_STAGE_ROOT || 'A:/BrainDeadPipeline/rexec') + '/' + CATEGORIES[cat].nasDir;
+}
 
 // ---------------------------------------------------------------------------
 // Python builders (run inside the live editor via the relay).
@@ -71,44 +93,80 @@ RESULT = {"count": len(_out), "icons": _out}
 `;
 }
 
+/** Enumerate icon Texture2D assets under a package path (name-contains filter). */
+export function buildEnumerateTexturePath({ pathFilter, nameContains = '' }) {
+  const pf = JSON.stringify(pathFilter);
+  const nc = JSON.stringify((nameContains || '').toLowerCase());
+  return `
+import unreal
+ar = unreal.AssetRegistryHelpers.get_asset_registry()
+_nc = ${nc}
+_assets = ar.get_assets(unreal.ARFilter(class_names=["Texture2D"], recursive_classes=True, package_paths=[${pf}], recursive_paths=True))
+_out = []
+for _a in _assets:
+    _n = str(_a.asset_name); _ln = _n.lower()
+    if "icon" not in _ln:
+        continue
+    if _nc and _nc not in _ln and _nc not in str(_a.package_name).lower():
+        continue
+    _out.append({"name": _n, "package": str(_a.package_name)})
+RESULT = {"count": len(_out), "icons": _out}
+`;
+}
+
 /**
- * Enumerate character/outfit content-drawer icon textures by walking each
- * AthenaCharacterItemDefinition's dependencies to its icon Texture2D. Optional
- * name substring filter keeps the (large) def set bounded.
+ * Generalized definition-driven icon enumerator: walk each placeable definition's
+ * asset dependencies to its content-drawer icon Texture2D (prefer the large "-L"
+ * / icon-named variant). Drives every non-device category (outfit / character /
+ * wildlife / companion). `defClass` is the placeable definition class; optional
+ * `namePrefixes` and `pathFilter` scope the set; `filter` is a name substring.
  */
-export function buildEnumerateCharacterIcons({ filter = '', limit = 400 } = {}) {
+export function buildEnumerateDefIcons({ defClass, namePrefixes = [], pathFilter = '', filter = '', limit = 400 } = {}) {
+  const dc = JSON.stringify(defClass);
+  const pre = JSON.stringify(namePrefixes || []);
+  const pf = JSON.stringify(pathFilter || '');
   const f = JSON.stringify((filter || '').toLowerCase());
   const lim = Number.isFinite(limit) ? Math.max(1, Math.floor(limit)) : 400;
   return `
 import unreal
 ar = unreal.AssetRegistryHelpers.get_asset_registry()
 _opts = unreal.AssetRegistryDependencyOptions(include_hard_package_references=True, include_soft_package_references=True)
+_pre = ${pre}
+_pathf = ${pf}
 _flt = ${f}
-_defs = ar.get_assets(unreal.ARFilter(class_names=["AthenaCharacterItemDefinition"], recursive_classes=True))
-def _icon_tex(pkg, cid):
-    _best = None
+_arf = unreal.ARFilter(class_names=[${dc}], recursive_classes=True)
+if _pathf:
+    _arf = unreal.ARFilter(class_names=[${dc}], recursive_classes=True, package_paths=[_pathf], recursive_paths=True)
+_defs = ar.get_assets(_arf)
+def _icon_tex(pkg, key):
+    _best = None; _score = -1
     for _d in ar.get_dependencies(pkg, _opts):
         _ds = str(_d)
         for _da in ar.get_assets_by_package_name(unreal.Name(_ds)):
             if str(_da.asset_class_path.asset_name) != "Texture2D":
                 continue
-            _leaf = _ds.split("/")[-1]
-            _ll = _leaf.lower()
-            if "icon" in _ll or "-hid-" in _ll or cid.lower() in _ll or _ll.startswith("t-"):
-                # prefer the large "-L" variant
-                if _best is None or _leaf.endswith("-L") or _leaf.endswith("_L"):
-                    _best = (_leaf, _ds)
-    return _best
+            _leaf = _ds.split("/")[-1]; _ll = _leaf.lower()
+            _s = 0
+            if "icon" in _ll: _s += 5
+            if key.lower() in _ll: _s += 3
+            if "-hid-" in _ll or "preview" in _ll: _s += 2
+            if _ll.startswith("t-") or _ll.startswith("t_"): _s += 1
+            if _leaf.endswith("-L") or _leaf.endswith("_L"): _s += 2
+            if _leaf.endswith("_SM") or _leaf.endswith("-SM") or _ll.endswith("_sm"): _s -= 3
+            if _s > _score:
+                _score = _s; _best = (_leaf, _ds)
+    # require at least a weak icon signal so we don't grab a random material texture
+    return _best if _score >= 1 else None
 _out = []
 for _a in _defs:
-    _cid = str(_a.asset_name)
-    if not _cid.startswith("CID_") and not _cid.startswith("Character_"):
+    _nm = str(_a.asset_name)
+    if _pre and not any(_nm.startswith(p) for p in _pre):
         continue
-    if _flt and _flt not in _cid.lower():
+    if _flt and _flt not in _nm.lower():
         continue
-    _t = _icon_tex(str(_a.package_name), _cid)
+    _t = _icon_tex(str(_a.package_name), _nm)
     if _t:
-        _out.append({"name": _cid, "package": _t[1], "tex": _t[0]})
+        _out.append({"name": _nm, "package": _t[1], "tex": _t[0]})
     if len(_out) >= ${lim}:
         break
 RESULT = {"count": len(_out), "icons": _out}
@@ -235,16 +293,23 @@ else:
 // JS helpers.
 // ---------------------------------------------------------------------------
 
-/** Derive a clean device/character core name from an icon-texture asset name. */
-function iconCore(kind, assetName) {
+/** Derive a clean core name from a definition/icon asset name for a category. */
+function iconCore(cat, assetName) {
   let core = assetName;
-  if (kind === 'device') {
+  if (cat === 'device') {
     const m = assetName.match(/[Dd]evices?[_-](.+)$/);
     core = m ? m[1] : assetName;
-  } else {
-    // characters: strip a leading T-<Type>-HID-<num>- style prefix if present,
-    // else keep the CID name; the BRAINZ ingest does final slug normalization.
+  } else if (cat === 'outfit') {
     core = assetName.replace(/^CID[_-]/i, '').replace(/^Character[_-]/i, '');
+  } else if (cat === 'character') {
+    core = assetName.replace(/^NPCCharacterData[_-]/i, '').replace(/^TandemCharacterData[_-]/i, '').replace(/^Character[_-]/i, '');
+  } else if (cat === 'companion') {
+    core = assetName.replace(/^T[_-]UI[_-]Icon[_-]Companion[_-]Pet[_-]/i, '')
+      .replace(/^T[_-]UI[_-]Icon[_-]Companion[_-]/i, '')
+      .replace(/[_-]ui$/i, '').replace(/[_-]E$/i, '');
+  } else {
+    // wildlife + any future def category: use the definition name as-is.
+    core = assetName.replace(/^PID[_-]/i, '').replace(/^CP[_-]/i, '');
   }
   core = core.replace(/[_-](SM|EA|Beta)$/i, '');
   core = core.replace(/[_-]?icon$/i, '');
@@ -281,13 +346,22 @@ function runCombine(a, b, c, out) {
 // ---------------------------------------------------------------------------
 
 /**
- * Render device/character content-drawer icons to alpha PNGs on the NAS.
- * opts: { class:'device'|'character', filter, limit, resolution, force,
- *         dryRun, timeout }
+ * Render content-drawer icons for a placeable-palette category to alpha PNGs on
+ * the NAS. Categories: device (icon-texture scan) / outfit / character / wildlife
+ * / companion (definition-dependency scan). Panels are DEVICE-ONLY (see
+ * device-panels.js) — non-device categories are icons only.
+ * opts: { class, filter, limit, resolution, force, dryRun, timeout }
  * Returns an MCP tool result.
  */
 export async function renderDeviceThumbnails(opts = {}) {
-  const kind = opts.class === 'character' ? 'character' : 'device';
+  if (opts.class === 'wildlife') {
+    // FN wildlife creatures aren't separately-placeable palette items with icons —
+    // they're a Creature-Spawner DEVICE enum (ECreatureType), so the creature
+    // device icons (CreatureManager/Placer/Spawner) already cover the palette.
+    return { content: [{ type: 'text', text: JSON.stringify({ class: 'wildlife', skipped: true, reason: 'creatures are a Creature-Spawner device enum (ECreatureType), not separately-iconned placeable items; their palette entry is the creature DEVICE icon (already in device-icons).' }, null, 2) }] };
+  }
+  const cat = CATEGORIES[opts.class] ? opts.class : 'device';
+  const cfg = CATEGORIES[cat];
   const filter = (opts.filter || '').toLowerCase();
   const limit = Number.isFinite(opts.limit) ? Math.max(1, Math.floor(opts.limit)) : 0;
   const resolution = opts.resolution || null;
@@ -295,38 +369,36 @@ export async function renderDeviceThumbnails(opts = {}) {
   const dryRun = !!opts.dryRun;
   const perTimeout = (opts.timeout || 60) * 1000;
 
-  const stageRoot = STAGE[kind];
+  const stageRoot = stageRootFor(cat);
   const stageTmp = join(stageRoot, '_tmp').replace(/\\/g, '/');
   const stageFinal = join(stageRoot, 'final').replace(/\\/g, '/');
   try { mkdirSync(stageFinal, { recursive: true }); } catch { /* exists */ }
 
-  // 1. Enumerate icon textures inside the editor.
+  // 1. Enumerate icons inside the editor (per-category source).
   let enumCode;
-  if (kind === 'character') {
-    enumCode = buildEnumerateCharacterIcons({ filter, limit: limit || 400 });
-  } else {
-    enumCode = buildEnumerateDeviceIcons();
-  }
-  const en = await runEditorPython(enumCode, { timeoutMs: 180000 });
+  if (cfg.mode === 'device-texture') enumCode = buildEnumerateDeviceIcons();
+  else if (cfg.mode === 'texture-path') enumCode = buildEnumerateTexturePath({ pathFilter: cfg.pathFilter, nameContains: cfg.nameContains });
+  else enumCode = buildEnumerateDefIcons({ defClass: cfg.defClass, namePrefixes: cfg.namePrefixes, pathFilter: cfg.pathFilter, filter, limit: limit || 5000 });
+  const en = await runEditorPython(enumCode, { timeoutMs: 240000 });
   if (!en.ok) {
     return { content: [{ type: 'text', text: JSON.stringify({ error: 'enumerate failed', detail: en }, null, 2) }], isError: true };
   }
   let rows = (en.result && en.result.icons) || [];
-  if (kind === 'device' && filter) rows = rows.filter((r) => r.name.toLowerCase().includes(filter));
-  rows = dedupPreferLarge(kind, rows);
+  if (cfg.mode !== 'def' && filter) rows = rows.filter((r) => r.name.toLowerCase().includes(filter));
+  rows = dedupPreferLarge(cat, rows);
   rows.sort((a, b) => a.core.localeCompare(b.core));
   if (limit) rows = rows.slice(0, limit);
 
   const nas = loadNasConfig();
-  const nasDir = nas.outRoot ? `${nas.outRoot.replace(/[\\/]+$/, '')}\\${NAS_SUBDIR[kind]}` : '';
+  const nasDir = nas.outRoot ? `${nas.outRoot.replace(/[\\/]+$/, '')}\\${cfg.nasDir}` : '';
 
   if (dryRun) {
     return {
       content: [{
         type: 'text',
         text: JSON.stringify({
-          class: kind, planned: rows.length, nas_dir: nasDir || '(extract.env OUT_ROOT unset)',
-          sample: rows.slice(0, 30).map((r) => FILE_PREFIX[kind] + r.core + '.png'),
+          class: cat, planned: rows.length, nas_dir: nasDir || '(extract.env OUT_ROOT unset)',
+          sample: rows.slice(0, 30).map((r) => cfg.filePrefix + r.core + '.png'),
         }, null, 2),
       }],
     };
@@ -337,9 +409,9 @@ export async function renderDeviceThumbnails(opts = {}) {
     return { content: [{ type: 'text', text: JSON.stringify({ error: 'NAS not mapped', detail: mapped.error, hint: 'set EXTRACT_ENV / SMB_* in asset-extractor/extract.env' }, null, 2) }], isError: true };
   }
 
-  const summary = { class: kind, total: rows.length, rendered: 0, skipped: 0, failed: 0, nas_dir: nasDir, failures: [] };
+  const summary = { class: cat, total: rows.length, rendered: 0, skipped: 0, failed: 0, nas_dir: nasDir, failures: [] };
   for (const r of rows) {
-    const fileName = `${FILE_PREFIX[kind]}${r.core}.png`;
+    const fileName = `${cfg.filePrefix}${r.core}.png`;
     const finalLocal = join(stageFinal, fileName).replace(/\\/g, '/');
     const nasDest = `${nasDir}\\${fileName}`;
     try {
