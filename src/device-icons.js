@@ -59,9 +59,20 @@ const CATEGORIES = {
     mode: 'def', defClass: 'AthenaCharacterItemDefinition', namePrefixes: ['CID_', 'Character_'],
     filePrefix: 'T-Icon-Outfit-', nasDir: 'outfit-icons',
   },
+  // UEFN content-drawer CHARACTER picker = CID_ AthenaCharacter (BR set). The exact
+  // UEFN-usable subset (~1312) is a runtime allowlist, not a static registry flag
+  // (no gameplay-tag/path/PID-wrapper distinguishes it — see manifest report), so
+  // this enumerates the full BR CID set the picker draws from; icons are the
+  // T-Soldier-HID textures (the pak extractor already has them).
   character: {
-    mode: 'def', defClass: 'FortTandemCharacterData', namePrefixes: ['NPCCharacterData_', 'TandemCharacterData_', 'Character'],
+    mode: 'def', defClass: 'AthenaCharacterItemDefinition',
+    pathFilter: '/BRCosmetics/Athena/Items/Cosmetics/Characters', namePrefixes: ['CID_'],
     filePrefix: 'T-Icon-Character-', nasDir: 'character-icons',
+  },
+  // NPC / character-spawner presets (the Guard/NPC-Spawner device roster).
+  npc: {
+    mode: 'def', defClass: 'FortTandemCharacterData', namePrefixes: ['NPCCharacterData_', 'TandemCharacterData_', 'Character'],
+    filePrefix: 'T-Icon-Npc-', nasDir: 'npc-icons',
   },
   companion: {
     // Cosmetic companion pets ship clean UI icons under /CosmeticCompanions.
@@ -299,9 +310,9 @@ function iconCore(cat, assetName) {
   if (cat === 'device') {
     const m = assetName.match(/[Dd]evices?[_-](.+)$/);
     core = m ? m[1] : assetName;
-  } else if (cat === 'outfit') {
+  } else if (cat === 'outfit' || cat === 'character') {
     core = assetName.replace(/^CID[_-]/i, '').replace(/^Character[_-]/i, '');
-  } else if (cat === 'character') {
+  } else if (cat === 'npc') {
     core = assetName.replace(/^NPCCharacterData[_-]/i, '').replace(/^TandemCharacterData[_-]/i, '').replace(/^Character[_-]/i, '');
   } else if (cat === 'companion') {
     core = assetName.replace(/^T[_-]UI[_-]Icon[_-]Companion[_-]Pet[_-]/i, '')
