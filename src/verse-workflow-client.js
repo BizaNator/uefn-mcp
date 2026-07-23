@@ -99,7 +99,20 @@ export class VerseWorkflowClient {
       let seq;
       const timer = setTimeout(() => {
         if (seq != null) this.pending.delete(seq);
-        reject(new Error(`Verse Workflow request '${command}' timed out after ${timeoutMs}ms.`));
+        // The socket connecting but the request never answering almost always
+        // means the EDITOR is blocked by a modal dialog — most often UEFN's
+        // "Select Content to Save" prompt, which appears after placements/
+        // deletions and silently wedges the Verse build channel. The Python
+        // relay can still execute through it, so a responsive run_editor_python
+        // does NOT prove the editor is unblocked (this cost a full debug cycle
+        // on the CCA project, 2026-07-22). Take a cu_screenshot and dismiss the
+        // dialog, then retry.
+        reject(new Error(
+          `Verse Workflow request '${command}' timed out after ${timeoutMs}ms. ` +
+          `If the socket connected, the editor is most likely blocked by a modal dialog ` +
+          `(commonly "Select Content to Save"). Run cu_screenshot to look for it and dismiss it, ` +
+          `then retry. Note: run_editor_python can still succeed while such a dialog is up, ` +
+          `so a working relay does not mean the editor is unblocked.`));
       }, timeoutMs);
       seq = this._send(MessageType.Request, command, params, (response) => {
         if (response.result !== undefined) {

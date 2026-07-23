@@ -47,7 +47,25 @@ _EAS = unreal.get_editor_subsystem(unreal.EditorActorSubsystem)
 _AR = unreal.AssetRegistryHelpers.get_asset_registry()
 
 def _all_actors():
-    return _EAS.get_all_level_actors()
+    # See editor-tools.js for the full note: get_all_level_actors() does NOT
+    # return Scene Graph EntityProxyActors (UEFN prefabs/entities). Union it
+    # with GameplayStatics and drop TRASH_ (destroyed, stale-class) objects.
+    _seen = {}
+    for _a in _EAS.get_all_level_actors():
+        try:
+            _seen[_a.get_path_name()] = _a
+        except Exception:
+            pass
+    try:
+        _w = unreal.EditorLevelLibrary.get_editor_world()
+        for _a in unreal.GameplayStatics.get_all_actors_of_class(_w, unreal.Actor):
+            try:
+                _seen.setdefault(_a.get_path_name(), _a)
+            except Exception:
+                pass
+    except Exception:
+        pass
+    return [_a for _p, _a in _seen.items() if "TRASH_" not in _p]
 
 def _find_actor(ident):
     for a in _all_actors():

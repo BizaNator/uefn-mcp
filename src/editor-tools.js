@@ -29,7 +29,31 @@ import unreal, json
 _EAS = unreal.get_editor_subsystem(unreal.EditorActorSubsystem)
 
 def _all_actors():
-    return _EAS.get_all_level_actors()
+    # EditorActorSubsystem.get_all_level_actors() is BLIND TO SCENE GRAPH
+    # ENTITIES: UEFN prefabs/entities spawn as EntityProxyActor and simply do
+    # not appear in that list. Relying on it alone makes a placed prefab look
+    # like it was deleted (cost a long debugging detour on the CCA project,
+    # 2026-07-22 — it caused a phantom "your entity is gone" diagnosis and a
+    # duplicate spawn). GameplayStatics.get_all_actors_of_class(Actor) DOES
+    # return them, so union both and de-dupe by path.
+    _seen = {}
+    for _a in _EAS.get_all_level_actors():
+        try:
+            _seen[_a.get_path_name()] = _a
+        except Exception:
+            pass
+    try:
+        _w = unreal.EditorLevelLibrary.get_editor_world()
+        for _a in unreal.GameplayStatics.get_all_actors_of_class(_w, unreal.Actor):
+            try:
+                _seen.setdefault(_a.get_path_name(), _a)
+            except Exception:
+                pass
+    except Exception:
+        pass
+    # Destroyed-but-not-yet-collected objects get renamed with a TRASH_ prefix
+    # and keep stale Verse class pointers; they are not live level content.
+    return [_a for _p, _a in _seen.items() if "TRASH_" not in _p]
 
 def _find_actor(ident):
     # Match on user-facing label first, then full path, then internal name.

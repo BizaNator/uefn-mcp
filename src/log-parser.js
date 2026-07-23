@@ -71,13 +71,33 @@ export function getVerseErrors() {
       if (parsed) (parsed.severity === 'error' ? errors : warnings).push(parsed);
     }
   }
+  const stamp = parseLogTimestamp(lines[lastBlock.endIdx]);
   return {
     errors: deduplicateErrors(errors),
     warnings: deduplicateErrors(warnings),
     buildFound: true,
     buildStatus: lastBlock.status,
+    // FRESHNESS — the parser reports the LAST build in the log, which is not
+    // necessarily a build of your current edits. A stale "success" was read as
+    // a passing build on the CCA project (2026-07-22) when the real compile had
+    // never run. ALWAYS compare buildFinishedAt against your edit time before
+    // trusting the status; buildAgeSeconds is a convenience for the same check.
+    buildFinishedAt: stamp ? stamp.toISOString() : null,
+    buildAgeSeconds: stamp ? Math.round((Date.now() - stamp.getTime()) / 1000) : null,
     logFile: editorLogPath(),
   };
+}
+
+/**
+ * Parse a UE log timestamp — `[2026.07.23-04.13.51:060]` — into a Date.
+ * UE writes these in UTC. Returns null when the line carries no timestamp.
+ */
+export function parseLogTimestamp(line) {
+  if (!line) return null;
+  const m = /\[(\d{4})\.(\d{2})\.(\d{2})-(\d{2})\.(\d{2})\.(\d{2}):(\d{3})\]/.exec(line);
+  if (!m) return null;
+  const [, y, mo, d, h, mi, s, ms] = m;
+  return new Date(Date.UTC(+y, +mo - 1, +d, +h, +mi, +s, +ms));
 }
 
 export function getBuildStatus() {
@@ -87,6 +107,11 @@ export function getBuildStatus() {
     status: result.buildStatus,
     errorCount: result.errors.length,
     warningCount: result.warnings.length,
+    // See getVerseErrors: this is the LAST build in the log, not necessarily a
+    // build of your current edits. Verify buildFinishedAt is AFTER your last
+    // file write before treating `status: success` as a green build.
+    buildFinishedAt: result.buildFinishedAt,
+    buildAgeSeconds: result.buildAgeSeconds,
     logFile: result.logFile,
   };
 }
