@@ -49,10 +49,26 @@ function findBuildBlocks(lines) {
         if (BUILD_START_RE.test(lines[startIdx])) break;
       }
       blocks.unshift({ startIdx, endIdx, status });
-      i = startIdx - 1;
+      // Step back ONE line, not to startIdx-1. Several builds share a single
+      // "GatherAllVersePackages() took" marker (incremental compiles do not emit
+      // their own), so jumping to startIdx-1 leapt over the end-markers of every
+      // earlier build in the group — collapsing them into one block that swallowed
+      // their errors. That produced `status: success` alongside another build's
+      // errorCount (observed 2026-07-24: a green build reporting 3 stale errors).
+      i = endIdx - 1;
     } else {
       i--;
     }
+  }
+  // Clamp each block so it cannot reach back past the previous build's end.
+  // BUILD_START_RE ("GatherAllVersePackages() took") is NOT emitted by every
+  // incremental compile; when it is missing, the backward scan runs to line 0 and
+  // the block swallows errors belonging to EARLIER builds. That surfaced as
+  // `status: success` with `errorCount: 3` — the 3 errors were from two prior
+  // failed attempts (observed 2026-07-24). Blocks are chronological here.
+  for (let b = 1; b < blocks.length; b++) {
+    const prevEnd = blocks[b - 1].endIdx;
+    if (blocks[b].startIdx <= prevEnd) blocks[b].startIdx = prevEnd + 1;
   }
   return blocks;
 }
