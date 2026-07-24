@@ -25,9 +25,13 @@ export const BUILD_STATE = { 0: 'Success', 1: 'Warnings', 2: 'Errors', 3: 'Build
 export const SEVERITY = { 1: 'Error', 2: 'Warning', 3: 'Info', 4: 'Log' };
 
 export class VerseWorkflowClient {
-  constructor({ host = '127.0.0.1', port = 1962 } = {}) {
-    this.host = host;
-    this.port = port;
+  constructor({ host, port } = {}) {
+    // Self-default to the env vars so the client honors a remote/SSH-tunnel
+    // target even if constructed without config. Callers that pass CONFIG.verseWorkflow
+    // still win; this only fills in when host/port are omitted.
+    // See docs/REMOTE-EDITOR-OVER-SSH.md.
+    this.host = host || process.env.VERSE_WORKFLOW_HOST || '127.0.0.1';
+    this.port = port || Number(process.env.VERSE_WORKFLOW_PORT) || 1962;
     this.socket = null;
     this.connected = false;
     this.seq = 1;

@@ -156,6 +156,12 @@ non-default installs or remote machines:
 
 All settings are centralized in `src/config.js`.
 
+**Running against a REMOTE editor (agent on one host, UEFN on another):** all three channel hosts
+are configurable above, and an SSH local-forward defeats UEFN's loopback-only `:1962`. Full recipe
+— tunnel command, what works remotely (compile / editor-python / cu_* / playtest launch all do),
+and the caveats — in **`docs/REMOTE-EDITOR-OVER-SSH.md`**. No code change needed; set the env / open
+the tunnel and go.
+
 ---
 
 ## HYDRA Setup
