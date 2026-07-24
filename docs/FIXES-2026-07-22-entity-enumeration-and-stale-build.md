@@ -79,3 +79,23 @@ retry — and explicitly warns that a working `run_editor_python` does not rule 
 - **`compile_project` pre-flight** — check for a blocking modal before sending, and fail fast with
   the cause rather than after a 180 s timeout.
 - Audit remaining direct `get_all_level_actors()` callers outside the two preludes.
+
+---
+
+## 4. Build-block detection collapsed consecutive builds — HIGH severity (fix ea4d50f, 2026-07-24)
+
+**File:** `src/log-parser.js`
+
+After defect #2's freshness fix, `get_build_status` still returned `status: success` alongside a
+non-zero `errorCount` (observed: `success` + `errorCount: 3`) whenever a failed compile was followed
+by a fixed one. The backward scan set `i = startIdx - 1` after recording a build block, which leapt
+PAST the end-markers of earlier builds that share a single `GatherAllVersePackages() took` marker
+(incremental compiles don't emit their own). All builds in the group collapsed into one block, so the
+newest build inherited the previous failed attempts' errors.
+
+**Fix:** step back one line (`i = endIdx - 1`) instead of to `startIdx - 1`, and clamp each block's
+start to the previous block's end. Verified against a live log: a green build now reports 0 errors.
+
+**Caller impact:** with this + defect #2, `get_build_status` is trustworthy again. Until the running
+MCP server is restarted onto this build, `compile_project`'s own `numErrors` remains the authoritative
+number (the two disagree only on the stale server).
