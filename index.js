@@ -16,6 +16,7 @@ import {
   cuScroll,
   cuDrag,
 } from './src/computer-use.js';
+import { sessionControl, SESSION_ACTIONS } from './src/session-control.js';
 import {
   buildListLevelActors,
   buildGetActorDetails,
@@ -534,6 +535,16 @@ server.tool(
     keys: z.array(z.string()).min(1).describe('Ordered keys to chord, e.g. ["ctrl","shift","s"]'),
   },
   async ({ keys }) => cuHotkey({ keys })
+);
+
+// Tool: session_control (MUTATING — session/playtest lifecycle via editor hotkeys)
+server.tool(
+  'session_control',
+  'Drive the UEFN session/playtest lifecycle by sending the bound editor HOTKEY via the Computer-Use bridge — reliable replacement for clicking the session toolbar (whose buttons move/relabel with session state). MUTATING. Actions: refresh_session (F5) and push_verse_only (F6) work out of the box; push_changes / launch_session / exit_session / start_game / stop_game need one-time keybinds in UEFN Editor Preferences → Keyboard Shortcuts (see docs/SESSION-HOTKEYS.md; override chords via UEFN_SESSION_HOTKEYS env JSON). The editor must have keyboard focus — cu_click its title bar first if unsure. Structural-change cycle: stop_game → push_changes → start_game; full fresh cook: exit_session → launch_session. Do NOT push Verse mid-game (known session-updater wedge).',
+  {
+    action: z.enum(['refresh_session', 'push_verse_only', 'push_changes', 'launch_session', 'exit_session', 'start_game', 'stop_game']).describe('Session lifecycle action to trigger'),
+  },
+  async ({ action }) => sessionControl({ action })
 );
 
 // Tool: cu_scroll (MUTATING — mouse wheel)
