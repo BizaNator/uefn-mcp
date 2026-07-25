@@ -101,3 +101,68 @@ def _launch_cu_bridge():
 
 
 _launch_cu_bridge()
+
+
+# --- 3. Ensure the session-control editor keybinds exist ----------------------
+# session_control (uefn-mcp) drives the playtest lifecycle via editor hotkeys;
+# UEFN only ships F5 (Refresh Session) + F6 (Push Verse Only), so the remaining
+# chords are installed into the EDITOR-WIDE default keybindings ini. Idempotent:
+# existing CommandName entries are never touched, so user rebinds are respected.
+# Bindings load at editor START, so entries added here take effect on the NEXT
+# bounce — we only log when something was actually added.
+# Chord table mirrors docs/SESSION-HOTKEYS.md and src/session-control.js.
+def _ensure_session_keybinds():
+    try:
+        ini = os.path.join(
+            os.environ.get("LOCALAPPDATA", ""),
+            "UnrealEditorFortnite", "Saved", "Config", "WindowsEditor",
+            "EditorKeyBindings.ini",
+        )
+        if not os.path.exists(ini):
+            print("init_unreal: keybinds ini not found (%s); skipping." % (ini,))
+            return
+        Q = "~Quote~"
+        # (BindingContext, CommandName, Key) — all Ctrl+Alt chords; command names
+        # verified against the 41.20 editor binary (MainFrame context, like the
+        # shipped SyncContent/F5 entry).
+        binds = [
+            ("MainFrame", "PushChanges",   "F7"),
+            ("MainFrame", "LaunchSession", "F9"),
+            ("MainFrame", "ExitSession",   "F10"),
+            ("MainFrame", "StartGame",     "F11"),
+            ("MainFrame", "EndGame",       "F12"),
+        ]
+
+        def entry(ctx, cmd, idx, ctrl, alt, key):
+            def b(v):
+                return "true" if v else "false"
+            return ("UserDefinedChords=~OpenBracket~"
+                    + Q + "BindingContext" + Q + ":" + Q + ctx + Q + ","
+                    + Q + "CommandName" + Q + ":" + Q + cmd + Q + ","
+                    + Q + "ChordIndex" + Q + ":" + str(idx) + ","
+                    + Q + "Control" + Q + ":" + b(ctrl) + ","
+                    + Q + "Alt" + Q + ":" + b(alt) + ","
+                    + Q + "Shift" + Q + ":false,"
+                    + Q + "Command" + Q + ":false,"
+                    + Q + "Key" + Q + ":" + Q + key + Q + "~CloseBracket~")
+
+        with open(ini, "r", encoding="utf-8") as f:
+            content = f.read()
+        lines = content.rstrip("\n").split("\n")
+        added = 0
+        for ctx, cmd, key in binds:
+            if (Q + "CommandName" + Q + ":" + Q + cmd + Q) in content:
+                continue  # present (ours or a user rebind) — leave alone
+            lines.append(entry(ctx, cmd, 0, True, True, key))
+            lines.append(entry(ctx, cmd, 1, False, False, "None"))
+            added += 1
+        if added:
+            with open(ini, "w", encoding="utf-8", newline="\n") as f:
+                f.write("\n".join(lines) + "\n")
+            print("init_unreal: added %d session keybinds -> active on next editor start "
+                  "(docs/SESSION-HOTKEYS.md)" % (added,))
+    except Exception as exc:  # never break editor startup
+        print("init_unreal: keybind ensure failed: %r" % (exc,))
+
+
+_ensure_session_keybinds()
