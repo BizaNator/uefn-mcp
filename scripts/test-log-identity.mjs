@@ -55,13 +55,17 @@ console.log('classifyLogText — which project does this log prove a build of?')
 {
   const ours = classifyLogText(join(L.digestBaseGame, L.digestOurs, L.compileSuccess), OURS);
   eq('digests under our name prove the project', ours.provesProject, true);
-  eq('the incremental-compile line is recognised', ours.sawRealCompile, true);
-  eq('its result is parsed', ours.realCompileResult, 'success');
+  eq('base-game digests alongside ours do not confuse it', ours.onlyBaseGame, false);
 
   const stranger = classifyLogText(join(L.digestBaseGame, L.noPackages), OURS);
   eq('base-game-only log does NOT prove our project', stranger.provesProject, false);
   eq('base-game-only log is flagged as such', stranger.onlyBaseGame, true);
-  eq('"No packages found" is not a real compile', stranger.sawRealCompile, false);
+
+  // Compile VERDICTS are deliberately not this module's job — a log can prove whose it
+  // is while saying nothing about whether a compile happened. Those are orthogonal, and
+  // the verdict half lives only in hydra/canary_verdict.py.
+  eq('identity holds even with no compile line at all',
+    classifyLogText(L.digestOurs, OURS).provesProject, true);
 
   // Windows-style separators appear in some log paths; both must parse.
   const backslash = classifyLogText(`...VerseProject\\${OURS}\\Verse\\Verse.digest.verse`, OURS);

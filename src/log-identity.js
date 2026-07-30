@@ -38,13 +38,12 @@ import { SOURCES, CONFIG } from './config.js';
 //   Template_CharacterCamerasAndNPCs/Verse/Verse.digest.verse
 const DIGEST_PROJECT_RE = /VerseProject[\/\\]([A-Za-z0-9_.\-]+)[\/\\]/g;
 
-// [2026.07.30-20.15.30:209][327]LogSolLoadCompiler: Display: Global Verse compile
-//   (incremental, 2 packages compiled in 2911.3 ms) finished: SUCCESS.
-const REAL_COMPILE_RE =
-  /Global Verse compile\s*\(incremental,\s*(\d+)\s*packages? compiled in [^)]*\)\s*finished:\s*(SUCCESS|FAILED)/i;
-
-// "Global Verse compile finished: No packages found requiring compilation."
-const NO_PACKAGES_RE = /Global Verse compile finished:\s*No packages found requiring compilation/i;
+// NOTE: this module answers WHOSE log this is, and nothing else. It deliberately does
+// NOT parse compile verdicts. That regex is pinned production code shared with
+// islandcrew's compile broker and lives in exactly one place, hydra/canary_verdict.py
+// (`_VERDICT_RE` / `_NO_PACKAGES`). A second copy here in JS would be a drift risk for
+// no benefit -- nothing in the MCP server needs it, and the canary is the only thing
+// entitled to turn a log into a compile verdict.
 
 /** Base-game digests: present in every instance, so they prove nothing on their own. */
 const BASE_GAME_PROJECT = 'FortniteGame';
@@ -110,15 +109,11 @@ export function classifyLogText(text, projectName) {
   DIGEST_PROJECT_RE.lastIndex = 0;
   while ((m = DIGEST_PROJECT_RE.exec(text)) !== null) projects.add(m[1]);
 
-  const compile = REAL_COMPILE_RE.exec(text);
   return {
     projectsSeen: [...projects],
     // The load-bearing test: digests written under OUR project name.
     provesProject: Boolean(projectName) && projects.has(projectName),
     onlyBaseGame: projects.size > 0 && [...projects].every((p) => p === BASE_GAME_PROJECT),
-    sawRealCompile: Boolean(compile),
-    realCompileResult: compile ? compile[2].toLowerCase() : null,
-    sawNoPackages: NO_PACKAGES_RE.test(text),
   };
 }
 
@@ -176,7 +171,6 @@ export function resolveOwnEditorLog({ projectPath, projectName } = {}) {
         identityProven: true,
         projectName: name,
         projectsSeen: info.projectsSeen,
-        sawRealCompile: info.sawRealCompile,
         candidatesInspected: candidates.length,
       };
     }

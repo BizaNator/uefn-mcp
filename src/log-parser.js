@@ -4,6 +4,14 @@ import { parseVerseBuildLine, parseRuntimeErrorLine, deduplicateErrors } from '.
 import { resolveOwnEditorLog } from './log-identity.js';
 
 const BUILD_START_RE = /GatherAllVersePackages\(\) took/;
+// HAZARD (pre-existing, unchanged here): `VerseBuild: SUCCESS -- Build complete.` is
+// emitted BYTE-IDENTICALLY whether packages were compiled or nothing was ingested at
+// all. So `status: 'success'` from this parser can mean "compiled fine" OR "compiled
+// nothing" and cannot distinguish them. This is why get_build_status is ADVISORY and
+// why no health gate may be built on it.
+// The unambiguous discriminator is `(N packages compiled) finished: SUCCESS`, pinned in
+// hydra/canary_verdict.py (`_VERDICT_RE`) and shared with islandcrew's broker. Use the
+// canary (npm run canary) when you need to know whether a compile actually happened.
 const BUILD_SUCCESS_RE = /VerseBuild:\s*SUCCESS\s*--\s*Build complete/;
 const BUILD_FAILED_RE = /Global Verse compile.*finished:\s*FAILED/;
 const VERSE_BUILD_LINE_RE = /VerseBuild:\s*(Error|Warning):/;

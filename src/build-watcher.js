@@ -5,6 +5,10 @@ import { parseVerseBuildLine, deduplicateErrors } from './error-parser.js';
 import { resolveOwnEditorLog } from './log-identity.js';
 
 const BUILD_START_RE = /GatherAllVersePackages\(\) took/;
+// HAZARD (pre-existing, unchanged here): see the note in log-parser.js. This SUCCESS
+// line is identical whether packages compiled or nothing was ingested, so a resolved
+// `status: 'success'` here is advisory. Only the canary (hydra/canary_verdict.py) can
+// tell you a compile actually occurred.
 const BUILD_SUCCESS_RE = /VerseBuild:\s*SUCCESS\s*--\s*Build complete/;
 const BUILD_FAILED_RE = /Global Verse compile.*finished:\s*FAILED/;
 
