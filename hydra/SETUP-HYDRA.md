@@ -154,16 +154,37 @@ npm run canary -- --project C:\GameDev\UEFN\MyIsland --run    # writes a .verse 
 powershell -File hydra\doctor.ps1 -ProjectPath ... -Canary    # doctor + canary in one go
 ```
 
-Two rules it enforces, both load-bearing:
+### How it is built
+The verdict core is **`hydra/canary_verdict.py`** — Python, because it is **shared with
+islandcrew's compile broker**. `doctor.ps1` and `scripts/canary.mjs` both *call* it; neither
+reimplements it. One implementation, no drift. `canary.mjs` only sequences
+write → save → compile and asks the core for every verdict.
 
-1. **Gate on a positive pass, never on absence-of-failure.** A relay that silently never
-   armed produces no errors, and "no errors" reads as green. `No packages found requiring
-   compilation` and another instance's log both resolve to `UNPROVEN` — never to a pass.
-2. **The known-good half must prove it compiled *our* project**, not merely that a `SUCCESS`
-   line exists somewhere, or the canary inherits the very bug it checks for.
+The core is a pure function: project root + log path → `{identity_ok, compiled, packages,
+verdict, evidence_line}`. `identity_ok` and `compiled` stay **separate fields** so a caller
+cannot collapse them — they are orthogonal.
+
+Rules it enforces, all load-bearing:
+
+1. **Tri-state, never boolean:** `PASS` / `FAIL` / `INDETERMINATE`. Unknown, unreadable,
+   `not_ingested`, or unprovable identity are all `INDETERMINATE` and do **not** satisfy the
+   gate. Absence of failure is not a pass.
+2. **The known-good half asserts three things separately** — `identity_ok` **and**
+   `packages >= 1` **and** `SUCCESS`. This is the trap most likely to be coded wrong:
+   **`VerseBuild: SUCCESS` is emitted identically whether packages compiled or nothing was
+   ingested at all**, so a known-good half that greps for `SUCCESS` passes on an editor that
+   compiled nothing. Positive-pass gating does not save you when the positive signal is the
+   ambiguous one.
+3. **Save before reading.** UEFN only ingests a just-written `.verse` after a **save**. The
+   canary calls `save_editor` before every compile; without it the log shows `No packages
+   found requiring compilation`, which is "not yet", not a result. Treating it as either a
+   pass or a fail produces a false verdict in *both* directions — hence `INDETERMINATE`.
 
 Only the canary is authoritative. Doctor tells you a port is owned by the right PID; the
 canary tells you the thing behind that port still does its job.
+
+Run the core's own tests with `npm run test:canary` (and `npm run test:identity` for the
+instance-identity logic). Both are pure — no editor, no ports, no network.
 
 ## Build verdicts: read the log, never the RPC
 `get_build_status.errorCount` and `compile_project`'s reply are **advisory** and can carry the

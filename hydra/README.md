@@ -9,7 +9,9 @@ automation channels, with a watchdog that self-heals crashes.
 |------|------|
 | `setup.ps1` | The installer. Idempotent, parameterized (`-ProjectPath`, `-PipelineRoot`, `-SharedScripts`, `-EditorExe`, `-RelayPort`, `-CuPort`, `-SkipNpm`, `-SkipTask`, `-WhatIf`). Deploys scripts, installs Python deps, enables Python-at-startup, `npm install`, registers the watchdog task. |
 | `doctor.ps1` | Read-only health check. Proves the stack is **armed** or names the exact fault; exits non-zero on any fault. Changes nothing. Also checks the editor's Windows session and compares the editor's resolved paths against this shell's. `-Canary` adds the check below. |
-| `../scripts/canary.mjs` | The **authoritative** check (`npm run canary`). Feeds the stack source that MUST fail to compile; a PASS means it is rubber-stamping. Standalone and reusable — the logic lives in `../src/canary.js` with its collaborators injected. |
+| `canary_verdict.py` | The canary **verdict core** — the single implementation, shared with islandcrew's compile broker (hence Python). Pure function → `{identity_ok, compiled, packages, verdict, evidence_line}`, tri-state `PASS`/`FAIL`/`INDETERMINATE`. `doctor.ps1` and `canary.mjs` call it; neither reimplements it. |
+| `test_canary_verdict.py` | Its tests (`npm run test:canary`), pinned to verbatim 41.30 log lines. |
+| `../scripts/canary.mjs` | The **authoritative** check (`npm run canary`). Orchestration only: write known-bad → save → compile → ask the core. A PASS on the bogus half means the stack is rubber-stamping. |
 | `install.cmd` | Thin wrapper that calls `setup.ps1` with `-ExecutionPolicy Bypass`. Forwards all args. |
 | `SETUP-HYDRA.md` | The new-system guide: manual prereqs → one command → DONE, plus env vars + verification. |
 | `uefn_pyrelay.py` | In-editor Python relay (`:8765`) — game-thread `unreal` API for `run_editor_python`. Deployed into `<Project>\Content\Python\`. |
