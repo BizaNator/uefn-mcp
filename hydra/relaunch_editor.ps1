@@ -156,13 +156,41 @@ if ($UseScheduledTask) {
   # how you get a GPU-backed editor from a non-interactive parent. Requires that user
   # to be logged on at the console.
   $taskName = "uefn-mcp-relaunch-$([System.IO.Path]::GetFileNameWithoutExtension($projFile))"
-  $runUser = if ($TaskUser) { $TaskUser } else { "$env:USERDOMAIN\$env:USERNAME" }
+
+  # Resolve the CONSOLE user by inspecting who actually owns the interactive desktop,
+  # rather than trusting this shell's env vars. On a workgroup box $env:USERDOMAIN is
+  # "WORKGROUP", which is not a resolvable principal -- Register-ScheduledTask fails with
+  # "No mapping between account names and security IDs was done". The account we need is
+  # <COMPUTERNAME>\<user>, and the authoritative source is the owner of the explorer.exe
+  # running in a non-zero session.
+  $runUser = $TaskUser
+  if (-not $runUser) {
+    $shell = Get-CimInstance Win32_Process -Filter "Name='explorer.exe'" -ErrorAction SilentlyContinue |
+             Where-Object { $_.SessionId -ne 0 } | Select-Object -First 1
+    if ($shell) {
+      $owner = Invoke-CimMethod -InputObject $shell -MethodName GetOwner -ErrorAction SilentlyContinue
+      if ($owner -and $owner.User) {
+        $dom = if ($owner.Domain -and $owner.Domain -ne 'WORKGROUP') { $owner.Domain } else { $env:COMPUTERNAME }
+        $runUser = "$dom\$($owner.User)"
+        Info "console session $($shell.SessionId) is owned by $runUser"
+      }
+    }
+  }
+  if (-not $runUser) {
+    Die "could not determine the console user - nobody appears logged on at the desktop. Pass -TaskUser explicitly." 9
+  }
   if ($PSCmdlet.ShouldProcess($projFile, "launch editor via schtasks /IT as $runUser")) {
-    $tr = '"{0}" "{1}"' -f $EditorExe, $projFile
-    & schtasks.exe /Create /TN $taskName /TR $tr /SC ONCE /ST 00:00 /IT /RU $runUser /F *> $null
-    & schtasks.exe /Run /TN $taskName *> $null
-    Start-Sleep -Seconds 5
-    & schtasks.exe /Delete /TN $taskName /F *> $null
+    # NB: schtasks.exe /TR cannot be driven reliably from PowerShell when the exe path
+    # contains spaces - PowerShell's native-argument handling splits
+    # "C:\Program Files\..." and schtasks reports: Invalid argument/option - 'Files\Epic'.
+    # Register-ScheduledTask takes Execute and Argument as separate values, so there is
+    # no command line to quote. LogonType Interactive is the /IT equivalent.
+    $action    = New-ScheduledTaskAction -Execute $EditorExe -Argument ('"{0}"' -f $projFile)
+    $principal = New-ScheduledTaskPrincipal -UserId $runUser -LogonType Interactive -RunLevel Limited
+    Register-ScheduledTask -TaskName $taskName -Action $action -Principal $principal -Force | Out-Null
+    Start-ScheduledTask -TaskName $taskName
+    Start-Sleep -Seconds 6
+    Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue
     $proc = Get-Process -Name 'UnrealEditorFortnite-Win64-Shipping' -ErrorAction SilentlyContinue |
             Sort-Object StartTime -Descending | Select-Object -First 1
     if (-not $proc) { Die "schtasks launch produced no editor process - is $runUser logged on at the console?" 8 }
