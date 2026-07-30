@@ -31,6 +31,10 @@
 .PARAMETER VersePort         Verse workflow server (default 1962).
 .PARAMETER NoClearVerse      Skip clearing live .verse files.
 .PARAMETER KillOnly          Kill and stragglers, do not relaunch.
+.PARAMETER UseScheduledTask  Launch via schtasks /IT into the console session. REQUIRED when
+                             running from a non-interactive (session 0) shell, because an
+                             editor in session 0 has no GPU and rubber-stamps Verse compiles.
+.PARAMETER TaskUser          User for -UseScheduledTask (default: current user).
 .PARAMETER WhatIf            Show what would happen. Kills nothing, launches nothing.
 
 .EXAMPLE
@@ -44,7 +48,9 @@ param(
   [int]$RelayPort  = 8765,
   [int]$VersePort  = 1962,
   [switch]$NoClearVerse,
-  [switch]$KillOnly
+  [switch]$KillOnly,
+  [switch]$UseScheduledTask,
+  [string]$TaskUser
 )
 
 $ErrorActionPreference = 'Stop'
@@ -115,10 +121,63 @@ if ($KillOnly) { Ok "KillOnly - stopping here"; exit 0 }
 # --- 4. relaunch -------------------------------------------------------------
 Step "Relaunch"
 if (-not (Test-Path -LiteralPath $EditorExe)) { Die "editor exe not found: $EditorExe" 3 }
+
+# SESSION GUARD - the single most important check in this script.
+#
+# A child process inherits the logon session of its parent. An agent shell (SSH, a
+# service, any non-console context) runs in SESSION 0, so Start-Process from there
+# puts the EDITOR in session 0 too. Session 0 has no interactive desktop and NO GPU,
+# and a UEFN editor there reports Verse compiles as PASS WITHOUT ACTUALLY COMPILING.
+# It rubber-stamps. Every green verdict from such an editor is worthless, and nothing
+# about it looks broken.
+#
+# Learned the hard way on 2026-07-30: this script's own author relaunched from an
+# agent shell and produced exactly that editor. doctor.ps1 caught it; a port check
+# would not have.
+#
+# Contrast with a compile WORKER, which should stay session 0 / SYSTEM and simply
+# hold no session-scoped paths. The editor is the opposite case: it genuinely needs
+# the interactive session. Same box, opposite answers - do not generalise one to the
+# other.
+$mySession = (Get-Process -Id $PID).SessionId
+Info "this shell is in session $mySession"
+if ($mySession -eq 0) {
+  Warn "REFUSING to Start-Process from session 0 - the editor would inherit it and rubber-stamp compiles."
+  if (-not $UseScheduledTask) {
+    Die ("cannot safely launch an interactive editor from session 0. Re-run with -UseScheduledTask " +
+         "to launch into the console session via schtasks /IT, or run this script from the " +
+         "interactive desktop.") 7
+  }
+}
+
 $proc = $null
-if ($PSCmdlet.ShouldProcess($projFile, "launch editor")) {
+if ($UseScheduledTask) {
+  # schtasks /IT runs the task in the INTERACTIVE session of the given user, which is
+  # how you get a GPU-backed editor from a non-interactive parent. Requires that user
+  # to be logged on at the console.
+  $taskName = "uefn-mcp-relaunch-$([System.IO.Path]::GetFileNameWithoutExtension($projFile))"
+  $runUser = if ($TaskUser) { $TaskUser } else { "$env:USERDOMAIN\$env:USERNAME" }
+  if ($PSCmdlet.ShouldProcess($projFile, "launch editor via schtasks /IT as $runUser")) {
+    $tr = '"{0}" "{1}"' -f $EditorExe, $projFile
+    & schtasks.exe /Create /TN $taskName /TR $tr /SC ONCE /ST 00:00 /IT /RU $runUser /F *> $null
+    & schtasks.exe /Run /TN $taskName *> $null
+    Start-Sleep -Seconds 5
+    & schtasks.exe /Delete /TN $taskName /F *> $null
+    $proc = Get-Process -Name 'UnrealEditorFortnite-Win64-Shipping' -ErrorAction SilentlyContinue |
+            Sort-Object StartTime -Descending | Select-Object -First 1
+    if (-not $proc) { Die "schtasks launch produced no editor process - is $runUser logged on at the console?" 8 }
+    Ok "launched PID $($proc.Id) in session $($proc.SessionId) via schtasks /IT"
+    if ($proc.SessionId -eq 0) { Die "editor STILL landed in session 0 - it will rubber-stamp. Aborting." 7 }
+  } else { Info "would launch via schtasks /IT as $runUser"; exit 0 }
+}
+elseif ($PSCmdlet.ShouldProcess($projFile, "launch editor")) {
   $proc = Start-Process -FilePath $EditorExe -ArgumentList $projFile -PassThru
-  Ok "launched PID $($proc.Id)"
+  Start-Sleep -Seconds 2
+  $proc.Refresh()
+  Ok "launched PID $($proc.Id) in session $($proc.SessionId)"
+  if ($proc.SessionId -eq 0) {
+    Die "editor landed in SESSION 0 despite this shell reporting session $mySession - it will rubber-stamp compiles. Kill it and relaunch from the desktop." 7
+  }
 } else { Info "would launch: $EditorExe `"$projFile`""; exit 0 }
 
 # --- 5. REVERIFY - a PID is not success -------------------------------------
