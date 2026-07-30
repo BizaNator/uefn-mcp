@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
   One-shot installer for the full uefn-mcp automation stack on a fresh Windows UEFN box.
 
@@ -14,16 +14,29 @@
     * uefn-mcp node deps          (npm install)
     * Crash-recovery watchdog     (uefn-watchdog.cmd + UEFN-Watchdog scheduled task, every 3 min)
 
+  ALL THREE runtime scripts land in <Project>\Content\Python\, which is also the second
+  entry in init_unreal.py's search order (env override -> in-project -> pipeline root).
+  That makes the project SELF-CONTAINED: it carries everything it needs to arm itself, and
+  the scripts are visible to agent tooling. Previously the installer wrote the relay and the
+  bridge to $PipelineRoot while the hook read them from a hardcoded A:\BrainDeadPipeline —
+  the two agreed only by coincidence on one box, and disagreed SILENTLY everywhere else.
+
   After this runs, a SINGLE UEFN launch auto-arms :1962 (Verse build), :8765 (relay) and
   :8766 (CU bridge); the watchdog self-heals crashes (~60s) using cached Epic creds.
+  Verify with:  hydra\doctor.ps1 -ProjectPath <same path>
 
 .PARAMETER ProjectPath
   Path to the UEFN project ROOT (the folder that contains the .uefnproject), e.g.
-  A:\BrainDeadPipeline\Projects\PipelineBuild
+  C:\GameDev\UEFN\MyIsland
 
 .PARAMETER PipelineRoot
-  Folder the runtime scripts + watchdog are deployed to. Defaults to the parent-of-parent of
-  ProjectPath (i.e. ...\BrainDeadPipeline when ProjectPath is ...\BrainDeadPipeline\Projects\X).
+  Where the crash-recovery watchdog and its log live. Defaults to the parent-of-parent of
+  ProjectPath. The runtime scripts NO LONGER depend on this — see -SharedScripts.
+
+.PARAMETER SharedScripts
+  Additionally drop uefn_pyrelay.py + uefn_cu_bridge.py into -PipelineRoot, for a
+  fleet-shared copy that several projects can point at via UEFN_PYRELAY / UEFN_CU_BRIDGE /
+  UEFN_PIPELINE_ROOT. Purely additive: the in-project copies are installed either way.
 
 .PARAMETER EditorExe
   UnrealEditorFortnite shipping exe used for relaunch. Defaults to the standard Epic install path.
@@ -35,7 +48,11 @@
 .PARAMETER SkipTask    Skip creating/updating the UEFN-Watchdog scheduled task.
 
 .EXAMPLE
-  powershell -ExecutionPolicy Bypass -File hydra\setup.ps1 -ProjectPath A:\BrainDeadPipeline\Projects\PipelineBuild
+  powershell -ExecutionPolicy Bypass -File hydra\setup.ps1 -ProjectPath C:\GameDev\UEFN\MyIsland
+
+.EXAMPLE
+  # dry run first — prints every action, changes nothing
+  powershell -ExecutionPolicy Bypass -File hydra\setup.ps1 -ProjectPath C:\GameDev\UEFN\MyIsland -WhatIf
 #>
 [CmdletBinding(SupportsShouldProcess = $true)]
 param(
@@ -49,6 +66,7 @@ param(
   [int]$RelayPort = 8765,
   [int]$CuPort    = 8766,
 
+  [switch]$SharedScripts,
   [switch]$SkipNpm,
   [switch]$SkipTask
 )
@@ -91,7 +109,8 @@ if (-not $projFile) {
 Ok ".uefnproject: $($projFile.FullName)"
 
 if (-not $PipelineRoot) {
-  # ...\BrainDeadPipeline\Projects\X  ->  ...\BrainDeadPipeline
+  # ...\Pipeline\Projects\X  ->  ...\Pipeline.  Only the watchdog + its log live here now;
+  # the runtime scripts go in-project (and additionally here under -SharedScripts).
   $projectsDir  = Split-Path -Parent $ProjectPath
   $PipelineRoot = Split-Path -Parent $projectsDir
   if (-not $PipelineRoot) { $PipelineRoot = $ProjectPath }
@@ -148,37 +167,51 @@ if ($PSCmdlet.ShouldProcess($python, "pip install pyautogui pillow")) {
 }
 
 # ---------------------------------------------------------------------------
-# Deploy runtime scripts to the pipeline root
+# Deploy ALL THREE runtime scripts into <Project>\Content\Python\
+#
+# This is what makes the project self-contained. init_unreal.py resolves the
+# relay and the bridge as: env override -> in-project -> pipeline root, so
+# installing all three side by side means the installer writes exactly the paths
+# the hook reads. No shared drive, no env var, and no coincidence required.
 # ---------------------------------------------------------------------------
-Step "Deploy relay + CU bridge to pipeline root"
+Step "Deploy relay + CU bridge + init_unreal into <Project>\Content\Python\"
 
-$relaySrc  = Join-Path $HydraDir 'uefn_pyrelay.py'
-$bridgeSrc = Join-Path $HydraDir 'uefn_cu_bridge.py'
-$relayDst  = Join-Path $PipelineRoot 'uefn_pyrelay.py'
-$bridgeDst = Join-Path $PipelineRoot 'uefn_cu_bridge.py'
+$pyDir = Join-Path $ProjectPath 'Content\Python'
 
-foreach ($pair in @(@($relaySrc,$relayDst), @($bridgeSrc,$bridgeDst))) {
-  $src,$dst = $pair
-  if (-not (Test-Path -LiteralPath $src)) { throw "missing source script: $src" }
-  if ($PSCmdlet.ShouldProcess($dst, "copy $(Split-Path -Leaf $src)")) {
-    Copy-Item -LiteralPath $src -Destination $dst -Force
-    Ok "deployed $(Split-Path -Leaf $dst)"
+$scripts = @('uefn_pyrelay.py', 'uefn_cu_bridge.py', 'init_unreal.py')
+foreach ($name in $scripts) {
+  if (-not (Test-Path -LiteralPath (Join-Path $HydraDir $name))) {
+    throw "missing source script: $(Join-Path $HydraDir $name)"
   }
 }
 
-# ---------------------------------------------------------------------------
-# init_unreal.py into <Project>\Content\Python\
-# ---------------------------------------------------------------------------
-Step "Install init_unreal.py (auto-arm on launch)"
-
-$initSrc = Join-Path $HydraDir 'init_unreal.py'
-$pyDir   = Join-Path $ProjectPath 'Content\Python'
-$initDst = Join-Path $pyDir 'init_unreal.py'
-if (-not (Test-Path -LiteralPath $initSrc)) { throw "missing source: $initSrc" }
-if ($PSCmdlet.ShouldProcess($initDst, "install init_unreal.py")) {
+if ($PSCmdlet.ShouldProcess($pyDir, "deploy $($scripts -join ', ')")) {
   New-Item -ItemType Directory -Force -Path $pyDir | Out-Null
-  Copy-Item -LiteralPath $initSrc -Destination $initDst -Force
-  Ok "installed $initDst"
+  foreach ($name in $scripts) {
+    Copy-Item -LiteralPath (Join-Path $HydraDir $name) -Destination (Join-Path $pyDir $name) -Force
+    Ok "deployed $name -> $pyDir"
+  }
+} else {
+  foreach ($name in $scripts) { Info "(WhatIf) would deploy $name -> $pyDir" }
+}
+
+# ---------------------------------------------------------------------------
+# Optional: a fleet-shared copy of the relay + bridge in the pipeline root.
+# Purely additive — the in-project copies above still win the search order.
+# ---------------------------------------------------------------------------
+Step "Mirror relay + CU bridge to pipeline root (-SharedScripts)"
+
+if (-not $SharedScripts) {
+  Info "skipped (pass -SharedScripts for a fleet-shared copy in $PipelineRoot)"
+} elseif ($PSCmdlet.ShouldProcess($PipelineRoot, "mirror uefn_pyrelay.py, uefn_cu_bridge.py")) {
+  New-Item -ItemType Directory -Force -Path $PipelineRoot | Out-Null
+  foreach ($name in @('uefn_pyrelay.py', 'uefn_cu_bridge.py')) {
+    Copy-Item -LiteralPath (Join-Path $HydraDir $name) -Destination (Join-Path $PipelineRoot $name) -Force
+    Ok "mirrored $name -> $PipelineRoot"
+  }
+  Info "point other projects at these with UEFN_PIPELINE_ROOT=$PipelineRoot"
+} else {
+  Info "(WhatIf) would mirror uefn_pyrelay.py + uefn_cu_bridge.py -> $PipelineRoot"
 }
 
 # ---------------------------------------------------------------------------
@@ -300,6 +333,11 @@ Write-Host @"
     UEFN_RELAY_HOST=127.0.0.1      UEFN_RELAY_PORT=$RelayPort
     CU_BRIDGE_HOST=127.0.0.1       CU_BRIDGE_PORT=$CuPort
 
-  Verify (no editor restart needed): netstat -an | findstr "1962 $RelayPort $CuPort"  should show all LISTENING.
+  Scripts deployed to: $pyDir
+    uefn_pyrelay.py / uefn_cu_bridge.py / init_unreal.py  (in-project = self-contained)
+
+  Verify — this is the supported check, it proves port OWNERSHIP, not just "something listens":
+    npm run doctor -- -ProjectPath $ProjectPath
+    (or: powershell -ExecutionPolicy Bypass -File "$HydraDir\doctor.ps1" -ProjectPath "$ProjectPath")
 "@ -ForegroundColor Gray
 Write-Host "Done." -ForegroundColor Green
