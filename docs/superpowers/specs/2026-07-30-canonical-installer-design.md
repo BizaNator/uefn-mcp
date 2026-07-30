@@ -240,6 +240,52 @@ compiled **our** project, not merely that a SUCCESS line exists somewhere — ot
 canary is vulnerable to the very bug it is checking for. Use the `VerseProject/<name>`
 digest-path tell.
 
+### Canary interface — pinned by vi-lead, build to this
+
+The canary's verdict core is **shared with islandcrew's broker**, so it is Python, not
+PowerShell. `doctor.ps1` calls into it rather than reimplementing it — one implementation,
+no drift. This overrides the implicit "everything is PowerShell" assumption elsewhere in
+this spec.
+
+1. **Pure verdict function, no side effects.** Takes a project root and a log path,
+   returns `{identity_ok, compiled, packages, verdict, evidence_line}`.
+   Keep `identity_ok` and `compiled` as **separate fields** so a caller cannot collapse
+   them — they are orthogonal, as established above.
+2. **Both halves.** Known-good must compile: `packages >= 1` **and** SUCCESS. Known-bad
+   must FAIL. A stack passing the bogus half is quarantined — their broker already models
+   this as `hermetic_ok=false`, `last_verdict=RUBBER_STAMP`, no real jobs until it
+   re-passes.
+3. **Tri-state, never boolean:** `PASS` / `FAIL` / `INDETERMINATE`. Unknown, unreadable,
+   `not_ingested`, or unprovable identity must be `INDETERMINATE` and must **not** satisfy
+   the gate. vi-lead asked specifically that this rule not be softened. Absence of failure
+   is not a pass.
+
+### Lift this regex verbatim
+
+Production code from `hydra/compile_worker.py:365-368`, proven against real logs. It is
+the exact discriminator for the known-good half:
+
+```python
+_NO_PACKAGES = "No packages found requiring compilation"
+_VERDICT_RE = re.compile(
+    r"Global Verse compile \([^)]*?(\d+) packages compiled[^)]*\) "
+    r"finished: (SUCCESS|FAILED)")
+```
+
+With the branch at `:440` — `_NO_PACKAGES` classifies as `not_ingested` (a retry, **not**
+a pass), otherwise `_VERDICT_RE` must match. A bare `VerseBuild: SUCCESS` never matches,
+which is precisely the property needed given that line appears identically in the
+nothing-compiled case.
+
+### Canary gotcha — save before reading
+
+**UEFN only ingests a just-written `.verse` after a SAVE.** Their worker does
+`save_editor` then polls-compile until the editor actually processes the package. If the
+canary writes its known-good file and reads the log without forcing a save first, it reads
+the empty case and — if `No packages found` is treated as anything other than "not yet" —
+produces a **false verdict in both directions**. This is why `not_ingested` must map to
+`INDETERMINATE`, not to either pass or fail.
+
 ### Derive from one root
 
 `vi-lead`'s other structural lesson: their gate dir is **derived, not configured** —
