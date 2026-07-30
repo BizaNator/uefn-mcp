@@ -8,7 +8,8 @@ automation channels, with a watchdog that self-heals crashes.
 | File | Role |
 |------|------|
 | `setup.ps1` | The installer. Idempotent, parameterized (`-ProjectPath`, `-PipelineRoot`, `-SharedScripts`, `-EditorExe`, `-RelayPort`, `-CuPort`, `-SkipNpm`, `-SkipTask`, `-WhatIf`). Deploys scripts, installs Python deps, enables Python-at-startup, `npm install`, registers the watchdog task. |
-| `doctor.ps1` | Read-only health check. Proves the stack is armed or names the exact fault; exits non-zero on any fault. Changes nothing. |
+| `doctor.ps1` | Read-only health check. Proves the stack is **armed** or names the exact fault; exits non-zero on any fault. Changes nothing. Also checks the editor's Windows session and compares the editor's resolved paths against this shell's. `-Canary` adds the check below. |
+| `../scripts/canary.mjs` | The **authoritative** check (`npm run canary`). Feeds the stack source that MUST fail to compile; a PASS means it is rubber-stamping. Standalone and reusable — the logic lives in `../src/canary.js` with its collaborators injected. |
 | `install.cmd` | Thin wrapper that calls `setup.ps1` with `-ExecutionPolicy Bypass`. Forwards all args. |
 | `SETUP-HYDRA.md` | The new-system guide: manual prereqs → one command → DONE, plus env vars + verification. |
 | `uefn_pyrelay.py` | In-editor Python relay (`:8765`) — game-thread `unreal` API for `run_editor_python`. Deployed into `<Project>\Content\Python\`. |
@@ -26,11 +27,20 @@ npm run setup -- -ProjectPath C:\GameDev\UEFN\MyIsland
 
 # 3. launch UEFN once, then prove it armed
 npm run doctor -- -ProjectPath C:\GameDev\UEFN\MyIsland
+
+# 4. prove it actually WORKS (writes a .verse module + compiles twice)
+npm run canary -- --project C:\GameDev\UEFN\MyIsland --run
 ```
 
-`doctor` is the supported verification. It checks port **ownership by PID**, not
-just that something is listening — a port answering from the wrong process is the
-exact class of false-green this tooling exists to catch.
+`doctor` checks port **ownership by PID**, not just that something is listening — a
+port answering from the wrong process is the exact class of false-green this tooling
+exists to catch.
+
+But **doctor tests arm-ness, not function**, and only the **canary** is authoritative.
+A stack can pass every doctor check and still do no work: if the editor and the tooling
+resolve different paths, nothing errors, the port stays open, the process stays alive,
+and the job hangs to timeout with an empty log. The canary feeds the stack source whose
+*correct* answer is a compile FAILURE — FAIL means honest, PASS means rubber stamp.
 
 See `SETUP-HYDRA.md` for prereqs and details.
 
@@ -45,6 +55,11 @@ env override (UEFN_PYRELAY / UEFN_CU_BRIDGE)  ->  in-project  ->  pipeline root
 The installer therefore writes exactly the paths the hook reads. It previously
 wrote the relay and bridge to `$PipelineRoot` while the hook read a hardcoded
 `A:\BrainDeadPipeline`; the two agreed only by coincidence on one box, and
-disagreed **silently** everywhere else. `-PipelineRoot` now only hosts the
-watchdog and its log, plus an optional fleet-shared script copy under
-`-SharedScripts` (point other projects at it with `UEFN_PIPELINE_ROOT`).
+disagreed **silently** everywhere else.
+
+`-PipelineRoot` now hosts only the watchdog and its log. The shared script tier is
+separate and defaults to `C:\UEFN\Shared` (override with `UEFN_PIPELINE_ROOT` or
+`-SharedScriptsRoot`); `-SharedScripts` writes there, which is the same place the
+hook searches. **Never a drive letter** — mapped and `subst` letters live in the
+logon token of the session that created them, so they resolve for the editor
+(session 1 here) and not for an agent shell (session 0 here).

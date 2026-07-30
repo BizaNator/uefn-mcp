@@ -126,6 +126,63 @@ listening. A port answering from the wrong process is exactly the class of false
 had `get_build_status` reporting success against an editor that had never compiled the
 project. `[WARN]` does not fail the run; `[FAIL]` exits 1.
 
+Doctor also reports:
+
+| Check | Why |
+|---|---|
+| `editor-session` | Which Windows session hosts the editor. **Session 0 is a hard fault** — no GPU there, and a session-0 editor returns compile PASS without really compiling. |
+| `both-sides` | What the **editor** resolved (from its `init_unreal: RESOLVED` log line) versus what resolves **from this shell**. Disagreement is the fault, not absence. |
+
+## Doctor is not enough: `npm run canary`
+**Doctor tests arm-ness, not function.** A stack can pass every check above and still do no
+work. The failure mode that motivated this (islandcrew's compile broker): the editor watches
+one gate directory while the worker writes to another. Nothing errors. The port is open, the
+process is alive, the job hangs to timeout with nothing in any log. Every liveness check
+passes, because every component genuinely *is* alive. `editor-open ≠ worker-registered ≠
+bridge-up` — three layers that fail independently.
+
+The canary verifies **output** instead of plumbing. It feeds the stack a deliberately bogus
+module whose *correct* answer is a compile **FAILURE**:
+
+- returns **FAIL** → honest, it really is compiling → clear it
+- returns **PASS** → **rubber stamp**, it is not actually compiling → quarantine, do no real
+  work until it re-passes
+
+```powershell
+npm run canary -- --project C:\GameDev\UEFN\MyIsland          # dry run: shows the plan, touches nothing
+npm run canary -- --project C:\GameDev\UEFN\MyIsland --run    # writes a .verse module + compiles twice
+powershell -File hydra\doctor.ps1 -ProjectPath ... -Canary    # doctor + canary in one go
+```
+
+Two rules it enforces, both load-bearing:
+
+1. **Gate on a positive pass, never on absence-of-failure.** A relay that silently never
+   armed produces no errors, and "no errors" reads as green. `No packages found requiring
+   compilation` and another instance's log both resolve to `UNPROVEN` — never to a pass.
+2. **The known-good half must prove it compiled *our* project**, not merely that a `SUCCESS`
+   line exists somewhere, or the canary inherits the very bug it checks for.
+
+Only the canary is authoritative. Doctor tells you a port is owned by the right PID; the
+canary tells you the thing behind that port still does its job.
+
+## Build verdicts: read the log, never the RPC
+`get_build_status.errorCount` and `compile_project`'s reply are **advisory** and can carry the
+*previous* build's numbers. The build **log** is the sole source of truth.
+
+UEFN also numbers concurrent editor instances `UnrealEditorFortnite.log`, `_2.log`, `_3.log`,
+and *newest by mtime is not the same question as whose build it is*. Observed here with three
+editors running: `_2.log` held our project's digests and a real incremental `SUCCESS`, while
+`.log` and `_3.log` held only `VerseProject/FortniteGame` — so a naive read reported success
+from an instance that had never compiled this project.
+
+`get_build_status`, `get_verse_errors` and `watch_build` now prove instance identity via the
+`VerseProject/<ProjectName>` digest path, sweep sibling logs newest-first, and **raise** when
+no log can be proven rather than reporting a stranger's verdict. Their replies carry
+`logFile`, `projectName` and `identityProven`.
+
+Set **`UEFN_PROJECT_PATH`** (or `UEFN_PROJECT_NAME`) so the project name can be derived —
+without it identity cannot be judged and verdicts are flagged `identityProven: false`.
+
 The bar doctor is built to meet: **a broken install must be diagnosable from one
 `npm run doctor` without reading editor logs.** Every fault names the file, port or PID
 involved.
@@ -141,26 +198,43 @@ env override (UEFN_PYRELAY / UEFN_CU_BRIDGE)  ->  in-project  ->  pipeline root
 ```
 
 In-project sits ahead of the shared root so a project is self-sufficient by default, while
-the env vars still let a deliberate shared install win. The pipeline-root fallback honors
-`UEFN_PIPELINE_ROOT` and falls back to the legacy `A:\BrainDeadPipeline` last.
+the env vars still let a deliberate shared install win. The shared tier is
+`UEFN_PIPELINE_ROOT`, defaulting to **`C:\UEFN\Shared`** — a real local path, deliberately
+**not a drive letter** (see below). `setup.ps1 -SharedScripts` writes to that same root, so
+there is no path the installer writes but the hook does not read.
 
-Two things were learned the hard way on 2026-07-30 and are worth not re-deriving:
+Three things were learned the hard way on 2026-07-30 and are worth not re-deriving:
 
-**1. `A:` is session-scoped.** From inside the editor, `os.path.exists("A:\\BrainDeadPipeline")`
-returned `True`. From every agent shell — Git Bash and PowerShell alike — it was `False`, and
-`A:` appeared in neither `net use`, `HKCU:\Network`, nor `Win32_LogicalDisk`, while
-`B:`/`H:`/`R:`/`S:`/`V:` all did. It is a `subst`-style mapping owned by the interactive
-desktop session. **Consequence: agents cannot read or edit scripts stored there — including
-the scripts driving their own bridge.** Never put anything load-bearing on a drive letter
-that does not appear in `Win32_LogicalDisk`. `doctor.ps1` calls this case out explicitly when
-the editor log references a root the shell cannot reach.
+**1. `A:` is session-scoped, and here is the mechanism.** From inside the editor,
+`os.path.exists("A:\\BrainDeadPipeline")` returned `True`. From every agent shell — Git Bash
+and PowerShell alike — it was `False`, and `A:` appeared in neither `net use`,
+`HKCU:\Network`, nor the volume list, while `B:`/`H:`/`R:`/`S:`/`V:` all did.
+
+The reason: **mapped and `subst`-style drive letters live in the logon token of the session
+that created them.** Measured on this box — the UEFN editor runs in **session 1** (the
+interactive desktop) while an agent shell runs in **session 0**. Different sessions, different
+tokens, different drive mappings. A plain `ssh`/service logon token does not carry the
+interactive session's letters at all.
+
+**Consequence: agents cannot read or edit scripts stored there — including the scripts
+driving their own bridge.** Never put anything load-bearing on a drive letter that is not a
+real local or mapped volume; use a real local path or a UNC. `doctor.ps1` reports both session
+IDs and flags the disagreement explicitly.
 
 **2. Arm failure used to be silent.** The installer wrote the relay and bridge to
 `$PipelineRoot` while the hook read the hardcoded `A:\BrainDeadPipeline` — paths that
 matched only by coincidence on one box. When the path stopped resolving, the in-project
 fallback did not exist either, and the `try/except` printed only on *exception*, never on
 not-found. `:8765` was simply dead with nothing in the editor log to say why. Both scripts
-now log **which path armed**, and warn loudly when none did.
+now log **which path armed**, and warn loudly when none did — and `init_unreal.py` emits a
+single `RESOLVED` line naming what it resolved and which session it is in, so `doctor.ps1`
+can print the editor's view beside its own. A mismatch between the two presents as a silent
+hang, not an error, so neither half alone would reveal it.
+
+**3. A session-0 editor is a rubber stamp.** An editor running in session 0 has no GPU and can
+return compile **PASS without actually compiling**. Implausibly clean verdicts should always
+trigger a check of which session the editor is in — `doctor.ps1` treats session 0 as a hard
+fault.
 
 ## uefn-mcp env vars
 Register uefn-mcp as a **stdio** MCP server (`node <repo>\index.js`) on the **same box as UEFN**.
