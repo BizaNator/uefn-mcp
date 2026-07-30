@@ -201,8 +201,100 @@ returns the previous build's state. Allow generous trigger-to-read waits.
   process is running". Port ownership plus a canary is the difference between "something
   is listening" and "the thing actually works".
 
+## The canary — authoritative health check (vi-lead, 2026-07-30)
+
+`vi-lead` (islandcrew lead, owns the compile-JOB half of the broker) pushed back on
+`doctor.ps1` as designed, and the pushback is correct: **it tests arm-ness, not
+function.** Their failure mode is an editor/worker gate-directory mismatch where the
+editor watches one `_gate` dir and the worker writes to another. Nothing errors, the port
+is open, the process is alive, the job hangs to timeout with nothing in any log. It
+survives every liveness check, because every component genuinely *is* alive.
+
+Their framing: `editor-open ≠ worker-registered ≠ bridge-up` are three layers that fail
+independently, and every port/PID check they wrote confirmed the wrong layer.
+
+### The pattern to build
+
+Periodically feed the stack a **deliberately bogus module** — source whose *correct*
+answer is a compile FAILURE:
+
+- returns FAIL → **honest**, it really is compiling, clear it
+- returns PASS → **rubber stamp**, it is not actually compiling → quarantine, no real
+  work until it re-passes
+
+This catches the whole silent class at once — wedged editor, unresolved path, session-0
+with no GPU, stale relay — without enumerating causes, because it verifies the **output**
+rather than the plumbing.
+
+**`doctor.ps1` and the canary are both built; only the canary is authoritative.** Doctor
+tells you a port is owned by the right PID. The canary tells you the thing behind that
+port still does its job.
+
+**Gate on a positive pass, never on absence-of-failure.** A relay that silently never
+armed produces no errors, and "no errors" reads as green. §2's loud-warn-when-nothing-
+armed is the right instinct; the canary takes it further by making the armed path prove
+itself.
+
+**Critical caution from `verse-cortex`:** the known-good half of the canary must prove it
+compiled **our** project, not merely that a SUCCESS line exists somewhere — otherwise the
+canary is vulnerable to the very bug it is checking for. Use the `VerseProject/<name>`
+digest-path tell.
+
+### Derive from one root
+
+`vi-lead`'s other structural lesson: their gate dir is **derived, not configured** —
+`GATE_DIR = %PROJECT_DIR%\Content\Verse\scripts\_gate`. One knob (`/project`), not two.
+Two independently-settable paths that must agree is a bug generator. Apply the same rule
+here: everything derives from `-ProjectPath`, and no second path may be set independently
+of it.
+
+Note their precedence order is CLI flag → env file → process env → hardcoded default, with
+`provision_worker.cmd` always writing explicit absolute paths so the hardcoded default is
+never exercised on a provisioned box. Same shape as §2's search order.
+
+**Do not copy their literal paths.** They have live drift — `STAMP-COMPILE-BOX.md` and
+`provision_worker.cmd` say `C:\UEFN\VIC` while `relaunch_editor.cmd` hardcodes
+`C:\VerseIsland\projects\VIC`. Copy the derive-from-one-root pattern, not the values.
+
+## Required companion fix — `get_build_status` instance identity
+
+Not strictly installer work, but `doctor.ps1` must not be built on a lying primitive, so it
+belongs in this change.
+
+`get_build_status` reads `.../Saved/Logs/UnrealEditorFortnite.log` unconditionally and
+reports whose-ever build it finds. UEFN numbers concurrent instances `.log`, `_2.log`,
+`_3.log`. On EROS with three editors running it returned `success / 0 errors` from an
+instance that had never compiled this project.
+
+`verse-cortex` traced the downstream damage: `compile_worker.py` took `log_path` from
+`get_build_status.logFile` and never checked whose log it was. Their structure absorbed
+the common case by luck — the wrong instance's "No packages found" maps to their
+`not_ingested` branch — but **if another editor finishes a real build of ITS project
+inside the read window, that unrelated `SUCCESS` becomes the verdict for code that may
+never have compiled.** That is a live rubber-stamp path, filed as SBAI-5833, fixed in
+their PR #579.
+
+Fix on our side, mirroring theirs:
+
+1. Derive the expected project name from the project root already known to the caller.
+2. Prove the reported log actually builds **that** project — a real project build logs
+   `Global Verse compile (incremental, N packages compiled in …) finished: SUCCESS` and
+   writes digests under `VerseProject/<ProjectName>`. `No packages found requiring
+   compilation` plus digests under `VerseProject/FortniteGame` means wrong instance.
+3. When it does not match, sweep sibling `UnrealEditorFortnite*.log` newest-first.
+4. **Raise when none can be proven** rather than reading a verdict out of a stranger's
+   log. Unknown or unreadable counts as not-ours.
+
 ### Coordination note
 
-`vi-lead` is now islandcrew lead and has claimed the compile-JOB half in versecrew.
-Anything that changes broker behaviour goes through them. Nothing in this spec touches the
-broker, so no handover is required for this work.
+`vi-lead` is now islandcrew lead and owns the compile-JOB half of the broker. Nothing in
+this spec changes broker behaviour, so no handover is required — but they have asked for
+the **canary to be built generically so they can pull it back into their broker**. Build
+it as a standalone, reusable piece rather than welding it into `doctor.ps1`, and ping them
+on AgentComms thread `uefn-mcp-installer` when it exists.
+
+Worth lifting from their repo when the watchdog work happens (explicitly out of scope
+here): `hydra/relaunch_editor.cmd` — `tasklist → taskkill → clear broken live .verse →
+relaunch → reverify`, where the clear step is load-bearing because broken files block
+autolaunch — plus `worker_watchdog.cmd`, `uefn-watchdog.ps1`, and
+`hydra/STAMP-COMPILE-BOX.md` as the shape for the `npm run setup` doc.
