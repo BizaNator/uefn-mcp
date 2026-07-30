@@ -251,10 +251,17 @@ this spec.
    returns `{identity_ok, compiled, packages, verdict, evidence_line}`.
    Keep `identity_ok` and `compiled` as **separate fields** so a caller cannot collapse
    them — they are orthogonal, as established above.
-2. **Both halves.** Known-good must compile: `packages >= 1` **and** SUCCESS. Known-bad
-   must FAIL. A stack passing the bogus half is quarantined — their broker already models
-   this as `hermetic_ok=false`, `last_verdict=RUBBER_STAMP`, no real jobs until it
-   re-passes.
+2. **Both halves, and the known-good half asserts TWO things.** Known-good passes only on
+   `identity_ok` **AND** `packages >= 1` **AND** SUCCESS — the project must be provably
+   ours *and* a compile must provably have occurred. Known-bad must FAIL. A stack passing
+   the bogus half is quarantined — their broker already models this as
+   `hermetic_ok=false`, `last_verdict=RUBBER_STAMP`, no real jobs until it re-passes.
+
+   `verse-cortex` underlined this specifically, and it is the trap most likely to be
+   coded wrong: **`VerseBuild: SUCCESS` is identical in both cases, so a known-good half
+   that greps for SUCCESS passes on an editor that compiled nothing.** Positive-pass
+   gating does not save you if the positive signal is the ambiguous one. Both assertions,
+   separately, or the canary inherits the bug it exists to catch.
 3. **Tri-state, never boolean:** `PASS` / `FAIL` / `INDETERMINATE`. Unknown, unreadable,
    `not_ingested`, or unprovable identity must be `INDETERMINATE` and must **not** satisfy
    the gate. vi-lead asked specifically that this rule not be softened. Absence of failure
