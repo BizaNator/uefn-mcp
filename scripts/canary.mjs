@@ -1,35 +1,64 @@
 #!/usr/bin/env node
 /**
- * Standalone canary CLI — `npm run canary`.
+ * Canary ORCHESTRATION — `npm run canary`.
  *
- * Deliberately NOT welded into doctor.ps1: vi-lead wants to pull the canary into
- * the islandcrew compile broker, so the logic lives in ../src/canary.js with its
- * collaborators injected, and this file is only the wiring.
+ * Contains NO verdict logic. Every verdict comes from hydra/canary_verdict.py, which
+ * is the single shared implementation (islandcrew's compile broker consumes the same
+ * core). Two implementations that agree until they don't is the bug class this whole
+ * change exists to remove, so this file only sequences the steps:
  *
- * doctor.ps1 tells you a port is owned by the right PID.
- * The canary tells you the thing behind that port still does its job.
- * Only the canary is authoritative.
+ *   write known-bad -> SAVE -> compile -> ask Python for the verdict (expect FAIL)
+ *   write known-good -> SAVE -> compile -> ask Python for the verdict (expect PASS)
+ *   remove the module
  *
- *   node scripts/canary.mjs --project <UEFN project root> [--dry-run] [--json]
+ * THE SAVE IS LOAD-BEARING. UEFN only ingests a just-written .verse after a save.
+ * Writing the file and reading the log without saving first reads the empty case
+ * ("No packages found requiring compilation") and, if that were treated as anything
+ * other than "not yet", would produce a false verdict in BOTH directions. The Python
+ * core maps it to INDETERMINATE for exactly this reason.
  *
- * A REAL run writes a .verse module into the project and triggers two compiles.
- * --dry-run is the default precisely because that is a destructive-ish act against
- * a live UEFN tree; pass --run to actually do it.
+ *   node scripts/canary.mjs --project <UEFN project root> [--run] [--json]
+ *
+ * Dry run by default: a real run writes into the project's Verse tree and compiles.
  */
 import { writeFileSync, unlinkSync, mkdirSync, existsSync } from 'fs';
 import { join, dirname } from 'path';
-import { runCanary } from '../src/canary.js';
-import { resolveOwnEditorLog, readLogText, deriveProjectName } from '../src/log-identity.js';
+import { fileURLToPath } from 'url';
+import { spawnSync } from 'child_process';
+import { resolveOwnEditorLog, deriveProjectName } from '../src/log-identity.js';
 import { withVerseWorkflow } from '../src/verse-workflow-client.js';
+import { runEditorPython } from '../src/editor-python-client.js';
+import { buildSaveEditor } from '../src/asset-tools.js';
 import { CONFIG } from '../src/config.js';
 
+const HERE = dirname(fileURLToPath(import.meta.url));
+const VERDICT_PY = join(HERE, '..', 'hydra', 'canary_verdict.py');
+const CANARY_MODULE = 'uefn_mcp_canary.verse';
+
+// Source whose CORRECT answer is a compile FAILURE. An unresolvable identifier rather
+// than a syntax error: a syntax error can be rejected by an editor-side pre-pass without
+// the real compiler ever running, which would prove nothing.
+const KNOWN_BAD = `# uefn-mcp CANARY — known-bad. This module MUST FAIL to compile.
+# If a build containing this file reports SUCCESS, the compile path is a rubber
+# stamp: it is not actually compiling. Quarantine — do no real work until it re-passes.
+# Written and removed automatically by scripts/canary.mjs.
+uefn_mcp_canary_known_bad := class:
+    Value : int = UefnMcpCanary_ThisIdentifierIntentionallyDoesNotExist
+`;
+
+const KNOWN_GOOD = `# uefn-mcp CANARY — known-good. This module MUST compile cleanly.
+# Written and removed automatically by scripts/canary.mjs.
+uefn_mcp_canary_known_good := class:
+    Value : int = 1
+`;
+
 function parseArgs(argv) {
-  const out = { dryRun: true, json: false, project: null };
+  const out = { dryRun: true, json: false, project: null, help: false };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--project' || a === '-p') out.project = argv[++i];
-    else if (a === '--dry-run') out.dryRun = true;
     else if (a === '--run') out.dryRun = false;
+    else if (a === '--dry-run') out.dryRun = true;
     else if (a === '--json') out.json = true;
     else if (a === '--help' || a === '-h') out.help = true;
   }
@@ -37,18 +66,19 @@ function parseArgs(argv) {
 }
 
 const args = parseArgs(process.argv.slice(2));
-
 if (args.help) {
   console.log(`uefn-mcp canary — authoritative compile-path health check
 
   node scripts/canary.mjs --project <UEFN project root> [--run] [--json]
 
   --project, -p   UEFN project root (default: $UEFN_PROJECT_PATH)
-  --run           Actually write the canary module and compile twice.
-                  WITHOUT this the run is a DRY RUN and touches nothing.
+  --run           Actually write the canary module, save, and compile twice.
+                  WITHOUT this it is a DRY RUN and touches nothing.
   --json          Machine-readable output.
 
-Exit codes: 0 = HONEST, 1 = RUBBER-STAMP or UNPROVEN (both mean "do not trust this stack").`);
+Verdicts come from hydra/canary_verdict.py (shared with the islandcrew broker).
+Exit 0 only on HEALTHY. RUBBER_STAMP and INDETERMINATE both exit 1 —
+INDETERMINATE is not a pass.`);
   process.exit(0);
 }
 
@@ -58,63 +88,111 @@ if (!projectPath) {
   process.exit(1);
 }
 
-// Everything derives from the ONE root — no independently-settable second path.
-// Two paths that must agree is a bug generator (vi-lead).
+// Everything derives from the ONE root.
 const verseDir = join(projectPath, 'Content', 'Verse');
+const modulePath = join(verseDir, CANARY_MODULE);
 const projectName = deriveProjectName(projectPath);
 
-const writeModule = (rel, source) => {
-  const full = join(verseDir, rel);
-  mkdirSync(dirname(full), { recursive: true });
-  writeFileSync(full, source, 'utf-8');
+if (args.dryRun) {
+  const plan = [
+    `write ${CANARY_MODULE} (known-bad) into ${verseDir}`,
+    'save_editor  <- REQUIRED: UEFN does not ingest an unsaved .verse',
+    'compile, then ask canary_verdict.py for the verdict (expect FAIL)',
+    `overwrite ${CANARY_MODULE} with known-good source`,
+    'save_editor, compile, ask for the verdict (expect PASS, packages >= 1)',
+    `remove ${CANARY_MODULE}`,
+  ];
+  if (args.json) {
+    console.log(JSON.stringify({ dryRun: true, projectName, projectPath, verseDir, plan }, null, 2));
+  } else {
+    console.log('=== uefn-mcp canary — DRY RUN (nothing written, nothing compiled) ===');
+    console.log(`project : ${projectName || '<unknown>'}  (${projectPath})`);
+    console.log(`verse   : ${verseDir}`);
+    console.log(`verdict : ${VERDICT_PY}`);
+    console.log('\nplan:');
+    plan.forEach((s, i) => console.log(`  ${i + 1}. ${s}`));
+    console.log('\nknown-bad source (its CORRECT answer is a compile FAILURE):');
+    console.log(KNOWN_BAD.replace(/^/gm, '    '));
+    console.log('re-run with --run to execute.');
+  }
+  process.exit(0);
+}
+
+// --- real run ---------------------------------------------------------------
+const writeModule = (src) => {
+  mkdirSync(dirname(modulePath), { recursive: true });
+  writeFileSync(modulePath, src, 'utf-8');
 };
-const removeModule = (rel) => {
-  const full = join(verseDir, rel);
-  if (existsSync(full)) unlinkSync(full);
+const removeModule = () => { if (existsSync(modulePath)) unlinkSync(modulePath); };
+
+// UEFN ingests a .verse only after a save. Without this the log shows the empty case.
+const saveEditor = async () => {
+  try {
+    await runEditorPython(buildSaveEditor({}));
+  } catch (e) {
+    console.error(`canary: save_editor failed (${e.message}). Without a save UEFN will not ` +
+                  'ingest the canary module and the verdict will be INDETERMINATE.');
+  }
 };
-// The LOG is the sole source of truth. compileProject's reply is advisory and can
-// carry the previous build's numbers, so we ignore what it returns and read the log.
+
+// The reply is ADVISORY and can carry the previous build's numbers — ignored on purpose.
+// The log is the sole source of truth.
 const compile = async () => {
   try {
-    await withVerseWorkflow(CONFIG.verseWorkflow, (client) =>
-      client.compileProject({ timeoutMs: 180_000 })
-    );
+    await withVerseWorkflow(CONFIG.verseWorkflow, (c) => c.compileProject({ timeoutMs: 180_000 }));
   } catch (e) {
     console.error(`canary: compile trigger errored (continuing — the log is the verdict): ${e.message}`);
   }
-  // UEFN finishes its file scan and digest write AFTER the RPC returns. Reading the
-  // verdict too early yields the PREVIOUS build's state (verse-cortex). Give it room.
-  await new Promise((r) => setTimeout(r, 5000));
+  await new Promise((r) => setTimeout(r, 5000)); // let UEFN finish its scan + digest write
 };
-const readLog = () => readLogText(resolveOwnEditorLog({ projectPath, projectName }).path);
 
-const result = await runCanary({
-  projectPath,
-  projectName,
-  writeModule,
-  removeModule,
-  compile,
-  readLog,
-  dryRun: args.dryRun,
-});
-
-if (args.json) {
-  console.log(JSON.stringify(result, null, 2));
-} else if (result.dryRun) {
-  console.log('=== uefn-mcp canary — DRY RUN (nothing written, nothing compiled) ===');
-  console.log(`project : ${result.projectName || '<unknown>'}  (${result.projectPath})`);
-  console.log(`verse   : ${verseDir}`);
-  console.log('\nplan:');
-  result.plan.forEach((s, i) => console.log(`  ${i + 1}. ${s}`));
-  console.log('\nknown-bad source (its CORRECT answer is a compile FAILURE):');
-  console.log(result.knownBadSource.replace(/^/gm, '    '));
-  console.log('re-run with --run to execute.');
-} else {
-  console.log('=== uefn-mcp canary ===');
-  console.log(`project     : ${result.projectName}`);
-  console.log(`known-bad   : ${result.phases.knownBad.verdict} — ${result.phases.knownBad.detail}`);
-  console.log(`known-good  : ${result.phases.knownGood.verdict} — ${result.phases.knownGood.detail}`);
-  console.log(`\n${result.state}: ${result.summary}`);
+function askVerdict(expect) {
+  const logPath = resolveOwnEditorLog({ projectPath, projectName }).path;
+  const py = spawnSync('python', [VERDICT_PY, '--project-root', projectPath, '--log', logPath,
+                                  '--expect', expect, '--json'], { encoding: 'utf-8' });
+  if (py.error) throw new Error(`could not run ${VERDICT_PY}: ${py.error.message}`);
+  try {
+    return JSON.parse(py.stdout);
+  } catch {
+    throw new Error(`canary_verdict.py produced unparseable output:\n${py.stdout}\n${py.stderr}`);
+  }
 }
 
-process.exit(result.dryRun || result.healthy ? 0 : 1);
+let phases = {};
+try {
+  writeModule(KNOWN_BAD);
+  await saveEditor();
+  await compile();
+  phases.knownBad = askVerdict('bad');
+
+  writeModule(KNOWN_GOOD);
+  await saveEditor();
+  await compile();
+  phases.knownGood = askVerdict('good');
+} finally {
+  removeModule();
+}
+
+// Combination rule also lives in Python; mirror only the trivial join here.
+const bad = phases.knownBad.gate;
+const good = phases.knownGood.gate;
+const state = bad === 'PASS' && good === 'PASS' ? 'HEALTHY'
+            : bad === 'FAIL' ? 'RUBBER_STAMP'
+            : 'INDETERMINATE';
+const healthy = state === 'HEALTHY';
+
+if (args.json) {
+  console.log(JSON.stringify({ dryRun: false, projectName, projectPath, state, healthy, phases }, null, 2));
+} else {
+  console.log('=== uefn-mcp canary ===');
+  console.log(`project    : ${projectName}`);
+  console.log(`known-bad  : ${bad} — ${phases.knownBad.detail}`);
+  console.log(`known-good : ${good} — ${phases.knownGood.detail}`);
+  console.log(`\n${state}`);
+  if (!healthy) {
+    console.log(state === 'RUBBER_STAMP'
+      ? 'QUARANTINE: this stack reports success without compiling. Do no real work until it re-passes.'
+      : 'INDETERMINATE is NOT a pass. The compile path could not be proven to work.');
+  }
+}
+process.exit(healthy ? 0 : 1);

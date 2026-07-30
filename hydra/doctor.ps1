@@ -437,6 +437,11 @@ if (Test-Path -LiteralPath $PipelineRoot -PathType Container) {
 #
 # NOT run by default: a real canary run writes a .verse module into the project and
 # triggers two compiles, and doctor is otherwise strictly read-only. -Canary opts in.
+#
+# Doctor CALLS the canary rather than reimplementing any part of it. The verdict core
+# is hydra\canary_verdict.py, shared verbatim with islandcrew's compile broker -- one
+# implementation, no drift. scripts\canary.mjs only sequences write -> save -> compile
+# and asks that core for every verdict.
 # ---------------------------------------------------------------------------
 Write-Host ''
 if ($Canary) {
@@ -445,13 +450,15 @@ if ($Canary) {
     Fault 'canary' ("canary script not found: {0}" -f $canaryScript)
   } elseif (-not (Get-Command node -ErrorAction SilentlyContinue)) {
     Fault 'canary' 'node is not on PATH; cannot run the canary.'
+  } elseif (-not (Get-Command python -ErrorAction SilentlyContinue)) {
+    Fault 'canary' 'python is not on PATH; the canary verdict core (hydra\canary_verdict.py) cannot run.'
   } else {
-    Note 'canary' 'running known-bad + known-good compile pair (this WILL compile the project)...'
+    Note 'canary' 'running known-bad + known-good pair (this WILL write a .verse module, save, and compile)...'
     & node $canaryScript --project $ProjectPath --run
     if ($LASTEXITCODE -eq 0) {
-      Pass 'canary' 'compile path verified: known-bad FAILED and known-good SUCCEEDED on this project.'
+      Pass 'canary' 'compile path verified: known-bad FAILED and known-good compiled >=1 package and SUCCEEDED, provably on this project.'
     } else {
-      Fault 'canary' 'canary did NOT pass. The stack may be arm-but-not-functional (rubber stamp or unproven) - see its output above.'
+      Fault 'canary' 'canary did NOT return HEALTHY. Either RUBBER_STAMP (reports success without compiling) or INDETERMINATE (could not be proven) - both mean do not trust this stack. See its output above.'
     }
   }
 } else {

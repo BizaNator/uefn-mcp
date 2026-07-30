@@ -1,6 +1,10 @@
 #!/usr/bin/env node
 /**
- * Regression tests for editor-log INSTANCE IDENTITY and the CANARY verdict logic.
+ * Regression tests for editor-log INSTANCE IDENTITY.
+ *
+ * The CANARY verdict logic is deliberately NOT retested here: it lives in
+ * hydra/canary_verdict.py (the single implementation, shared with islandcrew's
+ * compile broker) and is covered by hydra/test_canary_verdict.py.
  *
  * Every fixture below is a VERBATIM line shape captured from a live UEFN 41.30 box
  * on 2026-07-30, not an invented format. That matters: verse-cortex lost real time
@@ -13,7 +17,6 @@
  *   npm run test:identity
  */
 import { classifyLogText } from '../src/log-identity.js';
-import { verdictFromLog, combineVerdicts } from '../src/canary.js';
 
 const OURS = 'Template_CharacterCamerasAndNPCs';
 
@@ -68,42 +71,5 @@ console.log('classifyLogText — which project does this log prove a build of?')
   eq('prefix collision does not match', classifyLogText(L.digestOurs, 'Template_Char').provesProject, false);
 }
 
-console.log('\nverdictFromLog — gate on a POSITIVE pass, never absence-of-failure');
-{
-  const oursSuccess = join(L.digestOurs, L.compileSuccess, L.verseBuildSuccess);
-  const oursFailed = join(L.digestOurs, L.compileFailed);
-  const strangerLog = join(L.digestBaseGame, L.noPackages);
-
-  eq('known-good + real SUCCESS = honest',
-    verdictFromLog(oursSuccess, { projectName: OURS, expect: 'success' }).verdict, 'honest');
-  eq('known-bad + real FAILED = honest',
-    verdictFromLog(oursFailed, { projectName: OURS, expect: 'failure' }).verdict, 'honest');
-
-  // THE dangerous case: source that must not compile came back green.
-  eq('known-bad + SUCCESS = rubber-stamp',
-    verdictFromLog(oursSuccess, { projectName: OURS, expect: 'failure' }).verdict, 'rubber-stamp');
-
-  // Absence of failure is not a pass.
-  eq('"No packages found" is never a pass',
-    verdictFromLog(join(L.digestOurs, L.noPackages), { projectName: OURS, expect: 'success' }).verdict, 'unproven');
-  eq('another instance\'s log is never a pass',
-    verdictFromLog(strangerLog, { projectName: OURS, expect: 'success' }).verdict, 'unproven');
-  eq('no project name is never a pass',
-    verdictFromLog(oursSuccess, { projectName: null, expect: 'success' }).verdict, 'unproven');
-  eq('wrong-instance is named as the reason',
-    verdictFromLog(strangerLog, { projectName: OURS, expect: 'success' }).reason, 'wrong-instance');
-}
-
-console.log('\ncombineVerdicts — HONEST requires BOTH halves to positively pass');
-{
-  const h = { verdict: 'honest' }, u = { verdict: 'unproven' }, r = { verdict: 'rubber-stamp' };
-  eq('honest + honest', combineVerdicts({ knownBad: h, knownGood: h }).state, 'HONEST');
-  eq('honest + unproven', combineVerdicts({ knownBad: h, knownGood: u }).state, 'UNPROVEN');
-  eq('unproven + honest', combineVerdicts({ knownBad: u, knownGood: h }).state, 'UNPROVEN');
-  eq('rubber-stamp dominates', combineVerdicts({ knownBad: r, knownGood: h }).state, 'RUBBER-STAMP');
-  eq('healthy flag only when HONEST', combineVerdicts({ knownBad: h, knownGood: h }).healthy, true);
-  eq('unproven is not healthy', combineVerdicts({ knownBad: u, knownGood: u }).healthy, false);
-}
-
-console.log(`\n${failed === 0 ? 'PASS — all identity + canary assertions hold' : `FAIL — ${failed} assertion(s)`}`);
+console.log(`\n${failed === 0 ? 'PASS — all instance-identity assertions hold' : `FAIL — ${failed} assertion(s)`}`);
 process.exit(failed === 0 ? 0 : 1);
