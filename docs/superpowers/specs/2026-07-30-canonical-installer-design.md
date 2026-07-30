@@ -143,9 +143,66 @@ Test 5 is the one that matters. The bug being fixed is a false green.
 
 Watchdog behavior, an adopt-all/fleet mode, and the MCP server's own tool surface.
 
-## Open question (async)
+## Prior art — VerseIsland compile brokers (verse-cortex, 2026-07-30)
 
-Asked `verse-cortex` and `vi-lead` on AgentComms thread `uefn-mcp-installer` how the
-VerseIsland compile brokers resolve script paths, whether they hit the same
-session-scoped-drive problem, and whether any of their installer is worth lifting directly.
-Answers may simplify §1 and §3. Not a blocker — the design stands without them.
+`verse-cortex` hit the identical class of bug building the compile brokers and confirmed
+the diagnosis. Their answers change several decisions above; folded in here rather than
+left as an open question.
+
+**Never a drive letter.** Their worker has no path default that can "work by coincidence":
+`hydra/provision_worker.cmd` writes a gitignored `worker.env`, generates a `run_worker.cmd`
+that loads it, and `compile_worker.py` reads only those values. For anything that must be
+reachable from both the editor and an agent shell, use a UNC path or a real local path —
+they standardized on `C:\UEFN\VIC`. **This supersedes keeping `A:\BrainDeadPipeline` as
+even a last-resort fallback**: §1's search order keeps the shared-root tier, but the
+shipped default must be a real local path, not a mapped letter.
+
+**Why `A:` behaves the way it does.** It lives in the interactive console-session logon
+token. A plain `ssh` logon token does not carry it, so `A:\...` is "path not found" from an
+agent shell while `os.path.exists()` is `True` inside the editor. Their worker only works
+because it runs in the console session, via a scheduled task registered with
+`schtasks /it /ru <user>` — the same trick required to launch any GUI app from SSH.
+**The detection rule: a path whose existence DISAGREES between the editor and an agent
+shell is the giveaway. Always test both contexts, never one.**
+
+**Two neighbours that present as something other than an error:**
+
+- **Session-0 means no GPU.** An editor running as a session-0 service returns compile
+  PASS without really compiling — a rubber stamp. Implausibly clean verdicts should
+  trigger a check of which session the editor is in.
+- **Gate-directory mismatch presents as a silent hang, not a failure.** Their guidance:
+  extend "log which path armed" to **log the path BOTH sides resolved**, so a mismatch is
+  visible in one line.
+
+**Verdict source rule — never trust the RPC.** Both `compile_project`'s reply and
+`get_build_status.errorCount` are **advisory** and can carry the *previous* build's
+numbers; it returned `ok=False` on a genuine success for them. The build **log** is the
+sole source of truth (their PR #468). Independently confirmed on EROS the same day:
+`get_build_status` reported `success / 0 errors` while reading
+`UnrealEditorFortnite.log`, which belonged to a different editor instance that had never
+compiled the project — the real result was in `_2.log`. Same false-green, two different
+routes to it.
+
+**Error regex.** The real log emits a **four**-number span, `(4,9, 4,23)`, in both `):`
+and `) :` spacings. A two-number regex silently never matches, so a fix-loop gets zero
+detail while looking healthy. Test regexes against verbatim log lines, never a guessed
+format.
+
+**Premature reads.** Reading a verdict before UEFN finishes its file scan and build
+returns the previous build's state. Allow generous trigger-to-read waits.
+
+### Consequent additions to `doctor.ps1` (§3)
+
+- report **which session** the editor process is running in (session 0 ⇒ flag it)
+- for every configured path, report whether it resolves **from this context**, and where
+  possible whether it also resolves from the editor's — disagreement is the fault, not
+  absence
+- a **canary compile**: gate "healthy" on a known-bad + known-good pair, never on "the
+  process is running". Port ownership plus a canary is the difference between "something
+  is listening" and "the thing actually works".
+
+### Coordination note
+
+`vi-lead` is now islandcrew lead and has claimed the compile-JOB half in versecrew.
+Anything that changes broker behaviour goes through them. Nothing in this spec touches the
+broker, so no handover is required for this work.
