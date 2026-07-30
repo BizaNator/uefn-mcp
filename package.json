@@ -12,7 +12,8 @@
     "doctor": "powershell -NoProfile -ExecutionPolicy Bypass -File hydra/doctor.ps1",
     "canary": "node scripts/canary.mjs",
     "test:identity": "node scripts/test-log-identity.mjs",
-    "test:canary": "python hydra/test_canary_verdict.py"
+    "test:canary": "python hydra/test_canary_verdict.py",
+    "relaunch": "powershell -NoProfile -ExecutionPolicy Bypass -File hydra/relaunch_editor.ps1"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.12.1"

@@ -1,0 +1,150 @@
+<#
+.SYNOPSIS
+  Kill and relaunch the UEFN editor on a given project, then REVERIFY it actually came up.
+
+.DESCRIPTION
+  Packaged from islandcrew's hydra/relaunch_editor.cmd (shape supplied by verse-cortex,
+  AgentComms thread uefn-mcp-installer, 2026-07-30), with their own hardcoded-root trap
+  fixed: theirs pins C:\VerseIsland\projects\VIC throughout. Everything here derives from
+  -ProjectPath.
+
+  Two steps carry the real knowledge and are the ones people leave out:
+
+    * KILL THE STRAGGLERS, not just the editor. A surviving crash reporter makes the NEXT
+      launch fail in confusing ways - it looks like a bad project rather than a leftover
+      process.
+    * CLEAR THE LIVE .verse FILES. A broken .verse blocks autolaunch, so the editor comes
+      up wrong or not at all. Skipped by -NoClearVerse.
+
+  And the step that separates "launched" from "working":
+
+    * REVERIFY by probing the ports until they answer. Start-Process returning a PID means
+      the process started, NOT that the editor is usable. This is the same
+      arm-ness-vs-function distinction the canary exists for - do not report success on a
+      PID.
+
+.PARAMETER ProjectPath
+  Path to the .uefnproject file, or the folder containing exactly one.
+
+.PARAMETER TimeoutSec        How long to wait for the relay/Verse ports (default 300).
+.PARAMETER RelayPort         In-editor Python relay (default 8765). 0 to skip.
+.PARAMETER VersePort         Verse workflow server (default 1962).
+.PARAMETER NoClearVerse      Skip clearing live .verse files.
+.PARAMETER KillOnly          Kill and stragglers, do not relaunch.
+.PARAMETER WhatIf            Show what would happen. Kills nothing, launches nothing.
+
+.EXAMPLE
+  pwsh hydra\relaunch_editor.ps1 -ProjectPath C:\GameDev\UEFN\MyProject -WhatIf
+#>
+[CmdletBinding(SupportsShouldProcess = $true)]
+param(
+  [Parameter(Mandatory = $true)] [string]$ProjectPath,
+  [string]$EditorExe = 'C:\Program Files\Epic Games\Fortnite\FortniteGame\Binaries\Win64\UnrealEditorFortnite-Win64-Shipping.exe',
+  [int]$TimeoutSec = 300,
+  [int]$RelayPort  = 8765,
+  [int]$VersePort  = 1962,
+  [switch]$NoClearVerse,
+  [switch]$KillOnly
+)
+
+$ErrorActionPreference = 'Stop'
+function Step($m) { Write-Host "`n[*] $m" -ForegroundColor Cyan }
+function Ok($m)   { Write-Host "    OK   $m" -ForegroundColor Green }
+function Info($m) { Write-Host "    ..   $m" -ForegroundColor Gray }
+function Warn($m) { Write-Host "    WARN $m" -ForegroundColor Yellow }
+function Die($m, $code) { Write-Host "    FAIL $m" -ForegroundColor Red; exit $code }
+
+# --- resolve project (fail fast; never launch into nothing) -------------------
+Step "Resolve project"
+if (-not (Test-Path -LiteralPath $ProjectPath)) { Die "ProjectPath not found: $ProjectPath" 2 }
+$projFile = if ((Get-Item -LiteralPath $ProjectPath).PSIsContainer) {
+  $c = @(Get-ChildItem -LiteralPath $ProjectPath -Filter *.uefnproject -File)
+  if ($c.Count -eq 0) { Die "no .uefnproject in $ProjectPath" 2 }
+  if ($c.Count -gt 1) { Die "$($c.Count) .uefnproject files in $ProjectPath - name one explicitly" 2 }
+  $c[0].FullName
+} else { (Resolve-Path -LiteralPath $ProjectPath).Path }
+$projRoot = Split-Path -Parent $projFile
+Ok "project: $projFile"
+
+# --- 1. what is actually running --------------------------------------------
+Step "Inventory"
+# NB the plain 'UnrealEditor' (UE proper) is deliberately NOT in the kill list - on a
+# shared box that is somebody else's engine session, not ours.
+$killNames = @(
+  'UnrealEditorFortnite-Win64-Shipping',
+  'CrashReportClientEditor',
+  'CrashReportClient',
+  'nxcrashsrv',
+  'FortniteClient-Win64-Shipping',
+  'FortniteLauncher'
+)
+$running = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $killNames -contains $_.ProcessName })
+if ($running.Count) { $running | ForEach-Object { Info "running: $($_.ProcessName) (PID $($_.Id))" } }
+else { Info "none of the target processes are running" }
+$others = @(Get-Process -Name 'UnrealEditor' -ErrorAction SilentlyContinue)
+if ($others.Count) { Warn "plain UnrealEditor PID(s) $($others.Id -join ', ') present - NOT touching (different engine/project)" }
+
+# --- 2. kill stragglers, not just the editor --------------------------------
+Step "Terminate editor + stragglers"
+foreach ($p in $running) {
+  if ($PSCmdlet.ShouldProcess("$($p.ProcessName) (PID $($p.Id))", "taskkill /F /T")) {
+    & taskkill.exe /PID $p.Id /F /T *> $null
+    Info "killed $($p.ProcessName) ($($p.Id))"
+  }
+}
+if ($running.Count -and $PSCmdlet.ShouldProcess("process table", "settle 3s")) { Start-Sleep -Seconds 3 }
+Ok "terminate pass complete"
+
+# --- 3. clear live .verse (load-bearing: broken files block autolaunch) ------
+if (-not $NoClearVerse) {
+  Step "Clear live .verse build artifacts"
+  $live = Join-Path $projRoot 'Content\Verse'
+  if (Test-Path -LiteralPath $live) {
+    $gate = Join-Path $live 'scripts\_gate'
+    if (Test-Path -LiteralPath $gate) {
+      if ($PSCmdlet.ShouldProcess($gate, "clear _gate contents")) {
+        Get-ChildItem -LiteralPath $gate -File -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+        Ok "cleared _gate"
+      }
+    } else { Info "no _gate dir (fine - not every project uses the broker)" }
+  } else { Info "no Content\Verse - nothing to clear" }
+} else { Info "clear-verse skipped (-NoClearVerse)" }
+
+if ($KillOnly) { Ok "KillOnly - stopping here"; exit 0 }
+
+# --- 4. relaunch -------------------------------------------------------------
+Step "Relaunch"
+if (-not (Test-Path -LiteralPath $EditorExe)) { Die "editor exe not found: $EditorExe" 3 }
+$proc = $null
+if ($PSCmdlet.ShouldProcess($projFile, "launch editor")) {
+  $proc = Start-Process -FilePath $EditorExe -ArgumentList $projFile -PassThru
+  Ok "launched PID $($proc.Id)"
+} else { Info "would launch: $EditorExe `"$projFile`""; exit 0 }
+
+# --- 5. REVERIFY - a PID is not success -------------------------------------
+Step "Reverify (probing ports; a started process is NOT a working editor)"
+function Test-PortOwnedBy([int]$Port, [int]$OwnerPid) {
+  $c = Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue
+  if (-not $c) { return $false }
+  return [bool](@($c).Where({ $_.OwningProcess -eq $OwnerPid }).Count)
+}
+
+$deadline = (Get-Date).AddSeconds($TimeoutSec)
+$verseOk = $false; $relayOk = ($RelayPort -eq 0)
+while ((Get-Date) -lt $deadline) {
+  if ($proc.HasExited) { Die "editor exited during startup (exit $($proc.ExitCode)) - check the log" 4 }
+  if (-not $verseOk -and (Test-PortOwnedBy $VersePort $proc.Id)) { $verseOk = $true; Ok ":$VersePort up (Verse workflow)" }
+  if (-not $relayOk -and (Test-PortOwnedBy $RelayPort $proc.Id)) { $relayOk = $true; Ok ":$RelayPort up (Python relay armed)" }
+  if ($verseOk -and $relayOk) { break }
+  Start-Sleep -Seconds 3
+}
+
+if (-not $verseOk) { Die ":$VersePort never came up within ${TimeoutSec}s - editor is NOT usable" 5 }
+if (-not $relayOk) {
+  Warn ":$RelayPort never armed. The editor is up but Python automation will NOT work."
+  Warn "Usual causes: bEnablePythonForProject false, or Content\Python\init_unreal.py missing/erroring."
+  Warn "Run hydra\doctor.ps1 -ProjectPath `"$projRoot`" for a named diagnosis."
+  exit 6
+}
+Ok "editor relaunched AND verified usable (PID $($proc.Id))"
+exit 0
