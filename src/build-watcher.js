@@ -1,7 +1,8 @@
 import { watch, statSync, createReadStream } from 'fs';
 import { createInterface } from 'readline';
-import { CONFIG, editorLogPath } from './config.js';
+import { CONFIG } from './config.js';
 import { parseVerseBuildLine, deduplicateErrors } from './error-parser.js';
+import { resolveOwnEditorLog } from './log-identity.js';
 
 const BUILD_START_RE = /GatherAllVersePackages\(\) took/;
 const BUILD_SUCCESS_RE = /VerseBuild:\s*SUCCESS\s*--\s*Build complete/;
@@ -14,7 +15,17 @@ const BUILD_FAILED_RE = /Global Verse compile.*finished:\s*FAILED/;
  */
 export function watchBuild(timeoutMs = CONFIG.watchTimeout) {
   return new Promise((resolve, reject) => {
-    const logPath = editorLogPath();   // newest rotated editor log
+    // Watch the log belonging to OUR project, not merely the newest by mtime —
+    // same instance-identity trap as get_build_status. Watching a stranger's log
+    // means the next SUCCESS you see may be someone else's build entirely.
+    let identity;
+    try {
+      identity = resolveOwnEditorLog();
+    } catch (e) {
+      reject(e);
+      return;
+    }
+    const logPath = identity.path;
     let initialSize;
 
     try {
@@ -81,6 +92,9 @@ export function watchBuild(timeoutMs = CONFIG.watchTimeout) {
               warnings: deduplicateErrors(warnings),
               errorCount: deduplicateErrors(errors).length,
               warningCount: deduplicateErrors(warnings).length,
+              logFile: logPath,
+              projectName: identity.projectName,
+              identityProven: identity.identityProven,
             });
             return;
           }

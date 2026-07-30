@@ -1,6 +1,7 @@
 import { readFileSync, statSync } from 'fs';
 import { CONFIG, SOURCES, resolveNewest, editorLogPath } from './config.js';
 import { parseVerseBuildLine, parseRuntimeErrorLine, deduplicateErrors } from './error-parser.js';
+import { resolveOwnEditorLog } from './log-identity.js';
 
 const BUILD_START_RE = /GatherAllVersePackages\(\) took/;
 const BUILD_SUCCESS_RE = /VerseBuild:\s*SUCCESS\s*--\s*Build complete/;
@@ -25,15 +26,24 @@ function readTail(path, maxLines = CONFIG.maxScanLines) {
   return lines.slice(Math.max(0, lines.length - maxLines));
 }
 
-/** Read the newest editor log's tail. */
-function readLogLines(maxLines = CONFIG.maxScanLines) {
-  const logPath = editorLogPath();
+/**
+ * Read the tail of the editor log belonging to OUR project.
+ *
+ * NOT simply the newest log. UEFN numbers concurrent instances `.log`/`_2.log`/
+ * `_3.log`, and newest-by-mtime answers "written most recently", not "built our
+ * project" — on EROS 2026-07-30 those were different files and `get_build_status`
+ * returned `success / 0 errors` from an instance that had never compiled this
+ * project. resolveOwnEditorLog proves identity via the VerseProject/<name> digest
+ * tell and RAISES rather than handing back a stranger's verdict.
+ */
+function readOwnLog(maxLines = CONFIG.maxScanLines) {
+  const identity = resolveOwnEditorLog();
   try {
-    statSync(logPath);
+    statSync(identity.path);
   } catch {
-    throw new Error(`Editor log not found: ${logPath}`);
+    throw new Error(`Editor log not found: ${identity.path}`);
   }
-  return readTail(logPath, maxLines);
+  return { lines: readTail(identity.path, maxLines), identity };
 }
 
 function findBuildBlocks(lines) {
@@ -74,9 +84,11 @@ function findBuildBlocks(lines) {
 }
 
 export function getVerseErrors() {
-  const lines = readLogLines();
+  const { lines, identity } = readOwnLog();
   const blocks = findBuildBlocks(lines);
-  if (blocks.length === 0) return { errors: [], warnings: [], buildFound: false };
+  if (blocks.length === 0) {
+    return { errors: [], warnings: [], buildFound: false, ...identityFields(identity) };
+  }
 
   const lastBlock = blocks[blocks.length - 1];
   const errors = [];
@@ -100,8 +112,24 @@ export function getVerseErrors() {
     // trusting the status; buildAgeSeconds is a convenience for the same check.
     buildFinishedAt: stamp ? stamp.toISOString() : null,
     buildAgeSeconds: stamp ? Math.round((Date.now() - stamp.getTime()) / 1000) : null,
-    logFile: editorLogPath(),
+    ...identityFields(identity),
   };
+}
+
+/**
+ * Which log this verdict came from, and whether that log was PROVEN to belong to
+ * our project. `identityProven: false` means the project name could not be
+ * determined, so the verdict is from the newest log by mtime and must not be
+ * treated as authoritative.
+ */
+function identityFields(identity) {
+  const out = {
+    logFile: identity.path,
+    projectName: identity.projectName,
+    identityProven: identity.identityProven,
+  };
+  if (identity.identityWarning) out.identityWarning = identity.identityWarning;
+  return out;
 }
 
 /**
@@ -118,9 +146,23 @@ export function parseLogTimestamp(line) {
 
 export function getBuildStatus() {
   const result = getVerseErrors();
-  if (!result.buildFound) return { status: 'no_build_found', errorCount: 0, warningCount: 0 };
+  if (!result.buildFound) {
+    return {
+      status: 'no_build_found',
+      errorCount: 0,
+      warningCount: 0,
+      logFile: result.logFile,
+      projectName: result.projectName,
+      identityProven: result.identityProven,
+      ...(result.identityWarning ? { identityWarning: result.identityWarning } : {}),
+    };
+  }
   return {
     status: result.buildStatus,
+    // ADVISORY. errorCount can carry the PREVIOUS build's numbers; verse-cortex saw
+    // ok=False on a genuine success (their PR #468). The build LOG is the sole
+    // source of truth — do not gate anything on these counts alone, and never build
+    // a health check on this tool's reply. Use the canary (scripts/canary.mjs).
     errorCount: result.errors.length,
     warningCount: result.warnings.length,
     // See getVerseErrors: this is the LAST build in the log, not necessarily a
@@ -129,6 +171,9 @@ export function getBuildStatus() {
     buildFinishedAt: result.buildFinishedAt,
     buildAgeSeconds: result.buildAgeSeconds,
     logFile: result.logFile,
+    projectName: result.projectName,
+    identityProven: result.identityProven,
+    ...(result.identityWarning ? { identityWarning: result.identityWarning } : {}),
   };
 }
 

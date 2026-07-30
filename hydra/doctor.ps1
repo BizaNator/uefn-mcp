@@ -16,12 +16,22 @@
     4. :8765 is listening AND OWNED BY an UnrealEditorFortnite process
     5. :8766 is listening AND OWNED BY a pythonw process
     6. the last `init_unreal:` line from the newest editor log, echoed verbatim
-    7. pipeline root reachability, with the session-scoped-drive trap called out
+    7. which Windows SESSION the editor is in (session 0 => no GPU => rubber stamp)
+    8. BOTH-SIDES path resolution: what the editor resolved vs what resolves here
+    9. pipeline root reachability, with the session-scoped-drive trap called out
 
   Checks 4 and 5 verify port OWNERSHIP BY PID, not merely that something answers.
   A port answering from the wrong process is exactly the class of false-green that
   had get_build_status reporting success against an editor that had never compiled
   the project. "Something is listening" is not evidence.
+
+  DOCTOR TESTS ARM-NESS, NOT FUNCTION, and that distinction is the whole point of
+  the -Canary switch. A stack can pass every check here and still do no work: if
+  the editor and the tooling resolve different paths, nothing errors, the port
+  stays open, the process stays alive, and the job hangs to timeout with an empty
+  log. Only the canary -- source whose CORRECT answer is a compile FAILURE --
+  proves the thing behind the port still functions. Only the canary is
+  authoritative.
 
   Exits 1 if any check FAILs. WARN does not fail the run: a freshly installed
   project has no init_unreal log line until the next editor bounce, and the
@@ -43,6 +53,12 @@
   Editor log directory. Defaults to $env:UEFN_LOG_DIR, else
   %LOCALAPPDATA%\UnrealEditorFortnite\Saved\Logs.
 
+.PARAMETER Canary
+  Also run the authoritative canary (scripts/canary.mjs). NOT the default: a canary
+  run writes a .verse module into the project and triggers two compiles, whereas
+  doctor is otherwise strictly read-only. Without it, a green result means ARMED,
+  not FUNCTIONAL, and doctor says so.
+
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File hydra\doctor.ps1 -ProjectPath C:\GameDev\UEFN\MyIsland
 
@@ -58,7 +74,9 @@ param(
   [int]$CuPort    = 8766,
   [int]$VersePort = 1962,
 
-  [string]$LogDir
+  [string]$LogDir,
+
+  [switch]$Canary
 )
 
 $ErrorActionPreference = 'Stop'
@@ -121,13 +139,14 @@ function Test-PortOwnedBy([string]$check, [int]$port, [string]$pattern, [string]
   $owner = Get-PortOwner $port
   if (-not $owner) {
     Fault $check (":{0} is NOT LISTENING - expected {1}. The stack is not armed." -f $port, $expected)
-    return
+    return $null
   }
   if ($owner.Name -like $pattern) {
     Pass $check (":{0} listening, owned by {1} (PID {2})" -f $port, $owner.Name, $owner.Pid)
   } else {
     Fault $check (":{0} is listening but owned by the WRONG process: {1} (PID {2}); expected {3}. A stale or unrelated listener is squatting the port." -f $port, $owner.Name, $owner.Pid, $expected)
   }
+  return $owner
 }
 
 # Read a file the running editor still holds open for writing. A plain read
@@ -229,8 +248,9 @@ foreach ($s in $expectedScripts) {
 # ---------------------------------------------------------------------------
 # 4-5. port ownership by PID
 # ---------------------------------------------------------------------------
-Test-PortOwnedBy 'relay-port'  $RelayPort 'UnrealEditorFortnite*' 'an UnrealEditorFortnite process (the in-editor relay)'
-Test-PortOwnedBy 'bridge-port' $CuPort    'python*'               'a pythonw process (the Computer-Use desktop bridge)'
+$relayOwner = Test-PortOwnedBy 'relay-port'  $RelayPort 'UnrealEditorFortnite*' 'an UnrealEditorFortnite process (the in-editor relay)'
+$null       = Test-PortOwnedBy 'bridge-port' $CuPort    'python*'               'a pythonw process (the Computer-Use desktop bridge)'
+$relayOwnerPid = if ($relayOwner) { $relayOwner.Pid } else { $null }
 
 # The Verse Workflow Server is hosted by the editor itself, not by anything this
 # installer deploys -- reported for context, never a fault.
@@ -239,6 +259,37 @@ if ($verseOwner) {
   Note 'verse-port' (":{0} listening, owned by {1} (PID {2})" -f $VersePort, $verseOwner.Name, $verseOwner.Pid)
 } else {
   Note 'verse-port' (":{0} not listening (editor closed, or still starting up)" -f $VersePort)
+}
+
+# ---------------------------------------------------------------------------
+# Which Windows SESSION is the editor in?
+#
+# Session 0 is the non-interactive service session: no GPU, and an editor there
+# returns compile PASS without really compiling -- a rubber stamp. An implausibly
+# clean verdict should always trigger this check.
+#
+# This also explains the drive-letter trap outright. Mapped and subst'd letters
+# live in the logon token of the session that created them, so a path can resolve
+# in one session and not another. Measured on this box: the editor runs in session
+# 1 while an agent shell runs in session 0 -- different tokens, different drives.
+# That is why A:\ was True from inside the editor and "not found" from every shell.
+# ---------------------------------------------------------------------------
+$editorProc = $null
+if ($relayOwnerPid) {
+  $editorProc = Get-Process -Id $relayOwnerPid -ErrorAction SilentlyContinue
+}
+if (-not $editorProc) {
+  $editorProc = Get-Process -Name 'UnrealEditorFortnite*' -ErrorAction SilentlyContinue |
+                Select-Object -First 1
+}
+
+$mySession = (Get-Process -Id $PID).SessionId
+if (-not $editorProc) {
+  Caution 'editor-session' ("no UnrealEditorFortnite process found; cannot check its session (this shell is session {0})" -f $mySession)
+} elseif ($editorProc.SessionId -eq 0) {
+  Fault 'editor-session' ("editor PID {0} is in Windows SESSION 0 (non-interactive service session). There is NO GPU there and Verse compiles can report PASS WITHOUT ACTUALLY COMPILING. Every green verdict from this editor is suspect. Relaunch it in the interactive desktop session." -f $editorProc.Id)
+} else {
+  Pass 'editor-session' ("editor PID {0} in session {1} (interactive); this shell is session {2}{3}" -f $editorProc.Id, $editorProc.SessionId, $mySession, $(if ($mySession -ne $editorProc.SessionId) { ' - DIFFERENT sessions, so drive-letter mappings need not agree between them' } else { '' }))
 }
 
 # ---------------------------------------------------------------------------
@@ -275,7 +326,52 @@ if (-not (Test-Path -LiteralPath $LogDir -PathType Container)) {
             Note 'init-unreal' $trimmed
           }
         }
+        # The editor's own resolution, for the both-sides comparison below.
+        $resolvedLine = @($initLines | Where-Object { $_ -match 'init_unreal: RESOLVED' }) |
+                        Select-Object -Last 1
       }
+    }
+  }
+}
+
+# ---------------------------------------------------------------------------
+# BOTH-SIDES PATH RESOLUTION
+#
+# The fault is DISAGREEMENT between contexts, not plain absence. A path that
+# resolves for the editor and not for the tooling produces a silent hang, not an
+# error: nothing throws, the port stays open, the job just never completes.
+# Testing one context cannot detect that -- so compare the editor's own resolution
+# (logged by init_unreal as a RESOLVED line) against what resolves from HERE.
+# ---------------------------------------------------------------------------
+function Resolve-Here([string]$path) {
+  if (-not $path -or $path -eq 'NOT-FOUND') { return 'not-resolved-by-editor' }
+  if (Test-Path -LiteralPath $path) { return 'resolves' }
+  return 'MISSING-HERE'
+}
+
+if (-not $resolvedLine) {
+  Caution 'both-sides' ("the editor has not logged an 'init_unreal: RESOLVED ...' line. Bounce the editor to get one; without it, only THIS context can be checked and a cross-context mismatch would stay invisible.")
+} else {
+  # init_unreal: RESOLVED project_python=<p> | session=<n> | relay=<p> [origin] | bridge=<p> [origin] | pipeline_root=<p>
+  $editorRelay  = if ($resolvedLine -match 'relay=(.+?)\s+\[')        { $Matches[1].Trim() } else { $null }
+  $editorBridge = if ($resolvedLine -match 'bridge=(.+?)\s+\[')       { $Matches[1].Trim() } else { $null }
+  $editorRoot   = if ($resolvedLine -match 'pipeline_root=(.+?)\s*$') { $Matches[1].Trim() } else { $null }
+  $editorSess   = if ($resolvedLine -match 'session=([0-9]+|unknown)'){ $Matches[1] }       else { 'unknown' }
+
+  Note 'both-sides' ("editor resolved (session {0}): relay={1} bridge={2} root={3}" -f $editorSess, $editorRelay, $editorBridge, $editorRoot)
+
+  foreach ($pair in @(
+      @{ Name = 'relay';  Editor = $editorRelay;  Mine = (Join-Path $pyDir 'uefn_pyrelay.py') },
+      @{ Name = 'bridge'; Editor = $editorBridge; Mine = (Join-Path $pyDir 'uefn_cu_bridge.py') })) {
+    $hereState = Resolve-Here $pair.Editor
+    if ($pair.Editor -eq 'NOT-FOUND') {
+      Fault 'both-sides' ("{0}: the EDITOR resolved nothing at all. It armed from no file, so that channel is dead regardless of what this shell can see." -f $pair.Name)
+    } elseif ($hereState -eq 'MISSING-HERE') {
+      Fault 'both-sides' ("{0}: DISAGREEMENT - the editor armed from '{1}', which does NOT resolve from this shell (session {2} vs editor session {3}). This is the silent-hang shape: the editor is happy, the tooling reads a different world. Move it off any session-scoped drive letter onto a real local or UNC path." -f $pair.Name, $pair.Editor, $mySession, $editorSess)
+    } elseif ($pair.Editor -ne $pair.Mine) {
+      Caution 'both-sides' ("{0}: both contexts resolve, but to DIFFERENT files - editor '{1}' vs in-project '{2}'. The editor is running code you may not be editing." -f $pair.Name, $pair.Editor, $pair.Mine)
+    } else {
+      Pass 'both-sides' ("{0}: editor and this shell agree on {1}" -f $pair.Name, $pair.Editor)
     }
   }
 }
@@ -304,11 +400,13 @@ if (Test-Path -LiteralPath $PipelineRoot -PathType Container) {
   $drive = $null
   if ($PipelineRoot -match '^([A-Za-z]):') { $drive = $Matches[1].ToUpper() + ':' }
 
+  # [System.IO.DriveInfo] rather than Get-CimInstance -- a plain .NET call with no
+  # module autoload. Same answer on this box: both list B:/C:/D:/E:/F:/G:/H:/J:/K:/
+  # R:/S:/V: and neither lists A:.
   $sessionScoped = $false
   if ($drive) {
-    $known = @()
-    try { $known = @((Get-CimInstance Win32_LogicalDisk -ErrorAction Stop).DeviceID) } catch { }
-    if ($known -and ($known -notcontains $drive)) { $sessionScoped = $true }
+    $known = @([System.IO.DriveInfo]::GetDrives() | ForEach-Object { $_.Name.Substring(0, 2) })
+    if ($known -notcontains $drive) { $sessionScoped = $true }
   }
 
   # Corroborate from the editor's own log: if the editor logged this path, it can
@@ -328,6 +426,40 @@ if (Test-Path -LiteralPath $PipelineRoot -PathType Container) {
 }
 
 # ---------------------------------------------------------------------------
+# CANARY -- the only authoritative check
+#
+# Everything above tests ARM-NESS: a port is open, a PID is right, a file exists.
+# Necessary, not sufficient. vi-lead's gate-directory mismatch survives every one
+# of those checks because every component genuinely IS alive -- the job simply
+# hangs to timeout with nothing in any log. Only feeding the stack source whose
+# CORRECT answer is a compile FAILURE proves the thing behind the port still does
+# its job.
+#
+# NOT run by default: a real canary run writes a .verse module into the project and
+# triggers two compiles, and doctor is otherwise strictly read-only. -Canary opts in.
+# ---------------------------------------------------------------------------
+Write-Host ''
+if ($Canary) {
+  $canaryScript = Join-Path (Split-Path -Parent $PSScriptRoot) 'scripts\canary.mjs'
+  if (-not (Test-Path -LiteralPath $canaryScript)) {
+    Fault 'canary' ("canary script not found: {0}" -f $canaryScript)
+  } elseif (-not (Get-Command node -ErrorAction SilentlyContinue)) {
+    Fault 'canary' 'node is not on PATH; cannot run the canary.'
+  } else {
+    Note 'canary' 'running known-bad + known-good compile pair (this WILL compile the project)...'
+    & node $canaryScript --project $ProjectPath --run
+    if ($LASTEXITCODE -eq 0) {
+      Pass 'canary' 'compile path verified: known-bad FAILED and known-good SUCCEEDED on this project.'
+    } else {
+      Fault 'canary' 'canary did NOT pass. The stack may be arm-but-not-functional (rubber stamp or unproven) - see its output above.'
+    }
+  }
+} else {
+  Note 'canary' 'not run. Doctor checked ARM-NESS only, which cannot detect an alive-but-non-functional stack.'
+  Note 'canary' ("for the authoritative check: npm run canary -- --project {0} --run   (or doctor.ps1 -Canary)" -f $ProjectPath)
+}
+
+# ---------------------------------------------------------------------------
 # verdict
 # ---------------------------------------------------------------------------
 Write-Host ''
@@ -339,5 +471,8 @@ if ($script:Warnings -gt 0) {
   Write-Host ("OK with {0} warning(s). All hard checks passed." -f $script:Warnings) -ForegroundColor Yellow
 } else {
   Write-Host 'ALL GREEN - stack armed and owned by the expected processes.' -ForegroundColor Green
+}
+if (-not $Canary) {
+  Write-Host 'NOTE: "green" here means ARMED, not FUNCTIONAL. Only the canary is authoritative.' -ForegroundColor Yellow
 }
 exit 0

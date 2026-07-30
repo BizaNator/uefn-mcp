@@ -34,9 +34,17 @@
   ProjectPath. The runtime scripts NO LONGER depend on this — see -SharedScripts.
 
 .PARAMETER SharedScripts
-  Additionally drop uefn_pyrelay.py + uefn_cu_bridge.py into -PipelineRoot, for a
-  fleet-shared copy that several projects can point at via UEFN_PYRELAY / UEFN_CU_BRIDGE /
-  UEFN_PIPELINE_ROOT. Purely additive: the in-project copies are installed either way.
+  Additionally drop uefn_pyrelay.py + uefn_cu_bridge.py into the SHARED SCRIPT ROOT
+  (see -SharedScriptsRoot) for a fleet-shared copy several projects can share.
+  Purely additive: the in-project copies are installed either way and still win.
+
+.PARAMETER SharedScriptsRoot
+  Where -SharedScripts writes. Defaults to $env:UEFN_PIPELINE_ROOT, else C:\UEFN\Shared
+  -- exactly what init_unreal.py searches as its last tier, so the installer cannot
+  write a path the hook does not read. This is NOT -PipelineRoot: that is the
+  watchdog's home and has nothing to do with script resolution.
+  Never point it at a mapped/subst drive letter; those are session-scoped and
+  resolve for the editor but not for agent shells.
 
 .PARAMETER EditorExe
   UnrealEditorFortnite shipping exe used for relaunch. Defaults to the standard Epic install path.
@@ -67,6 +75,7 @@ param(
   [int]$CuPort    = 8766,
 
   [switch]$SharedScripts,
+  [string]$SharedScriptsRoot,
   [switch]$SkipNpm,
   [switch]$SkipTask
 )
@@ -199,19 +208,45 @@ if ($PSCmdlet.ShouldProcess($pyDir, "deploy $($scripts -join ', ')")) {
 # Optional: a fleet-shared copy of the relay + bridge in the pipeline root.
 # Purely additive — the in-project copies above still win the search order.
 # ---------------------------------------------------------------------------
-Step "Mirror relay + CU bridge to pipeline root (-SharedScripts)"
+Step "Mirror relay + CU bridge to the shared script root (-SharedScripts)"
+
+# Writes to the SAME root init_unreal.py searches as its last tier -- NOT to
+# -PipelineRoot (which is only the watchdog's home). Those are different things,
+# and conflating them is how this bug started: the installer wrote to $PipelineRoot
+# while the hook read a hardcoded path, and the two agreed only by coincidence.
+# Resolution here mirrors the hook exactly: UEFN_PIPELINE_ROOT, else C:\UEFN\Shared.
+#
+# Deliberately NOT a drive letter. A mapped/subst letter lives in the interactive
+# session's logon token, so it resolves for the editor and not for an agent shell.
+if (-not $SharedScriptsRoot) { $SharedScriptsRoot = $env:UEFN_PIPELINE_ROOT }
+if (-not $SharedScriptsRoot) { $SharedScriptsRoot = 'C:\UEFN\Shared' }
 
 if (-not $SharedScripts) {
-  Info "skipped (pass -SharedScripts for a fleet-shared copy in $PipelineRoot)"
-} elseif ($PSCmdlet.ShouldProcess($PipelineRoot, "mirror uefn_pyrelay.py, uefn_cu_bridge.py")) {
-  New-Item -ItemType Directory -Force -Path $PipelineRoot | Out-Null
-  foreach ($name in @('uefn_pyrelay.py', 'uefn_cu_bridge.py')) {
-    Copy-Item -LiteralPath (Join-Path $HydraDir $name) -Destination (Join-Path $PipelineRoot $name) -Force
-    Ok "mirrored $name -> $PipelineRoot"
-  }
-  Info "point other projects at these with UEFN_PIPELINE_ROOT=$PipelineRoot"
+  Info "skipped (pass -SharedScripts for a fleet-shared copy in $SharedScriptsRoot)"
 } else {
-  Info "(WhatIf) would mirror uefn_pyrelay.py + uefn_cu_bridge.py -> $PipelineRoot"
+  if ($SharedScriptsRoot -match '^([A-Za-z]):') {
+    # [System.IO.DriveInfo] rather than Get-CimInstance: it is a plain .NET call, so
+    # it does not autoload the CimCmdlets module -- which under -WhatIf emits a burst
+    # of "What if: Set Alias" noise that buries the actual plan. Same answer (A: is
+    # absent from both on this box).
+    $sd = $Matches[1].ToUpper() + ':'
+    $known = @([System.IO.DriveInfo]::GetDrives() | ForEach-Object { $_.Name.Substring(0, 2) })
+    if ($known -notcontains $sd) {
+      Warn "$sd is not a real local/mapped volume - it is session-scoped and will NOT resolve from agent shells. Use a real local path or a UNC."
+    }
+  }
+  if ($PSCmdlet.ShouldProcess($SharedScriptsRoot, "mirror uefn_pyrelay.py, uefn_cu_bridge.py")) {
+    New-Item -ItemType Directory -Force -Path $SharedScriptsRoot | Out-Null
+    foreach ($name in @('uefn_pyrelay.py', 'uefn_cu_bridge.py')) {
+      Copy-Item -LiteralPath (Join-Path $HydraDir $name) -Destination (Join-Path $SharedScriptsRoot $name) -Force
+      Ok "mirrored $name -> $SharedScriptsRoot"
+    }
+    if ($SharedScriptsRoot -ne 'C:\UEFN\Shared') {
+      Info "set UEFN_PIPELINE_ROOT=$SharedScriptsRoot on this box so the hook searches here"
+    }
+  } else {
+    Info "(WhatIf) would mirror uefn_pyrelay.py + uefn_cu_bridge.py -> $SharedScriptsRoot"
+  }
 }
 
 # ---------------------------------------------------------------------------

@@ -9,7 +9,9 @@
     "smoke": "node scripts/smoke.js",
     "smoke:offline": "node scripts/smoke.js --no-ping",
     "setup": "powershell -NoProfile -ExecutionPolicy Bypass -File hydra/setup.ps1",
-    "doctor": "powershell -NoProfile -ExecutionPolicy Bypass -File hydra/doctor.ps1"
+    "doctor": "powershell -NoProfile -ExecutionPolicy Bypass -File hydra/doctor.ps1",
+    "canary": "node scripts/canary.mjs",
+    "test:identity": "node scripts/test-log-identity.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.12.1"

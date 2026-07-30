@@ -16,15 +16,20 @@ import runpy
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 
-# Legacy fleet-shared script root. Kept ONLY as the last candidate so old
-# hand-made installs keep working; it is no longer load-bearing, because
-# hydra\setup.ps1 now deploys the relay and the bridge next to this file.
-# Overridable with UEFN_PIPELINE_ROOT.
-_LEGACY_PIPELINE_ROOT = r"A:\BrainDeadPipeline"
+# Fleet-shared script root — the LAST tier of the search order, never load-bearing
+# (hydra\setup.ps1 deploys the relay and bridge next to this file).
+#
+# NOT A DRIVE LETTER, deliberately. A mapped/subst letter lives in the interactive
+# console-session logon token: `A:\...` resolved True from inside the editor and
+# "path not found" from every agent shell on 2026-07-30, so a shipped default on a
+# letter can "work by coincidence" on the box that made it and silently resolve
+# nowhere on every other. A real local path (or a UNC) is reachable from both
+# contexts. Overridable with UEFN_PIPELINE_ROOT.
+_DEFAULT_PIPELINE_ROOT = r"C:\UEFN\Shared"
 
 
 def _pipeline_root():
-    return os.environ.get("UEFN_PIPELINE_ROOT") or _LEGACY_PIPELINE_ROOT
+    return os.environ.get("UEFN_PIPELINE_ROOT") or _DEFAULT_PIPELINE_ROOT
 
 
 def _resolve_script(env_var, filename):
@@ -55,8 +60,46 @@ def _resolve_script(env_var, filename):
     return None, searched
 
 
-# --- 1. Arm the in-editor relay (game-thread `unreal` API) -------------------
+def _editor_session_id():
+    # Which Windows session hosts this editor. Session 0 is the non-interactive
+    # service session: an editor there has NO GPU and returns compile PASS without
+    # really compiling — a rubber stamp. Worth stating in the log so an implausibly
+    # clean verdict can be traced to it.
+    try:
+        import ctypes
+        sid = ctypes.c_ulong()
+        if ctypes.windll.kernel32.ProcessIdToSessionId(os.getpid(), ctypes.byref(sid)):
+            return sid.value
+    except Exception:
+        pass
+    return None
+
+
+# --- 0. Resolve BOTH scripts up front, and log what this side resolved --------
+# A path mismatch between the editor and the tooling presents as a silent hang,
+# not an error (verse-cortex: their editor watched one gate dir while the worker
+# wrote to another — nothing errored, the job just timed out with an empty log).
+# So the editor states its resolution explicitly, in ONE machine-parseable line,
+# and hydra\doctor.ps1 prints its own resolution beside it. The pair is what makes
+# a disagreement visible; either half alone looks fine.
 _relay, _relay_origin = _resolve_script("UEFN_PYRELAY", "uefn_pyrelay.py")
+_bridge, _bridge_origin = _resolve_script("UEFN_CU_BRIDGE", "uefn_cu_bridge.py")
+_session = _editor_session_id()
+
+print("init_unreal: RESOLVED project_python=%s | session=%s | relay=%s [%s] | "
+      "bridge=%s [%s] | pipeline_root=%s"
+      % (_HERE,
+         "unknown" if _session is None else _session,
+         _relay or "NOT-FOUND", _relay_origin if _relay else "searched",
+         _bridge or "NOT-FOUND", _bridge_origin if _bridge else "searched",
+         _pipeline_root()))
+if _session == 0:
+    print("init_unreal: WARNING editor is in Windows SESSION 0 (non-interactive). "
+          "No GPU is available there and Verse compiles can report PASS without "
+          "actually compiling. Treat all green verdicts from this editor as suspect.")
+
+
+# --- 1. Arm the in-editor relay (game-thread `unreal` API) -------------------
 try:
     if _relay:
         runpy.run_path(_relay)
@@ -118,7 +161,7 @@ def _find_pythonw():
 
 def _launch_cu_bridge():
     try:
-        bridge, origin = _resolve_script("UEFN_CU_BRIDGE", "uefn_cu_bridge.py")
+        bridge, origin = _bridge, _bridge_origin  # resolved and logged above
         if not bridge:
             print("init_unreal: WARNING no uefn_cu_bridge.py found — searched %s. "
                   ":8766 will be DEAD and the cu_* tools will not work. "
