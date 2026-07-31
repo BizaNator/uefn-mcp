@@ -10,21 +10,107 @@
 #
 # Defensive throughout: a failure here must NEVER break editor startup.
 # Manual fallback (relay only) if Python isn't enabled at startup:
-#   import runpy; runpy.run_path(r'A:\BrainDeadPipeline\uefn_pyrelay.py')
+#   import runpy; runpy.run_path(r'<Project>\Content\Python\uefn_pyrelay.py')
 import os
 import runpy
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 
+# Fleet-shared script root — the LAST tier of the search order, never load-bearing
+# (hydra\setup.ps1 deploys the relay and bridge next to this file).
+#
+# NOT A DRIVE LETTER, deliberately. A mapped/subst letter lives in the interactive
+# console-session logon token: `A:\...` resolved True from inside the editor and
+# "path not found" from every agent shell on 2026-07-30, so a shipped default on a
+# letter can "work by coincidence" on the box that made it and silently resolve
+# nowhere on every other. A real local path (or a UNC) is reachable from both
+# contexts. Overridable with UEFN_PIPELINE_ROOT.
+_DEFAULT_PIPELINE_ROOT = r"C:\UEFN\Shared"
+
+
+def _pipeline_root():
+    return os.environ.get("UEFN_PIPELINE_ROOT") or _DEFAULT_PIPELINE_ROOT
+
+
+def _resolve_script(env_var, filename):
+    """Locate a runtime script: env override -> in-project -> pipeline root.
+
+    Returns (path, description-of-where-we-looked). `path` is None when nothing
+    matched, and the caller MUST say so loudly — a silent not-found is the exact
+    regression this ordering was introduced to fix (see below).
+
+    The in-project copy deliberately outranks the pipeline root. The pipeline
+    root has historically been A:\\BrainDeadPipeline, which is a session-scoped
+    mapping owned by the interactive desktop: os.path.exists() is True inside
+    the editor and False from every agent shell. When it vanished on 2026-07-30
+    the old order fell through to a fallback that had never been installed, the
+    try block printed nothing on not-found, and :8765 was simply dead with no
+    explanation in the log. In-project first makes a project self-sufficient;
+    the env override still lets a deliberate shared install win.
+    """
+    candidates = [
+        (os.environ.get(env_var), "env %s" % (env_var,)),
+        (os.path.join(_HERE, filename), "in-project"),
+        (os.path.join(_pipeline_root(), filename), "pipeline root"),
+    ]
+    for path, origin in candidates:
+        if path and os.path.exists(path):
+            return path, origin
+    searched = ", ".join("%s (%s)" % (o, p) for p, o in candidates if p)
+    return None, searched
+
+
+def _editor_session_id():
+    # Which Windows session hosts this editor. Session 0 is the non-interactive
+    # service session: an editor there has NO GPU and returns compile PASS without
+    # really compiling — a rubber stamp. Worth stating in the log so an implausibly
+    # clean verdict can be traced to it.
+    try:
+        import ctypes
+        sid = ctypes.c_ulong()
+        if ctypes.windll.kernel32.ProcessIdToSessionId(os.getpid(), ctypes.byref(sid)):
+            return sid.value
+    except Exception:
+        pass
+    return None
+
+
+# --- 0. Resolve BOTH scripts up front, and log what this side resolved --------
+# A path mismatch between the editor and the tooling presents as a silent hang,
+# not an error (verse-cortex: their editor watched one gate dir while the worker
+# wrote to another — nothing errored, the job just timed out with an empty log).
+# So the editor states its resolution explicitly, in ONE machine-parseable line,
+# and hydra\doctor.ps1 prints its own resolution beside it. The pair is what makes
+# a disagreement visible; either half alone looks fine.
+_relay, _relay_origin = _resolve_script("UEFN_PYRELAY", "uefn_pyrelay.py")
+_bridge, _bridge_origin = _resolve_script("UEFN_CU_BRIDGE", "uefn_cu_bridge.py")
+_session = _editor_session_id()
+
+print("init_unreal: RESOLVED project_python=%s | session=%s | relay=%s [%s] | "
+      "bridge=%s [%s] | pipeline_root=%s"
+      % (_HERE,
+         "unknown" if _session is None else _session,
+         _relay or "NOT-FOUND", _relay_origin if _relay else "searched",
+         _bridge or "NOT-FOUND", _bridge_origin if _bridge else "searched",
+         _pipeline_root()))
+if _session == 0:
+    print("init_unreal: WARNING editor is in Windows SESSION 0 (non-interactive). "
+          "No GPU is available there and Verse compiles can report PASS without "
+          "actually compiling. Treat all green verdicts from this editor as suspect.")
+
+
 # --- 1. Arm the in-editor relay (game-thread `unreal` API) -------------------
-_relay = os.environ.get("UEFN_PYRELAY", r"A:\BrainDeadPipeline\uefn_pyrelay.py")
-if not os.path.exists(_relay):
-    _relay = os.path.join(_HERE, "uefn_pyrelay.py")
 try:
-    if os.path.exists(_relay):
+    if _relay:
         runpy.run_path(_relay)
+        print("init_unreal: relay armed from %s [%s] -> :8765" % (_relay, _relay_origin))
+    else:
+        print("init_unreal: WARNING no uefn_pyrelay.py found — searched %s. "
+              ":8765 will be DEAD and the uefn-mcp python tools will not work. "
+              "Run hydra\\setup.ps1 against this project, or set UEFN_PYRELAY."
+              % (_relay_origin,))
 except Exception as exc:  # never break editor startup
-    print("init_unreal: relay arm failed: %r" % (exc,))
+    print("init_unreal: relay arm FAILED (%s): %r" % (_relay, exc))
 
 
 # --- 2. Auto-launch the standalone Computer-Use desktop bridge ----------------
@@ -52,10 +138,18 @@ def _find_pythonw():
     # embedded Python (sys.executable) is UnrealEditor.exe — NOT usable to spawn
     # a standalone process, and pyautogui isn't installed there anyway. Use a
     # real system/conda Python; pythonw.exe runs detached without a console.
+    # NB: the old hardcoded r"C:\Users\Home\miniconda3\pythonw.exe" was stale —
+    # this box's profile is C:\Users\Biza, so that entry never matched and the
+    # search fell through to the WindowsApps pythonw (which does work: it
+    # resolves to the real PythonSoftwareFoundation 3.12 package, not the Store
+    # alias stub). Derived from USERPROFILE now so it works on whichever box
+    # this project lands on.
     import shutil
+    _profile = os.environ.get("USERPROFILE", "")
     candidates = [
         os.environ.get("UEFN_CU_PYTHONW"),
-        r"C:\Users\Home\miniconda3\pythonw.exe",
+        os.path.join(_profile, "miniconda3", "pythonw.exe") if _profile else None,
+        os.path.join(_profile, "anaconda3", "pythonw.exe") if _profile else None,
         shutil.which("pythonw"),
         shutil.which("python"),
     ]
@@ -67,21 +161,21 @@ def _find_pythonw():
 
 def _launch_cu_bridge():
     try:
-        bridge = os.environ.get("UEFN_CU_BRIDGE", r"A:\BrainDeadPipeline\uefn_cu_bridge.py")
-        if not os.path.exists(bridge):
-            alt = os.path.join(_HERE, "uefn_cu_bridge.py")
-            if os.path.exists(alt):
-                bridge = alt
-        if not os.path.exists(bridge):
-            print("init_unreal: CU bridge script not found (%s); skipping." % (bridge,))
+        bridge, origin = _bridge, _bridge_origin  # resolved and logged above
+        if not bridge:
+            print("init_unreal: WARNING no uefn_cu_bridge.py found — searched %s. "
+                  ":8766 will be DEAD and the cu_* tools will not work. "
+                  "Run hydra\\setup.ps1 against this project, or set UEFN_CU_BRIDGE."
+                  % (origin,))
             return
         if _bridge_already_running():
             print("init_unreal: CU bridge already running on :8766; skipping spawn.")
             return
         py = _find_pythonw()
         if not py:
-            print("init_unreal: no standalone pythonw/python found; CU bridge not launched. "
-                  "Install one and `pip install pyautogui pillow`.")
+            print("init_unreal: WARNING no standalone pythonw/python found; CU bridge "
+                  "not launched and :8766 will be DEAD. Install a real Python and "
+                  "`pip install pyautogui pillow`, or set UEFN_CU_PYTHONW.")
             return
         import subprocess
         # DETACHED_PROCESS (0x8) + CREATE_NEW_PROCESS_GROUP (0x200) so the bridge
@@ -95,9 +189,10 @@ def _launch_cu_bridge():
             creationflags=DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP,
             close_fds=True,
         )
-        print("init_unreal: Computer-Use bridge launched (%s %s) -> :8766" % (py, bridge))
+        print("init_unreal: CU bridge launched from %s [%s] via %s -> :8766"
+              % (bridge, origin, py))
     except Exception as exc:  # never break editor startup
-        print("init_unreal: CU bridge launch failed: %r" % (exc,))
+        print("init_unreal: CU bridge launch FAILED: %r" % (exc,))
 
 
 _launch_cu_bridge()

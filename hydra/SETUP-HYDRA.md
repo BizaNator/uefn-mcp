@@ -34,32 +34,44 @@ The installer can't do these — they require interactive sign-in, hardware, and
 3. **Auto-login recommended** (`AutoAdminLogon=1`) so the box boots straight into the
    interactive desktop session — the CU bridge must run in that session (session 1) to see and
    drive the screen. On HYDRA this is already set.
-4. **Node 18+ and a real Python** (miniconda or python.org) installed. HYDRA uses miniconda
-   3.13.5 at `C:\Users\Home\miniconda3` and Node v22. The installer locates them; it does **not**
-   install Node/Python themselves.
+4. **Node 18+ and a real Python** (miniconda or python.org) installed. The installer locates
+   them from `%USERPROFILE%` and `PATH`; it does **not** install Node/Python themselves.
+   Override with `UEFN_CU_PYTHON` / `UEFN_CU_PYTHONW` if you need a specific interpreter.
 5. **Create the UEFN project once.** Launch UEFN, sign in, create a project from any island
-   template, and **save it under the pipeline dir**, e.g.
-   `A:\BrainDeadPipeline\Projects\PipelineBuild`. (This is the project the pipeline builds into.)
+   template, and save it somewhere the **shell** can reach, e.g. `C:\GameDev\UEFN\MyIsland` —
+   *not* on a session-scoped drive letter (see [the `A:` trap](#script-resolution-and-the-a-trap)).
 
 ## Run the installer
-From the cloned `uefn-mcp` repo on the box:
+From the cloned `uefn-mcp` repo on the box. **Dry-run first** — it writes into a UEFN tree:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File hydra\setup.ps1 -ProjectPath A:\BrainDeadPipeline\Projects\PipelineBuild
+npm run setup -- -ProjectPath C:\GameDev\UEFN\MyIsland -WhatIf   # prints every action, changes nothing
+npm run setup -- -ProjectPath C:\GameDev\UEFN\MyIsland
 ```
 
-or via the wrapper:
+Equivalent direct invocations:
 
+```powershell
+powershell -ExecutionPolicy Bypass -File hydra\setup.ps1 -ProjectPath C:\GameDev\UEFN\MyIsland
+```
 ```cmd
-hydra\install.cmd -ProjectPath A:\BrainDeadPipeline\Projects\PipelineBuild
+hydra\install.cmd -ProjectPath C:\GameDev\UEFN\MyIsland
 ```
+
+There is deliberately **no `postinstall` hook**: installing into a project needs a project
+path that `npm install` cannot know, and silently writing into a UEFN tree as a side effect
+of installing dependencies would be wrong.
 
 The installer is **idempotent** (safe to re-run). It:
 
 1. Resolves + validates the project, the `.uefnproject`, the pipeline root, and the editor exe.
 2. Finds a standalone Python (+ `pythonw`) and `pip install`s **pyautogui + pillow**.
-3. Copies `uefn_pyrelay.py` + `uefn_cu_bridge.py` to the pipeline root.
-4. Installs `init_unreal.py` into `<ProjectPath>\Content\Python\` (auto-arm on launch).
+3. Deploys **all three** runtime scripts — `uefn_pyrelay.py`, `uefn_cu_bridge.py` and
+   `init_unreal.py` — into `<ProjectPath>\Content\Python\`. The project becomes
+   self-contained: it carries everything needed to arm itself, and the scripts are visible
+   to agent tooling. See [Script resolution](#script-resolution-and-the-a-trap).
+4. With `-SharedScripts`, *additionally* mirrors the relay + bridge into the pipeline root
+   for a fleet-shared copy. Purely additive — the in-project copies still win.
 5. Sets `pythonExperimental.bEnablePythonForProject = true` in the `.uefnproject` (JSON edit,
    all other keys preserved; backs up to `*.uefnproject.bak` first). This is what makes UEFN
    run `init_unreal.py` at startup.
@@ -71,7 +83,8 @@ The installer is **idempotent** (safe to re-run). It:
 ### Useful flags
 | Flag | Effect |
 |------|--------|
-| `-PipelineRoot <path>` | Where runtime scripts + watchdog land (default: parent-of-parent of ProjectPath). |
+| `-PipelineRoot <path>` | Where the watchdog + its log land (default: parent-of-parent of ProjectPath). Runtime scripts no longer depend on this. |
+| `-SharedScripts` | Also drop the relay + bridge in `-PipelineRoot` for a fleet-shared copy. |
 | `-EditorExe <path>` | UnrealEditorFortnite shipping exe for relaunch (default: standard Epic path). |
 | `-RelayPort` / `-CuPort` | Override `:8765` / `:8766` (also set the matching env vars below). |
 | `-SkipNpm` / `-SkipTask` | Skip node deps / the scheduled task. |
@@ -84,13 +97,165 @@ Default `EditorExe` (HYDRA / standard install):
 Open the project in UEFN. On Python startup `init_unreal.py` arms the relay (`:8765`) and
 spawns the CU bridge (`:8766`); the editor hosts the Verse Workflow Server (`:1962`).
 
-Verify without restarting anything:
+## Verify: `npm run doctor`
+This is the supported check. It is **read-only** — no files written, no processes started or
+stopped, the editor is never touched.
 
-```cmd
-netstat -an | findstr "1962 8765 8766"
+```powershell
+npm run doctor -- -ProjectPath C:\GameDev\UEFN\MyIsland
 ```
 
-All three should be `LISTENING`.
+One line per check, non-zero exit on any fault:
+
+```
+[ OK ] uefnproject    MyIsland.uefnproject
+[ OK ] python-flag    dataSets.experimental.pythonExperimental.bEnablePythonForProject = true
+[ OK ] hook-script    init_unreal.py (10106 bytes)
+[ OK ] relay-script   uefn_pyrelay.py (3933 bytes)
+[ OK ] bridge-script  uefn_cu_bridge.py (7767 bytes)
+[ OK ] relay-port     :8765 listening, owned by UnrealEditorFortnite-Win64-Shipping (PID 88720)
+[ OK ] bridge-port    :8766 listening, owned by pythonw3.12 (PID 113012)
+[info] init-unreal    ...LogPython: init_unreal: relay armed from ...\Content\Python\uefn_pyrelay.py [in-project] -> :8765
+[ OK ] pipeline-root  C:\GameDev (reachable from this shell)
+
+ALL GREEN - stack armed and owned by the expected processes.
+```
+
+`relay-port` and `bridge-port` verify **ownership by PID**, not merely that something is
+listening. A port answering from the wrong process is exactly the class of false-green that
+had `get_build_status` reporting success against an editor that had never compiled the
+project. `[WARN]` does not fail the run; `[FAIL]` exits 1.
+
+Doctor also reports:
+
+| Check | Why |
+|---|---|
+| `editor-session` | Which Windows session hosts the editor. **Session 0 is a hard fault** — no GPU there, and a session-0 editor returns compile PASS without really compiling. |
+| `both-sides` | What the **editor** resolved (from its `init_unreal: RESOLVED` log line) versus what resolves **from this shell**. Disagreement is the fault, not absence. |
+
+## Doctor is not enough: `npm run canary`
+**Doctor tests arm-ness, not function.** A stack can pass every check above and still do no
+work. The failure mode that motivated this (islandcrew's compile broker): the editor watches
+one gate directory while the worker writes to another. Nothing errors. The port is open, the
+process is alive, the job hangs to timeout with nothing in any log. Every liveness check
+passes, because every component genuinely *is* alive. `editor-open ≠ worker-registered ≠
+bridge-up` — three layers that fail independently.
+
+The canary verifies **output** instead of plumbing. It feeds the stack a deliberately bogus
+module whose *correct* answer is a compile **FAILURE**:
+
+- returns **FAIL** → honest, it really is compiling → clear it
+- returns **PASS** → **rubber stamp**, it is not actually compiling → quarantine, do no real
+  work until it re-passes
+
+```powershell
+npm run canary -- --project C:\GameDev\UEFN\MyIsland          # dry run: shows the plan, touches nothing
+npm run canary -- --project C:\GameDev\UEFN\MyIsland --run    # writes a .verse module + compiles twice
+powershell -File hydra\doctor.ps1 -ProjectPath ... -Canary    # doctor + canary in one go
+```
+
+### How it is built
+The verdict core is **`hydra/canary_verdict.py`** — Python, because it is **shared with
+islandcrew's compile broker**. `doctor.ps1` and `scripts/canary.mjs` both *call* it; neither
+reimplements it. One implementation, no drift. `canary.mjs` only sequences
+write → save → compile and asks the core for every verdict.
+
+The core is a pure function: project root + log path → `{identity_ok, compiled, packages,
+verdict, evidence_line}`. `identity_ok` and `compiled` stay **separate fields** so a caller
+cannot collapse them — they are orthogonal.
+
+Rules it enforces, all load-bearing:
+
+1. **Tri-state, never boolean:** `PASS` / `FAIL` / `INDETERMINATE`. Unknown, unreadable,
+   `not_ingested`, or unprovable identity are all `INDETERMINATE` and do **not** satisfy the
+   gate. Absence of failure is not a pass.
+2. **The known-good half asserts three things separately** — `identity_ok` **and**
+   `packages >= 1` **and** `SUCCESS`. This is the trap most likely to be coded wrong:
+   **`VerseBuild: SUCCESS` is emitted identically whether packages compiled or nothing was
+   ingested at all**, so a known-good half that greps for `SUCCESS` passes on an editor that
+   compiled nothing. Positive-pass gating does not save you when the positive signal is the
+   ambiguous one.
+3. **Save before reading.** UEFN only ingests a just-written `.verse` after a **save**. The
+   canary calls `save_editor` before every compile; without it the log shows `No packages
+   found requiring compilation`, which is "not yet", not a result. Treating it as either a
+   pass or a fail produces a false verdict in *both* directions — hence `INDETERMINATE`.
+
+Only the canary is authoritative. Doctor tells you a port is owned by the right PID; the
+canary tells you the thing behind that port still does its job.
+
+Run the core's own tests with `npm run test:canary` (and `npm run test:identity` for the
+instance-identity logic). Both are pure — no editor, no ports, no network.
+
+## Build verdicts: read the log, never the RPC
+`get_build_status.errorCount` and `compile_project`'s reply are **advisory** and can carry the
+*previous* build's numbers. The build **log** is the sole source of truth.
+
+UEFN also numbers concurrent editor instances `UnrealEditorFortnite.log`, `_2.log`, `_3.log`,
+and *newest by mtime is not the same question as whose build it is*. Observed here with three
+editors running: `_2.log` held our project's digests and a real incremental `SUCCESS`, while
+`.log` and `_3.log` held only `VerseProject/FortniteGame` — so a naive read reported success
+from an instance that had never compiled this project.
+
+`get_build_status`, `get_verse_errors` and `watch_build` now prove instance identity via the
+`VerseProject/<ProjectName>` digest path, sweep sibling logs newest-first, and **raise** when
+no log can be proven rather than reporting a stranger's verdict. Their replies carry
+`logFile`, `projectName` and `identityProven`.
+
+Set **`UEFN_PROJECT_PATH`** (or `UEFN_PROJECT_NAME`) so the project name can be derived —
+without it identity cannot be judged and verdicts are flagged `identityProven: false`.
+
+The bar doctor is built to meet: **a broken install must be diagnosable from one
+`npm run doctor` without reading editor logs.** Every fault names the file, port or PID
+involved.
+
+`netstat -an | findstr "1962 8765 8766"` still works as a crude liveness peek, but it cannot
+tell you *which process* holds a port, so it cannot distinguish armed from squatted.
+
+## Script resolution, and the `A:` trap
+`init_unreal.py` resolves the relay and the bridge in this order:
+
+```
+env override (UEFN_PYRELAY / UEFN_CU_BRIDGE)  ->  in-project  ->  pipeline root
+```
+
+In-project sits ahead of the shared root so a project is self-sufficient by default, while
+the env vars still let a deliberate shared install win. The shared tier is
+`UEFN_PIPELINE_ROOT`, defaulting to **`C:\UEFN\Shared`** — a real local path, deliberately
+**not a drive letter** (see below). `setup.ps1 -SharedScripts` writes to that same root, so
+there is no path the installer writes but the hook does not read.
+
+Three things were learned the hard way on 2026-07-30 and are worth not re-deriving:
+
+**1. `A:` is session-scoped, and here is the mechanism.** From inside the editor,
+`os.path.exists("A:\\BrainDeadPipeline")` returned `True`. From every agent shell — Git Bash
+and PowerShell alike — it was `False`, and `A:` appeared in neither `net use`,
+`HKCU:\Network`, nor the volume list, while `B:`/`H:`/`R:`/`S:`/`V:` all did.
+
+The reason: **mapped and `subst`-style drive letters live in the logon token of the session
+that created them.** Measured on this box — the UEFN editor runs in **session 1** (the
+interactive desktop) while an agent shell runs in **session 0**. Different sessions, different
+tokens, different drive mappings. A plain `ssh`/service logon token does not carry the
+interactive session's letters at all.
+
+**Consequence: agents cannot read or edit scripts stored there — including the scripts
+driving their own bridge.** Never put anything load-bearing on a drive letter that is not a
+real local or mapped volume; use a real local path or a UNC. `doctor.ps1` reports both session
+IDs and flags the disagreement explicitly.
+
+**2. Arm failure used to be silent.** The installer wrote the relay and bridge to
+`$PipelineRoot` while the hook read the hardcoded `A:\BrainDeadPipeline` — paths that
+matched only by coincidence on one box. When the path stopped resolving, the in-project
+fallback did not exist either, and the `try/except` printed only on *exception*, never on
+not-found. `:8765` was simply dead with nothing in the editor log to say why. Both scripts
+now log **which path armed**, and warn loudly when none did — and `init_unreal.py` emits a
+single `RESOLVED` line naming what it resolved and which session it is in, so `doctor.ps1`
+can print the editor's view beside its own. A mismatch between the two presents as a silent
+hang, not an error, so neither half alone would reveal it.
+
+**3. A session-0 editor is a rubber stamp.** An editor running in session 0 has no GPU and can
+return compile **PASS without actually compiling**. Implausibly clean verdicts should always
+trigger a check of which session the editor is in — `doctor.ps1` treats session 0 as a hard
+fault.
 
 ## uefn-mcp env vars
 Register uefn-mcp as a **stdio** MCP server (`node <repo>\index.js`) on the **same box as UEFN**.
@@ -104,20 +269,26 @@ Defaults match this setup; override only for non-default ports/paths:
 | `CU_BRIDGE_HOST` / `CU_BRIDGE_PORT` | `127.0.0.1` / `8766` | Computer-Use bridge |
 | `UEFN_LOG_DIR` / `FORTNITE_LOG_DIR` | `%LOCALAPPDATA%\…\Saved\Logs` | log scan roots (correct on HYDRA) |
 
-Relay/bridge spawn overrides honored by `init_unreal.py`: `UEFN_PYRELAY`, `UEFN_CU_BRIDGE`,
-`UEFN_CU_PYTHONW` (force a specific `pythonw.exe`).
+Overrides honored by `init_unreal.py` — all optional, the in-project copies are found without them:
+
+| Var | Effect |
+|-----|--------|
+| `UEFN_PYRELAY` | Absolute path to `uefn_pyrelay.py`. Wins over the in-project copy. |
+| `UEFN_CU_BRIDGE` | Absolute path to `uefn_cu_bridge.py`. Wins over the in-project copy. |
+| `UEFN_PIPELINE_ROOT` | Directory searched **last** for both scripts (the `-SharedScripts` mirror). Defaults to the legacy `A:\BrainDeadPipeline`. |
+| `UEFN_CU_PYTHONW` | Force a specific `pythonw.exe` for the bridge. |
 
 ## Manual fallback (if Python-at-startup is off)
-Arm the relay by hand in the UEFN Python console:
+Arm the relay by hand in the UEFN Python console — the scripts live in the project now:
 
 ```python
-import runpy; runpy.run_path(r'A:\BrainDeadPipeline\uefn_pyrelay.py')
+import runpy; runpy.run_path(r'C:\GameDev\UEFN\MyIsland\Content\Python\uefn_pyrelay.py')
 ```
 
 The CU bridge can also be launched manually:
 
 ```cmd
-pythonw A:\BrainDeadPipeline\uefn_cu_bridge.py
+pythonw C:\GameDev\UEFN\MyIsland\Content\Python\uefn_cu_bridge.py
 ```
 
 ## Verify the build channel (live)
