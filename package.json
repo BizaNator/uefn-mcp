@@ -13,7 +13,8 @@
     "canary": "node scripts/canary.mjs",
     "test:identity": "node scripts/test-log-identity.mjs",
     "test:canary": "python hydra/test_canary_verdict.py",
-    "relaunch": "powershell -NoProfile -ExecutionPolicy Bypass -File hydra/relaunch_editor.ps1"
+    "relaunch": "powershell -NoProfile -ExecutionPolicy Bypass -File hydra/relaunch_editor.ps1",
+    "test:identity-pending": "node scripts/test-identity-pending.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.12.1"

@@ -65,7 +65,20 @@ def project_name_from_root(project_root):
     bug generator, so the project name is derived, never separately configured."""
     if not project_root:
         return None
-    return os.path.basename(str(project_root).rstrip("/\\"))
+    # Split on BOTH separators explicitly. os.path.basename is platform-dependent: on
+    # POSIX it does not treat "\" as a separator, so a Windows project root arrives back
+    # as the ENTIRE string, identity can never prove, and every verdict degrades to
+    # INDETERMINATE.
+    #
+    # That is not a cosmetic portability nit. This module is Python precisely so
+    # islandcrew can lift it into their broker, and that broker runs on LINUX -- where
+    # the bug would install a gate that is permanently red on a healthy fleet. An
+    # always-red gate gets ignored, which is a rubber-stamp by a different route: the
+    # exact failure this whole file exists to prevent.
+    #
+    # Caught by verse-cortex running the suite on a clean Linux checkout: FAIL, 9
+    # assertions. Windows-only CI would never have seen it.
+    return re.split(r"[\\/]", str(project_root).rstrip("/\\"))[-1]
 
 
 def evaluate_log(project_root, log_path, log_text=None):

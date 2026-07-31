@@ -157,6 +157,7 @@ export function resolveOwnEditorLog({ projectPath, projectName } = {}) {
   }
 
   const inspected = [];
+  const seenAcross = [];
   for (const c of candidates) {
     let info;
     try {
@@ -177,12 +178,51 @@ export function resolveOwnEditorLog({ projectPath, projectName } = {}) {
     inspected.push(
       `${basename(c.path)} (built: ${info.projectsSeen.join(', ') || 'nothing identifiable'})`
     );
+    // Accumulate what every candidate log claims to have built, so the pending-vs-mismatch
+    // decision below rests on evidence rather than on absence.
+    for (const p of info.projectsSeen) seenAcross.push(p);
   }
 
+  // TWO DIFFERENT STATES, and collapsing them is a real defect -- this is the exact
+  // mistake verse-eros caught in verse-cortex's code hours before shipping it here:
+  //
+  //   a) a log PROVES a DIFFERENT project  -> genuinely not-ours -> refusing is correct
+  //   b) NOTHING proves ours YET           -> healthy startup window -> must be RETRYABLE
+  //
+  // (b) is not theoretical. A cold editor writes FortniteGame digests before its project
+  // digest, so for roughly the first minute after every launch nothing proves the project.
+  // islandcrew's watchdog relaunches editors routinely, so throwing here would hard-fail
+  // their compile gate after every relaunch -- and the message would read like a
+  // misconfigured box rather than a race. A flapping gate gets switched off, and then
+  // there is no gate at all: worse than the bug this identity check was added to fix.
+  //
+  // Fail OPEN-AND-RETRYABLE on pending; fail CLOSED only on a positive mismatch.
+  const others = [...new Set(seenAcross.filter((p) => p && p !== name && p !== 'FortniteGame'))];
+
+  if (others.length === 0) {
+    // Nothing identifiable, or only FortniteGame (pre-project-load). NOT a mismatch.
+    return {
+      path: candidates[0]?.path ?? null,
+      identityProven: false,
+      identityPending: true,
+      reason: 'identityPending',
+      projectName: name,
+      projectsSeen: seenAcross,
+      candidatesInspected: candidates.length,
+      warning:
+        `No editor log proves project "${name}" YET -- only ${seenAcross.join(', ') || 'nothing'} ` +
+        `seen. This is the normal startup window before a project's digests are written, so it is ` +
+        `PENDING rather than wrong. Retry; do not treat as a verdict.`,
+    };
+  }
+
+  // A different project positively identified -> genuine mismatch -> refuse.
+  // Remediation order matters: the likeliest cause first, per the rule that the first
+  // fix offered is the one people take.
   throw new Error(
-    `No editor log proves a build of project "${name}". Refusing to report a verdict from ` +
-      `another instance's log. Inspected newest-first: ${inspected.join('; ')}. ` +
-      `Open ${name} in UEFN and compile it, or set UEFN_PROJECT_NAME if the project is named ` +
-      `differently from its folder.`
+    `Editor log(s) prove a build of ${others.join(', ')}, not "${name}". Refusing to report a ` +
+      `verdict from another instance's log. Inspected newest-first: ${inspected.join('; ')}. ` +
+      `FIX 1: confirm UEFN actually has ${name} open (a second editor instance is the usual cause). ` +
+      `FIX 2: set UEFN_PROJECT_NAME if the project is named differently from its folder.`
   );
 }
