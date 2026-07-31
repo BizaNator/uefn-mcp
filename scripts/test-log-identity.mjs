@@ -75,5 +75,28 @@ console.log('classifyLogText — which project does this log prove a build of?')
   eq('prefix collision does not match', classifyLogText(L.digestOurs, 'Template_Char').provesProject, false);
 }
 
+console.log('\nnot-yet-provable (cold editor) vs wrong-project (real mismatch)');
+{
+  // The distinction resolveOwnEditorLog now rests on, and it has been gotten wrong twice:
+  // once in verse-cortex's compile_worker (caught by verse-eros) and once in the first
+  // attempt at this very fix. A cold editor is NOT "nothing seen" — it has already written
+  // FortniteGame digests — so the discriminator must be a FOREIGN project, never "any
+  // project at all". Verbatim fixtures only: a paraphrased log line passed the wrong model.
+  const stranger = L.digestOurs.replace(OURS, 'SomeOtherProject');
+
+  const cold = classifyLogText(L.digestBaseGame, OURS);
+  eq('cold editor: our project not proven', cold.provesProject, false);
+  eq('cold editor: only the base game seen -> retryable, not a mismatch',
+    cold.onlyBaseGame, true);
+  eq('cold editor: no FOREIGN project seen',
+    (cold.projectsSeen || []).some((p) => p !== 'FortniteGame' && p !== OURS), false);
+
+  const foreign = classifyLogText(stranger, OURS);
+  eq('stranger: our project not proven', foreign.provesProject, false);
+  eq('stranger: a FOREIGN project IS identified -> positive mismatch',
+    (foreign.projectsSeen || []).some((p) => p !== 'FortniteGame' && p !== OURS), true);
+  eq('stranger: not merely the base game', foreign.onlyBaseGame, false);
+}
+
 console.log(`\n${failed === 0 ? 'PASS — all instance-identity assertions hold' : `FAIL — ${failed} assertion(s)`}`);
 process.exit(failed === 0 ? 0 : 1);
