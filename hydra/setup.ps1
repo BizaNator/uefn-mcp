@@ -164,12 +164,44 @@ if (Test-Path -LiteralPath $pythonw) { Ok "pythonw: $pythonw" } else { Warn "pyt
 
 if ($PSCmdlet.ShouldProcess($python, "pip install pyautogui pillow")) {
   Info "pip install pyautogui pillow ..."
-  & $python -m pip install --quiet --upgrade pip 2>&1 | Out-Null
-  & $python -m pip install --quiet pyautogui pillow
-  if ($LASTEXITCODE -ne 0) { Warn "pip install returned $LASTEXITCODE — verify pyautogui/pillow manually." }
-  else {
-    & $python -c "import pyautogui, PIL; print('pyautogui', pyautogui.__version__, '| pillow', PIL.__version__)"
-    Ok "pyautogui + pillow present"
+  # Best-effort pip self-refresh. MUST NOT be fatal.
+  #
+  # On a miniconda python, `pip install --upgrade pip` transiently renames
+  # pip -> ~ip and writes "WARNING: Ignoring invalid distribution ~ip" to
+  # STDERR. This script runs with ErrorActionPreference = Stop, under which
+  # native stderr becomes a terminating NativeCommandError — so this line
+  # aborted the ENTIRE install before deploy-scripts / npm / the watchdog ever
+  # ran, on a box where nothing was actually wrong. Observed on RYUJIN
+  # 2026-08-04; self-perpetuating, because pre-installing pip does not help
+  # (this line re-runs --upgrade and re-creates ~ip).
+  #
+  # Upgrading pip is a convenience, never a requirement: the line below is the
+  # install that matters and already tolerates its own failure via $LASTEXITCODE.
+  # Relaxed locally rather than globally so the rest of the script keeps Stop.
+  # The relaxation covers the WHOLE pip block, not just the upgrade line. The
+  # $LASTEXITCODE checks below only look tolerant: under Stop mode a stderr write
+  # terminates BEFORE the check is ever reached, so narrowing this to one line
+  # would simply move the abort down to the next native call.
+  try {
+    $prevEAP = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+
+    & $python -m pip install --quiet --upgrade pip 2>&1 | Out-Null
+
+    & $python -m pip install --quiet pyautogui pillow 2>&1 | Out-Null
+    if ($LASTEXITCODE -ne 0) {
+      Warn "pip install returned $LASTEXITCODE — verify pyautogui/pillow manually."
+    } else {
+      & $python -c "import pyautogui, PIL; print('pyautogui', pyautogui.__version__, '| pillow', PIL.__version__)" 2>&1 | Out-Null
+      if ($LASTEXITCODE -eq 0) { Ok "pyautogui + pillow present" }
+      else { Warn "pyautogui/pillow imported non-zero — verify manually." }
+    }
+  } catch {
+    # Never fatal: the CU bridge needs these, but the relay, the deploy step, npm
+    # and the watchdog do not — and aborting here loses all of them.
+    Warn "pip step skipped (non-fatal): $($_.Exception.Message)"
+  } finally {
+    $ErrorActionPreference = $prevEAP
   }
 } else {
   Info "(WhatIf) would pip install pyautogui pillow into $python"
