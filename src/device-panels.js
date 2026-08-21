@@ -22,8 +22,9 @@ import { join } from 'path';
 import { runEditorPython } from './editor-python-client.js';
 import { callBridge } from './cu-bridge-client.js';
 import { loadNasConfig, ensureNasMapped } from './nas.js';
+import { CONFIG } from './config.js';
 
-const STAGE = process.env.DEVICE_PANEL_STAGE || 'A:/BrainDeadPipeline/rexec/device-panels';
+const STAGE = process.env.DEVICE_PANEL_STAGE || join(CONFIG.stageRoot, 'device-panels');
 
 /** Enumerate placeable device BP classes (mirrors list_device_classes). */
 function buildListDeviceClassesLite({ filter = '' } = {}) {
