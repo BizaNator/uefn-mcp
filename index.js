@@ -54,10 +54,58 @@ async function runEditorTool(code, timeoutSec = 40) {
   }
 }
 
-const server = new McpServer({
-  name: 'uefn-mcp',
-  version: '1.0.0',
-});
+const server = new McpServer(
+  {
+    name: 'uefn-mcp',
+    version: '1.0.0',
+  },
+  {
+    instructions: `
+uefn-mcp drives a LIVE, already-open UEFN editor: log/build tools (get_verse_errors,
+get_build_status, compile_project, push_verse_changes, watch_build, get_runtime_errors,
+get_session_diagnostics), scene/actor tools (list_level_actors, get_actor_details,
+place_device, place_prop, set_actor_transform, set_actor_property, delete_actor,
+duplicate_actor, set_actor_folder, get_scene_graph, check_validation, list_assets,
+list_device_classes, save_editor), the run_editor_python relay (full 'unreal' Python API
+on the game thread), and cu_* computer-use tools (screenshot/click/move/type/key/hotkey/
+drag) for anything only reachable through the UI.
+
+THIS MCP HAS NO DIGEST/API KNOWLEDGE. It parses editor LOGS only — it does not index
+Assets.digest.verse or the Fortnite/Verse/UnrealEngine API digests, and holds no SQLite or
+vector store. For "does this symbol exist / what's its exact signature / how did we call
+this before" queries, use the separate verse-cortex MCP if it's connected in this session
+(search_verse_code, verse_api_member, verse_api_search, search_all, search_epic_docs) —
+it's Qdrant-backed and durable. If verse-cortex isn't connected, don't guess API surface;
+say so and ask, or read the actual .verse source in the project.
+
+NO TOOL-LOOP ENFORCEMENT. Every tool here is independent — nothing chains compile after
+write, or blocks placement until validation passes. The intended workflow is a MANUAL loop
+you drive yourself: RESEARCH (verse-cortex) -> WRITE (edit .verse) -> BUILD (compile_project
+or push_verse_changes) -> CHECK (get_verse_errors / get_build_status, then
+get_runtime_errors / get_session_diagnostics for playtest) -> repeat until clean. See
+docs/MCP-ECOSYSTEM.md for the full three-MCP picture (uefn-mcp / verse-cortex / legacy
+verse-mcp).
+
+Load-bearing gotchas (full detail + more in skills/uefn-scene-building/SKILL.md and the
+shared B:\\Brains\\Skills\\Unreal\\verse\\verse-writing-rules\\COMPILER-GOTCHAS.md):
+- push_verse_changes/compile_project can HANG behind a "Select Content to Save" modal in
+  the live editor — a timeout there usually means go check for that dialog, not retry blind.
+- run_editor_python's '/Game/' root is the shared FORTNITE editor content, NOT your UEFN
+  project (a UEFN project mounts as a plugin at '/<ProjectName>/...'). Creating assets under
+  '/Game/...' silently "succeeds" and even lists back fine, but never reaches your project's
+  Content folder or its Verse digest. Resolve '/<ProjectName>/...' first.
+- A NEW asset (e.g. a parameterized material) only becomes referenceable from Verse after
+  (a) it exists on disk under an exposed project folder, using clause included, AND (b) a
+  Verse file has compiled CLEAN without referencing it yet — THEN add the reference and
+  compile again. Budget 2+ clean-compile cycles, not one, especially for parameter members.
+- Classic (non-SceneGraph) creative_device instances are NOT spawnable with
+  spawn_actor_from_class (it rejects the bare VerseClass) — use
+  EditorActorSubsystem().spawn_actor_from_object(verse_class, loc, rot) instead. @editable
+  fields on a placed device live on private Verse instance data, not the VerseDevice_C
+  wrapper's UPROPERTYs — set them via the Details panel UI, not set_actor_property.
+`.trim(),
+  }
+);
 
 // Tool: get_verse_errors
 server.tool(

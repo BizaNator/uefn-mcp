@@ -95,8 +95,48 @@ A brand-new UEFN project has no Verse, so there's nothing to compile. Seed one:
   with diagnostics naming the file).
 - `run_editor_python` with `import unreal; RESULT = unreal.SystemLibrary.get_engine_version()`
   → expect the engine version string back.
-- If `compile_project` errors "cannot reach :1962" → editor isn't open / project not loaded.
+- If `compile_project` errors "cannot reach :1962" → editor isn't open / project not loaded → **§6**.
 - If `run_editor_python` times out → relay isn't armed (re-run step 4).
+
+## 6. Editor closed, or sitting at the Project Browser — launch it yourself
+
+Do not wait for a human, and do not try to click it open. **The CU bridge that would do the
+clicking is itself started by the project's `Content\Python\init_unreal.py`, which only runs
+once a project is loaded** — you cannot bootstrap the editor with the editor. Use the launcher:
+
+```
+npm run relaunch -- -ProjectPath C:\GameDev\UEFN\<Project>          # from the uefn-mcp dir
+pwsh hydra\relaunch_editor.ps1 -ProjectPath <dir-or-.uefnproject> -WhatIf   # dry run first
+```
+
+It resolves the `.uefnproject`, kills the editor **and its stragglers** (a surviving crash
+reporter makes the next launch fail in ways that look like a bad project), clears live `.verse`
+(a broken file blocks autolaunch), relaunches, and then **probes `:8765` and `:1962` until they
+answer and are owned by the new PID**. Exit 0 means verified usable; exit 6 means the editor is
+up but Python automation is not.
+
+🔴 **The session rule — the whole reason this is a script and not a one-liner:**
+
+- It is **not** the file association, and don't substitute one. The launcher runs
+  `UnrealEditorFortnite-Win64-Shipping.exe "<path>.uefnproject"` directly. Shelling the
+  association goes through UnrealVersionSelector and inherits your shell's session, which
+  defeats the guard below. (Note UEFN uses `.uefnproject`, not `.uproject`.)
+- **A child inherits its parent's logon session.** An agent shell (SSH, service, task runner)
+  is **session 0**, which has no interactive desktop and **no GPU** — and a UEFN editor there
+  reports Verse compiles as **PASS without actually compiling**. It rubber-stamps, and nothing
+  about it looks broken.
+- So from any non-interactive shell you **must** pass `-UseScheduledTask`. That registers a task
+  with `LogonType Interactive` (the `schtasks /IT` equivalent) so the editor lands in the
+  console session. It requires a user logged on at the desktop. The script refuses to
+  `Start-Process` from session 0 rather than produce a rubber-stamping editor.
+- **A port check cannot detect this.** Confirm the session explicitly:
+  `Get-Process -Id <pid> | Select Id,SessionId` — **SessionId must not be 0.**
+- Contrast: a compile *worker* should stay session 0 / SYSTEM. Same box, opposite answers —
+  do not generalise one to the other.
+
+If `:8765` never arms, run `pwsh hydra\doctor.ps1 -ProjectPath <root>` for a named diagnosis
+(usual causes: `bEnablePythonForProject` false, or `Content\Python\init_unreal.py` missing or
+erroring).
 
 ## Notes
 - Remote clients: don't point them at the relay; expose **uefn-mcp itself** over the network

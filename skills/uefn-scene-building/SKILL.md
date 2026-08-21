@@ -16,6 +16,11 @@ This is the repeatable loop — don't re-derive it.
   `import runpy; runpy.run_path(r'A:\BrainDeadPipeline\uefn_pyrelay.py')`
   (auto-arms via the project's `Content/Python/init_unreal.py` on launch).
 - uefn-mcp reachable; verify with `take_screenshot` or `list_level_actors`.
+- **Editor closed, or open but sitting at the Project Browser?** Don't wait for a human and
+  don't try to click it open — the CU bridge is started by the project's `init_unreal.py`, so
+  it doesn't exist until a project is loaded. Launch it: `npm run relaunch -- -ProjectPath
+  <dir>` (add `-UseScheduledTask` from any non-interactive shell, or the editor lands in
+  session 0 and **rubber-stamps Verse compiles as PASS**). Full rule: `uefn-mcp-setup` skill §6.
 
 ## The loop
 1. **Pick a theme** for the lesson and stick to it for that lesson:
@@ -52,6 +57,21 @@ This is the repeatable loop — don't re-derive it.
   `/Game/Playsets` has no static meshes; `actor_label` is not a settable property.
 - **Place mechanic:** `unreal.load_object(None, "<pkg>")` →
   `EditorActorSubsystem.spawn_actor_from_object(mesh, loc, rot)` → FortStaticMeshActor.
+- **⚠️ `/Game/` in `run_editor_python` is the shared FORTNITE EDITOR content, NOT your
+  project (2026-08-20).** A UEFN project loads as a PLUGIN inside the Fortnite editor
+  process — `unreal.SystemLibrary.get_project_directory()` returns
+  `.../Fortnite/FortniteGame/`, never your project path. Your project's own content
+  mounts at `/<ProjectName>/...` (e.g. `/Template_CharacterCamerasAndNPCs/Materials/...`)
+  — that's ALSO the namespace the Verse compiler uses for asset-reflection `using`
+  clauses. Creating/saving assets under `/Game/...` silently "succeeds" and even
+  `list_assets`/`load_asset` back successfully afterward — `/Game/Materials` happens to
+  already contain base-Fortnite materials whose names can coincidentally collide with
+  ones you'd invent (`M_Opacity`, `M_VertexColors` exist in BOTH roots) — but the files
+  never land in your project's `Content/` folder on disk and never reach your project's
+  Verse digest. Always resolve `/<ProjectName>/...` first (list
+  `unreal.EditorAssetLibrary.list_assets("/<ProjectName>", include_folder=True)` if
+  unsure of the exact name) before creating or moving any asset you expect Verse or the
+  project's own Content Browser to see.
 
 ## Tools used
 `list_assets`, `place_prop`, `place_device`, `set_actor_transform`,
@@ -99,16 +119,38 @@ flow, with EXACTLY which steps are relay/tag-automatable vs vision-only:
    generates the VerseClass assets to disk
    (`/<proj>/_Verse.Verse-scripts-<FOLDER>-<class> [VerseClass]`, visible in the
    AssetRegistry). NO vision click needed for this.
-7. **Place the Verse device — VISION (drag-in), PROVEN RELIABLE RECIPE
-   (2026-06-23).** The generated `VerseClass` is a bare script class (no Actor
-   super) → not relay-spawnable (`spawn_actor_from_class` rejects it; the generic
-   `VerseDevice_C` wrapper's binding is private serialized data). Dragging the
-   asset from the Content Browser is what mints the bound `VerseDevice_C` actor.
-   **The drag-in WORKS via a single `cu_drag`** — full recipe in the "Proven CU
-   recipes" section below. Verify success by actor count + class
-   (`VerseDevice_C` actor whose label contains your device name) and
-   `check_validation` (stays clean). Because of tag-discovery (step 4) there is
-   NO @editable binding step — once the `VerseDevice_C` exists it just works.
+7. **Place the Verse device.** UPDATE (2026-08-20, EROS/CCA proximity-rainbow
+   build): `spawn_actor_from_class` still rejects the bare `VerseClass`
+   (`TypeError: NativizeClass: Cannot nativize 'Class' as 'Class' (allowed
+   Class type: 'Actor')` — confirms the class really isn't an Actor subclass,
+   `is_child_of(Actor)` is False). But **`spawn_actor_from_object` DOES work**
+   and is now the PREFERRED relay method — try it before falling back to vision:
+   ```python
+   cls = unreal.EditorAssetLibrary.load_asset(
+       "/<Project>/_Verse.Verse-Scripts-<Folder>-<device_class>")
+   actor = unreal.EditorActorSubsystem().spawn_actor_from_object(
+       cls, unreal.Vector(x, y, z), unreal.Rotator(0, 0, 0))
+   ```
+   Produces a `VerseDevice_C` wrapper actor structurally identical (same
+   component set: `BaseBuildingStaticMeshComponent`/`BoxComponent`/
+   `ToyOptionsComponent_C`/`Creative_VisibleInGame_Component_C`/
+   `Creative_Enabled_Component_C`) to one placed by hand or via drag-in.
+   Verified structurally + by clean `check_validation`, NOT yet by a live PIE
+   playtest — confirm functional behavior before trusting this for anything
+   validation-sensitive. If it ever regresses, the VISION drag-in recipe below
+   is the proven fallback (2026-06-23): dragging the asset from the Content
+   Browser mints the bound `VerseDevice_C` actor via a single `cu_drag`.
+   Verify success by actor count + class (`VerseDevice_C` actor whose label
+   contains your device name) and `check_validation` (stays clean). Because of
+   tag-discovery (step 4) there is NO @editable binding step — once the
+   `VerseDevice_C` exists it just works. **Note:** `@editable` fields (e.g. a
+   prop-asset reference) are NOT reachable via `get_actor_property`/
+   `set_actor_property` or `actor.get_editor_property(...)` on the
+   `VerseDevice_C` wrapper — they live on private Verse instance data, not the
+   wrapper's UPROPERTYs (`ScriptDevice: Failed to find property '<Name>' on
+   'VerseDevice_C'`). Configuring them still requires the Details panel UI
+   (vision) or shipping sane `@editable` defaults in the Verse source itself so
+   the device works correctly as-placed.
 8. **Launch playtest = `cu_hotkey ["alt","p"]` (Alt+P) — PROVEN.** Click the
    viewport first to focus it, then Alt+P. Spin-up ~60-90s (Fortnite load
    screen → "Game in Progress" + spawned character). Confirm via
