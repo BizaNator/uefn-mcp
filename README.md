@@ -78,6 +78,18 @@ Exit code 0 = all mandatory checks passed (connectivity skips are non-fatal).
 
 ---
 
+## Epic's built-in UEFN MCP (complementary)
+
+Fortnite Ecosystem v42.00 (2026-08-20) ships an MCP server **inside UEFN** — the Valkyrie
+toolsets. It is complementary to uefn-mcp, not a replacement: it has no execute-Python tool,
+so it cannot replace the relay, but it DOES provide things uefn-mcp cannot —
+**wiring Verse `@editable` references**, **UMG widget-tree editing**, and
+**starting/stopping playtests**.
+
+See [skills/epic-valkyrie-mcp/SKILL.md](skills/epic-valkyrie-mcp/SKILL.md) for connecting it
+(including the port trap that makes it return 500s while the editor log looks healthy) and a
+table of which server to use for which job.
+
 ## MCP Tools Reference
 
 ### Log / Build tools
@@ -216,6 +228,48 @@ watcher starts from the file position at call time.
 ### Editor relay / CU bridge not reachable
 Verify the HYDRA relay stack is running. See [hydra/SETUP-HYDRA.md](hydra/SETUP-HYDRA.md).
 Use `cu_screenshot` / `run_editor_python` after confirming UEFN is open and `init_unreal.py` ran.
+
+**If `compile_project` works but `run_editor_python` gives ECONNREFUSED**, the editor is
+alive and the relay simply never armed — those are two different channels (Verse Workflow
+Server `:1962` vs relay `:8765`). That split is the fastest triage signal there is.
+
+The usual cause since Fortnite v42.00: enabling **Project Settings → Beta Access → UEFN MCP
+Toolset** makes Python initialise LATE. The log shows:
+
+```
+LogPython: Python disabled via CVar 'Engine.Python.IsEnabledByDefault'
+LogPython: Warning: Python enabled via IPythonScriptPlugin::ForceEnablePythonAtRuntime
+```
+
+Python is disabled at startup and force-enabled afterwards by the Toolsets plugin, and that
+late path runs only Epic's own plugin scripts — the project's `Content/Python/init_unreal.py`
+is never executed. Arm the relay by hand, once per launch, in the editor's Output Log with
+the `Cmd:` dropdown switched to **Python**:
+
+```python
+import runpy; runpy.run_path(r'<Project>\Content\Python\uefn_pyrelay.py')
+```
+
+### A push "succeeded" but nothing changed in game
+Two causes, both silent:
+
+1. **Unsaved packages.** A shallow save can miss dirty packages, and Push Changes then cooks
+   and reports success while uploading nothing new. Save with
+   `EditorLoadingAndSavingUtils.save_dirty_packages(True, True)` and confirm
+   `get_dirty_content_packages()` is empty before pushing.
+2. **A server-side COOK FAILURE.** A green Verse compile and green actor validation do NOT
+   mean pushable — Epic cooks the module afterwards, and a failure there blocks EVERY
+   subsequent push until the offending asset or code is removed. Check the editor log:
+
+```
+grep -a -E "cook_failure|PlatformCook: Error|Uninitialized property" <editor log>
+```
+
+### Bulk mesh/asset operations look unsaved afterwards
+Operations like `set_lods` start an **async build**. Saving inside the loop is not enough:
+the builds finish AFTER those saves and re-dirty the packages, so an immediate dirty check is
+a false all-clear and the editor prompts to save everything on exit. Verify by `.uasset`
+mtimes on disk rather than by the dirty flag.
 
 ---
 
