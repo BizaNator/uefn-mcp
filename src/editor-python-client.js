@@ -9,10 +9,11 @@
 
 import net from 'net';
 import { execFile } from 'child_process';
+import { CONFIG } from './config.js';
 
 const HOST = process.env.UEFN_RELAY_HOST || '127.0.0.1';
 const PORT = Number(process.env.UEFN_RELAY_PORT) || 8765;
-const SHOTS_DIR = process.env.UEFN_SHOTS_DIR || 'A:/BrainDeadPipeline/rexec/shots';
+const SHOTS_DIR = CONFIG.shotsDir;
 const SCREENSHOT_TIMEOUT_MS = Number(process.env.UEFN_SCREENSHOT_TIMEOUT_MS) || 4000;
 
 /**

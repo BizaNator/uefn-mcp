@@ -1,9 +1,9 @@
 // Copyright BrainDead Guild.
 //
-// NAS drop-zone helper for the device-art capture tools. The BRAINZ asset
-// pipeline ingests PNGs from the scoped verseisland SMB share
-// (\\10.15.0.10\verseisland\assets\raw\<zone>\...), the SAME drop zone the
-// CUE4Parse asset extractor writes to. We reuse the extractor's gitignored
+// NAS drop-zone helper for the device-art capture tools. The asset pipeline
+// ingests PNGs from a scoped SMB share (configured via SMB_SHARE, see below),
+// the SAME drop zone the CUE4Parse asset extractor writes to. We reuse the
+// extractor's gitignored
 // credential file (asset-extractor\extract.env: SMB_SHARE / SMB_USER /
 // SMB_PASS / OUT_ROOT) so no secret lives in this repo.
 //
@@ -15,8 +15,10 @@
 
 import { spawnSync } from 'child_process';
 import { readFileSync, mkdirSync, copyFileSync } from 'fs';
+import { homedir } from 'os';
+import { join } from 'path';
 
-const DEFAULT_EXTRACT_ENV = 'C:/Users/Home/asset-extractor/extract.env';
+const DEFAULT_EXTRACT_ENV = join(homedir(), 'asset-extractor', 'extract.env');
 
 /**
  * Optional outbound NAS copy for corpus ingest (Verse Island / BRAINZ).

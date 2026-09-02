@@ -142,7 +142,6 @@ function Find-Python {
   $cands = @(
     $env:UEFN_CU_PYTHON,
     "$env:USERPROFILE\miniconda3\python.exe",
-    "C:\Users\Home\miniconda3\python.exe",
     "$env:USERPROFILE\anaconda3\python.exe",
     (Get-Command python -ErrorAction SilentlyContinue).Source,
     (Get-Command python3 -ErrorAction SilentlyContinue).Source

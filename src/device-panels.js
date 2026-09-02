@@ -21,11 +21,10 @@ import { writeFileSync, mkdirSync } from 'fs';
 import { join } from 'path';
 import { runEditorPython } from './editor-python-client.js';
 import { callBridge } from './cu-bridge-client.js';
-import { homedir } from 'os';
 import { loadNasConfig, nasOptional } from './nas.js';
+import { CONFIG } from './config.js';
 
-const STAGE = process.env.DEVICE_PANEL_STAGE
-  || join(homedir(), 'AppData', 'Local', 'uefn-mcp', 'captures', 'device-panels');
+const STAGE = process.env.DEVICE_PANEL_STAGE || join(CONFIG.stageRoot, 'device-panels');
 
 /** Enumerate placeable device BP classes (mirrors list_device_classes). */
 function buildListDeviceClassesLite({ filter = '' } = {}) {
