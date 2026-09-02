@@ -1,8 +1,8 @@
 @echo off
-REM VISL-23: provision THIS Windows box as a hydra compile worker.
+REM VISL-23: provision THIS Windows box as a client compile worker.
 REM Canonical client worker lives in THIS repo. Does not install a broker.
 REM
-REM   hydra\provision_worker.cmd /secret SECRET /broker http://host:8092 /project C:\GameDev\UEFN\MyIsland
+REM   client\provision_worker.cmd /secret SECRET /broker http://host:8092 /project C:\GameDev\UEFN\MyIsland
 REM
 REM Optional: /gate /mcp /poll /user /digests /start /dryrun
 setlocal EnableExtensions EnableDelayedExpansion

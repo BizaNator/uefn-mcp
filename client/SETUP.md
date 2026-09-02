@@ -1,7 +1,7 @@
-# uefn-mcp — fresh Windows UEFN box setup (HYDRA pipeline)
+# uefn-mcp — fresh Windows UEFN box setup (client pipeline)
 
 Get the **entire** uefn-mcp automation stack working out of the box on a clean Windows
-UEFN machine. After the manual prereqs below, one command (`hydra\setup.ps1`) arms
+UEFN machine. After the manual prereqs below, one command (`client\setup.ps1`) arms
 everything; one UEFN launch brings all three channels online; a watchdog self-heals crashes.
 
 The reference box is **HYDRA** (10.15.0.90), the BrainDead Guild Verse build/test host, but the
@@ -52,10 +52,10 @@ npm run setup -- -ProjectPath C:\GameDev\UEFN\MyIsland
 Equivalent direct invocations:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File hydra\setup.ps1 -ProjectPath C:\GameDev\UEFN\MyIsland
+powershell -ExecutionPolicy Bypass -File client\setup.ps1 -ProjectPath C:\GameDev\UEFN\MyIsland
 ```
 ```cmd
-hydra\install.cmd -ProjectPath C:\GameDev\UEFN\MyIsland
+client\install.cmd -ProjectPath C:\GameDev\UEFN\MyIsland
 ```
 
 There is deliberately **no `postinstall` hook**: installing into a project needs a project
@@ -151,11 +151,11 @@ module whose *correct* answer is a compile **FAILURE**:
 ```powershell
 npm run canary -- --project C:\GameDev\UEFN\MyIsland          # dry run: shows the plan, touches nothing
 npm run canary -- --project C:\GameDev\UEFN\MyIsland --run    # writes a .verse module + compiles twice
-powershell -File hydra\doctor.ps1 -ProjectPath ... -Canary    # doctor + canary in one go
+powershell -File client\doctor.ps1 -ProjectPath ... -Canary    # doctor + canary in one go
 ```
 
 ### How it is built
-The verdict core is **`hydra/canary_verdict.py`** — Python, because it is **shared with
+The verdict core is **`client/canary_verdict.py`** — Python, because it is **shared with
 islandcrew's compile broker**. `doctor.ps1` and `scripts/canary.mjs` both *call* it; neither
 reimplements it. One implementation, no drift. `canary.mjs` only sequences
 write → save → compile and asks the core for every verdict.

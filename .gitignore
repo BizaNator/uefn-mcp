@@ -6,6 +6,6 @@ __pycache__/
 *.pyc
 *.sqlite
 *.sqlite-journal
-hydra/worker.env
-hydra/run_worker.cmd
+client/worker.env
+client/run_worker.cmd
 .digest-db/

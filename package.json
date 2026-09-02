@@ -9,12 +9,12 @@
     "test:unit": "node --test test/*.test.js test/*.test.mjs",
     "smoke": "node scripts/smoke.js",
     "smoke:offline": "node scripts/smoke.js --no-ping",
-    "setup": "powershell -NoProfile -ExecutionPolicy Bypass -File hydra/setup.ps1",
-    "doctor": "powershell -NoProfile -ExecutionPolicy Bypass -File hydra/doctor.ps1",
+    "setup": "powershell -NoProfile -ExecutionPolicy Bypass -File client/setup.ps1",
+    "doctor": "powershell -NoProfile -ExecutionPolicy Bypass -File client/doctor.ps1",
     "canary": "node scripts/canary.mjs",
     "test:identity": "node scripts/test-log-identity.mjs",
-    "test:canary": "python hydra/test_canary_verdict.py",
-    "relaunch": "powershell -NoProfile -ExecutionPolicy Bypass -File hydra/relaunch_editor.ps1",
+    "test:canary": "python client/test_canary_verdict.py",
+    "relaunch": "powershell -NoProfile -ExecutionPolicy Bypass -File client/relaunch_editor.ps1",
     "test:identity-pending": "node scripts/test-identity-pending.mjs"
   },
   "dependencies": {

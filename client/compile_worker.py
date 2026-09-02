@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""HYDRA compile worker — CLIENT, outbound-only (VISL-85 / VISL-6).
+"""Client compile worker — outbound-only (VISL-85 / VISL-6).
 
 This is the Windows compile farm. It polls a broker OVER THE NETWORK
-(HYDRA initiates every connection; nothing connects INTO the build box)
+(the HYDRA build machine initiates every connection; nothing connects INTO the box)
 and runs compile_project locally via uefn-mcp / the editor's :1962.
 
 It is NOT a hosted tool pack. The broker (and Vectorize / vi-site-worker)

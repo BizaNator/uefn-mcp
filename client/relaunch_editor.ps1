@@ -3,7 +3,7 @@
   Kill and relaunch the UEFN editor on a given project, then REVERIFY it actually came up.
 
 .DESCRIPTION
-  Packaged from islandcrew's hydra/relaunch_editor.cmd (shape supplied by verse-cortex,
+  Packaged from islandcrew's client/relaunch_editor.cmd (shape supplied by verse-cortex,
   AgentComms thread uefn-mcp-installer, 2026-07-30), with their own hardcoded-root trap
   fixed: theirs pins C:\VerseIsland\projects\VIC throughout. Everything here derives from
   -ProjectPath.
@@ -38,7 +38,7 @@
 .PARAMETER WhatIf            Show what would happen. Kills nothing, launches nothing.
 
 .EXAMPLE
-  pwsh hydra\relaunch_editor.ps1 -ProjectPath C:\GameDev\UEFN\MyProject -WhatIf
+  pwsh client\relaunch_editor.ps1 -ProjectPath C:\GameDev\UEFN\MyProject -WhatIf
 #>
 [CmdletBinding(SupportsShouldProcess = $true)]
 param(
@@ -230,7 +230,7 @@ if (-not $verseOk) { Die ":$VersePort never came up within ${TimeoutSec}s - edit
 if (-not $relayOk) {
   Warn ":$RelayPort never armed. The editor is up but Python automation will NOT work."
   Warn "Usual causes: bEnablePythonForProject false, or Content\Python\init_unreal.py missing/erroring."
-  Warn "Run hydra\doctor.ps1 -ProjectPath `"$projRoot`" for a named diagnosis."
+  Warn "Run client\doctor.ps1 -ProjectPath `"$projRoot`" for a named diagnosis."
   exit 6
 }
 Ok "editor relaunched AND verified usable (PID $($proc.Id))"

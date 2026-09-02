@@ -1,6 +1,6 @@
 // Copyright BrainDead Guild.
 //
-// hydra_status — pack the setup skill's verification into an MCP tool.
+// client_status — pack the setup skill's verification into an MCP tool.
 // Read-only. Reports whether THIS machine can compile / inject / search
 // local digests / reach the hosted MCP. Does not provision anything.
 
@@ -21,7 +21,7 @@ function ping(host, port, timeoutMs = 800) {
   });
 }
 
-export async function hydraStatus(opts = {}) {
+export async function clientStatus(opts = {}) {
   const project = opts.project || process.env.UEFN_PROJECT_PATH || '';
   const projectName = opts.projectName || digestProjectName();
   const pythonScripts = project
@@ -32,8 +32,8 @@ export async function hydraStatus(opts = {}) {
     }))
     : [];
 
-  const workerEnv = existsSync(join(process.cwd(), 'hydra', 'worker.env'))
-    || existsSync(join(homedir(), 'hydra', 'worker.env'));
+  const workerEnv = existsSync(join(process.cwd(), 'client', 'worker.env'))
+    || existsSync(join(homedir(), 'client', 'worker.env'));
 
   let digests = null;
   try {
@@ -71,7 +71,7 @@ export async function hydraStatus(opts = {}) {
       url: hostedUrl || null,
       note: 'Remote only. This package does not host Vectorize or verseisland.com/mcp-api.',
     },
-    hydraWorker: {
+    clientWorker: {
       workerEnvPresent: workerEnv,
       brokerUrl: process.env.BROKER_URL || null,
       note: 'Local compile farm. Polls a broker OUTBOUND. Not a hosted tool pack.',

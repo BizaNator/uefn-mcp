@@ -1,6 +1,6 @@
 // Copyright BrainDead Guild.
 //
-// Node wrapper around hydra/local_digest_db.py — the local SQLite digest
+// Node wrapper around client/local_digest_db.py — the local SQLite digest
 // index (VISL-277). Exact lookup against the live UEFN install. No Vectorize,
 // no hosted KB, no packed DB.
 //
@@ -12,7 +12,7 @@ import { fileURLToPath } from 'url';
 import { dirname, join } from 'path';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const PY = join(HERE, '..', 'hydra', 'local_digest_db.py');
+const PY = join(HERE, '..', 'client', 'local_digest_db.py');
 
 function pythonExe() {
   return process.env.UEFN_DIGEST_PYTHON

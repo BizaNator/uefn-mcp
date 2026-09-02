@@ -40,7 +40,7 @@ const DIGEST_PROJECT_RE = /VerseProject[\/\\]([A-Za-z0-9_.\-]+)[\/\\]/g;
 
 // NOTE: this module answers WHOSE log this is, and nothing else. It deliberately does
 // NOT parse compile verdicts. That regex is pinned production code shared with
-// islandcrew's compile broker and lives in exactly one place, hydra/canary_verdict.py
+// islandcrew's compile broker and lives in exactly one place, client/canary_verdict.py
 // (`_VERDICT_RE` / `_NO_PACKAGES`). A second copy here in JS would be a drift risk for
 // no benefit -- nothing in the MCP server needs it, and the canary is the only thing
 // entitled to turn a log into a compile verdict.

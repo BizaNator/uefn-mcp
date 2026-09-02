@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * One-shot native compile for the hydra worker (VISL-85).
+ * One-shot native compile for the client compile worker (VISL-85).
  * Speaks the Verse Workflow Server on this machine — no SSH, no hosted MCP.
  *
  *   node scripts/compile-once.mjs [--timeout 180]

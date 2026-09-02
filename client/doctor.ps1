@@ -43,7 +43,7 @@
 
 .PARAMETER PipelineRoot
   Legacy fleet-shared script root. Defaults to $env:UEFN_PIPELINE_ROOT, else the
-  parent-of-parent of ProjectPath -- matching hydra\setup.ps1.
+  parent-of-parent of ProjectPath -- matching client\setup.ps1.
 
 .PARAMETER RelayPort  Default 8765  (in-editor relay, owned by the editor)
 .PARAMETER CuPort     Default 8766  (Computer-Use bridge, owned by pythonw)
@@ -60,7 +60,7 @@
   not FUNCTIONAL, and doctor says so.
 
 .EXAMPLE
-  powershell -ExecutionPolicy Bypass -File hydra\doctor.ps1 -ProjectPath C:\GameDev\UEFN\MyIsland
+  powershell -ExecutionPolicy Bypass -File client\doctor.ps1 -ProjectPath C:\GameDev\UEFN\MyIsland
 
 .EXAMPLE
   npm run doctor -- -ProjectPath C:\GameDev\UEFN\MyIsland
@@ -208,10 +208,10 @@ if ($projFile) {
     if ($flag -eq $true) {
       Pass 'python-flag' 'dataSets.experimental.pythonExperimental.bEnablePythonForProject = true'
     } else {
-      Fault 'python-flag' ("bEnablePythonForProject = {0} - UEFN will NOT run Content\Python\init_unreal.py at startup, so nothing arms. Re-run hydra\setup.ps1, or set it in UEFN: Project Settings > Experimental > Python." -f $flag)
+      Fault 'python-flag' ("bEnablePythonForProject = {0} - UEFN will NOT run Content\Python\init_unreal.py at startup, so nothing arms. Re-run client\setup.ps1, or set it in UEFN: Project Settings > Experimental > Python." -f $flag)
     }
   } elseif ($json) {
-    Fault 'python-flag' ("bEnablePythonForProject is absent from {0} - UEFN will NOT run init_unreal.py at startup. Re-run hydra\setup.ps1." -f $projFile.Name)
+    Fault 'python-flag' ("bEnablePythonForProject is absent from {0} - UEFN will NOT run init_unreal.py at startup. Re-run client\setup.ps1." -f $projFile.Name)
   }
 }
 
@@ -225,7 +225,7 @@ if ($projFile) {
 # ---------------------------------------------------------------------------
 $pyDir = Join-Path $ProjectPath 'Content\Python'
 if (-not (Test-Path -LiteralPath $pyDir -PathType Container)) {
-  Fault 'scripts-dir' ("missing {0} - no scripts are installed. Run hydra\setup.ps1 -ProjectPath {1}" -f $pyDir, $ProjectPath)
+  Fault 'scripts-dir' ("missing {0} - no scripts are installed. Run client\setup.ps1 -ProjectPath {1}" -f $pyDir, $ProjectPath)
 } else {
   Note 'scripts-dir' $pyDir
 }
@@ -241,7 +241,7 @@ foreach ($s in $expectedScripts) {
     $len = (Get-Item -LiteralPath $p).Length
     Pass $s.Check ("{0} ({1} bytes)" -f $s.Name, $len)
   } else {
-    Fault $s.Check ("MISSING {0} - {1}. Run hydra\setup.ps1 -ProjectPath {2}" -f $p, $s.Why, $ProjectPath)
+    Fault $s.Check ("MISSING {0} - {1}. Run client\setup.ps1 -ProjectPath {2}" -f $p, $s.Why, $ProjectPath)
   }
 }
 
@@ -439,7 +439,7 @@ if (Test-Path -LiteralPath $PipelineRoot -PathType Container) {
 # triggers two compiles, and doctor is otherwise strictly read-only. -Canary opts in.
 #
 # Doctor CALLS the canary rather than reimplementing any part of it. The verdict core
-# is hydra\canary_verdict.py, shared verbatim with islandcrew's compile broker -- one
+# is client\canary_verdict.py, shared verbatim with islandcrew's compile broker -- one
 # implementation, no drift. scripts\canary.mjs only sequences write -> save -> compile
 # and asks that core for every verdict.
 # ---------------------------------------------------------------------------
@@ -451,7 +451,7 @@ if ($Canary) {
   } elseif (-not (Get-Command node -ErrorAction SilentlyContinue)) {
     Fault 'canary' 'node is not on PATH; cannot run the canary.'
   } elseif (-not (Get-Command python -ErrorAction SilentlyContinue)) {
-    Fault 'canary' 'python is not on PATH; the canary verdict core (hydra\canary_verdict.py) cannot run.'
+    Fault 'canary' 'python is not on PATH; the canary verdict core (client\canary_verdict.py) cannot run.'
   } else {
     Note 'canary' 'running known-bad + known-good pair (this WILL write a .verse module, save, and compile)...'
     & node $canaryScript --project $ProjectPath --run

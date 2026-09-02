@@ -49,7 +49,7 @@ import {
   digestProjectName,
 } from './digest-db.js';
 import { searchHostedKb, callHostedMcp, hostedHintsForCompileErrors } from './hosted-mcp-client.js';
-import { hydraStatus } from './hydra-status.js';
+import { clientStatus } from './client-status.js';
 
 // Shared helper for the editor-automation tools: run a Python snippet in the
 // live editor and surface its JSON `result` (or the relay error) to the caller.
@@ -750,19 +750,19 @@ server.tool(
 );
 
 // ---------------------------------------------------------------------------
-// Setup skill packed as a tool (hydra_status).
+// Setup skill packed as a tool (client_status).
 // ---------------------------------------------------------------------------
 
 server.tool(
-  'hydra_status',
-  'CLIENT read-only health of this machine: Verse Workflow / relay / CU ports, local digest discovery, hosted-MCP config, hydra worker env. Packed from the uefn-mcp-setup skill. Does not start services.',
+  'client_status',
+  'CLIENT read-only health of this machine: Verse Workflow / relay / CU ports, local digest discovery, hosted-MCP config, compile-worker env. Packed from the uefn-mcp-setup skill. Does not start services.',
   {
     project: z.string().optional().describe('UEFN project root to check Content/Python scripts'),
     projectName: z.string().optional().describe('Project name for Assets.digest.verse discovery'),
   },
   async ({ project, projectName }) => {
     try {
-      const result = await hydraStatus({ project, projectName });
+      const result = await clientStatus({ project, projectName });
       return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
     } catch (err) {
       return { content: [{ type: 'text', text: `Error: ${err.message}` }], isError: true };

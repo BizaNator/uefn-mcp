@@ -19,9 +19,9 @@ function listen(handler) {
   });
 }
 
-describe('hydra compile worker (VISL-85 / VISL-6)', () => {
+describe('client compile worker (VISL-85 / VISL-6)', () => {
   it('fail-closed when BROKER_SECRET is empty', () => {
-    const r = spawnSync(py, [join(ROOT, 'hydra', 'compile_worker.py')], {
+    const r = spawnSync(py, [join(ROOT, 'client', 'compile_worker.py')], {
       encoding: 'utf8',
       env: { ...process.env, BROKER_URL: 'http://127.0.0.1:9', BROKER_SECRET: '', WORKER_ONCE: '1' },
     });
@@ -56,7 +56,7 @@ describe('hydra compile worker (VISL-85 / VISL-6)', () => {
     const gate = mkdtempSync(join(tmpdir(), 'gate-'));
     // spawn (not spawnSync): this process must keep serving HTTP while the worker runs.
     const r = await new Promise((resolve, reject) => {
-      const child = spawn(py, [join(ROOT, 'hydra', 'compile_worker.py')], {
+      const child = spawn(py, [join(ROOT, 'client', 'compile_worker.py')], {
         env: {
           ...process.env,
           BROKER_URL: `http://127.0.0.1:${port}`,
@@ -90,7 +90,7 @@ describe('hydra compile worker (VISL-85 / VISL-6)', () => {
     writeFileSync(join(dir, 'X-Published-Assets', 'Assets.digest.verse'), 'blank');
     const r = spawnSync(py, ['-c', `
 from pathlib import Path
-from hydra.compile_worker import discover_upload_digests
+from client.compile_worker import discover_upload_digests
 files = discover_upload_digests(Path(${JSON.stringify(dir)}))
 print(','.join(n for n,_ in files))
 `], { encoding: 'utf8', cwd: ROOT });

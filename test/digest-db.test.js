@@ -7,7 +7,7 @@ import { fileURLToPath } from 'url';
 import { spawnSync } from 'child_process';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
-const PY = join(ROOT, 'hydra', 'local_digest_db.py');
+const PY = join(ROOT, 'client', 'local_digest_db.py');
 const FIX = join(ROOT, 'test', 'fixtures');
 const DIGEST_DIR = join(FIX, 'digests');
 const VERSE_PROJ = join(FIX, 'verse-project');
@@ -101,7 +101,7 @@ describe('local digest SQLite (VISL-277)', () => {
 
   it('refuses Published-Assets paths', () => {
     const out = pyEval(`
-from hydra.local_digest_db import refuse_published_assets
+from client.local_digest_db import refuse_published_assets
 try:
     refuse_published_assets(r'C:/x/ProjA-Published-Assets/Assets.digest.verse')
     print('FAIL')
@@ -114,7 +114,7 @@ except ValueError as e:
   it('truncated digest parses without raising (hash-settle is the guard)', () => {
     const dest = join(DIGEST_DIR, 'FortniteGame', 'Fortnite', 'Fortnite.digest.verse');
     const out = pyEval(`
-from hydra.local_digest_db import parse_digest_text
+from client.local_digest_db import parse_digest_text
 from pathlib import Path
 text = Path(${JSON.stringify(dest)}).read_text()
 full = parse_digest_text(text, 'Fortnite')
@@ -132,7 +132,7 @@ print('OK')
     const out = pyEval(`
 import time, threading
 from pathlib import Path
-from hydra.local_digest_db import hash_settle
+from client.local_digest_db import hash_settle
 p = Path(${JSON.stringify(f)})
 def mutate():
     time.sleep(0.05)

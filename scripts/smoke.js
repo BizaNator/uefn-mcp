@@ -59,7 +59,7 @@ const filesToCheck = [
   'src/screenshot.js',
   'src/digest-db.js',
   'src/hosted-mcp-client.js',
-  'src/hydra-status.js',
+  'src/client-status.js',
   'scripts/smoke.js',
   'scripts/compile-once.mjs',
 ];
@@ -120,7 +120,7 @@ const EXPECTED_TOOLS = [
   'list_devices',
   'search_hosted_kb',
   'call_hosted_mcp',
-  'hydra_status',
+  'client_status',
 ];
 
 try {

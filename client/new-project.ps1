@@ -1,13 +1,13 @@
 <#
 .SYNOPSIS
   Create a new per-island UEFN project by cloning the PipelineBuild template, then
-  arm it with the uefn-mcp automation stack via hydra\setup.ps1.
+  arm it with the uefn-mcp automation stack via client\setup.ps1.
 
 .DESCRIPTION
   Idempotent + parameterized. Clones a template UEFN project directory to a new
   project directory, rewrites the identifiers that MUST be unique per project
   (so Epic treats it as a distinct island on "Upload to Private Version"), then
-  optionally calls hydra\setup.ps1 to wire init_unreal.py + relay + CU bridge +
+  optionally calls client\setup.ps1 to wire init_unreal.py + relay + CU bridge +
   bEnablePythonForProject into the new project.
 
   WHAT MUST BE UNIQUE PER PROJECT (rewritten by this script in the .uefnproject):
@@ -53,17 +53,17 @@
   UNSAFE with existing binary content (see PLUGIN MOUNT above). Off by default.
 
 .PARAMETER NoSetup
-  Skip calling hydra\setup.ps1 after the clone (clone + rewrite only).
+  Skip calling client\setup.ps1 after the clone (clone + rewrite only).
 
 .PARAMETER Force
   Overwrite an existing destination project dir if it already exists.
 
 .EXAMPLE
-  powershell -ExecutionPolicy Bypass -File hydra\new-project.ps1 -Name MyIsland01
+  powershell -ExecutionPolicy Bypass -File client\new-project.ps1 -Name MyIsland01
 
 .EXAMPLE
   # Clone only (no arming), into a custom location, overwriting any prior test:
-  hydra\new-project.ps1 -Name _TemplateTest -NoSetup -Force
+  client\new-project.ps1 -Name _TemplateTest -NoSetup -Force
 #>
 [CmdletBinding(SupportsShouldProcess = $true)]
 param(
@@ -100,7 +100,7 @@ function Write-JsonNoBom([object]$obj, [string]$path) {
   [IO.File]::WriteAllText($path, $text, (New-Object Text.UTF8Encoding($false)))
 }
 
-$HydraDir = Split-Path -Parent $MyInvocation.MyCommand.Path
+$ClientDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 
 Write-Host "=== uefn-mcp new-project (clone template island) ===" -ForegroundColor Magenta
 
@@ -283,13 +283,13 @@ if (Test-Path -LiteralPath $destWs) {
 }
 
 # ---------------------------------------------------------------------------
-# arm via hydra\setup.ps1 (unless -NoSetup)
+# arm via client\setup.ps1 (unless -NoSetup)
 # ---------------------------------------------------------------------------
-Step "Arm the new project with hydra\setup.ps1"
+Step "Arm the new project with client\setup.ps1"
 if ($NoSetup) {
   Info "skipped (-NoSetup)"
 } else {
-  $setup = Join-Path $HydraDir 'setup.ps1'
+  $setup = Join-Path $ClientDir 'setup.ps1'
   if (-not (Test-Path -LiteralPath $setup)) {
     Warn "setup.ps1 not found beside this script ($setup) - arm manually."
   } elseif ($PSCmdlet.ShouldProcess($Dest, "setup.ps1 -ProjectPath")) {

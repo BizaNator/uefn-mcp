@@ -10,7 +10,7 @@ const BUILD_START_RE = /GatherAllVersePackages\(\) took/;
 // nothing" and cannot distinguish them. This is why get_build_status is ADVISORY and
 // why no health gate may be built on it.
 // The unambiguous discriminator is `(N packages compiled) finished: SUCCESS`, pinned in
-// hydra/canary_verdict.py (`_VERDICT_RE`) and shared with islandcrew's broker. Use the
+// client/canary_verdict.py (`_VERDICT_RE`) and shared with islandcrew's broker. Use the
 // canary (npm run canary) when you need to know whether a compile actually happened.
 const BUILD_SUCCESS_RE = /VerseBuild:\s*SUCCESS\s*--\s*Build complete/;
 const BUILD_FAILED_RE = /Global Verse compile.*finished:\s*FAILED/;

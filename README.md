@@ -1,6 +1,6 @@
 # uefn-mcp
 
-**Client-side** [Model Context Protocol](https://modelcontextprotocol.io/) package for Unreal Editor for Fortnite. It runs **on the user's machine** (stdio MCP): Verse compile, editor inject, log triage, local digest SQLite verify, and a hydra compile worker that polls a broker **outbound**.
+**Client-side** [Model Context Protocol](https://modelcontextprotocol.io/) package for Unreal Editor for Fortnite. It runs **on the user's machine** (stdio MCP): Verse compile, editor inject, log triage, local digest SQLite verify, and a local compile worker that polls a broker **outbound**.
 
 This repo is **not** a Cloudflare Worker and does **not** host Vectorize, metering, or the Verse Island corpus. Those live in **BiloxiStudios/VerseIsland** (`mcp-server`, `uefnmcp-connector`, `vi-site-worker`).
 
@@ -9,7 +9,7 @@ This repo is **not** a Cloudflare Worker and does **not** host Vectorize, meteri
 | On-machine **build / compile / editor** tool | **Knowledge / corpus** product |
 | stdio MCP next to UEFN | Hosted `/mcp` (HTTP) |
 | Local `*.digest.verse` → SQLite (exact existence) | Vectorize + workflows (semantic “how do I”) |
-| hydra = **local compile farm** (Windows worker) | Broker + site + connector |
+| `client/` = **local compile farm** (Windows worker) | Broker + site + connector |
 | Outbound only (worker polls, digest upload POSTs) | Accepts jobs / digests / KB queries |
 
 Works with any MCP-compatible client: Claude Code, Claude Desktop, Cursor, etc.
@@ -18,7 +18,7 @@ Works with any MCP-compatible client: Claude Code, Claude Desktop, Cursor, etc.
 
 ## Client vs server map
 
-Every MCP tool, skill, and hydra script is classified here. **CLIENT** stays in this package. **SERVER** must not be implemented here — this repo ships a thin stub or HTTP client that calls the hosted `/mcp`.
+Every MCP tool, skill, and `client/` script is classified here. **CLIENT** stays in this package. **SERVER** must not be implemented here — this repo ships a thin stub or HTTP client that calls the hosted `/mcp`.
 
 ### MCP tools
 
@@ -42,17 +42,17 @@ Every MCP tool, skill, and hydra script is classified here. **CLIENT** stays in 
 | `session_control` | CLIENT | Playtest lifecycle hotkeys |
 | `render_device_thumbnail` `capture_device_details_panel` | CLIENT | Capture locally; NAS copy is optional outbound, not required |
 | `search_digest` `get_symbol` `list_members` `list_modules` `validate_symbol` `list_devices` | CLIENT | **VISL-277** local SQLite from this install’s digests |
-| `hydra_status` | CLIENT | Setup-skill verification packed as a tool |
+| `client_status` | CLIENT | Setup-skill verification packed as a tool |
 | `search_hosted_kb` `call_hosted_mcp` | SERVER stub | **VISL-128** HTTP client to `HOSTED_MCP_URL` (`/mcp`). No Vectorize in-process. |
 
 ### Skills
 
 | Skill | Side | Notes |
 |-------|------|--------|
-| `skills/uefn-mcp-setup` | CLIENT | Procedure. Verification is also `hydra_status`. |
+| `skills/uefn-mcp-setup` | CLIENT | Procedure. Verification is also `client_status`. |
 | `skills/uefn-scene-building` | CLIENT workflow | Uses existing editor/CU tools. Corpus/article attach is Verse Island, not this package. |
 
-### Hydra scripts (local compile farm — not a hosted tool pack)
+### `client/` scripts (local compile farm — not a hosted tool pack)
 
 | Script | Side | Notes |
 |--------|------|--------|
@@ -63,7 +63,7 @@ Every MCP tool, skill, and hydra script is classified here. **CLIENT** stays in 
 | `compile_worker.py` `compile_worker.cmd` | CLIENT | **VISL-85** outbound poll `GET /work`, local compile, `POST` result |
 | `provision_worker.cmd` | CLIENT | **VISL-23** stamp a new build VM as a worker (not the broker) |
 | Digest `POST /digests` from the worker | CLIENT outbound | **VISL-6** — worker uploads; broker is Verse Island |
-| Compile **broker**, Vectorize, `vi-site-worker`, metering | SERVER | Verse Island. Not shipped here. Duplicate `hydra/` copies on Verse Island are out of scope for this PR. |
+| Compile **broker**, Vectorize, `vi-site-worker`, metering | SERVER | Verse Island. Not shipped here. Duplicate `client/` copies on Verse Island are out of scope for this PR. |
 
 ---
 
@@ -93,9 +93,9 @@ Do **not** point this process at `vi-site-worker` or import Vectorize.
 
 ---
 
-## Hydra is a local compile farm
+## `client/` is a local compile farm
 
-hydra/ installs and runs **on a Windows UEFN box**:
+`client/` installs and runs **on a Windows UEFN box** (the internal build machine is called HYDRA; that is ops context, not this folder's name):
 
 1. One-shot `setup.ps1` arms `:1962` / `:8765` / `:8766` + watchdog.
 2. `compile_worker.py` (VISL-85) polls a **broker** outbound (`BROKER_URL` + `BROKER_SECRET`). Nothing connects into the build machine.
@@ -104,16 +104,16 @@ hydra/ installs and runs **on a Windows UEFN box**:
 
 The **broker service** (queue, auth, `/healthz`) is hosted with Verse Island. `provision_worker.cmd` only provisions **this** client worker. This is not a hosted MCP tool pack.
 
-See [hydra/SETUP-HYDRA.md](hydra/SETUP-HYDRA.md) and [hydra/README.md](hydra/README.md).
+See [client/SETUP.md](client/SETUP.md) and [client/README.md](client/README.md).
 
 ---
 
 ## Requirements
 
 - **Node.js** v18 or later (ES modules + top-level `await`)
-- **Python 3** (local digest SQLite + hydra worker / canary)
+- **Python 3** (local digest SQLite + compile worker / canary)
 - **UEFN** installed and run at least once (log file + digest files)
-- For editor automation: hydra relay stack — [hydra/SETUP-HYDRA.md](hydra/SETUP-HYDRA.md)
+- For editor automation: the `client/` relay stack — [client/SETUP.md](client/SETUP.md)
 
 ---
 
@@ -166,7 +166,7 @@ npm run smoke:offline       # syntax + tool registration only
 | `UEFN_LOG_DIR` | `%LOCALAPPDATA%\UnrealEditorFortnite\Saved\Logs` | UEFN editor log directory |
 | `FORTNITE_LOG_DIR` | `%LOCALAPPDATA%\FortniteGame\Saved\Logs` | Fortnite client log directory |
 | `UEFN_PROJECT_ROOT` | (see `src/config.js`) | Verse source root (stripped from error paths) |
-| `UEFN_PROJECT_PATH` | | Project root (hydra_status / setup) |
+| `UEFN_PROJECT_PATH` | | Project root (client_status / setup) |
 | `UEFN_PROJECT_NAME` | | Assets digest project key |
 | `VERSE_WORKFLOW_HOST` / `PORT` | `127.0.0.1` / `1962` | Verse Workflow Server |
 | `UEFN_RELAY_HOST` / `PORT` | `127.0.0.1` / `8765` | In-editor Python relay |
@@ -174,7 +174,7 @@ npm run smoke:offline       # syntax + tool registration only
 | `UEFN_SHOTS_DIR` | `%LOCALAPPDATA%/uefn-mcp` related | Screenshot output |
 | `HOSTED_MCP_URL` | *(unset)* | Remote Verse Island `/mcp` |
 | `HOSTED_MCP_KEY` | | Optional bearer token |
-| `BROKER_URL` / `BROKER_SECRET` | | Hydra worker outbound poll |
+| `BROKER_URL` / `BROKER_SECRET` | | Client compile worker outbound poll |
 | `DIGEST_DIR_WIN` | | Worker digest upload root |
 | `UEFN_DIGEST_DIR` | | Local digest discovery root |
 
@@ -199,14 +199,14 @@ Remote editor over SSH: **`docs/REMOTE-EDITOR-OVER-SSH.md`**.
 uefn-mcp/
   index.js                    # stdio entry — createUeFnMcpServer()
   src/server.js               # All MCP tool registration
-  src/digest-db.js            # Node wrapper → hydra/local_digest_db.py
+  src/digest-db.js            # Node wrapper → client/local_digest_db.py
   src/hosted-mcp-client.js    # Thin HTTP client to hosted /mcp (no Vectorize)
-  src/hydra-status.js         # Setup verification tool
-  hydra/
+  src/client-status.js         # Setup verification tool
+  client/
     local_digest_db.py        # VISL-277 SQLite index (client canonical)
     compile_worker.py         # VISL-85 outbound compile farm
     provision_worker.cmd      # VISL-23 worker-only provision
-    SETUP-HYDRA.md
+    SETUP.md
   skills/
     uefn-mcp-setup/
     uefn-scene-building/
