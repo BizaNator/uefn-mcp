@@ -6,7 +6,7 @@
 
 ## Problem
 
-`git pull uefn-mcp` does not currently get you a working automation stack. `hydra/setup.ps1`
+`git pull uefn-mcp` does not currently get you a working automation stack. `client/setup.ps1`
 exists and is close, but it is **internally inconsistent**, and the inconsistency fails
 silently.
 
@@ -53,7 +53,7 @@ second command that proves it did or names the exact fault.
 
 ## Design
 
-### 1. `hydra/setup.ps1` — make it self-consistent
+### 1. `client/setup.ps1` — make it self-consistent
 
 Deploy **all three** scripts into `<Project>\Content\Python\`, not just `init_unreal.py`.
 The project becomes self-contained: it carries everything needed to arm itself, and the
@@ -68,11 +68,11 @@ path the installer writes but the hook does not read.
 Preserve what already works: `SupportsShouldProcess`/`-WhatIf`, idempotent re-runs, the
 `.uefnproject` backup before editing `bEnablePythonForProject`, `-SkipNpm`, `-SkipTask`.
 
-### 2. `hydra/init_unreal.py` — canonical again
+### 2. `client/init_unreal.py` — canonical again
 
 The copy in `Template_CharacterCamerasAndNPCs\Content\Python\` is currently **ahead** of
-`hydra/init_unreal.py`; it was hand-patched on 2026-07-30. Fold those three changes back
-into hydra so hydra is the single source of truth, then let `setup.ps1` redeploy from it.
+`client/init_unreal.py`; it was hand-patched on 2026-07-30. Fold those three changes back
+into `client/` so that tree is the single source of truth, then let `setup.ps1` redeploy from it.
 
 1. **Search order** for both scripts: `env override → in-project → pipeline root`.
    In-project sits ahead of the shared root so a project is self-sufficient by default,
@@ -84,7 +84,7 @@ into hydra so hydra is the single source of truth, then let `setup.ps1` redeploy
    `C:\Users\Biza`) and fell through to the WindowsApps interpreter by luck. Note it does
    resolve to the real PythonSoftwareFoundation 3.12 package, not the Store alias stub.
 
-### 3. `hydra/doctor.ps1` — new
+### 3. `client/doctor.ps1` — new
 
 One line per check, non-zero exit on any fault:
 
@@ -104,8 +104,8 @@ success against an editor that had never compiled the project.
 ### 4. `package.json`
 
 ```json
-"setup":  "powershell -NoProfile -ExecutionPolicy Bypass -File hydra/setup.ps1",
-"doctor": "powershell -NoProfile -ExecutionPolicy Bypass -File hydra/doctor.ps1"
+"setup":  "powershell -NoProfile -ExecutionPolicy Bypass -File client/setup.ps1",
+"doctor": "powershell -NoProfile -ExecutionPolicy Bypass -File client/doctor.ps1"
 ```
 
 Discoverable from the repo you just pulled. No `postinstall` hook — installing into a
@@ -114,7 +114,7 @@ a UEFN tree as a side effect of dependency installation would be wrong.
 
 ### 5. Docs
 
-Update `hydra/SETUP-HYDRA.md` and the `hydra/README.md` quick start to match. Record the
+Update `client/SETUP.md` and the `client/README.md` quick start to match. Record the
 session-scoped-drive finding so the next person does not re-derive it.
 
 ## Error handling
@@ -150,7 +150,7 @@ the diagnosis. Their answers change several decisions above; folded in here rath
 left as an open question.
 
 **Never a drive letter.** Their worker has no path default that can "work by coincidence":
-`hydra/provision_worker.cmd` writes a gitignored `worker.env`, generates a `run_worker.cmd`
+`client/provision_worker.cmd` writes a gitignored `worker.env`, generates a `run_worker.cmd`
 that loads it, and `compile_worker.py` reads only those values. For anything that must be
 reachable from both the editor and an agent shell, use a UNC path or a real local path —
 they standardized on `C:\UEFN\VIC`. **This supersedes keeping `A:\BrainDeadPipeline` as
@@ -269,7 +269,7 @@ this spec.
 
 ### Lift this regex verbatim
 
-Production code from `hydra/compile_worker.py:365-368`, proven against real logs. It is
+Production code from `client/compile_worker.py:365-368`, proven against real logs. It is
 the exact discriminator for the known-good half:
 
 ```python
@@ -347,7 +347,7 @@ it as a standalone, reusable piece rather than welding it into `doctor.ps1`, and
 on AgentComms thread `uefn-mcp-installer` when it exists.
 
 Worth lifting from their repo when the watchdog work happens (explicitly out of scope
-here): `hydra/relaunch_editor.cmd` — `tasklist → taskkill → clear broken live .verse →
+here): `client/relaunch_editor.cmd` — `tasklist → taskkill → clear broken live .verse →
 relaunch → reverify`, where the clear step is load-bearing because broken files block
 autolaunch — plus `worker_watchdog.cmd`, `uefn-watchdog.ps1`, and
-`hydra/STAMP-COMPILE-BOX.md` as the shape for the `npm run setup` doc.
+`client/STAMP-COMPILE-BOX.md` as the shape for the `npm run setup` doc.

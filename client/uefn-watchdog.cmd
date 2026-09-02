@@ -1,5 +1,5 @@
 @echo off
-REM UEFN self-heal watchdog (UEFN-258). Deployed by hydra\setup.ps1.
+REM UEFN self-heal watchdog (UEFN-258). Deployed by client\setup.ps1.
 REM Recovers if the editor is GONE or the Verse Workflow Server (:1962) is NOT listening.
 REM
 REM NOTE: :1962 stays LISTENING during compiles (server up, just busy) and even when a modal

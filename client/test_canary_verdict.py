@@ -6,7 +6,7 @@ Every fixture is a VERBATIM line shape captured from a live UEFN 41.30 box on
 like "nothing was wrong", and islandcrew lost real time to a two-number error regex
 that never matched a four-number span while the fix-loop reported healthy.
 
-    python hydra/test_canary_verdict.py
+    python client/test_canary_verdict.py
 """
 import os
 import sys

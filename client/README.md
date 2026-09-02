@@ -1,8 +1,20 @@
-# hydra/ — one-shot installer for the full uefn-mcp automation stack
+# client/ — local compile farm
+
+This directory is the **on-machine** UEFN automation + compile worker. It is
+**not** a hosted MCP tool pack and **not** a Cloudflare Worker. The compile
+**broker**, Vectorize, and site live in BiloxiStudios/VerseIsland. This repo is
+canonical for the Windows worker (VISL-85/23). VerseIsland may still have a
+duplicate `hydra/` tree — leave those copies to the other agent.
 
 Everything needed to bring a **fresh Windows UEFN box** online out of the box. Run
 `setup.ps1` once (after the manual prereqs) and a single UEFN launch arms all three
 automation channels, with a watchdog that self-heals crashes.
+
+**Compile worker (outbound-only):** `compile_worker.py` polls `BROKER_URL/work`
+with `X-Broker-Key`, compiles locally via `scripts/compile-once.mjs`, POSTs the
+result. Optional `DIGEST_DIR_WIN` uploads platform digests (`POST /digests`,
+VISL-6). Provision a new box with `provision_worker.cmd` (does **not** install
+the broker).
 
 ## Layout
 | File | Role |
@@ -13,11 +25,14 @@ automation channels, with a watchdog that self-heals crashes.
 | `test_canary_verdict.py` | Its tests (`npm run test:canary`), pinned to verbatim 41.30 log lines. |
 | `../scripts/canary.mjs` | The **authoritative** check (`npm run canary`). Orchestration only: write known-bad → save → compile → ask the core. A PASS on the bogus half means the stack is rubber-stamping. |
 | `install.cmd` | Thin wrapper that calls `setup.ps1` with `-ExecutionPolicy Bypass`. Forwards all args. |
-| `SETUP-HYDRA.md` | The new-system guide: manual prereqs → one command → DONE, plus env vars + verification. |
+| `SETUP.md` | The new-system guide: manual prereqs → one command → DONE, plus env vars + verification. |
 | `uefn_pyrelay.py` | In-editor Python relay (`:8765`) — game-thread `unreal` API for `run_editor_python`. Deployed into `<Project>\Content\Python\`. |
 | `uefn_cu_bridge.py` | Standalone Computer-Use desktop bridge (`:8766`) — pyautogui full-screen capture + OS input. Deployed into `<Project>\Content\Python\`. |
 | `init_unreal.py` | Auto-arm hook. UEFN runs it on Python startup; arms the relay and spawns the CU bridge (detached, idempotent). Deployed into `<Project>\Content\Python\`. |
 | `uefn-watchdog.cmd` | Crash-recovery template (`@@...@@` tokens rewritten by the installer with this box's project/exe/log paths). Relaunches UEFN if it's gone or `:1962` stops listening. |
+| `local_digest_db.py` | Local digest → SQLite (VISL-277). Built on the box; never packed. |
+| `compile_worker.py` / `compile_worker.cmd` | Outbound broker poll + local compile (VISL-85). |
+| `provision_worker.cmd` | Stamp worker.env + scheduled tasks on a new build VM (VISL-23). |
 
 ## Quick start
 ```powershell
@@ -44,7 +59,7 @@ resolve different paths, nothing errors, the port stays open, the process stays 
 and the job hangs to timeout with an empty log. The canary feeds the stack source whose
 *correct* answer is a compile FAILURE — FAIL means honest, PASS means rubber stamp.
 
-See `SETUP-HYDRA.md` for prereqs and details.
+See `SETUP.md` for prereqs and details.
 
 ## The project is self-contained
 All three runtime scripts are deployed into `<Project>\Content\Python\`, which is

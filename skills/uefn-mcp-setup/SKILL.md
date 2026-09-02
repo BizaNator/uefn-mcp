@@ -44,14 +44,14 @@ Set for the uefn-mcp process (in the MCP client config `env`, or a `.env`):
 - `UEFN_LOG_DIR` / `FORTNITE_LOG_DIR` — usually leave unset; they default to
   `%LOCALAPPDATA%\UnrealEditorFortnite|FortniteGame\Saved\Logs`, correct on the editor host.
 
-> One-shot path: on a fresh Windows UEFN box, `hydra\setup.ps1` (see `hydra\SETUP-HYDRA.md`)
+> One-shot path: on a fresh Windows UEFN box, `client\setup.ps1` (see `client\SETUP.md`)
 > does steps 4, 4c and the watchdog automatically — deploy the scripts, install pyautogui+pillow,
 > enable Python-at-startup, `npm install`, and register the crash-recovery task. The steps below
 > are the manual equivalent for non-HYDRA or partial setups.
 
 ## 4. Install + arm the in-editor relay
-- Copy `uefn_pyrelay.py` (repo `hydra/`) into a stable folder, e.g. `<project>\uefnmcp\uefn_pyrelay.py`.
-- For auto-arm on every launch: copy `init_unreal.py` (repo `hydra/`) into the project's
+- Copy `uefn_pyrelay.py` (repo `client/`) into a stable folder, e.g. `<project>\uefnmcp\uefn_pyrelay.py`.
+- For auto-arm on every launch: copy `init_unreal.py` (repo `client/`) into the project's
   `Content\Python\init_unreal.py`, editing its path to point at the relay. (Auto-arm needs
   Python enabled at editor startup; otherwise use the manual arm below.)
 - Manual arm (always works): in the **UEFN Python console**, run:
@@ -69,7 +69,7 @@ relay — one UEFN launch arms BOTH `:8765` (relay) and `:8766` (CU bridge). Zer
   (`pip install pyautogui pillow`). UEFN's embedded Python can't host a desktop process and
   doesn't have pyautogui. `init_unreal.py` auto-discovers `pythonw.exe` (override with
   `UEFN_CU_PYTHONW`); on HYDRA it's `C:\Users\Home\miniconda3\pythonw.exe`.
-- Copy `uefn_cu_bridge.py` (repo `hydra/`) next to `uefn_pyrelay.py` (override path with
+- Copy `uefn_cu_bridge.py` (repo `client/`) next to `uefn_pyrelay.py` (override path with
   `UEFN_CU_BRIDGE`). `init_unreal.py` spawns it **detached** (`DETACHED_PROCESS`), idempotent
   (skips if `:8766` is already bound), and defensive (never breaks editor startup if pyautogui
   is missing).
@@ -90,13 +90,19 @@ A brand-new UEFN project has no Verse, so there's nothing to compile. Seed one:
   dropped into the same folder and gated by `compile_project`.
 
 ## 5. Verify (editor must be open with the project loaded)
+- Call **`client_status`** first (the setup checks packed as a tool): ports, digest
+  discovery, hosted-MCP config. Then:
 - `compile_project` → expect `{ ok: true, numErrors: 0, ... "SUCCESS -- Build complete." }`
   (this confirms the Verse compiler is live; a broken file would return `buildState: Errors`
   with diagnostics naming the file).
 - `run_editor_python` with `import unreal; RESULT = unreal.SystemLibrary.get_engine_version()`
   → expect the engine version string back.
+- `get_symbol` with a known device (e.g. `button_device`) → local digest SQLite hit
+  (set `UEFN_DIGEST_DIR` / `UEFN_PROJECT_NAME` if discovery misses).
 - If `compile_project` errors "cannot reach :1962" → editor isn't open / project not loaded.
 - If `run_editor_python` times out → relay isn't armed (re-run step 4).
+- Hosted KB (`search_hosted_kb`) is optional: set `HOSTED_MCP_URL` to Verse Island's `/mcp`.
+  This package does not run Vectorize.
 
 ## Notes
 - Remote clients: don't point them at the relay; expose **uefn-mcp itself** over the network

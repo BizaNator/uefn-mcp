@@ -40,7 +40,7 @@ import os
 import re
 import sys
 
-# --- Lifted VERBATIM from islandcrew hydra/compile_worker.py:365-368 -------------
+# --- Lifted VERBATIM from islandcrew client/compile_worker.py:365-368 -------------
 # Production code, proven against real logs. Do not "improve" it.
 # A bare `VerseBuild: SUCCESS` never matches this, which is exactly the property
 # needed given that line is identical in the nothing-compiled case.

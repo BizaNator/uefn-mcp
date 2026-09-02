@@ -23,7 +23,7 @@
 
   After this runs, a SINGLE UEFN launch auto-arms :1962 (Verse build), :8765 (relay) and
   :8766 (CU bridge); the watchdog self-heals crashes (~60s) using cached Epic creds.
-  Verify with:  hydra\doctor.ps1 -ProjectPath <same path>
+  Verify with:  client\doctor.ps1 -ProjectPath <same path>
 
 .PARAMETER ProjectPath
   Path to the UEFN project ROOT (the folder that contains the .uefnproject), e.g.
@@ -56,11 +56,11 @@
 .PARAMETER SkipTask    Skip creating/updating the UEFN-Watchdog scheduled task.
 
 .EXAMPLE
-  powershell -ExecutionPolicy Bypass -File hydra\setup.ps1 -ProjectPath C:\GameDev\UEFN\MyIsland
+  powershell -ExecutionPolicy Bypass -File client\setup.ps1 -ProjectPath C:\GameDev\UEFN\MyIsland
 
 .EXAMPLE
   # dry run first — prints every action, changes nothing
-  powershell -ExecutionPolicy Bypass -File hydra\setup.ps1 -ProjectPath C:\GameDev\UEFN\MyIsland -WhatIf
+  powershell -ExecutionPolicy Bypass -File client\setup.ps1 -ProjectPath C:\GameDev\UEFN\MyIsland -WhatIf
 #>
 [CmdletBinding(SupportsShouldProcess = $true)]
 param(
@@ -92,13 +92,13 @@ function Info([string]$msg)  { Write-Host ("    ..   {0}" -f $msg) -ForegroundCo
 function Warn([string]$msg)  { Write-Host ("    WARN {0}" -f $msg) -ForegroundColor Yellow }
 function Fail([string]$msg)  { Write-Host ("    FAIL {0}" -f $msg) -ForegroundColor Red }
 
-# Repo dir = the folder this script lives in (hydra\), repo root = its parent.
-$HydraDir = Split-Path -Parent $MyInvocation.MyCommand.Path
-$RepoRoot = Split-Path -Parent $HydraDir
+# Repo dir = the folder this script lives in (client\), repo root = its parent.
+$ClientDir = Split-Path -Parent $MyInvocation.MyCommand.Path
+$RepoRoot = Split-Path -Parent $ClientDir
 
-Write-Host "=== uefn-mcp HYDRA installer ===" -ForegroundColor Magenta
+Write-Host "=== uefn-mcp client installer ===" -ForegroundColor Magenta
 Info "repo root  : $RepoRoot"
-Info "hydra dir  : $HydraDir"
+Info "client dir : $ClientDir"
 
 # ---------------------------------------------------------------------------
 # resolve + validate paths
@@ -221,15 +221,15 @@ $pyDir = Join-Path $ProjectPath 'Content\Python'
 
 $scripts = @('uefn_pyrelay.py', 'uefn_cu_bridge.py', 'init_unreal.py')
 foreach ($name in $scripts) {
-  if (-not (Test-Path -LiteralPath (Join-Path $HydraDir $name))) {
-    throw "missing source script: $(Join-Path $HydraDir $name)"
+  if (-not (Test-Path -LiteralPath (Join-Path $ClientDir $name))) {
+    throw "missing source script: $(Join-Path $ClientDir $name)"
   }
 }
 
 if ($PSCmdlet.ShouldProcess($pyDir, "deploy $($scripts -join ', ')")) {
   New-Item -ItemType Directory -Force -Path $pyDir | Out-Null
   foreach ($name in $scripts) {
-    Copy-Item -LiteralPath (Join-Path $HydraDir $name) -Destination (Join-Path $pyDir $name) -Force
+    Copy-Item -LiteralPath (Join-Path $ClientDir $name) -Destination (Join-Path $pyDir $name) -Force
     Ok "deployed $name -> $pyDir"
   }
 } else {
@@ -270,7 +270,7 @@ if (-not $SharedScripts) {
   if ($PSCmdlet.ShouldProcess($SharedScriptsRoot, "mirror uefn_pyrelay.py, uefn_cu_bridge.py")) {
     New-Item -ItemType Directory -Force -Path $SharedScriptsRoot | Out-Null
     foreach ($name in @('uefn_pyrelay.py', 'uefn_cu_bridge.py')) {
-      Copy-Item -LiteralPath (Join-Path $HydraDir $name) -Destination (Join-Path $SharedScriptsRoot $name) -Force
+      Copy-Item -LiteralPath (Join-Path $ClientDir $name) -Destination (Join-Path $SharedScriptsRoot $name) -Force
       Ok "mirrored $name -> $SharedScriptsRoot"
     }
     if ($SharedScriptsRoot -ne 'C:\UEFN\Shared') {
@@ -349,7 +349,7 @@ if ($SkipNpm) {
 # ---------------------------------------------------------------------------
 Step "Deploy crash-recovery watchdog"
 
-$wdSrc = Join-Path $HydraDir 'uefn-watchdog.cmd'
+$wdSrc = Join-Path $ClientDir 'uefn-watchdog.cmd'
 $wdDst = Join-Path $PipelineRoot 'uefn-watchdog.cmd'
 $wdLog = Join-Path $PipelineRoot 'watchdog.log'
 if (-not (Test-Path -LiteralPath $wdSrc)) { throw "missing source: $wdSrc" }
@@ -378,7 +378,7 @@ if ($SkipTask) {
   $tr = '"' + $wdDst + '"'
   & schtasks /Create /TN "UEFN-Watchdog" /TR $tr /SC MINUTE /MO 3 /RL LIMITED /F
   if ($LASTEXITCODE -eq 0) { Ok "scheduled task UEFN-Watchdog (every 3 min)" }
-  else { Warn "schtasks returned $LASTEXITCODE — create the task manually (see SETUP-HYDRA.md)." }
+  else { Warn "schtasks returned $LASTEXITCODE — create the task manually (see SETUP.md)." }
 } else {
   Info "(WhatIf) would: schtasks /Create /TN UEFN-Watchdog /TR `"$wdDst`" /SC MINUTE /MO 3 /RL LIMITED /F"
 }
@@ -405,6 +405,6 @@ Write-Host @"
 
   Verify — this is the supported check, it proves port OWNERSHIP, not just "something listens":
     npm run doctor -- -ProjectPath $ProjectPath
-    (or: powershell -ExecutionPolicy Bypass -File "$HydraDir\doctor.ps1" -ProjectPath "$ProjectPath")
+    (or: powershell -ExecutionPolicy Bypass -File "$ClientDir\doctor.ps1" -ProjectPath "$ProjectPath")
 "@ -ForegroundColor Gray
 Write-Host "Done." -ForegroundColor Green

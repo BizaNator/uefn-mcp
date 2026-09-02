@@ -3,8 +3,8 @@
  * Regression tests for editor-log INSTANCE IDENTITY.
  *
  * The CANARY verdict logic is deliberately NOT retested here: it lives in
- * hydra/canary_verdict.py (the single implementation, shared with islandcrew's
- * compile broker) and is covered by hydra/test_canary_verdict.py.
+ * client/canary_verdict.py (the single implementation, shared with islandcrew's
+ * compile broker) and is covered by client/test_canary_verdict.py.
  *
  * Every fixture below is a VERBATIM line shape captured from a live UEFN 41.30 box
  * on 2026-07-30, not an invented format. That matters: verse-cortex lost real time
@@ -63,7 +63,7 @@ console.log('classifyLogText — which project does this log prove a build of?')
 
   // Compile VERDICTS are deliberately not this module's job — a log can prove whose it
   // is while saying nothing about whether a compile happened. Those are orthogonal, and
-  // the verdict half lives only in hydra/canary_verdict.py.
+  // the verdict half lives only in client/canary_verdict.py.
   eq('identity holds even with no compile line at all',
     classifyLogText(L.digestOurs, OURS).provesProject, true);
 

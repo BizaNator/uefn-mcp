@@ -17,7 +17,7 @@ import runpy
 _HERE = os.path.dirname(os.path.abspath(__file__))
 
 # Fleet-shared script root — the LAST tier of the search order, never load-bearing
-# (hydra\setup.ps1 deploys the relay and bridge next to this file).
+# (client\setup.ps1 deploys the relay and bridge next to this file).
 #
 # NOT A DRIVE LETTER, deliberately. A mapped/subst letter lives in the interactive
 # console-session logon token: `A:\...` resolved True from inside the editor and
@@ -80,7 +80,7 @@ def _editor_session_id():
 # not an error (verse-cortex: their editor watched one gate dir while the worker
 # wrote to another — nothing errored, the job just timed out with an empty log).
 # So the editor states its resolution explicitly, in ONE machine-parseable line,
-# and hydra\doctor.ps1 prints its own resolution beside it. The pair is what makes
+# and client\doctor.ps1 prints its own resolution beside it. The pair is what makes
 # a disagreement visible; either half alone looks fine.
 _relay, _relay_origin = _resolve_script("UEFN_PYRELAY", "uefn_pyrelay.py")
 _bridge, _bridge_origin = _resolve_script("UEFN_CU_BRIDGE", "uefn_cu_bridge.py")
@@ -107,7 +107,7 @@ try:
     else:
         print("init_unreal: WARNING no uefn_pyrelay.py found — searched %s. "
               ":8765 will be DEAD and the uefn-mcp python tools will not work. "
-              "Run hydra\\setup.ps1 against this project, or set UEFN_PYRELAY."
+              "Run client\\setup.ps1 against this project, or set UEFN_PYRELAY."
               % (_relay_origin,))
 except Exception as exc:  # never break editor startup
     print("init_unreal: relay arm FAILED (%s): %r" % (_relay, exc))
@@ -165,7 +165,7 @@ def _launch_cu_bridge():
         if not bridge:
             print("init_unreal: WARNING no uefn_cu_bridge.py found — searched %s. "
                   ":8766 will be DEAD and the cu_* tools will not work. "
-                  "Run hydra\\setup.ps1 against this project, or set UEFN_CU_BRIDGE."
+                  "Run client\\setup.ps1 against this project, or set UEFN_CU_BRIDGE."
                   % (origin,))
             return
         if _bridge_already_running():
