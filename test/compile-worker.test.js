@@ -5,7 +5,7 @@ import { mkdtempSync, writeFileSync, mkdirSync } from 'fs';
 import { tmpdir } from 'os';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
-import { spawnSync } from 'child_process';
+import { spawn, spawnSync } from 'child_process';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const py = process.platform === 'win32' ? 'python' : 'python3';
@@ -54,16 +54,24 @@ describe('hydra compile worker (VISL-85 / VISL-6)', () => {
     });
 
     const gate = mkdtempSync(join(tmpdir(), 'gate-'));
-    const r = spawnSync(py, [join(ROOT, 'hydra', 'compile_worker.py')], {
-      encoding: 'utf8',
-      env: {
-        ...process.env,
-        BROKER_URL: `http://127.0.0.1:${port}`,
-        BROKER_SECRET: 'k',
-        WORKER_ONCE: '1',
-        GATE_DIR: gate,
-        MCP_ROOT: join(tmpdir(), 'no-such-mcp-root'),
-      },
+    // spawn (not spawnSync): this process must keep serving HTTP while the worker runs.
+    const r = await new Promise((resolve, reject) => {
+      const child = spawn(py, [join(ROOT, 'hydra', 'compile_worker.py')], {
+        env: {
+          ...process.env,
+          BROKER_URL: `http://127.0.0.1:${port}`,
+          BROKER_SECRET: 'k',
+          WORKER_ONCE: '1',
+          GATE_DIR: gate,
+          MCP_ROOT: join(tmpdir(), 'no-such-mcp-root'),
+        },
+      });
+      let stdout = '';
+      let stderr = '';
+      child.stdout.on('data', (d) => { stdout += d; });
+      child.stderr.on('data', (d) => { stderr += d; });
+      child.on('error', reject);
+      child.on('close', (status) => resolve({ status, stdout, stderr }));
     });
     server.close();
     assert.equal(r.status, 0, r.stderr);

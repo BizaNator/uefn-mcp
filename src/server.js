@@ -741,7 +741,7 @@ server.tool(
   'REMOTE CLIENT: forward one tool call to the hosted /mcp (HOSTED_MCP_URL). Stub when unset. Use for Verse Island corpus tools that must not be implemented here.',
   {
     tool: z.string().describe('Hosted tool name'),
-    args: z.record(z.any()).optional().describe('Arguments for the hosted tool'),
+    args: z.record(z.string(), z.unknown()).optional().describe('Arguments for the hosted tool'),
   },
   async ({ tool, args }) => {
     const result = await callHostedMcp(tool, args || {});

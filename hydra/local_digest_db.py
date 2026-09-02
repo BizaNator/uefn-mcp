@@ -575,22 +575,17 @@ def get_symbol(conn, name: str, digest: str | None = None, project: str = "") ->
 
 
 def list_members(conn, class_or_module: str, project: str = "") -> dict:
+    # Parents are Module::Sub.Type — match short name as the last path segment.
     sql = (
         "SELECT digest, project, fqn, name, kind, parent, signature, source_path, build_label "
-        "FROM members WHERE parent=? OR parent LIKE ? OR fqn=?"
+        "FROM members WHERE parent=? OR parent LIKE ? OR parent LIKE ? OR fqn=?"
     )
-    args = [class_or_module, f"%::{class_or_module}", class_or_module]
-    if "::" not in class_or_module:
-        sql = (
-            "SELECT digest, project, fqn, name, kind, parent, signature, source_path, build_label "
-            "FROM members WHERE parent LIKE ? OR parent LIKE ? OR fqn LIKE ? OR fqn LIKE ?"
-        )
-        args = [
-            f"%::{class_or_module}",
-            class_or_module,
-            f"%::{class_or_module}",
-            f"{class_or_module}::%",
-        ]
+    args = [
+        class_or_module,
+        f"%.{class_or_module}",
+        f"%::{class_or_module}",
+        class_or_module,
+    ]
     if project:
         sql += " AND (project=? OR project='')"
         args.append(project)

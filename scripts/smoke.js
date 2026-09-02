@@ -110,6 +110,8 @@ const EXPECTED_TOOLS = [
   'cu_scroll',
   'cu_drag',
   'session_control',
+  'render_device_thumbnail',
+  'capture_device_details_panel',
   'search_digest',
   'get_symbol',
   'list_members',
