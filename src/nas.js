@@ -18,6 +18,23 @@ import { readFileSync, mkdirSync, copyFileSync } from 'fs';
 
 const DEFAULT_EXTRACT_ENV = 'C:/Users/Home/asset-extractor/extract.env';
 
+/**
+ * Optional outbound NAS copy for corpus ingest (Verse Island / BRAINZ).
+ * This client package writes locally first. NAS is never required — a missing
+ * extract.env is a skip, not a tool failure. Hosted ingest lives on Verse Island.
+ */
+export function nasOptional() {
+  const cfg = loadNasConfig();
+  if (cfg.error || !cfg.share || !cfg.outRoot) {
+    return { enabled: false, reason: cfg.error || 'SMB_SHARE/OUT_ROOT unset — writing locally only' };
+  }
+  const mapped = ensureNasMapped(cfg);
+  if (!mapped.ok) {
+    return { enabled: false, reason: mapped.error, cfg };
+  }
+  return { enabled: true, cfg };
+}
+
 /** Parse SMB_* / OUT_ROOT out of the extractor's gitignored extract.env. */
 export function loadNasConfig() {
   const cfg = { share: '', user: '', pass: '', outRoot: '' };

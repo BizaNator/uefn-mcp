@@ -90,13 +90,19 @@ A brand-new UEFN project has no Verse, so there's nothing to compile. Seed one:
   dropped into the same folder and gated by `compile_project`.
 
 ## 5. Verify (editor must be open with the project loaded)
+- Call **`hydra_status`** first (the setup checks packed as a tool): ports, digest
+  discovery, hosted-MCP config. Then:
 - `compile_project` → expect `{ ok: true, numErrors: 0, ... "SUCCESS -- Build complete." }`
   (this confirms the Verse compiler is live; a broken file would return `buildState: Errors`
   with diagnostics naming the file).
 - `run_editor_python` with `import unreal; RESULT = unreal.SystemLibrary.get_engine_version()`
   → expect the engine version string back.
+- `get_symbol` with a known device (e.g. `button_device`) → local digest SQLite hit
+  (set `UEFN_DIGEST_DIR` / `UEFN_PROJECT_NAME` if discovery misses).
 - If `compile_project` errors "cannot reach :1962" → editor isn't open / project not loaded.
 - If `run_editor_python` times out → relay isn't armed (re-run step 4).
+- Hosted KB (`search_hosted_kb`) is optional: set `HOSTED_MCP_URL` to Verse Island's `/mcp`.
+  This package does not run Vectorize.
 
 ## Notes
 - Remote clients: don't point them at the relay; expose **uefn-mcp itself** over the network

@@ -21,9 +21,11 @@ import { writeFileSync, mkdirSync } from 'fs';
 import { join } from 'path';
 import { runEditorPython } from './editor-python-client.js';
 import { callBridge } from './cu-bridge-client.js';
-import { loadNasConfig, ensureNasMapped } from './nas.js';
+import { homedir } from 'os';
+import { loadNasConfig, nasOptional } from './nas.js';
 
-const STAGE = process.env.DEVICE_PANEL_STAGE || 'A:/BrainDeadPipeline/rexec/device-panels';
+const STAGE = process.env.DEVICE_PANEL_STAGE
+  || join(homedir(), 'AppData', 'Local', 'uefn-mcp', 'captures', 'device-panels');
 
 /** Enumerate placeable device BP classes (mirrors list_device_classes). */
 function buildListDeviceClassesLite({ filter = '' } = {}) {
@@ -146,21 +148,18 @@ export async function captureDeviceDetailsPanels(opts = {}) {
   if (limit) devices = devices.slice(0, limit);
 
   const nas = loadNasConfig();
-  const nasRoot = nas.outRoot ? `${nas.outRoot.replace(/[\\/]+$/, '')}\\device-panels` : '';
+  const nasOpt = nasOptional();
+  const nasRoot = nasOpt.enabled && nas.outRoot ? `${nas.outRoot.replace(/[\\/]+$/, '')}\\device-panels` : '';
+  const localRoot = STAGE;
 
   if (dryRun) {
-    return { content: [{ type: 'text', text: JSON.stringify({ planned: devices.length, region, screen, nas_root: nasRoot || '(OUT_ROOT unset)', sample: devices.slice(0, 30).map((d) => slugify(d.name)) }, null, 2) }] };
+    return { content: [{ type: 'text', text: JSON.stringify({ planned: devices.length, region, screen, local_root: localRoot, nas_root: nasRoot || '(local only; NAS optional)', sample: devices.slice(0, 30).map((d) => slugify(d.name)) }, null, 2) }] };
   }
 
-  const mapped = ensureNasMapped(nas);
-  if (!mapped.ok) {
-    return { content: [{ type: 'text', text: JSON.stringify({ error: 'NAS not mapped', detail: mapped.error }, null, 2) }], isError: true };
-  }
-
-  const summary = { total: devices.length, captured: 0, images: 0, failed: 0, region, panelX, panelWidth, nas_root: nasRoot, failures: [] };
+  const summary = { total: devices.length, captured: 0, images: 0, failed: 0, region, panelX, panelWidth, local_root: localRoot, nas_root: nasRoot || null, nas: nasOpt.enabled ? 'copied' : nasOpt.reason, failures: [] };
   for (const d of devices) {
     const slug = d.slug || slugify(d.name);
-    const nasDir = `${nasRoot}\\${slug}`;
+    const outDir = nasRoot ? `${nasRoot}\\${slug}` : join(localRoot, slug);
     let placed = null;
     try {
       const pr = await runEditorPython(buildPlaceAndSelect({ loadPath: d.load_path, label: `VC_Panel_${slug}` }), { timeoutMs: 45000 });
@@ -168,7 +167,7 @@ export async function captureDeviceDetailsPanels(opts = {}) {
         summary.failed++; summary.failures.push({ name: d.name, error: (pr.result && pr.result.error) || pr.error || 'place failed' }); continue;
       }
       placed = pr.result.path;
-      try { mkdirSync(nasDir, { recursive: true }); } catch { /* exists */ }
+      try { mkdirSync(outDir, { recursive: true }); } catch { /* exists */ }
       await sleep(800); // let the Details panel populate (no Escape — it deselects)
 
       let n = 0; let prevB64 = '';
@@ -180,7 +179,7 @@ export async function captureDeviceDetailsPanels(opts = {}) {
         n += 1;
         // Descriptive, SEO-friendly file name (not 01.png): <slug>-details-panel-N.png.
         const fileName = `${slug}-details-panel-${n}.png`;
-        writeFileSync(`${nasDir}\\${fileName}`, Buffer.from(shot.base64, 'base64'));
+        writeFileSync(join(outDir, fileName), Buffer.from(shot.base64, 'base64'));
         summary.images++;
         // scroll down inside the panel for the next slice
         await callBridge({ cmd: 'scroll', amount: scrollAmount, x: scrollAt.x, y: scrollAt.y }, { timeoutMs: 10000 });

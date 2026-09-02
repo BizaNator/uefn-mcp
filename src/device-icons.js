@@ -39,7 +39,8 @@ import { existsSync, mkdirSync, rmSync } from 'fs';
 import { fileURLToPath } from 'url';
 import { dirname, join } from 'path';
 import { runEditorPython } from './editor-python-client.js';
-import { loadNasConfig, ensureNasMapped, copyToNas } from './nas.js';
+import { homedir } from 'os';
+import { loadNasConfig, nasOptional, copyToNas } from './nas.js';
 
 const _HERE = dirname(fileURLToPath(import.meta.url));
 const COMBINE_PY = join(_HERE, '..', 'device_icon_combine.py');
@@ -82,7 +83,9 @@ const CATEGORIES = {
 };
 
 function stageRootFor(cat) {
-  return (process.env.ICON_STAGE_ROOT || 'A:/BrainDeadPipeline/rexec') + '/' + CATEGORIES[cat].nasDir;
+  const root = process.env.ICON_STAGE_ROOT
+    || join(homedir(), 'AppData', 'Local', 'uefn-mcp', 'captures');
+  return root + '/' + CATEGORIES[cat].nasDir;
 }
 
 // ---------------------------------------------------------------------------
@@ -401,32 +404,30 @@ export async function renderDeviceThumbnails(opts = {}) {
   if (limit) rows = rows.slice(0, limit);
 
   const nas = loadNasConfig();
-  const nasDir = nas.outRoot ? `${nas.outRoot.replace(/[\\/]+$/, '')}\\${cfg.nasDir}` : '';
+  const nasOpt = nasOptional();
+  const nasDir = nasOpt.enabled && nas.outRoot ? `${nas.outRoot.replace(/[\\/]+$/, '')}\\${cfg.nasDir}` : '';
 
   if (dryRun) {
     return {
       content: [{
         type: 'text',
         text: JSON.stringify({
-          class: cat, planned: rows.length, nas_dir: nasDir || '(extract.env OUT_ROOT unset)',
+          class: cat, planned: rows.length,
+          local_dir: stageFinal,
+          nas_dir: nasDir || '(local only — NAS optional; hosted ingest is Verse Island)',
           sample: rows.slice(0, 30).map((r) => cfg.filePrefix + r.core + '.png'),
         }, null, 2),
       }],
     };
   }
 
-  const mapped = ensureNasMapped(nas);
-  if (!mapped.ok) {
-    return { content: [{ type: 'text', text: JSON.stringify({ error: 'NAS not mapped', detail: mapped.error, hint: 'set EXTRACT_ENV / SMB_* in asset-extractor/extract.env' }, null, 2) }], isError: true };
-  }
-
-  const summary = { class: cat, total: rows.length, rendered: 0, skipped: 0, failed: 0, nas_dir: nasDir, failures: [] };
+  const summary = { class: cat, total: rows.length, rendered: 0, skipped: 0, failed: 0, local_dir: stageFinal, nas_dir: nasDir || null, nas: nasOpt.enabled ? 'copied' : nasOpt.reason, failures: [] };
   for (const r of rows) {
     const fileName = `${cfg.filePrefix}${r.core}.png`;
     const finalLocal = join(stageFinal, fileName).replace(/\\/g, '/');
-    const nasDest = `${nasDir}\\${fileName}`;
+    const nasDest = nasDir ? `${nasDir}\\${fileName}` : '';
     try {
-      if (!force && existsSync(nasDest)) { summary.skipped++; continue; }
+      if (!force && ((nasDest && existsSync(nasDest)) || existsSync(finalLocal))) { summary.skipped++; continue; }
       const rr = await runEditorPython(buildRenderIconTexture({ texPackage: r.package, stageTmp, resolution }), { timeoutMs: perTimeout });
       if (!rr.ok || !rr.result || rr.result.error) {
         summary.failed++; summary.failures.push({ name: r.name, error: (rr.result && rr.result.error) || rr.error || 'render failed' }); continue;
@@ -435,14 +436,14 @@ export async function renderDeviceThumbnails(opts = {}) {
         join(stageTmp, '_pass_A.png'), join(stageTmp, '_pass_B.png'), join(stageTmp, '_pass_C.png'), finalLocal,
       );
       if (!comb.ok) { summary.failed++; summary.failures.push({ name: r.name, error: comb.error }); continue; }
-      try {
-        copyToNas(finalLocal, nasDir, fileName);
-        summary.rendered++;
-      } catch (ce) {
-        // EPERM almost always means the dest already exists as another user's
-        // file, or the NAS dir isn't writable by the SMB user — not a render bug.
-        if (ce.code === 'EPERM' || ce.code === 'EACCES') { summary.skipped++; summary.locked = (summary.locked || 0) + 1; }
-        else throw ce;
+      summary.rendered++;
+      if (nasOpt.enabled && nasDir) {
+        try {
+          copyToNas(finalLocal, nasDir, fileName);
+        } catch (ce) {
+          if (ce.code === 'EPERM' || ce.code === 'EACCES') { summary.locked = (summary.locked || 0) + 1; }
+          else throw ce;
+        }
       }
     } catch (e) {
       summary.failed++; summary.failures.push({ name: r.name, error: e.message });

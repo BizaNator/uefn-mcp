@@ -1,20 +1,119 @@
 # uefn-mcp
 
-A standalone [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) server for
-Unreal Editor for Fortnite (UEFN) development. It parses UEFN editor logs for Verse compile
-errors and runtime diagnostics, triggers native Verse builds (no VS Code required), drives the
-live editor via a Python relay, and controls the desktop via a Computer-Use bridge.
+**Client-side** [Model Context Protocol](https://modelcontextprotocol.io/) package for Unreal Editor for Fortnite. It runs **on the user's machine** (stdio MCP): Verse compile, editor inject, log triage, local digest SQLite verify, and a hydra compile worker that polls a broker **outbound**.
+
+This repo is **not** a Cloudflare Worker and does **not** host Vectorize, metering, or the Verse Island corpus. Those live in **BiloxiStudios/VerseIsland** (`mcp-server`, `uefnmcp-connector`, `vi-site-worker`).
+
+| This repo (UEFN MCP) | Verse Island (hosted) |
+|---|---|
+| On-machine **build / compile / editor** tool | **Knowledge / corpus** product |
+| stdio MCP next to UEFN | Hosted `/mcp` (HTTP) |
+| Local `*.digest.verse` → SQLite (exact existence) | Vectorize + workflows (semantic “how do I”) |
+| hydra = **local compile farm** (Windows worker) | Broker + site + connector |
+| Outbound only (worker polls, digest upload POSTs) | Accepts jobs / digests / KB queries |
 
 Works with any MCP-compatible client: Claude Code, Claude Desktop, Cursor, etc.
+
+---
+
+## Client vs server map
+
+Every MCP tool, skill, and hydra script is classified here. **CLIENT** stays in this package. **SERVER** must not be implemented here — this repo ships a thin stub or HTTP client that calls the hosted `/mcp`.
+
+### MCP tools
+
+| Tool | Side | Notes |
+|------|------|--------|
+| `get_verse_errors` | CLIENT | Newest editor-log Verse compile errors |
+| `get_build_status` | CLIENT | Pass/fail + counts |
+| `watch_build` | CLIENT | Tail until next compile finishes |
+| `get_runtime_errors` | CLIENT | LogVerse from editor + Fortnite client |
+| `get_session_diagnostics` | CLIENT | Multi-source playtest triage |
+| `compile_project` | CLIENT | Native Verse Workflow Server `:1962` |
+| `push_verse_changes` | CLIENT | Hot-reload via `:1962` |
+| `run_editor_python` | CLIENT | In-editor `unreal` API via relay |
+| `list_level_actors` `get_actor_details` `get_scene_graph` | CLIENT | Scene inspect |
+| `list_device_classes` `place_device` `delete_actor` | CLIENT | Device place/remove |
+| `set_actor_transform` `get_actor_properties` `set_actor_property` | CLIENT | Actor edit |
+| `check_validation` `save_editor` | CLIENT | Validate / persist |
+| `list_assets` `place_prop` `duplicate_actor` `set_actor_folder` | CLIENT | Props / outliner |
+| `take_screenshot` | CLIENT | Viewport PNG |
+| `cu_screenshot` `cu_click` `cu_move` `cu_type` `cu_key` `cu_hotkey` `cu_scroll` `cu_drag` | CLIENT | Desktop CU bridge `:8766` |
+| `session_control` | CLIENT | Playtest lifecycle hotkeys |
+| `render_device_thumbnail` `capture_device_details_panel` | CLIENT | Capture locally; NAS copy is optional outbound, not required |
+| `search_digest` `get_symbol` `list_members` `list_modules` `validate_symbol` `list_devices` | CLIENT | **VISL-277** local SQLite from this install’s digests |
+| `hydra_status` | CLIENT | Setup-skill verification packed as a tool |
+| `search_hosted_kb` `call_hosted_mcp` | SERVER stub | **VISL-128** HTTP client to `HOSTED_MCP_URL` (`/mcp`). No Vectorize in-process. |
+
+### Skills
+
+| Skill | Side | Notes |
+|-------|------|--------|
+| `skills/uefn-mcp-setup` | CLIENT | Procedure. Verification is also `hydra_status`. |
+| `skills/uefn-scene-building` | CLIENT workflow | Uses existing editor/CU tools. Corpus/article attach is Verse Island, not this package. |
+
+### Hydra scripts (local compile farm — not a hosted tool pack)
+
+| Script | Side | Notes |
+|--------|------|--------|
+| `setup.ps1` `install.cmd` `doctor.ps1` `new-project.ps1` | CLIENT | Provision / health this Windows UEFN box |
+| `init_unreal.py` `uefn_pyrelay.py` `uefn_cu_bridge.py` `uefn-watchdog.cmd` `relaunch_editor.ps1` | CLIENT | Arm relay + CU + crash recovery |
+| `canary_verdict.py` `test_canary_verdict.py` | CLIENT | Honest-compile canary (shared verdict core) |
+| `local_digest_db.py` | CLIENT | **VISL-277** digest parse + SQLite (build on the box, never pack) |
+| `compile_worker.py` `compile_worker.cmd` | CLIENT | **VISL-85** outbound poll `GET /work`, local compile, `POST` result |
+| `provision_worker.cmd` | CLIENT | **VISL-23** stamp a new build VM as a worker (not the broker) |
+| Digest `POST /digests` from the worker | CLIENT outbound | **VISL-6** — worker uploads; broker is Verse Island |
+| Compile **broker**, Vectorize, `vi-site-worker`, metering | SERVER | Verse Island. Not shipped here. Duplicate `hydra/` copies on Verse Island are out of scope for this PR. |
+
+---
+
+## How this repo talks to the hosted MCP
+
+```
+  MCP client (Cursor / Claude)
+           │  stdio
+           ▼
+     uefn-mcp (this repo, on the UEFN machine)
+        │  compile / editor / logs / local digest SQL
+        │
+        │  optional HTTP  POST { tool, arguments }
+        ▼
+     HOSTED_MCP_URL  (default unset)
+        e.g. https://verseisland.com/mcp
+           │
+           ▼
+     BiloxiStudios/VerseIsland  — Vectorize, corpus, metering
+```
+
+Set `HOSTED_MCP_URL` (and optional `HOSTED_MCP_KEY`) to enable `search_hosted_kb` / `call_hosted_mcp`. If unset, those tools return a clear remote-only stub. **Local digest tools work offline** and are the authority for “does this symbol exist on *this* editor.”
+
+`compile_project` may attach `hostedKb` hints on unknown-identifier errors when the URL is set. Failure of the remote call never fails the compile.
+
+Do **not** point this process at `vi-site-worker` or import Vectorize.
+
+---
+
+## Hydra is a local compile farm
+
+hydra/ installs and runs **on a Windows UEFN box**:
+
+1. One-shot `setup.ps1` arms `:1962` / `:8765` / `:8766` + watchdog.
+2. `compile_worker.py` (VISL-85) polls a **broker** outbound (`BROKER_URL` + `BROKER_SECRET`). Nothing connects into the build machine.
+3. On a job it writes scratch Verse and runs `scripts/compile-once.mjs` against the **local** editor.
+4. Optional `DIGEST_DIR_WIN` → outbound `POST /digests` (VISL-6).
+
+The **broker service** (queue, auth, `/healthz`) is hosted with Verse Island. `provision_worker.cmd` only provisions **this** client worker. This is not a hosted MCP tool pack.
+
+See [hydra/SETUP-HYDRA.md](hydra/SETUP-HYDRA.md) and [hydra/README.md](hydra/README.md).
 
 ---
 
 ## Requirements
 
 - **Node.js** v18 or later (ES modules + top-level `await`)
-- **UEFN** installed and having been run at least once (so the log file exists)
-- For editor automation tools: HYDRA build machine with the relay stack armed — see
-  [hydra/SETUP-HYDRA.md](hydra/SETUP-HYDRA.md) for installation and setup.
+- **Python 3** (local digest SQLite + hydra worker / canary)
+- **UEFN** installed and run at least once (log file + digest files)
+- For editor automation: hydra relay stack — [hydra/SETUP-HYDRA.md](hydra/SETUP-HYDRA.md)
 
 ---
 
@@ -25,197 +124,72 @@ cd C:/GameDev/tools/uefn-mcp
 npm install
 ```
 
----
-
-## Registration with Claude Code
+Register as a **stdio** server on the **same machine as UEFN**:
 
 ```bash
 claude mcp add uefn-mcp -- node "C:/GameDev/tools/uefn-mcp/index.js"
 ```
 
-Restart your Claude Code session after registration. Verify:
+---
 
-```bash
-claude mcp list
-```
+## Local digest search (VISL-277)
+
+Built on first use from the live install — **never packed** (a packed DB reintroduces 41.20-vs-41.30 staleness).
+
+| Digest | Clock | Path |
+|--------|--------|------|
+| `Fortnite.digest.verse` `Verse.digest.verse` `UnrealEngine.digest.verse` | UEFN update (cold) | `UEFN_DIGEST_DIR` or under `%LOCALAPPDATA%\UnrealEditorFortnite\Saved\VerseProject` |
+| `Assets.digest.verse` | compile/import (hot, **per project**) | `%LOCALAPPDATA%\UnrealEditorFortnite\Saved\VerseProject\<P>\<P>-Assets\Assets.digest.verse` |
+
+**Never** read `<P>-Published-Assets` (permanent 316-byte blank). Hash-settle (blake2b, two samples) before parsing — Assets is written in-place.
+
+Canon in every response: *the digest says what EXISTS; the compiler says how to SPELL it.* A miss is not proof of absence.
+
+Env: `UEFN_DIGEST_DIR`, `UEFN_VERSE_PROJECT_DIR`, `UEFN_PROJECT_NAME`, `UEFN_DIGEST_DB`, `UEFN_DIGEST_PYTHON`.
 
 ---
 
 ## Smoke Test
 
-Verifies syntax, tool registration, and (optionally) connectivity to HYDRA services:
-
 ```bash
-npm test                    # full check — pings :1962/:8765/:8766 (skips gracefully if offline)
-npm run smoke:offline       # syntax + tool registration only, no pings
-node scripts/smoke.js       # same as npm test
+npm test                    # syntax + real tool registration + optional pings
+npm run test:unit           # digest / hosted-client / worker / screenshot tests
+npm run smoke:offline       # syntax + tool registration only
 ```
-
-Expected output on a dev machine with HYDRA offline:
-
-```
-[1/3] Syntax check (node --check)
-  [PASS] index.js
-  [PASS] src/config.js
-  ...
-
-[2/3] Tool registration (spawn + list-tools)
-  [PASS] get_verse_errors
-  [PASS] compile_project
-  ...
-
-[3/3] Connectivity pings
-  [SKIP] relay       127.0.0.1:8765 — ECONNREFUSED (HYDRA offline or not running — expected in CI)
-  [SKIP] cu-bridge   127.0.0.1:8766 — ECONNREFUSED ...
-  [SKIP] verse-wf    127.0.0.1:1962 — ECONNREFUSED ...
-
-  Passed:  N
-  Skipped: 3
-  Failed:  0
-```
-
-Exit code 0 = all mandatory checks passed (connectivity skips are non-fatal).
-
----
-
-## MCP Tools Reference
-
-### Log / Build tools
-
-| Tool | Description |
-|------|-------------|
-| `get_verse_errors` | Compile errors + warnings from the most recent Verse build. |
-| `get_build_status` | Pass/fail + counts — quick summary, no error details. |
-| `watch_build` | Block until the next Verse build completes (tails newest log). |
-| `get_runtime_errors` | `LogVerse` runtime errors from newest editor + client log, deduped with source attribution. |
-| `get_session_diagnostics` | Multi-source playtest triage: Verse errors, crashes, disconnects, hitches + `likelyHang` flag. |
-
-### Native build (no VS Code / vscode-mcp required)
-
-| Tool | Description |
-|------|-------------|
-| `compile_project` | Trigger Verse compile via the editor's Verse Workflow Server (TCP `:1962`). Returns error/warning counts + log. |
-| `push_verse_changes` | Push Verse changes (hot-reload) via the editor Verse Workflow Server. |
-
-### Editor Python relay tools (require `uefn_pyrelay.py` armed + UEFN open)
-
-| Tool | Mutating? | Description |
-|------|-----------|-------------|
-| `run_editor_python` | — | Run arbitrary Python in the live UEFN editor (`unreal` API). Set `RESULT = <value>` to return data. |
-| `list_level_actors` | no | List actors in the open level; optional `filter`, `limit`. |
-| `get_actor_details` | no | Full transform + components for one actor by label/path/name. |
-| `list_device_classes` | no | Placeable UEFN creative device BP classes. Returns `load_path` for `place_device`. |
-| `place_device` | yes | Spawn a device/actor by `classPath` at location/rotation. |
-| `set_actor_transform` | yes | Move/rotate/scale an actor. Any of `location`/`rotation`/`scale` may be omitted. |
-| `get_scene_graph` | no | UE 5.8 scene-graph summary: entity actors, prefab/level-instance actors, component histogram. |
-| `delete_actor` | yes | Delete an actor by label/path/name. |
-| `check_validation` | no | Run UEFN data validation over level actors — same validators as the GUI, no build/Play required. |
-| `list_assets` | no | Search asset registry by `path`/`keyword`/`assetClass`. Returns `load_path` for `place_prop`. |
-| `place_prop` | yes | Spawn a valid creative prop (`CP_*_C` blueprint) at location/rotation/scale. |
-| `get_actor_properties` | no | Reflection dump of an actor's editor properties. Use to discover names for `set_actor_property`. |
-| `set_actor_property` | yes | Set one editor property via UE reflection. Length-3 arrays coerce to Vector/Rotator. |
-| `duplicate_actor` | yes | Duplicate an actor, optionally offset and relabeled. |
-| `set_actor_folder` | yes | Move an actor into an outliner folder (e.g. `"Room/Props"`). |
-| `save_editor` | yes | Save dirty map + content packages silently (avoids the blocking "Select Content to Save" modal). |
-| `take_screenshot` | no | Capture the UEFN editor viewport as a PNG (returned inline). |
-
-### Computer-Use bridge tools (require `uefn_cu_bridge.py` running in the interactive desktop session)
-
-Drives the Slate editor chrome (Details panel, menus, dropdowns) that the in-editor relay cannot reach.
-
-| Tool | Mutating? | Description |
-|------|-----------|-------------|
-| `cu_screenshot` | no | Full desktop screenshot (or region) — see editor chrome, Details panel, toolbars. |
-| `cu_click` | yes | Click at absolute desktop coordinates. Supports left/right/middle + double-click. |
-| `cu_move` | yes | Move cursor (hover to reveal state, position before drag). |
-| `cu_type` | yes | Type text into the focused field. |
-| `cu_key` | yes | Press a single named key (`"enter"`, `"esc"`, `"tab"`, `"f5"`, …). |
-| `cu_hotkey` | yes | Press a key combo (`["ctrl","s"]`, `["ctrl","shift","b"]`, …). |
-| `cu_scroll` | yes | Scroll the mouse wheel at an optional point. |
-| `cu_drag` | yes | Drag from one point to another (slider widgets, reorder, drag-and-drop). |
 
 ---
 
 ## Environment Variables
 
-All paths and host:port settings default to the standard HYDRA setup. Override for
-non-default installs or remote machines:
-
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `UEFN_LOG_DIR` | `%LOCALAPPDATA%\UnrealEditorFortnite\Saved\Logs` | UEFN editor log directory |
 | `FORTNITE_LOG_DIR` | `%LOCALAPPDATA%\FortniteGame\Saved\Logs` | Fortnite client log directory |
-| `UEFN_PROJECT_ROOT` | `C:/GameDev/P4/.../Content/Verse/` | Verse source root (stripped from error file paths) |
-| `VERSE_WORKFLOW_HOST` | `127.0.0.1` | Verse Workflow Server host (native build/push) |
-| `VERSE_WORKFLOW_PORT` | `1962` | Verse Workflow Server port |
-| `UEFN_RELAY_HOST` | `127.0.0.1` | In-editor Python relay host (`uefn_pyrelay.py`) |
-| `UEFN_RELAY_PORT` | `8765` | In-editor Python relay port |
-| `CU_BRIDGE_HOST` | `127.0.0.1` | Computer-Use desktop bridge host (`uefn_cu_bridge.py`) |
-| `CU_BRIDGE_PORT` | `8766` | Computer-Use desktop bridge port |
-| `UEFN_SHOTS_DIR` | `A:/BrainDeadPipeline/rexec/shots` | Screenshot output directory (shared with relay) |
+| `UEFN_PROJECT_ROOT` | (see `src/config.js`) | Verse source root (stripped from error paths) |
+| `UEFN_PROJECT_PATH` | | Project root (hydra_status / setup) |
+| `UEFN_PROJECT_NAME` | | Assets digest project key |
+| `VERSE_WORKFLOW_HOST` / `PORT` | `127.0.0.1` / `1962` | Verse Workflow Server |
+| `UEFN_RELAY_HOST` / `PORT` | `127.0.0.1` / `8765` | In-editor Python relay |
+| `CU_BRIDGE_HOST` / `PORT` | `127.0.0.1` / `8766` | Computer-Use bridge |
+| `UEFN_SHOTS_DIR` | `%LOCALAPPDATA%/uefn-mcp` related | Screenshot output |
+| `HOSTED_MCP_URL` | *(unset)* | Remote Verse Island `/mcp` |
+| `HOSTED_MCP_KEY` | | Optional bearer token |
+| `BROKER_URL` / `BROKER_SECRET` | | Hydra worker outbound poll |
+| `DIGEST_DIR_WIN` | | Worker digest upload root |
+| `UEFN_DIGEST_DIR` | | Local digest discovery root |
 
-All settings are centralized in `src/config.js`.
-
-**Running against a REMOTE editor (agent on one host, UEFN on another):** all three channel hosts
-are configurable above, and an SSH local-forward defeats UEFN's loopback-only `:1962`. Full recipe
-— tunnel command, what works remotely (compile / editor-python / cu_* / playtest launch all do),
-and the caveats — in **`docs/REMOTE-EDITOR-OVER-SSH.md`**. No code change needed; set the env / open
-the tunnel and go.
-
----
-
-## HYDRA Setup
-
-The editor automation and Computer-Use tools require the HYDRA host stack. See
-[hydra/SETUP-HYDRA.md](hydra/SETUP-HYDRA.md) for full installation instructions.
-
-Quick start on HYDRA:
-
-```cmd
-cd C:\BrainDeadPipeline\uefn-mcp
-hydra\install.cmd
-```
+Remote editor over SSH: **`docs/REMOTE-EDITOR-OVER-SSH.md`**.
 
 ---
 
 ## Build-Fix-Rebuild Workflow
 
-1. **Write or modify Verse code** — edit `.verse` files.
-2. **Trigger a build** — call `compile_project` (native, no VS Code) or press `Ctrl+Shift+B` in UEFN.
-3. **Wait for results** — `watch_build` blocks until the build finishes, or call `get_verse_errors` / `get_build_status` after.
-4. **Fix errors** — read source files at the reported locations, apply fixes.
-5. **Repeat** until `get_build_status` returns `"status": "success"`.
-
----
-
-## Log File Location
-
-```
-%LOCALAPPDATA%\UnrealEditorFortnite\Saved\Logs\UnrealEditorFortnite.log
-```
-
-UEFN rotates logs (`…/UnrealEditorFortnite.log` → `_2.log` → backups). `src/config.js` always
-resolves the **newest** matching file by mtime so parsing never goes stale.
-
----
-
-## Troubleshooting
-
-### "Log file not found"
-UEFN has never been run on this machine, or is installed in a non-default location.
-Set `UEFN_LOG_DIR` to the correct path.
-
-### "No build found" / `buildFound: false`
-No Verse build markers in the last 50,000 lines. Either UEFN was restarted (log rotated),
-or the build happened too far back — increase `maxScanLines` in `src/config.js`.
-
-### `watch_build` times out
-Make sure UEFN is open and a build was triggered **after** calling `watch_build`. The
-watcher starts from the file position at call time.
-
-### Editor relay / CU bridge not reachable
-Verify the HYDRA relay stack is running. See [hydra/SETUP-HYDRA.md](hydra/SETUP-HYDRA.md).
-Use `cu_screenshot` / `run_editor_python` after confirming UEFN is open and `init_unreal.py` ran.
+1. **Exact API check (offline)** — `get_symbol` / `search_digest` against this install.
+2. **Optional semantic help** — `search_hosted_kb` if `HOSTED_MCP_URL` is set.
+3. **Write** Verse.
+4. **`compile_project`** (or `Ctrl+Shift+B`).
+5. **`watch_build` / `get_verse_errors` / `get_build_status`**.
+6. Repeat until `"status": "success"`. Playtest: `get_runtime_errors` / `get_session_diagnostics`.
 
 ---
 
@@ -223,32 +197,19 @@ Use `cu_screenshot` / `run_editor_python` after confirming UEFN is open and `ini
 
 ```
 uefn-mcp/
-  index.js                    # MCP server entry point — registers all tools
-  package.json                # Node.js package manifest (type: module)
-  src/
-    config.js                 # All paths, host:port, tuning constants — single source of truth
-    error-parser.js           # Regex-based line parsers and deduplication
-    log-parser.js             # Log reading, build block detection, error extraction
-    build-watcher.js          # Filesystem watcher for live build tailing
-    verse-workflow-client.js  # Native Verse Workflow Server client (compile/push)
-    editor-python-client.js   # In-editor Python relay client (run_editor_python)
-    editor-tools.js           # Editor automation snippet builders (scene/actor/device tools)
-    asset-tools.js            # Asset/prop/property tools (place_prop, list_assets, …)
-    computer-use.js           # Computer-Use tool implementations (cu_* tools)
-    cu-bridge-client.js       # TCP client for the CU desktop bridge (uefn_cu_bridge.py)
-    screenshot.js             # Viewport screenshot via take_high_res_screenshot
-  scripts/
-    smoke.js                  # Offline smoke test (syntax + tool registration + optional pings)
+  index.js                    # stdio entry — createUeFnMcpServer()
+  src/server.js               # All MCP tool registration
+  src/digest-db.js            # Node wrapper → hydra/local_digest_db.py
+  src/hosted-mcp-client.js    # Thin HTTP client to hosted /mcp (no Vectorize)
+  src/hydra-status.js         # Setup verification tool
   hydra/
-    SETUP-HYDRA.md            # Full HYDRA installation guide
-    install.cmd               # One-shot installer for HYDRA
-    setup.ps1                 # PowerShell setup helper
-    init_unreal.py            # Auto-arm relay + CU bridge when UEFN opens
-    uefn_pyrelay.py           # In-editor Python relay server
-    uefn_cu_bridge.py         # Desktop Computer-Use bridge (pyautogui)
-    uefn-watchdog.cmd         # Watchdog to restart relay if UEFN restarts
-  docs/
-    MCP-ECOSYSTEM.md          # How uefn-mcp, verse-cortex, verse-mcp, verse-gen, vscode-mcp relate
+    local_digest_db.py        # VISL-277 SQLite index (client canonical)
+    compile_worker.py         # VISL-85 outbound compile farm
+    provision_worker.cmd      # VISL-23 worker-only provision
+    SETUP-HYDRA.md
+  skills/
+    uefn-mcp-setup/
+    uefn-scene-building/
 ```
 
 ---

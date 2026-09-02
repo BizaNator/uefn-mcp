@@ -1,14 +1,16 @@
 ---
 name: uefn-scene-building
-description: Build a UEFN lesson/tutorial scene in the live editor (place Fortnite prefabs + devices, theme it, save, screenshot) and attach the screenshots to a Verse Cortex article. Use when building sample maps/scenes for lessons or capstone islands.
+description: Build a UEFN lesson/tutorial scene in the live editor (place Fortnite prefabs + devices, theme it, save, screenshot). Use when building sample maps/scenes for lessons or capstone islands. Corpus/article publishing is Verse Island, not this client.
 ---
 
 # UEFN scene-building pipeline
 
-Drive the live UEFN editor (on HYDRA, project PipelineBuild) via uefn-mcp's
-`run_editor_python` relay + the asset/device/screenshot tools to assemble a small
-themed scene, save it, screenshot it, and feed the images into a lesson article.
-This is the repeatable loop — don't re-derive it.
+Drive the live UEFN editor via uefn-mcp's `run_editor_python` relay + the
+asset/device/screenshot tools to assemble a small themed scene, save it, and
+screenshot it. This is the repeatable **client** loop — don't re-derive it.
+Attaching shots to a hosted article / verseisland.com is Verse Island (call
+`call_hosted_mcp` if `HOSTED_MCP_URL` is set); do not implement the corpus
+ingest here.
 
 ## Prereqs (one-time per editor session)
 - UEFN open on the build host with **PipelineBuild** loaded (hosts the relay).
@@ -36,10 +38,8 @@ This is the repeatable loop — don't re-derive it.
    during a Verse compile run (level/content packages are independent of Verse).
 5. **Frame + screenshot** — position the viewport (set a camera/`run_editor_python`
    on the editor viewport) and `take_screenshot` from 2–3 angles.
-6. **Attach to the article** — copy the PNGs to
-   `/opt/verse-cortex/webui/static/lesson-shots/<slug>-<n>.png` and reference them
-   in the guide JSON (`screenshots`/inline markdown in `body_md`) so the lesson
-   shows the built scene.
+6. **Keep screenshots local** (`UEFN_SHOTS_DIR` / the tool return). Publishing
+   them into the Verse Island corpus is a hosted-MCP / site step, not this package.
 
 ## Working Fortnite asset paths (verified)
 - **Galleries / sets:** `/Game/Creative/Sets/<Set>/...` — sets incl. GrayBox,
@@ -62,9 +62,8 @@ This is the repeatable loop — don't re-derive it.
 - Only ONE `compile_project` at a time — don't compile while a corpus/compile run
   owns the build channel. Scene-building uses the relay channel only.
 - Be a courteous editor user (one relay call at a time).
-- Capstone islands (UEFN-254): compose a domain's verse-library `.verse` files into
-  the project, build the matching scene with this loop, screenshot, publish to
-  verseisland.com.
+- Capstone islands: compose Verse into the project, build the matching scene
+  with this loop, screenshot locally. Publish/hosting is Verse Island.
 
 ## ★ WORKING-ISLAND loop — proven flow (relay vs vision split, 2026-06-23)
 A "working island" = an interactive device wired to placed actors. The repeatable

@@ -4,3 +4,8 @@ nul
 .DS_Store
 __pycache__/
 *.pyc
+*.sqlite
+*.sqlite-journal
+hydra/worker.env
+hydra/run_worker.cmd
+.digest-db/

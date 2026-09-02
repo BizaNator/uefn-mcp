@@ -1,0 +1,80 @@
+// Copyright BrainDead Guild.
+//
+// hydra_status — pack the setup skill's verification into an MCP tool.
+// Read-only. Reports whether THIS machine can compile / inject / search
+// local digests / reach the hosted MCP. Does not provision anything.
+
+import { createConnection } from 'net';
+import { existsSync } from 'fs';
+import { homedir } from 'os';
+import { join } from 'path';
+import { CONFIG } from './config.js';
+import { discoverDigests, digestProjectName } from './digest-db.js';
+import { hostedMcpConfigured } from './hosted-mcp-client.js';
+
+function ping(host, port, timeoutMs = 800) {
+  return new Promise((resolve) => {
+    const sock = createConnection(port, host);
+    const timer = setTimeout(() => { sock.destroy(); resolve({ open: false, reason: 'timeout' }); }, timeoutMs);
+    sock.on('connect', () => { clearTimeout(timer); sock.destroy(); resolve({ open: true }); });
+    sock.on('error', (e) => { clearTimeout(timer); resolve({ open: false, reason: e.code || e.message }); });
+  });
+}
+
+export async function hydraStatus(opts = {}) {
+  const project = opts.project || process.env.UEFN_PROJECT_PATH || '';
+  const projectName = opts.projectName || digestProjectName();
+  const pythonScripts = project
+    ? ['uefn_pyrelay.py', 'uefn_cu_bridge.py', 'init_unreal.py'].map((f) => ({
+      file: f,
+      path: join(project, 'Content', 'Python', f),
+      present: existsSync(join(project, 'Content', 'Python', f)),
+    }))
+    : [];
+
+  const workerEnv = existsSync(join(process.cwd(), 'hydra', 'worker.env'))
+    || existsSync(join(homedir(), 'hydra', 'worker.env'));
+
+  let digests = null;
+  try {
+    digests = await discoverDigests({
+      project: projectName,
+      digestDir: opts.digestDir || process.env.UEFN_DIGEST_DIR,
+      verseProjectDir: opts.verseProjectDir || process.env.UEFN_VERSE_PROJECT_DIR,
+    });
+  } catch (err) {
+    digests = { error: err.message };
+  }
+
+  const [relay, cu, verse] = await Promise.all([
+    ping(CONFIG.relay.host, CONFIG.relay.port),
+    ping(CONFIG.cuBridge.host, CONFIG.cuBridge.port),
+    ping(CONFIG.verseWorkflow.host, CONFIG.verseWorkflow.port),
+  ]);
+
+  const hostedUrl = process.env.HOSTED_MCP_URL || '';
+  return {
+    role: 'client',
+    machine: {
+      platform: process.platform,
+      node: process.version,
+    },
+    channels: {
+      verseWorkflow: { ...CONFIG.verseWorkflow, ...verse },
+      relay: { ...CONFIG.relay, ...relay },
+      cuBridge: { ...CONFIG.cuBridge, ...cu },
+    },
+    project: { path: project || null, name: projectName || null, pythonScripts },
+    digest: digests,
+    hostedMcp: {
+      configured: hostedMcpConfigured(hostedUrl),
+      url: hostedUrl || null,
+      note: 'Remote only. This package does not host Vectorize or verseisland.com/mcp-api.',
+    },
+    hydraWorker: {
+      workerEnvPresent: workerEnv,
+      brokerUrl: process.env.BROKER_URL || null,
+      note: 'Local compile farm. Polls a broker OUTBOUND. Not a hosted tool pack.',
+    },
+  };
+}

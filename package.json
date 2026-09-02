@@ -6,7 +6,7 @@
   "type": "module",
   "scripts": {
     "test": "node scripts/smoke.js",
-    "test:unit": "node --test test/*.test.js",
+    "test:unit": "node --test test/*.test.js test/*.test.mjs",
     "smoke": "node scripts/smoke.js",
     "smoke:offline": "node scripts/smoke.js --no-ping",
     "setup": "powershell -NoProfile -ExecutionPolicy Bypass -File hydra/setup.ps1",
