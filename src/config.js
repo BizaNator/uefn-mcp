@@ -1,4 +1,4 @@
-import { homedir } from 'os';
+import { homedir, tmpdir } from 'os';
 import { join } from 'path';
 import { readdirSync, statSync } from 'fs';
 
@@ -28,8 +28,10 @@ export const SOURCES = {
 export const CONFIG = {
   // Verse source root: error paths that begin with this prefix are shortened to
   // relative paths in the `file` field. Override for non-default UEFN projects.
-  projectRoot: process.env.UEFN_PROJECT_ROOT ||
-    'C:/GameDev/P4/bizanator_Eros_Dev_2540/UEFN/CityOfBrains/Plugins/CityOfBrains/Content/Verse/',
+  // Optional. Purely cosmetic: when an error path starts with this prefix it is
+  // shortened in the `file` field. Empty = no shortening, which is correct on any
+  // machine. Set UEFN_PROJECT_ROOT to your project's .../Content/Verse/ to enable it.
+  projectRoot: process.env.UEFN_PROJECT_ROOT || '',
 
   watchTimeout: 120_000,
   maxScanLines: 50_000,
@@ -56,7 +58,13 @@ export const CONFIG = {
   // Directory where viewport screenshots are written (shared between Node and
   // the in-editor Python relay so both sides can see the file). Must be a path
   // accessible from the UEFN editor host. Forward slashes work on Windows too.
-  shotsDir: process.env.UEFN_SHOTS_DIR || 'A:/BrainDeadPipeline/rexec/shots',
+  // Single staging root for everything this server writes (screenshots, device
+  // panels, icon captures). Set UEFN_PIPELINE_ROOT to a path the UEFN editor host
+  // can also see when Node and the editor are on different machines/shares.
+  stageRoot: process.env.UEFN_PIPELINE_ROOT || join(tmpdir(), 'uefn-mcp'),
+
+  shotsDir: process.env.UEFN_SHOTS_DIR ||
+    join(process.env.UEFN_PIPELINE_ROOT || join(tmpdir(), 'uefn-mcp'), 'shots'),
 };
 
 /** Resolve the newest existing file for a source key (by mtime), or null. */

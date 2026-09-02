@@ -38,11 +38,11 @@
 
 .PARAMETER Template
   Path to the template project ROOT (folder containing the .uefnproject).
-  Default: A:\BrainDeadPipeline\Projects\PipelineBuild
+  Default: <UEFN_PIPELINE_ROOT>\Projects\PipelineBuild (required if UEFN_PIPELINE_ROOT is unset)
 
 .PARAMETER ProjectsRoot
   Folder new projects are created under. Default: parent of -Template
-  (i.e. A:\BrainDeadPipeline\Projects).
+  (i.e. <UEFN_PIPELINE_ROOT>\Projects).
 
 .PARAMETER Account
   Verse account segment for projectVersePath/VersePath. Default: parsed from the
@@ -70,7 +70,7 @@ param(
   [Parameter(Mandatory = $true)]
   [string]$Name,
 
-  [string]$Template = 'A:\BrainDeadPipeline\Projects\PipelineBuild',
+  [string]$Template = $(if ($env:UEFN_PIPELINE_ROOT) { Join-Path $env:UEFN_PIPELINE_ROOT 'Projects\PipelineBuild' } else { '' }),
 
   [string]$ProjectsRoot,
 

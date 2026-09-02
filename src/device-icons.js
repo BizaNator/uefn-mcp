@@ -38,13 +38,15 @@ import { spawnSync } from 'child_process';
 import { existsSync, mkdirSync, rmSync } from 'fs';
 import { fileURLToPath } from 'url';
 import { dirname, join } from 'path';
-import { runEditorPython } from './editor-python-client.js';
 import { homedir } from 'os';
+import { CONFIG } from './config.js';
+import { runEditorPython } from './editor-python-client.js';
 import { loadNasConfig, nasOptional, copyToNas } from './nas.js';
 
 const _HERE = dirname(fileURLToPath(import.meta.url));
 const COMBINE_PY = join(_HERE, '..', 'device_icon_combine.py');
-const PY_EXE = process.env.ICON_PYTHON || 'C:/Users/Home/miniconda3/python.exe';
+const PY_EXE = process.env.ICON_PYTHON ||
+  join(homedir(), 'miniconda3', 'python.exe');
 
 // Palette-category config. `device` uses the icon-texture-name scan; the rest are
 // DEFINITION-driven (walk each placeable definition's dependencies to its icon
@@ -83,9 +85,7 @@ const CATEGORIES = {
 };
 
 function stageRootFor(cat) {
-  const root = process.env.ICON_STAGE_ROOT
-    || join(homedir(), 'AppData', 'Local', 'uefn-mcp', 'captures');
-  return root + '/' + CATEGORIES[cat].nasDir;
+  return join(process.env.ICON_STAGE_ROOT || CONFIG.stageRoot, CATEGORIES[cat].nasDir);
 }
 
 // ---------------------------------------------------------------------------
