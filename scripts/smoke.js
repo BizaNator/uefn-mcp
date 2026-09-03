@@ -17,6 +17,7 @@
 
 import { spawnSync } from 'child_process';
 import { createConnection } from 'net';
+import { readdirSync } from 'fs';
 import { fileURLToPath } from 'url';
 import { dirname, join } from 'path';
 
@@ -43,23 +44,13 @@ function skip(label, reason) {
 
 // ── 1. Syntax check ──────────────────────────────────────────────────────────
 console.log('\n[1/3] Syntax check (node --check)');
+const srcFiles = readdirSync(join(ROOT, 'src'))
+  .filter((f) => f.endsWith('.js'))
+  .sort()
+  .map((f) => `src/${f}`);
 const filesToCheck = [
   'index.js',
-  'src/server.js',
-  'src/config.js',
-  'src/log-parser.js',
-  'src/error-parser.js',
-  'src/build-watcher.js',
-  'src/verse-workflow-client.js',
-  'src/editor-python-client.js',
-  'src/cu-bridge-client.js',
-  'src/computer-use.js',
-  'src/editor-tools.js',
-  'src/asset-tools.js',
-  'src/screenshot.js',
-  'src/digest-db.js',
-  'src/hosted-mcp-client.js',
-  'src/client-status.js',
+  ...srcFiles,
   'scripts/smoke.js',
   'scripts/compile-once.mjs',
 ];

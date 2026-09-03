@@ -1,38 +1,32 @@
-// VISL-427: unit tests for community-gap editor/asset snippet builders.
+// VISL-427: unit tests for first-class editor/asset snippet builders.
 // These assert the generated Python (no live UEFN): API names, JSON escaping,
 // and identifier-only actor_class (no code injection).
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'child_process';
-import {
-  buildGetSelectedActors,
-  buildSelectActors,
-  buildFocusSelected,
-  buildLookAt,
-  buildDeleteActors,
-  buildSpawnActorClass,
-  buildGetViewportCamera,
-  buildSetViewportCamera,
-  buildGetProjectInfo,
-  buildGetLevelInfo,
-  buildPingEditor,
-  buildDeleteActor,
-  buildPlaceDevice,
-} from '../src/editor-tools.js';
-import {
-  buildSetActorProperties,
-  buildGetSelectedAssets,
-  buildGetAssetInfo,
-  buildDoesAssetExist,
-  buildRenameAsset,
-  buildDuplicateAsset,
-  buildDeleteAsset,
-  buildSaveAsset,
-  buildSearchAssets,
-  buildListAssets,
-  buildSetActorProperty,
-} from '../src/asset-tools.js';
+import { buildGetSelectedActors } from '../src/get-selected-actors.js';
+import { buildSelectActors } from '../src/select-actors.js';
+import { buildFocusSelected } from '../src/focus-selected.js';
+import { buildLookAt } from '../src/look-at.js';
+import { buildDeleteActors } from '../src/delete-actors.js';
+import { buildSpawnActorClass } from '../src/spawn-actor-class.js';
+import { buildGetViewportCamera } from '../src/get-viewport-camera.js';
+import { buildSetViewportCamera } from '../src/set-viewport-camera.js';
+import { buildGetProjectInfo } from '../src/get-project-info.js';
+import { buildGetLevelInfo } from '../src/get-level-info.js';
+import { buildPingEditor } from '../src/ping-editor.js';
+import { buildDeleteActor, buildPlaceDevice } from '../src/editor-tools.js';
+import { buildSetActorProperties } from '../src/set-actor-properties.js';
+import { buildGetSelectedAssets } from '../src/get-selected-assets.js';
+import { buildGetAssetInfo } from '../src/get-asset-info.js';
+import { buildDoesAssetExist } from '../src/does-asset-exist.js';
+import { buildRenameAsset } from '../src/rename-asset.js';
+import { buildDuplicateAsset } from '../src/duplicate-asset.js';
+import { buildDeleteAsset } from '../src/delete-asset.js';
+import { buildSaveAsset } from '../src/save-asset.js';
+import { buildSearchAssets } from '../src/search-assets.js';
+import { buildListAssets, buildSetActorProperty } from '../src/asset-tools.js';
 
 function has(src, needle) {
   assert.ok(src.includes(needle), `expected snippet to contain ${JSON.stringify(needle)}`);
@@ -42,7 +36,7 @@ function notHas(src, needle) {
   assert.ok(!src.includes(needle), `expected snippet NOT to contain ${JSON.stringify(needle)}`);
 }
 
-describe('VISL-427 selection / camera / health builders', () => {
+describe('selection / camera / health builders', () => {
   it('get_selected_actors uses EditorActorSubsystem selection', () => {
     const src = buildGetSelectedActors();
     has(src, 'get_selected_level_actors');
@@ -138,7 +132,7 @@ describe('VISL-427 selection / camera / health builders', () => {
   });
 });
 
-describe('VISL-427 asset / batch-property builders', () => {
+describe('asset / batch-property builders', () => {
   it('set_actor_properties writes a map and coerces Vector/Rotator', () => {
     const src = buildSetActorProperties({
       identifier: 'Prop"1',

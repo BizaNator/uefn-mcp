@@ -8,9 +8,9 @@ description: Build a UEFN lesson/tutorial scene in the live editor (place Fortni
 Drive the live UEFN editor via uefn-mcp's `run_editor_python` relay + the
 asset/device/screenshot tools to assemble a small themed scene, save it, and
 screenshot it. This is the repeatable **client** loop — don't re-derive it.
-Attaching shots to a hosted article / verseisland.com is Verse Island (call
-`call_hosted_mcp` if `HOSTED_MCP_URL` is set); do not implement the corpus
-ingest here.
+Attaching shots to a hosted article is a hosted-MCP step (`call_hosted_mcp`
+on this same stdio server; needs `HOSTED_MCP_KEY`). Do not implement the
+corpus ingest here. Do not add a second remote MCP server.
 
 ## Prereqs (one-time per editor session)
 - UEFN open on the build host with **PipelineBuild** loaded (hosts the relay).

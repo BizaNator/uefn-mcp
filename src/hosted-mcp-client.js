@@ -1,21 +1,43 @@
 // Copyright BrainDead Guild.
 //
-// Thin HTTP client for the HOSTED Verse Island MCP / knowledge API (VISL-128).
+// Thin HTTP client for the hosted knowledge MCP (VISL-128).
 //
-// This package is the on-machine build/compile tool. Semantic KB, Vectorize,
-// metering, and corpus search live in BiloxiStudios/VerseIsland (mcp-server,
-// uefnmcp-connector, vi-site-worker). We do NOT import Vectorize, do NOT run
-// a Worker, and do NOT proxy verseisland.com/mcp-api as a server.
+// This package is the on-machine build/compile tool. Semantic KB, corpus
+// search, and metering live on the hosted /mcp — we do NOT import Vectorize
+// or run a Worker here.
 //
-// When HOSTED_MCP_URL is set, these helpers POST a JSON tool-call to that URL
-// (the future hosted /mcp). When it is unset, callers get a clear remote-only
-// stub so an agent uses local digest tools instead of a silent empty KB.
+// One stdio install: HOSTED_MCP_URL defaults to https://uefnmcp.com/mcp so
+// search_hosted_kb / call_hosted_mcp ride along with `node index.js`. Paste
+// HOSTED_MCP_KEY (uefn_sk_*) into that same MCP env. Do not add a second
+// mcpServers remote entry. Set HOSTED_MCP_URL to empty to disable.
 
-const DEFAULT_URL = process.env.HOSTED_MCP_URL || '';
+export const DEFAULT_HOSTED_MCP_URL = 'https://uefnmcp.com/mcp';
+
+function envOrDefault(name, fallback) {
+  const raw = process.env[name];
+  if (raw === undefined || raw === null) return fallback;
+  return raw;
+}
+
+const DEFAULT_URL = envOrDefault('HOSTED_MCP_URL', DEFAULT_HOSTED_MCP_URL);
 const DEFAULT_KEY = process.env.HOSTED_MCP_KEY || process.env.VERSE_CORTEX_KEY || '';
 
+export function resolveHostedMcpUrl(url) {
+  if (url !== undefined) return url;
+  return DEFAULT_URL;
+}
+
+export function resolveHostedMcpKey(key) {
+  if (key !== undefined) return key;
+  return DEFAULT_KEY;
+}
+
 export function hostedMcpConfigured(url = DEFAULT_URL) {
-  return Boolean(url && url.trim());
+  return Boolean(url && String(url).trim());
+}
+
+export function hostedMcpKeyPresent(key = DEFAULT_KEY) {
+  return Boolean(key && String(key).trim());
 }
 
 export function hostedMcpHint() {
@@ -23,12 +45,25 @@ export function hostedMcpHint() {
     ok: false,
     remote: true,
     configured: false,
-    error: 'Hosted knowledge MCP is not configured in this client package.',
+    error: 'Hosted knowledge MCP is disabled in this client.',
     hint:
-      'Verse Island (BiloxiStudios/VerseIsland) hosts the corpus/KB. ' +
-      'Set HOSTED_MCP_URL to that deployment\'s /mcp (or /mcp-api) endpoint, ' +
-      'optionally HOSTED_MCP_KEY. Local exact lookup is search_digest / get_symbol ' +
-      'against the UEFN install — that path does not need the hosted MCP.',
+      'Set HOSTED_MCP_URL to a /mcp endpoint (default https://uefnmcp.com/mcp) ' +
+      'and HOSTED_MCP_KEY (uefn_sk_*) in the same stdio MCP env as node index.js. ' +
+      'Do not add a second mcpServers remote entry. Local exact lookup is ' +
+      'search_digest / get_symbol against the UEFN install.',
+  };
+}
+
+export function hostedMcpKeyHint() {
+  return {
+    ok: false,
+    remote: true,
+    configured: true,
+    error: 'HOSTED_MCP_KEY is not set.',
+    hint:
+      'Paste your uefn_sk_* key into the same MCP server env as HOSTED_MCP_KEY. ' +
+      'One stdio server (node index.js) includes cloud grounding — do not add a ' +
+      'second mcpServers entry. Get a key from https://uefnmcp.com.',
   };
 }
 
@@ -37,24 +72,29 @@ export function hostedMcpHint() {
  * `fetchImpl` is injectable for tests.
  */
 export async function callHostedMcp(tool, args = {}, {
-  url = DEFAULT_URL,
-  key = DEFAULT_KEY,
+  url,
+  key,
   timeoutMs = 20_000,
   fetchImpl = globalThis.fetch,
 } = {}) {
-  if (!hostedMcpConfigured(url)) {
+  const resolvedUrl = resolveHostedMcpUrl(url);
+  const resolvedKey = resolveHostedMcpKey(key);
+  if (!hostedMcpConfigured(resolvedUrl)) {
     return hostedMcpHint();
+  }
+  if (!hostedMcpKeyPresent(resolvedKey)) {
+    return hostedMcpKeyHint();
   }
   if (typeof fetchImpl !== 'function') {
     return { ok: false, remote: true, error: 'fetch is not available in this runtime' };
   }
   const headers = { 'Content-Type': 'application/json', Accept: 'application/json' };
-  if (key) headers.Authorization = `Bearer ${key}`;
+  headers.Authorization = `Bearer ${resolvedKey}`;
 
   const ac = new AbortController();
   const timer = setTimeout(() => ac.abort(), timeoutMs);
   try {
-    const res = await fetchImpl(url.replace(/\/$/, ''), {
+    const res = await fetchImpl(resolvedUrl.replace(/\/$/, ''), {
       method: 'POST',
       headers,
       body: JSON.stringify({ tool, arguments: args }),
@@ -70,17 +110,17 @@ export async function callHostedMcp(tool, args = {}, {
         status: res.status,
         error: `hosted MCP HTTP ${res.status}`,
         body,
-        url,
+        url: resolvedUrl,
       };
     }
-    return { ok: true, remote: true, url, tool, result: body };
+    return { ok: true, remote: true, url: resolvedUrl, tool, result: body };
   } catch (err) {
     const aborted = err && (err.name === 'AbortError' || /abort/i.test(err.message || ''));
     return {
       ok: false,
       remote: true,
       error: aborted ? `hosted MCP timed out after ${timeoutMs}ms` : (err.message || String(err)),
-      url,
+      url: resolvedUrl,
     };
   } finally {
     clearTimeout(timer);
@@ -93,11 +133,13 @@ export function searchHostedKb(query, opts = {}) {
 }
 
 /**
- * Optional compile-fix hint: if the hosted MCP is configured, ask it about
- * unknown identifiers. Never blocks the local compile path on failure.
+ * Optional compile-fix hint: if the hosted MCP is configured with a key, ask
+ * it about unknown identifiers. Never blocks the local compile path on failure.
  */
 export async function hostedHintsForCompileErrors(errors = [], opts = {}) {
-  if (!hostedMcpConfigured(opts.url)) return null;
+  const url = resolveHostedMcpUrl(opts.url);
+  const key = resolveHostedMcpKey(opts.key);
+  if (!hostedMcpConfigured(url) || !hostedMcpKeyPresent(key)) return null;
   const names = [];
   for (const e of errors) {
     const msg = (e && (e.message || e.text || e)) || '';

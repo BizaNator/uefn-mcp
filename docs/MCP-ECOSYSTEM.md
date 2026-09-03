@@ -26,7 +26,7 @@ Plus two supporting tools that are **not** MCPs: `verse-gen` (codegen CLI) and
 - **What it does:** on-machine build/compile/editor tool. Parses UEFN logs,
   compiles via `:1962`, injects editor Python, and **locally** indexes the
   install's `*.digest.verse` files into SQLite (VISL-277). Hosted KB/Vectorize
-  is a remote HTTP client (`HOSTED_MCP_URL`), not in-process.
+  is a remote HTTP client (`HOSTED_MCP_URL`, default `https://uefnmcp.com/mcp`), not in-process.
 - **Tools:**
   - `get_verse_errors` — compile errors from the most recent Verse build.
   - `get_build_status` — pass/fail + counts.

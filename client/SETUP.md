@@ -258,16 +258,23 @@ trigger a check of which session the editor is in — `doctor.ps1` treats sessio
 fault.
 
 ## uefn-mcp env vars
-Register uefn-mcp as a **stdio** MCP server (`node <repo>\index.js`) on the **same box as UEFN**.
-Defaults match this setup; override only for non-default ports/paths:
+Register uefn-mcp as **one stdio** MCP server (`node <repo>\index.js`) on the **same box as UEFN**.
+Cloud grounding is included in that process — do **not** add a second `mcpServers` remote
+entry for uefnmcp.com. Defaults match this setup; override only for non-default ports/paths:
 
 | Var | Default | Meaning |
 |-----|---------|---------|
-| `UEFN_PROJECT_ROOT` | (CityOfBrains sample) | `<ProjectPath>\Content\Verse\` (or `...\Plugins\<Plugin>\Content\Verse\`) |
+| `UEFN_PROJECT_PATH` | | Project root (client_status / identity) |
+| `UEFN_PROJECT_ROOT` | | `<ProjectPath>\Content\Verse\` (or `...\Plugins\<Plugin>\Content\Verse\`) |
+| `HOSTED_MCP_URL` | `https://uefnmcp.com/mcp` | Hosted knowledge `/mcp`. Empty disables. |
+| `HOSTED_MCP_KEY` | | Bearer token (`uefn_sk_*`) in **this same** env |
 | `VERSE_WORKFLOW_HOST` / `VERSE_WORKFLOW_PORT` | `127.0.0.1` / `1962` | Verse build server |
 | `UEFN_RELAY_HOST` / `UEFN_RELAY_PORT` | `127.0.0.1` / `8765` | in-editor Python relay |
 | `CU_BRIDGE_HOST` / `CU_BRIDGE_PORT` | `127.0.0.1` / `8766` | Computer-Use bridge |
-| `UEFN_LOG_DIR` / `FORTNITE_LOG_DIR` | `%LOCALAPPDATA%\…\Saved\Logs` | log scan roots (correct on HYDRA) |
+| `UEFN_LOG_DIR` / `FORTNITE_LOG_DIR` | `%LOCALAPPDATA%\…\Saved\Logs` | log scan roots |
+
+Paste the `uefn_sk_*` key from https://uefnmcp.com into `HOSTED_MCP_KEY` once. Cloud-only
+(no UEFN, connect the client straight to `https://uefnmcp.com/mcp`) is optional/advanced.
 
 Overrides honored by `init_unreal.py` — all optional, the in-project copies are found without them:
 
