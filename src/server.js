@@ -25,6 +25,16 @@ import {
   buildGetSceneGraph,
   buildDeleteActor,
   buildCheckValidation,
+  buildGetSelectedActors,
+  buildSelectActors,
+  buildFocusSelected,
+  buildDeleteActors,
+  buildSpawnActorClass,
+  buildGetViewportCamera,
+  buildSetViewportCamera,
+  buildGetProjectInfo,
+  buildGetLevelInfo,
+  buildPingEditor,
 } from './editor-tools.js';
 import {
   buildListAssets,
@@ -34,6 +44,15 @@ import {
   buildDuplicateActor,
   buildSetActorFolder,
   buildSaveEditor,
+  buildSetActorProperties,
+  buildGetSelectedAssets,
+  buildGetAssetInfo,
+  buildDoesAssetExist,
+  buildRenameAsset,
+  buildDuplicateAsset,
+  buildDeleteAsset,
+  buildSaveAsset,
+  buildSearchAssets,
 } from './asset-tools.js';
 import { renderDeviceThumbnails } from './device-icons.js';
 import { captureDeviceDetailsPanels } from './device-panels.js';
@@ -340,6 +359,102 @@ server.tool(
   async ({ identifier }) => runEditorTool(buildDeleteActor({ identifier }))
 );
 
+// Tool: delete_actors (MUTATING, batch)
+server.tool(
+  'delete_actors',
+  'Delete several actors from the open UEFN level by label/path/name in one relay call. MUTATING. Returns deleted + missing lists. Prefer this over looping delete_actor.',
+  {
+    identifiers: z.array(z.string()).min(1).describe('Actor labels, paths, or internal names to delete'),
+  },
+  async ({ identifiers }) => runEditorTool(buildDeleteActors({ identifiers }))
+);
+
+// Tool: get_selected_actors (read-only)
+server.tool(
+  'get_selected_actors',
+  'List actors currently selected in the UEFN viewport/outliner (labels, classes, transforms). Read-only. Empty count means nothing is selected.',
+  {},
+  async () => runEditorTool(buildGetSelectedActors())
+);
+
+// Tool: select_actors (MUTATING — editor selection only, not the level)
+server.tool(
+  'select_actors',
+  'Select actors in the UEFN viewport/outliner by label/path/name. MUTATING (selection only — does not change the level). Set addToSelection=true to add to the current set instead of replacing it.',
+  {
+    identifiers: z.array(z.string()).min(1).describe('Actor labels, paths, or internal names to select'),
+    addToSelection: z.boolean().optional().describe('Add to the current selection instead of replacing it (default false)'),
+  },
+  async ({ identifiers, addToSelection }) =>
+    runEditorTool(buildSelectActors({ identifiers, addToSelection }))
+);
+
+// Tool: focus_selected (MUTATING — viewport camera)
+server.tool(
+  'focus_selected',
+  'Move the level-editor viewport camera to frame the currently selected actors (the "press F" equivalent). MUTATING (camera only). Errors if nothing is selected — call select_actors first.',
+  {},
+  async () => runEditorTool(buildFocusSelected())
+);
+
+// Tool: spawn_actor_class (MUTATING)
+server.tool(
+  'spawn_actor_class',
+  'Spawn an engine/UEFN actor by Unreal class *name* (PointLight, DirectionalLight, CameraActor, SceneCapture2D, …) into the open level. MUTATING. This is the gap place_device / place_prop do not cover — those take content paths. Does NOT spawn from a raw StaticMesh asset path (that fails UEFN validation). Returns the new actor.',
+  {
+    actorClass: z.string().describe('Unreal class name exposed on the `unreal` module, e.g. "PointLight", "CameraActor"'),
+    location: z.array(z.number()).length(3).optional().describe('World location [x, y, z] (default [0,0,0])'),
+    rotation: z.array(z.number()).length(3).optional().describe('Rotation [pitch, yaw, roll] in degrees (default [0,0,0])'),
+    label: z.string().optional().describe('Optional actor label to assign'),
+  },
+  async ({ actorClass, location, rotation, label }) =>
+    runEditorTool(buildSpawnActorClass({ actorClass, location, rotation, label }), 60)
+);
+
+// Tool: get_viewport_camera (read-only)
+server.tool(
+  'get_viewport_camera',
+  'Read the current UEFN level-editor viewport camera location [x,y,z] and rotation [pitch,yaw,roll]. Read-only. Pair with set_viewport_camera before take_screenshot.',
+  {},
+  async () => runEditorTool(buildGetViewportCamera())
+);
+
+// Tool: set_viewport_camera (MUTATING — camera only)
+server.tool(
+  'set_viewport_camera',
+  'Move the UEFN level-editor viewport camera. MUTATING (camera only — does not change the level). Omit location or rotation to leave that component unchanged. Use before take_screenshot to frame a shot.',
+  {
+    location: z.array(z.number()).length(3).optional().describe('World location [x, y, z]'),
+    rotation: z.array(z.number()).length(3).optional().describe('Rotation [pitch, yaw, roll] in degrees'),
+  },
+  async ({ location, rotation }) =>
+    runEditorTool(buildSetViewportCamera({ location, rotation }))
+);
+
+// Tool: get_project_info (read-only)
+server.tool(
+  'get_project_info',
+  'Read the open UEFN project name, on-disk project_dir, content_root, and current world path from the live editor. Read-only. Game-thread proof the relay is armed (richer than a TCP ping).',
+  {},
+  async () => runEditorTool(buildGetProjectInfo())
+);
+
+// Tool: get_level_info (read-only)
+server.tool(
+  'get_level_info',
+  'Lightweight summary of the open UEFN level: world name/path and live actor count (includes Scene Graph entities). Read-only. Use list_level_actors for the inventory.',
+  {},
+  async () => runEditorTool(buildGetLevelInfo())
+);
+
+// Tool: ping_editor (read-only health)
+server.tool(
+  'ping_editor',
+  'Game-thread health check: run a tiny snippet through the in-editor relay and return {ok, relay, python, world}. Richer than client_status (which only TCP-pings :8765). Requires the relay armed and UEFN open.',
+  {},
+  async () => runEditorTool(buildPingEditor())
+);
+
 // Tool: check_validation (read-only)
 server.tool(
   'check_validation',
@@ -413,6 +528,18 @@ server.tool(
     runEditorTool(buildSetActorProperty({ identifier, property, value }))
 );
 
+// Tool: set_actor_properties (MUTATING, batch)
+server.tool(
+  'set_actor_properties',
+  'Set several editor properties on one actor in a single relay round-trip. MUTATING. Same coercion as set_actor_property (length-3 arrays → Vector/Rotator). Each property reports ok/error + before/after independently.',
+  {
+    identifier: z.string().describe('Actor label, full object path, or internal name'),
+    properties: z.record(z.string(), z.any()).describe('Property name → value map (e.g. {"hidden": true, "tags": "Foo"})'),
+  },
+  async ({ identifier, properties }) =>
+    runEditorTool(buildSetActorProperties({ identifier, properties }))
+);
+
 // Tool: duplicate_actor (MUTATING)
 server.tool(
   'duplicate_actor',
@@ -447,6 +574,92 @@ server.tool(
   },
   async ({ saveMapPackages, saveContentPackages }) =>
     runEditorTool(buildSaveEditor({ saveMapPackages, saveContentPackages }))
+);
+
+// Tool: search_assets (read-only — broader than list_assets defaults)
+server.tool(
+  'search_assets',
+  'Search the UEFN asset registry with community-style defaults: directory (default /Game), optional className (empty = any class), keyword, recursive. Read-only. list_assets remains the prop-oriented search (BlueprintGeneratedClass under /Game/Creative/Sets). Returns name/path/class/load_path.',
+  {
+    directory: z.string().optional().describe('Package path to search under (default "/Game")'),
+    className: z.string().optional().describe('Asset class filter (e.g. "Material", "StaticMesh"). Empty = any class'),
+    keyword: z.string().optional().describe('Case-insensitive substring matched against asset name or path'),
+    recursive: z.boolean().optional().describe('Include subdirectories (default true)'),
+    limit: z.number().optional().describe('Max assets to return (default 50)'),
+  },
+  async ({ directory, className, keyword, recursive, limit }) =>
+    runEditorTool(buildSearchAssets({ directory, className, keyword, recursive, limit }), 90)
+);
+
+// Tool: get_asset_info (read-only)
+server.tool(
+  'get_asset_info',
+  'Look up one asset by package or object path (name, class, load_path, exists). Read-only. Use does_asset_exist for a cheap boolean.',
+  {
+    assetPath: z.string().describe('Asset package or object path (e.g. "/Game/Creative/Sets/Glass/BuildingPieces/CP_Glass_Floor")'),
+  },
+  async ({ assetPath }) => runEditorTool(buildGetAssetInfo({ assetPath }))
+);
+
+// Tool: get_selected_assets (read-only)
+server.tool(
+  'get_selected_assets',
+  'List assets currently selected in the UEFN Content Browser. Read-only. Empty count means nothing is selected there.',
+  {},
+  async () => runEditorTool(buildGetSelectedAssets())
+);
+
+// Tool: does_asset_exist (read-only)
+server.tool(
+  'does_asset_exist',
+  'Check whether an asset exists at the given package/object path. Read-only.',
+  {
+    assetPath: z.string().describe('Asset package or object path to probe'),
+  },
+  async ({ assetPath }) => runEditorTool(buildDoesAssetExist({ assetPath }))
+);
+
+// Tool: rename_asset (MUTATING)
+server.tool(
+  'rename_asset',
+  'Rename or move a *project-writable* asset (EditorAssetLibrary.rename_asset). MUTATING. Fortnite cooked content under /Game/Creative will typically fail — this is for assets you authored in the open project. Returns success + paths.',
+  {
+    oldPath: z.string().describe('Current asset path'),
+    newPath: z.string().describe('New asset path'),
+  },
+  async ({ oldPath, newPath }) => runEditorTool(buildRenameAsset({ oldPath, newPath }))
+);
+
+// Tool: duplicate_asset (MUTATING)
+server.tool(
+  'duplicate_asset',
+  'Duplicate a *project-writable* asset to a new path (EditorAssetLibrary.duplicate_asset). MUTATING. Not the same as duplicate_actor (which copies a placed level actor). Cooked Fortnite content usually cannot be duplicated into /Game.',
+  {
+    sourcePath: z.string().describe('Source asset path'),
+    destPath: z.string().describe('Destination asset path'),
+  },
+  async ({ sourcePath, destPath }) =>
+    runEditorTool(buildDuplicateAsset({ sourcePath, destPath }))
+);
+
+// Tool: delete_asset (MUTATING — destructive)
+server.tool(
+  'delete_asset',
+  'Permanently delete a *project-writable* asset (EditorAssetLibrary.delete_asset). MUTATING and destructive. Do NOT point this at Fortnite cooked content. Prefer does_asset_exist first. This is not delete_actor (level actors).',
+  {
+    assetPath: z.string().describe('Asset path to delete'),
+  },
+  async ({ assetPath }) => runEditorTool(buildDeleteAsset({ assetPath }))
+);
+
+// Tool: save_asset (MUTATING)
+server.tool(
+  'save_asset',
+  'Save one dirty asset by path (EditorAssetLibrary.save_asset). MUTATING. For "save everything dirty, no modal" use save_editor instead.',
+  {
+    assetPath: z.string().describe('Asset path to save'),
+  },
+  async ({ assetPath }) => runEditorTool(buildSaveAsset({ assetPath }))
 );
 
 // Tool: take_screenshot (viewport capture so an agent can SEE the level)
