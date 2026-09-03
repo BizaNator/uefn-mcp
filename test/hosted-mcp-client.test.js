@@ -22,6 +22,7 @@ import {
   refreshAccessToken,
   resolveOauthAccessToken,
   resolveOauthIssuer,
+  startLoopbackRedirect,
   tokenNeedsRefresh,
   writeTokenStore,
 } from '../src/hosted-mcp-oauth.js';
@@ -316,6 +317,19 @@ describe('hosted MCP OAuth (VISL-432)', () => {
     const stored = JSON.parse(readFileSync(storePath, 'utf8'));
     assert.equal(stored.refresh_token, 'first_rt');
     assert.equal(stored.client_id, 'dyn-client-1');
+  });
+
+  it('loopback redirect accepts the authorization code on 127.0.0.1 ephemeral port', async () => {
+    const loop = await startLoopbackRedirect({ timeoutMs: 5_000 });
+    assert.match(loop.redirectUri, /^http:\/\/127\.0\.0\.1:\d+\/callback$/);
+    const wait = loop.waitForCode();
+    const res = await fetch(`${loop.redirectUri}?code=loopcode&state=s1`);
+    assert.equal(res.status, 200);
+    const html = await res.text();
+    assert.match(html, /Signed in/);
+    const got = await wait;
+    assert.equal(got.code, 'loopcode');
+    assert.equal(got.state, 's1');
   });
 
   it('refreshAccessToken posts grant_type=refresh_token', async () => {
