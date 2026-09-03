@@ -134,7 +134,8 @@ describe('VISL-427 asset / batch-property builders', () => {
     });
     has(src, 'set_editor_property');
     has(src, JSON.stringify('Prop"1'));
-    has(src, '"hidden"');
+    has(src, 'hidden');
+    has(src, 'json.loads');
     has(src, 'def _coerce');
     has(src, 'unreal.Vector');
     // single-property tool still exists
