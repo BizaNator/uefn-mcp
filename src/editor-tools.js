@@ -414,17 +414,8 @@ except Exception as _e:
 `);
 }
 
-/** Frame the viewport on the current selection (community "press F" equivalent). */
-export function buildFocusSelected() {
-  return withPrelude(`
-try:
-    _sel = list(_EAS.get_selected_level_actors())
-except Exception as _e:
-    RESULT = {"error": "get_selected_level_actors failed: " + str(_e)}
-    _sel = None
-if _sel is not None and not _sel:
-    RESULT = {"error": "No actors selected."}
-elif _sel:
+/** Shared "press F" camera math. Expects `_sel` to be a non-empty actor list. */
+const FOCUS_SELECTED_BODY = `
     _xs, _ys, _zs = [], [], []
     for _a in _sel:
         _loc = _a.get_actor_location()
@@ -446,6 +437,57 @@ elif _sel:
         }
     except Exception as _e:
         RESULT = {"error": "set_level_viewport_camera_info failed: " + str(_e)}
+`;
+
+/** Frame the viewport on the current selection (community "press F" equivalent). */
+export function buildFocusSelected() {
+  return withPrelude(`
+try:
+    _sel = list(_EAS.get_selected_level_actors())
+except Exception as _e:
+    RESULT = {"error": "get_selected_level_actors failed: " + str(_e)}
+    _sel = None
+if _sel is not None and not _sel:
+    RESULT = {"error": "No actors selected."}
+elif _sel:
+${FOCUS_SELECTED_BODY}
+`);
+}
+
+/**
+ * Maker one-shot: optionally pick actors by name, then frame the viewport on them.
+ * No identifiers → same as focus_selected (whatever is already picked).
+ */
+export function buildLookAt({ identifiers } = {}) {
+  const ids = Array.isArray(identifiers) ? identifiers.filter(Boolean) : [];
+  if (ids.length === 0) return buildFocusSelected();
+  const idJson = JSON.stringify(ids);
+  return withPrelude(`
+_ids = ${idJson}
+_found = []
+_missing = []
+_sel = []
+for _id in _ids:
+    _a = _find_actor(_id)
+    if _a is None:
+        _missing.append(_id)
+    else:
+        _found.append(_actor_brief(_a))
+        _sel.append(_a)
+if not _sel:
+    RESULT = {"error": "None of those actors are in the level.", "missing": _missing}
+else:
+    try:
+        _EAS.set_selected_level_actors(_sel)
+    except Exception as _e:
+        RESULT = {"error": "set_selected_level_actors failed: " + str(_e),
+                  "found": _found, "missing": _missing}
+        _sel = None
+if _sel:
+${FOCUS_SELECTED_BODY}
+    if isinstance(RESULT, dict) and RESULT.get("focused"):
+        RESULT["selected"] = _found
+        RESULT["missing"] = _missing
 `);
 }
 

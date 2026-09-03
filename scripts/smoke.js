@@ -96,6 +96,7 @@ const EXPECTED_TOOLS = [
   'get_selected_actors',
   'select_actors',
   'focus_selected',
+  'look_at',
   'spawn_actor_class',
   'get_viewport_camera',
   'set_viewport_camera',

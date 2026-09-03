@@ -28,6 +28,7 @@ import {
   buildGetSelectedActors,
   buildSelectActors,
   buildFocusSelected,
+  buildLookAt,
   buildDeleteActors,
   buildSpawnActorClass,
   buildGetViewportCamera,
@@ -362,7 +363,7 @@ server.tool(
 // Tool: delete_actors (MUTATING, batch)
 server.tool(
   'delete_actors',
-  'Delete several actors from the open UEFN level by label/path/name in one relay call. MUTATING. Returns deleted + missing lists. Prefer this over looping delete_actor.',
+  'Remove several placed actors at once (by Outliner name). MUTATING. Prefer this over looping delete_actor. Returns what was deleted and what was not found.',
   {
     identifiers: z.array(z.string()).min(1).describe('Actor labels, paths, or internal names to delete'),
   },
@@ -372,7 +373,7 @@ server.tool(
 // Tool: get_selected_actors (read-only)
 server.tool(
   'get_selected_actors',
-  'List actors currently selected in the UEFN viewport/outliner (labels, classes, transforms). Read-only. Empty count means nothing is selected.',
+  'What is selected in the viewport / Outliner right now? Read-only. Empty count means nothing is picked.',
   {},
   async () => runEditorTool(buildGetSelectedActors())
 );
@@ -380,7 +381,7 @@ server.tool(
 // Tool: select_actors (MUTATING — editor selection only, not the level)
 server.tool(
   'select_actors',
-  'Select actors in the UEFN viewport/outliner by label/path/name. MUTATING (selection only — does not change the level). Set addToSelection=true to add to the current set instead of replacing it.',
+  'Click these in the Outliner — select actors by name without changing the level. MUTATING (selection only). Set addToSelection=true to add to the current pick.',
   {
     identifiers: z.array(z.string()).min(1).describe('Actor labels, paths, or internal names to select'),
     addToSelection: z.boolean().optional().describe('Add to the current selection instead of replacing it (default false)'),
@@ -392,17 +393,27 @@ server.tool(
 // Tool: focus_selected (MUTATING — viewport camera)
 server.tool(
   'focus_selected',
-  'Move the level-editor viewport camera to frame the currently selected actors (the "press F" equivalent). MUTATING (camera only). Errors if nothing is selected — call select_actors first.',
+  'Frame the shot on whatever is selected — the editor F key. MUTATING (camera only). Errors if nothing is picked; use look_at to name actors in one step.',
   {},
   async () => runEditorTool(buildFocusSelected())
+);
+
+// Tool: look_at (MUTATING — selection + camera)
+server.tool(
+  'look_at',
+  'Show me these — select the named actors and swing the editor camera onto them in one move. MUTATING (selection + camera, not the level). Omit identifiers to frame whatever is already selected (same as focus_selected). Then take_screenshot.',
+  {
+    identifiers: z.array(z.string()).optional().describe('Actor labels, paths, or names to pick and frame. Omit to frame the current selection.'),
+  },
+  async ({ identifiers }) => runEditorTool(buildLookAt({ identifiers }))
 );
 
 // Tool: spawn_actor_class (MUTATING)
 server.tool(
   'spawn_actor_class',
-  'Spawn an engine/UEFN actor by Unreal class *name* (PointLight, DirectionalLight, CameraActor, SceneCapture2D, …) into the open level. MUTATING. This is the gap place_device / place_prop do not cover — those take content paths. Does NOT spawn from a raw StaticMesh asset path (that fails UEFN validation). Returns the new actor.',
+  'Drop a light, camera, or other engine actor into the island (PointLight, DirectionalLight, CameraActor, SceneCapture2D, …). MUTATING. This is not place_device / place_prop — those take Fortnite content paths. Do not pass a raw StaticMesh path (fails validation).',
   {
-    actorClass: z.string().describe('Unreal class name exposed on the `unreal` module, e.g. "PointLight", "CameraActor"'),
+    actorClass: z.string().describe('Engine class name, e.g. "PointLight", "CameraActor"'),
     location: z.array(z.number()).length(3).optional().describe('World location [x, y, z] (default [0,0,0])'),
     rotation: z.array(z.number()).length(3).optional().describe('Rotation [pitch, yaw, roll] in degrees (default [0,0,0])'),
     label: z.string().optional().describe('Optional actor label to assign'),
@@ -414,7 +425,7 @@ server.tool(
 // Tool: get_viewport_camera (read-only)
 server.tool(
   'get_viewport_camera',
-  'Read the current UEFN level-editor viewport camera location [x,y,z] and rotation [pitch,yaw,roll]. Read-only. Pair with set_viewport_camera before take_screenshot.',
+  'Where is the editor camera right now? Read-only location [x,y,z] and rotation [pitch,yaw,roll]. Pair with set_viewport_camera or look_at before take_screenshot.',
   {},
   async () => runEditorTool(buildGetViewportCamera())
 );
@@ -422,7 +433,7 @@ server.tool(
 // Tool: set_viewport_camera (MUTATING — camera only)
 server.tool(
   'set_viewport_camera',
-  'Move the UEFN level-editor viewport camera. MUTATING (camera only — does not change the level). Omit location or rotation to leave that component unchanged. Use before take_screenshot to frame a shot.',
+  'Park the editor camera here for the next screenshot. MUTATING (camera only — does not change the island). Omit location or rotation to keep that part.',
   {
     location: z.array(z.number()).length(3).optional().describe('World location [x, y, z]'),
     rotation: z.array(z.number()).length(3).optional().describe('Rotation [pitch, yaw, roll] in degrees'),
@@ -434,7 +445,7 @@ server.tool(
 // Tool: get_project_info (read-only)
 server.tool(
   'get_project_info',
-  'Read the open UEFN project name, on-disk project_dir, content_root, and current world path from the live editor. Read-only. Game-thread proof the relay is armed (richer than a TCP ping).',
+  'Which island/project is open? Read-only name, folder, and current world from the live editor — proof UEFN is actually listening.',
   {},
   async () => runEditorTool(buildGetProjectInfo())
 );
@@ -442,7 +453,7 @@ server.tool(
 // Tool: get_level_info (read-only)
 server.tool(
   'get_level_info',
-  'Lightweight summary of the open UEFN level: world name/path and live actor count (includes Scene Graph entities). Read-only. Use list_level_actors for the inventory.',
+  'How big is the open level? Read-only world name and live actor count. Use list_level_actors for the full inventory.',
   {},
   async () => runEditorTool(buildGetLevelInfo())
 );
@@ -450,7 +461,7 @@ server.tool(
 // Tool: ping_editor (read-only health)
 server.tool(
   'ping_editor',
-  'Game-thread health check: run a tiny snippet through the in-editor relay and return {ok, relay, python, world}. Richer than client_status (which only TCP-pings :8765). Requires the relay armed and UEFN open.',
+  'Is UEFN actually listening? Asks the live editor (not just a port) and returns {ok, relay, python, world}. Requires the relay armed.',
   {},
   async () => runEditorTool(buildPingEditor())
 );
@@ -531,7 +542,7 @@ server.tool(
 // Tool: set_actor_properties (MUTATING, batch)
 server.tool(
   'set_actor_properties',
-  'Set several editor properties on one actor in a single relay round-trip. MUTATING. Same coercion as set_actor_property (length-3 arrays → Vector/Rotator). Each property reports ok/error + before/after independently.',
+  'Tweak several Details-panel settings on one actor in one go. MUTATING. Same coercion as set_actor_property (length-3 arrays → Vector/Rotator). Each property reports ok/error independently.',
   {
     identifier: z.string().describe('Actor label, full object path, or internal name'),
     properties: z.record(z.string(), z.any()).describe('Property name → value map (e.g. {"hidden": true, "tags": "Foo"})'),
@@ -579,7 +590,7 @@ server.tool(
 // Tool: search_assets (read-only — broader than list_assets defaults)
 server.tool(
   'search_assets',
-  'Search the UEFN asset registry with community-style defaults: directory (default /Game), optional className (empty = any class), keyword, recursive. Read-only. list_assets remains the prop-oriented search (BlueprintGeneratedClass under /Game/Creative/Sets). Returns name/path/class/load_path.',
+  'Search the Fortnite/UEFN library (default /Game, any class). Read-only. Use list_assets when you want placeable creative props (CP_* under /Game/Creative/Sets). Returns name/path/class/load_path.',
   {
     directory: z.string().optional().describe('Package path to search under (default "/Game")'),
     className: z.string().optional().describe('Asset class filter (e.g. "Material", "StaticMesh"). Empty = any class'),
@@ -594,7 +605,7 @@ server.tool(
 // Tool: get_asset_info (read-only)
 server.tool(
   'get_asset_info',
-  'Look up one asset by package or object path (name, class, load_path, exists). Read-only. Use does_asset_exist for a cheap boolean.',
+  'What is this asset? Read-only name, class, and place-ready load_path. Use does_asset_exist for a cheap yes/no.',
   {
     assetPath: z.string().describe('Asset package or object path (e.g. "/Game/Creative/Sets/Glass/BuildingPieces/CP_Glass_Floor")'),
   },
@@ -604,7 +615,7 @@ server.tool(
 // Tool: get_selected_assets (read-only)
 server.tool(
   'get_selected_assets',
-  'List assets currently selected in the UEFN Content Browser. Read-only. Empty count means nothing is selected there.',
+  'What is highlighted in the Content Browser right now? Read-only. Empty count means nothing is picked there.',
   {},
   async () => runEditorTool(buildGetSelectedAssets())
 );
@@ -612,7 +623,7 @@ server.tool(
 // Tool: does_asset_exist (read-only)
 server.tool(
   'does_asset_exist',
-  'Check whether an asset exists at the given package/object path. Read-only.',
+  'Does this asset exist in the library? Read-only yes/no.',
   {
     assetPath: z.string().describe('Asset package or object path to probe'),
   },
@@ -622,7 +633,7 @@ server.tool(
 // Tool: rename_asset (MUTATING)
 server.tool(
   'rename_asset',
-  'Rename or move a *project-writable* asset (EditorAssetLibrary.rename_asset). MUTATING. Fortnite cooked content under /Game/Creative will typically fail — this is for assets you authored in the open project. Returns success + paths.',
+  'Rename or move an asset you authored in this project. MUTATING. Cooked Fortnite content under /Game/Creative will typically refuse — this is not for Epic library assets.',
   {
     oldPath: z.string().describe('Current asset path'),
     newPath: z.string().describe('New asset path'),
@@ -633,7 +644,7 @@ server.tool(
 // Tool: duplicate_asset (MUTATING)
 server.tool(
   'duplicate_asset',
-  'Duplicate a *project-writable* asset to a new path (EditorAssetLibrary.duplicate_asset). MUTATING. Not the same as duplicate_actor (which copies a placed level actor). Cooked Fortnite content usually cannot be duplicated into /Game.',
+  'Copy an asset you authored to a new path. MUTATING. Not duplicate_actor (that copies something already placed in the level). Cooked Fortnite content usually cannot be copied.',
   {
     sourcePath: z.string().describe('Source asset path'),
     destPath: z.string().describe('Destination asset path'),
@@ -645,7 +656,7 @@ server.tool(
 // Tool: delete_asset (MUTATING — destructive)
 server.tool(
   'delete_asset',
-  'Permanently delete a *project-writable* asset (EditorAssetLibrary.delete_asset). MUTATING and destructive. Do NOT point this at Fortnite cooked content. Prefer does_asset_exist first. This is not delete_actor (level actors).',
+  'Permanently delete an asset you authored. MUTATING and destructive. Do not point this at Fortnite library content. This is not delete_actor (placed level actors).',
   {
     assetPath: z.string().describe('Asset path to delete'),
   },
@@ -655,7 +666,7 @@ server.tool(
 // Tool: save_asset (MUTATING)
 server.tool(
   'save_asset',
-  'Save one dirty asset by path (EditorAssetLibrary.save_asset). MUTATING. For "save everything dirty, no modal" use save_editor instead.',
+  'Save this one dirty asset. MUTATING. To save the whole island silently (no blocking modal) use save_editor.',
   {
     assetPath: z.string().describe('Asset path to save'),
   },
@@ -665,7 +676,7 @@ server.tool(
 // Tool: take_screenshot (viewport capture so an agent can SEE the level)
 server.tool(
   'take_screenshot',
-  'Capture the live UEFN editor viewport as a high-res PNG so you can SEE the current level/content (placed devices, layout). Requires UEFN open + the relay armed. Returns the image inline.',
+  'Snap a viewport shot of the island — see placed devices and layout the way the editor camera sees them. Requires UEFN open + the relay armed. Frame first with look_at or set_viewport_camera. Returns the image inline.',
   {
     width: z.number().optional().describe('Width px (default 1280)'),
     height: z.number().optional().describe('Height px (default 720)'),
@@ -772,7 +783,7 @@ server.tool(
 // Tool: session_control (MUTATING — session/playtest lifecycle via editor hotkeys)
 server.tool(
   'session_control',
-  'Drive the UEFN session/playtest lifecycle by sending the bound editor HOTKEY via the Computer-Use bridge — reliable replacement for clicking the session toolbar (whose buttons move/relabel with session state). MUTATING. Actions: refresh_session (F5) and push_verse_only (F6) work out of the box; push_changes / launch_session / exit_session / start_game / stop_game need one-time keybinds in UEFN Editor Preferences → Keyboard Shortcuts (see docs/SESSION-HOTKEYS.md; override chords via UEFN_SESSION_HOTKEYS env JSON). The editor must have keyboard focus — cu_click its title bar first if unsure. Structural-change cycle: stop_game → push_changes → start_game; full fresh cook: exit_session → launch_session. Do NOT push Verse mid-game (known session-updater wedge).',
+  'Start, stop, launch, or refresh a playtest from the editor (Play-adjacent). MUTATING. Sends the bound hotkey — F5 refresh and F6 push-Verse-only work out of the box; launch_session / exit_session / start_game / stop_game / push_changes need one-time keybinds (docs/SESSION-HOTKEYS.md). Editor must have keyboard focus (cu_click the title bar first if unsure). Structural-change cycle: stop_game → push_changes → start_game. Full recook: exit_session → launch_session. Do not push Verse mid-game.',
   {
     action: z.enum(['refresh_session', 'push_verse_only', 'push_changes', 'launch_session', 'exit_session', 'start_game', 'stop_game']).describe('Session lifecycle action to trigger'),
   },

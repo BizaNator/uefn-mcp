@@ -36,8 +36,8 @@ ingest here.
    **Mandatory after placements:** otherwise UEFN pops a "Select Content to Save"
    MODAL that blocks the game thread and freezes the relay. Saving is safe even
    during a Verse compile run (level/content packages are independent of Verse).
-5. **Frame + screenshot** — `set_viewport_camera` (or `select_actors` +
-   `focus_selected`) then `take_screenshot` from 2–3 angles.
+5. **Frame + screenshot** — `look_at` the actors (or `set_viewport_camera`)
+   then `take_screenshot` from 2–3 angles.
 6. **Keep screenshots local** (`UEFN_SHOTS_DIR` / the tool return). Publishing
    them into the Verse Island corpus is a hosted-MCP / site step, not this package.
 
@@ -58,7 +58,7 @@ ingest here.
 `set_actor_transform`, `set_actor_property`, `set_actor_properties`,
 `duplicate_actor`, `set_actor_folder`, `save_editor`, `take_screenshot`,
 `list_level_actors`, `get_actor_details`, `select_actors`, `focus_selected`,
-`get_viewport_camera`, `set_viewport_camera`.
+`look_at`, `get_viewport_camera`, `set_viewport_camera`, `session_control`.
 
 ## Coexistence / safety
 - Only ONE `compile_project` at a time — don't compile while a corpus/compile run

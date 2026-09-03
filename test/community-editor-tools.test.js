@@ -9,6 +9,7 @@ import {
   buildGetSelectedActors,
   buildSelectActors,
   buildFocusSelected,
+  buildLookAt,
   buildDeleteActors,
   buildSpawnActorClass,
   buildGetViewportCamera,
@@ -64,6 +65,17 @@ describe('VISL-427 selection / camera / health builders', () => {
     has(src, 'get_selected_level_actors');
     has(src, 'set_level_viewport_camera_info');
     has(src, 'No actors selected');
+  });
+
+  it('look_at selects named actors then frames; empty ids reuse focus_selected', () => {
+    const named = buildLookAt({ identifiers: ['Button"1', 'Ramp'] });
+    has(named, 'set_selected_level_actors');
+    has(named, 'set_level_viewport_camera_info');
+    has(named, JSON.stringify('Button"1'));
+    has(named, 'None of those actors are in the level');
+    const current = buildLookAt({});
+    has(current, 'No actors selected');
+    has(current, 'get_selected_level_actors');
   });
 
   it('delete_actors batches identifiers and reports missing', () => {
@@ -177,6 +189,8 @@ describe('generated snippets are valid Python', () => {
     buildGetSelectedActors(),
     buildSelectActors({ identifiers: ['A'] }),
     buildFocusSelected(),
+    buildLookAt({ identifiers: ['A'] }),
+    buildLookAt({}),
     buildDeleteActors({ identifiers: ['A', 'B'] }),
     buildSpawnActorClass({ actorClass: 'CameraActor', label: 'Cam' }),
     buildSpawnActorClass({ actorClass: 'not a class!' }),
