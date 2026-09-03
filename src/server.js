@@ -25,6 +25,17 @@ import {
   buildGetSceneGraph,
   buildDeleteActor,
   buildCheckValidation,
+  buildGetSelectedActors,
+  buildSelectActors,
+  buildFocusSelected,
+  buildLookAt,
+  buildDeleteActors,
+  buildSpawnActorClass,
+  buildGetViewportCamera,
+  buildSetViewportCamera,
+  buildGetProjectInfo,
+  buildGetLevelInfo,
+  buildPingEditor,
 } from './editor-tools.js';
 import {
   buildListAssets,
@@ -34,6 +45,15 @@ import {
   buildDuplicateActor,
   buildSetActorFolder,
   buildSaveEditor,
+  buildSetActorProperties,
+  buildGetSelectedAssets,
+  buildGetAssetInfo,
+  buildDoesAssetExist,
+  buildRenameAsset,
+  buildDuplicateAsset,
+  buildDeleteAsset,
+  buildSaveAsset,
+  buildSearchAssets,
 } from './asset-tools.js';
 import { renderDeviceThumbnails } from './device-icons.js';
 import { captureDeviceDetailsPanels } from './device-panels.js';
@@ -340,6 +360,112 @@ server.tool(
   async ({ identifier }) => runEditorTool(buildDeleteActor({ identifier }))
 );
 
+// Tool: delete_actors (MUTATING, batch)
+server.tool(
+  'delete_actors',
+  'Remove several placed actors at once (by Outliner name). MUTATING. Prefer this over looping delete_actor. Returns what was deleted and what was not found.',
+  {
+    identifiers: z.array(z.string()).min(1).describe('Actor labels, paths, or internal names to delete'),
+  },
+  async ({ identifiers }) => runEditorTool(buildDeleteActors({ identifiers }))
+);
+
+// Tool: get_selected_actors (read-only)
+server.tool(
+  'get_selected_actors',
+  'What is selected in the viewport / Outliner right now? Read-only. Empty count means nothing is picked.',
+  {},
+  async () => runEditorTool(buildGetSelectedActors())
+);
+
+// Tool: select_actors (MUTATING — editor selection only, not the level)
+server.tool(
+  'select_actors',
+  'Click these in the Outliner — select actors by name without changing the level. MUTATING (selection only). Set addToSelection=true to add to the current pick.',
+  {
+    identifiers: z.array(z.string()).min(1).describe('Actor labels, paths, or internal names to select'),
+    addToSelection: z.boolean().optional().describe('Add to the current selection instead of replacing it (default false)'),
+  },
+  async ({ identifiers, addToSelection }) =>
+    runEditorTool(buildSelectActors({ identifiers, addToSelection }))
+);
+
+// Tool: focus_selected (MUTATING — viewport camera)
+server.tool(
+  'focus_selected',
+  'Frame the shot on whatever is selected — the editor F key. MUTATING (camera only). Errors if nothing is picked; use look_at to name actors in one step.',
+  {},
+  async () => runEditorTool(buildFocusSelected())
+);
+
+// Tool: look_at (MUTATING — selection + camera)
+server.tool(
+  'look_at',
+  'Show me these — select the named actors and swing the editor camera onto them in one move. MUTATING (selection + camera, not the level). Omit identifiers to frame whatever is already selected (same as focus_selected). Then take_screenshot.',
+  {
+    identifiers: z.array(z.string()).optional().describe('Actor labels, paths, or names to pick and frame. Omit to frame the current selection.'),
+  },
+  async ({ identifiers }) => runEditorTool(buildLookAt({ identifiers }))
+);
+
+// Tool: spawn_actor_class (MUTATING)
+server.tool(
+  'spawn_actor_class',
+  'Drop a light, camera, or other engine actor into the island (PointLight, DirectionalLight, CameraActor, SceneCapture2D, …). MUTATING. This is not place_device / place_prop — those take Fortnite content paths. Do not pass a raw StaticMesh path (fails validation).',
+  {
+    actorClass: z.string().describe('Engine class name, e.g. "PointLight", "CameraActor"'),
+    location: z.array(z.number()).length(3).optional().describe('World location [x, y, z] (default [0,0,0])'),
+    rotation: z.array(z.number()).length(3).optional().describe('Rotation [pitch, yaw, roll] in degrees (default [0,0,0])'),
+    label: z.string().optional().describe('Optional actor label to assign'),
+  },
+  async ({ actorClass, location, rotation, label }) =>
+    runEditorTool(buildSpawnActorClass({ actorClass, location, rotation, label }), 60)
+);
+
+// Tool: get_viewport_camera (read-only)
+server.tool(
+  'get_viewport_camera',
+  'Where is the editor camera right now? Read-only location [x,y,z] and rotation [pitch,yaw,roll]. Pair with set_viewport_camera or look_at before take_screenshot.',
+  {},
+  async () => runEditorTool(buildGetViewportCamera())
+);
+
+// Tool: set_viewport_camera (MUTATING — camera only)
+server.tool(
+  'set_viewport_camera',
+  'Park the editor camera here for the next screenshot. MUTATING (camera only — does not change the island). Omit location or rotation to keep that part.',
+  {
+    location: z.array(z.number()).length(3).optional().describe('World location [x, y, z]'),
+    rotation: z.array(z.number()).length(3).optional().describe('Rotation [pitch, yaw, roll] in degrees'),
+  },
+  async ({ location, rotation }) =>
+    runEditorTool(buildSetViewportCamera({ location, rotation }))
+);
+
+// Tool: get_project_info (read-only)
+server.tool(
+  'get_project_info',
+  'Which island/project is open? Read-only name, folder, and current world from the live editor — proof UEFN is actually listening.',
+  {},
+  async () => runEditorTool(buildGetProjectInfo())
+);
+
+// Tool: get_level_info (read-only)
+server.tool(
+  'get_level_info',
+  'How big is the open level? Read-only world name and live actor count. Use list_level_actors for the full inventory.',
+  {},
+  async () => runEditorTool(buildGetLevelInfo())
+);
+
+// Tool: ping_editor (read-only health)
+server.tool(
+  'ping_editor',
+  'Is UEFN actually listening? Asks the live editor (not just a port) and returns {ok, relay, python, world}. Requires the relay armed.',
+  {},
+  async () => runEditorTool(buildPingEditor())
+);
+
 // Tool: check_validation (read-only)
 server.tool(
   'check_validation',
@@ -413,6 +539,18 @@ server.tool(
     runEditorTool(buildSetActorProperty({ identifier, property, value }))
 );
 
+// Tool: set_actor_properties (MUTATING, batch)
+server.tool(
+  'set_actor_properties',
+  'Tweak several Details-panel settings on one actor in one go. MUTATING. Same coercion as set_actor_property (length-3 arrays → Vector/Rotator). Each property reports ok/error independently.',
+  {
+    identifier: z.string().describe('Actor label, full object path, or internal name'),
+    properties: z.record(z.string(), z.any()).describe('Property name → value map (e.g. {"hidden": true, "tags": "Foo"})'),
+  },
+  async ({ identifier, properties }) =>
+    runEditorTool(buildSetActorProperties({ identifier, properties }))
+);
+
 // Tool: duplicate_actor (MUTATING)
 server.tool(
   'duplicate_actor',
@@ -449,10 +587,96 @@ server.tool(
     runEditorTool(buildSaveEditor({ saveMapPackages, saveContentPackages }))
 );
 
+// Tool: search_assets (read-only — broader than list_assets defaults)
+server.tool(
+  'search_assets',
+  'Search the Fortnite/UEFN library (default /Game, any class). Read-only. Use list_assets when you want placeable creative props (CP_* under /Game/Creative/Sets). Returns name/path/class/load_path.',
+  {
+    directory: z.string().optional().describe('Package path to search under (default "/Game")'),
+    className: z.string().optional().describe('Asset class filter (e.g. "Material", "StaticMesh"). Empty = any class'),
+    keyword: z.string().optional().describe('Case-insensitive substring matched against asset name or path'),
+    recursive: z.boolean().optional().describe('Include subdirectories (default true)'),
+    limit: z.number().optional().describe('Max assets to return (default 50)'),
+  },
+  async ({ directory, className, keyword, recursive, limit }) =>
+    runEditorTool(buildSearchAssets({ directory, className, keyword, recursive, limit }), 90)
+);
+
+// Tool: get_asset_info (read-only)
+server.tool(
+  'get_asset_info',
+  'What is this asset? Read-only name, class, and place-ready load_path. Use does_asset_exist for a cheap yes/no.',
+  {
+    assetPath: z.string().describe('Asset package or object path (e.g. "/Game/Creative/Sets/Glass/BuildingPieces/CP_Glass_Floor")'),
+  },
+  async ({ assetPath }) => runEditorTool(buildGetAssetInfo({ assetPath }))
+);
+
+// Tool: get_selected_assets (read-only)
+server.tool(
+  'get_selected_assets',
+  'What is highlighted in the Content Browser right now? Read-only. Empty count means nothing is picked there.',
+  {},
+  async () => runEditorTool(buildGetSelectedAssets())
+);
+
+// Tool: does_asset_exist (read-only)
+server.tool(
+  'does_asset_exist',
+  'Does this asset exist in the library? Read-only yes/no.',
+  {
+    assetPath: z.string().describe('Asset package or object path to probe'),
+  },
+  async ({ assetPath }) => runEditorTool(buildDoesAssetExist({ assetPath }))
+);
+
+// Tool: rename_asset (MUTATING)
+server.tool(
+  'rename_asset',
+  'Rename or move an asset you authored in this project. MUTATING. Cooked Fortnite content under /Game/Creative will typically refuse — this is not for Epic library assets.',
+  {
+    oldPath: z.string().describe('Current asset path'),
+    newPath: z.string().describe('New asset path'),
+  },
+  async ({ oldPath, newPath }) => runEditorTool(buildRenameAsset({ oldPath, newPath }))
+);
+
+// Tool: duplicate_asset (MUTATING)
+server.tool(
+  'duplicate_asset',
+  'Copy an asset you authored to a new path. MUTATING. Not duplicate_actor (that copies something already placed in the level). Cooked Fortnite content usually cannot be copied.',
+  {
+    sourcePath: z.string().describe('Source asset path'),
+    destPath: z.string().describe('Destination asset path'),
+  },
+  async ({ sourcePath, destPath }) =>
+    runEditorTool(buildDuplicateAsset({ sourcePath, destPath }))
+);
+
+// Tool: delete_asset (MUTATING — destructive)
+server.tool(
+  'delete_asset',
+  'Permanently delete an asset you authored. MUTATING and destructive. Do not point this at Fortnite library content. This is not delete_actor (placed level actors).',
+  {
+    assetPath: z.string().describe('Asset path to delete'),
+  },
+  async ({ assetPath }) => runEditorTool(buildDeleteAsset({ assetPath }))
+);
+
+// Tool: save_asset (MUTATING)
+server.tool(
+  'save_asset',
+  'Save this one dirty asset. MUTATING. To save the whole island silently (no blocking modal) use save_editor.',
+  {
+    assetPath: z.string().describe('Asset path to save'),
+  },
+  async ({ assetPath }) => runEditorTool(buildSaveAsset({ assetPath }))
+);
+
 // Tool: take_screenshot (viewport capture so an agent can SEE the level)
 server.tool(
   'take_screenshot',
-  'Capture the live UEFN editor viewport as a high-res PNG so you can SEE the current level/content (placed devices, layout). Requires UEFN open + the relay armed. Returns the image inline.',
+  'Snap a viewport shot of the island — see placed devices and layout the way the editor camera sees them. Requires UEFN open + the relay armed. Frame first with look_at or set_viewport_camera. Returns the image inline.',
   {
     width: z.number().optional().describe('Width px (default 1280)'),
     height: z.number().optional().describe('Height px (default 720)'),
@@ -559,7 +783,7 @@ server.tool(
 // Tool: session_control (MUTATING — session/playtest lifecycle via editor hotkeys)
 server.tool(
   'session_control',
-  'Drive the UEFN session/playtest lifecycle by sending the bound editor HOTKEY via the Computer-Use bridge — reliable replacement for clicking the session toolbar (whose buttons move/relabel with session state). MUTATING. Actions: refresh_session (F5) and push_verse_only (F6) work out of the box; push_changes / launch_session / exit_session / start_game / stop_game need one-time keybinds in UEFN Editor Preferences → Keyboard Shortcuts (see docs/SESSION-HOTKEYS.md; override chords via UEFN_SESSION_HOTKEYS env JSON). The editor must have keyboard focus — cu_click its title bar first if unsure. Structural-change cycle: stop_game → push_changes → start_game; full fresh cook: exit_session → launch_session. Do NOT push Verse mid-game (known session-updater wedge).',
+  'Start, stop, launch, or refresh a playtest from the editor (Play-adjacent). MUTATING. Sends the bound hotkey — F5 refresh and F6 push-Verse-only work out of the box; launch_session / exit_session / start_game / stop_game / push_changes need one-time keybinds (docs/SESSION-HOTKEYS.md). Editor must have keyboard focus (cu_click the title bar first if unsure). Structural-change cycle: stop_game → push_changes → start_game. Full recook: exit_session → launch_session. Do not push Verse mid-game.',
   {
     action: z.enum(['refresh_session', 'push_verse_only', 'push_changes', 'launch_session', 'exit_session', 'start_game', 'stop_game']).describe('Session lifecycle action to trigger'),
   },

@@ -33,13 +33,17 @@ Every MCP tool, skill, and `client/` script is classified here. **CLIENT** stays
 | `push_verse_changes` | CLIENT | Hot-reload via `:1962` |
 | `run_editor_python` | CLIENT | In-editor `unreal` API via relay |
 | `list_level_actors` `get_actor_details` `get_scene_graph` | CLIENT | Scene inspect |
-| `list_device_classes` `place_device` `delete_actor` | CLIENT | Device place/remove |
-| `set_actor_transform` `get_actor_properties` `set_actor_property` | CLIENT | Actor edit |
-| `check_validation` `save_editor` | CLIENT | Validate / persist |
-| `list_assets` `place_prop` `duplicate_actor` `set_actor_folder` | CLIENT | Props / outliner |
-| `take_screenshot` | CLIENT | Viewport PNG |
+| `get_selected_actors` `select_actors` `focus_selected` `look_at` | CLIENT | What's picked / frame the shot |
+| `list_device_classes` `place_device` `spawn_actor_class` `delete_actor` `delete_actors` | CLIENT | Place devices, lights, cameras; remove |
+| `set_actor_transform` `get_actor_properties` `set_actor_property` `set_actor_properties` | CLIENT | Move and tweak placed actors |
+| `get_viewport_camera` `set_viewport_camera` | CLIENT | Park the editor camera |
+| `get_project_info` `get_level_info` `ping_editor` | CLIENT | Is the editor listening / which island |
+| `check_validation` `save_editor` | CLIENT | Is the island valid / save it |
+| `list_assets` `search_assets` `place_prop` `duplicate_actor` `set_actor_folder` | CLIENT | Browse and place Fortnite props |
+| `get_asset_info` `get_selected_assets` `does_asset_exist` `rename_asset` `duplicate_asset` `delete_asset` `save_asset` | CLIENT | Content Browser library ops |
+| `take_screenshot` | CLIENT | Snap a viewport shot |
 | `cu_screenshot` `cu_click` `cu_move` `cu_type` `cu_key` `cu_hotkey` `cu_scroll` `cu_drag` | CLIENT | Desktop CU bridge `:8766` |
-| `session_control` | CLIENT | Playtest lifecycle hotkeys |
+| `session_control` | CLIENT | Start / stop / refresh a playtest |
 | `render_device_thumbnail` `capture_device_details_panel` | CLIENT | Capture locally; NAS copy is optional outbound, not required |
 | `search_digest` `get_symbol` `list_members` `list_modules` `validate_symbol` `list_devices` | CLIENT | **VISL-277** local SQLite from this install’s digests |
 | `client_status` | CLIENT | Setup-skill verification packed as a tool |
@@ -105,6 +109,13 @@ so it cannot replace the relay, but it DOES provide things uefn-mcp cannot —
 See [skills/epic-valkyrie-mcp/SKILL.md](skills/epic-valkyrie-mcp/SKILL.md) for connecting it
 (including the port trap that makes it return 500s while the editor log looks healthy) and a
 table of which server to use for which job.
+
+A separate community stdio server, [KirChuvakov/uefn-mcp-server](https://github.com/KirChuvakov/uefn-mcp-server)
+(MIT), was audited against this client. Useful editor contracts (selection, viewport
+camera, lights/cameras, Content Browser) were cherry-picked onto **this** relay —
+we did not vendor their listener. Maker catalog + gap table:
+[docs/COMMUNITY-UEFN-MCP.md](docs/COMMUNITY-UEFN-MCP.md).
+Inspired by / compared with kirchuvakov/uefn-mcp-server (MIT).
 
 ---
 
