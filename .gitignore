@@ -9,3 +9,5 @@ __pycache__/
 client/worker.env
 client/run_worker.cmd
 .digest-db/
+hosted-mcp-oauth.json
+*.oauth.json

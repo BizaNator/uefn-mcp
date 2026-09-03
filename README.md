@@ -47,7 +47,7 @@ Every MCP tool, skill, and `client/` script is classified here. **CLIENT** stays
 | `render_device_thumbnail` `capture_device_details_panel` | CLIENT | Capture locally; NAS copy is optional outbound, not required |
 | `search_digest` `get_symbol` `list_members` `list_modules` `validate_symbol` `list_devices` | CLIENT | **VISL-277** local SQLite from this install’s digests |
 | `client_status` | CLIENT | Setup-skill verification packed as a tool |
-| `search_hosted_kb` `call_hosted_mcp` | SERVER client | **VISL-128** HTTP client. `HOSTED_MCP_URL` defaults to `https://uefnmcp.com/mcp`. Set `HOSTED_MCP_KEY` (`uefn_sk_*`) in this same stdio env. |
+| `search_hosted_kb` `call_hosted_mcp` | SERVER client | **VISL-128 / VISL-432** HTTP client. `HOSTED_MCP_URL` defaults to `https://uefnmcp.com/mcp`. Sign in once via the system browser; `HOSTED_MCP_KEY` is a CI/override. |
 
 ### Skills
 
@@ -84,17 +84,19 @@ Every MCP tool, skill, and `client/` script is classified here. **CLIENT** stays
         │  HTTP  POST { tool, arguments }
         ▼
      HOSTED_MCP_URL  (default https://uefnmcp.com/mcp)
-        Authorization: Bearer HOSTED_MCP_KEY  (uefn_sk_*)
-           │
+        Authorization: Bearer <MCP access token>
+           │                 (or HOSTED_MCP_KEY if set — CI/override)
            ▼
      hosted knowledge MCP  — docs / API search / corpus
 ```
 
-**One install.** Register a single stdio server (`node index.js`) with project env plus `HOSTED_MCP_KEY`. Cloud grounding (`search_hosted_kb` / `call_hosted_mcp`) is included — do **not** add a second `mcpServers` remote entry for uefnmcp.com. Paste a `uefn_sk_*` key from [uefnmcp.com](https://uefnmcp.com) into that same config (or leave it unset; hosted tools then tell you the key is missing). Override `HOSTED_MCP_URL` only for a custom endpoint, or set it empty to disable.
+**One install.** Register a single stdio server (`node index.js`) with project env. Cloud grounding (`search_hosted_kb` / `call_hosted_mcp`) is included — do **not** add a second `mcpServers` remote entry for uefnmcp.com. **Sign in once:** the first hosted call opens the system browser for Discord/OpenAuth (MCP OAuth 2.1 + PKCE). The native client listens on `http://127.0.0.1:<ephemeral-port>/callback` and stores refresh + access tokens under the user profile (not this repo). Later calls refresh silently. `HOSTED_MCP_KEY` (`uefn_sk_*`) remains a CI/override. Override `HOSTED_MCP_URL` only for a custom endpoint, or set it empty to disable.
+
+If OAuth is not live yet (hosted discovery returns 503 / `OAUTH_KV` missing), hosted tools fail with a clear hint — they do **not** POST an empty Bearer key.
 
 **Local digest tools work offline** and are the authority for “does this symbol exist on *this* editor.”
 
-`compile_project` may attach `hostedKb` hints on unknown-identifier errors when a key is set. Failure of the remote call never fails the compile.
+`compile_project` may attach `hostedKb` hints on unknown-identifier errors when a key or a stored OAuth session exists. Failure of the remote call never fails the compile. Compile never opens a browser.
 
 Cloud-only (no UEFN, connect the MCP client straight to `https://uefnmcp.com/mcp`) is optional/advanced — you lose compile and editor tools.
 
@@ -153,7 +155,7 @@ Register as **one stdio** server on the **same machine as UEFN**. Cloud groundin
 claude mcp add uefn-mcp -- node "C:/GameDev/tools/uefn-mcp/index.js"
 ```
 
-Cursor / Claude Desktop `mcp.json` (same idea — one server, env for project + hosted key):
+Cursor / Claude Desktop `mcp.json` (same idea — one server, project env only):
 
 ```json
 {
@@ -163,15 +165,14 @@ Cursor / Claude Desktop `mcp.json` (same idea — one server, env for project + 
       "args": ["C:/GameDev/tools/uefn-mcp/index.js"],
       "env": {
         "UEFN_PROJECT_PATH": "C:/GameDev/UEFN/MyIsland",
-        "UEFN_PROJECT_ROOT": "C:/GameDev/UEFN/MyIsland/Content/Verse",
-        "HOSTED_MCP_KEY": "uefn_sk_..."
+        "UEFN_PROJECT_ROOT": "C:/GameDev/UEFN/MyIsland/Content/Verse"
       }
     }
   }
 }
 ```
 
-`HOSTED_MCP_URL` defaults to `https://uefnmcp.com/mcp`. Paste the `uefn_sk_*` key from [uefnmcp.com](https://uefnmcp.com) once into `HOSTED_MCP_KEY`.
+`HOSTED_MCP_URL` defaults to `https://uefnmcp.com/mcp`. **Sign in once** on the first `search_hosted_kb` / `call_hosted_mcp` — the system browser opens for Discord/OpenAuth. Loopback redirect is `http://127.0.0.1:<ephemeral-port>/callback`. Optional: set `HOSTED_MCP_KEY` (`uefn_sk_*`) as a CI/override instead of OAuth.
 
 ---
 
@@ -216,7 +217,8 @@ npm run smoke:offline       # syntax + tool registration only
 | `CU_BRIDGE_HOST` / `PORT` | `127.0.0.1` / `8766` | Computer-Use bridge |
 | `UEFN_SHOTS_DIR` | `%LOCALAPPDATA%/uefn-mcp` related | Screenshot output |
 | `HOSTED_MCP_URL` | `https://uefnmcp.com/mcp` | Hosted knowledge `/mcp`. Empty disables. Override only for a custom endpoint. |
-| `HOSTED_MCP_KEY` | | Bearer token (`uefn_sk_*`). Same stdio env — not a second MCP server. |
+| `HOSTED_MCP_KEY` | | Optional CI/override Bearer (`uefn_sk_*`). Default is first-run OAuth sign-in. |
+| `HOSTED_MCP_OAUTH_STORE` | user profile (`%LOCALAPPDATA%/uefn-mcp/hosted-mcp-oauth.json` on Windows) | Where refresh + access tokens are stored. Not the git repo. |
 | `BROKER_URL` / `BROKER_SECRET` | | Client compile worker outbound poll |
 | `DIGEST_DIR_WIN` | | Worker digest upload root |
 | `UEFN_DIGEST_DIR` | | Local digest discovery root |
@@ -228,7 +230,7 @@ Remote editor over SSH: **`docs/REMOTE-EDITOR-OVER-SSH.md`**.
 ## Build-Fix-Rebuild Workflow
 
 1. **Exact API check (offline)** — `get_symbol` / `search_digest` against this install.
-2. **Semantic help** — `search_hosted_kb` (included; needs `HOSTED_MCP_KEY`).
+2. **Semantic help** — `search_hosted_kb` (included; sign in once, or set `HOSTED_MCP_KEY` for CI).
 3. **Write** Verse.
 4. **`compile_project`** (or `Ctrl+Shift+B`).
 5. **`watch_build` / `get_verse_errors` / `get_build_status`**.
@@ -290,6 +292,7 @@ uefn-mcp/
   src/server.js               # All MCP tool registration
   src/digest-db.js            # Node wrapper → client/local_digest_db.py
   src/hosted-mcp-client.js    # Thin HTTP client to hosted /mcp (default uefnmcp.com)
+  src/hosted-mcp-oauth.js     # VISL-432 first-run OAuth 2.1 + PKCE + token store
   src/client-status.js         # Setup verification tool
   src/get-selected-actors.js   # One file per editor/library tool (plus siblings)
   client/

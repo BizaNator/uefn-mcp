@@ -219,8 +219,9 @@ server.tool(
         buildState: client.buildState,
         logs: client.logs,
       };
-      // VISL-128: optional remote KB hints on unknown-identifier errors.
-      // Never imports Vectorize; no-op without a HOSTED_MCP_KEY.
+      // VISL-128 / VISL-432: optional remote KB hints on unknown-identifier
+      // errors. Never imports Vectorize; no-op without a key or stored OAuth
+      // session. Does not open a browser during compile.
       if (numErrors > 0) {
         const hints = await hostedHintsForCompileErrors(client.logs || []);
         if (hints) out.hostedKb = hints;
@@ -950,7 +951,7 @@ server.tool(
 
 server.tool(
   'search_hosted_kb',
-  'REMOTE CLIENT for the hosted knowledge MCP (semantic search, guides, corpus). Defaults to https://uefnmcp.com/mcp. Set HOSTED_MCP_KEY (uefn_sk_*) in this same stdio server env — do not add a second mcpServers entry. For exact live-API existence use search_digest / get_symbol.',
+  'REMOTE CLIENT for the hosted knowledge MCP (semantic search, guides, corpus). Defaults to https://uefnmcp.com/mcp. First call signs in via the system browser (Discord/OpenAuth); HOSTED_MCP_KEY is a CI/override. Do not add a second mcpServers entry. For exact live-API existence use search_digest / get_symbol.',
   {
     query: z.string().describe('Natural-language or keyword query for the hosted KB'),
   },
@@ -962,7 +963,7 @@ server.tool(
 
 server.tool(
   'call_hosted_mcp',
-  'REMOTE CLIENT: forward one tool call to the hosted /mcp (defaults to https://uefnmcp.com/mcp). Set HOSTED_MCP_KEY (uefn_sk_*) in this same stdio server env. Use for corpus tools that must not be implemented here. Cloud-only (no local UEFN) is optional/advanced.',
+  'REMOTE CLIENT: forward one tool call to the hosted /mcp (defaults to https://uefnmcp.com/mcp). First call signs in via the system browser; HOSTED_MCP_KEY is a CI/override. Use for corpus tools that must not be implemented here. Cloud-only (no local UEFN) is optional/advanced.',
   {
     tool: z.string().describe('Hosted tool name'),
     args: z.record(z.string(), z.unknown()).optional().describe('Arguments for the hosted tool'),

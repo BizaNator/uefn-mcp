@@ -9,7 +9,7 @@ Drive the live UEFN editor via uefn-mcp's `run_editor_python` relay + the
 asset/device/screenshot tools to assemble a small themed scene, save it, and
 screenshot it. This is the repeatable **client** loop — don't re-derive it.
 Attaching shots to a hosted article is a hosted-MCP step (`call_hosted_mcp`
-on this same stdio server; needs `HOSTED_MCP_KEY`). Do not implement the
+on this same stdio server; sign in once via the system browser). Do not implement the
 corpus ingest here. Do not add a second remote MCP server.
 
 ## Prereqs (one-time per editor session)
