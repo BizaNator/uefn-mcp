@@ -25,17 +25,6 @@ import {
   buildGetSceneGraph,
   buildDeleteActor,
   buildCheckValidation,
-  buildGetSelectedActors,
-  buildSelectActors,
-  buildFocusSelected,
-  buildLookAt,
-  buildDeleteActors,
-  buildSpawnActorClass,
-  buildGetViewportCamera,
-  buildSetViewportCamera,
-  buildGetProjectInfo,
-  buildGetLevelInfo,
-  buildPingEditor,
 } from './editor-tools.js';
 import {
   buildListAssets,
@@ -45,16 +34,27 @@ import {
   buildDuplicateActor,
   buildSetActorFolder,
   buildSaveEditor,
-  buildSetActorProperties,
-  buildGetSelectedAssets,
-  buildGetAssetInfo,
-  buildDoesAssetExist,
-  buildRenameAsset,
-  buildDuplicateAsset,
-  buildDeleteAsset,
-  buildSaveAsset,
-  buildSearchAssets,
 } from './asset-tools.js';
+import { buildGetSelectedActors } from './get-selected-actors.js';
+import { buildSelectActors } from './select-actors.js';
+import { buildFocusSelected } from './focus-selected.js';
+import { buildLookAt } from './look-at.js';
+import { buildDeleteActors } from './delete-actors.js';
+import { buildSpawnActorClass } from './spawn-actor-class.js';
+import { buildGetViewportCamera } from './get-viewport-camera.js';
+import { buildSetViewportCamera } from './set-viewport-camera.js';
+import { buildGetProjectInfo } from './get-project-info.js';
+import { buildGetLevelInfo } from './get-level-info.js';
+import { buildPingEditor } from './ping-editor.js';
+import { buildSetActorProperties } from './set-actor-properties.js';
+import { buildGetSelectedAssets } from './get-selected-assets.js';
+import { buildGetAssetInfo } from './get-asset-info.js';
+import { buildDoesAssetExist } from './does-asset-exist.js';
+import { buildRenameAsset } from './rename-asset.js';
+import { buildDuplicateAsset } from './duplicate-asset.js';
+import { buildDeleteAsset } from './delete-asset.js';
+import { buildSaveAsset } from './save-asset.js';
+import { buildSearchAssets } from './search-assets.js';
 import { renderDeviceThumbnails } from './device-icons.js';
 import { captureDeviceDetailsPanels } from './device-panels.js';
 import { CONFIG } from './config.js';
@@ -220,7 +220,7 @@ server.tool(
         logs: client.logs,
       };
       // VISL-128: optional remote KB hints on unknown-identifier errors.
-      // Never imports Vectorize; no-op when HOSTED_MCP_URL is unset.
+      // Never imports Vectorize; no-op without a HOSTED_MCP_KEY.
       if (numErrors > 0) {
         const hints = await hostedHintsForCompileErrors(client.logs || []);
         if (hints) out.hostedKb = hints;
@@ -950,7 +950,7 @@ server.tool(
 
 server.tool(
   'search_hosted_kb',
-  'REMOTE CLIENT for the hosted Verse Island knowledge MCP (semantic search, guides, corpus). Does not run Vectorize or vi-site-worker in this process. Requires HOSTED_MCP_URL. For exact live-API existence use search_digest / get_symbol.',
+  'REMOTE CLIENT for the hosted knowledge MCP (semantic search, guides, corpus). Defaults to https://uefnmcp.com/mcp. Set HOSTED_MCP_KEY (uefn_sk_*) in this same stdio server env — do not add a second mcpServers entry. For exact live-API existence use search_digest / get_symbol.',
   {
     query: z.string().describe('Natural-language or keyword query for the hosted KB'),
   },
@@ -962,7 +962,7 @@ server.tool(
 
 server.tool(
   'call_hosted_mcp',
-  'REMOTE CLIENT: forward one tool call to the hosted /mcp (HOSTED_MCP_URL). Stub when unset. Use for Verse Island corpus tools that must not be implemented here.',
+  'REMOTE CLIENT: forward one tool call to the hosted /mcp (defaults to https://uefnmcp.com/mcp). Set HOSTED_MCP_KEY (uefn_sk_*) in this same stdio server env. Use for corpus tools that must not be implemented here. Cloud-only (no local UEFN) is optional/advanced.',
   {
     tool: z.string().describe('Hosted tool name'),
     args: z.record(z.string(), z.unknown()).optional().describe('Arguments for the hosted tool'),

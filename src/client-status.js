@@ -10,7 +10,12 @@ import { homedir } from 'os';
 import { join } from 'path';
 import { CONFIG } from './config.js';
 import { discoverDigests, digestProjectName } from './digest-db.js';
-import { hostedMcpConfigured } from './hosted-mcp-client.js';
+import {
+  hostedMcpConfigured,
+  hostedMcpKeyPresent,
+  resolveHostedMcpUrl,
+  DEFAULT_HOSTED_MCP_URL,
+} from './hosted-mcp-client.js';
 
 function ping(host, port, timeoutMs = 800) {
   return new Promise((resolve) => {
@@ -52,7 +57,7 @@ export async function clientStatus(opts = {}) {
     ping(CONFIG.verseWorkflow.host, CONFIG.verseWorkflow.port),
   ]);
 
-  const hostedUrl = process.env.HOSTED_MCP_URL || '';
+  const hostedUrl = resolveHostedMcpUrl();
   return {
     role: 'client',
     machine: {
@@ -69,7 +74,9 @@ export async function clientStatus(opts = {}) {
     hostedMcp: {
       configured: hostedMcpConfigured(hostedUrl),
       url: hostedUrl || null,
-      note: 'Remote only. This package does not host Vectorize or verseisland.com/mcp-api.',
+      keyPresent: hostedMcpKeyPresent(),
+      defaultUrl: DEFAULT_HOSTED_MCP_URL,
+      note: 'Cloud grounding rides on this stdio server. Paste HOSTED_MCP_KEY (uefn_sk_*) in the same MCP env — do not add a second mcpServers entry. HOSTED_MCP_URL defaults to https://uefnmcp.com/mcp.',
     },
     clientWorker: {
       workerEnvPresent: workerEnv,

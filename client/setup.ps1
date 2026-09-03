@@ -393,8 +393,14 @@ Write-Host @"
   The editor itself hosts the Verse Workflow Server -> 127.0.0.1:1962 (compile_project / push_verse_changes).
   The UEFN-Watchdog task self-heals crashes every 3 min (relaunch ~60s, token auto-auth from cached Epic creds).
 
+  ONE stdio MCP server (node <repo>\index.js) — cloud grounding is included.
+  Do NOT add a second mcpServers remote entry for uefnmcp.com.
+  Paste HOSTED_MCP_KEY (uefn_sk_*) from https://uefnmcp.com into that same env.
+
   uefn-mcp env (set in your MCP client when none of the defaults fit):
+    UEFN_PROJECT_PATH = $ProjectPath
     UEFN_PROJECT_ROOT = $ProjectPath\Content\Verse\   (or ...\Plugins\<Plugin>\Content\Verse\)
+    HOSTED_MCP_KEY    = uefn_sk_...   (same config; HOSTED_MCP_URL defaults to https://uefnmcp.com/mcp)
     VERSE_WORKFLOW_HOST=127.0.0.1  VERSE_WORKFLOW_PORT=1962
     UEFN_RELAY_HOST=127.0.0.1      UEFN_RELAY_PORT=$RelayPort
     CU_BRIDGE_HOST=127.0.0.1       CU_BRIDGE_PORT=$CuPort

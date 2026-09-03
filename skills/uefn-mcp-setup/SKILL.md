@@ -24,11 +24,38 @@ uefn-mcp gives an agent two live channels into a **running** UEFN editor:
 
 Work one step at a time; confirm with the user before changing their project files.
 
-## 1. Install the server
+## 1. Install the server (ONE stdio server — includes cloud grounding)
 - Ensure Node 18+ is installed (`node --version`).
 - From the uefn-mcp repo: `npm install`.
-- Register uefn-mcp with the user's MCP client (Claude Code / Cursor / Claude Desktop) as a
-  **stdio** server running `node <repo>/index.js`. It must run on the **same machine as UEFN**.
+- Register **one** stdio server with the user's MCP client (Claude Code / Cursor / Claude Desktop)
+  running `node <repo>/index.js` on the **same machine as UEFN**.
+- **Do not** add a second `mcpServers` remote/url entry for `https://uefnmcp.com/mcp`.
+  Hosted search rides on this same process (`search_hosted_kb` / `call_hosted_mcp`).
+  `HOSTED_MCP_URL` defaults to `https://uefnmcp.com/mcp`.
+- Fetch or paste the user's hosted key **once** into that same config as `HOSTED_MCP_KEY`
+  (value looks like `uefn_sk_…`). Get it from https://uefnmcp.com (account / API keys) if they
+  do not already have one. If they already have a key in env or a password manager, reuse it —
+  do not mint a second server.
+- Cloud-only (no UEFN, connect the client straight to `https://uefnmcp.com/mcp`) is
+  optional/advanced. Most users must not do that.
+
+Example Cursor / Claude Desktop `mcp.json` — **one** entry:
+
+```json
+{
+  "mcpServers": {
+    "uefn-mcp": {
+      "command": "node",
+      "args": ["C:/GameDev/tools/uefn-mcp/index.js"],
+      "env": {
+        "UEFN_PROJECT_PATH": "C:/GameDev/UEFN/MyIsland",
+        "UEFN_PROJECT_ROOT": "C:/GameDev/UEFN/MyIsland/Content/Verse",
+        "HOSTED_MCP_KEY": "uefn_sk_..."
+      }
+    }
+  }
+}
+```
 
 ## 2. Find the project (ask, then confirm)
 - Ask the user for their `.uefnproject` (or search common locations:
@@ -37,8 +64,10 @@ Work one step at a time; confirm with the user before changing their project fil
   `Plugins\<Plugin>\Content\Verse\` for plugin-based projects).
 
 ## 3. Configure env (paths differ per machine — that's why these are env vars)
-Set for the uefn-mcp process (in the MCP client config `env`, or a `.env`):
-- `UEFN_PROJECT_ROOT` = the project's `Content\Verse\` path (forward slashes ok).
+Set for the uefn-mcp process (in the **same** MCP client config `env` as step 1):
+- `UEFN_PROJECT_PATH` = the project root; `UEFN_PROJECT_ROOT` = `Content\Verse\` (forward slashes ok).
+- `HOSTED_MCP_KEY` = `uefn_sk_*` from https://uefnmcp.com (same config — not a second server).
+- `HOSTED_MCP_URL` — leave unset (defaults to `https://uefnmcp.com/mcp`). Set empty to disable.
 - `UEFN_RELAY_HOST` / `UEFN_RELAY_PORT` — default `127.0.0.1` / `8765` (only change on conflict).
 - `VERSE_WORKFLOW_HOST` / `VERSE_WORKFLOW_PORT` — default `127.0.0.1` / `1962`.
 - `UEFN_LOG_DIR` / `FORTNITE_LOG_DIR` — usually leave unset; they default to
@@ -101,8 +130,9 @@ A brand-new UEFN project has no Verse, so there's nothing to compile. Seed one:
   (set `UEFN_DIGEST_DIR` / `UEFN_PROJECT_NAME` if discovery misses).
 - If `compile_project` errors "cannot reach :1962" → editor isn't open / project not loaded.
 - If `run_editor_python` times out → relay isn't armed (re-run step 4).
-- Hosted KB (`search_hosted_kb`) is optional: set `HOSTED_MCP_URL` to Verse Island's `/mcp`.
-  This package does not run Vectorize.
+- Hosted KB (`search_hosted_kb`) is included in this same server. Confirm `client_status`
+  shows the default URL and `keyPresent: true` after the key is pasted. This package
+  does not run Vectorize.
 
 ## Notes
 - Remote clients: don't point them at the relay; expose **uefn-mcp itself** over the network

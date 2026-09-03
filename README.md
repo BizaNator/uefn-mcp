@@ -47,7 +47,7 @@ Every MCP tool, skill, and `client/` script is classified here. **CLIENT** stays
 | `render_device_thumbnail` `capture_device_details_panel` | CLIENT | Capture locally; NAS copy is optional outbound, not required |
 | `search_digest` `get_symbol` `list_members` `list_modules` `validate_symbol` `list_devices` | CLIENT | **VISL-277** local SQLite from this install’s digests |
 | `client_status` | CLIENT | Setup-skill verification packed as a tool |
-| `search_hosted_kb` `call_hosted_mcp` | SERVER stub | **VISL-128** HTTP client to `HOSTED_MCP_URL` (`/mcp`). No Vectorize in-process. |
+| `search_hosted_kb` `call_hosted_mcp` | SERVER client | **VISL-128** HTTP client. `HOSTED_MCP_URL` defaults to `https://uefnmcp.com/mcp`. Set `HOSTED_MCP_KEY` (`uefn_sk_*`) in this same stdio env. |
 
 ### Skills
 
@@ -76,25 +76,29 @@ Every MCP tool, skill, and `client/` script is classified here. **CLIENT** stays
 
 ```
   MCP client (Cursor / Claude)
-           │  stdio
+           │  stdio  — ONE server: node index.js
            ▼
      uefn-mcp (this repo, on the UEFN machine)
         │  compile / editor / logs / local digest SQL
         │
-        │  optional HTTP  POST { tool, arguments }
+        │  HTTP  POST { tool, arguments }
         ▼
-     HOSTED_MCP_URL  (default unset)
-        e.g. https://verseisland.com/mcp
+     HOSTED_MCP_URL  (default https://uefnmcp.com/mcp)
+        Authorization: Bearer HOSTED_MCP_KEY  (uefn_sk_*)
            │
            ▼
-     BiloxiStudios/VerseIsland  — Vectorize, corpus, metering
+     hosted knowledge MCP  — docs / API search / corpus
 ```
 
-Set `HOSTED_MCP_URL` (and optional `HOSTED_MCP_KEY`) to enable `search_hosted_kb` / `call_hosted_mcp`. If unset, those tools return a clear remote-only stub. **Local digest tools work offline** and are the authority for “does this symbol exist on *this* editor.”
+**One install.** Register a single stdio server (`node index.js`) with project env plus `HOSTED_MCP_KEY`. Cloud grounding (`search_hosted_kb` / `call_hosted_mcp`) is included — do **not** add a second `mcpServers` remote entry for uefnmcp.com. Paste a `uefn_sk_*` key from [uefnmcp.com](https://uefnmcp.com) into that same config (or leave it unset; hosted tools then tell you the key is missing). Override `HOSTED_MCP_URL` only for a custom endpoint, or set it empty to disable.
 
-`compile_project` may attach `hostedKb` hints on unknown-identifier errors when the URL is set. Failure of the remote call never fails the compile.
+**Local digest tools work offline** and are the authority for “does this symbol exist on *this* editor.”
 
-Do **not** point this process at `vi-site-worker` or import Vectorize.
+`compile_project` may attach `hostedKb` hints on unknown-identifier errors when a key is set. Failure of the remote call never fails the compile.
+
+Cloud-only (no UEFN, connect the MCP client straight to `https://uefnmcp.com/mcp`) is optional/advanced — you lose compile and editor tools.
+
+Do **not** import Vectorize into this process.
 
 ---
 
@@ -109,13 +113,6 @@ so it cannot replace the relay, but it DOES provide things uefn-mcp cannot —
 See [skills/epic-valkyrie-mcp/SKILL.md](skills/epic-valkyrie-mcp/SKILL.md) for connecting it
 (including the port trap that makes it return 500s while the editor log looks healthy) and a
 table of which server to use for which job.
-
-A separate community stdio server, [KirChuvakov/uefn-mcp-server](https://github.com/KirChuvakov/uefn-mcp-server)
-(MIT), was audited against this client. Useful editor contracts (selection, viewport
-camera, lights/cameras, Content Browser) were cherry-picked onto **this** relay —
-we did not vendor their listener. Maker catalog + gap table:
-[docs/COMMUNITY-UEFN-MCP.md](docs/COMMUNITY-UEFN-MCP.md).
-Inspired by / compared with kirchuvakov/uefn-mcp-server (MIT).
 
 ---
 
@@ -150,11 +147,31 @@ cd C:/GameDev/tools/uefn-mcp
 npm install
 ```
 
-Register as a **stdio** server on the **same machine as UEFN**:
+Register as **one stdio** server on the **same machine as UEFN**. Cloud grounding is included — do not add a second remote `mcpServers` entry.
 
 ```bash
 claude mcp add uefn-mcp -- node "C:/GameDev/tools/uefn-mcp/index.js"
 ```
+
+Cursor / Claude Desktop `mcp.json` (same idea — one server, env for project + hosted key):
+
+```json
+{
+  "mcpServers": {
+    "uefn-mcp": {
+      "command": "node",
+      "args": ["C:/GameDev/tools/uefn-mcp/index.js"],
+      "env": {
+        "UEFN_PROJECT_PATH": "C:/GameDev/UEFN/MyIsland",
+        "UEFN_PROJECT_ROOT": "C:/GameDev/UEFN/MyIsland/Content/Verse",
+        "HOSTED_MCP_KEY": "uefn_sk_..."
+      }
+    }
+  }
+}
+```
+
+`HOSTED_MCP_URL` defaults to `https://uefnmcp.com/mcp`. Paste the `uefn_sk_*` key from [uefnmcp.com](https://uefnmcp.com) once into `HOSTED_MCP_KEY`.
 
 ---
 
@@ -198,8 +215,8 @@ npm run smoke:offline       # syntax + tool registration only
 | `UEFN_RELAY_HOST` / `PORT` | `127.0.0.1` / `8765` | In-editor Python relay |
 | `CU_BRIDGE_HOST` / `PORT` | `127.0.0.1` / `8766` | Computer-Use bridge |
 | `UEFN_SHOTS_DIR` | `%LOCALAPPDATA%/uefn-mcp` related | Screenshot output |
-| `HOSTED_MCP_URL` | *(unset)* | Remote Verse Island `/mcp` |
-| `HOSTED_MCP_KEY` | | Optional bearer token |
+| `HOSTED_MCP_URL` | `https://uefnmcp.com/mcp` | Hosted knowledge `/mcp`. Empty disables. Override only for a custom endpoint. |
+| `HOSTED_MCP_KEY` | | Bearer token (`uefn_sk_*`). Same stdio env — not a second MCP server. |
 | `BROKER_URL` / `BROKER_SECRET` | | Client compile worker outbound poll |
 | `DIGEST_DIR_WIN` | | Worker digest upload root |
 | `UEFN_DIGEST_DIR` | | Local digest discovery root |
@@ -211,7 +228,7 @@ Remote editor over SSH: **`docs/REMOTE-EDITOR-OVER-SSH.md`**.
 ## Build-Fix-Rebuild Workflow
 
 1. **Exact API check (offline)** — `get_symbol` / `search_digest` against this install.
-2. **Optional semantic help** — `search_hosted_kb` if `HOSTED_MCP_URL` is set.
+2. **Semantic help** — `search_hosted_kb` (included; needs `HOSTED_MCP_KEY`).
 3. **Write** Verse.
 4. **`compile_project`** (or `Ctrl+Shift+B`).
 5. **`watch_build` / `get_verse_errors` / `get_build_status`**.
@@ -272,8 +289,9 @@ uefn-mcp/
   index.js                    # stdio entry — createUeFnMcpServer()
   src/server.js               # All MCP tool registration
   src/digest-db.js            # Node wrapper → client/local_digest_db.py
-  src/hosted-mcp-client.js    # Thin HTTP client to hosted /mcp (no Vectorize)
+  src/hosted-mcp-client.js    # Thin HTTP client to hosted /mcp (default uefnmcp.com)
   src/client-status.js         # Setup verification tool
+  src/get-selected-actors.js   # One file per editor/library tool (plus siblings)
   client/
     local_digest_db.py        # VISL-277 SQLite index (client canonical)
     compile_worker.py         # VISL-85 outbound compile farm
