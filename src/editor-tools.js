@@ -354,3 +354,296 @@ else:
     RESULT = {"deleted": bool(_ok), "actor": _info}
 `);
 }
+
+// ---------------------------------------------------------------------------
+// VISL-427 — selection / engine-class spawn / batch delete / viewport / health
+// Inspired by / compared with KirChuvakov/uefn-mcp-server (MIT). Implemented
+// as relay snippets, not their HTTP listener.
+// ---------------------------------------------------------------------------
+
+const ACTOR_CLASS_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+/** Currently selected viewport/outliner actors. */
+export function buildGetSelectedActors() {
+  return withPrelude(`
+_sel = []
+try:
+    _sel = list(_EAS.get_selected_level_actors())
+except Exception as _e:
+    RESULT = {"error": "get_selected_level_actors failed: " + str(_e)}
+else:
+    RESULT = {"count": len(_sel), "actors": [_actor_full(a) for a in _sel]}
+`);
+}
+
+/** Select actors by label/path/name. addToSelection keeps the current set. */
+export function buildSelectActors({ identifiers, addToSelection = false }) {
+  const ids = JSON.stringify(Array.isArray(identifiers) ? identifiers : []);
+  const add = addToSelection ? 'True' : 'False';
+  return withPrelude(`
+_ids = ${ids}
+_found = []
+_missing = []
+_to_select = []
+for _id in _ids:
+    _a = _find_actor(_id)
+    if _a is None:
+        _missing.append(_id)
+    else:
+        _found.append(_actor_brief(_a))
+        _to_select.append(_a)
+if ${add}:
+    try:
+        _cur = list(_EAS.get_selected_level_actors())
+    except Exception:
+        _cur = []
+    _seen = {a.get_path_name() for a in _to_select}
+    for _a in _cur:
+        try:
+            if _a.get_path_name() not in _seen:
+                _to_select.append(_a)
+        except Exception:
+            pass
+try:
+    _EAS.set_selected_level_actors(_to_select)
+    RESULT = {"selected": _found, "missing": _missing, "count": len(_found),
+              "add_to_selection": ${add}}
+except Exception as _e:
+    RESULT = {"error": "set_selected_level_actors failed: " + str(_e),
+              "found": _found, "missing": _missing}
+`);
+}
+
+/** Shared "press F" camera math. Expects `_sel` to be a non-empty actor list. */
+const FOCUS_SELECTED_BODY = `
+    _xs, _ys, _zs = [], [], []
+    for _a in _sel:
+        _loc = _a.get_actor_location()
+        _xs.append(_loc.x); _ys.append(_loc.y); _zs.append(_loc.z)
+    _cx = sum(_xs) / len(_xs)
+    _cy = sum(_ys) / len(_ys)
+    _cz = sum(_zs) / len(_zs)
+    _spread = max(max(_xs) - min(_xs), max(_ys) - min(_ys), max(_zs) - min(_zs), 200.0)
+    _dist = _spread * 1.5
+    _cam = unreal.Vector(_cx - _dist * 0.5, _cy - _dist * 0.5, _cz + _dist * 0.5)
+    _rot = unreal.Rotator(-35.0, 45.0, 0.0)
+    try:
+        unreal.EditorLevelLibrary.set_level_viewport_camera_info(_cam, _rot)
+        RESULT = {
+            "focused": True,
+            "actors_count": len(_sel),
+            "center": [round(_cx, 4), round(_cy, 4), round(_cz, 4)],
+            "camera": {"location": _xyz(_cam), "rotation": [-35.0, 45.0, 0.0]},
+        }
+    except Exception as _e:
+        RESULT = {"error": "set_level_viewport_camera_info failed: " + str(_e)}
+`;
+
+/** Frame the viewport on the current selection (community "press F" equivalent). */
+export function buildFocusSelected() {
+  return withPrelude(`
+try:
+    _sel = list(_EAS.get_selected_level_actors())
+except Exception as _e:
+    RESULT = {"error": "get_selected_level_actors failed: " + str(_e)}
+    _sel = None
+if _sel is not None and not _sel:
+    RESULT = {"error": "No actors selected."}
+elif _sel:
+${FOCUS_SELECTED_BODY}
+`);
+}
+
+/**
+ * Maker one-shot: optionally pick actors by name, then frame the viewport on them.
+ * No identifiers → same as focus_selected (whatever is already picked).
+ */
+export function buildLookAt({ identifiers } = {}) {
+  const ids = Array.isArray(identifiers) ? identifiers.filter(Boolean) : [];
+  if (ids.length === 0) return buildFocusSelected();
+  const idJson = JSON.stringify(ids);
+  return withPrelude(`
+_ids = ${idJson}
+_found = []
+_missing = []
+_sel = []
+for _id in _ids:
+    _a = _find_actor(_id)
+    if _a is None:
+        _missing.append(_id)
+    else:
+        _found.append(_actor_brief(_a))
+        _sel.append(_a)
+if not _sel:
+    RESULT = {"error": "None of those actors are in the level.", "missing": _missing}
+else:
+    try:
+        _EAS.set_selected_level_actors(_sel)
+    except Exception as _e:
+        RESULT = {"error": "set_selected_level_actors failed: " + str(_e),
+                  "found": _found, "missing": _missing}
+        _sel = None
+if _sel:
+${FOCUS_SELECTED_BODY}
+    if isinstance(RESULT, dict) and RESULT.get("focused"):
+        RESULT["selected"] = _found
+        RESULT["missing"] = _missing
+`);
+}
+
+/** Batch delete by label/path/name. Companion to delete_actor. */
+export function buildDeleteActors({ identifiers }) {
+  const ids = JSON.stringify(Array.isArray(identifiers) ? identifiers : []);
+  return withPrelude(`
+_ids = ${ids}
+_deleted = []
+_missing = []
+for _id in _ids:
+    _a = _find_actor(_id)
+    if _a is None:
+        _missing.append(_id)
+        continue
+    _info = _actor_brief(_a)
+    _ok = _EAS.destroy_actor(_a)
+    _info["deleted"] = bool(_ok)
+    _deleted.append(_info)
+RESULT = {"deleted": _deleted, "missing": _missing, "count": len(_deleted)}
+`);
+}
+
+/**
+ * Spawn an engine/UEFN actor by class *name* (PointLight, CameraActor,
+ * DirectionalLight, SceneCapture2D, …) — not a content asset path.
+ * place_device / place_prop remain the path for creative devices and CP_* props.
+ * actorClass must be a Python identifier; getattr(unreal, name) resolves it.
+ */
+export function buildSpawnActorClass({ actorClass, location = [0, 0, 0], rotation = [0, 0, 0], label }) {
+  const cls = String(actorClass || '');
+  if (!ACTOR_CLASS_RE.test(cls)) {
+    return withPrelude(`RESULT = {"error": "Invalid actor_class (expected an Unreal class name like PointLight or CameraActor)."}`);
+  }
+  const loc = JSON.stringify(location);
+  const rot = JSON.stringify(rotation);
+  const lbl = label ? JSON.stringify(label) : 'None';
+  return withPrelude(`
+_cls = getattr(unreal, ${JSON.stringify(cls)}, None)
+if _cls is None:
+    RESULT = {"error": "unreal.${cls} is not available in this editor."}
+else:
+    _l = ${loc}; _r = ${rot}
+    _loc = unreal.Vector(float(_l[0]), float(_l[1]), float(_l[2]))
+    _rot = unreal.Rotator(float(_r[0]), float(_r[1]), float(_r[2]))
+    _actor = _EAS.spawn_actor_from_class(_cls, _loc, _rot)
+    if _actor is None:
+        RESULT = {"error": "spawn_actor_from_class returned None for ${cls}"}
+    else:
+        _lbl = ${lbl}
+        if _lbl:
+            _actor.set_actor_label(_lbl)
+        RESULT = {"spawned": _actor_full(_actor), "actor_class": ${JSON.stringify(cls)}}
+`);
+}
+
+/** Read the level-editor viewport camera. */
+export function buildGetViewportCamera() {
+  return withPrelude(`
+try:
+    _loc, _rot = unreal.EditorLevelLibrary.get_level_viewport_camera_info()
+    RESULT = {
+        "location": _xyz(_loc),
+        "rotation": [round(_rot.pitch, 4), round(_rot.yaw, 4), round(_rot.roll, 4)],
+    }
+except Exception as _e:
+    RESULT = {"error": "get_level_viewport_camera_info failed: " + str(_e)}
+`);
+}
+
+/** Move the level-editor viewport camera. Omitted axes keep the current value. */
+export function buildSetViewportCamera({ location, rotation }) {
+  const loc = location ? JSON.stringify(location) : 'None';
+  const rot = rotation ? JSON.stringify(rotation) : 'None';
+  return withPrelude(`
+try:
+    _cur_loc, _cur_rot = unreal.EditorLevelLibrary.get_level_viewport_camera_info()
+    _loc_in = ${loc}; _rot_in = ${rot}
+    _loc = unreal.Vector(float(_loc_in[0]), float(_loc_in[1]), float(_loc_in[2])) if _loc_in is not None else _cur_loc
+    _rot = unreal.Rotator(float(_rot_in[0]), float(_rot_in[1]), float(_rot_in[2])) if _rot_in is not None else _cur_rot
+    unreal.EditorLevelLibrary.set_level_viewport_camera_info(_loc, _rot)
+    RESULT = {
+        "location": _xyz(_loc),
+        "rotation": [round(_rot.pitch, 4), round(_rot.yaw, 4), round(_rot.roll, 4)],
+    }
+except Exception as _e:
+    RESULT = {"error": "set_level_viewport_camera_info failed: " + str(_e)}
+`);
+}
+
+/** Open-project identity: name, content root, on-disk project dir, world. */
+export function buildGetProjectInfo() {
+  return withPrelude(`
+import sys
+_w = None
+try:
+    _w = unreal.EditorLevelLibrary.get_editor_world()
+except Exception:
+    _w = None
+_name = ""
+_root = ""
+_wpath = _w.get_path_name() if _w else ""
+if _wpath:
+    _parts = _wpath.split("/")
+    if len(_parts) >= 2 and _parts[1]:
+        _name = _parts[1]
+        _root = "/" + _name + "/"
+_pdir = ""
+try:
+    _pdir = str(unreal.Paths.project_dir())
+except Exception as _e:
+    _pdir = str(_e)
+RESULT = {
+    "project_name": _name,
+    "content_root": _root,
+    "project_dir": _pdir,
+    "world_name": _w.get_name() if _w else None,
+    "world_path": _wpath or None,
+    "python": sys.version.split()[0],
+    "note": "Fortnite cooked content is also visible under /Game/; project-authored assets often live under content_root.",
+}
+`);
+}
+
+/** Lightweight open-level summary (name + live actor count). */
+export function buildGetLevelInfo() {
+  return withPrelude(`
+_w = None
+try:
+    _w = unreal.EditorLevelLibrary.get_editor_world()
+except Exception:
+    _w = None
+_actors = _all_actors()
+RESULT = {
+    "world_name": _w.get_name() if _w else None,
+    "world_path": _w.get_path_name() if _w else None,
+    "actor_count": len(_actors),
+}
+`);
+}
+
+/** Game-thread health ping (richer than a TCP connect to the relay port). */
+export function buildPingEditor() {
+  return withPrelude(`
+import sys
+_w = None
+try:
+    _w = unreal.EditorLevelLibrary.get_editor_world()
+except Exception:
+    _w = None
+RESULT = {
+    "ok": True,
+    "relay": "ok",
+    "python": sys.version.split()[0],
+    "world": _w.get_name() if _w else None,
+    "world_path": _w.get_path_name() if _w else None,
+}
+`);
+}

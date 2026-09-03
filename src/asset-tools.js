@@ -394,3 +394,210 @@ else:
         RESULT = {"error": "Could not set folder: " + str(_e), "actor": _actor_brief(_a)}
 `);
 }
+
+// ---------------------------------------------------------------------------
+// VISL-427 — batch properties + Content Browser asset ops
+// Inspired by / compared with KirChuvakov/uefn-mcp-server (MIT). Implemented
+// as relay snippets (EditorAssetLibrary / EditorUtilityLibrary), not their listener.
+// ---------------------------------------------------------------------------
+
+function _coerceSnippet() {
+  return `
+def _coerce(_before, _val):
+    if isinstance(_before, unreal.Vector) and isinstance(_val, (list, tuple)) and len(_val) == 3:
+        return unreal.Vector(float(_val[0]), float(_val[1]), float(_val[2]))
+    if isinstance(_before, unreal.Rotator) and isinstance(_val, (list, tuple)) and len(_val) == 3:
+        return unreal.Rotator(float(_val[0]), float(_val[1]), float(_val[2]))
+    if isinstance(_before, unreal.Name) and isinstance(_val, str):
+        return unreal.Name(_val)
+    return _val
+`;
+}
+
+/** Set several editor properties on one actor in a single relay round-trip. */
+export function buildSetActorProperties({ identifier, properties }) {
+  const id = JSON.stringify(identifier);
+  const props = JSON.stringify(properties && typeof properties === 'object' && !Array.isArray(properties) ? properties : {});
+  return withPrelude(`
+${_coerceSnippet()}
+_a = _find_actor(${id})
+if _a is None:
+    RESULT = {"error": "No actor matched " + ${id} + "."}
+else:
+    _props = json.loads(${JSON.stringify(props)})
+    _results = {}
+    for _prop, _val in _props.items():
+        try:
+            _before = _a.get_editor_property(_prop)
+        except Exception:
+            _before = None
+        _new = _coerce(_before, _val)
+        try:
+            _a.set_editor_property(_prop, _new)
+            _after = _a.get_editor_property(_prop)
+            _results[_prop] = {"ok": True, "before": _jsonable(_before), "after": _jsonable(_after)}
+        except Exception as _e:
+            _results[_prop] = {"ok": False, "error": str(_e), "before": _jsonable(_before)}
+    RESULT = {"actor": _actor_brief(_a), "properties": _results}
+`);
+}
+
+function _assetBriefSnippet() {
+  return `
+def _asset_brief(_data):
+    _name = str(_data.asset_name)
+    _pkg = str(_data.package_name)
+    _cls = str(_data.asset_class_path.asset_name) if hasattr(_data, "asset_class_path") else str(getattr(_data, "asset_class", ""))
+    _obj = _name[:-2] if _name.endswith("_C") else _name
+    _load = _pkg + "." + _obj + "_C" if _cls == "BlueprintGeneratedClass" else _pkg + "." + _name
+    return {"name": _name, "path": _pkg, "class": _cls, "load_path": _load}
+`;
+}
+
+/** Content Browser selection. */
+export function buildGetSelectedAssets() {
+  return withPrelude(`
+${_assetBriefSnippet()}
+try:
+    _sel = list(unreal.EditorUtilityLibrary.get_selected_assets())
+except Exception as _e:
+    RESULT = {"error": "EditorUtilityLibrary.get_selected_assets failed: " + str(_e)}
+else:
+    _out = []
+    for _obj in _sel:
+        try:
+            _data = unreal.EditorAssetLibrary.find_asset_data(_obj.get_path_name())
+            if _data is not None:
+                _out.append(_asset_brief(_data))
+            else:
+                _out.append({"name": _obj.get_name(), "path": _obj.get_path_name()})
+        except Exception as _e:
+            _out.append({"error": str(_e)})
+    RESULT = {"count": len(_out), "assets": _out}
+`);
+}
+
+/** One asset's registry data by package or object path. */
+export function buildGetAssetInfo({ assetPath }) {
+  const ap = JSON.stringify(assetPath);
+  return withPrelude(`
+${_assetBriefSnippet()}
+_ap = ${ap}
+_data = None
+try:
+    _data = unreal.EditorAssetLibrary.find_asset_data(_ap)
+except Exception as _e:
+    RESULT = {"error": "find_asset_data failed: " + str(_e), "asset_path": _ap}
+    _data = False
+if _data is None:
+    RESULT = {"error": "Asset not found: " + _ap, "exists": False, "asset_path": _ap}
+elif _data is not False:
+    _info = _asset_brief(_data)
+    _info["exists"] = True
+    _info["asset_path"] = _ap
+    RESULT = _info
+`);
+}
+
+export function buildDoesAssetExist({ assetPath }) {
+  const ap = JSON.stringify(assetPath);
+  return withPrelude(`
+_ap = ${ap}
+try:
+    _exists = bool(unreal.EditorAssetLibrary.does_asset_exist(_ap))
+    RESULT = {"exists": _exists, "asset_path": _ap}
+except Exception as _e:
+    RESULT = {"error": "does_asset_exist failed: " + str(_e), "asset_path": _ap}
+`);
+}
+
+export function buildRenameAsset({ oldPath, newPath }) {
+  const oldP = JSON.stringify(oldPath);
+  const newP = JSON.stringify(newPath);
+  return withPrelude(`
+_old = ${oldP}; _new = ${newP}
+try:
+    _ok = bool(unreal.EditorAssetLibrary.rename_asset(_old, _new))
+    RESULT = {"success": _ok, "old_path": _old, "new_path": _new}
+except Exception as _e:
+    RESULT = {"error": "rename_asset failed: " + str(_e), "old_path": _old, "new_path": _new}
+`);
+}
+
+export function buildDuplicateAsset({ sourcePath, destPath }) {
+  const src = JSON.stringify(sourcePath);
+  const dst = JSON.stringify(destPath);
+  return withPrelude(`
+_src = ${src}; _dst = ${dst}
+try:
+    _obj = unreal.EditorAssetLibrary.duplicate_asset(_src, _dst)
+    RESULT = {"success": _obj is not None, "source_path": _src, "dest_path": _dst,
+              "duplicated": _obj.get_path_name() if _obj is not None else None}
+except Exception as _e:
+    RESULT = {"error": "duplicate_asset failed: " + str(_e), "source_path": _src, "dest_path": _dst}
+`);
+}
+
+export function buildDeleteAsset({ assetPath }) {
+  const ap = JSON.stringify(assetPath);
+  return withPrelude(`
+_ap = ${ap}
+try:
+    _ok = bool(unreal.EditorAssetLibrary.delete_asset(_ap))
+    RESULT = {"success": _ok, "asset_path": _ap}
+except Exception as _e:
+    RESULT = {"error": "delete_asset failed: " + str(_e), "asset_path": _ap}
+`);
+}
+
+export function buildSaveAsset({ assetPath }) {
+  const ap = JSON.stringify(assetPath);
+  return withPrelude(`
+_ap = ${ap}
+try:
+    _ok = bool(unreal.EditorAssetLibrary.save_asset(_ap))
+    RESULT = {"success": _ok, "asset_path": _ap}
+except Exception as _e:
+    RESULT = {"error": "save_asset failed: " + str(_e), "asset_path": _ap}
+`);
+}
+
+/**
+ * Broader Content Browser search than list_assets (which defaults to
+ * BlueprintGeneratedClass under /Game/Creative/Sets). Empty className = any class.
+ */
+export function buildSearchAssets({
+  directory = '/Game',
+  keyword = '',
+  className = '',
+  recursive = true,
+  limit = 50,
+} = {}) {
+  const p = JSON.stringify(directory || '/Game');
+  const kw = JSON.stringify(keyword || '');
+  const cls = JSON.stringify(className || '');
+  const rec = recursive ? 'True' : 'False';
+  const lim = Number.isFinite(limit) ? Math.max(1, Math.floor(limit)) : 50;
+  return withPrelude(`
+${_assetBriefSnippet()}
+_path = ${p}
+_kw = ${kw}.lower()
+_cls = ${cls}
+_filter = unreal.ARFilter(
+    package_paths=[_path], recursive_paths=${rec},
+    class_names=[_cls] if _cls else [],
+)
+_out = []
+_total = 0
+for _a in _AR.get_assets(_filter):
+    _name = str(_a.asset_name)
+    _pkg = str(_a.package_name)
+    if _kw and _kw not in _name.lower() and _kw not in _pkg.lower():
+        continue
+    _total += 1
+    if len(_out) < ${lim}:
+        _out.append(_asset_brief(_a))
+RESULT = {"matched": _total, "returned": len(_out), "assets": _out,
+          "directory": _path, "class_name": _cls or None, "recursive": ${rec}}
+`);
+}
