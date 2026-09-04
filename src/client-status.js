@@ -16,6 +16,7 @@ import {
   resolveHostedMcpUrl,
   DEFAULT_HOSTED_MCP_URL,
 } from './hosted-mcp-client.js';
+import { defaultTokenStorePath, oauthTokenPresent } from './hosted-mcp-oauth.js';
 
 function ping(host, port, timeoutMs = 800) {
   return new Promise((resolve) => {
@@ -75,8 +76,10 @@ export async function clientStatus(opts = {}) {
       configured: hostedMcpConfigured(hostedUrl),
       url: hostedUrl || null,
       keyPresent: hostedMcpKeyPresent(),
+      oauthTokenPresent: oauthTokenPresent(),
+      oauthStore: defaultTokenStorePath(),
       defaultUrl: DEFAULT_HOSTED_MCP_URL,
-      note: 'Cloud grounding rides on this stdio server. Paste HOSTED_MCP_KEY (uefn_sk_*) in the same MCP env — do not add a second mcpServers entry. HOSTED_MCP_URL defaults to https://uefnmcp.com/mcp.',
+      note: 'Cloud grounding rides on this stdio server. Sign in once via the system browser on the first hosted call (loopback http://127.0.0.1:<ephemeral-port>/callback). HOSTED_MCP_KEY is a CI/override. Do not add a second mcpServers entry. HOSTED_MCP_URL defaults to https://uefnmcp.com/mcp.',
     },
     clientWorker: {
       workerEnvPresent: workerEnv,

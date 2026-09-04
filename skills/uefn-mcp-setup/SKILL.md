@@ -32,10 +32,13 @@ Work one step at a time; confirm with the user before changing their project fil
 - **Do not** add a second `mcpServers` remote/url entry for `https://uefnmcp.com/mcp`.
   Hosted search rides on this same process (`search_hosted_kb` / `call_hosted_mcp`).
   `HOSTED_MCP_URL` defaults to `https://uefnmcp.com/mcp`.
-- Fetch or paste the user's hosted key **once** into that same config as `HOSTED_MCP_KEY`
-  (value looks like `uefn_sk_…`). Get it from https://uefnmcp.com (account / API keys) if they
-  do not already have one. If they already have a key in env or a password manager, reuse it —
-  do not mint a second server.
+- **Sign in once.** The first hosted call (`search_hosted_kb` / `call_hosted_mcp`) opens
+  the system browser for Discord/OpenAuth (MCP OAuth 2.1 + PKCE). The native client
+  listens on `http://127.0.0.1:<ephemeral-port>/callback` and stores refresh + access
+  tokens under the user profile (not the git repo). Later calls refresh silently.
+- `HOSTED_MCP_KEY` (`uefn_sk_…`) is a **CI/override only**. Do not paste it as the
+  default setup. If they already have a key for automation, they may set it in this
+  same stdio env — do not mint a second server.
 - Cloud-only (no UEFN, connect the client straight to `https://uefnmcp.com/mcp`) is
   optional/advanced. Most users must not do that.
 
@@ -49,8 +52,7 @@ Example Cursor / Claude Desktop `mcp.json` — **one** entry:
       "args": ["C:/GameDev/tools/uefn-mcp/index.js"],
       "env": {
         "UEFN_PROJECT_PATH": "C:/GameDev/UEFN/MyIsland",
-        "UEFN_PROJECT_ROOT": "C:/GameDev/UEFN/MyIsland/Content/Verse",
-        "HOSTED_MCP_KEY": "uefn_sk_..."
+        "UEFN_PROJECT_ROOT": "C:/GameDev/UEFN/MyIsland/Content/Verse"
       }
     }
   }
@@ -66,7 +68,8 @@ Example Cursor / Claude Desktop `mcp.json` — **one** entry:
 ## 3. Configure env (paths differ per machine — that's why these are env vars)
 Set for the uefn-mcp process (in the **same** MCP client config `env` as step 1):
 - `UEFN_PROJECT_PATH` = the project root; `UEFN_PROJECT_ROOT` = `Content\Verse\` (forward slashes ok).
-- `HOSTED_MCP_KEY` = `uefn_sk_*` from https://uefnmcp.com (same config — not a second server).
+- Hosted grounding: **sign in once** (browser) on the first hosted call. Do not paste `uefn_sk_*`
+  as the default. `HOSTED_MCP_KEY` is optional CI/override in this same env — not a second server.
 - `HOSTED_MCP_URL` — leave unset (defaults to `https://uefnmcp.com/mcp`). Set empty to disable.
 - `UEFN_RELAY_HOST` / `UEFN_RELAY_PORT` — default `127.0.0.1` / `8765` (only change on conflict).
 - `VERSE_WORKFLOW_HOST` / `VERSE_WORKFLOW_PORT` — default `127.0.0.1` / `1962`.
@@ -131,8 +134,8 @@ A brand-new UEFN project has no Verse, so there's nothing to compile. Seed one:
 - If `compile_project` errors "cannot reach :1962" → editor isn't open / project not loaded.
 - If `run_editor_python` times out → relay isn't armed (re-run step 4).
 - Hosted KB (`search_hosted_kb`) is included in this same server. Confirm `client_status`
-  shows the default URL and `keyPresent: true` after the key is pasted. This package
-  does not run Vectorize.
+  shows the default URL. After the first hosted call, `oauthTokenPresent` should be true
+  (or `keyPresent: true` if they set the CI override). This package does not run Vectorize.
 
 ## Notes
 - Remote clients: don't point them at the relay; expose **uefn-mcp itself** over the network
