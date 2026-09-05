@@ -25,18 +25,24 @@ uefn-mcp gives an agent two live channels into a **running** UEFN editor:
 Work one step at a time; confirm with the user before changing their project files.
 
 ## 1. Install the server (ONE stdio server — includes cloud grounding)
-- Ensure Node 18+ and Git are installed (`node --version`).
+- Ensure Node 18+ is installed (`node --version`). This repo is **private**; the
+  one-liner script is public on `https://uefnmcp.com/install.ps1`, but the checkout
+  still needs GitHub access. Prefer GitHub CLI: `gh auth login` then re-run. Git
+  credentials are a fallback only when they already work.
 - **Primary path (Windows testers — no clone-by-hand).** Have the user run:
 
   ```powershell
   irm https://uefnmcp.com/install.ps1 | iex
   ```
 
-  Default checkout: `%LOCALAPPDATA%\uefn-mcp`. The script runs `npm install` and prints
+  Default checkout: `%LOCALAPPDATA%\uefn-mcp`. The script prefers `gh repo clone`
+  `BizaNator/uefn-mcp`, runs `npm install`, and prints
   (1) the exact `mcpServers` JSON with the **real** absolute path to `index.js` and
   `HOSTED_MCP_URL` (`https://uefnmcp.com/mcp`), and (2) a **paste-to-agent** prompt.
   If the user pastes that prompt here, use those paths — do not invent `C:\path\to\...`.
   With a project: `iex "& { $(irm https://uefnmcp.com/install.ps1) } -ProjectPath <project>"`.
+  If fetch fails, tell them to `gh auth login` and re-run — do not leave or use a
+  partial install dir.
 - **Fallback** if they already have a checkout: `.\install.ps1` or `npm install` in that repo.
 - Register **one** stdio server with the user's MCP client (Claude Code / Cursor / Claude Desktop)
   running `node <repo>/index.js` on the **same machine as UEFN**. Prefer the JSON the

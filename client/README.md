@@ -8,7 +8,8 @@ duplicate `hydra/` tree — leave those copies to the other agent.
 
 Everything needed to bring a **fresh Windows UEFN box** online out of the box. Testers
 should start with the repo-root one-liner (`irm https://uefnmcp.com/install.ps1 | iex`)
-— that clones to `%LOCALAPPDATA%\uefn-mcp` and prints mcp.json. Then run
+— the script is public; the checkout is the private `BizaNator/uefn-mcp` repo (`gh auth login`).
+It clones to `%LOCALAPPDATA%\uefn-mcp` and prints mcp.json. Then run
 `setup.ps1` once (or pass `-ProjectPath` to the one-liner) and a single UEFN launch
 arms all three automation channels, with a watchdog that self-heals crashes.
 

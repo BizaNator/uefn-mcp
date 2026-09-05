@@ -1,7 +1,8 @@
 @echo off
 REM Thin wrapper for the uefn-mcp workstation bootstrap (install.ps1).
 REM
-REM One-liner (no clone-by-hand):
+REM One-liner (no clone-by-hand). Script is public; checkout is private:
+REM   gh auth login
 REM   irm https://uefnmcp.com/install.ps1 | iex
 REM
 REM From a checkout:

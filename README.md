@@ -136,7 +136,7 @@ See [client/SETUP.md](client/SETUP.md) and [client/README.md](client/README.md).
 ## Requirements
 
 - **Node.js** v18 or later (ES modules + top-level `await`)
-- **Git for Windows** (the one-liner clones/updates `%LOCALAPPDATA%\uefn-mcp`)
+- **GitHub access to this private repo.** The one-liner script is public; the checkout is not. Prefer [GitHub CLI](https://cli.github.com/) (`gh auth login`) so `gh repo clone BizaNator/uefn-mcp` works. Git for Windows is enough only if credentials already work.
 - **Python 3** (local digest SQLite + compile worker / canary)
 - **UEFN** installed and run at least once (log file + digest files)
 - For editor automation: the `client/` relay stack — [client/SETUP.md](client/SETUP.md)
@@ -145,9 +145,17 @@ See [client/SETUP.md](client/SETUP.md) and [client/README.md](client/README.md).
 
 ## Installation
 
-On a **Windows** box with **Node 18+**, **Git**, and UEFN. One command — no clone-by-hand:
+On a **Windows** box with **Node 18+**, GitHub access to this **private** repo, and UEFN. One command — no clone-by-hand:
 
 ```powershell
+irm https://uefnmcp.com/install.ps1 | iex
+```
+
+**The installer script is public** (`https://uefnmcp.com/install.ps1`). **The git checkout is not** — `BizaNator/uefn-mcp` is private. `install.ps1` prefers `gh repo clone` / `gh repo sync` when `gh auth status` is logged in, and uses `git clone` / `git pull` only if credentials already work. If neither can fetch, it exits with `gh auth login` instructions and does not leave a partial `%LOCALAPPDATA%\uefn-mcp`.
+
+```powershell
+winget install GitHub.cli
+gh auth login
 irm https://uefnmcp.com/install.ps1 | iex
 ```
 
@@ -162,12 +170,6 @@ To also arm the in-editor relay for a project:
 
 ```powershell
 iex "& { $(irm https://uefnmcp.com/install.ps1) } -ProjectPath C:\GameDev\UEFN\MyIsland"
-```
-
-Until the site mirror is live, the same file can be fetched from this repo:
-
-```powershell
-irm https://raw.githubusercontent.com/BizaNator/uefn-mcp/main/install.ps1 | iex
 ```
 
 From an existing checkout: `.\install.ps1` or `install.cmd` (same printer). Project-only arming is still `client\setup.ps1` / `client\install.cmd` — see [client/SETUP.md](client/SETUP.md).

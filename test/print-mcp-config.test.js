@@ -142,6 +142,17 @@ describe('install.ps1 bootstrap contract', () => {
     assert.match(ps1, /github\.com\/BizaNator\/uefn-mcp\.git/);
   });
 
+  it('prefers authenticated gh for the private repo and fails cleanly otherwise', () => {
+    assert.match(ps1, /gh repo clone/);
+    assert.match(ps1, /gh repo sync/);
+    assert.match(ps1, /gh auth status/);
+    assert.match(ps1, /gh auth login/);
+    assert.match(ps1, /BizaNator\/uefn-mcp is a private GitHub repo/);
+    assert.match(ps1, /Remove-PartialCheckout/);
+    assert.match(ps1, /Test-GitCanFetch/);
+    assert.match(ps1, /does not leave a[\s\S]*partial install dir|removed incomplete checkout/);
+  });
+
   it('is OAuth-first and does not require HOSTED_MCP_KEY', () => {
     assert.match(ps1, /https:\/\/uefnmcp\.com\/mcp/);
     assert.match(ps1, /HOSTED_MCP_KEY is a CI\/override/);
@@ -171,10 +182,16 @@ describe('docs lead with the one-liner, not clone-by-hand', () => {
       assert.match(text, /irm https:\/\/uefnmcp\.com\/install\.ps1 \| iex/);
       assert.match(text, /LOCALAPPDATA/);
       assert.match(text, /paste-to-agent/);
+      assert.match(text, /private/);
+      assert.match(text, /gh auth login/);
     }
+    assert.match(readme, /The installer script is public/);
+    assert.match(setup, /The site serves this repo's/);
     const installHeading = readme.indexOf('## Installation');
     const cloneByHand = readme.indexOf('cd C:/GameDev/tools/uefn-mcp');
+    const rawGithub = readme.indexOf('raw.githubusercontent.com');
     assert.ok(installHeading >= 0);
     assert.ok(cloneByHand < 0, 'README should not lead testers to clone a hardcoded tools path');
+    assert.ok(rawGithub < 0, 'raw.githubusercontent.com is private and must not be the documented fetch path');
   });
 });

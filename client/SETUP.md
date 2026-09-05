@@ -35,10 +35,13 @@ The installer can't do these — they require interactive sign-in, hardware, and
 3. **Auto-login recommended** (`AutoAdminLogon=1`) so the box boots straight into the
    interactive desktop session — the CU bridge must run in that session (session 1) to see and
    drive the screen. On HYDRA this is already set.
-4. **Node 18+**, **Git for Windows**, and a real Python (miniconda or python.org) installed.
-   The bootstrap one-liner needs Node + Git; `client\setup.ps1` locates Python from
-   `%USERPROFILE%` and `PATH` and does **not** install Node/Python/Git themselves.
-   Override with `UEFN_CU_PYTHON` / `UEFN_CU_PYTHONW` if you need a specific interpreter.
+4. **Node 18+**, **GitHub access to this private repo**, and a real Python (miniconda or
+   python.org) installed. The one-liner script is public on uefnmcp.com; the checkout is
+   `BizaNator/uefn-mcp` (private). Prefer GitHub CLI (`winget install GitHub.cli` then
+   `gh auth login`). Git for Windows is enough only if credentials already work.
+   `client\setup.ps1` locates Python from `%USERPROFILE%` and `PATH` and does **not**
+   install Node/Python/Git/gh themselves. Override with `UEFN_CU_PYTHON` /
+   `UEFN_CU_PYTHONW` if you need a specific interpreter.
 5. **Create the UEFN project once.** Launch UEFN, sign in, create a project from any island
    template, and save it somewhere the **shell** can reach, e.g. `C:\GameDev\UEFN\MyIsland` —
    *not* on a session-scoped drive letter (see [the `A:` trap](#script-resolution-and-the-a-trap)).
@@ -48,11 +51,16 @@ The installer can't do these — they require interactive sign-in, hardware, and
 ### 1. Workstation bootstrap (no clone-by-hand)
 
 Default checkout: **`%LOCALAPPDATA%\uefn-mcp`**. The site serves this repo's
-[`install.ps1`](../install.ps1):
+[`install.ps1`](../install.ps1) **publicly**. The git checkout is still the **private**
+`BizaNator/uefn-mcp` repo — the box needs `gh auth login` (or working Git credentials):
 
 ```powershell
 irm https://uefnmcp.com/install.ps1 | iex
 ```
+
+Fetch order: `gh repo clone` / `gh repo sync` when `gh auth status` is logged in;
+`git clone` / `git pull` only if credentials already work. If neither can fetch, the
+script exits with `gh auth login` steps and does **not** leave a partial install dir.
 
 That fetches/updates the repo, runs `npm install`, and prints:
 
@@ -62,12 +70,6 @@ That fetches/updates the repo, runs `npm install`, and prints:
 - a short **paste-to-agent** prompt to finish wiring MCP config / project paths
 
 `HOSTED_MCP_KEY` is not required. First hosted call opens the system browser (OAuth).
-
-Until the site mirror is live:
-
-```powershell
-irm https://raw.githubusercontent.com/BizaNator/uefn-mcp/main/install.ps1 | iex
-```
 
 Bootstrap **and** arm a project in one go (calls `client\setup.ps1` after npm):
 

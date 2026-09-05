@@ -22,6 +22,13 @@
   -InstallDir is passed. When invoked via irm | iex, the default install dir is
   %LOCALAPPDATA%\uefn-mcp.
 
+  BizaNator/uefn-mcp is a PRIVATE GitHub repo. This script is public on
+  https://uefnmcp.com/install.ps1, but the checkout still needs GitHub access.
+  Prefer `gh repo clone` / `gh repo sync` when `gh` is installed and
+  `gh auth status` is logged in. Fall back to git only when credentials already
+  work. Otherwise fail with `gh auth login` instructions and do not leave a
+  partial install dir.
+
   Does not add a second remote mcpServers entry. First hosted call signs in
   via the system browser (OAuth). HOSTED_MCP_KEY is CI/override only.
 
@@ -34,8 +41,12 @@
   %LOCALAPPDATA%\uefn-mcp. Ignored in favor of this script's checkout unless
   you pass this switch explicitly from a checkout.
 
+.PARAMETER Repo
+  GitHub owner/name for `gh repo clone`. Default: BizaNator/uefn-mcp
+
 .PARAMETER RepoUrl
-  Git remote to clone. Default: https://github.com/BizaNator/uefn-mcp.git
+  Git remote used only when git credentials already work.
+  Default: https://github.com/BizaNator/uefn-mcp.git
 
 .PARAMETER Branch
   Branch to check out. Default: main
@@ -83,6 +94,7 @@
 param(
   [string]$ProjectPath,
   [string]$InstallDir,
+  [string]$Repo = 'BizaNator/uefn-mcp',
   [string]$RepoUrl = 'https://github.com/BizaNator/uefn-mcp.git',
   [string]$Branch = 'main',
   [string]$HostedMcpUrl = 'https://uefnmcp.com/mcp',
@@ -217,6 +229,212 @@ function Invoke-Git {
   }
 }
 
+function Invoke-Gh {
+  param([string[]]$GhArgs)
+  $prev = $ErrorActionPreference
+  $ErrorActionPreference = 'Continue'
+  try {
+    & gh @GhArgs
+    return $LASTEXITCODE
+  } finally {
+    $ErrorActionPreference = $prev
+  }
+}
+
+function Get-RepoSlug {
+  if ($Repo -and ($Repo -match '^[^/]+/[^/]+$')) { return $Repo }
+  if ($RepoUrl -match 'github\.com[:/]([^/]+)/([^/]+?)(?:\.git)?/?$') {
+    return ($Matches[1] + '/' + ($Matches[2] -replace '\.git$', ''))
+  }
+  return 'BizaNator/uefn-mcp'
+}
+
+function Test-ValidCheckout([string]$Dir) {
+  if (-not $Dir) { return $false }
+  return (Test-Path -LiteralPath (Join-Path $Dir 'index.js')) -and (Test-Path -LiteralPath (Join-Path $Dir 'package.json'))
+}
+
+function Test-GhAuthenticated {
+  if (-not (Get-Command gh -ErrorAction SilentlyContinue)) { return $false }
+  $prev = $ErrorActionPreference
+  $ErrorActionPreference = 'Continue'
+  try {
+    & gh auth status 2>&1 | Out-Null
+    return ($LASTEXITCODE -eq 0)
+  } finally {
+    $ErrorActionPreference = $prev
+  }
+}
+
+function Test-GitCanFetch {
+  param(
+    [string]$Url,
+    [string]$RepoDir
+  )
+  if (-not (Get-Command git -ErrorAction SilentlyContinue)) { return $false }
+  $prev = $ErrorActionPreference
+  $prevPrompt = $env:GIT_TERMINAL_PROMPT
+  $ErrorActionPreference = 'Continue'
+  $env:GIT_TERMINAL_PROMPT = '0'
+  try {
+    if ($RepoDir) {
+      & git -C $RepoDir ls-remote --heads origin 2>&1 | Out-Null
+    } else {
+      & git ls-remote --heads $Url 2>&1 | Out-Null
+    }
+    return ($LASTEXITCODE -eq 0)
+  } finally {
+    $ErrorActionPreference = $prev
+    if ($null -eq $prevPrompt) {
+      Remove-Item Env:GIT_TERMINAL_PROMPT -ErrorAction SilentlyContinue
+    } else {
+      $env:GIT_TERMINAL_PROMPT = $prevPrompt
+    }
+  }
+}
+
+function Get-PrivateRepoAuthError {
+  $slug = Get-RepoSlug
+  return @"
+BizaNator/uefn-mcp is a private GitHub repo. https://uefnmcp.com/install.ps1 is public, but this box still needs GitHub access to clone $slug.
+
+  1. Install GitHub CLI (https://cli.github.com/) if needed:  winget install GitHub.cli
+  2. Sign in:  gh auth login
+     GitHub.com -> HTTPS -> login with a browser, using an account that can read $slug
+  3. Re-run:  irm https://uefnmcp.com/install.ps1 | iex
+
+Or configure Git Credential Manager so this already works, then re-run:
+  git ls-remote https://github.com/$slug.git
+"@
+}
+
+function Remove-PartialCheckout {
+  param(
+    [string]$Dir,
+    [string]$OAuthBackup
+  )
+  if ($Dir -and (Test-Path -LiteralPath $Dir) -and -not (Test-ValidCheckout $Dir)) {
+    Remove-Item -LiteralPath $Dir -Recurse -Force -ErrorAction SilentlyContinue
+    Info "removed incomplete checkout $Dir"
+  }
+  if ($OAuthBackup -and (Test-Path -LiteralPath $OAuthBackup)) {
+    $oauthDestDir = $Dir
+    if (-not $oauthDestDir) { return }
+    if (-not (Test-Path -LiteralPath $oauthDestDir)) {
+      New-Item -ItemType Directory -Force -Path $oauthDestDir | Out-Null
+    }
+    Copy-Item -LiteralPath $OAuthBackup -Destination (Join-Path $oauthDestDir 'hosted-mcp-oauth.json') -Force
+    Info 'restored hosted-mcp-oauth.json'
+  }
+}
+
+function Move-CloneIntoPlace {
+  param(
+    [string]$TempDir,
+    [string]$DestDir,
+    [string]$OAuthBackup
+  )
+  $destParent = Split-Path -Parent $DestDir
+  if ($destParent -and -not (Test-Path -LiteralPath $destParent)) {
+    New-Item -ItemType Directory -Force -Path $destParent | Out-Null
+  }
+  if (Test-Path -LiteralPath $DestDir) {
+    $leftover = @(Get-ChildItem -LiteralPath $DestDir -Force)
+    if ($leftover.Count -eq 0) {
+      Remove-Item -LiteralPath $DestDir -Force
+    } else {
+      throw "Refusing to overwrite non-empty $DestDir after clone"
+    }
+  }
+  Move-Item -LiteralPath $TempDir -Destination $DestDir
+  if ($OAuthBackup -and (Test-Path -LiteralPath $OAuthBackup)) {
+    Copy-Item -LiteralPath $OAuthBackup -Destination (Join-Path $DestDir 'hosted-mcp-oauth.json') -Force
+    Ok 'restored hosted-mcp-oauth.json'
+  }
+}
+
+function Invoke-ClonePrivateRepo {
+  param(
+    [string]$DestDir,
+    [string]$OAuthBackup
+  )
+  $slug = Get-RepoSlug
+  $tmp = Join-Path $env:TEMP ('uefn-mcp-clone-' + [guid]::NewGuid().ToString())
+  $cloned = $false
+  try {
+    if (Test-GhAuthenticated) {
+      Info "gh repo clone $slug (gh is authenticated)"
+      $code = Invoke-Gh @('repo', 'clone', $slug, $tmp, '--', '--branch', $Branch, '--single-branch')
+      if ($code -eq 0 -and (Test-ValidCheckout $tmp)) {
+        $cloned = $true
+      } else {
+        Warn "gh repo clone exited $code"
+        if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }
+      }
+    } else {
+      Info 'gh not installed or not logged in (gh auth status) — will try git if credentials already work'
+    }
+
+    if (-not $cloned) {
+      if (Test-GitCanFetch -Url $RepoUrl) {
+        Info "git clone $RepoUrl (credentials already work)"
+        $code = Invoke-Git @('clone', '--branch', $Branch, '--single-branch', $RepoUrl, $tmp)
+        if ($code -eq 0 -and (Test-ValidCheckout $tmp)) {
+          $cloned = $true
+        } else {
+          Warn "git clone exited $code"
+        }
+      } else {
+        Info 'git cannot reach the private repo (no stored credentials)'
+      }
+    }
+
+    if (-not $cloned) {
+      if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }
+      Remove-PartialCheckout -Dir $DestDir -OAuthBackup $OAuthBackup
+      throw (Get-PrivateRepoAuthError)
+    }
+
+    Move-CloneIntoPlace -TempDir $tmp -DestDir $DestDir -OAuthBackup $OAuthBackup
+    Ok "cloned $slug -> $DestDir"
+  } catch {
+    if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }
+    if (-not (Test-ValidCheckout $DestDir)) {
+      Remove-PartialCheckout -Dir $DestDir -OAuthBackup $OAuthBackup
+    }
+    throw
+  }
+}
+
+function Invoke-UpdatePrivateRepo {
+  param([string]$Dir)
+  $slug = Get-RepoSlug
+  if (Test-GhAuthenticated) {
+    Info "gh repo sync $Dir --branch $Branch"
+    $code = Invoke-Gh @('repo', 'sync', $Dir, '--branch', $Branch)
+    if ($code -eq 0) {
+      Ok "updated $Dir via gh ($Branch)"
+      return $true
+    }
+    Warn "gh repo sync returned $code — trying git if credentials already work"
+  }
+
+  if (Test-GitCanFetch -RepoDir $Dir) {
+    $code = Invoke-Git @('-C', $Dir, 'fetch', 'origin', $Branch)
+    if ($code -ne 0) { return $false }
+    $code = Invoke-Git @('-C', $Dir, 'merge', '--ff-only', "origin/$Branch")
+    if ($code -eq 0) {
+      Ok "updated $Dir via git ($Branch)"
+      return $true
+    }
+    Warn "git merge --ff-only returned $code — leaving the checkout as-is (local commits/changes)"
+    return $true
+  }
+
+  Info "neither gh nor git could fetch $slug"
+  return $false
+}
+
 # irm | iex cannot pass -ProjectPath; honor the same env setup.ps1 / MCP use.
 if (-not $ProjectPath) { $ProjectPath = $env:UEFN_PROJECT_PATH }
 
@@ -232,9 +450,11 @@ if ($checkout -and -not $installDirExplicit) {
   $bootstrapping = $true
 }
 
+$script:RepoSlug = Get-RepoSlug
+
 Write-Host '=== uefn-mcp workstation bootstrap ===' -ForegroundColor Magenta
 Info ("install dir : {0}" -f $RepoRoot)
-Info ("repo url    : {0}" -f $RepoUrl)
+Info ("repo        : {0} (private GitHub)" -f $script:RepoSlug)
 Info ("branch      : {0}" -f $Branch)
 Info ("hosted url  : {0}" -f $HostedMcpUrl)
 if ($ProjectPath) { Info ("project     : {0}" -f $ProjectPath) }
@@ -247,7 +467,7 @@ if ($checkout -and -not $installDirExplicit) {
 # ---------------------------------------------------------------------------
 # prereqs
 # ---------------------------------------------------------------------------
-Step 'Check Node 18+ and Git'
+Step 'Check Node 18+ and GitHub access'
 
 if (-not (Test-Node18)) {
   Fail 'Node.js 18+ is required (node not on PATH, or version < 18).'
@@ -255,15 +475,24 @@ if (-not (Test-Node18)) {
 }
 Ok ("node {0}" -f (& node -p "process.versions.node"))
 
-$needGit = $bootstrapping -and -not $SkipFetch
-if ($needGit) {
-  if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
-    Fail 'Git is required to fetch the repo (install Git for Windows).'
-    throw 'Git not on PATH.'
+$needFetch = -not $SkipFetch
+if ($needFetch) {
+  $ghOk = Test-GhAuthenticated
+  $gitOk = [bool](Get-Command git -ErrorAction SilentlyContinue)
+  if ($ghOk) {
+    Ok 'gh authenticated (will clone/sync via gh)'
+  } elseif (Get-Command gh -ErrorAction SilentlyContinue) {
+    Warn 'gh is installed but not logged in (gh auth status failed)'
+  } else {
+    Info 'gh not on PATH — install GitHub CLI for the smoothest private-repo clone'
   }
-  Ok 'git on PATH'
+  if ($gitOk) { Ok 'git on PATH' }
+  if (-not $ghOk -and -not $gitOk) {
+    Fail 'Need GitHub CLI (gh auth login) or Git with credentials for the private repo.'
+    throw (Get-PrivateRepoAuthError)
+  }
 } else {
-  Info 'git not required for this run'
+  Info 'fetch skipped — GitHub access not required for this run'
 }
 
 # ---------------------------------------------------------------------------
@@ -276,17 +505,17 @@ if ($SkipFetch) {
 } elseif (-not $bootstrapping) {
   $gitDir = Join-Path $RepoRoot '.git'
   if (Test-Path -LiteralPath $gitDir) {
-    if ($PSCmdlet.ShouldProcess($RepoRoot, "git pull --ff-only origin $Branch")) {
-      Info "updating existing checkout $RepoRoot"
-      $code = Invoke-Git @('-C', $RepoRoot, 'fetch', 'origin', $Branch)
-      if ($code -ne 0) { Warn "git fetch returned $code — continuing with the files that are here" }
-      else {
-        $code = Invoke-Git @('-C', $RepoRoot, 'merge', '--ff-only', "origin/$Branch")
-        if ($code -eq 0) { Ok "updated $RepoRoot ($Branch)" }
-        else { Warn "git merge --ff-only returned $code — leaving the checkout as-is (local commits/changes)" }
+    if ($PSCmdlet.ShouldProcess($RepoRoot, "update $RepoRoot ($script:RepoSlug)")) {
+      if (-not (Invoke-UpdatePrivateRepo -Dir $RepoRoot)) {
+        if (Test-ValidCheckout $RepoRoot) {
+          Warn 'could not reach the private repo to update — using the files already here'
+          Warn 'run  gh auth login  then re-run this installer to update'
+        } else {
+          throw (Get-PrivateRepoAuthError)
+        }
       }
     } else {
-      Info "(WhatIf) would git pull --ff-only in $RepoRoot"
+      Info "(WhatIf) would gh repo sync / git pull in $RepoRoot"
     }
   } else {
     Info "checkout has no .git — using files in $RepoRoot as-is"
@@ -294,17 +523,18 @@ if ($SkipFetch) {
 } else {
   $gitDir = Join-Path $RepoRoot '.git'
   if (Test-Path -LiteralPath $gitDir) {
-    if ($PSCmdlet.ShouldProcess($RepoRoot, "git pull --ff-only origin $Branch")) {
-      Info "updating $RepoRoot"
-      $code = Invoke-Git @('-C', $RepoRoot, 'fetch', 'origin', $Branch)
-      if ($code -ne 0) { Warn "git fetch returned $code — continuing with the files that are here" }
-      else {
-        $code = Invoke-Git @('-C', $RepoRoot, 'merge', '--ff-only', "origin/$Branch")
-        if ($code -eq 0) { Ok "updated $RepoRoot ($Branch)" }
-        else { Warn "git merge --ff-only returned $code — leaving the checkout as-is" }
+    if ($PSCmdlet.ShouldProcess($RepoRoot, "update $RepoRoot ($script:RepoSlug)")) {
+      if (-not (Invoke-UpdatePrivateRepo -Dir $RepoRoot)) {
+        if (Test-ValidCheckout $RepoRoot) {
+          Warn 'could not reach the private repo to update — using the files already here'
+          Warn 'run  gh auth login  then re-run this installer to update'
+        } else {
+          Remove-PartialCheckout -Dir $RepoRoot
+          throw (Get-PrivateRepoAuthError)
+        }
       }
     } else {
-      Info "(WhatIf) would git pull --ff-only in $RepoRoot"
+      Info "(WhatIf) would gh repo sync / git pull in $RepoRoot"
     }
   } else {
     $parent = Split-Path -Parent $RepoRoot
@@ -324,14 +554,13 @@ if ($SkipFetch) {
     }
 
     if ($dirExists -and $extraItems.Count -gt 0) {
-      $looksLikeRepo = (Test-Path -LiteralPath (Join-Path $RepoRoot 'index.js')) -and (Test-Path -LiteralPath (Join-Path $RepoRoot 'package.json'))
-      if ($looksLikeRepo) {
+      if (Test-ValidCheckout $RepoRoot) {
         Info "using existing unpacked checkout at $RepoRoot (no .git — skip clone)"
       } else {
         Fail "$RepoRoot is not empty and is not a uefn-mcp checkout."
         throw "Pass -InstallDir to pick an empty folder, or remove leftover files in $RepoRoot"
       }
-    } elseif ($PSCmdlet.ShouldProcess($RepoRoot, "git clone $RepoUrl")) {
+    } elseif ($PSCmdlet.ShouldProcess($RepoRoot, "gh repo clone $script:RepoSlug (fallback: git)")) {
       if ($dirExists -and (Test-Path -LiteralPath $oauthPath)) {
         $oauthBackup = Join-Path $env:TEMP ('uefn-mcp-oauth-' + [guid]::NewGuid().ToString() + '.json')
         Copy-Item -LiteralPath $oauthPath -Destination $oauthBackup -Force
@@ -344,21 +573,9 @@ if ($SkipFetch) {
           Remove-Item -LiteralPath $RepoRoot -Force
         }
       }
-      $code = Invoke-Git @('clone', '--branch', $Branch, '--single-branch', $RepoUrl, $RepoRoot)
-      if ($code -ne 0) {
-        if ($oauthBackup -and -not (Test-Path -LiteralPath $oauthPath)) {
-          New-Item -ItemType Directory -Force -Path $RepoRoot | Out-Null
-          Copy-Item -LiteralPath $oauthBackup -Destination $oauthPath -Force
-        }
-        throw "git clone failed (exit $code). Check that Git can reach $RepoUrl"
-      }
-      if ($oauthBackup -and (Test-Path -LiteralPath $oauthBackup)) {
-        Copy-Item -LiteralPath $oauthBackup -Destination (Join-Path $RepoRoot $oauthName) -Force
-        Ok 'restored hosted-mcp-oauth.json'
-      }
-      Ok "cloned $RepoUrl -> $RepoRoot"
+      Invoke-ClonePrivateRepo -DestDir $RepoRoot -OAuthBackup $oauthBackup
     } else {
-      Info "(WhatIf) would git clone $RepoUrl $RepoRoot"
+      Info "(WhatIf) would gh repo clone $script:RepoSlug into $RepoRoot (git only if credentials already work)"
     }
   }
 }
