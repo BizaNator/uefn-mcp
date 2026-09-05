@@ -310,7 +310,15 @@ export function openSystemBrowser(url) {
   const plat = process.platform;
   let child;
   if (plat === 'win32') {
-    child = spawn('cmd', ['/c', 'start', '', url], { detached: true, stdio: 'ignore' });
+    // The authorize URL has no spaces, so Node does not quote it, and cmd.exe
+    // then splits it on '&' — the browser opened on a truncated URL missing
+    // client_id/redirect_uri/code_challenge/state and sign-in always 400'd.
+    // Quote it ourselves and pass the arg list through verbatim.
+    child = spawn('cmd', ['/c', 'start', '""', `"${url}"`], {
+      detached: true,
+      stdio: 'ignore',
+      windowsVerbatimArguments: true,
+    });
   } else if (plat === 'darwin') {
     child = spawn('open', [url], { detached: true, stdio: 'ignore' });
   } else {
