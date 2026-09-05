@@ -14,15 +14,21 @@ import {
 } from '../src/hosted-mcp-client.js';
 import {
   DEFAULT_OAUTH_ISSUER,
+  PLACEHOLDER_OAUTH_CLIENT_ID,
+  authorizeInteractive,
   defaultTokenStorePath,
   discoverAuthorizationServer,
   generatePkce,
   isOauthUnavailable,
+  isUsableOauthClientId,
+  needsDynamicClientRegistration,
   oauthUnavailableHint,
   refreshAccessToken,
+  resolveClientId,
   resolveOauthAccessToken,
   resolveOauthIssuer,
   startLoopbackRedirect,
+  storedRedirectMatchesLoopback,
   tokenNeedsRefresh,
   writeTokenStore,
 } from '../src/hosted-mcp-oauth.js';
@@ -205,7 +211,8 @@ describe('hosted MCP OAuth (VISL-432)', () => {
     const storePath = tmpStore();
     writeTokenStore(storePath, {
       issuer: DEFAULT_OAUTH_ISSUER,
-      client_id: 'uefn-mcp',
+      client_id: 'dyn-refresh-1',
+      redirect_uri: 'http://127.0.0.1:11111/callback',
       access_token: 'old_at',
       refresh_token: 'old_rt',
       expires_at: Date.now() - 5_000,
@@ -218,7 +225,7 @@ describe('hosted MCP OAuth (VISL-432)', () => {
         const body = String(init.body);
         assert.match(body, /grant_type=refresh_token/);
         assert.match(body, /refresh_token=old_rt/);
-        assert.match(body, /client_id=uefn-mcp/);
+        assert.match(body, /client_id=dyn-refresh-1/);
         return jsonRes(200, {
           access_token: 'new_at',
           refresh_token: 'new_rt',
@@ -317,6 +324,8 @@ describe('hosted MCP OAuth (VISL-432)', () => {
     const stored = JSON.parse(readFileSync(storePath, 'utf8'));
     assert.equal(stored.refresh_token, 'first_rt');
     assert.equal(stored.client_id, 'dyn-client-1');
+    assert.equal(stored.redirect_uri, 'http://127.0.0.1:54321/callback');
+    assert.notEqual(stored.client_id, PLACEHOLDER_OAUTH_CLIENT_ID);
   });
 
   it('loopback redirect accepts the authorization code on 127.0.0.1 ephemeral port', async () => {
@@ -335,7 +344,7 @@ describe('hosted MCP OAuth (VISL-432)', () => {
   it('refreshAccessToken posts grant_type=refresh_token', async () => {
     const r = await refreshAccessToken(LIVE_META, {
       refreshToken: 'rt',
-      clientId: 'uefn-mcp',
+      clientId: 'dyn-refresh-1',
       fetchImpl: async (url, init) => {
         assert.equal(url, LIVE_META.token_endpoint);
         assert.equal(init.headers['Content-Type'], 'application/x-www-form-urlencoded');
@@ -345,5 +354,284 @@ describe('hosted MCP OAuth (VISL-432)', () => {
     });
     assert.equal(r.ok, true);
     assert.equal(r.tokens.access_token, 'at2');
+  });
+
+  it('never resolves the bare uefn-mcp client id', () => {
+    assert.equal(PLACEHOLDER_OAUTH_CLIENT_ID, 'uefn-mcp');
+    assert.equal(isUsableOauthClientId('uefn-mcp'), false);
+    assert.equal(isUsableOauthClientId(''), false);
+    assert.equal(isUsableOauthClientId(undefined), false);
+    assert.equal(isUsableOauthClientId('dyn-client-1'), true);
+    assert.equal(resolveClientId(null), undefined);
+    assert.equal(resolveClientId({}), undefined);
+    assert.equal(resolveClientId({ client_id: 'uefn-mcp' }), undefined);
+    assert.equal(resolveClientId({ client_id: 'dyn-1' }), 'dyn-1');
+    assert.equal(resolveClientId({}, { HOSTED_MCP_OAUTH_CLIENT_ID: 'uefn-mcp' }), undefined);
+    assert.equal(resolveClientId({}, { HOSTED_MCP_OAUTH_CLIENT_ID: 'pre-reg' }), 'pre-reg');
+    assert.equal(
+      storedRedirectMatchesLoopback('http://127.0.0.1:11111/callback', 'http://127.0.0.1:22222/callback'),
+      false,
+    );
+    assert.equal(
+      storedRedirectMatchesLoopback('http://127.0.0.1:54321/callback', 'http://127.0.0.1:54321/callback'),
+      true,
+    );
+    assert.equal(
+      needsDynamicClientRegistration({ client_id: 'dyn-old', redirect_uri: 'http://127.0.0.1:11111/callback' }, 'http://127.0.0.1:22222/callback'),
+      true,
+    );
+    assert.equal(
+      needsDynamicClientRegistration({ client_id: 'uefn-mcp' }, 'http://127.0.0.1:54321/callback'),
+      true,
+    );
+    assert.equal(
+      needsDynamicClientRegistration({}, 'http://127.0.0.1:54321/callback'),
+      true,
+    );
+    assert.equal(
+      needsDynamicClientRegistration(
+        { client_id: 'dyn-keep', redirect_uri: 'http://127.0.0.1:54321/callback' },
+        'http://127.0.0.1:54321/callback',
+      ),
+      false,
+    );
+  });
+
+  it('re-registers when the stored client is missing or is the bare uefn-mcp id', async () => {
+    const storePath = tmpStore();
+    writeTokenStore(storePath, {
+      issuer: DEFAULT_OAUTH_ISSUER,
+      client_id: PLACEHOLDER_OAUTH_CLIENT_ID,
+      refresh_token: 'stale_rt',
+    });
+    const registerBodies = [];
+    const authorizeClients = [];
+    const fetchImpl = async (url, init) => {
+      if (String(url).includes('/register')) {
+        registerBodies.push(JSON.parse(init.body));
+        return jsonRes(201, { client_id: 'dyn-after-placeholder' });
+      }
+      if (String(url).includes('/token')) {
+        return jsonRes(200, { access_token: 'at', refresh_token: 'rt', expires_in: 3600 });
+      }
+      throw new Error(`unexpected ${url}`);
+    };
+    let authorizeUrl;
+    const r = await authorizeInteractive({
+      metadata: LIVE_META,
+      storePath,
+      store: { client_id: PLACEHOLDER_OAUTH_CLIENT_ID, refresh_token: 'stale_rt' },
+      fetchImpl,
+      openBrowser: async (url) => {
+        authorizeUrl = url;
+        authorizeClients.push(new URL(url).searchParams.get('client_id'));
+      },
+      startLoopback: async () => ({
+        port: 54321,
+        redirectUri: 'http://127.0.0.1:54321/callback',
+        waitForCode: async () => ({ code: 'authcode', state: new URL(authorizeUrl).searchParams.get('state') }),
+        close: async () => {},
+      }),
+    });
+    assert.equal(r.ok, true);
+    assert.equal(registerBodies.length, 1);
+    assert.deepEqual(registerBodies[0].redirect_uris, ['http://127.0.0.1:54321/callback']);
+    assert.deepEqual(authorizeClients, ['dyn-after-placeholder']);
+    assert.ok(!authorizeClients.includes(PLACEHOLDER_OAUTH_CLIENT_ID));
+    const stored = JSON.parse(readFileSync(storePath, 'utf8'));
+    assert.equal(stored.client_id, 'dyn-after-placeholder');
+    assert.equal(stored.redirect_uri, 'http://127.0.0.1:54321/callback');
+  });
+
+  it('re-registers when the stored loopback port does not match the new ephemeral port', async () => {
+    const storePath = tmpStore();
+    const stale = {
+      issuer: DEFAULT_OAUTH_ISSUER,
+      client_id: 'dyn-old-port',
+      redirect_uri: 'http://127.0.0.1:11111/callback',
+      refresh_token: 'old_rt',
+    };
+    writeTokenStore(storePath, stale);
+    const registerBodies = [];
+    const fetchImpl = async (url, init) => {
+      if (String(url).includes('/register')) {
+        registerBodies.push(JSON.parse(init.body));
+        return jsonRes(201, { client_id: 'dyn-new-port' });
+      }
+      if (String(url).includes('/token')) {
+        const body = String(init.body);
+        assert.match(body, /client_id=dyn-new-port/);
+        assert.match(body, /redirect_uri=http%3A%2F%2F127\.0\.0\.1%3A22222%2Fcallback/);
+        return jsonRes(200, { access_token: 'at2', refresh_token: 'rt2', expires_in: 3600 });
+      }
+      throw new Error(`unexpected ${url}`);
+    };
+    let authorizeUrl;
+    const r = await authorizeInteractive({
+      metadata: LIVE_META,
+      storePath,
+      store: stale,
+      fetchImpl,
+      openBrowser: async (url) => { authorizeUrl = url; },
+      startLoopback: async () => ({
+        port: 22222,
+        redirectUri: 'http://127.0.0.1:22222/callback',
+        waitForCode: async () => {
+          const u = new URL(authorizeUrl);
+          assert.equal(u.searchParams.get('client_id'), 'dyn-new-port');
+          assert.notEqual(u.searchParams.get('client_id'), 'dyn-old-port');
+          assert.notEqual(u.searchParams.get('client_id'), PLACEHOLDER_OAUTH_CLIENT_ID);
+          assert.equal(u.searchParams.get('redirect_uri'), 'http://127.0.0.1:22222/callback');
+          return { code: 'authcode', state: u.searchParams.get('state') };
+        },
+        close: async () => {},
+      }),
+    });
+    assert.equal(r.ok, true);
+    assert.equal(registerBodies.length, 1);
+    assert.deepEqual(registerBodies[0].redirect_uris, ['http://127.0.0.1:22222/callback']);
+    const stored = JSON.parse(readFileSync(storePath, 'utf8'));
+    assert.equal(stored.client_id, 'dyn-new-port');
+    assert.equal(stored.redirect_uri, 'http://127.0.0.1:22222/callback');
+  });
+
+  it('reuses the stored client when the loopback redirect still matches', async () => {
+    const storePath = tmpStore();
+    const keep = {
+      issuer: DEFAULT_OAUTH_ISSUER,
+      client_id: 'dyn-keep',
+      redirect_uri: 'http://127.0.0.1:54321/callback',
+    };
+    let registered = 0;
+    const fetchImpl = async (url, init) => {
+      if (String(url).includes('/register')) {
+        registered += 1;
+        throw new Error('DCR must not run when redirect_uri still matches');
+      }
+      if (String(url).includes('/token')) {
+        return jsonRes(200, { access_token: 'at', refresh_token: 'rt', expires_in: 3600 });
+      }
+      throw new Error(`unexpected ${url}`);
+    };
+    let authorizeUrl;
+    const r = await authorizeInteractive({
+      metadata: LIVE_META,
+      storePath,
+      store: keep,
+      fetchImpl,
+      openBrowser: async (url) => { authorizeUrl = url; },
+      startLoopback: async () => ({
+        port: 54321,
+        redirectUri: 'http://127.0.0.1:54321/callback',
+        waitForCode: async () => {
+          assert.equal(new URL(authorizeUrl).searchParams.get('client_id'), 'dyn-keep');
+          return { code: 'authcode', state: new URL(authorizeUrl).searchParams.get('state') };
+        },
+        close: async () => {},
+      }),
+    });
+    assert.equal(r.ok, true);
+    assert.equal(registered, 0);
+    const stored = JSON.parse(readFileSync(storePath, 'utf8'));
+    assert.equal(stored.client_id, 'dyn-keep');
+    assert.equal(stored.redirect_uri, 'http://127.0.0.1:54321/callback');
+  });
+
+  it('fails clearly when DCR is required and registration cannot produce a client_id', async () => {
+    const storePath = tmpStore();
+    let opened = 0;
+    const r = await authorizeInteractive({
+      metadata: { ...LIVE_META, registration_endpoint: undefined },
+      storePath,
+      store: { client_id: PLACEHOLDER_OAUTH_CLIENT_ID },
+      fetchImpl: async () => { throw new Error('no network'); },
+      openBrowser: async () => { opened += 1; },
+      startLoopback: async () => ({
+        port: 54321,
+        redirectUri: 'http://127.0.0.1:54321/callback',
+        waitForCode: async () => { throw new Error('must not wait'); },
+        close: async () => {},
+      }),
+    });
+    assert.equal(r.ok, false);
+    assert.equal(r.oauth, true);
+    assert.match(r.error, /registration_endpoint|client registration/i);
+    assert.doesNotMatch(JSON.stringify(r), /"client_id":"uefn-mcp"/);
+    assert.equal(opened, 0);
+
+    const failedDcr = await authorizeInteractive({
+      metadata: LIVE_META,
+      storePath,
+      store: {},
+      fetchImpl: async (url) => {
+        if (String(url).includes('/register')) return jsonRes(400, { error: 'invalid_redirect_uri' });
+        throw new Error(`unexpected ${url}`);
+      },
+      openBrowser: async () => { opened += 1; },
+      startLoopback: async () => ({
+        port: 54321,
+        redirectUri: 'http://127.0.0.1:54321/callback',
+        waitForCode: async () => { throw new Error('must not wait'); },
+        close: async () => {},
+      }),
+    });
+    assert.equal(failedDcr.ok, false);
+    assert.match(failedDcr.error, /registration failed/i);
+    assert.equal(opened, 0);
+  });
+
+  it('interactive re-auth after a stale store re-registers for the new loopback port', async () => {
+    const storePath = tmpStore();
+    writeTokenStore(storePath, {
+      issuer: DEFAULT_OAUTH_ISSUER,
+      client_id: 'dyn-stale-win',
+      redirect_uri: 'http://127.0.0.1:11111/callback',
+      access_token: 'old_at',
+      refresh_token: 'dead_rt',
+      expires_at: Date.now() - 5_000,
+    });
+    const registerBodies = [];
+    const fetchImpl = async (url, init) => {
+      if (String(url).includes('.well-known')) return jsonRes(200, LIVE_META);
+      if (String(url).includes('/register')) {
+        registerBodies.push(JSON.parse(init.body));
+        return jsonRes(201, { client_id: 'dyn-fresh-win' });
+      }
+      if (String(url).includes('/token')) {
+        const body = String(init.body);
+        if (/grant_type=refresh_token/.test(body)) {
+          return jsonRes(400, { error: 'invalid_grant' });
+        }
+        assert.match(body, /client_id=dyn-fresh-win/);
+        return jsonRes(200, { access_token: 'fresh_at', refresh_token: 'fresh_rt', expires_in: 3600 });
+      }
+      throw new Error(`unexpected ${url}`);
+    };
+    let authorizeUrl;
+    const r = await resolveOauthAccessToken({
+      issuer: DEFAULT_OAUTH_ISSUER,
+      storePath,
+      fetchImpl,
+      hostedUrl: DEFAULT_HOSTED_MCP_URL,
+      openBrowser: async (url) => { authorizeUrl = url; },
+      startLoopback: async () => ({
+        port: 22222,
+        redirectUri: 'http://127.0.0.1:22222/callback',
+        waitForCode: async () => {
+          const u = new URL(authorizeUrl);
+          assert.equal(u.searchParams.get('client_id'), 'dyn-fresh-win');
+          assert.notEqual(u.searchParams.get('client_id'), PLACEHOLDER_OAUTH_CLIENT_ID);
+          return { code: 'authcode', state: u.searchParams.get('state') };
+        },
+        close: async () => {},
+      }),
+    });
+    assert.equal(r.ok, true);
+    assert.equal(r.source, 'authorize');
+    assert.equal(registerBodies.length, 1);
+    assert.deepEqual(registerBodies[0].redirect_uris, ['http://127.0.0.1:22222/callback']);
+    const stored = JSON.parse(readFileSync(storePath, 'utf8'));
+    assert.equal(stored.client_id, 'dyn-fresh-win');
+    assert.equal(stored.redirect_uri, 'http://127.0.0.1:22222/callback');
   });
 });

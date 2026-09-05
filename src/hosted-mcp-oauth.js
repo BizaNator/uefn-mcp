@@ -21,6 +21,11 @@ export const OAUTH_DISCOVERY_PATH = '/.well-known/oauth-authorization-server';
 export const LOOPBACK_HOST = '127.0.0.1';
 export const LOOPBACK_CALLBACK_PATH = '/callback';
 export const DEFAULT_OAUTH_TIMEOUT_MS = 5 * 60 * 1000;
+/**
+ * Legacy placeholder — never a DCR client on the hosted worker.
+ * Older clients wrote this into the token store or used it as a fallback.
+ */
+export const PLACEHOLDER_OAUTH_CLIENT_ID = 'uefn-mcp';
 const REFRESH_SKEW_MS = 60_000;
 
 export function resolveOauthIssuer(hostedUrl, env = process.env) {
@@ -422,10 +427,100 @@ function buildAuthorizeUrl(metadata, {
   return auth.toString();
 }
 
-function resolveClientId(store, env = process.env) {
-  if (store?.client_id) return store.client_id;
-  if (env.HOSTED_MCP_OAUTH_CLIENT_ID) return env.HOSTED_MCP_OAUTH_CLIENT_ID;
-  return 'uefn-mcp';
+export function isUsableOauthClientId(clientId) {
+  const id = clientId == null ? '' : String(clientId).trim();
+  return Boolean(id) && id !== PLACEHOLDER_OAUTH_CLIENT_ID;
+}
+
+/**
+ * Registered DCR client_id from the token store or HOSTED_MCP_OAUTH_CLIENT_ID.
+ * Never returns the placeholder `uefn-mcp` — that id is not registered.
+ */
+export function resolveClientId(store, env = process.env) {
+  if (isUsableOauthClientId(store?.client_id)) return String(store.client_id).trim();
+  const fromEnv = env?.HOSTED_MCP_OAUTH_CLIENT_ID;
+  if (isUsableOauthClientId(fromEnv)) return String(fromEnv).trim();
+  return undefined;
+}
+
+/** Exact loopback redirect match (scheme, host, port, path). Port changes require DCR. */
+export function storedRedirectMatchesLoopback(storedRedirectUri, currentRedirectUri) {
+  if (!storedRedirectUri || !currentRedirectUri) return false;
+  try {
+    return new URL(storedRedirectUri).href === new URL(currentRedirectUri).href;
+  } catch {
+    return storedRedirectUri === currentRedirectUri;
+  }
+}
+
+export function needsDynamicClientRegistration(store, redirectUri, env = process.env) {
+  if (!resolveClientId(store, env)) return true;
+  return !storedRedirectMatchesLoopback(store?.redirect_uri, redirectUri);
+}
+
+export function oauthClientRegistrationRequiredHint(detail) {
+  return {
+    ok: false,
+    remote: true,
+    configured: true,
+    oauth: true,
+    error: detail || 'OAuth client registration is required before authorize.',
+    hint:
+      'The native client must dynamically register for the current loopback ' +
+      'redirect (http://127.0.0.1:<port>/callback). The placeholder client_id ' +
+      `"${PLACEHOLDER_OAUTH_CLIENT_ID}" is not a registered DCR client. ` +
+      'Discovery must include registration_endpoint. HOSTED_MCP_KEY remains a CI/override.',
+  };
+}
+
+/**
+ * Cloudflare workers-oauth-provider DCR is RFC 7591 POST-only (no RFC 7592
+ * client update). Re-register whenever the ephemeral loopback port/host/path
+ * does not exactly match the redirect_uri persisted with client_id.
+ */
+export async function ensureRegisteredOauthClient({
+  metadata,
+  store,
+  storePath,
+  redirectUri,
+  fetchImpl = globalThis.fetch,
+  env = process.env,
+} = {}) {
+  let clientId = resolveClientId(store, env);
+  if (!needsDynamicClientRegistration(store, redirectUri, env)) {
+    return { ok: true, clientId, reused: true };
+  }
+
+  if (!metadata?.registration_endpoint) {
+    return oauthClientRegistrationRequiredHint(
+      'OAuth client must be registered for this loopback redirect, but discovery has no registration_endpoint.',
+    );
+  }
+
+  const reg = await registerOauthClient(metadata, { redirectUri, fetchImpl });
+  if (!reg.ok) {
+    if (reg.skipped) {
+      return oauthClientRegistrationRequiredHint(reg.error);
+    }
+    return reg;
+  }
+
+  clientId = reg.clientId;
+  if (!isUsableOauthClientId(clientId)) {
+    return oauthClientRegistrationRequiredHint(
+      'OAuth client registration did not return a usable client_id.',
+    );
+  }
+
+  const prev = store || {};
+  const next = {
+    ...prev,
+    issuer: metadata.issuer || prev.issuer,
+    client_id: clientId,
+    redirect_uri: redirectUri,
+  };
+  if (storePath) writeTokenStore(storePath, next);
+  return { ok: true, clientId, reused: false, store: next, registration: reg.registration };
 }
 
 export async function authorizeInteractive({
@@ -441,21 +536,22 @@ export async function authorizeInteractive({
   const loop = await startLoopback({ timeoutMs });
   const pkce = generatePkce();
   const state = randomBytes(16).toString('base64url');
-  let clientId = resolveClientId(store);
 
-  if (metadata.registration_endpoint && !store?.client_id) {
-    const reg = await registerOauthClient(metadata, {
-      redirectUri: loop.redirectUri,
-      fetchImpl,
-    });
-    if (reg.ok) {
-      clientId = reg.clientId;
-      const prev = store || {};
-      writeTokenStore(storePath, { ...prev, issuer: metadata.issuer, client_id: clientId });
-    } else if (!reg.skipped) {
-      await loop.close();
-      return reg;
-    }
+  const registered = await ensureRegisteredOauthClient({
+    metadata,
+    store,
+    storePath,
+    redirectUri: loop.redirectUri,
+    fetchImpl,
+  });
+  if (!registered.ok) {
+    await loop.close();
+    return registered;
+  }
+  const clientId = registered.clientId;
+  if (!isUsableOauthClientId(clientId)) {
+    await loop.close();
+    return oauthClientRegistrationRequiredHint();
   }
 
   const authorizeUrl = buildAuthorizeUrl(metadata, {
@@ -508,8 +604,8 @@ export async function authorizeInteractive({
   const record = {
     issuer: metadata.issuer,
     client_id: clientId,
+    redirect_uri: loop.redirectUri,
     ...exchanged.tokens,
-    redirect_uri_note: 'http://127.0.0.1:<ephemeral-port>/callback',
   };
   writeTokenStore(storePath, record);
   return { ok: true, accessToken: record.access_token, source: 'authorize', tokens: record };
@@ -543,10 +639,11 @@ export async function resolveOauthAccessToken({
   if (!discovery.ok) return discovery;
   const metadata = discovery.metadata;
 
-  if (store?.refresh_token) {
+  const storedClientId = resolveClientId(store);
+  if (store?.refresh_token && storedClientId) {
     const refreshed = await refreshAccessToken(metadata, {
       refreshToken: store.refresh_token,
-      clientId: resolveClientId(store),
+      clientId: storedClientId,
       resource: resolvedResource,
       fetchImpl,
     });
