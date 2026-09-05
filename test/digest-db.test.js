@@ -173,4 +173,71 @@ Devices<public> := module {
     const { json } = run(['get', 'MakeColorFromHex'], { db });
     assert.ok(json.symbols.some((s) => s.name === 'MakeColorFromHex'));
   });
+
+  it('derive_project_name uses PATH basename and walks Content/Verse', () => {
+    const out = pyEval(`
+from client.local_digest_db import derive_project_name
+assert derive_project_name(env={"UEFN_PROJECT_NAME": "NamedIsle"}) == "NamedIsle"
+assert derive_project_name(env={"UEFN_PROJECT_PATH": "C:/GameDev/UEFN/Template_CharacterCamerasAndNPCs"}) == "Template_CharacterCamerasAndNPCs"
+assert derive_project_name(env={"UEFN_PROJECT_ROOT": "C:/GameDev/UEFN/CityOfBrains/Plugins/CityOfBrains/Content/Verse"}) == "CityOfBrains"
+assert derive_project_name(env={"UEFN_PROJECT_PATH": "C:/GameDev/UEFN/MyIsland/Content/Verse"}) == "MyIsland"
+print("OK")
+`);
+    assert.match(out, /OK/);
+  });
+
+  it('prefers VerseProject/<project> over the first sibling when UEFN_PROJECT_PATH is set', () => {
+    const tmp = mkdtempSync(join(tmpdir(), 'uefn-digest-pref-'));
+    const local = join(tmp, 'AppData', 'Local');
+    const vpd = join(local, 'UnrealEditorFortnite', 'Saved', 'VerseProject');
+    const first = join(vpd, 'Animations_RinBear_Pack');
+    const ours = 'Template_CharacterCamerasAndNPCs';
+    const pinned = join(vpd, ours);
+    const island = join(tmp, 'UEFN', ours);
+    mkdirSync(join(first, 'Fortnite'), { recursive: true });
+    mkdirSync(join(first, 'Verse'), { recursive: true });
+    mkdirSync(join(first, 'UnrealEngine'), { recursive: true });
+    mkdirSync(join(pinned, 'Fortnite'), { recursive: true });
+    mkdirSync(join(pinned, 'Verse'), { recursive: true });
+    mkdirSync(join(pinned, 'UnrealEngine'), { recursive: true });
+    mkdirSync(join(pinned, `${ours}-Assets`), { recursive: true });
+    mkdirSync(island, { recursive: true });
+    writeFileSync(join(first, 'Fortnite', 'Fortnite.digest.verse'), '# Generated from build: ++Fortnite+Release-41.20-CL-1\nWrongPack<public> := module {}\n');
+    writeFileSync(join(first, 'Verse', 'Verse.digest.verse'), '# Generated from build: old\n');
+    writeFileSync(join(first, 'UnrealEngine', 'UnrealEngine.digest.verse'), '# Generated from build: old\n');
+    writeFileSync(join(pinned, 'Fortnite', 'Fortnite.digest.verse'), '# Generated from build: ++Fortnite+Release-41.30-CL-2\nRightIsle<public> := module {}\n');
+    writeFileSync(join(pinned, 'Verse', 'Verse.digest.verse'), '# Generated from build: new\n');
+    writeFileSync(join(pinned, 'UnrealEngine', 'UnrealEngine.digest.verse'), '# Generated from build: new\n');
+    writeFileSync(join(pinned, `${ours}-Assets`, 'Assets.digest.verse'), '# Generated from build: new\nIsleAssets<public> := module {}\n');
+
+    const env = {
+      ...process.env,
+      LOCALAPPDATA: local,
+      UEFN_PROJECT_PATH: island,
+    };
+    delete env.UEFN_DIGEST_DIR;
+    delete env.UEFN_PROJECT_NAME;
+    delete env.UEFN_VERSE_PROJECT_DIR;
+    delete env.UEFN_PROJECT;
+
+    const r = spawnSync(py, [PY, 'discover'], { encoding: 'utf8', env });
+    assert.equal(r.status, 0, r.stderr || r.stdout);
+    const json = JSON.parse(r.stdout);
+    assert.match(json.platform.Fortnite, /Template_CharacterCamerasAndNPCs/);
+    assert.doesNotMatch(json.platform.Fortnite, /Animations_RinBear_Pack/);
+    assert.match(json.assets, /Template_CharacterCamerasAndNPCs-Assets/);
+
+    const prefer = pyEval(`
+from pathlib import Path
+from client.local_digest_db import discover_platform_digests, _prefer_project_roots
+vpd = Path(${JSON.stringify(vpd)})
+ordered = _prefer_project_roots([vpd], "Template_CharacterCamerasAndNPCs")
+assert ordered[0] == vpd / "Template_CharacterCamerasAndNPCs"
+found = discover_platform_digests([vpd], prefer_project="Template_CharacterCamerasAndNPCs")
+assert "Template_CharacterCamerasAndNPCs" in str(found["Fortnite"])
+assert "Animations_RinBear_Pack" not in str(found["Fortnite"])
+print("OK")
+`);
+    assert.match(prefer, /OK/);
+  });
 });

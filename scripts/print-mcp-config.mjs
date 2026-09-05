@@ -48,14 +48,43 @@ export function jsonPath(p) {
   return resolve(p).replace(/\\/g, '/');
 }
 
+/** Slash-normalize without resolve() — safe for Windows LocalAppData on any host. */
+export function jsonEnvPath(p) {
+  return String(p).replace(/\\/g, '/').replace(/\/+$/, '');
+}
+
 export function defaultVerseRoot(projectPath) {
   return join(resolve(projectPath), 'Content', 'Verse');
+}
+
+/** Island folder basename — matches VerseProject/<name> and digest discovery. */
+export function projectNameFromPath(projectPath) {
+  if (!projectPath || !String(projectPath).trim()) return '';
+  const segs = String(projectPath).replace(/[\/\\]+$/, '').split(/[\/\\]+/).filter(Boolean);
+  return segs[segs.length - 1] || '';
+}
+
+export function defaultLocalAppData(env = process.env) {
+  if (env.LOCALAPPDATA) return env.LOCALAPPDATA;
+  if (env.USERPROFILE) return join(env.USERPROFILE, 'AppData', 'Local');
+  return '';
+}
+
+/**
+ * Conventional UEFN digest root for one island:
+ *   %LOCALAPPDATA%/UnrealEditorFortnite/Saved/VerseProject/<name>
+ * Override UEFN_DIGEST_DIR when the editor uses a custom LocalAppData.
+ */
+export function defaultDigestDir(projectName, localAppData = defaultLocalAppData()) {
+  if (!projectName || !localAppData) return '';
+  return `${jsonEnvPath(localAppData)}/UnrealEditorFortnite/Saved/VerseProject/${projectName}`;
 }
 
 export function buildMcpServers({
   indexJs,
   projectPath = '',
   hostedUrl = DEFAULT_HOSTED_MCP_URL,
+  localAppData,
 } = {}) {
   if (!indexJs || !String(indexJs).trim()) {
     throw new Error('index.js path is required');
@@ -64,6 +93,10 @@ export function buildMcpServers({
   if (projectPath && String(projectPath).trim()) {
     env.UEFN_PROJECT_PATH = jsonPath(projectPath);
     env.UEFN_PROJECT_ROOT = jsonPath(defaultVerseRoot(projectPath));
+    const name = projectNameFromPath(projectPath);
+    if (name) env.UEFN_PROJECT_NAME = name;
+    const digestDir = defaultDigestDir(name, localAppData ?? defaultLocalAppData());
+    if (digestDir) env.UEFN_DIGEST_DIR = digestDir;
   }
   return {
     mcpServers: {
@@ -86,6 +119,7 @@ export function buildPasteToAgent({
   hostedUrl = DEFAULT_HOSTED_MCP_URL,
   repoRoot = '',
   json = '',
+  localAppData,
 } = {}) {
   const index = jsonPath(indexJs);
   const repo = repoRoot ? jsonPath(repoRoot) : jsonPath(dirname(indexJs));
@@ -93,14 +127,22 @@ export function buildPasteToAgent({
   const hosted = hostedUrl || DEFAULT_HOSTED_MCP_URL;
   const hasProject = Boolean(projectPath && String(projectPath).trim());
   const projectAbs = hasProject ? jsonPath(projectPath) : '';
+  const projectName = hasProject ? projectNameFromPath(projectPath) : '';
+  const digestDir = hasProject
+    ? defaultDigestDir(projectName, localAppData ?? defaultLocalAppData())
+    : '';
   const projectLine = hasProject
     ? [
         `Installer --project path: ${projectAbs}`,
         'Use that path after the human confirms it is the folder that contains the .uefnproject (UEFN island, NOT an Unreal .uproject).',
+        `Pin local digest discovery to this island: UEFN_PROJECT_NAME=${projectName}`
+          + (digestDir ? ` and UEFN_DIGEST_DIR=${digestDir}` : ' and UEFN_DIGEST_DIR=%LOCALAPPDATA%/UnrealEditorFortnite/Saved/VerseProject/' + projectName)
+          + '. Override UEFN_DIGEST_DIR only if this editor’s Saved\\VerseProject is not under this machine’s LocalAppData.',
       ].join('\n')
     : [
         'UEFN project path is not set yet.',
         'STOP. Ask the human once for the absolute path to the folder that contains the .uefnproject (UEFN island). That is NOT an Unreal .uproject. Do not guess. After they answer, continue the numbered steps.',
+        'After the island path is known, also set UEFN_PROJECT_NAME to that folder’s basename and UEFN_DIGEST_DIR to %LOCALAPPDATA%/UnrealEditorFortnite/Saved/VerseProject/<name>. Override UEFN_DIGEST_DIR only if the editor uses a custom LocalAppData.',
       ].join('\n');
   const setupCmd = hasProject
     ? `powershell -NoProfile -ExecutionPolicy Bypass -File "${setup}" -ProjectPath "${projectAbs}"`
@@ -117,10 +159,11 @@ export function buildPasteToAgent({
     '- ONE stdio server only (`uefn-mcp` in the JSON below). Do NOT add a second remote server for https://uefnmcp.com/mcp.',
     `- OAuth-first: HOSTED_MCP_URL is ${hosted}. First hosted call opens the system browser (OAuth). Do not set HOSTED_MCP_KEY unless this is CI.`,
     '- UEFN_PROJECT_PATH = the island folder (contains .uefnproject). UEFN_PROJECT_ROOT = that folder’s Content/Verse, or Plugins/<Plugin>/Content/Verse.',
+    '- UEFN_PROJECT_NAME = that folder’s basename. UEFN_DIGEST_DIR = %LOCALAPPDATA%/UnrealEditorFortnite/Saved/VerseProject/<name> so BuiltIn + Assets digests pin to this island, not the first folder under Saved\\VerseProject. Override UEFN_DIGEST_DIR if the editor uses a custom LocalAppData.',
     '',
     'Do this, in order:',
     '1. Project path: if missing, STOP and ask once for the absolute path to the folder that contains the .uefnproject (UEFN, not Unreal .uproject). If a path is printed above, confirm it, then continue. Do not invent a path.',
-    '2. Write the mcpServers JSON at the bottom of this brief (fill UEFN_PROJECT_PATH + UEFN_PROJECT_ROOT once the island path is known):',
+    '2. Write the mcpServers JSON at the bottom of this brief (fill UEFN_PROJECT_PATH, UEFN_PROJECT_ROOT, UEFN_PROJECT_NAME, and UEFN_DIGEST_DIR once the island path is known):',
     '   - Claude Code: project-root .mcp.json, or `claude mcp add` equivalent with the same env.',
     '   - Cursor: .cursor/mcp.json or user MCP settings — same JSON.',
     '3. After the project path is known, arm the in-editor Python relay + CU bridge:',

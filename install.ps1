@@ -179,13 +179,27 @@ function Write-FallbackMcpConfig {
   if ($Project) {
     $projJson = ConvertTo-JsonPath $Project
     $verseJson = ConvertTo-JsonPath (Join-Path $Project 'Content\Verse')
+    $projName = Split-Path -Leaf ($Project.TrimEnd('\', '/'))
     $envLines += '        "UEFN_PROJECT_PATH": "' + $projJson + '"'
     $envLines += '        "UEFN_PROJECT_ROOT": "' + $verseJson + '"'
+    $envLines += '        "UEFN_PROJECT_NAME": "' + $projName + '"'
+    $digestHint = '%LOCALAPPDATA%/UnrealEditorFortnite/Saved/VerseProject/' + $projName
+    if ($env:LOCALAPPDATA) {
+      $digestJson = ConvertTo-JsonPath (Join-Path $env:LOCALAPPDATA "UnrealEditorFortnite\Saved\VerseProject\$projName")
+      $envLines += '        "UEFN_DIGEST_DIR": "' + $digestJson + '"'
+      $digestHint = $digestJson
+    }
     $projectLine = @(
       'Installer --project path: ' + $projJson
       'Use that path after the human confirms it is the folder that contains the .uefnproject (UEFN island, NOT an Unreal .uproject).'
+      'Pin local digest discovery to this island: UEFN_PROJECT_NAME=' + $projName + ' and UEFN_DIGEST_DIR=' + $digestHint + '. Override UEFN_DIGEST_DIR only if this editor''s Saved\VerseProject is not under this machine''s LocalAppData.'
     ) -join "`n"
     $setupCmd = 'powershell -NoProfile -ExecutionPolicy Bypass -File "' + $repoJson + '/client/setup.ps1" -ProjectPath "' + $projJson + '"'
+  } else {
+    $projectLine = @(
+      $projectLine
+      'After the island path is known, also set UEFN_PROJECT_NAME to that folder''s basename and UEFN_DIGEST_DIR to %LOCALAPPDATA%/UnrealEditorFortnite/Saved/VerseProject/<name>. Override UEFN_DIGEST_DIR only if the editor uses a custom LocalAppData.'
+    ) -join "`n"
   }
   $json = @"
 {
@@ -214,10 +228,11 @@ Rules:
 - ONE stdio server only (uefn-mcp in the JSON below). Do NOT add a second remote server for https://uefnmcp.com/mcp.
 - OAuth-first: HOSTED_MCP_URL is $HostedUrl. First hosted call opens the system browser (OAuth). Do not set HOSTED_MCP_KEY unless this is CI.
 - UEFN_PROJECT_PATH = the island folder (contains .uefnproject). UEFN_PROJECT_ROOT = that folder's Content/Verse, or Plugins/<Plugin>/Content/Verse.
+- UEFN_PROJECT_NAME = that folder's basename. UEFN_DIGEST_DIR = %LOCALAPPDATA%/UnrealEditorFortnite/Saved/VerseProject/<name> so BuiltIn + Assets digests pin to this island, not the first folder under Saved\VerseProject. Override UEFN_DIGEST_DIR if the editor uses a custom LocalAppData.
 
 Do this, in order:
 1. Project path: if missing, STOP and ask once for the absolute path to the folder that contains the .uefnproject (UEFN, not Unreal .uproject). If a path is printed above, confirm it, then continue. Do not invent a path.
-2. Write the mcpServers JSON at the bottom of this brief (fill UEFN_PROJECT_PATH + UEFN_PROJECT_ROOT once the island path is known):
+2. Write the mcpServers JSON at the bottom of this brief (fill UEFN_PROJECT_PATH, UEFN_PROJECT_ROOT, UEFN_PROJECT_NAME, and UEFN_DIGEST_DIR once the island path is known):
    - Claude Code: project-root .mcp.json, or ``claude mcp add`` equivalent with the same env.
    - Cursor: .cursor/mcp.json or user MCP settings — same JSON.
 3. After the project path is known, arm the in-editor Python relay + CU bridge:

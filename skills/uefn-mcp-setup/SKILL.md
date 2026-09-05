@@ -75,7 +75,9 @@ Example Cursor / Claude Desktop `mcp.json` — **one** entry. After the one-line
       "env": {
         "HOSTED_MCP_URL": "https://uefnmcp.com/mcp",
         "UEFN_PROJECT_PATH": "C:/GameDev/UEFN/MyIsland",
-        "UEFN_PROJECT_ROOT": "C:/GameDev/UEFN/MyIsland/Content/Verse"
+        "UEFN_PROJECT_ROOT": "C:/GameDev/UEFN/MyIsland/Content/Verse",
+        "UEFN_PROJECT_NAME": "MyIsland",
+        "UEFN_DIGEST_DIR": "%LOCALAPPDATA%/UnrealEditorFortnite/Saved/VerseProject/MyIsland"
       }
     }
   }
@@ -92,6 +94,7 @@ Example Cursor / Claude Desktop `mcp.json` — **one** entry. After the one-line
 ## 3. Configure env (paths differ per machine — that's why these are env vars)
 Set for the uefn-mcp process (in the **same** MCP client config `env` as step 1):
 - `UEFN_PROJECT_PATH` = the project root; `UEFN_PROJECT_ROOT` = `Content\Verse\` (forward slashes ok).
+- `UEFN_PROJECT_NAME` = island folder basename; `UEFN_DIGEST_DIR` = `%LOCALAPPDATA%\UnrealEditorFortnite\Saved\VerseProject\<name>` so discovery does not pick the first sibling under `Saved\VerseProject`. Override `UEFN_DIGEST_DIR` if the editor uses a custom LocalAppData.
 - Hosted grounding: **sign in once** (browser) on the first hosted call. Do not paste `uefn_sk_*`
   as the default. `HOSTED_MCP_KEY` is optional CI/override in this same env — not a second server.
 - `HOSTED_MCP_URL` — leave unset (defaults to `https://uefnmcp.com/mcp`). Set empty to disable.

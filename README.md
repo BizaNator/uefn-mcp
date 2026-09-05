@@ -185,7 +185,9 @@ Register as **one stdio** server on the **same machine as UEFN**. Cloud groundin
       "env": {
         "HOSTED_MCP_URL": "https://uefnmcp.com/mcp",
         "UEFN_PROJECT_PATH": "C:/GameDev/UEFN/MyIsland",
-        "UEFN_PROJECT_ROOT": "C:/GameDev/UEFN/MyIsland/Content/Verse"
+        "UEFN_PROJECT_ROOT": "C:/GameDev/UEFN/MyIsland/Content/Verse",
+        "UEFN_PROJECT_NAME": "MyIsland",
+        "UEFN_DIGEST_DIR": "%LOCALAPPDATA%/UnrealEditorFortnite/Saved/VerseProject/MyIsland"
       }
     }
   }
@@ -235,7 +237,7 @@ npm run smoke:offline       # syntax + tool registration only
 | `FORTNITE_LOG_DIR` | `%LOCALAPPDATA%\FortniteGame\Saved\Logs` | Fortnite client log directory |
 | `UEFN_PROJECT_ROOT` | (see `src/config.js`) | Verse source root (stripped from error paths) |
 | `UEFN_PROJECT_PATH` | | Project root (client_status / setup) |
-| `UEFN_PROJECT_NAME` | | Assets digest project key |
+| `UEFN_PROJECT_NAME` | | Assets digest project key (island folder basename) |
 | `VERSE_WORKFLOW_HOST` / `PORT` | `127.0.0.1` / `1962` | Verse Workflow Server |
 | `UEFN_RELAY_HOST` / `PORT` | `127.0.0.1` / `8765` | In-editor Python relay |
 | `CU_BRIDGE_HOST` / `PORT` | `127.0.0.1` / `8766` | Computer-Use bridge |
@@ -245,7 +247,7 @@ npm run smoke:offline       # syntax + tool registration only
 | `HOSTED_MCP_OAUTH_STORE` | user profile (`%LOCALAPPDATA%/uefn-mcp/hosted-mcp-oauth.json` on Windows) | Where refresh + access tokens are stored. Not the git repo. |
 | `BROKER_URL` / `BROKER_SECRET` | | Client compile worker outbound poll |
 | `DIGEST_DIR_WIN` | | Worker digest upload root |
-| `UEFN_DIGEST_DIR` | | Local digest discovery root |
+| `UEFN_DIGEST_DIR` | | Local digest discovery root (`%LOCALAPPDATA%\\UnrealEditorFortnite\\Saved\\VerseProject\\<name>` when the island is known). Override if the editor uses a custom LocalAppData. |
 
 Remote editor over SSH: **`docs/REMOTE-EDITOR-OVER-SSH.md`**.
 
