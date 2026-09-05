@@ -25,10 +25,28 @@ uefn-mcp gives an agent two live channels into a **running** UEFN editor:
 Work one step at a time; confirm with the user before changing their project files.
 
 ## 1. Install the server (ONE stdio server — includes cloud grounding)
-- Ensure Node 18+ is installed (`node --version`).
-- From the uefn-mcp repo: `npm install`.
+- Ensure Node 18+ is installed (`node --version`). This repo is **private**; the
+  one-liner script is public on `https://uefnmcp.com/install.ps1`, but the checkout
+  still needs GitHub access. Prefer GitHub CLI: `gh auth login` then re-run. Git
+  credentials are a fallback only when they already work.
+- **Primary path (Windows testers — no clone-by-hand).** Have the user run:
+
+  ```powershell
+  irm https://uefnmcp.com/install.ps1 | iex
+  ```
+
+  Default checkout: `%LOCALAPPDATA%\uefn-mcp`. The script prefers `gh repo clone`
+  `BizaNator/uefn-mcp`, runs `npm install`, and prints
+  (1) the exact `mcpServers` JSON with the **real** absolute path to `index.js` and
+  `HOSTED_MCP_URL` (`https://uefnmcp.com/mcp`), and (2) a **paste-to-agent** prompt.
+  If the user pastes that prompt here, use those paths — do not invent `C:\path\to\...`.
+  With a project: `iex "& { $(irm https://uefnmcp.com/install.ps1) } -ProjectPath <project>"`.
+  If fetch fails, tell them to `gh auth login` and re-run — do not leave or use a
+  partial install dir.
+- **Fallback** if they already have a checkout: `.\install.ps1` or `npm install` in that repo.
 - Register **one** stdio server with the user's MCP client (Claude Code / Cursor / Claude Desktop)
-  running `node <repo>/index.js` on the **same machine as UEFN**.
+  running `node <repo>/index.js` on the **same machine as UEFN**. Prefer the JSON the
+  installer printed.
 - **Do not** add a second `mcpServers` remote/url entry for `https://uefnmcp.com/mcp`.
   Hosted search rides on this same process (`search_hosted_kb` / `call_hosted_mcp`).
   `HOSTED_MCP_URL` defaults to `https://uefnmcp.com/mcp`.
@@ -42,15 +60,17 @@ Work one step at a time; confirm with the user before changing their project fil
 - Cloud-only (no UEFN, connect the client straight to `https://uefnmcp.com/mcp`) is
   optional/advanced. Most users must not do that.
 
-Example Cursor / Claude Desktop `mcp.json` — **one** entry:
+Example Cursor / Claude Desktop `mcp.json` — **one** entry. After the one-liner the
+`args` path is the real checkout (typically `%LOCALAPPDATA%\uefn-mcp\index.js`):
 
 ```json
 {
   "mcpServers": {
     "uefn-mcp": {
       "command": "node",
-      "args": ["C:/GameDev/tools/uefn-mcp/index.js"],
+      "args": ["%LOCALAPPDATA%/uefn-mcp/index.js"],
       "env": {
+        "HOSTED_MCP_URL": "https://uefnmcp.com/mcp",
         "UEFN_PROJECT_PATH": "C:/GameDev/UEFN/MyIsland",
         "UEFN_PROJECT_ROOT": "C:/GameDev/UEFN/MyIsland/Content/Verse"
       }
@@ -76,10 +96,11 @@ Set for the uefn-mcp process (in the **same** MCP client config `env` as step 1)
 - `UEFN_LOG_DIR` / `FORTNITE_LOG_DIR` — usually leave unset; they default to
   `%LOCALAPPDATA%\UnrealEditorFortnite|FortniteGame\Saved\Logs`, correct on the editor host.
 
-> One-shot path: on a fresh Windows UEFN box, `client\setup.ps1` (see `client\SETUP.md`)
-> does steps 4, 4c and the watchdog automatically — deploy the scripts, install pyautogui+pillow,
-> enable Python-at-startup, `npm install`, and register the crash-recovery task. The steps below
-> are the manual equivalent for non-HYDRA or partial setups.
+> One-shot path: the workstation one-liner (`install.ps1`) fetches the repo + `npm install`
+> and prints mcp.json. Passing `-ProjectPath` (or running `client\setup.ps1` — see
+> `client\SETUP.md`) does steps 4, 4c and the watchdog — deploy the scripts, install
+> pyautogui+pillow, enable Python-at-startup, and register the crash-recovery task.
+> The steps below are the manual equivalent for partial setups.
 
 ## 4. Install + arm the in-editor relay
 - Copy `uefn_pyrelay.py` (repo `client/`) into a stable folder, e.g. `<project>\uefnmcp\uefn_pyrelay.py`.
