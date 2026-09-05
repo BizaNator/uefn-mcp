@@ -31,6 +31,10 @@ function envOrDefault(name, fallback) {
 const DEFAULT_URL = envOrDefault('HOSTED_MCP_URL', DEFAULT_HOSTED_MCP_URL);
 const DEFAULT_KEY = process.env.HOSTED_MCP_KEY || process.env.VERSE_CORTEX_KEY || '';
 
+// The hosted server exposes search_verse_kb / search_verse_api. It has never
+// had a tool called "search"; that name returned "Tool search not found".
+export const HOSTED_KB_TOOL = process.env.HOSTED_MCP_KB_TOOL || 'search_verse_kb';
+
 export function resolveHostedMcpUrl(url) {
   if (url !== undefined) return url;
   return DEFAULT_URL;
@@ -96,8 +100,49 @@ async function obtainBearer(key, {
   return { ok: true, token, source: result.source || 'oauth' };
 }
 
+let rpcId = 0;
+function nextRpcId() {
+  rpcId += 1;
+  return rpcId;
+}
+
 /**
- * POST { tool, arguments } to the hosted MCP HTTP surface.
+ * Read a Streamable HTTP MCP reply. The endpoint answers a plain POST with SSE
+ * framing ("event: message\ndata: {...}"), so a bare JSON.parse loses the body.
+ * Falls back to raw text when it is neither.
+ */
+export function parseMcpBody(text) {
+  const raw = String(text ?? '');
+  try {
+    return JSON.parse(raw);
+  } catch {
+    // not plain JSON — fall through to SSE
+  }
+  const frames = [];
+  for (const line of raw.split(/\r?\n/)) {
+    if (!line.startsWith('data:')) continue;
+    const payload = line.slice(5).trim();
+    if (!payload || payload === '[DONE]') continue;
+    try {
+      frames.push(JSON.parse(payload));
+    } catch {
+      // skip unparseable frame
+    }
+  }
+  if (frames.length) {
+    // Last frame carrying a result/error is the answer to our call.
+    for (let i = frames.length - 1; i >= 0; i--) {
+      if (frames[i] && (frames[i].result !== undefined || frames[i].error !== undefined)) {
+        return frames[i];
+      }
+    }
+    return frames[frames.length - 1];
+  }
+  return { raw: raw.slice(0, 2000) };
+}
+
+/**
+ * POST a JSON-RPC tools/call to the hosted MCP HTTP surface.
  * `fetchImpl` is injectable for tests. `oauth` injects the VISL-432 login path.
  */
 export async function callHostedMcp(tool, args = {}, {
@@ -119,7 +164,12 @@ export async function callHostedMcp(tool, args = {}, {
   if (typeof fetchImpl !== 'function') {
     return { ok: false, remote: true, error: 'fetch is not available in this runtime' };
   }
-  const headers = { 'Content-Type': 'application/json', Accept: 'application/json' };
+  // Streamable HTTP MCP: the endpoint speaks JSON-RPC and may frame its reply
+  // as SSE, so it must be offered both media types.
+  const headers = {
+    'Content-Type': 'application/json',
+    Accept: 'application/json, text/event-stream',
+  };
   headers.Authorization = `Bearer ${auth.token}`;
 
   const ac = new AbortController();
@@ -128,12 +178,16 @@ export async function callHostedMcp(tool, args = {}, {
     const res = await fetchImpl(resolvedUrl.replace(/\/$/, ''), {
       method: 'POST',
       headers,
-      body: JSON.stringify({ tool, arguments: args }),
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: nextRpcId(),
+        method: 'tools/call',
+        params: { name: tool, arguments: args },
+      }),
       signal: ac.signal,
     });
     const text = await res.text();
-    let body;
-    try { body = JSON.parse(text); } catch { body = { raw: text.slice(0, 2000) }; }
+    const body = parseMcpBody(text);
     if (!res.ok) {
       return {
         ok: false,
@@ -144,7 +198,22 @@ export async function callHostedMcp(tool, args = {}, {
         url: resolvedUrl,
       };
     }
-    return { ok: true, remote: true, url: resolvedUrl, tool, result: body, authSource: auth.source };
+    // A JSON-RPC error rides back on a 200, so status alone is not success.
+    if (body && body.error) {
+      return {
+        ok: false,
+        remote: true,
+        status: res.status,
+        error: body.error.message || 'hosted MCP returned a JSON-RPC error',
+        code: body.error.code,
+        body,
+        url: resolvedUrl,
+      };
+    }
+    const result = body && Object.prototype.hasOwnProperty.call(body, 'result')
+      ? body.result
+      : body;
+    return { ok: true, remote: true, url: resolvedUrl, tool, result, authSource: auth.source };
   } catch (err) {
     const aborted = err && (err.name === 'AbortError' || /abort/i.test(err.message || ''));
     return {
@@ -160,7 +229,7 @@ export async function callHostedMcp(tool, args = {}, {
 
 /** Semantic / "how do I" search — always remote. Never hits local Vectorize. */
 export function searchHostedKb(query, opts = {}) {
-  return callHostedMcp('search', { query, ...(opts.args || {}) }, opts);
+  return callHostedMcp(HOSTED_KB_TOOL, { query, ...(opts.args || {}) }, opts);
 }
 
 /**

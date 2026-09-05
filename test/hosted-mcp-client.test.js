@@ -11,6 +11,8 @@ import {
   hostedMcpKeyPresent,
   resolveHostedMcpUrl,
   DEFAULT_HOSTED_MCP_URL,
+  parseMcpBody,
+  HOSTED_KB_TOOL,
 } from '../src/hosted-mcp-client.js';
 import {
   DEFAULT_OAUTH_ISSUER,
@@ -99,12 +101,51 @@ describe('hosted MCP remote client (VISL-128 / VISL-432)', () => {
     assert.equal(calls[0].url, 'https://verseisland.example/mcp');
     assert.equal(calls[0].init.method, 'POST');
     assert.match(calls[0].init.headers.Authorization, /Bearer uefn_sk_secret/);
+    assert.match(calls[0].init.headers.Accept, /text\/event-stream/);
     const body = JSON.parse(calls[0].init.body);
-    assert.equal(body.tool, 'search');
-    assert.equal(body.arguments.query, 'how do I wire a button');
+    assert.equal(body.jsonrpc, '2.0');
+    assert.equal(body.method, 'tools/call');
+    assert.equal(body.params.name, 'search_verse_kb');
+    assert.equal(body.params.arguments.query, 'how do I wire a button');
     assert.deepEqual(r.result, { hits: [{ id: 'guide-1' }] });
     assert.equal(hostedMcpKeyPresent(''), false);
     assert.equal(hostedMcpKeyPresent('uefn_sk_test'), true);
+  });
+
+  it('reads a Streamable HTTP reply that arrives as SSE frames', () => {
+    const sse = ['event: message', 'data: {"result":{"content":[{"type":"text","text":"ok"}]},"jsonrpc":"2.0","id":1}', '', ''].join(String.fromCharCode(10));
+    const parsed = parseMcpBody(sse);
+    assert.equal(parsed.result.content[0].text, 'ok');
+    // plain JSON still works
+    assert.deepEqual(parseMcpBody('{"result":{"a":1}}'), { result: { a: 1 } });
+    // neither: preserved as raw rather than thrown away
+    assert.equal(parseMcpBody('not json').raw, 'not json');
+  });
+
+  it('surfaces a JSON-RPC error returned on a 200 as a failure', async () => {
+    const sse = ['event: message', 'data: {"jsonrpc":"2.0","id":1,"error":{"code":-32602,"message":"Tool nope not found"}}', '', ''].join(String.fromCharCode(10));
+    const r = await callHostedMcp('nope', {}, {
+      url: 'https://verseisland.example/mcp',
+      key: 'uefn_sk_secret',
+      fetchImpl: async () => ({ ok: true, status: 200, text: async () => sse }),
+    });
+    assert.equal(r.ok, false);
+    assert.equal(r.code, -32602);
+    assert.match(r.error, /Tool nope not found/);
+  });
+
+  it('searchHostedKb targets the tool the hosted server actually exposes', async () => {
+    let sent = null;
+    await searchHostedKb('button', {
+      url: 'https://verseisland.example/mcp',
+      key: 'uefn_sk_secret',
+      fetchImpl: async (_u, init) => {
+        sent = JSON.parse(init.body);
+        return { ok: true, status: 200, text: async () => '{"result":{}}' };
+      },
+    });
+    assert.equal(sent.params.name, 'search_verse_kb');
+    assert.equal(HOSTED_KB_TOOL, 'search_verse_kb');
   });
 
   it('missing key triggers the OAuth path (mock) and POSTs the MCP access token', async () => {
