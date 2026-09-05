@@ -10,6 +10,7 @@
 import { spawn } from 'child_process';
 import { fileURLToPath } from 'url';
 import { dirname, join } from 'path';
+import { deriveProjectName } from './log-identity.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const PY = join(HERE, '..', 'client', 'local_digest_db.py');
@@ -32,9 +33,9 @@ function extraArgs(opts = {}) {
 }
 
 export function digestProjectName() {
-  return process.env.UEFN_PROJECT_NAME
-    || process.env.UEFN_PROJECT
-    || '';
+  const named = (process.env.UEFN_PROJECT_NAME || process.env.UEFN_PROJECT || '').trim();
+  if (named) return named;
+  return deriveProjectName() || '';
 }
 
 /**

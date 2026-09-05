@@ -289,6 +289,48 @@ def default_verse_project_dir() -> Path:
     return default_localappdata() / "UnrealEditorFortnite" / "Saved" / "VerseProject"
 
 
+def _path_segments(path: str) -> list[str]:
+    return [p for p in str(path).replace("\\", "/").split("/") if p]
+
+
+def derive_project_name(explicit: str | None = None, *, env: dict | None = None) -> str:
+    """Project key for VerseProject/<name> and Assets.digest.verse.
+
+    Precedence: UEFN_PROJECT_NAME / UEFN_PROJECT -> explicit / UEFN_PROJECT_PATH
+    -> UEFN_PROJECT_ROOT (walk back from Content/Verse, skipping Plugins/<P>).
+    """
+    e = os.environ if env is None else env
+    named = (e.get("UEFN_PROJECT_NAME") or e.get("UEFN_PROJECT") or "").strip()
+    if named:
+        return named
+
+    def from_root(raw: str) -> str:
+        raw = (raw or "").rstrip("/\\")
+        if not raw:
+            return ""
+        segs = _path_segments(raw)
+        if not segs:
+            return ""
+        content_idx = None
+        for i in range(len(segs) - 1, -1, -1):
+            if segs[i] == "Content":
+                content_idx = i
+                break
+        if content_idx is not None and content_idx > 0:
+            after = segs[content_idx + 1 :]
+            if not after or after[0].lower() == "verse":
+                idx = content_idx - 1
+                if idx >= 1 and segs[idx - 1] == "Plugins":
+                    idx -= 2
+                return segs[idx] if idx >= 0 else segs[-1]
+        return segs[-1]
+
+    got = from_root(explicit or e.get("UEFN_PROJECT_PATH") or "")
+    if got:
+        return got
+    return from_root(e.get("UEFN_PROJECT_ROOT") or "")
+
+
 def default_db_path() -> Path:
     override = os.environ.get("UEFN_DIGEST_DB")
     if override:
@@ -315,10 +357,44 @@ def _walk_digest_files(root: Path) -> list[Path]:
     return out
 
 
-def discover_platform_digests(roots: list[Path]) -> dict[str, Path]:
-    """Find Fortnite/Verse/UnrealEngine.digest.verse. Skip *Internal."""
-    found: dict[str, Path] = {}
+def _prefer_project_roots(roots: list[Path], project: str) -> list[Path]:
+    """Visit VerseProject/<project> before sibling folders (first-found otherwise wins)."""
+    ordered: list[Path] = []
+    seen: set[str] = set()
+
+    def add(p: Path | None) -> None:
+        if not p:
+            return
+        key = os.path.normcase(os.path.normpath(str(p)))
+        if key in seen:
+            return
+        seen.add(key)
+        ordered.append(p)
+
+    if project:
+        for root in roots:
+            if not root:
+                continue
+            if root.name == project:
+                add(root)
+            else:
+                add(root / project)
     for root in roots:
+        add(root)
+    return ordered
+
+
+def discover_platform_digests(
+    roots: list[Path], prefer_project: str | None = None
+) -> dict[str, Path]:
+    """Find Fortnite/Verse/UnrealEngine.digest.verse. Skip *Internal.
+
+    When a project name is known (arg or UEFN_PROJECT_PATH / UEFN_PROJECT_NAME),
+    prefer that project's VerseProject folder over the first sibling under Saved\\VerseProject.
+    """
+    prefer = (prefer_project if prefer_project is not None else derive_project_name()).strip()
+    found: dict[str, Path] = {}
+    for root in _prefer_project_roots(roots, prefer):
         if not root:
             continue
         for p in _walk_digest_files(root):
@@ -350,15 +426,32 @@ def discover_assets_digest(project: str, verse_project_dir: Path | None = None) 
 
 def discover_roots() -> list[Path]:
     roots: list[Path] = []
+    seen: set[str] = set()
+
+    def add(p: Path | None) -> None:
+        if not p:
+            return
+        key = os.path.normcase(os.path.normpath(str(p)))
+        if key in seen:
+            return
+        seen.add(key)
+        roots.append(p)
+
     env = os.environ.get("UEFN_DIGEST_DIR")
     if env:
-        roots.append(Path(env))
-    roots.append(default_verse_project_dir())
+        add(Path(env))
+    vpd = default_verse_project_dir()
+    project = derive_project_name()
+    if project:
+        add(vpd / project)
+    add(vpd)
     proj = os.environ.get("UEFN_PROJECT_PATH") or os.environ.get("UEFN_PROJECT_ROOT")
     if proj:
-        roots.append(Path(proj))
+        p = Path(proj)
+        add(p)
         # Intermediate/Verse is a common drop for Modules/FortniteGame/{Fortnite,Verse,UE}
-        roots.append(Path(proj).parent if Path(proj).name.lower() == "verse" else Path(proj))
+        if p.name.lower() == "verse":
+            add(p.parent)
     return roots
 
 
@@ -488,7 +581,7 @@ def ensure_index(
     settle: bool = True,
 ) -> dict:
     report = {"platform": {}, "assets": None}
-    found = discover_platform_digests(roots or discover_roots())
+    found = discover_platform_digests(roots or discover_roots(), prefer_project=project or None)
     for name in PLATFORM_DIGESTS:
         p = found.get(name)
         if not p:
@@ -673,7 +766,7 @@ def _open(args: argparse.Namespace) -> sqlite3.Connection:
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description="Local UEFN digest SQLite (client-side)")
     p.add_argument("--db", default=str(default_db_path()))
-    p.add_argument("--project", default=os.environ.get("UEFN_PROJECT_NAME", ""))
+    p.add_argument("--project", default=derive_project_name())
     p.add_argument("--digest-dir", default=os.environ.get("UEFN_DIGEST_DIR", ""))
     p.add_argument("--verse-project-dir", default=os.environ.get("UEFN_VERSE_PROJECT_DIR", ""))
     p.add_argument("--no-settle", action="store_true")
@@ -699,11 +792,12 @@ def main(argv: list[str] | None = None) -> int:
     args = p.parse_args(argv)
 
     if args.cmd == "discover":
+        project = args.project or derive_project_name()
         roots = [Path(args.digest_dir)] if args.digest_dir else discover_roots()
-        plat = {k: str(v) for k, v in discover_platform_digests(roots).items()}
+        plat = {k: str(v) for k, v in discover_platform_digests(roots, prefer_project=project).items()}
         assets = None
-        if args.project:
-            ap = discover_assets_digest(args.project, Path(args.verse_project_dir) if args.verse_project_dir else None)
+        if project:
+            ap = discover_assets_digest(project, Path(args.verse_project_dir) if args.verse_project_dir else None)
             assets = str(ap) if ap else None
         json.dump({"platform": plat, "assets": assets, "db": args.db}, sys.stdout, indent=2)
         sys.stdout.write("\n")

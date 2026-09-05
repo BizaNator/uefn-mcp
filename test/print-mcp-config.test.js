@@ -11,6 +11,8 @@ import {
   parsePrintMcpArgs,
   jsonPath,
   defaultVerseRoot,
+  projectNameFromPath,
+  defaultDigestDir,
   buildMcpServers,
   formatMcpServersJson,
   buildPasteToAgent,
@@ -52,19 +54,49 @@ describe('print-mcp-config', () => {
 
   it('adds project env when --project is set', () => {
     const project = join('C:', 'GameDev', 'UEFN', 'MyIsland');
+    const localAppData = 'C:/Users/Biza/AppData/Local';
     const config = buildMcpServers({
       indexJs: join(ROOT, 'index.js'),
       projectPath: project,
+      localAppData,
     });
     const env = config.mcpServers['uefn-mcp'].env;
     assert.equal(env.UEFN_PROJECT_PATH, jsonPath(project));
     assert.equal(env.UEFN_PROJECT_ROOT, jsonPath(defaultVerseRoot(project)));
+    assert.equal(env.UEFN_PROJECT_NAME, 'MyIsland');
+    assert.equal(env.UEFN_DIGEST_DIR, defaultDigestDir('MyIsland', localAppData));
+    assert.equal(
+      env.UEFN_DIGEST_DIR,
+      'C:/Users/Biza/AppData/Local/UnrealEditorFortnite/Saved/VerseProject/MyIsland',
+    );
+  });
+
+  it('pins digest env to the island basename, not the first VerseProject sibling', () => {
+    const project = join('C:', 'GameDev', 'UEFN', 'Template_CharacterCamerasAndNPCs');
+    const env = buildMcpServers({
+      indexJs: join(ROOT, 'index.js'),
+      projectPath: project,
+      localAppData: 'C:\\Users\\Biza\\AppData\\Local',
+    }).mcpServers['uefn-mcp'].env;
+    assert.equal(env.UEFN_PROJECT_NAME, 'Template_CharacterCamerasAndNPCs');
+    assert.equal(
+      env.UEFN_DIGEST_DIR,
+      'C:/Users/Biza/AppData/Local/UnrealEditorFortnite/Saved/VerseProject/Template_CharacterCamerasAndNPCs',
+    );
+    assert.doesNotMatch(env.UEFN_DIGEST_DIR, /Animations_RinBear_Pack/);
   });
 
   it('omits project env when the project is unknown', () => {
     const env = buildMcpServers({ indexJs: join(ROOT, 'index.js') }).mcpServers['uefn-mcp'].env;
     assert.equal(env.UEFN_PROJECT_PATH, undefined);
     assert.equal(env.UEFN_PROJECT_ROOT, undefined);
+    assert.equal(env.UEFN_PROJECT_NAME, undefined);
+    assert.equal(env.UEFN_DIGEST_DIR, undefined);
+  });
+
+  it('projectNameFromPath uses the island folder basename', () => {
+    assert.equal(projectNameFromPath('C:/GameDev/UEFN/Template_CharacterCamerasAndNPCs'), 'Template_CharacterCamerasAndNPCs');
+    assert.equal(projectNameFromPath('C:\\GameDev\\UEFN\\MyIsland\\'), 'MyIsland');
   });
 
   it('paste-to-agent says one stdio server and points at setup.ps1', () => {
@@ -104,6 +136,10 @@ describe('print-mcp-config', () => {
     assert.match(prompt, /not[^\n]*\.uproject/i);
     assert.match(prompt, /UEFN_PROJECT_PATH/);
     assert.match(prompt, /UEFN_PROJECT_ROOT/);
+    assert.match(prompt, /UEFN_PROJECT_NAME/);
+    assert.match(prompt, /UEFN_DIGEST_DIR/);
+    assert.match(prompt, /Saved\/VerseProject\/<name>/);
+    assert.match(prompt, /custom LocalAppData/);
     assert.doesNotMatch(prompt, /Installer --project path:/);
   });
 
@@ -130,6 +166,7 @@ describe('print-mcp-config', () => {
       indexJs: join(ROOT, 'index.js'),
       repoRoot: ROOT,
       projectPath: project,
+      localAppData: 'C:/Users/Biza/AppData/Local',
     });
     const escaped = jsonPath(project).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     assert.match(prompt, new RegExp(escaped));
@@ -141,6 +178,12 @@ describe('print-mcp-config', () => {
     assert.match(prompt, new RegExp(`-ProjectPath "${escaped}"`));
     assert.match(json, /UEFN_PROJECT_PATH/);
     assert.match(json, /UEFN_PROJECT_ROOT/);
+    assert.match(json, /UEFN_PROJECT_NAME/);
+    assert.match(json, /UEFN_DIGEST_DIR/);
+    assert.match(json, /VerseProject\/MyIsland/);
+    assert.match(prompt, /UEFN_PROJECT_NAME/);
+    assert.match(prompt, /UEFN_DIGEST_DIR/);
+    assert.match(prompt, /pin local digest discovery/i);
   });
 
   it('parsePrintMcpArgs reads CLI flags', () => {
@@ -178,10 +221,17 @@ describe('print-mcp-config', () => {
       PRINTER,
       '--index', join(ROOT, 'index.js'),
       '--project', project,
-    ], { encoding: 'utf8' });
+    ], {
+      encoding: 'utf8',
+      env: { ...process.env, LOCALAPPDATA: 'C:\\Users\\Biza\\AppData\\Local' },
+    });
     assert.equal(r.status, 0, r.stderr);
     assert.match(r.stdout, /UEFN_PROJECT_PATH/);
     assert.match(r.stdout, /UEFN_PROJECT_ROOT/);
+    assert.match(r.stdout, /UEFN_PROJECT_NAME/);
+    assert.match(r.stdout, /"UEFN_PROJECT_NAME": "MyIsland"/);
+    assert.match(r.stdout, /UEFN_DIGEST_DIR/);
+    assert.match(r.stdout, /UnrealEditorFortnite\/Saved\/VerseProject\/MyIsland/);
     assert.match(r.stdout, /Content\/Verse/);
   });
 
@@ -244,6 +294,9 @@ describe('install.ps1 bootstrap contract', () => {
     assert.match(ps1, /client_status/);
     assert.match(ps1, /search_hosted_kb/);
     assert.match(ps1, /open that same project in UEFN/);
+    assert.match(ps1, /UEFN_PROJECT_NAME/);
+    assert.match(ps1, /UEFN_DIGEST_DIR/);
+    assert.match(ps1, /Saved\\VerseProject/);
   });
 
   it('does not tell testers to add a remote uefnmcp.com mcpServers entry', () => {
