@@ -1,8 +1,9 @@
 # uefn-mcp — fresh Windows UEFN box setup (client pipeline)
 
 Get the **entire** uefn-mcp automation stack working out of the box on a clean Windows
-UEFN machine. After the manual prereqs below, one command (`client\setup.ps1`) arms
-everything; one UEFN launch brings all three channels online; a watchdog self-heals crashes.
+UEFN machine. The **first** command is the workstation bootstrap (no clone-by-hand).
+Then `client\setup.ps1` arms the in-editor relay; one UEFN launch brings all three
+channels online; a watchdog self-heals crashes.
 
 The reference box is **HYDRA** (10.15.0.90), the BrainDead Guild Verse build/test host, but the
 installer is parameterized — nothing is hardcoded to `PipelineBuild`.
@@ -34,15 +35,53 @@ The installer can't do these — they require interactive sign-in, hardware, and
 3. **Auto-login recommended** (`AutoAdminLogon=1`) so the box boots straight into the
    interactive desktop session — the CU bridge must run in that session (session 1) to see and
    drive the screen. On HYDRA this is already set.
-4. **Node 18+ and a real Python** (miniconda or python.org) installed. The installer locates
-   them from `%USERPROFILE%` and `PATH`; it does **not** install Node/Python themselves.
+4. **Node 18+**, **Git for Windows**, and a real Python (miniconda or python.org) installed.
+   The bootstrap one-liner needs Node + Git; `client\setup.ps1` locates Python from
+   `%USERPROFILE%` and `PATH` and does **not** install Node/Python/Git themselves.
    Override with `UEFN_CU_PYTHON` / `UEFN_CU_PYTHONW` if you need a specific interpreter.
 5. **Create the UEFN project once.** Launch UEFN, sign in, create a project from any island
    template, and save it somewhere the **shell** can reach, e.g. `C:\GameDev\UEFN\MyIsland` —
    *not* on a session-scoped drive letter (see [the `A:` trap](#script-resolution-and-the-a-trap)).
 
 ## Run the installer
-From the cloned `uefn-mcp` repo on the box. **Dry-run first** — it writes into a UEFN tree:
+
+### 1. Workstation bootstrap (no clone-by-hand)
+
+Default checkout: **`%LOCALAPPDATA%\uefn-mcp`**. The site serves this repo's
+[`install.ps1`](../install.ps1):
+
+```powershell
+irm https://uefnmcp.com/install.ps1 | iex
+```
+
+That fetches/updates the repo, runs `npm install`, and prints:
+
+- the Cursor / Claude `mcpServers` JSON with the **real** absolute path to `index.js`
+  and `HOSTED_MCP_URL` (`https://uefnmcp.com/mcp`) — do **not** add a second remote
+  `mcpServers` entry
+- a short **paste-to-agent** prompt to finish wiring MCP config / project paths
+
+`HOSTED_MCP_KEY` is not required. First hosted call opens the system browser (OAuth).
+
+Until the site mirror is live:
+
+```powershell
+irm https://raw.githubusercontent.com/BizaNator/uefn-mcp/main/install.ps1 | iex
+```
+
+Bootstrap **and** arm a project in one go (calls `client\setup.ps1` after npm):
+
+```powershell
+iex "& { $(irm https://uefnmcp.com/install.ps1) } -ProjectPath C:\GameDev\UEFN\MyIsland"
+```
+
+From an existing checkout: `.\install.ps1` or `install.cmd` (optionally `-ProjectPath …`).
+Re-print the JSON any time with `npm run print-mcp-config`.
+
+### 2. Project arming (`client\setup.ps1`)
+
+When you already have the checkout and only need to arm a UEFN tree. **Dry-run first** —
+it writes into the project:
 
 ```powershell
 npm run setup -- -ProjectPath C:\GameDev\UEFN\MyIsland -WhatIf   # prints every action, changes nothing
@@ -60,7 +99,8 @@ client\install.cmd -ProjectPath C:\GameDev\UEFN\MyIsland
 
 There is deliberately **no `postinstall` hook**: installing into a project needs a project
 path that `npm install` cannot know, and silently writing into a UEFN tree as a side effect
-of installing dependencies would be wrong.
+of installing dependencies would be wrong. The bootstrap one-liner therefore only writes
+the MCP checkout; project files change only when you pass `-ProjectPath`.
 
 The installer is **idempotent** (safe to re-run). It:
 
@@ -259,6 +299,7 @@ fault.
 
 ## uefn-mcp env vars
 Register uefn-mcp as **one stdio** MCP server (`node <repo>\index.js`) on the **same box as UEFN**.
+The bootstrap default `<repo>` is `%LOCALAPPDATA%\uefn-mcp`.
 Cloud grounding is included in that process — do **not** add a second `mcpServers` remote
 entry for uefnmcp.com. Defaults match this setup; override only for non-default ports/paths:
 

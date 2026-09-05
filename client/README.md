@@ -6,9 +6,11 @@ This directory is the **on-machine** UEFN automation + compile worker. It is
 canonical for the Windows worker (VISL-85/23). VerseIsland may still have a
 duplicate `hydra/` tree — leave those copies to the other agent.
 
-Everything needed to bring a **fresh Windows UEFN box** online out of the box. Run
-`setup.ps1` once (after the manual prereqs) and a single UEFN launch arms all three
-automation channels, with a watchdog that self-heals crashes.
+Everything needed to bring a **fresh Windows UEFN box** online out of the box. Testers
+should start with the repo-root one-liner (`irm https://uefnmcp.com/install.ps1 | iex`)
+— that clones to `%LOCALAPPDATA%\uefn-mcp` and prints mcp.json. Then run
+`setup.ps1` once (or pass `-ProjectPath` to the one-liner) and a single UEFN launch
+arms all three automation channels, with a watchdog that self-heals crashes.
 
 **Compile worker (outbound-only):** `compile_worker.py` polls `BROKER_URL/work`
 with `X-Broker-Key`, compiles locally via `scripts/compile-once.mjs`, POSTs the
@@ -19,7 +21,8 @@ the broker).
 ## Layout
 | File | Role |
 |------|------|
-| `setup.ps1` | The installer. Idempotent, parameterized (`-ProjectPath`, `-PipelineRoot`, `-SharedScripts`, `-EditorExe`, `-RelayPort`, `-CuPort`, `-SkipNpm`, `-SkipTask`, `-WhatIf`). Deploys scripts, installs Python deps, enables Python-at-startup, `npm install`, registers the watchdog task. |
+| `../install.ps1` | Workstation bootstrap (site one-liner). Clone/update `%LOCALAPPDATA%\uefn-mcp`, `npm install`, print mcpServers JSON + paste-to-agent. Optional `-ProjectPath` calls `setup.ps1`. |
+| `setup.ps1` | Project arming. Idempotent, parameterized (`-ProjectPath`, `-PipelineRoot`, `-SharedScripts`, `-EditorExe`, `-RelayPort`, `-CuPort`, `-SkipNpm`, `-SkipTask`, `-WhatIf`). Deploys scripts, installs Python deps, enables Python-at-startup, `npm install`, registers the watchdog task. |
 | `doctor.ps1` | Read-only health check. Proves the stack is **armed** or names the exact fault; exits non-zero on any fault. Changes nothing. Also checks the editor's Windows session and compares the editor's resolved paths against this shell's. `-Canary` adds the check below. |
 | `canary_verdict.py` | The canary **verdict core** — the single implementation, shared with islandcrew's compile broker (hence Python). Pure function → `{identity_ok, compiled, packages, verdict, evidence_line}`, tri-state `PASS`/`FAIL`/`INDETERMINATE`. `doctor.ps1` and `canary.mjs` call it; neither reimplements it. |
 | `test_canary_verdict.py` | Its tests (`npm run test:canary`), pinned to verbatim 41.30 log lines. |
@@ -36,6 +39,10 @@ the broker).
 
 ## Quick start
 ```powershell
+# 0. workstation bootstrap (no clone-by-hand) — default: %LOCALAPPDATA%\uefn-mcp
+irm https://uefnmcp.com/install.ps1 | iex
+#    or with a project: iex "& { $(irm https://uefnmcp.com/install.ps1) } -ProjectPath C:\GameDev\UEFN\MyIsland"
+
 # 1. dry run first - prints every action, changes nothing
 npm run setup -- -ProjectPath C:\GameDev\UEFN\MyIsland -WhatIf
 

@@ -136,6 +136,7 @@ See [client/SETUP.md](client/SETUP.md) and [client/README.md](client/README.md).
 ## Requirements
 
 - **Node.js** v18 or later (ES modules + top-level `await`)
+- **Git for Windows** (the one-liner clones/updates `%LOCALAPPDATA%\uefn-mcp`)
 - **Python 3** (local digest SQLite + compile worker / canary)
 - **UEFN** installed and run at least once (log file + digest files)
 - For editor automation: the `client/` relay stack — [client/SETUP.md](client/SETUP.md)
@@ -144,26 +145,43 @@ See [client/SETUP.md](client/SETUP.md) and [client/README.md](client/README.md).
 
 ## Installation
 
-```bash
-cd C:/GameDev/tools/uefn-mcp
-npm install
+On a **Windows** box with **Node 18+**, **Git**, and UEFN. One command — no clone-by-hand:
+
+```powershell
+irm https://uefnmcp.com/install.ps1 | iex
 ```
 
-Register as **one stdio** server on the **same machine as UEFN**. Cloud grounding is included — do not add a second remote `mcpServers` entry.
+That script (this repo's [`install.ps1`](install.ps1), mirrored on the site) will:
 
-```bash
-claude mcp add uefn-mcp -- node "C:/GameDev/tools/uefn-mcp/index.js"
+1. Fetch or update the checkout at **`%LOCALAPPDATA%\uefn-mcp`**
+2. Run `npm install`
+3. Print the exact Cursor / Claude `mcpServers` JSON with the real absolute path to `index.js`, plus `HOSTED_MCP_URL` (`https://uefnmcp.com/mcp`)
+4. Print a short **paste-to-agent** prompt you can drop into Cursor/Claude to finish wiring
+
+To also arm the in-editor relay for a project:
+
+```powershell
+iex "& { $(irm https://uefnmcp.com/install.ps1) } -ProjectPath C:\GameDev\UEFN\MyIsland"
 ```
 
-Cursor / Claude Desktop `mcp.json` (same idea — one server, project env only):
+Until the site mirror is live, the same file can be fetched from this repo:
+
+```powershell
+irm https://raw.githubusercontent.com/BizaNator/uefn-mcp/main/install.ps1 | iex
+```
+
+From an existing checkout: `.\install.ps1` or `install.cmd` (same printer). Project-only arming is still `client\setup.ps1` / `client\install.cmd` — see [client/SETUP.md](client/SETUP.md).
+
+Register as **one stdio** server on the **same machine as UEFN**. Cloud grounding is included — do not add a second remote `mcpServers` entry. The installer prints the block with your real path; it looks like this (paths filled in on the box):
 
 ```json
 {
   "mcpServers": {
     "uefn-mcp": {
       "command": "node",
-      "args": ["C:/GameDev/tools/uefn-mcp/index.js"],
+      "args": ["%LOCALAPPDATA%/uefn-mcp/index.js"],
       "env": {
+        "HOSTED_MCP_URL": "https://uefnmcp.com/mcp",
         "UEFN_PROJECT_PATH": "C:/GameDev/UEFN/MyIsland",
         "UEFN_PROJECT_ROOT": "C:/GameDev/UEFN/MyIsland/Content/Verse"
       }
@@ -172,7 +190,11 @@ Cursor / Claude Desktop `mcp.json` (same idea — one server, project env only):
 }
 ```
 
-`HOSTED_MCP_URL` defaults to `https://uefnmcp.com/mcp`. **Sign in once** on the first `search_hosted_kb` / `call_hosted_mcp` — the system browser opens for Discord/OpenAuth. Loopback redirect is `http://127.0.0.1:<ephemeral-port>/callback`. Optional: set `HOSTED_MCP_KEY` (`uefn_sk_*`) as a CI/override instead of OAuth.
+`HOSTED_MCP_URL` defaults to `https://uefnmcp.com/mcp`. **Sign in once** on the first `search_hosted_kb` / `call_hosted_mcp` — the system browser opens for Discord/OpenAuth. Loopback redirect is `http://127.0.0.1:<ephemeral-port>/callback`. Optional: set `HOSTED_MCP_KEY` (`uefn_sk_*`) as a CI/override instead of OAuth. Do not paste a key for normal setup.
+
+```bash
+claude mcp add uefn-mcp -- node "%LOCALAPPDATA%/uefn-mcp/index.js"
+```
 
 ---
 
@@ -288,6 +310,8 @@ mtimes on disk rather than by the dirty flag.
 
 ```
 uefn-mcp/
+  install.ps1                 # Workstation bootstrap (site one-liner: irm …/install.ps1 | iex)
+  install.cmd                 # Thin wrapper for install.ps1
   index.js                    # stdio entry — createUeFnMcpServer()
   src/server.js               # All MCP tool registration
   src/digest-db.js            # Node wrapper → client/local_digest_db.py
@@ -300,6 +324,8 @@ uefn-mcp/
     compile_worker.py         # VISL-85 outbound compile farm
     provision_worker.cmd      # VISL-23 worker-only provision
     SETUP.md
+  scripts/
+    print-mcp-config.mjs      # mcpServers JSON + paste-to-agent (used by install.ps1)
   skills/
     uefn-mcp-setup/
     uefn-scene-building/
