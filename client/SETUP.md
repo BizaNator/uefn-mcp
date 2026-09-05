@@ -67,7 +67,7 @@ That fetches/updates the repo, runs `npm install`, and prints:
 - the Cursor / Claude `mcpServers` JSON with the **real** absolute path to `index.js`
   and `HOSTED_MCP_URL` (`https://uefnmcp.com/mcp`) — do **not** add a second remote
   `mcpServers` entry
-- a short **paste-to-agent** prompt to finish wiring MCP config / project paths
+- a self-contained **paste-to-agent** brief (JSON included) so Cursor/Claude can ask for the `.uefnproject` folder (not an Unreal `.uproject`), write MCP config, and run `client\setup.ps1`
 
 `HOSTED_MCP_KEY` is not required. First hosted call opens the system browser (OAuth).
 

@@ -38,8 +38,11 @@ Work one step at a time; confirm with the user before changing their project fil
   Default checkout: `%LOCALAPPDATA%\uefn-mcp`. The script prefers `gh repo clone`
   `BizaNator/uefn-mcp`, runs `npm install`, and prints
   (1) the exact `mcpServers` JSON with the **real** absolute path to `index.js` and
-  `HOSTED_MCP_URL` (`https://uefnmcp.com/mcp`), and (2) a **paste-to-agent** prompt.
-  If the user pastes that prompt here, use those paths — do not invent `C:\path\to\...`.
+  `HOSTED_MCP_URL` (`https://uefnmcp.com/mcp`), and (2) a self-contained **paste-to-agent** brief.
+  If the user pastes that brief here, follow it: ask once for the folder that contains
+  the `.uefnproject` (UEFN island, not an Unreal `.uproject`), write the embedded
+  mcpServers JSON, run `client\setup.ps1`. Do not invent `C:\path\to\...` or a
+  parallel seat-onboard flow.
   With a project: `iex "& { $(irm https://uefnmcp.com/install.ps1) } -ProjectPath <project>"`.
   If fetch fails, tell them to `gh auth login` and re-run — do not leave or use a
   partial install dir.
@@ -80,7 +83,8 @@ Example Cursor / Claude Desktop `mcp.json` — **one** entry. After the one-line
 ```
 
 ## 2. Find the project (ask, then confirm)
-- Ask the user for their `.uefnproject` (or search common locations:
+- Ask the user for the folder that contains their `.uefnproject` (UEFN island, not
+  an Unreal `.uproject`). Or search common locations:
   `%USERPROFILE%\Documents`, their dev drive, Perforce/URC workspaces).
 - Record: the project folder and its `…\Content\Verse\` directory (may be under
   `Plugins\<Plugin>\Content\Verse\` for plugin-based projects).
