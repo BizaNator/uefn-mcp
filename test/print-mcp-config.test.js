@@ -81,6 +81,68 @@ describe('print-mcp-config', () => {
     assert.equal(formatMcpServersJson(buildMcpServers({ indexJs: join(ROOT, 'index.js') })).includes('mcpServers'), true);
   });
 
+  it('paste-to-agent embeds the full mcpServers JSON (not "use the printout above")', () => {
+    const { prompt, json } = renderMcpConfigOutput({
+      indexJs: join(ROOT, 'index.js'),
+      repoRoot: ROOT,
+    });
+    assert.ok(prompt.includes(json), 'paste brief must embed the full mcpServers JSON');
+    assert.match(prompt, /"mcpServers"/);
+    assert.match(prompt, /HOSTED_MCP_URL/);
+    assert.match(prompt, /do not look for a separate installer printout/i);
+    assert.doesNotMatch(prompt, /use the JSON the installer printed above/i);
+  });
+
+  it('paste-to-agent asks for .uefnproject (not Unreal .uproject) when the project is missing', () => {
+    const { prompt } = renderMcpConfigOutput({
+      indexJs: join(ROOT, 'index.js'),
+      repoRoot: ROOT,
+    });
+    assert.match(prompt, /\.uefnproject/);
+    assert.match(prompt, /STOP/);
+    assert.match(prompt, /ask (the human )?once/i);
+    assert.match(prompt, /not[^\n]*\.uproject/i);
+    assert.match(prompt, /UEFN_PROJECT_PATH/);
+    assert.match(prompt, /UEFN_PROJECT_ROOT/);
+    assert.doesNotMatch(prompt, /Installer --project path:/);
+  });
+
+  it('paste-to-agent includes the setup.ps1 command and named config targets', () => {
+    const { prompt } = renderMcpConfigOutput({
+      indexJs: join(ROOT, 'index.js'),
+      repoRoot: ROOT,
+    });
+    assert.match(prompt, /powershell -NoProfile -ExecutionPolicy Bypass -File "/);
+    assert.match(prompt, /client\/setup\.ps1" -ProjectPath/);
+    assert.match(prompt, /\.mcp\.json/);
+    assert.match(prompt, /claude mcp add/);
+    assert.match(prompt, /\.cursor\/mcp\.json/);
+    assert.match(prompt, /open that same project in UEFN/);
+    assert.match(prompt, /client_status/);
+    assert.match(prompt, /search_hosted_kb/);
+    assert.match(prompt, /seat onboard/);
+    assert.match(prompt, /uefn-mcp setup \/ doctor/);
+  });
+
+  it('paste-to-agent confirms installer --project and still embeds JSON + setup.ps1', () => {
+    const project = join('C:', 'GameDev', 'UEFN', 'MyIsland');
+    const { prompt, json } = renderMcpConfigOutput({
+      indexJs: join(ROOT, 'index.js'),
+      repoRoot: ROOT,
+      projectPath: project,
+    });
+    const escaped = jsonPath(project).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    assert.match(prompt, new RegExp(escaped));
+    assert.match(prompt, /confirm/i);
+    assert.match(prompt, /\.uefnproject/);
+    assert.match(prompt, /not[^\n]*\.uproject/i);
+    assert.ok(prompt.includes(json));
+    assert.match(prompt, /client\/setup\.ps1" -ProjectPath "/);
+    assert.match(prompt, new RegExp(`-ProjectPath "${escaped}"`));
+    assert.match(json, /UEFN_PROJECT_PATH/);
+    assert.match(json, /UEFN_PROJECT_ROOT/);
+  });
+
   it('parsePrintMcpArgs reads CLI flags', () => {
     const parsed = parsePrintMcpArgs([
       '--index', 'D:\\uefn-mcp\\index.js',
@@ -166,6 +228,22 @@ describe('install.ps1 bootstrap contract', () => {
     assert.match(ps1, /print-mcp-config\.mjs/);
     assert.match(ps1, /paste-to-agent/);
     assert.match(ps1, /ONE stdio server/);
+  });
+
+  it('fallback paste-to-agent matches the Node brief (uefnproject, JSON, setup.ps1, ask)', () => {
+    assert.match(ps1, /\.uefnproject/);
+    assert.match(ps1, /not Unreal \.uproject/);
+    assert.match(ps1, /STOP\. Ask the human once/);
+    assert.match(ps1, /do not look for a separate installer printout/);
+    assert.match(ps1, /powershell -NoProfile -ExecutionPolicy Bypass -File "/);
+    assert.match(ps1, /client\/setup\.ps1" -ProjectPath/);
+    assert.match(ps1, /\.mcp\.json/);
+    assert.match(ps1, /\.cursor\/mcp\.json/);
+    assert.match(ps1, /claude mcp add/);
+    assert.match(ps1, /seat onboard/);
+    assert.match(ps1, /client_status/);
+    assert.match(ps1, /search_hosted_kb/);
+    assert.match(ps1, /open that same project in UEFN/);
   });
 
   it('does not tell testers to add a remote uefnmcp.com mcpServers entry', () => {

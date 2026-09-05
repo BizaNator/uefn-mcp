@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Print the one-stdio mcpServers JSON + a short paste-to-agent prompt.
+// Print the one-stdio mcpServers JSON + a self-contained paste-to-agent brief.
 // Used by install.ps1 after bootstrap so testers get a real index.js path.
 //
 //   node scripts/print-mcp-config.mjs
@@ -90,30 +90,47 @@ export function buildPasteToAgent({
   const index = jsonPath(indexJs);
   const repo = repoRoot ? jsonPath(repoRoot) : jsonPath(dirname(indexJs));
   const setup = `${repo}/client/setup.ps1`.replace(/\\/g, '/');
-  const projectLine = projectPath
-    ? `UEFN project (from the installer): ${jsonPath(projectPath)}`
-    : 'UEFN project path is not set yet — ask me for the folder that contains the .uefnproject.';
-  const setupCmd = projectPath
-    ? `powershell -NoProfile -ExecutionPolicy Bypass -File "${setup}" -ProjectPath "${jsonPath(projectPath)}"`
-    : `powershell -NoProfile -ExecutionPolicy Bypass -File "${setup}" -ProjectPath <UEFN project root>`;
+  const hosted = hostedUrl || DEFAULT_HOSTED_MCP_URL;
+  const hasProject = Boolean(projectPath && String(projectPath).trim());
+  const projectAbs = hasProject ? jsonPath(projectPath) : '';
+  const projectLine = hasProject
+    ? [
+        `Installer --project path: ${projectAbs}`,
+        'Use that path after the human confirms it is the folder that contains the .uefnproject (UEFN island, NOT an Unreal .uproject).',
+      ].join('\n')
+    : [
+        'UEFN project path is not set yet.',
+        'STOP. Ask the human once for the absolute path to the folder that contains the .uefnproject (UEFN island). That is NOT an Unreal .uproject. Do not guess. After they answer, continue the numbered steps.',
+      ].join('\n');
+  const setupCmd = hasProject
+    ? `powershell -NoProfile -ExecutionPolicy Bypass -File "${setup}" -ProjectPath "${projectAbs}"`
+    : `powershell -NoProfile -ExecutionPolicy Bypass -File "${setup}" -ProjectPath "<absolute path to the folder that contains the .uefnproject>"`;
 
   return [
-    'I just installed the uefn-mcp stdio server on this Windows UEFN workstation.',
+    'Finish wiring uefn-mcp on this Windows UEFN workstation. This brief is self-contained — follow it. Do not invent parallel "seat onboard" flows, do not load an onboard-uefn-seat skill, and do not guess paths. Stick to uefn-mcp setup / doctor.',
     '',
     `Checkout: ${repo}`,
     `Stdio entry: ${index}`,
     projectLine,
     '',
-    'Please finish wiring:',
-    '1. Add the mcpServers JSON below to Cursor/Claude — ONE stdio server only.',
-    '   Do NOT add a second remote server for https://uefnmcp.com/mcp.',
-    `2. HOSTED_MCP_URL is ${hostedUrl || DEFAULT_HOSTED_MCP_URL}. First hosted call opens the system browser (OAuth). Do not set HOSTED_MCP_KEY unless this is CI.`,
-    '3. If UEFN_PROJECT_PATH is missing, set it to my project root and UEFN_PROJECT_ROOT to Content/Verse (or Plugins/<Plugin>/Content/Verse).',
-    '4. To arm the in-editor relay + CU bridge, run:',
-    `   ${setupCmd}`,
-    '5. Verify with the client_status tool (or npm run doctor -- -ProjectPath <project>).',
+    'Rules:',
+    '- ONE stdio server only (`uefn-mcp` in the JSON below). Do NOT add a second remote server for https://uefnmcp.com/mcp.',
+    `- OAuth-first: HOSTED_MCP_URL is ${hosted}. First hosted call opens the system browser (OAuth). Do not set HOSTED_MCP_KEY unless this is CI.`,
+    '- UEFN_PROJECT_PATH = the island folder (contains .uefnproject). UEFN_PROJECT_ROOT = that folder’s Content/Verse, or Plugins/<Plugin>/Content/Verse.',
     '',
+    'Do this, in order:',
+    '1. Project path: if missing, STOP and ask once for the absolute path to the folder that contains the .uefnproject (UEFN, not Unreal .uproject). If a path is printed above, confirm it, then continue. Do not invent a path.',
+    '2. Write the mcpServers JSON at the bottom of this brief (fill UEFN_PROJECT_PATH + UEFN_PROJECT_ROOT once the island path is known):',
+    '   - Claude Code: project-root .mcp.json, or `claude mcp add` equivalent with the same env.',
+    '   - Cursor: .cursor/mcp.json or user MCP settings — same JSON.',
+    '3. After the project path is known, arm the in-editor Python relay + CU bridge:',
+    `   ${setupCmd}`,
+    '4. Tell the human to open that same project in UEFN so Python + relay arm on launch.',
+    '5. Verify with the client_status tool, then a hosted search (search_hosted_kb). The first hosted call opens the browser for OAuth — that is expected. Optional: npm run doctor -- -ProjectPath <project>.',
+    '',
+    '----- mcpServers JSON (complete — write this; do not look for a separate installer printout) -----',
     json,
+    '----- end mcpServers JSON -----',
   ].join('\n');
 }
 

@@ -22,7 +22,7 @@ the broker).
 ## Layout
 | File | Role |
 |------|------|
-| `../install.ps1` | Workstation bootstrap (site one-liner). Clone/update `%LOCALAPPDATA%\uefn-mcp`, `npm install`, print mcpServers JSON + paste-to-agent. Optional `-ProjectPath` calls `setup.ps1`. |
+| `../install.ps1` | Workstation bootstrap (site one-liner). Clone/update `%LOCALAPPDATA%\uefn-mcp`, `npm install`, print mcpServers JSON + self-contained paste-to-agent brief. Optional `-ProjectPath` calls `setup.ps1`. |
 | `setup.ps1` | Project arming. Idempotent, parameterized (`-ProjectPath`, `-PipelineRoot`, `-SharedScripts`, `-EditorExe`, `-RelayPort`, `-CuPort`, `-SkipNpm`, `-SkipTask`, `-WhatIf`). Deploys scripts, installs Python deps, enables Python-at-startup, `npm install`, registers the watchdog task. |
 | `doctor.ps1` | Read-only health check. Proves the stack is **armed** or names the exact fault; exits non-zero on any fault. Changes nothing. Also checks the editor's Windows session and compares the editor's resolved paths against this shell's. `-Canary` adds the check below. |
 | `canary_verdict.py` | The canary **verdict core** — the single implementation, shared with islandcrew's compile broker (hence Python). Pure function → `{identity_ok, compiled, packages, verdict, evidence_line}`, tri-state `PASS`/`FAIL`/`INDETERMINATE`. `doctor.ps1` and `canary.mjs` call it; neither reimplements it. |

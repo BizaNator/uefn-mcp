@@ -164,7 +164,7 @@ That script (this repo's [`install.ps1`](install.ps1), mirrored on the site) wil
 1. Fetch or update the checkout at **`%LOCALAPPDATA%\uefn-mcp`**
 2. Run `npm install`
 3. Print the exact Cursor / Claude `mcpServers` JSON with the real absolute path to `index.js`, plus `HOSTED_MCP_URL` (`https://uefnmcp.com/mcp`)
-4. Print a short **paste-to-agent** prompt you can drop into Cursor/Claude to finish wiring
+4. Print a self-contained **paste-to-agent** brief (JSON included) you can drop into Cursor/Claude to finish wiring — the agent will ask for the `.uefnproject` folder (not an Unreal `.uproject`), write MCP config, and run `client\setup.ps1`
 
 To also arm the in-editor relay for a project:
 
@@ -327,7 +327,7 @@ uefn-mcp/
     provision_worker.cmd      # VISL-23 worker-only provision
     SETUP.md
   scripts/
-    print-mcp-config.mjs      # mcpServers JSON + paste-to-agent (used by install.ps1)
+    print-mcp-config.mjs      # mcpServers JSON + self-contained paste-to-agent (used by install.ps1)
   skills/
     uefn-mcp-setup/
     uefn-scene-building/
