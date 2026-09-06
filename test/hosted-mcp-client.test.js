@@ -5,6 +5,7 @@ import { tmpdir } from 'os';
 import { join } from 'path';
 import {
   callHostedMcp,
+  headerValue,
   searchHostedKb,
   hostedMcpHint,
   hostedMcpConfigured,
@@ -188,6 +189,20 @@ describe('hosted MCP remote client (VISL-128 / VISL-432)', () => {
     assert.equal(parsed.messages.length, 2);
     assert.deepEqual(parseSseJsonRpcMessages(sse).map((m) => m.id), [1, 2]);
     assert.equal(pickJsonRpcResponse(parsed, 2).result.content[0].text, 'hit');
+  });
+
+  it('sends no Origin header — the hosted worker 403s a native client that declares one', async () => {
+    let sentHeaders = null;
+    await callHostedMcp('search_verse_kb', { query: 'button' }, {
+      url: 'https://uefnmcp.com/mcp',
+      key: 'uefn_sk_secret',
+      fetchImpl: async (_u, init) => {
+        sentHeaders = init.headers;
+        return { ok: true, status: 200, text: async () => '{"jsonrpc":"2.0","id":1,"result":{}}' };
+      },
+    });
+    assert.ok(sentHeaders, 'expected a request');
+    assert.equal(headerValue(sentHeaders, 'origin'), undefined);
   });
 
   it('HOSTED_MCP_KEY override still POSTs Bearer uefn_sk and skips OAuth', async () => {
