@@ -142,12 +142,16 @@ wipe unrelated `mcpServers` keys):
 - `<island>/.mcp.json` — Claude Code + shared convention
 - `<island>/.cursor/mcp.json` — Cursor project MCP (same JSON)
 
-Both files get `uefn-mcp` stdio (env includes `UEFN_PROJECT_PATH`,
-`UEFN_CONTENT_ROOT`, `UEFN_PROJECT_ROOT`, `UEFN_PROJECT_NAME`,
-`UEFN_DIGEST_DIR`, `HOSTED_MCP_URL`) and `uefn-epic`
-`{ "type": "http", "url": "http://127.0.0.1:8010/mcp" }` (override with
-`-EpicMcpUrl` / `--epic-url`; do not invent a bind). If setup already wrote
-those files, **verify** them. Do not hand-author JSON from scratch.
+Both files get:
+
+- `uefn-mcp` stdio → this install’s `index.js`, env including `UEFN_PROJECT_PATH`,
+  `UEFN_CONTENT_ROOT` (Epic import root), `UEFN_PROJECT_ROOT` (Verse convention),
+  `UEFN_PROJECT_NAME`, `UEFN_DIGEST_DIR`, `HOSTED_MCP_URL`
+- `uefn-epic` `{ "type": "http", "url": "http://127.0.0.1:8010/mcp" }`
+  (override with `-EpicMcpUrl` / `--epic-url`; do not invent a bind)
+
+If setup already wrote those files, **verify** them. Do not hand-author JSON from
+scratch.
 
 Epic toolsets: `dataSets.experimental.toolsets.bEnableToolsetsForProject = true`
 in the `.uefnproject`. Needs a full editor relaunch. Port **8000** is the trap

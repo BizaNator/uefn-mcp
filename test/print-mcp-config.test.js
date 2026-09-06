@@ -168,7 +168,9 @@ describe('print-mcp-config', () => {
     assert.match(prompt, /not[^\n]*\.uproject/i);
     assert.match(prompt, /UEFN_PROJECT_PATH/);
     assert.match(prompt, /UEFN_CONTENT_ROOT/);
-    assert.match(prompt, /editable \/ import root/i);
+    assert.match(prompt, /Epic-enforced authored \/ import root/i);
+    assert.match(prompt, /not an Epic (requirement|layout)/i);
+    assert.match(prompt, /Do not import assets into (the )?Verse/i);
     assert.match(prompt, /UEFN_PROJECT_ROOT/);
     assert.match(prompt, /UEFN_PROJECT_NAME/);
     assert.match(prompt, /UEFN_DIGEST_DIR/);
@@ -223,7 +225,10 @@ describe('print-mcp-config', () => {
     assert.match(prompt, /UEFN_CONTENT_ROOT/);
     assert.match(prompt, /UEFN_DIGEST_DIR/);
     assert.match(prompt, /pin local digest discovery/i);
-    assert.match(prompt, /never drop imported assets/i);
+    assert.match(prompt, /Epic-enforced authored \/ import root/i);
+    assert.match(prompt, /not an Epic requirement/i);
+    assert.match(prompt, /Do not treat Verse as the project root/i);
+    assert.match(prompt, /Do not import assets into the Verse folder/i);
   });
 
   it('paste-to-agent says verify (not hand-author) when setup already wrote .mcp.json', () => {
@@ -495,7 +500,9 @@ describe('install.ps1 bootstrap contract', () => {
     assert.match(ps1, /uefn-epic/);
     assert.match(ps1, /8010\/mcp/);
     assert.match(ps1, /do not hand-author/);
-    assert.match(ps1, /editable \/ import root/);
+    assert.match(ps1, /Epic-enforced authored \/ import root/);
+    assert.match(ps1, /not an Epic requirement/);
+    assert.match(ps1, /Do not import assets into the Verse folder/);
   });
 
   it('does not tell testers to add a remote uefnmcp.com mcpServers entry', () => {
@@ -516,7 +523,8 @@ describe('setup.ps1 project-arm contract', () => {
     assert.match(setup, /EpicMcpUrl/);
     assert.match(setup, /8010\/mcp/);
     assert.match(setup, /\.cursor\\mcp\.json/);
-    assert.match(setup, /editable \/ import root/);
+    assert.match(setup, /Epic-enforced authored \/ import root/);
+    assert.match(setup, /do not import assets into Verse/i);
     assert.doesNotMatch(setup, /ONSTART/);
   });
 });
@@ -538,9 +546,12 @@ describe('docs lead with the one-liner, not clone-by-hand', () => {
     const agents = readFileSync(join(ROOT, 'AGENTS.md'), 'utf8');
     for (const text of [readme, setup, skill, agents]) {
       assert.match(text, /UEFN_CONTENT_ROOT/);
-      assert.match(text, /editable \/ import root/i);
+      assert.match(text, /Epic-enforced authored \/ import root/i);
+      assert.match(text, /not an Epic requirement/i);
+      assert.match(text, /[Dd]o not import assets into/i);
     }
     assert.match(agents, /Never treat the island root/);
+    assert.match(agents, /[Dd]o not treat Verse as/i);
     assert.match(agents, /do not hand-author/i);
     assert.match(agents, /uefn-epic/);
     assert.match(readme, /uefn-epic/);

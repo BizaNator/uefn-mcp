@@ -206,7 +206,9 @@ Register as **one stdio** server (`uefn-mcp`) plus Epic’s HTTP peer (`uefn-epi
 
 **Island convention:** `<island>/.mcp.json` is the Claude Code / shared file. Cursor project MCP is the same JSON at `<island>/.cursor/mcp.json`. `-ProjectPath` writes both (merge, do not wipe unrelated servers). User-level `~/.cursor/mcp.json` is not touched.
 
-**`Content` is the editable / import root.** `UEFN_PROJECT_PATH` is the folder that contains the `.uefnproject`. Imports belong under `<island>\Content` (`UEFN_CONTENT_ROOT`). Never drop imported assets at the island root — UEFN locks authored content into `\Content`; files outside Content can show in the editor but fail validation. Verse stays at `Content\Verse`. The Python relay already deploys to `Content\Python`.
+**`Content` is the Epic-enforced authored / import root.** `UEFN_PROJECT_PATH` is the folder that contains the `.uefnproject`. Imports belong under `<island>\Content` (`UEFN_CONTENT_ROOT`). Never drop imported assets at the island root — files outside Content can show in the editor but fail validation.
+
+**`Content\Verse` is this product’s Verse-source convention, not an Epic requirement.** `UEFN_PROJECT_ROOT` defaults there because it is safe (under Content). Do not treat Verse as the project root. Do not import assets into `Content\Verse` (props, UMG, uassets belong elsewhere under `Content`). The Python relay already deploys to `Content\Python`.
 
 The installer prints the block with your real path; it looks like this (paths filled in on the box):
 
@@ -281,9 +283,9 @@ npm run smoke:offline       # syntax + tool registration only
 |----------|---------|-------------|
 | `UEFN_LOG_DIR` | `%LOCALAPPDATA%\UnrealEditorFortnite\Saved\Logs` | UEFN editor log directory |
 | `FORTNITE_LOG_DIR` | `%LOCALAPPDATA%\FortniteGame\Saved\Logs` | Fortnite client log directory |
-| `UEFN_PROJECT_ROOT` | (see `src/config.js`) | Verse source root (`<island>/Content/Verse`) |
+| `UEFN_PROJECT_ROOT` | `<island>/Content/Verse` | This product’s Verse-source convention (not an Epic-required layout). Do not treat as the island or dump assets here. |
 | `UEFN_PROJECT_PATH` | | Island folder that contains the `.uefnproject` |
-| `UEFN_CONTENT_ROOT` | `<island>/Content` | Editable / import root — never the island root |
+| `UEFN_CONTENT_ROOT` | `<island>/Content` | Epic-enforced authored / import root — never the island root |
 | `UEFN_PROJECT_NAME` | | Assets digest project key (island folder basename) |
 | `VERSE_WORKFLOW_HOST` / `PORT` | `127.0.0.1` / `1962` | Verse Workflow Server |
 | `UEFN_RELAY_HOST` / `PORT` | `127.0.0.1` / `8765` | In-editor Python relay |

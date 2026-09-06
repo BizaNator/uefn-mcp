@@ -110,20 +110,25 @@ Context Protocol**. Do not invent a bind.
   `%USERPROFILE%\Documents`, their dev drive, Perforce/URC workspaces).
 - Record:
   - island folder (`UEFN_PROJECT_PATH`)
-  - **`…\Content\` — editable / import root (`UEFN_CONTENT_ROOT`)**
-  - `…\Content\Verse\` (`UEFN_PROJECT_ROOT`; may be under
-    `Plugins\<Plugin>\Content\Verse\` for plugin-based projects)
-- **Never drop imported assets at the island root.** UEFN locks authored content
-  into `\Content`; imports outside Content can show in the editor but fail
-  validation. Verse stays in `Content\Verse`. The Python relay already deploys
-  to `Content\Python`.
+  - **`…\Content\` — Epic-enforced authored / import root (`UEFN_CONTENT_ROOT`)**
+  - `…\Content\Verse\` (`UEFN_PROJECT_ROOT`) — **this product’s Verse-source
+    convention, not an Epic requirement.** Plugin islands may use
+    `Plugins\<Plugin>\Content\Verse\` instead.
+- **Never drop imported assets at the island root.** Imports outside `\Content`
+  can show in the editor but fail validation.
+- **Do not import assets into `Content\Verse`.** That folder is Verse source.
+  Props, UMG, and other Content Browser assets belong elsewhere under `Content`.
+  The Python relay already deploys to `Content\Python`.
 
 ## 3. Configure env (paths differ per machine — that's why these are env vars)
 Set for the uefn-mcp process (in the **same** MCP client config `env` as step 1).
 When `-ProjectPath` was passed, setup already wrote these into `.mcp.json` —
 verify rather than re-author:
 - `UEFN_PROJECT_PATH` = the island folder; `UEFN_CONTENT_ROOT` = `Content\`
-  (editable / import root); `UEFN_PROJECT_ROOT` = `Content\Verse\` (forward slashes ok).
+  (Epic-enforced authored / import root). Never treat Verse as the project root.
+- `UEFN_PROJECT_ROOT` defaults to `Content\Verse\` (forward slashes ok) — a
+  Biloxi/uefn-mcp Verse-source convention, **not** an Epic-mandated layout.
+  Do not import assets into that folder.
 - `UEFN_PROJECT_NAME` = island folder basename; `UEFN_DIGEST_DIR` = `%LOCALAPPDATA%\UnrealEditorFortnite\Saved\VerseProject\<name>` so discovery does not pick the first sibling under `Saved\VerseProject`. Override `UEFN_DIGEST_DIR` if the editor uses a custom LocalAppData.
 - Hosted grounding: **sign in once** (browser) on the first hosted call. Do not paste `uefn_sk_*`
   as the default. `HOSTED_MCP_KEY` is optional CI/override in this same env — not a second server.

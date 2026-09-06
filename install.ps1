@@ -216,14 +216,15 @@ function Write-FallbackMcpConfig {
     $projectLine = @(
       'Installer --project path: ' + $projJson
       'Use that path after the human confirms it is the folder that contains the .uefnproject (UEFN island, NOT an Unreal .uproject).'
-      'Editable / import root is Content, not the island root: UEFN_CONTENT_ROOT=' + $contentJson + '. Never drop imported assets at the island folder.'
+      'Epic-enforced authored / import root is Content, not the island root: UEFN_CONTENT_ROOT=' + $contentJson + '. Imports outside Content can appear in the editor but fail validation.'
+      'Content/Verse is this product''s Verse-source convention (UEFN_PROJECT_ROOT), not an Epic requirement. Do not treat Verse as the project root. Do not import assets into the Verse folder — props/UMG/uassets belong elsewhere under Content.'
       'Pin local digest discovery to this island: UEFN_PROJECT_NAME=' + $projName + ' and UEFN_DIGEST_DIR=' + $digestHint + '. Override UEFN_DIGEST_DIR only if this editor''s Saved\VerseProject is not under this machine''s LocalAppData.'
     ) -join "`n"
     $setupCmd = 'powershell -NoProfile -ExecutionPolicy Bypass -File "' + $repoJson + '/client/setup.ps1" -ProjectPath "' + $projJson + '"'
   } else {
     $projectLine = @(
       $projectLine
-      'After the island path is known, also set UEFN_CONTENT_ROOT to that folder''s Content (editable / import root — never the island root), UEFN_PROJECT_NAME to that folder''s basename, and UEFN_DIGEST_DIR to %LOCALAPPDATA%/UnrealEditorFortnite/Saved/VerseProject/<name>. Override UEFN_DIGEST_DIR only if the editor uses a custom LocalAppData.'
+      'After the island path is known, also set UEFN_CONTENT_ROOT to that folder''s Content (Epic-enforced authored / import root — never the island root), UEFN_PROJECT_NAME to that folder''s basename, and UEFN_DIGEST_DIR to %LOCALAPPDATA%/UnrealEditorFortnite/Saved/VerseProject/<name>. Override UEFN_DIGEST_DIR only if the editor uses a custom LocalAppData. UEFN_PROJECT_ROOT defaults to Content/Verse — a Biloxi/uefn-mcp Verse-source convention, not an Epic layout. Do not import assets into Verse.'
     ) -join "`n"
   }
   $json = @"
@@ -280,8 +281,8 @@ $projectLine
 Rules:
 - ONE stdio server (uefn-mcp in the JSON below) plus the official Epic HTTP peer (uefn-epic). Do NOT add a second remote server for https://uefnmcp.com/mcp.
 - OAuth-first: HOSTED_MCP_URL is $HostedUrl. First hosted call opens the system browser (OAuth). Do not set HOSTED_MCP_KEY unless this is CI.
-- UEFN_PROJECT_PATH = the island folder (contains .uefnproject). UEFN_CONTENT_ROOT = that folder's Content — the editable / import root. Never treat the island root as the place to drop imported assets.
-- UEFN_PROJECT_ROOT = Content/Verse, or Plugins/<Plugin>/Content/Verse.
+- UEFN_PROJECT_PATH = the island folder (contains .uefnproject). UEFN_CONTENT_ROOT = that folder's Content — the Epic-enforced authored / import root. Never treat the island root as the place to drop imported assets.
+- UEFN_PROJECT_ROOT defaults to Content/Verse (or Plugins/<Plugin>/Content/Verse). That subfolder is a Biloxi/uefn-mcp Verse-source convention, not an Epic requirement. Do not treat Verse as the project root. Do not import assets into the Verse folder — props/UMG/uassets belong elsewhere under Content.
 - UEFN_PROJECT_NAME = that folder's basename. UEFN_DIGEST_DIR = %LOCALAPPDATA%/UnrealEditorFortnite/Saved/VerseProject/<name> so BuiltIn + Assets digests pin to this island, not the first folder under Saved\VerseProject. Override UEFN_DIGEST_DIR if the editor uses a custom LocalAppData.
 - Epic HTTP URL defaults to $epicUrl (not port 8000 — that port is a common squat). Confirm Editor Preferences → Plugins → Model Context Protocol matches. -ModelContextProtocolPort does not work.
 

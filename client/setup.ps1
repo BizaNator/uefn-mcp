@@ -365,7 +365,8 @@ $indexJs = Join-Path $RepoRoot 'index.js'
 $mcpJson = Join-Path $ProjectPath '.mcp.json'
 $cursorMcp = Join-Path $ProjectPath '.cursor\mcp.json'
 if (-not $EpicMcpUrl) { $EpicMcpUrl = 'http://127.0.0.1:8010/mcp' }
-Info "editable / import root: $(Join-Path $ProjectPath 'Content')  (never drop imported assets at the island root)"
+Info "Epic authored / import root: $(Join-Path $ProjectPath 'Content')  (never drop imported assets at the island root)"
+Info "Verse convention (not Epic): $(Join-Path $ProjectPath 'Content\Verse')  — do not import assets into Verse"
 Info "Epic MCP URL          : $EpicMcpUrl  (change Editor Preferences to match; port 8000 is the trap)"
 
 if ($PSCmdlet.ShouldProcess($mcpJson, "merge-write .mcp.json + .cursor/mcp.json")) {
@@ -516,8 +517,8 @@ Write-Host @"
 
   uefn-mcp env (already in the island .mcp.json; override only when a default does not fit):
     UEFN_PROJECT_PATH   = $ProjectPath
-    UEFN_CONTENT_ROOT   = $ProjectPath\Content\          (editable / import root — never the island root)
-    UEFN_PROJECT_ROOT   = $ProjectPath\Content\Verse\    (or ...\Plugins\<Plugin>\Content\Verse\)
+    UEFN_CONTENT_ROOT   = $ProjectPath\Content\          (Epic-enforced authored / import root — never the island root)
+    UEFN_PROJECT_ROOT   = $ProjectPath\Content\Verse\    (this product's Verse-source convention, not an Epic requirement; do not import assets here)
     HOSTED_MCP_URL defaults to https://uefnmcp.com/mcp  (empty disables; HOSTED_MCP_KEY optional CI override)
     VERSE_WORKFLOW_HOST=127.0.0.1  VERSE_WORKFLOW_PORT=1962
     UEFN_RELAY_HOST=127.0.0.1      UEFN_RELAY_PORT=$RelayPort

@@ -335,8 +335,8 @@ entry for uefnmcp.com. Defaults match this setup; override only for non-default 
 | Var | Default | Meaning |
 |-----|---------|---------|
 | `UEFN_PROJECT_PATH` | | Island folder that contains the `.uefnproject` |
-| `UEFN_CONTENT_ROOT` | `<ProjectPath>\Content\` | **Editable / import root.** Never drop imported assets at the island root — UEFN locks authored content into `\Content`; imports outside Content can show in the editor but fail validation. |
-| `UEFN_PROJECT_ROOT` | | `<ProjectPath>\Content\Verse\` (or `...\Plugins\<Plugin>\Content\Verse\`) |
+| `UEFN_CONTENT_ROOT` | `<ProjectPath>\Content\` | **Epic-enforced authored / import root.** Never drop imported assets at the island root — imports outside Content can show in the editor but fail validation. |
+| `UEFN_PROJECT_ROOT` | `<ProjectPath>\Content\Verse\` | This product’s Verse-source convention (or `...\Plugins\<Plugin>\Content\Verse\`). **Not an Epic requirement.** Do not treat Verse as the project root. Do not import assets into the Verse folder — props/UMG/uassets belong elsewhere under `Content`. |
 | `HOSTED_MCP_URL` | `https://uefnmcp.com/mcp` | Hosted knowledge `/mcp`. Empty disables. |
 | `HOSTED_MCP_KEY` | | Optional CI/override Bearer (`uefn_sk_*`) in **this same** env |
 | `VERSE_WORKFLOW_HOST` / `VERSE_WORKFLOW_PORT` | `127.0.0.1` / `1962` | Verse build server |
