@@ -13,13 +13,13 @@
     * Project flag                (pythonExperimental.bEnablePythonForProject = true)
     * uefn-mcp node deps          (npm install)
     * Crash-recovery watchdog     (uefn-watchdog.cmd is always rendered; the UEFN-Watchdog
-                                  scheduled task is OPT-IN only — VISL-440)
+                                  scheduled task is OPT-IN only -- VISL-440)
 
   ALL THREE runtime scripts land in <Project>\Content\Python\, which is also the second
   entry in init_unreal.py's search order (env override -> in-project -> pipeline root).
   That makes the project SELF-CONTAINED: it carries everything it needs to arm itself, and
   the scripts are visible to agent tooling. Previously the installer wrote the relay and the
-  bridge to $PipelineRoot while the hook read them from a hardcoded A:\BrainDeadPipeline —
+  bridge to $PipelineRoot while the hook read them from a hardcoded A:\BrainDeadPipeline --
   the two agreed only by coincidence on one box, and disagreed SILENTLY everywhere else.
 
   After this runs, a SINGLE UEFN launch auto-arms :1962 (Verse build), :8765 (relay) and
@@ -33,7 +33,7 @@
 
 .PARAMETER PipelineRoot
   Where the crash-recovery watchdog and its log live. Defaults to the parent-of-parent of
-  ProjectPath. The runtime scripts NO LONGER depend on this — see -SharedScripts.
+  ProjectPath. The runtime scripts NO LONGER depend on this -- see -SharedScripts.
 
 .PARAMETER SharedScripts
   Additionally drop uefn_pyrelay.py + uefn_cu_bridge.py into the SHARED SCRIPT ROOT
@@ -56,7 +56,7 @@
 
 .PARAMETER EpicMcpUrl
   Official Epic/Valkyrie in-editor MCP URL written into island .mcp.json as
-  uefn-epic (type http). Default http://127.0.0.1:8010/mcp — not port 8000
+  uefn-epic (type http). Default http://127.0.0.1:8010/mcp -- not port 8000
   (that port is a common squat; see skills/epic-valkyrie-mcp). Configurable;
   we do not invent a bind.
 
@@ -69,14 +69,14 @@
   Same as -RegisterWatchdog (VISL-440 name).
 .PARAMETER HeadlessWorker
   Same as -RegisterWatchdog. Use on a dedicated compile-farm box that should
-  self-heal the editor. Does not register ONSTART compile-worker tasks —
+  self-heal the editor. Does not register ONSTART compile-worker tasks --
   those are provision_worker.cmd /registerstartup only.
 
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File client\setup.ps1 -ProjectPath C:\GameDev\UEFN\MyIsland
 
 .EXAMPLE
-  # dry run first — prints every action, changes nothing
+  # dry run first -- prints every action, changes nothing
   powershell -ExecutionPolicy Bypass -File client\setup.ps1 -ProjectPath C:\GameDev\UEFN\MyIsland -WhatIf
 #>
 [CmdletBinding(SupportsShouldProcess = $true)]
@@ -135,7 +135,7 @@ if (-not (Test-Path -LiteralPath $ProjectPath -PathType Container)) {
 # Find the .uefnproject inside the project root.
 $projFile = Get-ChildItem -LiteralPath $ProjectPath -Filter '*.uefnproject' -File -ErrorAction SilentlyContinue | Select-Object -First 1
 if (-not $projFile) {
-  throw "No .uefnproject found in $ProjectPath — open UEFN and create/save the project there first."
+  throw "No .uefnproject found in $ProjectPath -- open UEFN and create/save the project there first."
 }
 Ok ".uefnproject: $($projFile.FullName)"
 
@@ -152,7 +152,7 @@ if (-not (Test-Path -LiteralPath $PipelineRoot)) {
 Ok "pipeline root: $PipelineRoot"
 Info "editor exe   : $EditorExe"
 if (-not (Test-Path -LiteralPath $EditorExe)) {
-  Warn "editor exe not found at that path — watchdog relaunch will fail until -EditorExe points to the real shipping exe."
+  Warn "editor exe not found at that path -- watchdog relaunch will fail until -EditorExe points to the real shipping exe."
 }
 
 # ---------------------------------------------------------------------------
@@ -190,7 +190,7 @@ if ($PSCmdlet.ShouldProcess($python, "pip install pyautogui pillow")) {
   # On a miniconda python, `pip install --upgrade pip` transiently renames
   # pip -> ~ip and writes "WARNING: Ignoring invalid distribution ~ip" to
   # STDERR. This script runs with ErrorActionPreference = Stop, under which
-  # native stderr becomes a terminating NativeCommandError — so this line
+  # native stderr becomes a terminating NativeCommandError -- so this line
   # aborted the ENTIRE install before deploy-scripts / npm / the watchdog ever
   # ran, on a box where nothing was actually wrong. Observed on RYUJIN
   # 2026-08-04; self-perpetuating, because pre-installing pip does not help
@@ -211,15 +211,15 @@ if ($PSCmdlet.ShouldProcess($python, "pip install pyautogui pillow")) {
 
     & $python -m pip install --quiet pyautogui pillow 2>&1 | Out-Null
     if ($LASTEXITCODE -ne 0) {
-      Warn "pip install returned $LASTEXITCODE — verify pyautogui/pillow manually."
+      Warn "pip install returned $LASTEXITCODE -- verify pyautogui/pillow manually."
     } else {
       & $python -c "import pyautogui, PIL; print('pyautogui', pyautogui.__version__, '| pillow', PIL.__version__)" 2>&1 | Out-Null
       if ($LASTEXITCODE -eq 0) { Ok "pyautogui + pillow present" }
-      else { Warn "pyautogui/pillow imported non-zero — verify manually." }
+      else { Warn "pyautogui/pillow imported non-zero -- verify manually." }
     }
   } catch {
     # Never fatal: the CU bridge needs these, but the relay, the deploy step, npm
-    # and the watchdog do not — and aborting here loses all of them.
+    # and the watchdog do not -- and aborting here loses all of them.
     Warn "pip step skipped (non-fatal): $($_.Exception.Message)"
   } finally {
     $ErrorActionPreference = $prevEAP
@@ -259,7 +259,7 @@ if ($PSCmdlet.ShouldProcess($pyDir, "deploy $($scripts -join ', ')")) {
 
 # ---------------------------------------------------------------------------
 # Optional: a fleet-shared copy of the relay + bridge in the pipeline root.
-# Purely additive — the in-project copies above still win the search order.
+# Purely additive -- the in-project copies above still win the search order.
 # ---------------------------------------------------------------------------
 Step "Mirror relay + CU bridge to the shared script root (-SharedScripts)"
 
@@ -307,8 +307,8 @@ if (-not $SharedScripts) {
 #
 # Flags live under dataSets.experimental (NOT top-level). We create any missing
 # intermediate objects and leave every other key untouched.
-#   pythonExperimental.bEnablePythonForProject — run Content/Python/init_unreal.py
-#   toolsets.bEnableToolsetsForProject         — arm Epic's in-editor Valkyrie MCP
+#   pythonExperimental.bEnablePythonForProject -- run Content/Python/init_unreal.py
+#   toolsets.bEnableToolsetsForProject         -- arm Epic's in-editor Valkyrie MCP
 # Toolsets need a full editor relaunch (project settings are read at load).
 # ---------------------------------------------------------------------------
 Step "Enable Python-at-startup + Epic MCP toolsets in .uefnproject"
@@ -346,7 +346,7 @@ if ($PSCmdlet.ShouldProcess($projFile.FullName, "set bEnablePythonForProject + b
       Ok "bEnablePythonForProject = true (backup: $bak)"
       Ok "bEnableToolsetsForProject = true (Epic Valkyrie MCP; relaunch the editor)"
     } else {
-      Warn "could not set the flag — set it in UEFN: Project Settings > Experimental > Python."
+      Warn "could not set the flag -- set it in UEFN: Project Settings > Experimental > Python."
     }
   }
 } else {
@@ -366,16 +366,16 @@ $mcpJson = Join-Path $ProjectPath '.mcp.json'
 $cursorMcp = Join-Path $ProjectPath '.cursor\mcp.json'
 if (-not $EpicMcpUrl) { $EpicMcpUrl = 'http://127.0.0.1:8010/mcp' }
 Info "Epic authored / import root: $(Join-Path $ProjectPath 'Content')  (never drop imported assets at the island root)"
-Info "Verse convention (not Epic): $(Join-Path $ProjectPath 'Content\Verse')  — do not import assets into Verse"
+Info "Verse convention (not Epic): $(Join-Path $ProjectPath 'Content\Verse')  -- do not import assets into Verse"
 Info "Epic MCP URL          : $EpicMcpUrl  (change Editor Preferences to match; port 8000 is the trap)"
 
 if ($PSCmdlet.ShouldProcess($mcpJson, "merge-write .mcp.json + .cursor/mcp.json")) {
   if (-not (Test-Path -LiteralPath $indexJs)) {
-    Warn "index.js missing at $indexJs — skip .mcp.json write"
+    Warn "index.js missing at $indexJs -- skip .mcp.json write"
   } elseif (-not (Test-Path -LiteralPath $printer)) {
-    Warn "print-mcp-config.mjs missing at $printer — skip .mcp.json write"
+    Warn "print-mcp-config.mjs missing at $printer -- skip .mcp.json write"
   } elseif (-not (Get-Command node -ErrorAction SilentlyContinue)) {
-    Warn "node not on PATH — skip .mcp.json write (re-run after Node 18+ is installed)"
+    Warn "node not on PATH -- skip .mcp.json write (re-run after Node 18+ is installed)"
   } else {
     $prev = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
@@ -403,7 +403,7 @@ Step "npm install (uefn-mcp node deps)"
 if ($SkipNpm) {
   Info "skipped (-SkipNpm)"
 } elseif (-not (Get-Command npm -ErrorAction SilentlyContinue)) {
-  Warn "npm not on PATH — install Node 18+ then run 'npm install' in $RepoRoot"
+  Warn "npm not on PATH -- install Node 18+ then run 'npm install' in $RepoRoot"
 } elseif ($PSCmdlet.ShouldProcess($RepoRoot, "npm install")) {
   Push-Location $RepoRoot
   try {
@@ -434,7 +434,7 @@ if ($PSCmdlet.ShouldProcess($wdDst, "render uefn-watchdog.cmd")) {
 }
 
 # ---------------------------------------------------------------------------
-# Scheduled task: UEFN-Watchdog every 3 minutes — OPT-IN only (VISL-440)
+# Scheduled task: UEFN-Watchdog every 3 minutes -- OPT-IN only (VISL-440)
 #
 # Default desktop install / first-run must NOT silently arm crash-recovery.
 # Register only when the operator passed -RegisterWatchdog / -RegisterStartupTask
@@ -467,7 +467,7 @@ if ($SkipTask) {
       $wantTask = $true
       Info 'operator said yes'
     } else {
-      Info 'operator said no / default N — no scheduled task'
+      Info 'operator said no / default N -- no scheduled task'
     }
   } else {
     Info "skipped (default). Pass -RegisterWatchdog to arm crash recovery."
@@ -482,7 +482,7 @@ if ($wantTask) {
     $tr = '"' + $wdDst + '"'
     & schtasks /Create /TN "UEFN-Watchdog" /TR $tr /SC MINUTE /MO 3 /RL LIMITED /F
     if ($LASTEXITCODE -eq 0) { Ok "scheduled task UEFN-Watchdog (every 3 min)" }
-    else { Warn "schtasks returned $LASTEXITCODE — create the task manually (see SETUP.md)." }
+    else { Warn "schtasks returned $LASTEXITCODE -- create the task manually (see SETUP.md)." }
   } else {
     Info "(WhatIf) would: schtasks /Create /TN UEFN-Watchdog /TR `"$wdDst`" /SC MINUTE /MO 3 /RL LIMITED /F"
   }
@@ -493,42 +493,44 @@ if ($wantTask) {
 # ---------------------------------------------------------------------------
 # Summary
 # ---------------------------------------------------------------------------
-Write-Host "`n=== ARMED — what happens now ===" -ForegroundColor Magenta
-Write-Host @"
-  Launch UEFN on this box ONCE (open the project). On Python startup, init_unreal.py:
-    * arms the in-editor relay      -> 127.0.0.1:$RelayPort   (run_editor_python, unreal API)
-    * spawns the Computer-Use bridge -> 127.0.0.1:$CuPort   (cu_screenshot / cu_click / ...)
-  The editor itself hosts the Verse Workflow Server -> 127.0.0.1:1962 (compile_project / push_verse_changes).
-  Scheduled crash-recovery is OFF by default (VISL-440). Opt in with -RegisterWatchdog.
-  Remove an existing task: schtasks /Delete /TN "UEFN-Watchdog" /F
-    or client\remove_scheduled_tasks.cmd
-
-  ONE stdio MCP server (node <repo>\index.js) plus Epic's HTTP peer (uefn-epic).
-  Cloud grounding rides on the stdio process — do NOT add a remote entry for uefnmcp.com.
-  Sign in once: the first hosted call opens the system browser (Discord/OpenAuth).
-  Loopback redirect is http://127.0.0.1:<ephemeral-port>/callback.
-  HOSTED_MCP_KEY is a CI/override only.
-
-  Island MCP config (merge-written; verify, do not hand-author from scratch):
-    $ProjectPath\.mcp.json          (Claude Code + shared)
-    $ProjectPath\.cursor\mcp.json   (Cursor project MCP — same JSON)
-  Epic HTTP URL written as uefn-epic: $EpicMcpUrl
-  Set Editor Preferences → Plugins → Model Context Protocol to that port (not 8000).
-
-  uefn-mcp env (already in the island .mcp.json; override only when a default does not fit):
-    UEFN_PROJECT_PATH   = $ProjectPath
-    UEFN_CONTENT_ROOT   = $ProjectPath\Content\          (Epic-enforced authored / import root — never the island root)
-    UEFN_PROJECT_ROOT   = $ProjectPath\Content\Verse\    (this product's Verse-source convention, not an Epic requirement; do not import assets here)
-    HOSTED_MCP_URL defaults to https://uefnmcp.com/mcp  (empty disables; HOSTED_MCP_KEY optional CI override)
-    VERSE_WORKFLOW_HOST=127.0.0.1  VERSE_WORKFLOW_PORT=1962
-    UEFN_RELAY_HOST=127.0.0.1      UEFN_RELAY_PORT=$RelayPort
-    CU_BRIDGE_HOST=127.0.0.1       CU_BRIDGE_PORT=$CuPort
-
-  Scripts deployed to: $pyDir
-    uefn_pyrelay.py / uefn_cu_bridge.py / init_unreal.py  (in-project = self-contained)
-
-  Verify — this is the supported check, it proves port OWNERSHIP, not just "something listens":
-    npm run doctor -- -ProjectPath $ProjectPath
-    (or: powershell -ExecutionPolicy Bypass -File "$ClientDir\doctor.ps1" -ProjectPath "$ProjectPath")
-"@ -ForegroundColor Gray
+Write-Host "`n=== ARMED -- what happens now ===" -ForegroundColor Magenta
+# Concatenated lines (not @" here-strings): PS 5.1 chokes on embedded quotes
+# inside expandable here-strings, especially in UTF-8 / LF-only files.
+Write-Host ((@(
+  '  Launch UEFN on this box ONCE (open the project). On Python startup, init_unreal.py:',
+  ('    * arms the in-editor relay      -> 127.0.0.1:' + $RelayPort + '   (run_editor_python, unreal API)'),
+  ('    * spawns the Computer-Use bridge -> 127.0.0.1:' + $CuPort + '   (cu_screenshot / cu_click / ...)'),
+  '  The editor itself hosts the Verse Workflow Server -> 127.0.0.1:1962 (compile_project / push_verse_changes).',
+  '  Scheduled crash-recovery is OFF by default (VISL-440). Opt in with -RegisterWatchdog.',
+  '  Remove an existing task: schtasks /Delete /TN "UEFN-Watchdog" /F',
+  '    or client\remove_scheduled_tasks.cmd',
+  '',
+  '  ONE stdio MCP server (node <repo>\index.js) plus Epic''s HTTP peer (uefn-epic).',
+  '  Cloud grounding rides on the stdio process -- do NOT add a remote entry for uefnmcp.com.',
+  '  Sign in once: the first hosted call opens the system browser (Discord/OpenAuth).',
+  '  Loopback redirect is http://127.0.0.1:<ephemeral-port>/callback.',
+  '  HOSTED_MCP_KEY is a CI/override only.',
+  '',
+  '  Island MCP config (merge-written; verify, do not hand-author from scratch):',
+  ('    ' + $ProjectPath + '\.mcp.json          (Claude Code + shared)'),
+  ('    ' + $ProjectPath + '\.cursor\mcp.json   (Cursor project MCP -- same JSON)'),
+  ('  Epic HTTP URL written as uefn-epic: ' + $EpicMcpUrl),
+  '  Set Editor Preferences -> Plugins -> Model Context Protocol to that port (not 8000).',
+  '',
+  '  uefn-mcp env (already in the island .mcp.json; override only when a default does not fit):',
+  ('    UEFN_PROJECT_PATH   = ' + $ProjectPath),
+  ('    UEFN_CONTENT_ROOT   = ' + $ProjectPath + '\Content\          (Epic-enforced authored / import root -- never the island root)'),
+  ('    UEFN_PROJECT_ROOT   = ' + $ProjectPath + '\Content\Verse\    (this product''s Verse-source convention, not an Epic requirement; do not import assets here)'),
+  '    HOSTED_MCP_URL defaults to https://uefnmcp.com/mcp  (empty disables; HOSTED_MCP_KEY optional CI override)',
+  '    VERSE_WORKFLOW_HOST=127.0.0.1  VERSE_WORKFLOW_PORT=1962',
+  ('    UEFN_RELAY_HOST=127.0.0.1      UEFN_RELAY_PORT=' + $RelayPort),
+  ('    CU_BRIDGE_HOST=127.0.0.1       CU_BRIDGE_PORT=' + $CuPort),
+  '',
+  ('  Scripts deployed to: ' + $pyDir),
+  '    uefn_pyrelay.py / uefn_cu_bridge.py / init_unreal.py  (in-project = self-contained)',
+  '',
+  '  Verify -- this is the supported check, it proves port OWNERSHIP, not just something listens:',
+  ('    npm run doctor -- -ProjectPath ' + $ProjectPath),
+  ('    (or: powershell -ExecutionPolicy Bypass -File "' + $ClientDir + '\doctor.ps1" -ProjectPath "' + $ProjectPath + '")')
+) -join "`n") + "`n") -ForegroundColor Gray
 Write-Host "Done." -ForegroundColor Green
