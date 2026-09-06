@@ -5,7 +5,6 @@ import { dirname, join } from 'path';
 import { fileURLToPath } from 'url';
 import {
   DEFAULT_PS1_FILES,
-  REPO_ROOT,
   checkPs1Files,
   findExpandableHereStrings,
   findPwsh,
