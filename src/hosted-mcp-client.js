@@ -201,10 +201,10 @@ function mcpHeaders({ token, sessionId, protocolVersion, url } = {}) {
   if (token) headers.Authorization = `Bearer ${token}`;
   if (sessionId) headers['mcp-session-id'] = sessionId;
   if (protocolVersion) headers['mcp-protocol-version'] = protocolVersion;
-  try {
-    const origin = new URL(url).origin;
-    if (origin && origin !== 'null') headers.Origin = origin;
-  } catch { /* ignore invalid url */ }
+  // Deliberately no Origin header. This is a native stdio client, not a
+  // browser, so it has no origin to declare, and the hosted worker's
+  // DNS-rebinding guard rejects one: sending Origin: https://uefnmcp.com
+  // gets 403 -32000 "Invalid Origin: uefnmcp.com". Omitting it returns 200.
   return headers;
 }
 
