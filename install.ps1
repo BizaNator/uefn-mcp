@@ -100,7 +100,7 @@
 
 .PARAMETER HeadlessWorker
   Forwarded to client\setup.ps1 as the watchdog opt-in. Does NOT stamp
-  provision_worker.cmd ONSTART tasks — those stay /registerstartup on that script.
+  provision_worker.cmd ONSTART tasks -- those stay /registerstartup on that script.
 
 .EXAMPLE
   irm https://uefnmcp.com/install.ps1 | iex
@@ -153,7 +153,7 @@ function Get-DefaultInstallDir {
 }
 
 # $PSCommandPath is empty under `irm | iex`. Do not read MyInvocation inside a
-# function — that would be the function, not the script file.
+# function -- that would be the function, not the script file.
 $script:ScriptPath = $PSCommandPath
 if (-not $script:ScriptPath) { $script:ScriptPath = $MyInvocation.MyCommand.Path }
 
@@ -217,33 +217,36 @@ function Write-FallbackMcpConfig {
       'Installer --project path: ' + $projJson
       'Use that path after the human confirms it is the folder that contains the .uefnproject (UEFN island, NOT an Unreal .uproject).'
       'Epic-enforced authored / import root is Content, not the island root: UEFN_CONTENT_ROOT=' + $contentJson + '. Imports outside Content can appear in the editor but fail validation.'
-      'Content/Verse is this product''s Verse-source convention (UEFN_PROJECT_ROOT), not an Epic requirement. Do not treat Verse as the project root. Do not import assets into the Verse folder — props/UMG/uassets belong elsewhere under Content.'
+      'Content/Verse is this product''s Verse-source convention (UEFN_PROJECT_ROOT), not an Epic requirement. Do not treat Verse as the project root. Do not import assets into the Verse folder -- props/UMG/uassets belong elsewhere under Content.'
       'Pin local digest discovery to this island: UEFN_PROJECT_NAME=' + $projName + ' and UEFN_DIGEST_DIR=' + $digestHint + '. Override UEFN_DIGEST_DIR only if this editor''s Saved\VerseProject is not under this machine''s LocalAppData.'
     ) -join "`n"
     $setupCmd = 'powershell -NoProfile -ExecutionPolicy Bypass -File "' + $repoJson + '/client/setup.ps1" -ProjectPath "' + $projJson + '"'
   } else {
     $projectLine = @(
       $projectLine
-      'After the island path is known, also set UEFN_CONTENT_ROOT to that folder''s Content (Epic-enforced authored / import root — never the island root), UEFN_PROJECT_NAME to that folder''s basename, and UEFN_DIGEST_DIR to %LOCALAPPDATA%/UnrealEditorFortnite/Saved/VerseProject/<name>. Override UEFN_DIGEST_DIR only if the editor uses a custom LocalAppData. UEFN_PROJECT_ROOT defaults to Content/Verse — a Biloxi/uefn-mcp Verse-source convention, not an Epic layout. Do not import assets into Verse.'
+      'After the island path is known, also set UEFN_CONTENT_ROOT to that folder''s Content (Epic-enforced authored / import root -- never the island root), UEFN_PROJECT_NAME to that folder''s basename, and UEFN_DIGEST_DIR to %LOCALAPPDATA%/UnrealEditorFortnite/Saved/VerseProject/<name>. Override UEFN_DIGEST_DIR only if the editor uses a custom LocalAppData. UEFN_PROJECT_ROOT defaults to Content/Verse -- a Biloxi/uefn-mcp Verse-source convention, not an Epic layout. Do not import assets into Verse.'
     ) -join "`n"
   }
-  $json = @"
-{
-  "mcpServers": {
-    "uefn-mcp": {
-      "command": "node",
-      "args": ["$indexJson"],
-      "env": {
-$($envLines -join ",`n")
-      }
-    },
-    "uefn-epic": {
-      "type": "http",
-      "url": "$epicUrl"
-    }
-  }
-}
-"@
+  # Build JSON and the paste brief with single-quoted / concatenated lines.
+  # Expandable here-strings (@") plus embedded ASCII quotes break Windows
+  # PowerShell 5.1 parse (cascade: missing terminator at Default checkout).
+  $json = @(
+    '{',
+    '  "mcpServers": {',
+    '    "uefn-mcp": {',
+    '      "command": "node",',
+    '      "args": ["' + $indexJson + '"],',
+    '      "env": {',
+    ($envLines -join ",`n"),
+    '      }',
+    '    },',
+    '    "uefn-epic": {',
+    '      "type": "http",',
+    '      "url": "' + $epicUrl + '"',
+    '    }',
+    '  }',
+    '}'
+  ) -join "`n"
   $wroteIsland = $false
   if ($Project) {
     $islandMcp = Join-Path $Project '.mcp.json'
@@ -253,7 +256,7 @@ $($envLines -join ",`n")
     @(
       '2. Setup already wrote <island>/.mcp.json and <island>/.cursor/mcp.json. VERIFY those files (do not hand-author JSON from scratch):'
       '   - uefn-mcp stdio with UEFN_PROJECT_PATH, UEFN_CONTENT_ROOT, UEFN_PROJECT_ROOT, UEFN_PROJECT_NAME, UEFN_DIGEST_DIR, HOSTED_MCP_URL.'
-      '   - uefn-epic type http → ' + $epicUrl + ' (not hosted; not uefnmcp.com).'
+      '   - uefn-epic type http -> ' + $epicUrl + ' (not hosted; not uefnmcp.com).'
       '   Claude Code: project-root .mcp.json. Cursor: .cursor/mcp.json (same JSON).'
     ) -join "`n"
   } else {
@@ -264,40 +267,41 @@ $($envLines -join ",`n")
     ) -join "`n"
   }
   $jsonHeading = if ($wroteIsland) {
-    'already written — verify; do not look for a separate installer printout'
+    'already written -- verify; do not look for a separate installer printout'
   } else {
-    'complete — write this; do not look for a separate installer printout'
+    'complete -- write this; do not look for a separate installer printout'
   }
-  Write-Host '======== mcpServers JSON (stdio uefn-mcp + Epic HTTP peer — paste into Cursor / Claude) ========' -ForegroundColor Magenta
+  Write-Host '======== mcpServers JSON (stdio uefn-mcp + Epic HTTP peer -- paste into Cursor / Claude) ========' -ForegroundColor Magenta
   Write-Host $json
   Write-Host '======== paste-to-agent (copy into Cursor / Claude) ========' -ForegroundColor Magenta
-  Write-Host @"
-Finish wiring uefn-mcp on this Windows UEFN workstation. This brief is self-contained — follow it. Do not invent parallel "seat onboard" flows, do not load an onboard-uefn-seat skill, and do not guess paths. Stick to uefn-mcp setup / doctor.
-
-Checkout: $repoJson
-Stdio entry: $indexJson
-$projectLine
-
-Rules:
-- ONE stdio server (uefn-mcp in the JSON below) plus the official Epic HTTP peer (uefn-epic). Do NOT add a second remote server for https://uefnmcp.com/mcp.
-- OAuth-first: HOSTED_MCP_URL is $HostedUrl. First hosted call opens the system browser (OAuth). Do not set HOSTED_MCP_KEY unless this is CI.
-- UEFN_PROJECT_PATH = the island folder (contains .uefnproject). UEFN_CONTENT_ROOT = that folder's Content — the Epic-enforced authored / import root. Never treat the island root as the place to drop imported assets.
-- UEFN_PROJECT_ROOT defaults to Content/Verse (or Plugins/<Plugin>/Content/Verse). That subfolder is a Biloxi/uefn-mcp Verse-source convention, not an Epic requirement. Do not treat Verse as the project root. Do not import assets into the Verse folder — props/UMG/uassets belong elsewhere under Content.
-- UEFN_PROJECT_NAME = that folder's basename. UEFN_DIGEST_DIR = %LOCALAPPDATA%/UnrealEditorFortnite/Saved/VerseProject/<name> so BuiltIn + Assets digests pin to this island, not the first folder under Saved\VerseProject. Override UEFN_DIGEST_DIR if the editor uses a custom LocalAppData.
-- Epic HTTP URL defaults to $epicUrl (not port 8000 — that port is a common squat). Confirm Editor Preferences → Plugins → Model Context Protocol matches. -ModelContextProtocolPort does not work.
-
-Do this, in order:
-1. Project path: if missing, STOP and ask once for the absolute path to the folder that contains the .uefnproject (UEFN, not Unreal .uproject). If a path is printed above, confirm it, then continue. Do not invent a path.
-$configStep
-3. After the project path is known, arm the in-editor Python relay + CU bridge (and let setup merge-write .mcp.json if it has not already):
-   $setupCmd
-4. Tell the human to open that same project in UEFN so Python + relay arm on launch.
-5. Verify with the client_status tool, then a hosted search (search_hosted_kb). The first hosted call opens the browser for OAuth — that is expected. Optional: npm run doctor -- -ProjectPath <project>.
-
------ mcpServers JSON ($jsonHeading) -----
-$json
------ end mcpServers JSON -----
-"@
+  $brief = @(
+    'Finish wiring uefn-mcp on this Windows UEFN workstation. This brief is self-contained -- follow it. Do not invent parallel seat onboard flows, do not load an onboard-uefn-seat skill, and do not guess paths. Stick to uefn-mcp setup / doctor.',
+    '',
+    ('Checkout: ' + $repoJson),
+    ('Stdio entry: ' + $indexJson),
+    $projectLine,
+    '',
+    'Rules:',
+    '- ONE stdio server (uefn-mcp in the JSON below) plus the official Epic HTTP peer (uefn-epic). Do NOT add a second remote server for https://uefnmcp.com/mcp.',
+    ('- OAuth-first: HOSTED_MCP_URL is ' + $HostedUrl + '. First hosted call opens the system browser (OAuth). Do not set HOSTED_MCP_KEY unless this is CI.'),
+    '- UEFN_PROJECT_PATH = the island folder (contains .uefnproject). UEFN_CONTENT_ROOT = that folder''s Content -- the Epic-enforced authored / import root. Never treat the island root as the place to drop imported assets.',
+    '- UEFN_PROJECT_ROOT defaults to Content/Verse (or Plugins/<Plugin>/Content/Verse). That subfolder is a Biloxi/uefn-mcp Verse-source convention, not an Epic requirement. Do not treat Verse as the project root. Do not import assets into the Verse folder -- props/UMG/uassets belong elsewhere under Content.',
+    '- UEFN_PROJECT_NAME = that folder''s basename. UEFN_DIGEST_DIR = %LOCALAPPDATA%/UnrealEditorFortnite/Saved/VerseProject/<name> so BuiltIn + Assets digests pin to this island, not the first folder under Saved\VerseProject. Override UEFN_DIGEST_DIR if the editor uses a custom LocalAppData.',
+    ('- Epic HTTP URL defaults to ' + $epicUrl + ' (not port 8000 -- that port is a common squat). Confirm Editor Preferences -> Plugins -> Model Context Protocol matches. -ModelContextProtocolPort does not work.'),
+    '',
+    'Do this, in order:',
+    '1. Project path: if missing, STOP and ask once for the absolute path to the folder that contains the .uefnproject (UEFN, not Unreal .uproject). If a path is printed above, confirm it, then continue. Do not invent a path.',
+    $configStep,
+    '3. After the project path is known, arm the in-editor Python relay + CU bridge (and let setup merge-write .mcp.json if it has not already):',
+    ('   ' + $setupCmd),
+    '4. Tell the human to open that same project in UEFN so Python + relay arm on launch.',
+    '5. Verify with the client_status tool, then a hosted search (search_hosted_kb). The first hosted call opens the browser for OAuth -- that is expected. Optional: npm run doctor -- -ProjectPath <project>.',
+    '',
+    ('----- mcpServers JSON (' + $jsonHeading + ') -----'),
+    $json,
+    '----- end mcpServers JSON -----'
+  ) -join "`n"
+  Write-Host $brief
   Write-Host '======== end ========' -ForegroundColor Magenta
 }
 
@@ -379,17 +383,17 @@ function Test-GitCanFetch {
 
 function Get-PrivateRepoAuthError {
   $slug = Get-RepoSlug
-  return @"
-BizaNator/uefn-mcp is a private GitHub repo. https://uefnmcp.com/install.ps1 is public, but this box still needs GitHub access to clone $slug.
-
-  1. Install GitHub CLI (https://cli.github.com/) if needed:  winget install GitHub.cli
-  2. Sign in:  gh auth login
-     GitHub.com -> HTTPS -> login with a browser, using an account that can read $slug
-  3. Re-run:  irm https://uefnmcp.com/install.ps1 | iex
-
-Or configure Git Credential Manager so this already works, then re-run:
-  git ls-remote https://github.com/$slug.git
-"@
+  return @(
+    "BizaNator/uefn-mcp is a private GitHub repo. https://uefnmcp.com/install.ps1 is public, but this box still needs GitHub access to clone $slug.",
+    '',
+    '  1. Install GitHub CLI (https://cli.github.com/) if needed:  winget install GitHub.cli',
+    '  2. Sign in:  gh auth login',
+    "     GitHub.com -> HTTPS -> login with a browser, using an account that can read $slug",
+    '  3. Re-run:  irm https://uefnmcp.com/install.ps1 | iex',
+    '',
+    'Or configure Git Credential Manager so this already works, then re-run:',
+    "  git ls-remote https://github.com/$slug.git"
+  ) -join "`n"
 }
 
 function Remove-PartialCheckout {
@@ -456,7 +460,7 @@ function Invoke-ClonePrivateRepo {
         if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }
       }
     } else {
-      Info 'gh not installed or not logged in (gh auth status) — will try git if credentials already work'
+      Info 'gh not installed or not logged in (gh auth status) -- will try git if credentials already work'
     }
 
     if (-not $cloned) {
@@ -500,7 +504,7 @@ function Invoke-UpdatePrivateRepo {
       Ok "updated $Dir via gh ($Branch)"
       return $true
     }
-    Warn "gh repo sync returned $code — trying git if credentials already work"
+    Warn "gh repo sync returned $code -- trying git if credentials already work"
   }
 
   if (Test-GitCanFetch -RepoDir $Dir) {
@@ -511,7 +515,7 @@ function Invoke-UpdatePrivateRepo {
       Ok "updated $Dir via git ($Branch)"
       return $true
     }
-    Warn "git merge --ff-only returned $code — leaving the checkout as-is (local commits/changes)"
+    Warn "git merge --ff-only returned $code -- leaving the checkout as-is (local commits/changes)"
     return $true
   }
 
@@ -569,7 +573,7 @@ if ($needFetch) {
   } elseif (Get-Command gh -ErrorAction SilentlyContinue) {
     Warn 'gh is installed but not logged in (gh auth status failed)'
   } else {
-    Info 'gh not on PATH — install GitHub CLI for the smoothest private-repo clone'
+    Info 'gh not on PATH -- install GitHub CLI for the smoothest private-repo clone'
   }
   if ($gitOk) { Ok 'git on PATH' }
   if (-not $ghOk -and -not $gitOk) {
@@ -577,7 +581,7 @@ if ($needFetch) {
     throw (Get-PrivateRepoAuthError)
   }
 } else {
-  Info 'fetch skipped — GitHub access not required for this run'
+  Info 'fetch skipped -- GitHub access not required for this run'
 }
 
 # ---------------------------------------------------------------------------
@@ -593,7 +597,7 @@ if ($SkipFetch) {
     if ($PSCmdlet.ShouldProcess($RepoRoot, "update $RepoRoot ($script:RepoSlug)")) {
       if (-not (Invoke-UpdatePrivateRepo -Dir $RepoRoot)) {
         if (Test-ValidCheckout $RepoRoot) {
-          Warn 'could not reach the private repo to update — using the files already here'
+          Warn 'could not reach the private repo to update -- using the files already here'
           Warn 'run  gh auth login  then re-run this installer to update'
         } else {
           throw (Get-PrivateRepoAuthError)
@@ -603,7 +607,7 @@ if ($SkipFetch) {
       Info "(WhatIf) would gh repo sync / git pull in $RepoRoot"
     }
   } else {
-    Info "checkout has no .git — using files in $RepoRoot as-is"
+    Info "checkout has no .git -- using files in $RepoRoot as-is"
   }
 } else {
   $gitDir = Join-Path $RepoRoot '.git'
@@ -611,7 +615,7 @@ if ($SkipFetch) {
     if ($PSCmdlet.ShouldProcess($RepoRoot, "update $RepoRoot ($script:RepoSlug)")) {
       if (-not (Invoke-UpdatePrivateRepo -Dir $RepoRoot)) {
         if (Test-ValidCheckout $RepoRoot) {
-          Warn 'could not reach the private repo to update — using the files already here'
+          Warn 'could not reach the private repo to update -- using the files already here'
           Warn 'run  gh auth login  then re-run this installer to update'
         } else {
           Remove-PartialCheckout -Dir $RepoRoot
@@ -640,7 +644,7 @@ if ($SkipFetch) {
 
     if ($dirExists -and $extraItems.Count -gt 0) {
       if (Test-ValidCheckout $RepoRoot) {
-        Info "using existing unpacked checkout at $RepoRoot (no .git — skip clone)"
+        Info "using existing unpacked checkout at $RepoRoot (no .git -- skip clone)"
       } else {
         Fail "$RepoRoot is not empty and is not a uefn-mcp checkout."
         throw "Pass -InstallDir to pick an empty folder, or remove leftover files in $RepoRoot"
@@ -678,7 +682,7 @@ Step 'npm install'
 if ($SkipNpm) {
   Info 'skipped (-SkipNpm)'
 } elseif (-not (Get-Command npm -ErrorAction SilentlyContinue)) {
-  Warn "npm not on PATH — install Node 18+ then run 'npm install' in $RepoRoot"
+  Warn "npm not on PATH -- install Node 18+ then run 'npm install' in $RepoRoot"
 } elseif ($PSCmdlet.ShouldProcess($RepoRoot, 'npm install')) {
   Push-Location $RepoRoot
   try {
@@ -699,7 +703,7 @@ if ($ProjectPath -and -not $SkipSetup) {
   Step 'Arm the UEFN project (client\setup.ps1)'
   $setup = Join-Path $RepoRoot 'client\setup.ps1'
   if (-not (Test-Path -LiteralPath $setup)) {
-    Warn "client\setup.ps1 not found at $setup — skip project arming"
+    Warn "client\setup.ps1 not found at $setup -- skip project arming"
   } else {
     $setupArgs = @{
       ProjectPath = $ProjectPath
@@ -740,7 +744,7 @@ if ((Test-Path -LiteralPath $printer) -and (Get-Command node -ErrorAction Silent
   try {
     & node @printArgs
     if ($LASTEXITCODE -eq 0) { $printed = $true; Ok 'printed from scripts/print-mcp-config.mjs' }
-    else { Warn "print-mcp-config.mjs exited $LASTEXITCODE — using built-in printer" }
+    else { Warn "print-mcp-config.mjs exited $LASTEXITCODE -- using built-in printer" }
   } finally {
     $ErrorActionPreference = $prev
   }
@@ -757,6 +761,6 @@ if (-not $printed) {
 Write-Host ''
 Write-Host 'ONE stdio server (uefn-mcp) plus Epic HTTP (uefn-epic). Do not add a second mcpServers remote entry for uefnmcp.com.' -ForegroundColor Gray
 Write-Host 'Sign in once: the first hosted call opens the system browser (Discord/OpenAuth).' -ForegroundColor Gray
-Write-Host 'HOSTED_MCP_KEY is a CI/override only — do not paste it for normal setup.' -ForegroundColor Gray
+Write-Host 'HOSTED_MCP_KEY is a CI/override only -- do not paste it for normal setup.' -ForegroundColor Gray
 Write-Host "Default checkout: $(Get-DefaultInstallDir)" -ForegroundColor Gray
 Write-Host 'Done.' -ForegroundColor Green
