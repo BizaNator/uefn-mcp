@@ -1,20 +1,30 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'child_process';
-import { mkdtempSync, readFileSync, writeFileSync, mkdirSync } from 'fs';
+import { existsSync, mkdtempSync, readFileSync, writeFileSync, mkdirSync } from 'fs';
 import { tmpdir } from 'os';
 import { dirname, join } from 'path';
 import { fileURLToPath } from 'url';
 import {
   DEFAULT_HOSTED_MCP_URL,
   DEFAULT_INSTALL_DIR_WIN,
+  DEFAULT_EPIC_MCP_URL,
+  UEFN_MCP_SERVER,
+  UEFN_EPIC_SERVER,
   parsePrintMcpArgs,
   jsonPath,
+  defaultContentRoot,
   defaultVerseRoot,
   projectNameFromPath,
   defaultDigestDir,
   buildMcpServers,
+  buildEpicServer,
   formatMcpServersJson,
+  mergeMcpServers,
+  writeProjectMcpJson,
+  enableUeFnProjectToolsets,
+  findUeFnProjectFile,
+  epicUrlUsesPort8000,
   buildPasteToAgent,
   renderMcpConfigOutput,
 } from '../scripts/print-mcp-config.mjs';
@@ -62,6 +72,8 @@ describe('print-mcp-config', () => {
     });
     const env = config.mcpServers['uefn-mcp'].env;
     assert.equal(env.UEFN_PROJECT_PATH, jsonPath(project));
+    assert.equal(env.UEFN_CONTENT_ROOT, jsonPath(defaultContentRoot(project)));
+    assert.equal(env.UEFN_CONTENT_ROOT, jsonPath(join(project, 'Content')));
     assert.equal(env.UEFN_PROJECT_ROOT, jsonPath(defaultVerseRoot(project)));
     assert.equal(env.UEFN_PROJECT_NAME, 'MyIsland');
     assert.equal(env.UEFN_DIGEST_DIR, defaultDigestDir('MyIsland', localAppData));
@@ -69,6 +81,22 @@ describe('print-mcp-config', () => {
       env.UEFN_DIGEST_DIR,
       'C:/Users/Biza/AppData/Local/UnrealEditorFortnite/Saved/VerseProject/MyIsland',
     );
+    assert.equal(config.mcpServers[UEFN_EPIC_SERVER].type, 'http');
+    assert.equal(config.mcpServers[UEFN_EPIC_SERVER].url, DEFAULT_EPIC_MCP_URL);
+  });
+
+  it('always includes the Epic HTTP peer (not hosted, not port 8000 by default)', () => {
+    const config = buildMcpServers({ indexJs: join(ROOT, 'index.js') });
+    assert.equal(config.mcpServers[UEFN_MCP_SERVER].command, 'node');
+    assert.deepEqual(buildEpicServer(), { type: 'http', url: DEFAULT_EPIC_MCP_URL });
+    assert.equal(config.mcpServers[UEFN_EPIC_SERVER].url, 'http://127.0.0.1:8010/mcp');
+    assert.equal(epicUrlUsesPort8000(DEFAULT_EPIC_MCP_URL), false);
+    assert.equal(epicUrlUsesPort8000('http://127.0.0.1:8000/mcp'), true);
+    const custom = buildMcpServers({
+      indexJs: join(ROOT, 'index.js'),
+      epicUrl: 'http://127.0.0.1:8022/mcp',
+    });
+    assert.equal(custom.mcpServers[UEFN_EPIC_SERVER].url, 'http://127.0.0.1:8022/mcp');
   });
 
   it('pins digest env to the island basename, not the first VerseProject sibling', () => {
@@ -87,11 +115,14 @@ describe('print-mcp-config', () => {
   });
 
   it('omits project env when the project is unknown', () => {
-    const env = buildMcpServers({ indexJs: join(ROOT, 'index.js') }).mcpServers['uefn-mcp'].env;
+    const config = buildMcpServers({ indexJs: join(ROOT, 'index.js') });
+    const env = config.mcpServers['uefn-mcp'].env;
     assert.equal(env.UEFN_PROJECT_PATH, undefined);
+    assert.equal(env.UEFN_CONTENT_ROOT, undefined);
     assert.equal(env.UEFN_PROJECT_ROOT, undefined);
     assert.equal(env.UEFN_PROJECT_NAME, undefined);
     assert.equal(env.UEFN_DIGEST_DIR, undefined);
+    assert.ok(config.mcpServers[UEFN_EPIC_SERVER]);
   });
 
   it('projectNameFromPath uses the island folder basename', () => {
@@ -104,7 +135,8 @@ describe('print-mcp-config', () => {
       indexJs: join(ROOT, 'index.js'),
       repoRoot: ROOT,
     });
-    assert.match(prompt, /ONE stdio server only/i);
+    assert.match(prompt, /ONE stdio server/i);
+    assert.match(prompt, /uefn-epic/);
     assert.match(prompt, /Do NOT add a second remote server/);
     assert.match(prompt, /client\/setup\.ps1/);
     assert.match(prompt, /OAuth/);
@@ -135,6 +167,8 @@ describe('print-mcp-config', () => {
     assert.match(prompt, /ask (the human )?once/i);
     assert.match(prompt, /not[^\n]*\.uproject/i);
     assert.match(prompt, /UEFN_PROJECT_PATH/);
+    assert.match(prompt, /UEFN_CONTENT_ROOT/);
+    assert.match(prompt, /editable \/ import root/i);
     assert.match(prompt, /UEFN_PROJECT_ROOT/);
     assert.match(prompt, /UEFN_PROJECT_NAME/);
     assert.match(prompt, /UEFN_DIGEST_DIR/);
@@ -177,13 +211,37 @@ describe('print-mcp-config', () => {
     assert.match(prompt, /client\/setup\.ps1" -ProjectPath "/);
     assert.match(prompt, new RegExp(`-ProjectPath "${escaped}"`));
     assert.match(json, /UEFN_PROJECT_PATH/);
+    assert.match(json, /UEFN_CONTENT_ROOT/);
+    assert.match(json, /Content"/);
     assert.match(json, /UEFN_PROJECT_ROOT/);
     assert.match(json, /UEFN_PROJECT_NAME/);
     assert.match(json, /UEFN_DIGEST_DIR/);
     assert.match(json, /VerseProject\/MyIsland/);
+    assert.match(json, /uefn-epic/);
+    assert.match(json, /127\.0\.0\.1:8010\/mcp/);
     assert.match(prompt, /UEFN_PROJECT_NAME/);
+    assert.match(prompt, /UEFN_CONTENT_ROOT/);
     assert.match(prompt, /UEFN_DIGEST_DIR/);
     assert.match(prompt, /pin local digest discovery/i);
+    assert.match(prompt, /never drop imported assets/i);
+  });
+
+  it('paste-to-agent says verify (not hand-author) when setup already wrote .mcp.json', () => {
+    const project = join('C:', 'GameDev', 'UEFN', 'MyIsland');
+    const { prompt } = renderMcpConfigOutput({
+      indexJs: join(ROOT, 'index.js'),
+      repoRoot: ROOT,
+      projectPath: project,
+      wroteMcpJson: true,
+      writtenPaths: [
+        join(project, '.mcp.json'),
+        join(project, '.cursor', 'mcp.json'),
+      ],
+    });
+    assert.match(prompt, /already wrote/i);
+    assert.match(prompt, /VERIFY/i);
+    assert.match(prompt, /do not hand-author/i);
+    assert.doesNotMatch(prompt, /Write the mcpServers JSON at the bottom of this brief/);
   });
 
   it('parsePrintMcpArgs reads CLI flags', () => {
@@ -192,11 +250,17 @@ describe('print-mcp-config', () => {
       '--project', 'D:\\isle',
       '--hosted-url', 'https://uefnmcp.com/mcp',
       '--repo', 'D:\\uefn-mcp',
+      '--epic-url', 'http://127.0.0.1:8010/mcp',
+      '--write',
+      '--quiet',
     ]);
     assert.equal(parsed.index, 'D:\\uefn-mcp\\index.js');
     assert.equal(parsed.project, 'D:\\isle');
     assert.equal(parsed.hostedUrl, 'https://uefnmcp.com/mcp');
     assert.equal(parsed.repo, 'D:\\uefn-mcp');
+    assert.equal(parsed.epicUrl, 'http://127.0.0.1:8010/mcp');
+    assert.equal(parsed.write, true);
+    assert.equal(parsed.quiet, true);
   });
 
   it('CLI prints marked JSON + paste-to-agent for this checkout', () => {
@@ -227,12 +291,15 @@ describe('print-mcp-config', () => {
     });
     assert.equal(r.status, 0, r.stderr);
     assert.match(r.stdout, /UEFN_PROJECT_PATH/);
+    assert.match(r.stdout, /UEFN_CONTENT_ROOT/);
     assert.match(r.stdout, /UEFN_PROJECT_ROOT/);
     assert.match(r.stdout, /UEFN_PROJECT_NAME/);
     assert.match(r.stdout, /"UEFN_PROJECT_NAME": "MyIsland"/);
     assert.match(r.stdout, /UEFN_DIGEST_DIR/);
     assert.match(r.stdout, /UnrealEditorFortnite\/Saved\/VerseProject\/MyIsland/);
     assert.match(r.stdout, /Content\/Verse/);
+    assert.match(r.stdout, /uefn-epic/);
+    assert.match(r.stdout, /127\.0\.0\.1:8010\/mcp/);
   });
 
   it('CLI exits 1 when index.js is missing', () => {
@@ -241,6 +308,130 @@ describe('print-mcp-config', () => {
     });
     assert.equal(r.status, 1);
     assert.match(r.stderr, /index\.js not found/);
+  });
+
+  it('CLI --write requires --project', () => {
+    const r = spawnSync(process.execPath, [PRINTER, '--index', join(ROOT, 'index.js'), '--write'], {
+      encoding: 'utf8',
+    });
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /--write requires --project/);
+  });
+});
+
+describe('merge-write island .mcp.json', () => {
+  function makeIsland(name = 'MyIsland') {
+    const tmp = mkdtempSync(join(tmpdir(), 'uefn-mcp-write-'));
+    const project = join(tmp, name);
+    mkdirSync(join(project, 'Content', 'Verse'), { recursive: true });
+    writeFileSync(join(project, `${name}.uefnproject`), JSON.stringify({
+      dataSets: { experimental: { pythonExperimental: { bEnablePythonForProject: true } } },
+    }, null, 2));
+    return { tmp, project };
+  }
+
+  it('mergeMcpServers keeps unrelated servers and updates uefn-mcp + uefn-epic', () => {
+    const incoming = buildMcpServers({
+      indexJs: join(ROOT, 'index.js'),
+      projectPath: join('C:', 'GameDev', 'UEFN', 'MyIsland'),
+      localAppData: 'C:/Users/Biza/AppData/Local',
+    });
+    const existing = {
+      mcpServers: {
+        'keep-me': { command: 'npx', args: ['some-other-mcp'] },
+        'uefn-mcp': {
+          command: 'node',
+          args: ['/old/index.js'],
+          env: { HOSTED_MCP_URL: 'https://old.example/mcp', UEFN_RELAY_PORT: '8777' },
+        },
+      },
+    };
+    const merged = mergeMcpServers(existing, incoming);
+    assert.deepEqual(merged.mcpServers['keep-me'], existing.mcpServers['keep-me']);
+    assert.equal(merged.mcpServers['uefn-mcp'].args[0], jsonPath(join(ROOT, 'index.js')));
+    assert.equal(merged.mcpServers['uefn-mcp'].env.UEFN_CONTENT_ROOT, jsonPath(join('C:', 'GameDev', 'UEFN', 'MyIsland', 'Content')));
+    assert.equal(merged.mcpServers['uefn-mcp'].env.UEFN_RELAY_PORT, '8777');
+    assert.equal(merged.mcpServers['uefn-epic'].url, DEFAULT_EPIC_MCP_URL);
+  });
+
+  it('writeProjectMcpJson merge-writes .mcp.json and .cursor/mcp.json with Content env', () => {
+    const { project } = makeIsland('Template_CharacterCamerasAndNPCs');
+    writeFileSync(join(project, '.mcp.json'), JSON.stringify({
+      mcpServers: {
+        extras: { command: 'node', args: ['keep.js'] },
+      },
+    }, null, 2));
+    mkdirSync(join(project, '.cursor'), { recursive: true });
+    writeFileSync(join(project, '.cursor', 'mcp.json'), JSON.stringify({
+      mcpServers: {
+        cursorOnly: { command: 'node', args: ['cursor-only.js'] },
+      },
+    }, null, 2));
+
+    const result = writeProjectMcpJson({
+      projectPath: project,
+      indexJs: join(ROOT, 'index.js'),
+      localAppData: 'C:/Users/Biza/AppData/Local',
+    });
+    assert.equal(result.written.length, 2);
+
+    const island = JSON.parse(readFileSync(join(project, '.mcp.json'), 'utf8'));
+    const cursor = JSON.parse(readFileSync(join(project, '.cursor', 'mcp.json'), 'utf8'));
+    const env = island.mcpServers['uefn-mcp'].env;
+    assert.equal(env.UEFN_PROJECT_PATH, jsonPath(project));
+    assert.equal(env.UEFN_CONTENT_ROOT, jsonPath(join(project, 'Content')));
+    assert.equal(env.UEFN_PROJECT_ROOT, jsonPath(join(project, 'Content', 'Verse')));
+    assert.equal(env.UEFN_PROJECT_NAME, 'Template_CharacterCamerasAndNPCs');
+    assert.match(env.UEFN_DIGEST_DIR, /VerseProject\/Template_CharacterCamerasAndNPCs$/);
+    assert.equal(island.mcpServers.extras.args[0], 'keep.js');
+    assert.equal(island.mcpServers['uefn-epic'].type, 'http');
+    assert.equal(island.mcpServers['uefn-epic'].url, DEFAULT_EPIC_MCP_URL);
+    assert.equal(cursor.mcpServers.cursorOnly.args[0], 'cursor-only.js');
+    assert.equal(cursor.mcpServers['uefn-mcp'].env.UEFN_CONTENT_ROOT, env.UEFN_CONTENT_ROOT);
+    assert.ok(!island.mcpServers.cursorOnly, 'island file must not gain a Cursor-only extra');
+    assert.ok(!cursor.mcpServers.extras, 'Cursor file must not gain an island-only extra');
+  });
+
+  it('CLI --write merge-writes files, arms toolsets, and tells the agent to verify', () => {
+    const { project } = makeIsland();
+    writeFileSync(join(project, '.mcp.json'), JSON.stringify({
+      mcpServers: { leftover: { command: 'echo' } },
+    }));
+    const r = spawnSync(process.execPath, [
+      PRINTER,
+      '--index', join(ROOT, 'index.js'),
+      '--project', project,
+      '--write',
+    ], {
+      encoding: 'utf8',
+      env: { ...process.env, LOCALAPPDATA: 'C:\\Users\\Biza\\AppData\\Local' },
+    });
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stderr, /\.mcp\.json/);
+    assert.match(r.stdout, /already wrote/i);
+    assert.match(r.stdout, /VERIFY/i);
+    assert.match(r.stdout, /do not hand-author/i);
+    const written = JSON.parse(readFileSync(join(project, '.mcp.json'), 'utf8'));
+    assert.equal(written.mcpServers.leftover.command, 'echo');
+    assert.equal(written.mcpServers['uefn-mcp'].env.UEFN_CONTENT_ROOT, jsonPath(join(project, 'Content')));
+    assert.ok(existsSync(join(project, '.cursor', 'mcp.json')));
+    const projFile = findUeFnProjectFile(project);
+    const armed = JSON.parse(readFileSync(projFile, 'utf8'));
+    assert.equal(armed.dataSets.experimental.toolsets.bEnableToolsetsForProject, true);
+    assert.equal(armed.dataSets.experimental.pythonExperimental.bEnablePythonForProject, true);
+  });
+
+  it('enableUeFnProjectToolsets is idempotent and preserves other keys', () => {
+    const { project } = makeIsland();
+    const projFile = findUeFnProjectFile(project);
+    const first = enableUeFnProjectToolsets(projFile);
+    const second = enableUeFnProjectToolsets(projFile);
+    assert.equal(first.ok, true);
+    assert.equal(second.ok, true);
+    const json = JSON.parse(readFileSync(projFile, 'utf8'));
+    assert.equal(json.dataSets.experimental.toolsets.bEnableToolsetsForProject, true);
+    assert.equal(json.dataSets.experimental.pythonExperimental.bEnablePythonForProject, true);
+    assert.ok(existsSync(`${projFile}.bak`));
   });
 });
 
@@ -278,6 +469,9 @@ describe('install.ps1 bootstrap contract', () => {
     assert.match(ps1, /print-mcp-config\.mjs/);
     assert.match(ps1, /paste-to-agent/);
     assert.match(ps1, /ONE stdio server/);
+    assert.match(ps1, /--write/);
+    assert.match(ps1, /EpicMcpUrl/);
+    assert.match(ps1, /uefn-epic/);
   });
 
   it('fallback paste-to-agent matches the Node brief (uefnproject, JSON, setup.ps1, ask)', () => {
@@ -295,12 +489,35 @@ describe('install.ps1 bootstrap contract', () => {
     assert.match(ps1, /search_hosted_kb/);
     assert.match(ps1, /open that same project in UEFN/);
     assert.match(ps1, /UEFN_PROJECT_NAME/);
+    assert.match(ps1, /UEFN_CONTENT_ROOT/);
     assert.match(ps1, /UEFN_DIGEST_DIR/);
     assert.match(ps1, /Saved\\VerseProject/);
+    assert.match(ps1, /uefn-epic/);
+    assert.match(ps1, /8010\/mcp/);
+    assert.match(ps1, /do not hand-author/);
+    assert.match(ps1, /editable \/ import root/);
   });
 
   it('does not tell testers to add a remote uefnmcp.com mcpServers entry', () => {
     assert.match(ps1, /Do not add a second mcpServers remote entry/);
+  });
+});
+
+describe('setup.ps1 project-arm contract', () => {
+  const setup = readFileSync(join(ROOT, 'client', 'setup.ps1'), 'utf8');
+
+  it('merge-writes island .mcp.json and enables Epic toolsets', () => {
+    assert.match(setup, /print-mcp-config\.mjs/);
+    assert.match(setup, /--write/);
+    assert.match(setup, /--quiet/);
+    assert.match(setup, /bEnableToolsetsForProject/);
+    assert.match(setup, /UEFN_CONTENT_ROOT/);
+    assert.match(setup, /uefn-epic/);
+    assert.match(setup, /EpicMcpUrl/);
+    assert.match(setup, /8010\/mcp/);
+    assert.match(setup, /\.cursor\\mcp\.json/);
+    assert.match(setup, /editable \/ import root/);
+    assert.doesNotMatch(setup, /ONSTART/);
   });
 });
 
@@ -318,6 +535,16 @@ describe('docs lead with the one-liner, not clone-by-hand', () => {
     }
     assert.match(readme, /The installer script is public/);
     assert.match(setup, /The site serves this repo's/);
+    const agents = readFileSync(join(ROOT, 'AGENTS.md'), 'utf8');
+    for (const text of [readme, setup, skill, agents]) {
+      assert.match(text, /UEFN_CONTENT_ROOT/);
+      assert.match(text, /editable \/ import root/i);
+    }
+    assert.match(agents, /Never treat the island root/);
+    assert.match(agents, /do not hand-author/i);
+    assert.match(agents, /uefn-epic/);
+    assert.match(readme, /uefn-epic/);
+    assert.match(skill, /do not hand-author|VERIFY those files/i);
     const installHeading = readme.indexOf('## Installation');
     const cloneByHand = readme.indexOf('cd C:/GameDev/tools/uefn-mcp');
     const rawGithub = readme.indexOf('raw.githubusercontent.com');

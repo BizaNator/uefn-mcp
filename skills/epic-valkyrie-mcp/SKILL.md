@@ -18,7 +18,9 @@ before relying on them.
 
 **Project Settings → Beta Access → UEFN MCP Toolset.** Built in; no plugin install. Writes
 `toolsets: {bEnableToolsetsForProject: true}` into the `.uefnproject` `dataSets/experimental`
-block. **Requires a full editor relaunch** — project settings are read at load.
+block. `client\setup.ps1 -ProjectPath` sets that same flag (and merge-writes `uefn-epic`
+into the island `.mcp.json`). **Requires a full editor relaunch** — project settings are
+read at load.
 
 ### THE PORT TRAP — budget a day if you miss this
 
@@ -54,9 +56,12 @@ Set a free port, relaunch, then verify with a real handshake:
 
 A JSON-RPC result plus an `Mcp-Session-Id` response header means the editor owns the port.
 
-Register it alongside uefn-mcp:
+Register it alongside uefn-mcp. `install.ps1 -ProjectPath` / `setup.ps1 -ProjectPath`
+merge-write this into `<island>/.mcp.json` and `<island>/.cursor/mcp.json`
+(default URL below; override `-EpicMcpUrl`). Do not invent a bind — match the
+editor preference. Port 8000 is the trap; **8010 is the documented default**.
 
-    // .mcp.json
+    // .mcp.json  (also .cursor/mcp.json — same JSON)
     "uefn-epic": { "type": "http", "url": "http://127.0.0.1:8010/mcp" }
 
 ---

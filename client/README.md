@@ -23,8 +23,8 @@ the broker).
 ## Layout
 | File | Role |
 |------|------|
-| `../install.ps1` | Workstation bootstrap (site one-liner). Clone/update `%LOCALAPPDATA%\uefn-mcp`, `npm install`, print mcpServers JSON + self-contained paste-to-agent brief. Optional `-ProjectPath` calls `setup.ps1`. |
-| `setup.ps1` | Project arming. Idempotent, parameterized (`-ProjectPath`, `-PipelineRoot`, `-SharedScripts`, `-EditorExe`, `-RelayPort`, `-CuPort`, `-SkipNpm`, `-SkipTask`, `-RegisterWatchdog`, `-WhatIf`). Deploys scripts, installs Python deps, enables Python-at-startup, `npm install`. Watchdog **task** is opt-in. |
+| `../install.ps1` | Workstation bootstrap (site one-liner). Clone/update `%LOCALAPPDATA%\uefn-mcp`, `npm install`, print mcpServers JSON + paste-to-agent. `-ProjectPath` calls `setup.ps1` then merge-writes island `.mcp.json`. |
+| `setup.ps1` | Project arming. Idempotent (`-ProjectPath`, `-PipelineRoot`, `-SharedScripts`, `-EditorExe`, `-RelayPort`, `-CuPort`, `-EpicMcpUrl`, `-SkipNpm`, `-SkipTask`, `-RegisterWatchdog`, `-WhatIf`). Deploys scripts into `Content\Python`, enables Python + Epic toolsets, merge-writes `.mcp.json` + `.cursor/mcp.json`, `npm install`. Watchdog **task** is opt-in (VISL-440). |
 | `remove_scheduled_tasks.cmd` | VISL-440: delete `UEFN-Watchdog` / `UEFN-Compile-Worker` / `UEFN-Compile-Worker-Watchdog` if present. |
 | `doctor.ps1` | Read-only health check. Proves the stack is **armed** or names the exact fault; exits non-zero on any fault. Changes nothing. Also checks the editor's Windows session and compares the editor's resolved paths against this shell's. `-Canary` adds the check below. |
 | `canary_verdict.py` | The canary **verdict core** — the single implementation, shared with islandcrew's compile broker (hence Python). Pure function → `{identity_ok, compiled, packages, verdict, evidence_line}`, tri-state `PASS`/`FAIL`/`INDETERMINATE`. `doctor.ps1` and `canary.mjs` call it; neither reimplements it. |

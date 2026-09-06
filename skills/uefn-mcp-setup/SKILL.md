@@ -40,16 +40,19 @@ Work one step at a time; confirm with the user before changing their project fil
   (1) the exact `mcpServers` JSON with the **real** absolute path to `index.js` and
   `HOSTED_MCP_URL` (`https://uefnmcp.com/mcp`), and (2) a self-contained **paste-to-agent** brief.
   If the user pastes that brief here, follow it: ask once for the folder that contains
-  the `.uefnproject` (UEFN island, not an Unreal `.uproject`), write the embedded
-  mcpServers JSON, run `client\setup.ps1`. Do not invent `C:\path\to\...` or a
-  parallel seat-onboard flow.
+  the `.uefnproject` (UEFN island, not an Unreal `.uproject`). If setup already
+  wrote `<island>/.mcp.json`, **verify** it (do not hand-author JSON from scratch);
+  otherwise run `client\setup.ps1 -ProjectPath <island>` so it merge-writes the file.
+  Do not invent `C:\path\to\...` or a parallel seat-onboard flow.
   With a project: `iex "& { $(irm https://uefnmcp.com/install.ps1) } -ProjectPath <project>"`.
   If fetch fails, tell them to `gh auth login` and re-run — do not leave or use a
   partial install dir.
 - **Fallback** if they already have a checkout: `.\install.ps1` or `npm install` in that repo.
-- Register **one** stdio server with the user's MCP client (Claude Code / Cursor / Claude Desktop)
+- Register **one** stdio server (`uefn-mcp`) plus Epic’s in-editor HTTP peer
+  (`uefn-epic`) with the user's MCP client (Claude Code / Cursor / Claude Desktop)
   running `node <repo>/index.js` on the **same machine as UEFN**. Prefer the JSON the
-  installer printed.
+  installer **wrote** into the island (`.mcp.json` + `.cursor/mcp.json`) — verify,
+  do not hand-author. Do not add a remote entry for `uefnmcp.com`.
 - **Do not** add a second `mcpServers` remote/url entry for `https://uefnmcp.com/mcp`.
   Hosted search rides on this same process (`search_hosted_kb` / `call_hosted_mcp`).
   `HOSTED_MCP_URL` defaults to `https://uefnmcp.com/mcp`.
@@ -63,8 +66,9 @@ Work one step at a time; confirm with the user before changing their project fil
 - Cloud-only (no UEFN, connect the client straight to `https://uefnmcp.com/mcp`) is
   optional/advanced. Most users must not do that.
 
-Example Cursor / Claude Desktop `mcp.json` — **one** entry. After the one-liner the
-`args` path is the real checkout (typically `%LOCALAPPDATA%\uefn-mcp\index.js`):
+Example island `.mcp.json` (same JSON at `.cursor/mcp.json`). After `-ProjectPath`
+the installer merge-writes this; `args` is the real checkout (typically
+`%LOCALAPPDATA%\uefn-mcp\index.js`):
 
 ```json
 {
@@ -75,25 +79,51 @@ Example Cursor / Claude Desktop `mcp.json` — **one** entry. After the one-line
       "env": {
         "HOSTED_MCP_URL": "https://uefnmcp.com/mcp",
         "UEFN_PROJECT_PATH": "C:/GameDev/UEFN/MyIsland",
+        "UEFN_CONTENT_ROOT": "C:/GameDev/UEFN/MyIsland/Content",
         "UEFN_PROJECT_ROOT": "C:/GameDev/UEFN/MyIsland/Content/Verse",
         "UEFN_PROJECT_NAME": "MyIsland",
         "UEFN_DIGEST_DIR": "%LOCALAPPDATA%/UnrealEditorFortnite/Saved/VerseProject/MyIsland"
       }
+    },
+    "uefn-epic": {
+      "type": "http",
+      "url": "http://127.0.0.1:8010/mcp"
     }
   }
 }
 ```
 
+**Convention:** `<island>/.mcp.json` is the Claude Code / shared file. Cursor
+project MCP is the same payload at `<island>/.cursor/mcp.json`. Setup writes
+**both** so either client works when the island folder is the workspace.
+User-level `~/.cursor/mcp.json` is not touched. Unrelated `mcpServers` keys are
+merged, not wiped.
+
+`uefn-epic` URL defaults to **`:8010`**, not Epic’s `:8000` (port-trap — see
+[skills/epic-valkyrie-mcp/SKILL.md](../epic-valkyrie-mcp/SKILL.md)). Override with
+`-EpicMcpUrl` / `--epic-url`. Match **Editor Preferences → Plugins → Model
+Context Protocol**. Do not invent a bind.
+
 ## 2. Find the project (ask, then confirm)
 - Ask the user for the folder that contains their `.uefnproject` (UEFN island, not
   an Unreal `.uproject`). Or search common locations:
   `%USERPROFILE%\Documents`, their dev drive, Perforce/URC workspaces).
-- Record: the project folder and its `…\Content\Verse\` directory (may be under
-  `Plugins\<Plugin>\Content\Verse\` for plugin-based projects).
+- Record:
+  - island folder (`UEFN_PROJECT_PATH`)
+  - **`…\Content\` — editable / import root (`UEFN_CONTENT_ROOT`)**
+  - `…\Content\Verse\` (`UEFN_PROJECT_ROOT`; may be under
+    `Plugins\<Plugin>\Content\Verse\` for plugin-based projects)
+- **Never drop imported assets at the island root.** UEFN locks authored content
+  into `\Content`; imports outside Content can show in the editor but fail
+  validation. Verse stays in `Content\Verse`. The Python relay already deploys
+  to `Content\Python`.
 
 ## 3. Configure env (paths differ per machine — that's why these are env vars)
-Set for the uefn-mcp process (in the **same** MCP client config `env` as step 1):
-- `UEFN_PROJECT_PATH` = the project root; `UEFN_PROJECT_ROOT` = `Content\Verse\` (forward slashes ok).
+Set for the uefn-mcp process (in the **same** MCP client config `env` as step 1).
+When `-ProjectPath` was passed, setup already wrote these into `.mcp.json` —
+verify rather than re-author:
+- `UEFN_PROJECT_PATH` = the island folder; `UEFN_CONTENT_ROOT` = `Content\`
+  (editable / import root); `UEFN_PROJECT_ROOT` = `Content\Verse\` (forward slashes ok).
 - `UEFN_PROJECT_NAME` = island folder basename; `UEFN_DIGEST_DIR` = `%LOCALAPPDATA%\UnrealEditorFortnite\Saved\VerseProject\<name>` so discovery does not pick the first sibling under `Saved\VerseProject`. Override `UEFN_DIGEST_DIR` if the editor uses a custom LocalAppData.
 - Hosted grounding: **sign in once** (browser) on the first hosted call. Do not paste `uefn_sk_*`
   as the default. `HOSTED_MCP_KEY` is optional CI/override in this same env — not a second server.
@@ -106,14 +136,15 @@ Set for the uefn-mcp process (in the **same** MCP client config `env` as step 1)
 > One-shot path: the workstation one-liner (`install.ps1`) fetches the repo + `npm install`
 > and prints mcp.json. Passing `-ProjectPath` (or running `client\setup.ps1` — see
 > `client\SETUP.md`) does steps 4 and 4c — deploy the scripts, install
-> pyautogui+pillow, enable Python-at-startup. Crash-recovery scheduled tasks are
+> pyautogui+pillow, enable Python-at-startup **and Epic toolsets**, and merge-write
+> island `.mcp.json` + `.cursor/mcp.json`. Crash-recovery scheduled tasks are
 > **opt-in** (`-RegisterWatchdog`). The steps below are the manual equivalent.
 
 ## Scripts (this skill)
 
 ```bash
 node skills/uefn-mcp-setup/scripts/print-connect.mjs
-node skills/uefn-mcp-setup/scripts/print-connect.mjs --project C:/GameDev/UEFN/MyIsland
+node skills/uefn-mcp-setup/scripts/print-connect.mjs --project C:/GameDev/UEFN/MyIsland --write
 node skills/uefn-mcp-setup/scripts/doctor.mjs -- -ProjectPath C:/GameDev/UEFN/MyIsland
 ```
 

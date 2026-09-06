@@ -33,6 +33,10 @@ export const CONFIG = {
   // machine. Set UEFN_PROJECT_ROOT to your project's .../Content/Verse/ to enable it.
   projectRoot: process.env.UEFN_PROJECT_ROOT || '',
 
+  // Editable / import root: <island>/Content. UEFN locks authored content here.
+  // Imports dropped at the island root can show in the editor but fail validation.
+  contentRoot: process.env.UEFN_CONTENT_ROOT || '',
+
   watchTimeout: 120_000,
   maxScanLines: 50_000,
 

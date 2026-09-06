@@ -54,6 +54,12 @@
 .PARAMETER RelayPort   Default 8765   (in-editor relay)
 .PARAMETER CuPort      Default 8766   (Computer-Use bridge)
 
+.PARAMETER EpicMcpUrl
+  Official Epic/Valkyrie in-editor MCP URL written into island .mcp.json as
+  uefn-epic (type http). Default http://127.0.0.1:8010/mcp — not port 8000
+  (that port is a common squat; see skills/epic-valkyrie-mcp). Configurable;
+  we do not invent a bind.
+
 .PARAMETER SkipNpm     Skip the npm install step.
 .PARAMETER SkipTask    Do not register the UEFN-Watchdog scheduled task (this is the default).
 .PARAMETER RegisterWatchdog
@@ -84,6 +90,8 @@ param(
 
   [int]$RelayPort = 8765,
   [int]$CuPort    = 8766,
+
+  [string]$EpicMcpUrl = 'http://127.0.0.1:8010/mcp',
 
   [switch]$SharedScripts,
   [string]$SharedScriptsRoot,
@@ -295,13 +303,15 @@ if (-not $SharedScripts) {
 }
 
 # ---------------------------------------------------------------------------
-# .uefnproject : enable Python-at-startup (JSON edit, preserve other keys)
+# .uefnproject : enable Python-at-startup + Epic MCP toolsets (JSON edit)
 #
-# The flag lives at dataSets.experimental.pythonExperimental.bEnablePythonForProject
-# (NOT top-level). We create any missing intermediate objects and leave every other
-# key untouched. This is what makes UEFN run Content/Python/init_unreal.py at startup.
+# Flags live under dataSets.experimental (NOT top-level). We create any missing
+# intermediate objects and leave every other key untouched.
+#   pythonExperimental.bEnablePythonForProject — run Content/Python/init_unreal.py
+#   toolsets.bEnableToolsetsForProject         — arm Epic's in-editor Valkyrie MCP
+# Toolsets need a full editor relaunch (project settings are read at load).
 # ---------------------------------------------------------------------------
-Step "Enable dataSets.experimental.pythonExperimental.bEnablePythonForProject"
+Step "Enable Python-at-startup + Epic MCP toolsets in .uefnproject"
 
 # Ensure an object property exists on $obj and return it (creates {} if missing).
 function Ensure-Obj($obj, [string]$name) {
@@ -316,7 +326,7 @@ function Set-Prop($obj, [string]$name, $value) {
   else { $obj | Add-Member -NotePropertyName $name -NotePropertyValue $value -Force }
 }
 
-if ($PSCmdlet.ShouldProcess($projFile.FullName, "set bEnablePythonForProject=true")) {
+if ($PSCmdlet.ShouldProcess($projFile.FullName, "set bEnablePythonForProject + bEnableToolsetsForProject")) {
   $raw = Get-Content -LiteralPath $projFile.FullName -Raw
   $json = $null
   try { $json = $raw | ConvertFrom-Json } catch { Warn "could not parse .uefnproject as JSON: $($_.Exception.Message)" }
@@ -324,7 +334,9 @@ if ($PSCmdlet.ShouldProcess($projFile.FullName, "set bEnablePythonForProject=tru
     $dataSets     = Ensure-Obj $json     'dataSets'
     $experimental = Ensure-Obj $dataSets 'experimental'
     $pyExp        = Ensure-Obj $experimental 'pythonExperimental'
+    $toolsets     = Ensure-Obj $experimental 'toolsets'
     Set-Prop $pyExp 'bEnablePythonForProject' $true
+    Set-Prop $toolsets 'bEnableToolsetsForProject' $true
 
     if ($pyExp.bEnablePythonForProject -eq $true) {
       # Backup once, then write pretty JSON preserving all other keys.
@@ -332,12 +344,54 @@ if ($PSCmdlet.ShouldProcess($projFile.FullName, "set bEnablePythonForProject=tru
       if (-not (Test-Path -LiteralPath $bak)) { Copy-Item -LiteralPath $projFile.FullName -Destination $bak }
       ($json | ConvertTo-Json -Depth 64) | Set-Content -LiteralPath $projFile.FullName -Encoding UTF8
       Ok "bEnablePythonForProject = true (backup: $bak)"
+      Ok "bEnableToolsetsForProject = true (Epic Valkyrie MCP; relaunch the editor)"
     } else {
       Warn "could not set the flag — set it in UEFN: Project Settings > Experimental > Python."
     }
   }
 } else {
-  Info "(WhatIf) would set dataSets.experimental.pythonExperimental.bEnablePythonForProject=true in $($projFile.FullName)"
+  Info "(WhatIf) would set pythonExperimental.bEnablePythonForProject and toolsets.bEnableToolsetsForProject in $($projFile.FullName)"
+}
+
+# ---------------------------------------------------------------------------
+# Island MCP config: merge-write .mcp.json + .cursor/mcp.json
+# Canonical file is <island>/.mcp.json (Claude Code). Cursor project MCP is the
+# same JSON at <island>/.cursor/mcp.json. Merge mcpServers keys; do not wipe extras.
+# ---------------------------------------------------------------------------
+Step "Merge-write island .mcp.json (uefn-mcp stdio + Epic HTTP)"
+
+$printer = Join-Path $RepoRoot 'scripts\print-mcp-config.mjs'
+$indexJs = Join-Path $RepoRoot 'index.js'
+$mcpJson = Join-Path $ProjectPath '.mcp.json'
+$cursorMcp = Join-Path $ProjectPath '.cursor\mcp.json'
+if (-not $EpicMcpUrl) { $EpicMcpUrl = 'http://127.0.0.1:8010/mcp' }
+Info "editable / import root: $(Join-Path $ProjectPath 'Content')  (never drop imported assets at the island root)"
+Info "Epic MCP URL          : $EpicMcpUrl  (change Editor Preferences to match; port 8000 is the trap)"
+
+if ($PSCmdlet.ShouldProcess($mcpJson, "merge-write .mcp.json + .cursor/mcp.json")) {
+  if (-not (Test-Path -LiteralPath $indexJs)) {
+    Warn "index.js missing at $indexJs — skip .mcp.json write"
+  } elseif (-not (Test-Path -LiteralPath $printer)) {
+    Warn "print-mcp-config.mjs missing at $printer — skip .mcp.json write"
+  } elseif (-not (Get-Command node -ErrorAction SilentlyContinue)) {
+    Warn "node not on PATH — skip .mcp.json write (re-run after Node 18+ is installed)"
+  } else {
+    $prev = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+      & node $printer --index $indexJs --project $ProjectPath --hosted-url 'https://uefnmcp.com/mcp' --repo $RepoRoot --epic-url $EpicMcpUrl --write --quiet
+      if ($LASTEXITCODE -eq 0) {
+        Ok "wrote $mcpJson"
+        Ok "wrote $cursorMcp"
+      } else {
+        Warn "print-mcp-config --write exited $LASTEXITCODE"
+      }
+    } finally {
+      $ErrorActionPreference = $prev
+    }
+  }
+} else {
+  Info "(WhatIf) would merge-write $mcpJson and $cursorMcp (uefn-mcp + uefn-epic)"
 }
 
 # ---------------------------------------------------------------------------
@@ -448,15 +502,22 @@ Write-Host @"
   Remove an existing task: schtasks /Delete /TN "UEFN-Watchdog" /F
     or client\remove_scheduled_tasks.cmd
 
-  ONE stdio MCP server (node <repo>\index.js) — cloud grounding is included.
-  Do NOT add a second mcpServers remote entry for uefnmcp.com.
+  ONE stdio MCP server (node <repo>\index.js) plus Epic's HTTP peer (uefn-epic).
+  Cloud grounding rides on the stdio process — do NOT add a remote entry for uefnmcp.com.
   Sign in once: the first hosted call opens the system browser (Discord/OpenAuth).
   Loopback redirect is http://127.0.0.1:<ephemeral-port>/callback.
   HOSTED_MCP_KEY is a CI/override only.
 
-  uefn-mcp env (set in your MCP client when none of the defaults fit):
-    UEFN_PROJECT_PATH = $ProjectPath
-    UEFN_PROJECT_ROOT = $ProjectPath\Content\Verse\   (or ...\Plugins\<Plugin>\Content\Verse\)
+  Island MCP config (merge-written; verify, do not hand-author from scratch):
+    $ProjectPath\.mcp.json          (Claude Code + shared)
+    $ProjectPath\.cursor\mcp.json   (Cursor project MCP — same JSON)
+  Epic HTTP URL written as uefn-epic: $EpicMcpUrl
+  Set Editor Preferences → Plugins → Model Context Protocol to that port (not 8000).
+
+  uefn-mcp env (already in the island .mcp.json; override only when a default does not fit):
+    UEFN_PROJECT_PATH   = $ProjectPath
+    UEFN_CONTENT_ROOT   = $ProjectPath\Content\          (editable / import root — never the island root)
+    UEFN_PROJECT_ROOT   = $ProjectPath\Content\Verse\    (or ...\Plugins\<Plugin>\Content\Verse\)
     HOSTED_MCP_URL defaults to https://uefnmcp.com/mcp  (empty disables; HOSTED_MCP_KEY optional CI override)
     VERSE_WORKFLOW_HOST=127.0.0.1  VERSE_WORKFLOW_PORT=1962
     UEFN_RELAY_HOST=127.0.0.1      UEFN_RELAY_PORT=$RelayPort
