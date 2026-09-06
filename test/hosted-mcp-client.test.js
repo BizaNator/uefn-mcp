@@ -10,7 +10,14 @@ import {
   hostedMcpConfigured,
   hostedMcpKeyPresent,
   resolveHostedMcpUrl,
+  resolveHostedToolName,
+  parseSseJsonRpcMessages,
+  parseMcpHttpBody,
+  pickJsonRpcResponse,
   DEFAULT_HOSTED_MCP_URL,
+  MCP_ACCEPT,
+  MCP_PROTOCOL_VERSION,
+  HOSTED_SEARCH_TOOL,
 } from '../src/hosted-mcp-client.js';
 import {
   DEFAULT_OAUTH_ISSUER,
@@ -38,12 +45,96 @@ function tmpStore() {
   return join(dir, 'hosted-mcp-oauth.json');
 }
 
-function jsonRes(status, body) {
+function headerBag(headers = {}) {
+  const normalized = Object.fromEntries(
+    Object.entries(headers).map(([k, v]) => [String(k).toLowerCase(), v]),
+  );
+  return {
+    get(name) {
+      const v = normalized[String(name).toLowerCase()];
+      return v == null ? null : v;
+    },
+  };
+}
+
+function jsonRes(status, body, headers = {}) {
   return {
     ok: status >= 200 && status < 300,
     status,
+    headers: headerBag({ 'content-type': 'application/json', ...headers }),
     text: async () => (typeof body === 'string' ? body : JSON.stringify(body)),
   };
+}
+
+function sseRes(status, messages, headers = {}) {
+  const parts = [];
+  for (const msg of messages) {
+    parts.push('event: message');
+    parts.push(`data: ${JSON.stringify(msg)}`);
+    parts.push('');
+  }
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    headers: headerBag({ 'content-type': 'text/event-stream', ...headers }),
+    text: async () => `${parts.join('\n')}\n`,
+  };
+}
+
+function rpcResult(id, result, headers = {}) {
+  return jsonRes(200, { jsonrpc: '2.0', id, result }, { 'mcp-session-id': 'sess-test-1', ...headers });
+}
+
+function mockStreamableMcp({
+  sessionId = 'sess-test-1',
+  sse = false,
+  onCall,
+  tools = [
+    { name: 'search_verse_kb', description: 'KB search' },
+    { name: 'search_verse_api', description: 'API search' },
+  ],
+} = {}) {
+  const calls = [];
+  const fetchImpl = async (url, init) => {
+    const body = JSON.parse(init.body);
+    calls.push({ url, init, body });
+    const respond = (id, result, status = 200) => {
+      const msg = { jsonrpc: '2.0', id, result };
+      const headers = { 'mcp-session-id': sessionId };
+      if (sse) return sseRes(status, [msg], headers);
+      return jsonRes(status, msg, headers);
+    };
+    if (body.method === 'initialize') {
+      return respond(body.id, {
+        protocolVersion: MCP_PROTOCOL_VERSION,
+        capabilities: { tools: {} },
+        serverInfo: { name: 'uefnmcp', version: '1.0.0' },
+      });
+    }
+    if (body.method === 'notifications/initialized') {
+      return {
+        ok: true,
+        status: 202,
+        headers: headerBag({ 'mcp-session-id': sessionId }),
+        text: async () => '',
+      };
+    }
+    if (body.method === 'tools/list') {
+      return respond(body.id, { tools });
+    }
+    if (body.method === 'tools/call') {
+      if (onCall) return onCall(body, init, sessionId);
+      return respond(body.id, {
+        content: [{ type: 'text', text: JSON.stringify({ hits: [{ id: 'guide-1' }] }) }],
+      });
+    }
+    return jsonRes(400, {
+      jsonrpc: '2.0',
+      id: body.id ?? null,
+      error: { code: -32601, message: `Method not found: ${body.method}` },
+    });
+  };
+  return { fetchImpl, calls };
 }
 
 const LIVE_META = {
@@ -73,13 +164,35 @@ describe('hosted MCP remote client (VISL-128 / VISL-432)', () => {
     assert.equal(hostedMcpHint().ok, false);
   });
 
+  it('maps client-facing search names onto search_verse_kb', () => {
+    assert.equal(HOSTED_SEARCH_TOOL, 'search_verse_kb');
+    assert.equal(resolveHostedToolName('search'), 'search_verse_kb');
+    assert.equal(resolveHostedToolName('search_hosted_kb'), 'search_verse_kb');
+    assert.equal(resolveHostedToolName('search_verse_kb'), 'search_verse_kb');
+    assert.equal(resolveHostedToolName('search_verse_api'), 'search_verse_api');
+  });
+
+  it('parses JSON and SSE JSON-RPC MCP bodies', () => {
+    const json = parseMcpHttpBody(JSON.stringify({ jsonrpc: '2.0', id: 1, result: { ok: true } }), 'application/json');
+    assert.equal(json.json.result.ok, true);
+    const sse = [
+      'event: message',
+      'data: {"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-03-26"}}',
+      '',
+      'event: message',
+      'data: {"jsonrpc":"2.0","id":2,"result":{"content":[{"type":"text","text":"hit"}]}}',
+      '',
+    ].join('\n');
+    const parsed = parseMcpHttpBody(sse, 'text/event-stream');
+    assert.equal(parsed.sse, true);
+    assert.equal(parsed.messages.length, 2);
+    assert.deepEqual(parseSseJsonRpcMessages(sse).map((m) => m.id), [1, 2]);
+    assert.equal(pickJsonRpcResponse(parsed, 2).result.content[0].text, 'hit');
+  });
+
   it('HOSTED_MCP_KEY override still POSTs Bearer uefn_sk and skips OAuth', async () => {
-    const calls = [];
     let oauthCalls = 0;
-    const fetchImpl = async (url, init) => {
-      calls.push({ url, init });
-      return jsonRes(200, { hits: [{ id: 'guide-1' }] });
-    };
+    const { fetchImpl, calls } = mockStreamableMcp();
     const r = await searchHostedKb('how do I wire a button', {
       url: 'https://verseisland.example/mcp',
       key: 'uefn_sk_secret',
@@ -95,28 +208,122 @@ describe('hosted MCP remote client (VISL-128 / VISL-432)', () => {
     assert.equal(r.remote, true);
     assert.equal(r.authSource, 'key');
     assert.equal(oauthCalls, 0);
-    assert.equal(calls.length, 1);
     assert.equal(calls[0].url, 'https://verseisland.example/mcp');
-    assert.equal(calls[0].init.method, 'POST');
-    assert.match(calls[0].init.headers.Authorization, /Bearer uefn_sk_secret/);
-    const body = JSON.parse(calls[0].init.body);
-    assert.equal(body.tool, 'search');
-    assert.equal(body.arguments.query, 'how do I wire a button');
-    assert.deepEqual(r.result, { hits: [{ id: 'guide-1' }] });
+    const init = calls.find((c) => c.body.method === 'initialize');
+    const notify = calls.find((c) => c.body.method === 'notifications/initialized');
+    const toolCall = calls.find((c) => c.body.method === 'tools/call');
+    assert.ok(init, 'must initialize first');
+    assert.ok(notify, 'must send notifications/initialized');
+    assert.ok(toolCall, 'must tools/call after initialize');
+    assert.equal(init.body.jsonrpc, '2.0');
+    assert.equal(init.body.params.protocolVersion, MCP_PROTOCOL_VERSION);
+    assert.equal(init.body.tool, undefined);
+    assert.equal(toolCall.body.tool, undefined);
+    assert.equal(toolCall.body.method, 'tools/call');
+    assert.equal(toolCall.body.params.name, 'search_verse_kb');
+    assert.equal(toolCall.body.params.arguments.query, 'how do I wire a button');
+    assert.equal(toolCall.init.headers.Accept, MCP_ACCEPT);
+    assert.match(toolCall.init.headers.Authorization, /Bearer uefn_sk_secret/);
+    assert.equal(toolCall.init.headers['mcp-session-id'], 'sess-test-1');
+    assert.equal(init.init.headers['mcp-session-id'], undefined);
+    assert.deepEqual(r.result, {
+      content: [{ type: 'text', text: JSON.stringify({ hits: [{ id: 'guide-1' }] }) }],
+    });
+    assert.equal(r.tool, 'search_verse_kb');
+    assert.equal(r.requestedTool, 'search_hosted_kb');
     assert.equal(hostedMcpKeyPresent(''), false);
     assert.equal(hostedMcpKeyPresent('uefn_sk_test'), true);
   });
 
+  it('legacy search and search_hosted_kb both tools/call search_verse_kb', async () => {
+    const a = mockStreamableMcp();
+    const b = mockStreamableMcp();
+    const viaLegacy = await callHostedMcp('search', { query: 'button' }, {
+      url: 'https://verseisland.example/mcp',
+      key: 'uefn_sk_test',
+      fetchImpl: a.fetchImpl,
+    });
+    const viaPublic = await callHostedMcp('search_hosted_kb', { query: 'button' }, {
+      url: 'https://verseisland.example/mcp',
+      key: 'uefn_sk_test',
+      fetchImpl: b.fetchImpl,
+    });
+    assert.equal(viaLegacy.ok, true);
+    assert.equal(viaPublic.ok, true);
+    assert.equal(a.calls.find((c) => c.body.method === 'tools/call').body.params.name, 'search_verse_kb');
+    assert.equal(b.calls.find((c) => c.body.method === 'tools/call').body.params.name, 'search_verse_kb');
+  });
+
+  it('call_hosted_mcp passes through a hosted tool name', async () => {
+    const { fetchImpl, calls } = mockStreamableMcp({
+      onCall: (body) => rpcResult(body.id, { content: [{ type: 'text', text: 'api-hit' }] }),
+    });
+    const r = await callHostedMcp('search_verse_api', { query: 'CreativeProp' }, {
+      url: 'https://verseisland.example/mcp',
+      key: 'uefn_sk_test',
+      fetchImpl,
+    });
+    assert.equal(r.ok, true);
+    assert.equal(r.tool, 'search_verse_api');
+    assert.equal(r.requestedTool, 'search_verse_api');
+    const toolCall = calls.find((c) => c.body.method === 'tools/call');
+    assert.equal(toolCall.body.params.name, 'search_verse_api');
+    assert.equal(toolCall.body.params.arguments.query, 'CreativeProp');
+    assert.equal(r.result.content[0].text, 'api-hit');
+  });
+
+  it('parses SSE event-stream tools/call responses and follows mcp-session-id', async () => {
+    const { fetchImpl, calls } = mockStreamableMcp({ sse: true, sessionId: 'sse-session-9' });
+    const r = await searchHostedKb('button', {
+      url: 'https://uefnmcp.com/mcp',
+      key: 'uefn_sk_test',
+      fetchImpl,
+    });
+    assert.equal(r.ok, true);
+    assert.equal(r.sessionId, 'sse-session-9');
+    const toolCall = calls.find((c) => c.body.method === 'tools/call');
+    assert.equal(toolCall.init.headers.Accept, MCP_ACCEPT);
+    assert.equal(toolCall.init.headers['mcp-session-id'], 'sse-session-9');
+    assert.equal(r.result.content[0].type, 'text');
+  });
+
+  it('falls back to tools/list when the mapped search tool is unknown', async () => {
+    let callCount = 0;
+    const { fetchImpl, calls } = mockStreamableMcp({
+      tools: [{ name: 'verse_kb_search', description: 'KB' }],
+      onCall: (body) => {
+        callCount += 1;
+        if (body.params.name === 'search_verse_kb') {
+          return jsonRes(400, {
+            jsonrpc: '2.0',
+            id: body.id,
+            error: { code: -32602, message: 'Unknown tool: search_verse_kb' },
+          }, { 'mcp-session-id': 'sess-test-1' });
+        }
+        return rpcResult(body.id, { content: [{ type: 'text', text: 'recovered' }] });
+      },
+    });
+    const r = await callHostedMcp('search', { query: 'x' }, {
+      url: 'https://verseisland.example/mcp',
+      key: 'uefn_sk_test',
+      fetchImpl,
+    });
+    assert.equal(r.ok, true);
+    assert.ok(calls.some((c) => c.body.method === 'tools/list'));
+    const names = calls.filter((c) => c.body.method === 'tools/call').map((c) => c.body.params.name);
+    assert.deepEqual(names, ['search_verse_kb', 'verse_kb_search']);
+    assert.equal(r.tool, 'verse_kb_search');
+    assert.equal(r.result.content[0].text, 'recovered');
+    assert.equal(callCount, 2);
+  });
+
   it('missing key triggers the OAuth path (mock) and POSTs the MCP access token', async () => {
-    const calls = [];
+    const { fetchImpl, calls } = mockStreamableMcp();
     let oauthOpts = null;
     const r = await callHostedMcp('search', { query: 'button' }, {
       url: DEFAULT_HOSTED_MCP_URL,
       key: '',
-      fetchImpl: async (url, init) => {
-        calls.push({ url, init });
-        return jsonRes(200, { hits: [] });
-      },
+      fetchImpl,
       oauth: {
         resolveAccessToken: async (opts) => {
           oauthOpts = opts;
@@ -127,9 +334,13 @@ describe('hosted MCP remote client (VISL-128 / VISL-432)', () => {
     assert.equal(r.ok, true);
     assert.ok(oauthOpts, 'OAuth resolveAccessToken must run when the key is missing');
     assert.equal(oauthOpts.issuer, DEFAULT_OAUTH_ISSUER);
-    assert.equal(calls.length, 1);
-    assert.match(calls[0].init.headers.Authorization, /Bearer mcp_at_from_oauth/);
+    assert.ok(calls.length >= 2);
+    for (const c of calls) {
+      assert.match(c.init.headers.Authorization, /Bearer mcp_at_from_oauth/);
+    }
     assert.equal(r.authSource, 'authorize');
+    const toolCall = calls.find((c) => c.body.method === 'tools/call');
+    assert.equal(toolCall.body.params.name, 'search_verse_kb');
   });
 
   it('does not POST an empty key when OAuth is not live (503 / KV)', async () => {
@@ -162,6 +373,22 @@ describe('hosted MCP remote client (VISL-128 / VISL-432)', () => {
     assert.equal(posts.length, 0);
     assert.equal(isOauthUnavailable(503, kvBody), true);
     assert.match(oauthUnavailableHint(503, kvBody).hint, /Do not POST an empty Bearer key/);
+  });
+
+  it('surfaces JSON-RPC -32600 from a 400 body without throwing', async () => {
+    const r = await callHostedMcp('search_verse_kb', { query: 'x' }, {
+      url: 'https://uefnmcp.com/mcp',
+      key: 'uefn_sk_test',
+      fetchImpl: async () => jsonRes(400, {
+        jsonrpc: '2.0',
+        id: null,
+        error: { code: -32600, message: 'Bad Request: the request body is not a valid JSON-RPC message' },
+      }),
+    });
+    assert.equal(r.ok, false);
+    assert.equal(r.status, 400);
+    assert.equal(r.code, -32600);
+    assert.match(r.error, /not a valid JSON-RPC message/);
   });
 
   it('surfaces HTTP errors from the hosted /mcp without throwing', async () => {
