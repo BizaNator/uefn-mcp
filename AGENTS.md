@@ -82,7 +82,8 @@ remote editor access is SSH-forward the three loopback ports
 stdio on the agent host.
 
 Do **not** add a second `mcpServers` remote entry for `uefnmcp.com`. Cloud
-grounding rides on this same stdio process.
+grounding rides on this same stdio process. Official Epic/Valkyrie MCP is a
+**separate HTTP peer** (`uefn-epic`), not a second `uefnmcp.com` entry.
 
 ---
 
@@ -111,11 +112,64 @@ client\remove_scheduled_tasks.cmd
 
 ---
 
+## Island paths (VISL-442)
+
+Example: `C:\GameDev\UEFN\Template_CharacterCamerasAndNPCs`
+
+| Role | Path | Env |
+|------|------|-----|
+| Island / `.uefnproject` folder | that folder | `UEFN_PROJECT_PATH` |
+| **Epic-enforced authored / import root** | `<island>\Content` | `UEFN_CONTENT_ROOT` |
+| Verse source (this product’s convention) | `Content\Verse` | `UEFN_PROJECT_ROOT` |
+| Python relay (setup.ps1) | `Content\Python` | (deployed, not an env) |
+
+**`Content` is the Epic-enforced authored / import root.** Imports or edits outside
+`UEFN_PROJECT_PATH\Content` can appear in the editor but fail validation. Never treat the island root as the place to drop imported assets.
+
+**`Content\Verse` is a Biloxi/uefn-mcp tradition for Verse source, not an Epic requirement.**
+Epic does not mandate that subfolder name or layout. We default
+`UEFN_PROJECT_ROOT` to `Content\Verse` because it is safe (it lives under
+Content) and is this product’s convention. Do not treat Verse as the project root.
+
+**Do not import assets into the Verse (code) folder.** Assets, props, UMG, and
+other Content Browser content belong elsewhere under `Content` — not under
+`Content\Verse`.
+
+When a project is selected (`install.ps1 -ProjectPath`, `client\setup.ps1
+-ProjectPath`, `print-mcp-config --project … --write`) **merge-write** (do not
+wipe unrelated `mcpServers` keys):
+
+- `<island>/.mcp.json` — Claude Code + shared convention
+- `<island>/.cursor/mcp.json` — Cursor project MCP (same JSON)
+
+Both files get:
+
+- `uefn-mcp` stdio → this install’s `index.js`, env including `UEFN_PROJECT_PATH`,
+  `UEFN_CONTENT_ROOT` (Epic import root), `UEFN_PROJECT_ROOT` (Verse convention),
+  `UEFN_PROJECT_NAME`, `UEFN_DIGEST_DIR`, `HOSTED_MCP_URL`
+- `uefn-epic` `{ "type": "http", "url": "http://127.0.0.1:8010/mcp" }`
+  (override with `-EpicMcpUrl` / `--epic-url`; do not invent a bind)
+
+If setup already wrote those files, **verify** them. Do not hand-author JSON from
+scratch.
+
+Epic toolsets: `dataSets.experimental.toolsets.bEnableToolsetsForProject = true`
+in the `.uefnproject`. Needs a full editor relaunch. Port **8000** is the trap
+(another process often owns it; the editor log still looks healthy). Prefer 8010
+or another free port in **Editor Preferences → Plugins → Model Context Protocol**.
+`-ModelContextProtocolPort` on the command line does not override the setting.
+
+See [skills/epic-valkyrie-mcp/SKILL.md](skills/epic-valkyrie-mcp/SKILL.md).
+
+---
+
 ## Connect / OAuth
 
 1. Register **one** stdio server: `node <checkout>/index.js` with
-   `HOSTED_MCP_URL=https://uefnmcp.com/mcp` and the `UEFN_*` project env
-   (`npm run print-mcp-config` prints the JSON).
+   `HOSTED_MCP_URL=https://uefnmcp.com/mcp` and the `UEFN_*` project env.
+   With `-ProjectPath`, setup merge-writes island `.mcp.json` + `.cursor/mcp.json`
+   (`npm run print-mcp-config -- --project <island> --write`). Verify; do not
+   hand-author JSON from scratch.
 2. First `search_hosted_kb` / `call_hosted_mcp` opens the system browser
    (MCP OAuth 2.1 + PKCE). Loopback:
    `http://127.0.0.1:<ephemeral-port>/callback`.
@@ -212,3 +266,7 @@ skills/                  client agent skills only
 - Implement Vectorize, metering, Discord OpenAuth issuer, or Workers here.
 - Ship hosted/server skills or corpus dumps in this package.
 - Claim this process already serves Streamable HTTP / SSE to the LAN.
+- Drop imported assets at the island root — only under `Content`.
+- Import assets into `Content\Verse` — that folder is Verse source, not a dump
+  for props/UMG/uassets.
+- Treat `UEFN_PROJECT_ROOT` / `Content\Verse` as the island or the Epic import root.

@@ -98,7 +98,7 @@ uefnmcp.com (OAuth / `search_hosted_kb`). Do not vendor VerseIsland skill packs 
      hosted knowledge MCP  — docs / API search / corpus
 ```
 
-**One install.** Register a single stdio server (`node index.js`) with project env. Cloud grounding (`search_hosted_kb` / `call_hosted_mcp`) is included — do **not** add a second `mcpServers` remote entry for uefnmcp.com. **Sign in once:** the first hosted call opens the system browser for Discord/OpenAuth (MCP OAuth 2.1 + PKCE). The native client listens on `http://127.0.0.1:<ephemeral-port>/callback` and stores refresh + access tokens under the user profile (not this repo). Later calls refresh silently. `HOSTED_MCP_KEY` (`uefn_sk_*`) remains a CI/override. Override `HOSTED_MCP_URL` only for a custom endpoint, or set it empty to disable.
+**One install.** Register a single stdio server (`node index.js`) with project env, plus Epic’s HTTP peer (`uefn-epic`) when an island is selected. Cloud grounding (`search_hosted_kb` / `call_hosted_mcp`) is included — do **not** add a remote `mcpServers` entry for uefnmcp.com. **Sign in once:** the first hosted call opens the system browser for Discord/OpenAuth (MCP OAuth 2.1 + PKCE). The native client listens on `http://127.0.0.1:<ephemeral-port>/callback` and stores refresh + access tokens under the user profile (not this repo). Later calls refresh silently. `HOSTED_MCP_KEY` (`uefn_sk_*`) remains a CI/override. Override `HOSTED_MCP_URL` only for a custom endpoint, or set it empty to disable.
 
 If OAuth is not live yet (hosted discovery returns 503 / `OAUTH_KV` missing), hosted tools fail with a clear hint — they do **not** POST an empty Bearer key.
 
@@ -192,7 +192,7 @@ That script (this repo's [`install.ps1`](install.ps1), mirrored on the site) wil
 1. Fetch or update the checkout at **`%LOCALAPPDATA%\uefn-mcp`**
 2. Run `npm install`
 3. Print the exact Cursor / Claude `mcpServers` JSON with the real absolute path to `index.js`, plus `HOSTED_MCP_URL` (`https://uefnmcp.com/mcp`)
-4. Print a self-contained **paste-to-agent** brief (JSON included) you can drop into Cursor/Claude to finish wiring — the agent will ask for the `.uefnproject` folder (not an Unreal `.uproject`), write MCP config, and run `client\setup.ps1`
+4. With `-ProjectPath`: merge-write `<island>/.mcp.json` and `<island>/.cursor/mcp.json` (`uefn-mcp` stdio + `uefn-epic` HTTP), enable Epic toolsets in the `.uefnproject`, and print a **paste-to-agent** brief that says **verify** those files (do not hand-author JSON from scratch)
 
 To also arm the in-editor relay for a project:
 
@@ -202,7 +202,15 @@ iex "& { $(irm https://uefnmcp.com/install.ps1) } -ProjectPath C:\GameDev\UEFN\M
 
 From an existing checkout: `.\install.ps1` or `install.cmd` (same printer). Project-only arming is still `client\setup.ps1` / `client\install.cmd` — see [client/SETUP.md](client/SETUP.md).
 
-Register as **one stdio** server on the **same machine as UEFN**. Cloud grounding is included — do not add a second remote `mcpServers` entry. The installer prints the block with your real path; it looks like this (paths filled in on the box):
+Register as **one stdio** server (`uefn-mcp`) plus Epic’s HTTP peer (`uefn-epic`) on the **same machine as UEFN**. Cloud grounding rides on the stdio process — do not add a remote `mcpServers` entry for uefnmcp.com.
+
+**Island convention:** `<island>/.mcp.json` is the Claude Code / shared file. Cursor project MCP is the same JSON at `<island>/.cursor/mcp.json`. `-ProjectPath` writes both (merge, do not wipe unrelated servers). User-level `~/.cursor/mcp.json` is not touched.
+
+**`Content` is the Epic-enforced authored / import root.** `UEFN_PROJECT_PATH` is the folder that contains the `.uefnproject`. Imports belong under `<island>\Content` (`UEFN_CONTENT_ROOT`). Never drop imported assets at the island root — files outside Content can show in the editor but fail validation.
+
+**`Content\Verse` is this product’s Verse-source convention, not an Epic requirement.** `UEFN_PROJECT_ROOT` defaults there because it is safe (under Content). Do not treat Verse as the project root. Do not import assets into `Content\Verse` (props, UMG, uassets belong elsewhere under `Content`). The Python relay already deploys to `Content\Python`.
+
+The installer prints the block with your real path; it looks like this (paths filled in on the box):
 
 ```json
 {
@@ -213,14 +221,21 @@ Register as **one stdio** server on the **same machine as UEFN**. Cloud groundin
       "env": {
         "HOSTED_MCP_URL": "https://uefnmcp.com/mcp",
         "UEFN_PROJECT_PATH": "C:/GameDev/UEFN/MyIsland",
+        "UEFN_CONTENT_ROOT": "C:/GameDev/UEFN/MyIsland/Content",
         "UEFN_PROJECT_ROOT": "C:/GameDev/UEFN/MyIsland/Content/Verse",
         "UEFN_PROJECT_NAME": "MyIsland",
         "UEFN_DIGEST_DIR": "%LOCALAPPDATA%/UnrealEditorFortnite/Saved/VerseProject/MyIsland"
       }
+    },
+    "uefn-epic": {
+      "type": "http",
+      "url": "http://127.0.0.1:8010/mcp"
     }
   }
 }
 ```
+
+`uefn-epic` defaults to `http://127.0.0.1:8010/mcp` (not port 8000 — that port is a common squat; the editor log can look healthy while every request 500s). Override with `-EpicMcpUrl`. Match **Editor Preferences → Plugins → Model Context Protocol**. See [skills/epic-valkyrie-mcp/SKILL.md](skills/epic-valkyrie-mcp/SKILL.md).
 
 `HOSTED_MCP_URL` defaults to `https://uefnmcp.com/mcp`. **Sign in once** on the first `search_hosted_kb` / `call_hosted_mcp` — the system browser opens for Discord/OpenAuth. Loopback redirect is `http://127.0.0.1:<ephemeral-port>/callback`. Optional: set `HOSTED_MCP_KEY` (`uefn_sk_*`) as a CI/override instead of OAuth. Do not paste a key for normal setup.
 
@@ -268,8 +283,9 @@ npm run smoke:offline       # syntax + tool registration only
 |----------|---------|-------------|
 | `UEFN_LOG_DIR` | `%LOCALAPPDATA%\UnrealEditorFortnite\Saved\Logs` | UEFN editor log directory |
 | `FORTNITE_LOG_DIR` | `%LOCALAPPDATA%\FortniteGame\Saved\Logs` | Fortnite client log directory |
-| `UEFN_PROJECT_ROOT` | (see `src/config.js`) | Verse source root (stripped from error paths) |
-| `UEFN_PROJECT_PATH` | | Project root (client_status / setup) |
+| `UEFN_PROJECT_ROOT` | `<island>/Content/Verse` | This product’s Verse-source convention (not an Epic-required layout). Do not treat as the island or dump assets here. |
+| `UEFN_PROJECT_PATH` | | Island folder that contains the `.uefnproject` |
+| `UEFN_CONTENT_ROOT` | `<island>/Content` | Epic-enforced authored / import root — never the island root |
 | `UEFN_PROJECT_NAME` | | Assets digest project key (island folder basename) |
 | `VERSE_WORKFLOW_HOST` / `PORT` | `127.0.0.1` / `1962` | Verse Workflow Server |
 | `UEFN_RELAY_HOST` / `PORT` | `127.0.0.1` / `8765` | In-editor Python relay |
@@ -364,7 +380,7 @@ uefn-mcp/
     remove_scheduled_tasks.cmd
     SETUP.md
   scripts/
-    print-mcp-config.mjs      # mcpServers JSON + self-contained paste-to-agent (used by install.ps1)
+    print-mcp-config.mjs      # mcpServers JSON + merge-write island .mcp.json + paste-to-agent
   skills/
     uefn-mcp-setup/           # install / Connect / doctor
     uefn-digest-search/       # local SQL; hosted vector

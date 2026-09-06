@@ -1,17 +1,25 @@
 #!/usr/bin/env node
-// Print the one-stdio mcpServers JSON + a self-contained paste-to-agent brief.
-// Used by install.ps1 after bootstrap so testers get a real index.js path.
+// Print (and optionally write) the desktop MCP config + a paste-to-agent brief.
+// Used by install.ps1 / client/setup.ps1 when a UEFN island is selected.
+//
+// Desktop default: one stdio `uefn-mcp` (hosted grounding included).
+// Epic Valkyrie is a separate HTTP peer (`uefn-epic`), not a second hosted server.
 //
 //   node scripts/print-mcp-config.mjs
 //   node scripts/print-mcp-config.mjs --index C:\Users\dev\AppData\Local\uefn-mcp\index.js
-//   node scripts/print-mcp-config.mjs --index <abs> --project <abs> --hosted-url https://uefnmcp.com/mcp
+//   node scripts/print-mcp-config.mjs --index <abs> --project <abs> --write
+//   node scripts/print-mcp-config.mjs --project <abs> --write --epic-url http://127.0.0.1:8010/mcp
 
-import { existsSync } from 'fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync, readdirSync } from 'fs';
 import { dirname, join, resolve } from 'path';
 import { fileURLToPath } from 'url';
 
 export const DEFAULT_HOSTED_MCP_URL = 'https://uefnmcp.com/mcp';
 export const DEFAULT_INSTALL_DIR_WIN = '%LOCALAPPDATA%\\uefn-mcp';
+/** Measured non-8000 URL from skills/epic-valkyrie-mcp — do not invent a bind. */
+export const DEFAULT_EPIC_MCP_URL = 'http://127.0.0.1:8010/mcp';
+export const UEFN_MCP_SERVER = 'uefn-mcp';
+export const UEFN_EPIC_SERVER = 'uefn-epic';
 
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(SCRIPT_DIR, '..');
@@ -22,6 +30,10 @@ export function parsePrintMcpArgs(argv) {
     project: '',
     hostedUrl: DEFAULT_HOSTED_MCP_URL,
     repo: '',
+    epicUrl: DEFAULT_EPIC_MCP_URL,
+    write: false,
+    quiet: false,
+    writeCursor: true,
   };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -38,6 +50,15 @@ export function parsePrintMcpArgs(argv) {
     } else if (a === '--repo' && next) {
       out.repo = next;
       i++;
+    } else if ((a === '--epic-url' || a === '--epic-mcp-url') && next) {
+      out.epicUrl = next;
+      i++;
+    } else if (a === '--write') {
+      out.write = true;
+    } else if (a === '--quiet') {
+      out.quiet = true;
+    } else if (a === '--no-cursor') {
+      out.writeCursor = false;
     }
   }
   return out;
@@ -53,6 +74,11 @@ export function jsonEnvPath(p) {
   return String(p).replace(/\\/g, '/').replace(/\/+$/, '');
 }
 
+export function defaultContentRoot(projectPath) {
+  return join(resolve(projectPath), 'Content');
+}
+
+/** This product’s Verse-source convention (Content/Verse). Not an Epic-required layout. */
 export function defaultVerseRoot(projectPath) {
   return join(resolve(projectPath), 'Content', 'Verse');
 }
@@ -80,11 +106,28 @@ export function defaultDigestDir(projectName, localAppData = defaultLocalAppData
   return `${jsonEnvPath(localAppData)}/UnrealEditorFortnite/Saved/VerseProject/${projectName}`;
 }
 
+export function resolveEpicMcpUrl(epicUrl) {
+  const raw = epicUrl == null ? '' : String(epicUrl).trim();
+  return raw || DEFAULT_EPIC_MCP_URL;
+}
+
+export function epicUrlUsesPort8000(epicUrl) {
+  return /:8000(?:\/|$)/.test(resolveEpicMcpUrl(epicUrl));
+}
+
+export function buildEpicServer({ epicUrl } = {}) {
+  return {
+    type: 'http',
+    url: resolveEpicMcpUrl(epicUrl),
+  };
+}
+
 export function buildMcpServers({
   indexJs,
   projectPath = '',
   hostedUrl = DEFAULT_HOSTED_MCP_URL,
   localAppData,
+  epicUrl,
 } = {}) {
   if (!indexJs || !String(indexJs).trim()) {
     throw new Error('index.js path is required');
@@ -92,6 +135,7 @@ export function buildMcpServers({
   const env = { HOSTED_MCP_URL: hostedUrl || DEFAULT_HOSTED_MCP_URL };
   if (projectPath && String(projectPath).trim()) {
     env.UEFN_PROJECT_PATH = jsonPath(projectPath);
+    env.UEFN_CONTENT_ROOT = jsonPath(defaultContentRoot(projectPath));
     env.UEFN_PROJECT_ROOT = jsonPath(defaultVerseRoot(projectPath));
     const name = projectNameFromPath(projectPath);
     if (name) env.UEFN_PROJECT_NAME = name;
@@ -100,17 +144,155 @@ export function buildMcpServers({
   }
   return {
     mcpServers: {
-      'uefn-mcp': {
+      [UEFN_MCP_SERVER]: {
         command: 'node',
         args: [jsonPath(indexJs)],
         env,
       },
+      [UEFN_EPIC_SERVER]: buildEpicServer({ epicUrl }),
     },
   };
 }
 
 export function formatMcpServersJson(config) {
   return JSON.stringify(config, null, 2);
+}
+
+function isPlainObject(v) {
+  return Boolean(v) && typeof v === 'object' && !Array.isArray(v);
+}
+
+function mergeServerEntry(existing, incoming) {
+  if (!isPlainObject(existing)) return incoming;
+  if (!isPlainObject(incoming)) return existing;
+  const out = { ...existing, ...incoming };
+  if (isPlainObject(existing.env) || isPlainObject(incoming.env)) {
+    out.env = { ...(existing.env || {}), ...(incoming.env || {}) };
+  }
+  return out;
+}
+
+/** Merge mcpServers by key. Unrelated servers stay. Our keys update in place. */
+export function mergeMcpServers(existing, incoming) {
+  const base = isPlainObject(existing) ? { ...existing } : {};
+  const a = isPlainObject(base.mcpServers) ? base.mcpServers : {};
+  const b = isPlainObject(incoming?.mcpServers) ? incoming.mcpServers : {};
+  const keys = [...new Set([...Object.keys(a), ...Object.keys(b)])];
+  const mcpServers = {};
+  for (const k of keys) {
+    if (a[k] && b[k]) mcpServers[k] = mergeServerEntry(a[k], b[k]);
+    else mcpServers[k] = b[k] || a[k];
+  }
+  return { ...base, mcpServers };
+}
+
+export function readMcpJsonFile(filePath) {
+  if (!filePath || !existsSync(filePath)) return { ok: true, config: {}, missing: true };
+  const raw = readFileSync(filePath, 'utf8');
+  try {
+    const parsed = JSON.parse(raw);
+    return { ok: true, config: isPlainObject(parsed) ? parsed : {}, missing: false };
+  } catch (err) {
+    return { ok: false, error: err.message, raw, missing: false };
+  }
+}
+
+export function projectMcpJsonPath(projectPath) {
+  return join(resolve(projectPath), '.mcp.json');
+}
+
+export function projectCursorMcpJsonPath(projectPath) {
+  return join(resolve(projectPath), '.cursor', 'mcp.json');
+}
+
+function backupUnparseable(filePath, raw) {
+  const bak = `${filePath}.bak`;
+  if (!existsSync(bak)) writeFileSync(bak, raw, 'utf8');
+}
+
+function writeMergedMcpFile(filePath, incoming) {
+  const prior = readMcpJsonFile(filePath);
+  if (!prior.ok) backupUnparseable(filePath, prior.raw || '');
+  const existing = prior.ok ? prior.config : {};
+  const merged = mergeMcpServers(existing, incoming);
+  mkdirSync(dirname(filePath), { recursive: true });
+  writeFileSync(filePath, `${formatMcpServersJson(merged)}\n`, 'utf8');
+  return { path: filePath, created: Boolean(prior.missing), merged };
+}
+
+/**
+ * Write/merge island `.mcp.json` (Claude Code + shared) and `.cursor/mcp.json`
+ * (Cursor project MCP). Same mcpServers payload; each file merges independently
+ * so an extra server in only one file is not wiped.
+ */
+export function writeProjectMcpJson({
+  projectPath,
+  indexJs,
+  hostedUrl = DEFAULT_HOSTED_MCP_URL,
+  localAppData,
+  epicUrl,
+  writeCursor = true,
+} = {}) {
+  if (!projectPath || !String(projectPath).trim()) {
+    throw new Error('--write requires --project (island folder that contains the .uefnproject)');
+  }
+  const incoming = buildMcpServers({
+    indexJs,
+    projectPath,
+    hostedUrl,
+    localAppData,
+    epicUrl,
+  });
+  const written = [];
+  const island = writeMergedMcpFile(projectMcpJsonPath(projectPath), incoming);
+  written.push(island.path);
+  if (writeCursor) {
+    const cursor = writeMergedMcpFile(projectCursorMcpJsonPath(projectPath), incoming);
+    written.push(cursor.path);
+  }
+  return { written, config: incoming };
+}
+
+export function findUeFnProjectFile(projectPath) {
+  if (!projectPath || !existsSync(projectPath)) return '';
+  let names;
+  try {
+    names = readdirSync(projectPath);
+  } catch {
+    return '';
+  }
+  const hit = names.find((n) => n.toLowerCase().endsWith('.uefnproject'));
+  return hit ? join(projectPath, hit) : '';
+}
+
+/**
+ * Arm Epic's in-editor MCP toolsets on the island `.uefnproject`.
+ * Writes dataSets.experimental.toolsets.bEnableToolsetsForProject = true.
+ * Preserves every other key. Backs up once to *.uefnproject.bak.
+ */
+export function enableUeFnProjectToolsets(uefnprojectPath) {
+  if (!uefnprojectPath || !existsSync(uefnprojectPath)) {
+    return { ok: false, reason: 'missing' };
+  }
+  let json;
+  try {
+    json = JSON.parse(readFileSync(uefnprojectPath, 'utf8'));
+  } catch (err) {
+    return { ok: false, reason: `parse: ${err.message}` };
+  }
+  if (!isPlainObject(json)) return { ok: false, reason: 'not-object' };
+  json.dataSets = isPlainObject(json.dataSets) ? json.dataSets : {};
+  json.dataSets.experimental = isPlainObject(json.dataSets.experimental)
+    ? json.dataSets.experimental
+    : {};
+  json.dataSets.experimental.toolsets = isPlainObject(json.dataSets.experimental.toolsets)
+    ? json.dataSets.experimental.toolsets
+    : {};
+  json.dataSets.experimental.toolsets.bEnableToolsetsForProject = true;
+  const bak = `${uefnprojectPath}.bak`;
+  if (!existsSync(bak)) writeFileSync(bak, readFileSync(uefnprojectPath));
+  writeFileSync(uefnprojectPath, `${JSON.stringify(json, null, 2)}\n`, 'utf8');
+  return { ok: true, path: uefnprojectPath };
 }
 
 export function buildPasteToAgent({
@@ -120,13 +302,18 @@ export function buildPasteToAgent({
   repoRoot = '',
   json = '',
   localAppData,
+  epicUrl,
+  wroteMcpJson = false,
+  writtenPaths = [],
 } = {}) {
   const index = jsonPath(indexJs);
   const repo = repoRoot ? jsonPath(repoRoot) : jsonPath(dirname(indexJs));
   const setup = `${repo}/client/setup.ps1`.replace(/\\/g, '/');
   const hosted = hostedUrl || DEFAULT_HOSTED_MCP_URL;
+  const epic = resolveEpicMcpUrl(epicUrl);
   const hasProject = Boolean(projectPath && String(projectPath).trim());
   const projectAbs = hasProject ? jsonPath(projectPath) : '';
+  const contentAbs = hasProject ? jsonPath(defaultContentRoot(projectPath)) : '';
   const projectName = hasProject ? projectNameFromPath(projectPath) : '';
   const digestDir = hasProject
     ? defaultDigestDir(projectName, localAppData ?? defaultLocalAppData())
@@ -135,6 +322,8 @@ export function buildPasteToAgent({
     ? [
         `Installer --project path: ${projectAbs}`,
         'Use that path after the human confirms it is the folder that contains the .uefnproject (UEFN island, NOT an Unreal .uproject).',
+        `Epic-enforced authored / import root is Content, not the island root: UEFN_CONTENT_ROOT=${contentAbs}. Imports outside Content can appear in the editor but fail validation.`,
+        'Content/Verse is this product’s Verse-source convention (UEFN_PROJECT_ROOT), not an Epic requirement. Do not treat Verse as the project root. Do not import assets into the Verse folder — props/UMG/uassets belong elsewhere under Content.',
         `Pin local digest discovery to this island: UEFN_PROJECT_NAME=${projectName}`
           + (digestDir ? ` and UEFN_DIGEST_DIR=${digestDir}` : ' and UEFN_DIGEST_DIR=%LOCALAPPDATA%/UnrealEditorFortnite/Saved/VerseProject/' + projectName)
           + '. Override UEFN_DIGEST_DIR only if this editor’s Saved\\VerseProject is not under this machine’s LocalAppData.',
@@ -142,11 +331,35 @@ export function buildPasteToAgent({
     : [
         'UEFN project path is not set yet.',
         'STOP. Ask the human once for the absolute path to the folder that contains the .uefnproject (UEFN island). That is NOT an Unreal .uproject. Do not guess. After they answer, continue the numbered steps.',
-        'After the island path is known, also set UEFN_PROJECT_NAME to that folder’s basename and UEFN_DIGEST_DIR to %LOCALAPPDATA%/UnrealEditorFortnite/Saved/VerseProject/<name>. Override UEFN_DIGEST_DIR only if the editor uses a custom LocalAppData.',
+        'After the island path is known, also set UEFN_CONTENT_ROOT to that folder’s Content (Epic-enforced authored / import root — never the island root), UEFN_PROJECT_NAME to that folder’s basename, and UEFN_DIGEST_DIR to %LOCALAPPDATA%/UnrealEditorFortnite/Saved/VerseProject/<name>. Override UEFN_DIGEST_DIR only if the editor uses a custom LocalAppData. UEFN_PROJECT_ROOT defaults to Content/Verse — a Biloxi/uefn-mcp Verse-source convention, not an Epic layout. Do not import assets into Verse.',
       ].join('\n');
   const setupCmd = hasProject
     ? `powershell -NoProfile -ExecutionPolicy Bypass -File "${setup}" -ProjectPath "${projectAbs}"`
     : `powershell -NoProfile -ExecutionPolicy Bypass -File "${setup}" -ProjectPath "<absolute path to the folder that contains the .uefnproject>"`;
+
+  const wroteList = writtenPaths.length
+    ? writtenPaths.map((p) => jsonPath(p)).join(' and ')
+    : (hasProject
+      ? `${projectAbs}/.mcp.json and ${projectAbs}/.cursor/mcp.json`
+      : '<island>/.mcp.json and <island>/.cursor/mcp.json');
+
+  const configStep = wroteMcpJson
+    ? [
+        `2. Setup already wrote ${wroteList}. VERIFY those files (do not hand-author JSON from scratch):`,
+        '   - `uefn-mcp` stdio → this checkout’s index.js, env includes UEFN_PROJECT_PATH, UEFN_CONTENT_ROOT (island/Content — Epic import root), UEFN_PROJECT_ROOT (Content/Verse — this product’s Verse convention, not an Epic requirement), UEFN_PROJECT_NAME, UEFN_DIGEST_DIR, HOSTED_MCP_URL.',
+        `   - \`uefn-epic\` type http → ${epic} (Epic/Valkyrie in-editor MCP). Not hosted; not uefnmcp.com.`,
+        '   - Unrelated mcpServers keys must still be present (merge, do not wipe).',
+        '   Claude Code reads project-root .mcp.json. Cursor project MCP is the same JSON at .cursor/mcp.json. Setup writes both. User-level ~/.cursor/mcp.json is not touched.',
+      ].join('\n')
+    : [
+        '2. Write the mcpServers JSON at the bottom of this brief (fill UEFN_PROJECT_PATH, UEFN_CONTENT_ROOT, UEFN_PROJECT_ROOT, UEFN_PROJECT_NAME, and UEFN_DIGEST_DIR once the island path is known), or re-run setup.ps1 / print-mcp-config --write so the installer writes it:',
+        '   - Claude Code: project-root .mcp.json, or `claude mcp add` equivalent with the same env.',
+        '   - Cursor: .cursor/mcp.json (same JSON). Setup writes both files when a project is selected.',
+      ].join('\n');
+
+  const portNote = epicUrlUsesPort8000(epic)
+    ? `- Epic URL is ${epic} — port 8000 is the measured trap (another process often owns it; the editor log still looks healthy). Prefer Editor Preferences → Plugins → Model Context Protocol → a free port, then pass that URL as --epic-url. The CLI flag -ModelContextProtocolPort does not override the setting.`
+    : `- Epic HTTP URL defaults to ${epic} (not port 8000 — that port is a common squat; the editor logs a healthy bind and then every request 500s). Confirm Editor Preferences → Plugins → Model Context Protocol matches this port. -ModelContextProtocolPort on the editor command line does not work.`;
 
   return [
     'Finish wiring uefn-mcp on this Windows UEFN workstation. This brief is self-contained — follow it. Do not invent parallel "seat onboard" flows, do not load an onboard-uefn-seat skill, and do not guess paths. Stick to uefn-mcp setup / doctor.',
@@ -156,22 +369,25 @@ export function buildPasteToAgent({
     projectLine,
     '',
     'Rules:',
-    '- ONE stdio server only (`uefn-mcp` in the JSON below). Do NOT add a second remote server for https://uefnmcp.com/mcp.',
+    '- ONE stdio server (`uefn-mcp` in the JSON below) plus the official Epic HTTP peer (`uefn-epic`). Do NOT add a second remote server for https://uefnmcp.com/mcp — hosted grounding rides on the stdio process.',
     `- OAuth-first: HOSTED_MCP_URL is ${hosted}. First hosted call opens the system browser (OAuth). Do not set HOSTED_MCP_KEY unless this is CI.`,
-    '- UEFN_PROJECT_PATH = the island folder (contains .uefnproject). UEFN_PROJECT_ROOT = that folder’s Content/Verse, or Plugins/<Plugin>/Content/Verse.',
+    '- UEFN_PROJECT_PATH = the island folder (contains .uefnproject). UEFN_CONTENT_ROOT = that folder’s Content — the Epic-enforced authored / import root. Never treat the island root as the place to drop imported assets.',
+    '- UEFN_PROJECT_ROOT defaults to Content/Verse (or Plugins/<Plugin>/Content/Verse). That subfolder is a Biloxi/uefn-mcp Verse-source convention, not an Epic requirement. Do not treat Verse as the project root. Do not import assets into the Verse folder — props/UMG/uassets belong elsewhere under Content.',
     '- UEFN_PROJECT_NAME = that folder’s basename. UEFN_DIGEST_DIR = %LOCALAPPDATA%/UnrealEditorFortnite/Saved/VerseProject/<name> so BuiltIn + Assets digests pin to this island, not the first folder under Saved\\VerseProject. Override UEFN_DIGEST_DIR if the editor uses a custom LocalAppData.',
+    portNote,
+    '- Enabling Epic toolsets in .uefnproject (dataSets.experimental.toolsets.bEnableToolsetsForProject) needs a full editor relaunch. It can delay Python autorun — if compile works but the relay is dead, arm Content/Python/uefn_pyrelay.py by hand (see skills/epic-valkyrie-mcp).',
     '',
     'Do this, in order:',
     '1. Project path: if missing, STOP and ask once for the absolute path to the folder that contains the .uefnproject (UEFN, not Unreal .uproject). If a path is printed above, confirm it, then continue. Do not invent a path.',
-    '2. Write the mcpServers JSON at the bottom of this brief (fill UEFN_PROJECT_PATH, UEFN_PROJECT_ROOT, UEFN_PROJECT_NAME, and UEFN_DIGEST_DIR once the island path is known):',
-    '   - Claude Code: project-root .mcp.json, or `claude mcp add` equivalent with the same env.',
-    '   - Cursor: .cursor/mcp.json or user MCP settings — same JSON.',
-    '3. After the project path is known, arm the in-editor Python relay + CU bridge:',
+    configStep,
+    '3. After the project path is known, arm the in-editor Python relay + CU bridge (and let setup merge-write .mcp.json if it has not already):',
     `   ${setupCmd}`,
-    '4. Tell the human to open that same project in UEFN so Python + relay arm on launch.',
+    '4. Tell the human to open that same project in UEFN so Python + relay arm on launch. Epic toolsets also need a relaunch after .uefnproject is edited.',
     '5. Verify with the client_status tool, then a hosted search (search_hosted_kb). The first hosted call opens the browser for OAuth — that is expected. Optional: npm run doctor -- -ProjectPath <project>.',
     '',
-    '----- mcpServers JSON (complete — write this; do not look for a separate installer printout) -----',
+    wroteMcpJson
+      ? '----- mcpServers JSON (already written — verify; do not look for a separate installer printout) -----'
+      : '----- mcpServers JSON (complete — write this; do not look for a separate installer printout) -----',
     json,
     '----- end mcpServers JSON -----',
   ].join('\n');
@@ -181,8 +397,11 @@ export function renderMcpConfigOutput(opts) {
   const config = buildMcpServers(opts);
   const json = formatMcpServersJson(config);
   const prompt = buildPasteToAgent({ ...opts, json });
+  const heading = opts.wroteMcpJson
+    ? '======== mcpServers JSON (written to the island — verify in Cursor / Claude) ========'
+    : '======== mcpServers JSON (stdio uefn-mcp + Epic HTTP peer — paste into Cursor / Claude) ========';
   const lines = [
-    '======== mcpServers JSON (one stdio server — paste into Cursor / Claude) ========',
+    heading,
     json,
     '======== paste-to-agent (copy into Cursor / Claude) ========',
     prompt,
@@ -191,7 +410,7 @@ export function renderMcpConfigOutput(opts) {
   return { config, json, prompt, text: lines.join('\n') };
 }
 
-function main(argv = process.argv.slice(2)) {
+export function main(argv = process.argv.slice(2)) {
   const parsed = parsePrintMcpArgs(argv);
   const repoRoot = parsed.repo ? resolve(parsed.repo) : REPO_ROOT;
   const indexJs = parsed.index
@@ -202,13 +421,47 @@ function main(argv = process.argv.slice(2)) {
     console.error(`index.js not found: ${indexJs}`);
     process.exit(1);
   }
+  if (parsed.write && !projectPath) {
+    console.error('--write requires --project (island folder that contains the .uefnproject)');
+    process.exit(1);
+  }
+  if (parsed.write && !existsSync(projectPath)) {
+    console.error(`project path not found: ${projectPath}`);
+    process.exit(1);
+  }
+
+  let writtenPaths = [];
+  if (parsed.write) {
+    const result = writeProjectMcpJson({
+      indexJs,
+      projectPath,
+      hostedUrl: parsed.hostedUrl || DEFAULT_HOSTED_MCP_URL,
+      epicUrl: parsed.epicUrl,
+      writeCursor: parsed.writeCursor,
+    });
+    writtenPaths = result.written;
+    const uefnproject = findUeFnProjectFile(projectPath);
+    if (uefnproject) {
+      const armed = enableUeFnProjectToolsets(uefnproject);
+      if (!armed.ok) {
+        console.error(`could not enable Epic toolsets in ${uefnproject}: ${armed.reason}`);
+      }
+    }
+    for (const p of writtenPaths) {
+      process.stderr.write(`wrote ${p}\n`);
+    }
+  }
+
   const { text } = renderMcpConfigOutput({
     indexJs,
     projectPath,
     hostedUrl: parsed.hostedUrl || DEFAULT_HOSTED_MCP_URL,
     repoRoot,
+    epicUrl: parsed.epicUrl,
+    wroteMcpJson: parsed.write && writtenPaths.length > 0,
+    writtenPaths,
   });
-  process.stdout.write(`${text}\n`);
+  if (!parsed.quiet) process.stdout.write(`${text}\n`);
 }
 
 const invokedDirectly = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);

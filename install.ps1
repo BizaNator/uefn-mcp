@@ -8,8 +8,9 @@
 
     * the exact Cursor / Claude mcpServers JSON with the real absolute path to
       index.js (HOSTED_MCP_URL included; HOSTED_MCP_KEY is not required)
-    * a self-contained paste-to-agent brief so Cursor/Claude can finish wiring
-      (JSON included; ask for the .uefnproject folder; write MCP config; run setup.ps1)
+    * when -ProjectPath is set: merge-write <island>/.mcp.json and
+      <island>/.cursor/mcp.json (uefn-mcp stdio + Epic HTTP), then a
+      paste-to-agent brief that says verify rather than hand-author
 
   This file is the script the site should serve as https://uefnmcp.com/install.ps1
 
@@ -54,6 +55,10 @@
 
 .PARAMETER HostedMcpUrl
   Written into the printed mcpServers env. Default: https://uefnmcp.com/mcp
+
+.PARAMETER EpicMcpUrl
+  Official Epic/Valkyrie HTTP MCP URL written as uefn-epic.
+  Default: http://127.0.0.1:8010/mcp (not port 8000). Forwarded to setup.ps1.
 
 .PARAMETER SkipNpm
   Skip npm install.
@@ -111,6 +116,7 @@ param(
   [string]$RepoUrl = 'https://github.com/BizaNator/uefn-mcp.git',
   [string]$Branch = 'main',
   [string]$HostedMcpUrl = 'https://uefnmcp.com/mcp',
+  [string]$EpicMcpUrl = 'http://127.0.0.1:8010/mcp',
   [switch]$SkipNpm,
   [switch]$SkipFetch,
   [switch]$SkipSetup,
@@ -191,11 +197,14 @@ function Write-FallbackMcpConfig {
     'STOP. Ask the human once for the absolute path to the folder that contains the .uefnproject (UEFN island). That is NOT an Unreal .uproject. Do not guess. After they answer, continue the numbered steps.'
   ) -join "`n"
   $setupCmd = 'powershell -NoProfile -ExecutionPolicy Bypass -File "' + $repoJson + '/client/setup.ps1" -ProjectPath "<absolute path to the folder that contains the .uefnproject>"'
+  $epicUrl = if ($EpicMcpUrl) { $EpicMcpUrl } else { 'http://127.0.0.1:8010/mcp' }
   if ($Project) {
     $projJson = ConvertTo-JsonPath $Project
+    $contentJson = ConvertTo-JsonPath (Join-Path $Project 'Content')
     $verseJson = ConvertTo-JsonPath (Join-Path $Project 'Content\Verse')
     $projName = Split-Path -Leaf ($Project.TrimEnd('\', '/'))
     $envLines += '        "UEFN_PROJECT_PATH": "' + $projJson + '"'
+    $envLines += '        "UEFN_CONTENT_ROOT": "' + $contentJson + '"'
     $envLines += '        "UEFN_PROJECT_ROOT": "' + $verseJson + '"'
     $envLines += '        "UEFN_PROJECT_NAME": "' + $projName + '"'
     $digestHint = '%LOCALAPPDATA%/UnrealEditorFortnite/Saved/VerseProject/' + $projName
@@ -207,13 +216,15 @@ function Write-FallbackMcpConfig {
     $projectLine = @(
       'Installer --project path: ' + $projJson
       'Use that path after the human confirms it is the folder that contains the .uefnproject (UEFN island, NOT an Unreal .uproject).'
+      'Epic-enforced authored / import root is Content, not the island root: UEFN_CONTENT_ROOT=' + $contentJson + '. Imports outside Content can appear in the editor but fail validation.'
+      'Content/Verse is this product''s Verse-source convention (UEFN_PROJECT_ROOT), not an Epic requirement. Do not treat Verse as the project root. Do not import assets into the Verse folder — props/UMG/uassets belong elsewhere under Content.'
       'Pin local digest discovery to this island: UEFN_PROJECT_NAME=' + $projName + ' and UEFN_DIGEST_DIR=' + $digestHint + '. Override UEFN_DIGEST_DIR only if this editor''s Saved\VerseProject is not under this machine''s LocalAppData.'
     ) -join "`n"
     $setupCmd = 'powershell -NoProfile -ExecutionPolicy Bypass -File "' + $repoJson + '/client/setup.ps1" -ProjectPath "' + $projJson + '"'
   } else {
     $projectLine = @(
       $projectLine
-      'After the island path is known, also set UEFN_PROJECT_NAME to that folder''s basename and UEFN_DIGEST_DIR to %LOCALAPPDATA%/UnrealEditorFortnite/Saved/VerseProject/<name>. Override UEFN_DIGEST_DIR only if the editor uses a custom LocalAppData.'
+      'After the island path is known, also set UEFN_CONTENT_ROOT to that folder''s Content (Epic-enforced authored / import root — never the island root), UEFN_PROJECT_NAME to that folder''s basename, and UEFN_DIGEST_DIR to %LOCALAPPDATA%/UnrealEditorFortnite/Saved/VerseProject/<name>. Override UEFN_DIGEST_DIR only if the editor uses a custom LocalAppData. UEFN_PROJECT_ROOT defaults to Content/Verse — a Biloxi/uefn-mcp Verse-source convention, not an Epic layout. Do not import assets into Verse.'
     ) -join "`n"
   }
   $json = @"
@@ -225,11 +236,39 @@ function Write-FallbackMcpConfig {
       "env": {
 $($envLines -join ",`n")
       }
+    },
+    "uefn-epic": {
+      "type": "http",
+      "url": "$epicUrl"
     }
   }
 }
 "@
-  Write-Host '======== mcpServers JSON (one stdio server — paste into Cursor / Claude) ========' -ForegroundColor Magenta
+  $wroteIsland = $false
+  if ($Project) {
+    $islandMcp = Join-Path $Project '.mcp.json'
+    if (Test-Path -LiteralPath $islandMcp) { $wroteIsland = $true }
+  }
+  $configStep = if ($wroteIsland) {
+    @(
+      '2. Setup already wrote <island>/.mcp.json and <island>/.cursor/mcp.json. VERIFY those files (do not hand-author JSON from scratch):'
+      '   - uefn-mcp stdio with UEFN_PROJECT_PATH, UEFN_CONTENT_ROOT, UEFN_PROJECT_ROOT, UEFN_PROJECT_NAME, UEFN_DIGEST_DIR, HOSTED_MCP_URL.'
+      '   - uefn-epic type http → ' + $epicUrl + ' (not hosted; not uefnmcp.com).'
+      '   Claude Code: project-root .mcp.json. Cursor: .cursor/mcp.json (same JSON).'
+    ) -join "`n"
+  } else {
+    @(
+      '2. Write the mcpServers JSON at the bottom of this brief (fill UEFN_PROJECT_PATH, UEFN_CONTENT_ROOT, UEFN_PROJECT_ROOT, UEFN_PROJECT_NAME, and UEFN_DIGEST_DIR once the island path is known), or re-run setup.ps1 so the installer writes it:'
+      '   - Claude Code: project-root .mcp.json, or ``claude mcp add`` equivalent with the same env.'
+      '   - Cursor: .cursor/mcp.json (same JSON). Setup writes both files when a project is selected.'
+    ) -join "`n"
+  }
+  $jsonHeading = if ($wroteIsland) {
+    'already written — verify; do not look for a separate installer printout'
+  } else {
+    'complete — write this; do not look for a separate installer printout'
+  }
+  Write-Host '======== mcpServers JSON (stdio uefn-mcp + Epic HTTP peer — paste into Cursor / Claude) ========' -ForegroundColor Magenta
   Write-Host $json
   Write-Host '======== paste-to-agent (copy into Cursor / Claude) ========' -ForegroundColor Magenta
   Write-Host @"
@@ -240,22 +279,22 @@ Stdio entry: $indexJson
 $projectLine
 
 Rules:
-- ONE stdio server only (uefn-mcp in the JSON below). Do NOT add a second remote server for https://uefnmcp.com/mcp.
+- ONE stdio server (uefn-mcp in the JSON below) plus the official Epic HTTP peer (uefn-epic). Do NOT add a second remote server for https://uefnmcp.com/mcp.
 - OAuth-first: HOSTED_MCP_URL is $HostedUrl. First hosted call opens the system browser (OAuth). Do not set HOSTED_MCP_KEY unless this is CI.
-- UEFN_PROJECT_PATH = the island folder (contains .uefnproject). UEFN_PROJECT_ROOT = that folder's Content/Verse, or Plugins/<Plugin>/Content/Verse.
+- UEFN_PROJECT_PATH = the island folder (contains .uefnproject). UEFN_CONTENT_ROOT = that folder's Content — the Epic-enforced authored / import root. Never treat the island root as the place to drop imported assets.
+- UEFN_PROJECT_ROOT defaults to Content/Verse (or Plugins/<Plugin>/Content/Verse). That subfolder is a Biloxi/uefn-mcp Verse-source convention, not an Epic requirement. Do not treat Verse as the project root. Do not import assets into the Verse folder — props/UMG/uassets belong elsewhere under Content.
 - UEFN_PROJECT_NAME = that folder's basename. UEFN_DIGEST_DIR = %LOCALAPPDATA%/UnrealEditorFortnite/Saved/VerseProject/<name> so BuiltIn + Assets digests pin to this island, not the first folder under Saved\VerseProject. Override UEFN_DIGEST_DIR if the editor uses a custom LocalAppData.
+- Epic HTTP URL defaults to $epicUrl (not port 8000 — that port is a common squat). Confirm Editor Preferences → Plugins → Model Context Protocol matches. -ModelContextProtocolPort does not work.
 
 Do this, in order:
 1. Project path: if missing, STOP and ask once for the absolute path to the folder that contains the .uefnproject (UEFN, not Unreal .uproject). If a path is printed above, confirm it, then continue. Do not invent a path.
-2. Write the mcpServers JSON at the bottom of this brief (fill UEFN_PROJECT_PATH, UEFN_PROJECT_ROOT, UEFN_PROJECT_NAME, and UEFN_DIGEST_DIR once the island path is known):
-   - Claude Code: project-root .mcp.json, or ``claude mcp add`` equivalent with the same env.
-   - Cursor: .cursor/mcp.json or user MCP settings — same JSON.
-3. After the project path is known, arm the in-editor Python relay + CU bridge:
+$configStep
+3. After the project path is known, arm the in-editor Python relay + CU bridge (and let setup merge-write .mcp.json if it has not already):
    $setupCmd
 4. Tell the human to open that same project in UEFN so Python + relay arm on launch.
 5. Verify with the client_status tool, then a hosted search (search_hosted_kb). The first hosted call opens the browser for OAuth — that is expected. Optional: npm run doctor -- -ProjectPath <project>.
 
------ mcpServers JSON (complete — write this; do not look for a separate installer printout) -----
+----- mcpServers JSON ($jsonHeading) -----
 $json
 ----- end mcpServers JSON -----
 "@
@@ -502,6 +541,7 @@ Info ("install dir : {0}" -f $RepoRoot)
 Info ("repo        : {0} (private GitHub)" -f $script:RepoSlug)
 Info ("branch      : {0}" -f $Branch)
 Info ("hosted url  : {0}" -f $HostedMcpUrl)
+Info ("epic url    : {0}" -f $EpicMcpUrl)
 if ($ProjectPath) { Info ("project     : {0}" -f $ProjectPath) }
 if ($checkout -and -not $installDirExplicit) {
   Info 'mode        : existing checkout (pass -InstallDir to clone elsewhere)'
@@ -675,6 +715,7 @@ if ($ProjectPath -and -not $SkipSetup) {
     if ($RegisterWatchdog) { $setupArgs.RegisterWatchdog = $true }
     if ($RegisterStartupTask) { $setupArgs.RegisterStartupTask = $true }
     if ($HeadlessWorker) { $setupArgs.HeadlessWorker = $true }
+    if ($EpicMcpUrl) { $setupArgs.EpicMcpUrl = $EpicMcpUrl }
     if ($WhatIfPreference) { $setupArgs.WhatIf = $true }
     Info "client\setup.ps1 -ProjectPath $ProjectPath"
     & $setup @setupArgs
@@ -692,8 +733,8 @@ Step 'Print mcpServers JSON + paste-to-agent prompt'
 $printer = Join-Path $RepoRoot 'scripts\print-mcp-config.mjs'
 $printed = $false
 if ((Test-Path -LiteralPath $printer) -and (Get-Command node -ErrorAction SilentlyContinue) -and -not $WhatIfPreference) {
-  $printArgs = @($printer, '--index', $indexJs, '--hosted-url', $HostedMcpUrl, '--repo', $RepoRoot)
-  if ($ProjectPath) { $printArgs += @('--project', $ProjectPath) }
+  $printArgs = @($printer, '--index', $indexJs, '--hosted-url', $HostedMcpUrl, '--repo', $RepoRoot, '--epic-url', $EpicMcpUrl)
+  if ($ProjectPath) { $printArgs += @('--project', $ProjectPath, '--write') }
   $prev = $ErrorActionPreference
   $ErrorActionPreference = 'Continue'
   try {
@@ -714,7 +755,7 @@ if (-not $printed) {
 }
 
 Write-Host ''
-Write-Host 'ONE stdio server only. Do not add a second mcpServers remote entry for uefnmcp.com.' -ForegroundColor Gray
+Write-Host 'ONE stdio server (uefn-mcp) plus Epic HTTP (uefn-epic). Do not add a second mcpServers remote entry for uefnmcp.com.' -ForegroundColor Gray
 Write-Host 'Sign in once: the first hosted call opens the system browser (Discord/OpenAuth).' -ForegroundColor Gray
 Write-Host 'HOSTED_MCP_KEY is a CI/override only — do not paste it for normal setup.' -ForegroundColor Gray
 Write-Host "Default checkout: $(Get-DefaultInstallDir)" -ForegroundColor Gray

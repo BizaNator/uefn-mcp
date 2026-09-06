@@ -78,8 +78,10 @@ That fetches/updates the repo, runs `npm install`, and prints:
 
 - the Cursor / Claude `mcpServers` JSON with the **real** absolute path to `index.js`
   and `HOSTED_MCP_URL` (`https://uefnmcp.com/mcp`) — do **not** add a second remote
-  `mcpServers` entry
-- a self-contained **paste-to-agent** brief (JSON included) so Cursor/Claude can ask for the `.uefnproject` folder (not an Unreal `.uproject`), write MCP config, and run `client\setup.ps1`
+  `mcpServers` entry for uefnmcp.com
+- with `-ProjectPath`: merge-written `<island>/.mcp.json` + `<island>/.cursor/mcp.json`
+  (`uefn-mcp` stdio + `uefn-epic` HTTP) and a **paste-to-agent** brief that says
+  **verify** those files (do not hand-author JSON from scratch)
 
 `HOSTED_MCP_KEY` is not required. First hosted call opens the system browser (OAuth).
 
@@ -126,14 +128,20 @@ The installer is **idempotent** (safe to re-run). It:
    to agent tooling. See [Script resolution](#script-resolution-and-the-a-trap).
 4. With `-SharedScripts`, *additionally* mirrors the relay + bridge into the pipeline root
    for a fleet-shared copy. Purely additive — the in-project copies still win.
-5. Sets `pythonExperimental.bEnablePythonForProject = true` in the `.uefnproject` (JSON edit,
-   all other keys preserved; backs up to `*.uefnproject.bak` first). This is what makes UEFN
-   run `init_unreal.py` at startup.
-6. Runs `npm install` in the uefn-mcp repo.
-7. Renders `uefn-watchdog.cmd` into the pipeline root with **this box's** project/exe/log paths.
+5. Sets `pythonExperimental.bEnablePythonForProject = true` **and**
+   `toolsets.bEnableToolsetsForProject = true` in the `.uefnproject` (JSON edit,
+   all other keys preserved; backs up to `*.uefnproject.bak` first). Python-at-startup
+   runs `init_unreal.py`. Epic toolsets need a full editor relaunch.
+6. Merge-writes `<ProjectPath>\.mcp.json` and `<ProjectPath>\.cursor\mcp.json`
+   (`uefn-mcp` stdio + `uefn-epic` HTTP). Unrelated `mcpServers` keys are kept.
+   `.mcp.json` is the Claude Code / shared file; `.cursor/mcp.json` is Cursor
+   project MCP (same JSON). Override the Epic URL with `-EpicMcpUrl`
+   (default `http://127.0.0.1:8010/mcp` — not port 8000).
+7. Runs `npm install` in the uefn-mcp repo.
+8. Renders `uefn-watchdog.cmd` into the pipeline root with **this box's** project/exe/log paths.
    Does **not** register `UEFN-Watchdog` unless you passed `-RegisterWatchdog` /
-   `-RegisterStartupTask` / `-HeadlessWorker`, or answered yes at the prompt.
-8. Prints a "what's armed" summary.
+   `-RegisterStartupTask` / `-HeadlessWorker`, or answered yes at the prompt (VISL-440).
+9. Prints a "what's armed" summary.
 
 ### Useful flags
 | Flag | Effect |
@@ -142,6 +150,7 @@ The installer is **idempotent** (safe to re-run). It:
 | `-SharedScripts` | Also drop the relay + bridge in `-PipelineRoot` for a fleet-shared copy. |
 | `-EditorExe <path>` | UnrealEditorFortnite shipping exe for relaunch (default: standard Epic path). |
 | `-RelayPort` / `-CuPort` | Override `:8765` / `:8766` (also set the matching env vars below). |
+| `-EpicMcpUrl` | Epic/Valkyrie HTTP URL written as `uefn-epic` (default `http://127.0.0.1:8010/mcp`). |
 | `-SkipNpm` / `-SkipTask` | Skip node deps / the scheduled task (`-SkipTask` is the default after VISL-440). |
 | `-RegisterWatchdog` / `-RegisterStartupTask` / `-HeadlessWorker` | Opt-in: register `UEFN-Watchdog` (every 3 min). |
 | `-WhatIf` | Dry run — prints every action, changes nothing. |
@@ -325,8 +334,9 @@ entry for uefnmcp.com. Defaults match this setup; override only for non-default 
 
 | Var | Default | Meaning |
 |-----|---------|---------|
-| `UEFN_PROJECT_PATH` | | Project root (client_status / identity) |
-| `UEFN_PROJECT_ROOT` | | `<ProjectPath>\Content\Verse\` (or `...\Plugins\<Plugin>\Content\Verse\`) |
+| `UEFN_PROJECT_PATH` | | Island folder that contains the `.uefnproject` |
+| `UEFN_CONTENT_ROOT` | `<ProjectPath>\Content\` | **Epic-enforced authored / import root.** Never drop imported assets at the island root — imports outside Content can show in the editor but fail validation. |
+| `UEFN_PROJECT_ROOT` | `<ProjectPath>\Content\Verse\` | This product’s Verse-source convention (or `...\Plugins\<Plugin>\Content\Verse\`). **Not an Epic requirement.** Do not treat Verse as the project root. Do not import assets into the Verse folder — props/UMG/uassets belong elsewhere under `Content`. |
 | `HOSTED_MCP_URL` | `https://uefnmcp.com/mcp` | Hosted knowledge `/mcp`. Empty disables. |
 | `HOSTED_MCP_KEY` | | Optional CI/override Bearer (`uefn_sk_*`) in **this same** env |
 | `VERSE_WORKFLOW_HOST` / `VERSE_WORKFLOW_PORT` | `127.0.0.1` / `1962` | Verse build server |

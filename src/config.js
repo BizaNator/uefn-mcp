@@ -30,8 +30,15 @@ export const CONFIG = {
   // relative paths in the `file` field. Override for non-default UEFN projects.
   // Optional. Purely cosmetic: when an error path starts with this prefix it is
   // shortened in the `file` field. Empty = no shortening, which is correct on any
-  // machine. Set UEFN_PROJECT_ROOT to your project's .../Content/Verse/ to enable it.
+  // machine. UEFN_PROJECT_ROOT defaults to .../Content/Verse — this product’s
+  // Verse-source convention, not an Epic-required layout. Do not treat it as
+  // the island or the import root.
   projectRoot: process.env.UEFN_PROJECT_ROOT || '',
+
+  // Epic-enforced authored / import root: <island>/Content.
+  // Imports outside Content can show in the editor but fail validation.
+  // Assets/props/UMG belong under Content, not under Content/Verse.
+  contentRoot: process.env.UEFN_CONTENT_ROOT || '',
 
   watchTimeout: 120_000,
   maxScanLines: 50_000,

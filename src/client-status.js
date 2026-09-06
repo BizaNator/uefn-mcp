@@ -30,11 +30,14 @@ function ping(host, port, timeoutMs = 800) {
 export async function clientStatus(opts = {}) {
   const project = opts.project || process.env.UEFN_PROJECT_PATH || '';
   const projectName = opts.projectName || digestProjectName();
+  const contentRoot = opts.contentRoot
+    || process.env.UEFN_CONTENT_ROOT
+    || (project ? join(project, 'Content') : '');
   const pythonScripts = project
     ? ['uefn_pyrelay.py', 'uefn_cu_bridge.py', 'init_unreal.py'].map((f) => ({
       file: f,
-      path: join(project, 'Content', 'Python', f),
-      present: existsSync(join(project, 'Content', 'Python', f)),
+      path: join(contentRoot || join(project, 'Content'), 'Python', f),
+      present: existsSync(join(contentRoot || join(project, 'Content'), 'Python', f)),
     }))
     : [];
 
@@ -70,7 +73,13 @@ export async function clientStatus(opts = {}) {
       relay: { ...CONFIG.relay, ...relay },
       cuBridge: { ...CONFIG.cuBridge, ...cu },
     },
-    project: { path: project || null, name: projectName || null, pythonScripts },
+    project: {
+      path: project || null,
+      name: projectName || null,
+      contentRoot: contentRoot || null,
+      verseRoot: process.env.UEFN_PROJECT_ROOT || (contentRoot ? join(contentRoot, 'Verse') : null),
+      pythonScripts,
+    },
     digest: digests,
     hostedMcp: {
       configured: hostedMcpConfigured(hostedUrl),
