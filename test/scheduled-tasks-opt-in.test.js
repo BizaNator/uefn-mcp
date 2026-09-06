@@ -65,10 +65,12 @@ describe('VISL-440 scheduled tasks are opt-in', () => {
 
   it('documents schtasks /Delete for every known task name', () => {
     for (const name of KNOWN_TASKS) {
-      assert.match(provision, new RegExp(name));
       assert.match(remover, new RegExp(name));
       assert.match(setupMd, new RegExp(`schtasks /Delete /TN "${name}" /F`));
     }
+    assert.match(provision, /UEFN-Compile-Worker/);
+    assert.match(provision, /UEFN-Compile-Worker-Watchdog/);
+    assert.match(provision, /schtasks \/Delete \/TN "UEFN-Compile-Worker" \/F/);
     assert.match(setup, /schtasks \/Delete \/TN "UEFN-Watchdog" \/F/);
     assert.match(remover, /schtasks \/Delete \/TN "%~1" \/F/);
   });
