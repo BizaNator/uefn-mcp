@@ -82,6 +82,27 @@ describe('local digest SQLite (VISL-277)', () => {
     assert.match(miss.miss, /not proof of absence/);
   });
 
+  it('sql SELECT hits the same members table as search_digest', () => {
+    const { json } = run([
+      'sql',
+      "SELECT name, kind FROM members WHERE name='button_device' LIMIT 5",
+    ], { db, project: 'ProjA' });
+    assert.equal(json.vector, false);
+    assert.ok(json.count >= 1);
+    assert.ok(json.rows.some((r) => r.name === 'button_device'));
+    assert.match(json.note, /No embeddings/);
+  });
+
+  it('sql refuses writes', () => {
+    const r = spawnSync(py, [
+      PY, '--db', db, '--no-settle', 'sql', 'DELETE FROM members',
+    ], { encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stderr);
+    const json = JSON.parse(r.stdout);
+    assert.equal(json.ok, false);
+    assert.match(json.error, /read-only|SELECT/i);
+  });
+
   it('list_devices returns Fortnite devices', () => {
     const { json } = run(['devices'], { db, project: 'ProjA' });
     const names = json.devices.map((d) => d.name);

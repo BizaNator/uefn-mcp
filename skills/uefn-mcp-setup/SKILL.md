@@ -1,6 +1,6 @@
 ---
 name: uefn-mcp-setup
-description: Set up uefn-mcp on this machine for a user's UEFN project — find the project, configure env vars, install + arm the in-editor Python relay, and verify the Verse-build and editor-Python channels. Use when a user is adding/installing uefn-mcp.
+description: Install and Connect uefn-mcp on a Windows UEFN box — one stdio MCP server, OAuth to hosted KB, arm the in-editor relay, doctor/canary verify. Use when adding/installing uefn-mcp, wiring mcp.json, or diagnosing a broken desktop install. Does not register ONSTART/watchdog scheduled tasks unless the human opts in.
 ---
 
 # uefn-mcp setup
@@ -105,9 +105,21 @@ Set for the uefn-mcp process (in the **same** MCP client config `env` as step 1)
 
 > One-shot path: the workstation one-liner (`install.ps1`) fetches the repo + `npm install`
 > and prints mcp.json. Passing `-ProjectPath` (or running `client\setup.ps1` — see
-> `client\SETUP.md`) does steps 4, 4c and the watchdog — deploy the scripts, install
-> pyautogui+pillow, enable Python-at-startup, and register the crash-recovery task.
-> The steps below are the manual equivalent for partial setups.
+> `client\SETUP.md`) does steps 4 and 4c — deploy the scripts, install
+> pyautogui+pillow, enable Python-at-startup. Crash-recovery scheduled tasks are
+> **opt-in** (`-RegisterWatchdog`). The steps below are the manual equivalent.
+
+## Scripts (this skill)
+
+```bash
+node skills/uefn-mcp-setup/scripts/print-connect.mjs
+node skills/uefn-mcp-setup/scripts/print-connect.mjs --project C:/GameDev/UEFN/MyIsland
+node skills/uefn-mcp-setup/scripts/doctor.mjs -- -ProjectPath C:/GameDev/UEFN/MyIsland
+```
+
+On the editor box, `npm run doctor -- -ProjectPath <island>` is the supported check.
+Doctor reports leftover `UEFN-Watchdog` / `UEFN-Compile-Worker*` tasks as warnings
+(desktop default is none). Remove: `client\remove_scheduled_tasks.cmd`.
 
 ## 4. Install + arm the in-editor relay
 - Copy `uefn_pyrelay.py` (repo `client/`) into a stable folder, e.g. `<project>\uefnmcp\uefn_pyrelay.py`.
@@ -166,6 +178,18 @@ A brand-new UEFN project has no Verse, so there's nothing to compile. Seed one:
   (or `keyPresent: true` if they set the CI override). This package does not run Vectorize.
 
 ## Notes
-- Remote clients: don't point them at the relay; expose **uefn-mcp itself** over the network
-  (MCP SSE) and connect clients to that — the relay stays loopback-only on the editor host.
+- Remote agents: do **not** silently start an SSE server. This package's MCP listen
+  path is **stdio only** (`index.js` → `StdioServerTransport`). Hosted KB is a
+  Streamable HTTP *client* to `https://uefnmcp.com/mcp`. A Streamable HTTP **server**
+  mode for LAN multi-agent access is the intended design and is **not implemented**
+  — until it exists, SSH-forward the loopback ports
+  (`docs/REMOTE-EDITOR-OVER-SSH.md`) and keep stdio on the agent host.
+- Scheduled tasks: default install creates **none**. Opt in with
+  `setup.ps1 -RegisterWatchdog` or `provision_worker.cmd /registerstartup`.
+  Delete: `schtasks /Delete /TN "UEFN-Watchdog" /F` (also
+  `UEFN-Compile-Worker`, `UEFN-Compile-Worker-Watchdog`) or
+  `client\remove_scheduled_tasks.cmd`.
 - The relay runs editor Python on the **game thread**; keep individual calls quick.
+- Skills in this package teach public editor tools only. Hosted KB stays on
+  uefnmcp.com via OAuth / `search_hosted_kb` — do not vendor server skills here.
+  See [AGENTS.md](../../AGENTS.md).

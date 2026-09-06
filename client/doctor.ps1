@@ -426,6 +426,37 @@ if (Test-Path -LiteralPath $PipelineRoot -PathType Container) {
 }
 
 # ---------------------------------------------------------------------------
+# scheduled tasks (VISL-440) — informational. Absence is the desktop default.
+# Presence is not a hard fault (compile-farm boxes opt in), but leftover
+# ONSTART / reboot tasks on a workstation should be visible.
+# ---------------------------------------------------------------------------
+$knownTasks = @(
+  'UEFN-Watchdog',
+  'UEFN-Compile-Worker',
+  'UEFN-Compile-Worker-Watchdog'
+)
+$presentTasks = @()
+if (Get-Command schtasks -ErrorAction SilentlyContinue) {
+  foreach ($tn in $knownTasks) {
+    $prevEAP = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+      & schtasks /Query /TN $tn 2>&1 | Out-Null
+      if ($LASTEXITCODE -eq 0) { $presentTasks += $tn }
+    } finally {
+      $ErrorActionPreference = $prevEAP
+    }
+  }
+  if ($presentTasks.Count -eq 0) {
+    Note 'scheduled-task' 'none of UEFN-Watchdog / UEFN-Compile-Worker / UEFN-Compile-Worker-Watchdog (desktop default)'
+  } else {
+    Caution 'scheduled-task' ("present: {0}. Desktop installs should not have these unless you opted in. Remove: schtasks /Delete /TN `"<name>`" /F   or client\remove_scheduled_tasks.cmd" -f ($presentTasks -join ', '))
+  }
+} else {
+  Note 'scheduled-task' 'schtasks not on PATH — skipped'
+}
+
+# ---------------------------------------------------------------------------
 # CANARY -- the only authoritative check
 #
 # Everything above tests ARM-NESS: a port is open, a PID is right, a file exists.

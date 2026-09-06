@@ -3,7 +3,7 @@
 Get the **entire** uefn-mcp automation stack working out of the box on a clean Windows
 UEFN machine. The **first** command is the workstation bootstrap (no clone-by-hand).
 Then `client\setup.ps1` arms the in-editor relay; one UEFN launch brings all three
-channels online; a watchdog self-heals crashes.
+channels online. Crash-recovery scheduled tasks are **opt-in** (VISL-440).
 
 The reference box is **HYDRA** (10.15.0.90), the BrainDead Guild Verse build/test host, but the
 installer is parameterized — nothing is hardcoded to `PipelineBuild`.
@@ -17,12 +17,24 @@ A single UEFN launch auto-arms three loopback channels (no firewall rules, no fi
 | `127.0.0.1:8765` | In-editor Python relay (`uefn_pyrelay.py`, game-thread `unreal` API) | `run_editor_python` + editor/asset tools |
 | `127.0.0.1:8766` | Computer-Use desktop bridge (`uefn_cu_bridge.py`, pyautogui full-screen) | `cu_screenshot`, `cu_click`, `cu_type`, `cu_key`, `cu_hotkey`, `cu_scroll`, `cu_drag`, `cu_move` |
 
-The **UEFN-Watchdog** scheduled task (every 3 min) relaunches UEFN if it crashes or `:1962`
-stops listening; relaunch re-fires `init_unreal.py`, which re-arms `:8765` + `:8766`. Recovery
-is ~60s and uses cached Epic Launcher creds (token auto-auth) — no human at the keyboard.
+**Scheduled tasks are off by default.** A desktop install must not silently create
+ONSTART, reboot, or minute-watchdog tasks. The optional **UEFN-Watchdog** task
+(every 3 min) relaunches UEFN if it crashes or `:1962` stops listening; pass
+`-RegisterWatchdog` (alias `-RegisterStartupTask` / `-HeadlessWorker`) or answer
+**yes** at the interactive prompt. Recovery is ~60s and uses cached Epic Launcher
+creds — only appropriate on a dedicated compile-farm box.
 
-> This exact chain was validated by a controlled crash-test: kill → watchdog relaunch →
-> token auto-auth → `init_unreal` auto-armed both `:8765` relay and `:8766` CU bridge in ~60s.
+Headless compile-farm ONSTART worker tasks are a separate opt-in:
+`client\provision_worker.cmd … /registerstartup` (alias `/headless`).
+
+### Remove already-created tasks
+
+```bat
+schtasks /Delete /TN "UEFN-Watchdog" /F
+schtasks /Delete /TN "UEFN-Compile-Worker" /F
+schtasks /Delete /TN "UEFN-Compile-Worker-Watchdog" /F
+client\remove_scheduled_tasks.cmd
+```
 
 ## Manual PREREQS (one-time, need the desktop / a human)
 The installer can't do these — they require interactive sign-in, hardware, and the UEFN UI.
@@ -118,8 +130,9 @@ The installer is **idempotent** (safe to re-run). It:
    all other keys preserved; backs up to `*.uefnproject.bak` first). This is what makes UEFN
    run `init_unreal.py` at startup.
 6. Runs `npm install` in the uefn-mcp repo.
-7. Renders `uefn-watchdog.cmd` into the pipeline root with **this box's** project/exe/log paths,
-   then registers the **UEFN-Watchdog** scheduled task (every 3 min, current user session).
+7. Renders `uefn-watchdog.cmd` into the pipeline root with **this box's** project/exe/log paths.
+   Does **not** register `UEFN-Watchdog` unless you passed `-RegisterWatchdog` /
+   `-RegisterStartupTask` / `-HeadlessWorker`, or answered yes at the prompt.
 8. Prints a "what's armed" summary.
 
 ### Useful flags
@@ -129,7 +142,8 @@ The installer is **idempotent** (safe to re-run). It:
 | `-SharedScripts` | Also drop the relay + bridge in `-PipelineRoot` for a fleet-shared copy. |
 | `-EditorExe <path>` | UnrealEditorFortnite shipping exe for relaunch (default: standard Epic path). |
 | `-RelayPort` / `-CuPort` | Override `:8765` / `:8766` (also set the matching env vars below). |
-| `-SkipNpm` / `-SkipTask` | Skip node deps / the scheduled task. |
+| `-SkipNpm` / `-SkipTask` | Skip node deps / the scheduled task (`-SkipTask` is the default after VISL-440). |
+| `-RegisterWatchdog` / `-RegisterStartupTask` / `-HeadlessWorker` | Opt-in: register `UEFN-Watchdog` (every 3 min). |
 | `-WhatIf` | Dry run — prints every action, changes nothing. |
 
 Default `EditorExe` (HYDRA / standard install):
@@ -302,7 +316,11 @@ fault.
 ## uefn-mcp env vars
 Register uefn-mcp as **one stdio** MCP server (`node <repo>\index.js`) on the **same box as UEFN**.
 The bootstrap default `<repo>` is `%LOCALAPPDATA%\uefn-mcp`.
-Cloud grounding is included in that process — do **not** add a second `mcpServers` remote
+This process does **not** listen for Streamable HTTP or SSE — `index.js` is stdio only.
+Hosted KB is a Streamable HTTP *client* to `https://uefnmcp.com/mcp`. A LAN HTTP MCP
+server for other agents is the intended compile-farm design and is **not implemented**;
+until it is, SSH-forward the loopback ports (`docs/REMOTE-EDITOR-OVER-SSH.md`).
+Cloud grounding is included in this stdio process — do **not** add a second `mcpServers` remote
 entry for uefnmcp.com. Defaults match this setup; override only for non-default ports/paths:
 
 | Var | Default | Meaning |

@@ -113,6 +113,13 @@ export function listDevices(opts = {}) {
   return runDigestDb(['devices'], opts);
 }
 
+/** Read-only SQL against the same local digest SQLite. No embeddings. */
+export function sqlDigest(query, { limit, ...opts } = {}) {
+  const cmd = ['sql', query];
+  if (limit) cmd.push('--limit', String(limit));
+  return runDigestDb(cmd, opts);
+}
+
 export function discoverDigests(opts = {}) {
   return runDigestDb(['discover'], opts);
 }

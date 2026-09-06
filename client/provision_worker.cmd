@@ -1,10 +1,22 @@
 @echo off
-REM VISL-23: provision THIS Windows box as a client compile worker.
+REM VISL-23 / VISL-440: provision THIS Windows box as a client compile worker.
 REM Canonical client worker lives in THIS repo. Does not install a broker.
 REM
 REM   client\provision_worker.cmd /secret SECRET /broker http://host:8092 /project C:\GameDev\UEFN\MyIsland
 REM
 REM Optional: /gate /mcp /poll /user /digests /start /dryrun
+REM
+REM VISL-440 — scheduled tasks are OPT-IN. Default writes worker.env + run_worker.cmd only.
+REM Desktop UEFN installs must NOT get ONSTART / reboot / minute-watchdog tasks.
+REM Headless compile-farm boxes pass /registerstartup (alias: /headless).
+REM
+REM   /registerstartup   create UEFN-Compile-Worker (ONSTART) + minute watchdog
+REM   /headless          same as /registerstartup
+REM
+REM Remove already-created tasks (any box that was stamped before VISL-440):
+REM   schtasks /Delete /TN "UEFN-Compile-Worker" /F
+REM   schtasks /Delete /TN "UEFN-Compile-Worker-Watchdog" /F
+REM   client\remove_scheduled_tasks.cmd
 setlocal EnableExtensions EnableDelayedExpansion
 set "HERE=%~dp0"
 set "SECRET="
@@ -17,6 +29,7 @@ set "USER="
 set "DIGESTS="
 set "START=0"
 set "DRYRUN=0"
+set "REGISTER=0"
 
 :parse
 if "%~1"=="" goto parsed
@@ -30,6 +43,8 @@ if /I "%~1"=="/user"    (set "USER=%~2" & shift & shift & goto parse)
 if /I "%~1"=="/digests" (set "DIGESTS=%~2" & shift & shift & goto parse)
 if /I "%~1"=="/start"   (set "START=1" & shift & goto parse)
 if /I "%~1"=="/dryrun"  (set "DRYRUN=1" & shift & goto parse)
+if /I "%~1"=="/registerstartup" (set "REGISTER=1" & shift & goto parse)
+if /I "%~1"=="/headless" (set "REGISTER=1" & shift & goto parse)
 echo unknown arg %~1
 exit /b 2
 
@@ -51,6 +66,11 @@ echo MCP_ROOT=%MCP%
 echo GATE_DIR=%GATE%
 echo POLL_SEC=%POLL%
 if not "%DIGESTS%"=="" echo DIGEST_DIR_WIN=%DIGESTS%
+if "%REGISTER%"=="1" (
+  echo REGISTER_STARTUP=yes  ^(UEFN-Compile-Worker ONSTART + 5-min watchdog^)
+) else (
+  echo REGISTER_STARTUP=no   ^(default — no ONSTART / reboot / watchdog tasks^)
+)
 if "%DRYRUN%"=="1" (
   echo dry-run: not writing worker.env or scheduled tasks
   exit /b 0
@@ -76,10 +96,18 @@ if "%DRYRUN%"=="1" (
   echo goto loop
 )
 
-schtasks /Create /F /TN "UEFN-Compile-Worker" /SC ONSTART /RU "%USER%" /TR "\"%HERE%run_worker.cmd\"" /RL LIMITED
-if errorlevel 1 echo WARN: could not register UEFN-Compile-Worker
-schtasks /Create /F /TN "UEFN-Compile-Worker-Watchdog" /SC MINUTE /MO 5 /RU "%USER%" /TR "\"%HERE%run_worker.cmd\"" /RL LIMITED
-if errorlevel 1 echo WARN: could not register UEFN-Compile-Worker-Watchdog
+REM VISL-440: never create ONSTART / reboot / minute tasks unless explicitly asked.
+if "%REGISTER%"=="1" (
+  schtasks /Create /F /TN "UEFN-Compile-Worker" /SC ONSTART /RU "%USER%" /TR "\"%HERE%run_worker.cmd\"" /RL LIMITED
+  if errorlevel 1 echo WARN: could not register UEFN-Compile-Worker
+  schtasks /Create /F /TN "UEFN-Compile-Worker-Watchdog" /SC MINUTE /MO 5 /RU "%USER%" /TR "\"%HERE%run_worker.cmd\"" /RL LIMITED
+  if errorlevel 1 echo WARN: could not register UEFN-Compile-Worker-Watchdog
+) else (
+  echo skipped scheduled tasks. Headless compile-farm: re-run with /registerstartup or /headless.
+  echo remove existing: schtasks /Delete /TN "UEFN-Compile-Worker" /F
+  echo                 schtasks /Delete /TN "UEFN-Compile-Worker-Watchdog" /F
+  echo                 client\remove_scheduled_tasks.cmd
+)
 
 if "%START%"=="1" (
   start "" "%HERE%run_worker.cmd"

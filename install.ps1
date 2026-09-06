@@ -83,7 +83,19 @@
   Forwarded to client\setup.ps1 when -ProjectPath is set.
 
 .PARAMETER SkipTask
-  Forwarded to client\setup.ps1 when -ProjectPath is set.
+  Forwarded to client\setup.ps1 when -ProjectPath is set. Redundant after VISL-440:
+  setup.ps1 no longer registers UEFN-Watchdog unless you opt in.
+
+.PARAMETER RegisterWatchdog
+  Forwarded to client\setup.ps1. Opt-in crash-recovery scheduled task (every 3 min).
+  Desktop installs should leave this off.
+
+.PARAMETER RegisterStartupTask
+  Same as -RegisterWatchdog (VISL-440 name). Forwarded to client\setup.ps1.
+
+.PARAMETER HeadlessWorker
+  Forwarded to client\setup.ps1 as the watchdog opt-in. Does NOT stamp
+  provision_worker.cmd ONSTART tasks — those stay /registerstartup on that script.
 
 .EXAMPLE
   irm https://uefnmcp.com/install.ps1 | iex
@@ -108,7 +120,10 @@ param(
   [string]$EditorExe,
   [int]$RelayPort,
   [int]$CuPort,
-  [switch]$SkipTask
+  [switch]$SkipTask,
+  [switch]$RegisterWatchdog,
+  [switch]$RegisterStartupTask,
+  [switch]$HeadlessWorker
 )
 
 $ErrorActionPreference = 'Stop'
@@ -657,6 +672,9 @@ if ($ProjectPath -and -not $SkipSetup) {
     if ($PSBoundParameters.ContainsKey('RelayPort')) { $setupArgs.RelayPort = $RelayPort }
     if ($PSBoundParameters.ContainsKey('CuPort')) { $setupArgs.CuPort = $CuPort }
     if ($SkipTask) { $setupArgs.SkipTask = $true }
+    if ($RegisterWatchdog) { $setupArgs.RegisterWatchdog = $true }
+    if ($RegisterStartupTask) { $setupArgs.RegisterStartupTask = $true }
+    if ($HeadlessWorker) { $setupArgs.HeadlessWorker = $true }
     if ($WhatIfPreference) { $setupArgs.WhatIf = $true }
     Info "client\setup.ps1 -ProjectPath $ProjectPath"
     & $setup @setupArgs

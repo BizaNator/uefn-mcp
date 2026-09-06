@@ -12,7 +12,8 @@
     * Python deps                 (pyautogui + pillow into a real system/conda python)
     * Project flag                (pythonExperimental.bEnablePythonForProject = true)
     * uefn-mcp node deps          (npm install)
-    * Crash-recovery watchdog     (uefn-watchdog.cmd + UEFN-Watchdog scheduled task, every 3 min)
+    * Crash-recovery watchdog     (uefn-watchdog.cmd is always rendered; the UEFN-Watchdog
+                                  scheduled task is OPT-IN only — VISL-440)
 
   ALL THREE runtime scripts land in <Project>\Content\Python\, which is also the second
   entry in init_unreal.py's search order (env override -> in-project -> pipeline root).
@@ -22,7 +23,8 @@
   the two agreed only by coincidence on one box, and disagreed SILENTLY everywhere else.
 
   After this runs, a SINGLE UEFN launch auto-arms :1962 (Verse build), :8765 (relay) and
-  :8766 (CU bridge); the watchdog self-heals crashes (~60s) using cached Epic creds.
+  :8766 (CU bridge). Crash-recovery scheduled tasks are NOT created unless you pass
+  -RegisterWatchdog / -RegisterStartupTask, or answer yes at the interactive prompt.
   Verify with:  client\doctor.ps1 -ProjectPath <same path>
 
 .PARAMETER ProjectPath
@@ -53,7 +55,16 @@
 .PARAMETER CuPort      Default 8766   (Computer-Use bridge)
 
 .PARAMETER SkipNpm     Skip the npm install step.
-.PARAMETER SkipTask    Skip creating/updating the UEFN-Watchdog scheduled task.
+.PARAMETER SkipTask    Do not register the UEFN-Watchdog scheduled task (this is the default).
+.PARAMETER RegisterWatchdog
+  Opt-in: create/update the UEFN-Watchdog scheduled task (every 3 min). Desktop
+  installs should leave this off. Alias: -RegisterStartupTask.
+.PARAMETER RegisterStartupTask
+  Same as -RegisterWatchdog (VISL-440 name).
+.PARAMETER HeadlessWorker
+  Same as -RegisterWatchdog. Use on a dedicated compile-farm box that should
+  self-heal the editor. Does not register ONSTART compile-worker tasks —
+  those are provision_worker.cmd /registerstartup only.
 
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File client\setup.ps1 -ProjectPath C:\GameDev\UEFN\MyIsland
@@ -77,7 +88,10 @@ param(
   [switch]$SharedScripts,
   [string]$SharedScriptsRoot,
   [switch]$SkipNpm,
-  [switch]$SkipTask
+  [switch]$SkipTask,
+  [switch]$RegisterWatchdog,
+  [switch]$RegisterStartupTask,
+  [switch]$HeadlessWorker
 )
 
 $ErrorActionPreference = 'Stop'
@@ -365,21 +379,60 @@ if ($PSCmdlet.ShouldProcess($wdDst, "render uefn-watchdog.cmd")) {
 }
 
 # ---------------------------------------------------------------------------
-# Scheduled task: UEFN-Watchdog every 3 minutes, interactive session
+# Scheduled task: UEFN-Watchdog every 3 minutes — OPT-IN only (VISL-440)
+#
+# Default desktop install / first-run must NOT silently arm crash-recovery.
+# Register only when the operator passed -RegisterWatchdog / -RegisterStartupTask
+# / -HeadlessWorker, or answered yes at an interactive prompt. -SkipTask is
+# kept as an explicit no-op for older docs and install.ps1 forwarding.
 # ---------------------------------------------------------------------------
-Step "Register UEFN-Watchdog scheduled task (every 3 min)"
+Step "UEFN-Watchdog scheduled task (opt-in)"
 
+$wantTask = $false
 if ($SkipTask) {
-  Info "skipped (-SkipTask)"
-} elseif ($PSCmdlet.ShouldProcess('UEFN-Watchdog', "schtasks create /every 3 min")) {
-  # Re-creatable: /F overwrites an existing definition. Runs in the current
-  # interactive session so the relaunched editor + bridge see the desktop.
-  $tr = '"' + $wdDst + '"'
-  & schtasks /Create /TN "UEFN-Watchdog" /TR $tr /SC MINUTE /MO 3 /RL LIMITED /F
-  if ($LASTEXITCODE -eq 0) { Ok "scheduled task UEFN-Watchdog (every 3 min)" }
-  else { Warn "schtasks returned $LASTEXITCODE — create the task manually (see SETUP.md)." }
+  Info "skipped (-SkipTask). Default is also skip. Remove an existing task with:"
+  Info '  schtasks /Delete /TN "UEFN-Watchdog" /F'
+  Info '  client\remove_scheduled_tasks.cmd'
+} elseif ($RegisterWatchdog -or $RegisterStartupTask -or $HeadlessWorker) {
+  $wantTask = $true
+  Info "opt-in flag set (-RegisterWatchdog / -RegisterStartupTask / -HeadlessWorker)"
 } else {
-  Info "(WhatIf) would: schtasks /Create /TN UEFN-Watchdog /TR `"$wdDst`" /SC MINUTE /MO 3 /RL LIMITED /F"
+  $interactive = $false
+  try {
+    $interactive = [Environment]::UserInteractive -and -not [Console]::IsInputRedirected
+  } catch {
+    $interactive = $false
+  }
+  if ($interactive -and -not $WhatIfPreference) {
+    Write-Host ''
+    Write-Host '  Desktop installs should NOT register a crash-recovery scheduled task.' -ForegroundColor Yellow
+    Write-Host '  Headless / compile-farm boxes that should relaunch UEFN after a crash can opt in.' -ForegroundColor Yellow
+    $ans = Read-Host '  Register UEFN-Watchdog (every 3 min, relaunches the editor)? [y/N]'
+    if ($ans -match '^(y|yes)$') {
+      $wantTask = $true
+      Info 'operator said yes'
+    } else {
+      Info 'operator said no / default N — no scheduled task'
+    }
+  } else {
+    Info "skipped (default). Pass -RegisterWatchdog to arm crash recovery."
+    Info 'Remove an already-created task: schtasks /Delete /TN "UEFN-Watchdog" /F'
+  }
+}
+
+if ($wantTask) {
+  if ($PSCmdlet.ShouldProcess('UEFN-Watchdog', "schtasks create /every 3 min")) {
+    # Re-creatable: /F overwrites an existing definition. Runs in the current
+    # interactive session so the relaunched editor + bridge see the desktop.
+    $tr = '"' + $wdDst + '"'
+    & schtasks /Create /TN "UEFN-Watchdog" /TR $tr /SC MINUTE /MO 3 /RL LIMITED /F
+    if ($LASTEXITCODE -eq 0) { Ok "scheduled task UEFN-Watchdog (every 3 min)" }
+    else { Warn "schtasks returned $LASTEXITCODE — create the task manually (see SETUP.md)." }
+  } else {
+    Info "(WhatIf) would: schtasks /Create /TN UEFN-Watchdog /TR `"$wdDst`" /SC MINUTE /MO 3 /RL LIMITED /F"
+  }
+} elseif ($WhatIfPreference -and -not $SkipTask -and -not ($RegisterWatchdog -or $RegisterStartupTask -or $HeadlessWorker)) {
+  Info "(WhatIf) would NOT create UEFN-Watchdog (default). Pass -RegisterWatchdog to opt in."
 }
 
 # ---------------------------------------------------------------------------
@@ -391,7 +444,9 @@ Write-Host @"
     * arms the in-editor relay      -> 127.0.0.1:$RelayPort   (run_editor_python, unreal API)
     * spawns the Computer-Use bridge -> 127.0.0.1:$CuPort   (cu_screenshot / cu_click / ...)
   The editor itself hosts the Verse Workflow Server -> 127.0.0.1:1962 (compile_project / push_verse_changes).
-  The UEFN-Watchdog task self-heals crashes every 3 min (relaunch ~60s, token auto-auth from cached Epic creds).
+  Scheduled crash-recovery is OFF by default (VISL-440). Opt in with -RegisterWatchdog.
+  Remove an existing task: schtasks /Delete /TN "UEFN-Watchdog" /F
+    or client\remove_scheduled_tasks.cmd
 
   ONE stdio MCP server (node <repo>\index.js) — cloud grounding is included.
   Do NOT add a second mcpServers remote entry for uefnmcp.com.
