@@ -525,7 +525,8 @@ describe('setup.ps1 project-arm contract', () => {
     assert.match(setup, /\.cursor\\mcp\.json/);
     assert.match(setup, /Epic-enforced authored \/ import root/);
     assert.match(setup, /do not import assets into Verse/i);
-    assert.doesNotMatch(setup, /ONSTART/);
+    assert.match(setup, /Does not register ONSTART/);
+    assert.doesNotMatch(setup, /schtasks[^\n]*ONSTART/);
   });
 });
 
