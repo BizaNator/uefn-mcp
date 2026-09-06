@@ -4,6 +4,9 @@ Written 2026-06-16 to settle "wait, how many Verse/UEFN MCPs do we have and why?
 so nobody has to reverse-engineer it again. If you're an agent assigned to work on
 any of these, read this first.
 
+**Current onboard:** [AGENTS.md](../AGENTS.md). This page is lineage. Hosted KB
+is now VerseIsland (`https://uefnmcp.com/mcp`), not in-process verse-cortex.
+
 ## TL;DR
 There is **one tool that became three**. The original `verse-mcp` (a monolith) was
 **split** into:

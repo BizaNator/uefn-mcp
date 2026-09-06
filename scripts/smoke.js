@@ -129,6 +129,7 @@ const EXPECTED_TOOLS = [
   'list_modules',
   'validate_symbol',
   'list_devices',
+  'query_digest_sql',
   'search_hosted_kb',
   'call_hosted_mcp',
   'client_status',

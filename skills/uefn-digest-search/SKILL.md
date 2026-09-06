@@ -1,0 +1,87 @@
+---
+name: uefn-digest-search
+description: Search the local unified UEFN digest SQLite (Fortnite / Verse / UnrealEngine / Assets) with SQL exact lookup, and know that embedding/vector search over that same DB is not implemented here — semantic "how do I" goes to search_hosted_kb after OAuth. Use when an agent needs to verify a Verse symbol exists on THIS editor, run read-only SQL against digest.sqlite, or explain local vs hosted search.
+---
+
+# Local digest search (client)
+
+Exact existence against **this machine’s** live `*.digest.verse` files. Built
+on first use into one SQLite. Never packed. Never Vectorize.
+
+Canon in every response: *the digest says what EXISTS; the compiler says how
+to SPELL it.* A miss is not proof of absence.
+
+## Same DB, two search kinds
+
+| Kind | Status in this repo | How |
+|------|---------------------|-----|
+| SQL / substring | **Implemented** | `search_digest`, `get_symbol`, `query_digest_sql`, `client/local_digest_db.py` |
+| Embedding / vector over that SQLite | **Not implemented** | No embedding column, no vec0/FTS table. Do not invent one in a hurry. |
+| Semantic “how do I” | **Hosted** | `search_hosted_kb` → VerseIsland Vectorize. OAuth once. |
+
+Intended later (gap, not a promise): if local vectors land, they belong in
+**this same** `digest.sqlite` (or a sidecar next to it), rebuilt from the
+same four digests — not a second corpus and not a packed model.
+
+## Digests (unified Epic / Unreal / Fortnite / Assets)
+
+| Digest | Clock | Typical path |
+|--------|--------|----------------|
+| `Fortnite.digest.verse` | UEFN update (cold) | `%LOCALAPPDATA%\UnrealEditorFortnite\Saved\VerseProject\…` |
+| `Verse.digest.verse` | UEFN update (cold) | same tree |
+| `UnrealEngine.digest.verse` | UEFN update (cold) | same tree |
+| `Assets.digest.verse` | compile/import (hot, **per project**) | `…\VerseProject\<P>\<P>-Assets\Assets.digest.verse` |
+
+Never read `<P>-Published-Assets` (permanent blank). Hash-settle before parse.
+
+Env: `UEFN_DIGEST_DIR`, `UEFN_PROJECT_NAME`, `UEFN_DIGEST_DB` (default
+`%LOCALAPPDATA%\uefn-mcp\digest.sqlite`), `UEFN_DIGEST_PYTHON`.
+
+Schema (authoritative in `client/local_digest_db.py`):
+
+```sql
+-- members: digest, project, fqn, name, kind, parent, signature, source_path, build_label
+-- meta:    digest, project, source_path, build_label, content_hash, member_count, indexed_at
+```
+
+## MCP tools (this stdio server)
+
+- `search_digest` — LIKE on name / fqn / signature
+- `get_symbol` / `list_members` / `list_modules` / `validate_symbol` / `list_devices`
+- `query_digest_sql` — one read-only `SELECT` / `WITH` / `EXPLAIN` / limited `PRAGMA`
+
+## Scripts
+
+From repo root (Node wrapper → the same Python):
+
+```bash
+node skills/uefn-digest-search/scripts/digest.mjs search button_device --limit 10
+node skills/uefn-digest-search/scripts/digest.mjs get button_device
+node skills/uefn-digest-search/scripts/digest.mjs sql "SELECT digest, name, kind FROM members WHERE name LIKE '%button%' LIMIT 10"
+node skills/uefn-digest-search/scripts/digest.mjs discover
+```
+
+Direct:
+
+```bash
+python client/local_digest_db.py --project MyIsland search button_device
+python client/local_digest_db.py sql "SELECT COUNT(*) AS n FROM members"
+```
+
+Writes (`DELETE`, `INSERT`, `UPDATE`) are refused by the `sql` command.
+
+## Hosted vector (not this DB)
+
+After Connect/OAuth ([uefn-mcp-setup](../uefn-mcp-setup/SKILL.md)):
+
+- `search_hosted_kb` — semantic / guides / corpus
+- `call_hosted_mcp` — other hosted tools
+
+Do not implement Vectorize, do not ship hosted skills, do not add a second
+`mcpServers` remote entry. See VerseIsland `docs/UEFNMCP-SPLIT.md`.
+
+## References
+
+- `client/local_digest_db.py`, `src/digest-db.js`, `src/server.js` (digest tools)
+- [AGENTS.md](../../AGENTS.md), [README.md](../../README.md) (Local digest search)
+- Tests: `test/digest-db.test.js`

@@ -1,0 +1,42 @@
+# CLAUDE.md
+
+Onboard for Claude Code / Claude Desktop working in **BizaNator/uefn-mcp**.
+
+This is the **client** half of UEFNMCP. Read [AGENTS.md](AGENTS.md) first —
+architecture, install, digest SQLite, skill rules, and the VISL-440 task
+opt-in. Do not duplicate hosted/server work from
+[BiloxiStudios/VerseIsland](https://github.com/BiloxiStudios/VerseIsland)
+(`docs/UEFNMCP-SPLIT.md`, workers, `auth.uefnmcp.com`).
+
+## Quick commands
+
+```bash
+npm install
+npm test
+npm run test:unit
+npm run smoke:offline
+npm run print-mcp-config
+npm run doctor -- -ProjectPath <island>
+```
+
+Windows first-run: `irm https://uefnmcp.com/install.ps1 | iex` then one stdio
+`mcpServers` entry pointing at `index.js`. First hosted call opens a browser
+(OAuth). Do not set `HOSTED_MCP_KEY` unless this is CI.
+
+## Non-negotiables
+
+- Default install does **not** create `UEFN-Watchdog` or
+  `UEFN-Compile-Worker` scheduled tasks. Opt in only
+  (`-RegisterWatchdog` / `provision_worker.cmd /registerstartup`).
+- Desktop MCP is **stdio**. This repo has no HTTP/SSE server. Hosted KB is
+  a Streamable HTTP *client* to `https://uefnmcp.com/mcp`.
+- Client skills in `skills/` teach public editor tools. Hosted KB stays on
+  uefnmcp.com via `search_hosted_kb`. Do not vendor server skills here.
+- Local digests → SQLite (`search_digest` / `query_digest_sql`). No local
+  embeddings. Semantic search is hosted.
+
+## Skills
+
+- [skills/uefn-mcp-setup/SKILL.md](skills/uefn-mcp-setup/SKILL.md) — install / Connect / doctor
+- [skills/uefn-digest-search/SKILL.md](skills/uefn-digest-search/SKILL.md) — local SQL + hosted vector
+- [skills/uefn-extend-tools/SKILL.md](skills/uefn-extend-tools/SKILL.md) — add a CLIENT tool

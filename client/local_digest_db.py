@@ -720,6 +720,50 @@ def validate_symbol(conn, name: str, project: str = "") -> dict:
     return envelope(conn, out, project=project)
 
 
+def run_readonly_sql(conn, query: str, limit: int = 50) -> dict:
+    """Run one SELECT / WITH query against the same digest SQLite.
+
+    Write statements are refused. This is the local SQL surface over the
+    unified Fortnite / Verse / UnrealEngine / Assets index. There is no
+    embedding or vector table in this DB — semantic search is hosted
+    (search_hosted_kb).
+    """
+    q = (query or "").strip().rstrip(";")
+    if not q:
+        raise ValueError("empty SQL")
+    if ";" in q:
+        raise ValueError("one statement only")
+    head = q.lstrip().split(None, 1)[0].upper()
+    if head not in ("SELECT", "WITH", "EXPLAIN", "PRAGMA"):
+        raise ValueError(
+            f"read-only SQL only (SELECT / WITH / EXPLAIN / PRAGMA), not {head}"
+        )
+    if head == "PRAGMA" and not re.match(r"(?i)^pragma\s+(table_info|index_list)\b", q):
+        raise ValueError("PRAGMA limited to table_info / index_list")
+    capped = max(1, min(int(limit), 200))
+    cur = conn.execute(q)
+    cols = [d[0] for d in (cur.description or [])]
+    rows = []
+    truncated = False
+    for i, row in enumerate(cur):
+        if i >= capped:
+            truncated = True
+            break
+        rows.append({cols[j]: row[j] for j in range(len(cols))})
+    return envelope(conn, {
+        "sql": q,
+        "columns": cols,
+        "count": len(rows),
+        "truncated": truncated,
+        "rows": rows,
+        "vector": False,
+        "note": (
+            "SQL over local digest.sqlite. No embeddings in this DB. "
+            "Semantic / vector search is hosted: search_hosted_kb."
+        ),
+    })
+
+
 def list_devices(conn, project: str = "") -> dict:
     rows = [dict(r) for r in conn.execute(
         "SELECT digest, project, fqn, name, kind, parent, signature, source_path, build_label "
@@ -788,6 +832,9 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("name")
     sub.add_parser("devices")
     sub.add_parser("discover")
+    s = sub.add_parser("sql")
+    s.add_argument("query")
+    s.add_argument("--limit", type=int, default=50)
 
     args = p.parse_args(argv)
 
@@ -829,6 +876,11 @@ def main(argv: list[str] | None = None) -> int:
             out = validate_symbol(conn, args.name, args.project or "")
         elif args.cmd == "devices":
             out = list_devices(conn, args.project or "")
+        elif args.cmd == "sql":
+            try:
+                out = run_readonly_sql(conn, args.query, args.limit)
+            except ValueError as e:
+                out = {"ok": False, "error": str(e)}
         else:
             out = {"error": f"unknown cmd {args.cmd}"}
         json.dump(out, sys.stdout, indent=2)

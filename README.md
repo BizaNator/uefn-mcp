@@ -2,6 +2,8 @@
 
 **Client-side** [Model Context Protocol](https://modelcontextprotocol.io/) package for Unreal Editor for Fortnite. It runs **on the user's machine** (stdio MCP): Verse compile, editor inject, log triage, local digest SQLite verify, and a local compile worker that polls a broker **outbound**.
 
+Agent onboard: **[AGENTS.md](AGENTS.md)** (Claude: [CLAUDE.md](CLAUDE.md)). Hosted split: BiloxiStudios/VerseIsland `docs/UEFNMCP-SPLIT.md`.
+
 This repo is **not** a Cloudflare Worker and does **not** host Vectorize, metering, or the Verse Island corpus. Those live in **BiloxiStudios/VerseIsland** (`mcp-server`, `uefnmcp-connector`, `vi-site-worker`).
 
 | This repo (UEFN MCP) | Verse Island (hosted) |
@@ -45,7 +47,7 @@ Every MCP tool, skill, and `client/` script is classified here. **CLIENT** stays
 | `cu_screenshot` `cu_click` `cu_move` `cu_type` `cu_key` `cu_hotkey` `cu_scroll` `cu_drag` | CLIENT | Desktop CU bridge `:8766` |
 | `session_control` | CLIENT | Start / stop / refresh a playtest |
 | `render_device_thumbnail` `capture_device_details_panel` | CLIENT | Capture locally; NAS copy is optional outbound, not required |
-| `search_digest` `get_symbol` `list_members` `list_modules` `validate_symbol` `list_devices` | CLIENT | **VISL-277** local SQLite from this install’s digests |
+| `search_digest` `get_symbol` `list_members` `list_modules` `validate_symbol` `list_devices` `query_digest_sql` | CLIENT | **VISL-277** local SQLite from this install’s digests. SQL exact / read-only SELECT. No local embeddings. |
 | `client_status` | CLIENT | Setup-skill verification packed as a tool |
 | `search_hosted_kb` `call_hosted_mcp` | SERVER client | **VISL-128 / VISL-432** HTTP client. `HOSTED_MCP_URL` defaults to `https://uefnmcp.com/mcp`. Sign in once via the system browser; `HOSTED_MCP_KEY` is a CI/override. |
 
@@ -53,9 +55,14 @@ Every MCP tool, skill, and `client/` script is classified here. **CLIENT** stays
 
 | Skill | Side | Notes |
 |-------|------|--------|
-| `skills/uefn-mcp-setup` | CLIENT | Procedure. Verification is also `client_status`. |
+| `skills/uefn-mcp-setup` | CLIENT | Install / Connect / doctor. Scripts under `skills/uefn-mcp-setup/scripts/`. |
+| `skills/uefn-digest-search` | CLIENT | Local Fortnite/Verse/UnrealEngine/Assets SQLite + SQL. Hosted vector via `search_hosted_kb`. |
+| `skills/uefn-extend-tools` | CLIENT | How to add a CLIENT `server.tool` without shipping hosted skills. |
 | `skills/uefn-scene-building` | CLIENT workflow | Uses existing editor/CU tools. Corpus/article attach is Verse Island, not this package. |
 | `skills/epic-valkyrie-mcp` | CLIENT | Complementary Epic Valkyrie MCP (v42.00): port trap, `@editable` wiring, UMG, playtests. |
+
+Client skills teach **public editor tools**. Proprietary hosted/server skills stay on
+uefnmcp.com (OAuth / `search_hosted_kb`). Do not vendor VerseIsland skill packs here.
 
 ### `client/` scripts (local compile farm — not a hosted tool pack)
 
@@ -66,7 +73,8 @@ Every MCP tool, skill, and `client/` script is classified here. **CLIENT** stays
 | `canary_verdict.py` `test_canary_verdict.py` | CLIENT | Honest-compile canary (shared verdict core) |
 | `local_digest_db.py` | CLIENT | **VISL-277** digest parse + SQLite (build on the box, never pack) |
 | `compile_worker.py` `compile_worker.cmd` | CLIENT | **VISL-85** outbound poll `GET /work`, local compile, `POST` result |
-| `provision_worker.cmd` | CLIENT | **VISL-23** stamp a new build VM as a worker (not the broker) |
+| `provision_worker.cmd` | CLIENT | **VISL-23** stamp a new build VM as a worker (not the broker). **VISL-440:** ONSTART tasks only with `/registerstartup` or `/headless`. |
+| `remove_scheduled_tasks.cmd` | CLIENT | Delete `UEFN-Watchdog` / `UEFN-Compile-Worker` / `UEFN-Compile-Worker-Watchdog` |
 | Digest `POST /digests` from the worker | CLIENT outbound | **VISL-6** — worker uploads; broker is Verse Island |
 | Compile **broker**, Vectorize, `vi-site-worker`, metering | SERVER | Verse Island. Not shipped here. Duplicate `client/` copies on Verse Island are out of scope for this PR. |
 
@@ -100,7 +108,27 @@ If OAuth is not live yet (hosted discovery returns 503 / `OAUTH_KV` missing), ho
 
 Cloud-only (no UEFN, connect the MCP client straight to `https://uefnmcp.com/mcp`) is optional/advanced — you lose compile and editor tools.
 
+**This process does not serve MCP over the network.** `index.js` is stdio only
+(`StdioServerTransport`). Streamable HTTP in this repo is the *client* to
+uefnmcp.com. A Streamable HTTP **server** for compile-farm / multi-agent LAN
+access is the intended design and is **not implemented** — do not silently
+start SSE. Until it exists, SSH-forward the editor loopback ports
+([docs/REMOTE-EDITOR-OVER-SSH.md](docs/REMOTE-EDITOR-OVER-SSH.md)).
+
 Do **not** import Vectorize into this process.
+
+### Scheduled tasks (opt-in)
+
+Default `install.ps1` / `client/setup.ps1` / `provision_worker.cmd` create **no**
+ONSTART, reboot, or minute-watchdog tasks. Opt in with `-RegisterWatchdog` /
+`/registerstartup`. Remove leftovers:
+
+```bat
+schtasks /Delete /TN "UEFN-Watchdog" /F
+schtasks /Delete /TN "UEFN-Compile-Worker" /F
+schtasks /Delete /TN "UEFN-Compile-Worker-Watchdog" /F
+client\remove_scheduled_tasks.cmd
+```
 
 ---
 
@@ -122,7 +150,7 @@ table of which server to use for which job.
 
 `client/` installs and runs **on a Windows UEFN box** (the internal build machine is called HYDRA; that is ops context, not this folder's name):
 
-1. One-shot `setup.ps1` arms `:1962` / `:8765` / `:8766` + watchdog.
+1. One-shot `setup.ps1` arms `:1962` / `:8765` / `:8766`. Watchdog **task** is opt-in (`-RegisterWatchdog`).
 2. `compile_worker.py` (VISL-85) polls a **broker** outbound (`BROKER_URL` + `BROKER_SECRET`). Nothing connects into the build machine.
 3. On a job it writes scratch Verse and runs `scripts/compile-once.mjs` against the **local** editor.
 4. Optional `DIGEST_DIR_WIN` → outbound `POST /digests` (VISL-6).
@@ -212,6 +240,11 @@ Built on first use from the live install — **never packed** (a packed DB reint
 | `Assets.digest.verse` | compile/import (hot, **per project**) | `%LOCALAPPDATA%\UnrealEditorFortnite\Saved\VerseProject\<P>\<P>-Assets\Assets.digest.verse` |
 
 **Never** read `<P>-Published-Assets` (permanent 316-byte blank). Hash-settle (blake2b, two samples) before parsing — Assets is written in-place.
+
+Read-only SQL against the same DB: MCP `query_digest_sql`, or
+`python client/local_digest_db.py sql "SELECT …"`. There is **no** local
+embedding / vector index on this SQLite — semantic search is hosted
+(`search_hosted_kb`). See [skills/uefn-digest-search](skills/uefn-digest-search/SKILL.md).
 
 Canon in every response: *the digest says what EXISTS; the compiler says how to SPELL it.* A miss is not proof of absence.
 
@@ -314,24 +347,28 @@ mtimes on disk rather than by the dirty flag.
 
 ```
 uefn-mcp/
+  AGENTS.md / CLAUDE.md       # Agent onboard (client vs VerseIsland)
   install.ps1                 # Workstation bootstrap (site one-liner: irm …/install.ps1 | iex)
   install.cmd                 # Thin wrapper for install.ps1
   index.js                    # stdio entry — createUeFnMcpServer()
   src/server.js               # All MCP tool registration
   src/digest-db.js            # Node wrapper → client/local_digest_db.py
-  src/hosted-mcp-client.js    # Thin HTTP client to hosted /mcp (default uefnmcp.com)
+  src/hosted-mcp-client.js    # Thin Streamable HTTP *client* to hosted /mcp
   src/hosted-mcp-oauth.js     # VISL-432 first-run OAuth 2.1 + PKCE + token store
   src/client-status.js         # Setup verification tool
   src/get-selected-actors.js   # One file per editor/library tool (plus siblings)
   client/
     local_digest_db.py        # VISL-277 SQLite index (client canonical)
     compile_worker.py         # VISL-85 outbound compile farm
-    provision_worker.cmd      # VISL-23 worker-only provision
+    provision_worker.cmd      # VISL-23 worker-only provision (ONSTART opt-in)
+    remove_scheduled_tasks.cmd
     SETUP.md
   scripts/
     print-mcp-config.mjs      # mcpServers JSON + self-contained paste-to-agent (used by install.ps1)
   skills/
-    uefn-mcp-setup/
+    uefn-mcp-setup/           # install / Connect / doctor
+    uefn-digest-search/       # local SQL; hosted vector
+    uefn-extend-tools/        # add a CLIENT tool
     uefn-scene-building/
     epic-valkyrie-mcp/
 ```

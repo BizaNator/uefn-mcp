@@ -1,0 +1,214 @@
+# AGENTS.md — uefn-mcp (client)
+
+This repo is the **on-machine UEFN MCP client**. Any agent cloning it should
+be able to install, connect, verify, search local digests, and extend client
+tools without tribal knowledge.
+
+Hosted knowledge, Vectorize, metering, OpenAuth, and Cloudflare Workers live
+in **BiloxiStudios/VerseIsland**. Do not implement those here. Do not copy
+server secrets or hosted skill packs into this package.
+
+| Side | Repo | Role |
+|------|------|------|
+| **CLIENT** (this repo) | [BizaNator/uefn-mcp](https://github.com/BizaNator/uefn-mcp) | stdio MCP next to UEFN: compile, editor inject, logs, local digest SQLite, outbound compile worker |
+| **HOSTED** | [BiloxiStudios/VerseIsland](https://github.com/BiloxiStudios/VerseIsland) | `https://uefnmcp.com/mcp` Streamable HTTP MCP, site, auth, Vectorize KB |
+
+Cross-links on the hosted side (do not duplicate internals here):
+
+- `docs/UEFNMCP-SPLIT.md` — client vs server seam
+- VerseIsland workers / Workers Builds / `auth.uefnmcp.com` — deploy and OAuth
+- Hosted tools stay server-side; this client reaches them via `search_hosted_kb` / `call_hosted_mcp`
+
+Claude Code: also read [CLAUDE.md](CLAUDE.md) (same onboard, shorter).
+
+---
+
+## Build, test, update
+
+```bash
+npm install
+npm test                    # syntax + real tool registration + optional pings
+npm run test:unit           # digest / hosted-client / worker / installer guards
+npm run smoke:offline       # syntax + tool registration only
+npm run print-mcp-config    # mcpServers JSON + paste-to-agent brief
+```
+
+Windows workstation bootstrap (public script, private checkout):
+
+```powershell
+irm https://uefnmcp.com/install.ps1 | iex
+```
+
+Requires Node 18+, GitHub access to this private repo (`gh auth login`), and
+UEFN for editor channels. Default checkout: `%LOCALAPPDATA%\uefn-mcp`.
+
+**Publish / extend the client product:** this package is not npm-published.
+Ship by merging to `main` and re-running the installer (`gh repo sync` /
+`install.ps1`) on the UEFN box. The site one-liner is this repo's
+`install.ps1` mirrored to `https://uefnmcp.com/install.ps1` by VerseIsland —
+do not edit the hosted mirror from here.
+
+---
+
+## Architecture (verified in this tree)
+
+```
+MCP host (Cursor / Claude)
+    │  stdio  — ONE server: node index.js
+    ▼
+uefn-mcp (this process, on the UEFN machine)
+    │  compile / editor / CU / logs / local digest SQL
+    │
+    │  HTTP  POST JSON-RPC  (Streamable HTTP *client*)
+    ▼
+HOSTED_MCP_URL  (default https://uefnmcp.com/mcp)
+    Authorization: Bearer <OAuth access token or HOSTED_MCP_KEY>
+```
+
+**What this process actually speaks**
+
+| Path | Transport | Where |
+|------|-----------|--------|
+| Desktop MCP (Cursor / Claude → this repo) | **stdio** (`StdioServerTransport` in `index.js`) | Implemented. Default. Loopback-only editor channels (`:1962` / `:8765` / `:8766`). |
+| This repo → hosted KB | **Streamable HTTP MCP client** (`src/hosted-mcp-client.js`) | Implemented. Accepts JSON or `text/event-stream` *responses*. |
+| This repo as a network MCP server | Streamable HTTP **server** | **Not implemented.** `index.js` has no HTTP/SSE listen path. |
+| Silent SSE server for multi-agent LAN | SSE | **Not implemented and not desired.** |
+
+**Intended design if a compile-farm or other agents need network MCP:** add an
+explicit Streamable HTTP server mode (opt-in, bind/auth documented) — not a
+silent SSE listener, and not scheduled-task auto-start. Until that exists,
+remote editor access is SSH-forward the three loopback ports
+([docs/REMOTE-EDITOR-OVER-SSH.md](docs/REMOTE-EDITOR-OVER-SSH.md)) and keep
+stdio on the agent host.
+
+Do **not** add a second `mcpServers` remote entry for `uefnmcp.com`. Cloud
+grounding rides on this same stdio process.
+
+---
+
+## Scheduled tasks (VISL-440) — opt-in only
+
+Default `install.ps1` / `client\setup.ps1` / `provision_worker.cmd` **must not**
+create ONSTART, reboot, or minute-watchdog tasks.
+
+| Task | Created by | When |
+|------|------------|------|
+| `UEFN-Watchdog` (every 3 min) | `client\setup.ps1` | `-RegisterWatchdog` / `-RegisterStartupTask` / `-HeadlessWorker`, or interactive **yes** |
+| `UEFN-Compile-Worker` (ONSTART) | `client\provision_worker.cmd` | `/registerstartup` or `/headless` |
+| `UEFN-Compile-Worker-Watchdog` (every 5 min) | same | same flags |
+
+Remove leftover tasks from older stamps:
+
+```bat
+schtasks /Delete /TN "UEFN-Watchdog" /F
+schtasks /Delete /TN "UEFN-Compile-Worker" /F
+schtasks /Delete /TN "UEFN-Compile-Worker-Watchdog" /F
+client\remove_scheduled_tasks.cmd
+```
+
+`npm run doctor` reports these as info/warn; presence is not a hard fault
+(compile-farm boxes opt in).
+
+---
+
+## Connect / OAuth
+
+1. Register **one** stdio server: `node <checkout>/index.js` with
+   `HOSTED_MCP_URL=https://uefnmcp.com/mcp` and the `UEFN_*` project env
+   (`npm run print-mcp-config` prints the JSON).
+2. First `search_hosted_kb` / `call_hosted_mcp` opens the system browser
+   (MCP OAuth 2.1 + PKCE). Loopback:
+   `http://127.0.0.1:<ephemeral-port>/callback`.
+3. Tokens land under the user profile (`HOSTED_MCP_OAUTH_STORE`), not this git
+   repo. `HOSTED_MCP_KEY` (`uefn_sk_*`) is CI/override only.
+4. Arm the editor: `client\setup.ps1 -ProjectPath <island>` then launch UEFN.
+5. Verify: `client_status`, then `npm run doctor -- -ProjectPath <island>`.
+
+Skill: [skills/uefn-mcp-setup/SKILL.md](skills/uefn-mcp-setup/SKILL.md).
+
+---
+
+## Local digest SQLite (VISL-277)
+
+Unified index of this install’s **Fortnite / Verse / UnrealEngine / Assets**
+`*.digest.verse` files. Built on first use. **Never packed.**
+
+- CLI: `python client/local_digest_db.py search button_device`
+- Read-only SQL: `python client/local_digest_db.py sql "SELECT name, kind FROM members WHERE name LIKE '%button%' LIMIT 10"`
+- MCP: `search_digest`, `get_symbol`, `list_members`, `list_modules`,
+  `validate_symbol`, `list_devices`, `query_digest_sql`
+
+**Embeddings / vector search over this same DB:** not implemented. The schema
+is `members` + `meta` only (no vec0 / FTS / embedding column). Semantic
+“how do I” is hosted Vectorize via `search_hosted_kb`. Do not import
+VerseIsland Vectorize into this process. Intended later work, if any, would
+add an optional local embedding table *in this same SQLite* — not a second
+corpus and not a packed model.
+
+Skill: [skills/uefn-digest-search/SKILL.md](skills/uefn-digest-search/SKILL.md).
+
+---
+
+## Skills — client only, no hosted pack
+
+`skills/` in this repo teach **public editor / install / digest** workflows.
+They are the secure distribution path for agent knowledge in this package:
+
+- Checked into git, reviewable, no secrets.
+- They call tools this process already exposes.
+- They do **not** ship proprietary hosted/server skills, corpus prompts, or
+  Vectorize internals. Hosted KB stays on `uefnmcp.com` behind OAuth;
+  agents use `search_hosted_kb` / `call_hosted_mcp` after sign-in.
+
+| Skill | Use |
+|-------|-----|
+| [skills/uefn-mcp-setup](skills/uefn-mcp-setup/SKILL.md) | Install, Connect, doctor |
+| [skills/uefn-digest-search](skills/uefn-digest-search/SKILL.md) | Local SQLite + SQL; hosted vector via OAuth |
+| [skills/uefn-extend-tools](skills/uefn-extend-tools/SKILL.md) | Add a CLIENT MCP tool |
+| [skills/uefn-scene-building](skills/uefn-scene-building/SKILL.md) | Live editor scene loop |
+| [skills/epic-valkyrie-mcp](skills/epic-valkyrie-mcp/SKILL.md) | Epic’s in-editor MCP (complementary) |
+| [skills/UI](skills/UI/SKILL.md) | Verse UI patterns |
+
+If a skill would need server-only knowledge, stop and use the hosted MCP
+instead of writing it here.
+
+---
+
+## Extending client tools
+
+Recipe: [skills/uefn-extend-tools/SKILL.md](skills/uefn-extend-tools/SKILL.md).
+
+1. One file under `src/` (or a focused helper).
+2. `server.tool(...)` in `src/server.js`.
+3. Add the name to `EXPECTED_TOOLS` in `scripts/smoke.js`.
+4. Unit test under `test/` when the logic is non-trivial.
+5. Classify CLIENT vs SERVER in [README.md](README.md). Server behavior =
+   HTTP client stub only.
+
+Do not break the desktop stdio path (`index.js` → `StdioServerTransport`).
+
+---
+
+## Layout
+
+```
+index.js                 stdio entry — do not add an HTTP listen here by accident
+src/server.js            tool registration
+src/digest-db.js         Node wrapper → client/local_digest_db.py
+src/hosted-mcp-client.js Streamable HTTP *client* to uefnmcp.com
+src/hosted-mcp-oauth.js  first-run OAuth 2.1 + PKCE
+client/setup.ps1         project arming (watchdog opt-in)
+client/provision_worker.cmd  compile-farm stamp (ONSTART opt-in)
+client/local_digest_db.py    digest → SQLite
+skills/                  client agent skills only
+```
+
+---
+
+## Do not
+
+- Create ONSTART / reboot / watchdog tasks on a default desktop install.
+- Add a second remote `mcpServers` entry for uefnmcp.com.
+- Implement Vectorize, metering, Discord OpenAuth issuer, or Workers here.
+- Ship hosted/server skills or corpus dumps in this package.
+- Claim this process already serves Streamable HTTP / SSE to the LAN.

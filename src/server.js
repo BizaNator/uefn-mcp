@@ -65,6 +65,7 @@ import {
   listModules,
   validateSymbol,
   listDevices,
+  sqlDigest,
   digestTool,
   digestProjectName,
 } from './digest-db.js';
@@ -943,6 +944,18 @@ server.tool(
   },
   async ({ project }) =>
     digestTool(() => listDevices({ project: project || digestProjectName() }))
+);
+
+server.tool(
+  'query_digest_sql',
+  'CLIENT read-only SQL against the same local digest SQLite (Fortnite / Verse / UnrealEngine / Assets). SELECT / WITH / EXPLAIN / limited PRAGMA only. No embeddings — this DB has no vector table. Semantic "how do I" stays on search_hosted_kb.',
+  {
+    sql: z.string().describe('One SELECT / WITH / EXPLAIN / PRAGMA table_info|index_list statement'),
+    limit: z.number().optional().describe('Max rows (default 50, cap 200)'),
+    project: z.string().optional(),
+  },
+  async ({ sql, limit, project }) =>
+    digestTool(() => sqlDigest(sql, { limit, project: project || digestProjectName() }))
 );
 
 // ---------------------------------------------------------------------------
