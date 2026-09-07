@@ -452,13 +452,15 @@ describe('install.ps1 bootstrap contract', () => {
 
   it('prefers authenticated gh for the private repo and fails cleanly otherwise', () => {
     assert.match(ps1, /gh repo clone/);
-    assert.match(ps1, /gh repo sync/);
+    assert.match(ps1, /git fetch origin/);
+    assert.match(ps1, /gh repo sync \./);
     assert.match(ps1, /gh auth status/);
     assert.match(ps1, /gh auth login/);
     assert.match(ps1, /BizaNator\/uefn-mcp is a private GitHub repo/);
     assert.match(ps1, /Remove-PartialCheckout/);
     assert.match(ps1, /Test-GitCanFetch/);
     assert.match(ps1, /does not leave a[\s\S]*partial install dir|removed incomplete checkout/);
+    assert.doesNotMatch(ps1, /gh repo sync \$Dir/);
   });
 
   it('is OAuth-first and does not require HOSTED_MCP_KEY', () => {

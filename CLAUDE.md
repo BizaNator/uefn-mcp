@@ -16,6 +16,7 @@ npm test
 npm run test:unit
 npm run smoke:offline
 npm run print-mcp-config
+npm run update
 npm run doctor -- -ProjectPath <island>
 ```
 
@@ -28,6 +29,11 @@ Windows first-run: `irm https://uefnmcp.com/install.ps1 | iex` then one stdio
 - Default install does **not** create `UEFN-Watchdog` or
   `UEFN-Compile-Worker` scheduled tasks. Opt in only
   (`-RegisterWatchdog` / `provision_worker.cmd /registerstartup`).
+  Daily client update (`UEFN-MCP-Update`) is the same bar:
+  `-RegisterDailyUpdate` only, never ONSTART.
+- Client checkout does not auto-update with hosted workers. Use
+  `npm run update` / `install.ps1 -UpdateOnly`. `UEFN_MCP_AUTO_UPDATE=1`
+  may ff-pull on stdio boot. Do not run `gh repo sync .`.
 - Desktop MCP is **stdio**. This repo has no HTTP/SSE server. Hosted KB is
   a Streamable HTTP *client* to `https://uefnmcp.com/mcp`.
 - Client skills in `skills/` teach public editor tools. Hosted KB stays on

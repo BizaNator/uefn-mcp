@@ -48,7 +48,7 @@ Every MCP tool, skill, and `client/` script is classified here. **CLIENT** stays
 | `session_control` | CLIENT | Start / stop / refresh a playtest |
 | `render_device_thumbnail` `capture_device_details_panel` | CLIENT | Capture locally; NAS copy is optional outbound, not required |
 | `search_digest` `get_symbol` `list_members` `list_modules` `validate_symbol` `list_devices` `query_digest_sql` `reindex_digests` | CLIENT | **VISL-277 / VISL-443** local SQLite from this install’s digests. SQL exact / read-only SELECT. `reindex_digests` rebuilds the DB (hash no-op when unchanged). No local embeddings. |
-| `client_status` | CLIENT | Setup-skill verification packed as a tool |
+| `client_status` | CLIENT | Setup-skill verification packed as a tool. Includes `update` (behind `origin/main`, VISL-444). |
 | `search_hosted_kb` `call_hosted_mcp` | SERVER client | **VISL-128 / VISL-432** HTTP client. `HOSTED_MCP_URL` defaults to `https://uefnmcp.com/mcp`. Sign in once via the system browser; `HOSTED_MCP_KEY` is a CI/override. |
 
 ### Skills
@@ -74,7 +74,7 @@ uefnmcp.com (OAuth / `search_hosted_kb`). Do not vendor VerseIsland skill packs 
 | `local_digest_db.py` | CLIENT | **VISL-277** digest parse + SQLite (build on the box, never pack) |
 | `compile_worker.py` `compile_worker.cmd` | CLIENT | **VISL-85** outbound poll `GET /work`, local compile, `POST` result |
 | `provision_worker.cmd` | CLIENT | **VISL-23** stamp a new build VM as a worker (not the broker). **VISL-440:** ONSTART tasks only with `/registerstartup` or `/headless`. |
-| `remove_scheduled_tasks.cmd` | CLIENT | Delete `UEFN-Watchdog` / `UEFN-Compile-Worker` / `UEFN-Compile-Worker-Watchdog` |
+| `remove_scheduled_tasks.cmd` | CLIENT | Delete `UEFN-Watchdog` / `UEFN-Compile-Worker` / `UEFN-Compile-Worker-Watchdog` / `UEFN-MCP-Update` |
 | Digest `POST /digests` from the worker | CLIENT outbound | **VISL-6** — worker uploads; broker is Verse Island |
 | Compile **broker**, Vectorize, `vi-site-worker`, metering | SERVER | Verse Island. Not shipped here. Duplicate `client/` copies on Verse Island are out of scope for this PR. |
 
@@ -127,6 +127,7 @@ ONSTART, reboot, or minute-watchdog tasks. Opt in with `-RegisterWatchdog` /
 schtasks /Delete /TN "UEFN-Watchdog" /F
 schtasks /Delete /TN "UEFN-Compile-Worker" /F
 schtasks /Delete /TN "UEFN-Compile-Worker-Watchdog" /F
+schtasks /Delete /TN "UEFN-MCP-Update" /F
 client\remove_scheduled_tasks.cmd
 ```
 
@@ -179,7 +180,7 @@ On a **Windows** box with **Node 18+**, GitHub access to this **private** repo, 
 irm https://uefnmcp.com/install.ps1 | iex
 ```
 
-**The installer script is public** (`https://uefnmcp.com/install.ps1`). **The git checkout is not** — `BizaNator/uefn-mcp` is private. `install.ps1` prefers `gh repo clone` / `gh repo sync` when `gh auth status` is logged in, and uses `git clone` / `git pull` only if credentials already work. If neither can fetch, it exits with `gh auth login` instructions and does not leave a partial `%LOCALAPPDATA%\uefn-mcp`.
+**The installer script is public** (`https://uefnmcp.com/install.ps1`). **The git checkout is not** — `BizaNator/uefn-mcp` is private. `install.ps1` prefers `gh repo clone` for a first checkout. Updates prefer `git fetch origin` + `git merge --ff-only origin/main` (`npm run update` / `install.ps1 -UpdateOnly`). Do **not** run `gh repo sync .` — gh's destination must be `owner/repo`, and this repo is not a fork. If neither git nor `gh` can fetch, it exits with `gh auth login` instructions and does not leave a partial `%LOCALAPPDATA%\uefn-mcp`.
 
 ```powershell
 winget install GitHub.cli
@@ -201,6 +202,38 @@ iex "& { $(irm https://uefnmcp.com/install.ps1) } -ProjectPath C:\GameDev\UEFN\M
 ```
 
 From an existing checkout: `.\install.ps1` or `install.cmd` (same printer). Project-only arming is still `client\setup.ps1` / `client\install.cmd` — see [client/SETUP.md](client/SETUP.md).
+
+### Client updates (VISL-444) — hosted vs client planes
+
+Hosted `uefnmcp.com` workers auto-deploy from VerseIsland `main` (Workers Builds).
+The Windows client at `%LOCALAPPDATA%\uefn-mcp` does **not** — it stays on the
+SHA last pulled. One command:
+
+```powershell
+npm run update
+# or
+powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1 -UpdateOnly
+```
+
+That `git fetch` + fast-forwards to `origin/main`, runs `npm install` only if
+the lockfile changed, and prints old/new SHA. It does **not** arm a project
+unless you also pass `-ProjectPath`.
+
+Do **not** run `gh repo sync .` (invalid destination; needs `owner/repo`) and
+do not pass a filesystem path to `gh repo sync`. Prefer git. `client_status`
+includes an `update` field (`behind` / `stale`). Default is notify-only so a
+live MCP session is not mutated. Set `UEFN_MCP_AUTO_UPDATE=1` on the stdio env
+to ff-pull when safe, then restart the MCP client.
+
+If local `install.ps1` is corrupt or hard-wrapped (PowerShell 5.1 parse
+cascade), do not run that file. Recover with a fresh download:
+
+```powershell
+iex "& { $(irm https://uefnmcp.com/install.ps1) } -UpdateOnly"
+```
+
+Optional daily task (never ONSTART, never default):
+`install.ps1 -RegisterDailyUpdate` → `UEFN-MCP-Update`.
 
 Register as **one stdio** server (`uefn-mcp`) plus Epic’s HTTP peer (`uefn-epic`) on the **same machine as UEFN**. Cloud grounding rides on the stdio process — do not add a remote `mcpServers` entry for uefnmcp.com.
 
@@ -299,6 +332,9 @@ npm run smoke:offline       # syntax + tool registration only
 | `BROKER_URL` / `BROKER_SECRET` | | Client compile worker outbound poll |
 | `DIGEST_DIR_WIN` | | Worker digest upload root |
 | `UEFN_DIGEST_DIR` | | Local digest discovery root (`%LOCALAPPDATA%\\UnrealEditorFortnite\\Saved\\VerseProject\\<name>` when the island is known). Override if the editor uses a custom LocalAppData. |
+| `UEFN_MCP_AUTO_UPDATE` | unset (notify-only) | `1` / `true`: stdio boot may ff-pull a clean `main` checkout when behind `origin/main`. Restart the MCP client afterwards. |
+| `UEFN_MCP_UPDATE_CHECK_MS` | `21600000` (6h) | Debounce for the boot behind-check / fetch. |
+| `UEFN_MCP_UPDATE_STATE` | `%LOCALAPPDATA%/uefn-mcp-state/update-check.json` | Debounce cache. Must stay **outside** the git work tree. |
 
 Remote editor over SSH: **`docs/REMOTE-EDITOR-OVER-SSH.md`**.
 
@@ -373,7 +409,8 @@ uefn-mcp/
   src/digest-db.js            # Node wrapper → client/local_digest_db.py
   src/hosted-mcp-client.js    # Thin Streamable HTTP *client* to hosted /mcp
   src/hosted-mcp-oauth.js     # VISL-432 first-run OAuth 2.1 + PKCE + token store
-  src/client-status.js         # Setup verification tool
+  src/client-status.js         # Setup verification tool (includes update/stale)
+  src/client-update.js         # VISL-444 behind-detect + ff-only update
   src/get-selected-actors.js   # One file per editor/library tool (plus siblings)
   client/
     local_digest_db.py        # VISL-277 SQLite index (client canonical)
@@ -383,6 +420,7 @@ uefn-mcp/
     SETUP.md
   scripts/
     print-mcp-config.mjs      # mcpServers JSON + merge-write island .mcp.json + paste-to-agent
+    update-client.mjs         # npm run update (git fetch + ff-only)
   skills/
     uefn-mcp-setup/           # install / Connect / doctor
     uefn-digest-search/       # local SQL; hosted vector

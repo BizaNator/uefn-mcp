@@ -48,6 +48,8 @@ Work one step at a time; confirm with the user before changing their project fil
   If fetch fails, tell them to `gh auth login` and re-run — do not leave or use a
   partial install dir.
 - **Fallback** if they already have a checkout: `.\install.ps1` or `npm install` in that repo.
+- **Update an existing box** (do not re-arm a project): `npm run update` or
+  `install.ps1 -UpdateOnly`. See [Client updates](#client-updates-visl-444) below.
 - Register **one** stdio server (`uefn-mcp`) plus Epic’s in-editor HTTP peer
   (`uefn-epic`) with the user's MCP client (Claude Code / Cursor / Claude Desktop)
   running `node <repo>/index.js` on the **same machine as UEFN**. Prefer the JSON the
@@ -258,6 +260,35 @@ If `:8765` never arms, run `npm run doctor -- -ProjectPath <root>` (`client\doct
 for a named diagnosis (usual causes: `bEnablePythonForProject` false, or
 `Content\Python\init_unreal.py` missing or erroring).
 
+## Client updates (VISL-444)
+
+Hosted vs client update planes are different:
+
+| Plane | Updates how |
+|-------|-------------|
+| Hosted `uefnmcp.com` workers | VerseIsland `main` → Workers Builds (automatic) |
+| This client (`%LOCALAPPDATA%\uefn-mcp`) | Someone pulls git. Workstations drift until they do. |
+
+```powershell
+npm run update
+powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1 -UpdateOnly
+```
+
+Prefer `git fetch origin` + `git merge --ff-only origin/main`. **Do not** run
+`gh repo sync .` — that destination is invalid (needs `owner/repo`) and this
+repo is not a fork. `client_status.update` reports `stale` / `behind`. Default
+is notify-only. Enable auto ff-pull with stdio env `UEFN_MCP_AUTO_UPDATE=1`,
+then restart the MCP client.
+
+**Corrupt / hard-wrapped `install.ps1`:** if the local file fails to parse on
+Windows PowerShell 5.1 (chat/email hard-wrap), do not run it. Recover:
+
+```powershell
+iex "& { $(irm https://uefnmcp.com/install.ps1) } -UpdateOnly"
+```
+
+Optional daily task (never ONSTART, never default): `install.ps1 -RegisterDailyUpdate`.
+
 ## Notes
 - Remote agents: do **not** silently start an SSE server. This package's MCP listen
   path is **stdio only** (`index.js` → `StdioServerTransport`). Hosted KB is a
@@ -266,9 +297,10 @@ for a named diagnosis (usual causes: `bEnablePythonForProject` false, or
   — until it exists, SSH-forward the loopback ports
   (`docs/REMOTE-EDITOR-OVER-SSH.md`) and keep stdio on the agent host.
 - Scheduled tasks: default install creates **none**. Opt in with
-  `setup.ps1 -RegisterWatchdog` or `provision_worker.cmd /registerstartup`.
+  `setup.ps1 -RegisterWatchdog`, `provision_worker.cmd /registerstartup`,
+  or `install.ps1 -RegisterDailyUpdate` (`UEFN-MCP-Update`, daily, not ONSTART).
   Delete: `schtasks /Delete /TN "UEFN-Watchdog" /F` (also
-  `UEFN-Compile-Worker`, `UEFN-Compile-Worker-Watchdog`) or
+  `UEFN-Compile-Worker`, `UEFN-Compile-Worker-Watchdog`, `UEFN-MCP-Update`) or
   `client\remove_scheduled_tasks.cmd`.
 - The relay runs editor Python on the **game thread**; keep individual calls quick.
 - Skills in this package teach public editor tools only. Hosted KB stays on
