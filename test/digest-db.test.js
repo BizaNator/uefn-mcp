@@ -261,4 +261,133 @@ print("OK")
 `);
     assert.match(prefer, /OK/);
   });
+
+  it('prefers Digests/BuiltIn over the legacy <Digest> sibling (VISL-443)', () => {
+    const tmp = mkdtempSync(join(tmpdir(), 'uefn-digest-builtin-'));
+    const project = 'IsleBuiltIn';
+    const root = join(tmp, project);
+    for (const name of ['Fortnite', 'Verse', 'UnrealEngine']) {
+      mkdirSync(join(root, name), { recursive: true });
+      mkdirSync(join(root, 'Digests', 'BuiltIn', name), { recursive: true });
+    }
+    mkdirSync(join(root, `${project}-Assets`), { recursive: true });
+    writeFileSync(join(root, 'Fortnite', 'Fortnite.digest.verse'),
+      '# Generated from build: ++Fortnite+Release-41.30-CL-1\nStalePack<public> := module {}\n');
+    writeFileSync(join(root, 'Verse', 'Verse.digest.verse'), '# Generated from build: stale\n');
+    writeFileSync(join(root, 'UnrealEngine', 'UnrealEngine.digest.verse'), '# Generated from build: stale\n');
+    writeFileSync(join(root, 'Digests', 'BuiltIn', 'Fortnite', 'Fortnite.digest.verse'),
+      '# Generated from build: ++Fortnite+Release-42.10-CL-2\nFreshPack<public> := module {}\n');
+    writeFileSync(join(root, 'Digests', 'BuiltIn', 'Verse', 'Verse.digest.verse'), '# Generated from build: fresh\n');
+    writeFileSync(join(root, 'Digests', 'BuiltIn', 'UnrealEngine', 'UnrealEngine.digest.verse'), '# Generated from build: fresh\n');
+    writeFileSync(join(root, `${project}-Assets`, 'Assets.digest.verse'),
+      '# Generated from build: ++Fortnite+Release-41.30-CL-1\nIsleAssets<public> := module {}\n');
+
+    const discovered = run(['discover'], { digestDir: root, verseProjectDir: tmp, project }).json;
+    assert.match(discovered.platform.Fortnite, /Digests[\\/]+BuiltIn[\\/]+Fortnite/);
+    assert.doesNotMatch(discovered.platform.Fortnite, /[\\/]IsleBuiltIn[\\/]Fortnite[\\/]Fortnite/);
+    assert.equal(discovered.platform_layout.Fortnite, 'builtin');
+    assert.equal(discovered.platform_layout.Verse, 'builtin');
+    assert.equal(discovered.platform_layout.UnrealEngine, 'builtin');
+    assert.equal(discovered.assets_refresh.rewritten_by_verse_compile, false);
+    assert.match(discovered.assets_refresh.note, /Verse-only compile/);
+
+    const indexed = run(['index'], { digestDir: root, verseProjectDir: tmp, project });
+    assert.equal(indexed.json.ok, true);
+    assert.equal(indexed.json.platform_layout.Fortnite, 'builtin');
+    assert.match(indexed.json.index.platform.Fortnite.source_path, /Digests[\\/]+BuiltIn/);
+    assert.match(indexed.json.index.platform.Fortnite.build_label, /42\.10/);
+    assert.equal(indexed.json.assets_refresh.rewritten_by_verse_compile, false);
+
+    const got = run(['get', 'FreshPack'], { db: indexed.db, digestDir: root, verseProjectDir: tmp, project }).json;
+    assert.ok(got.symbols.some((s) => s.name === 'FreshPack'));
+    assert.equal(run(['get', 'StalePack'], { db: indexed.db, digestDir: root, verseProjectDir: tmp, project }).json.count, 0);
+  });
+
+  it('still finds the legacy <Digest> layout when BuiltIn is absent', () => {
+    const tmp = mkdtempSync(join(tmpdir(), 'uefn-digest-legacy-'));
+    const project = 'IsleLegacy';
+    const root = join(tmp, project);
+    mkdirSync(join(root, 'Fortnite'), { recursive: true });
+    mkdirSync(join(root, 'Verse'), { recursive: true });
+    mkdirSync(join(root, 'UnrealEngine'), { recursive: true });
+    writeFileSync(join(root, 'Fortnite', 'Fortnite.digest.verse'),
+      '# Generated from build: ++Fortnite+Release-41.30-CL-1\nLegacyOnly<public> := module {}\n');
+    writeFileSync(join(root, 'Verse', 'Verse.digest.verse'), '# Generated from build: legacy\n');
+    writeFileSync(join(root, 'UnrealEngine', 'UnrealEngine.digest.verse'), '# Generated from build: legacy\n');
+
+    const discovered = run(['discover'], { digestDir: root, project }).json;
+    assert.match(discovered.platform.Fortnite, /IsleLegacy[\\/]+Fortnite[\\/]+Fortnite\.digest\.verse/);
+    assert.equal(discovered.platform_layout.Fortnite, 'legacy');
+
+    const indexed = run(['index'], { digestDir: root, project });
+    assert.equal(indexed.json.platform_layout.Fortnite, 'legacy');
+    assert.match(indexed.json.index.platform.Fortnite.source_path, /IsleLegacy[\\/]+Fortnite/);
+    const got = run(['get', 'LegacyOnly'], { db: indexed.db, digestDir: root, project }).json;
+    assert.ok(got.symbols.some((s) => s.name === 'LegacyOnly'));
+  });
+
+  it('reconciles source_path from legacy to BuiltIn when content_hash is unchanged', () => {
+    const tmp = mkdtempSync(join(tmpdir(), 'uefn-digest-reconcile-'));
+    const project = 'IsleMove';
+    const root = join(tmp, project);
+    mkdirSync(join(root, 'Fortnite'), { recursive: true });
+    mkdirSync(join(root, 'Verse'), { recursive: true });
+    mkdirSync(join(root, 'UnrealEngine'), { recursive: true });
+    const body = '# Generated from build: ++Fortnite+Release-42.10-CL-9\nMovedPack<public> := module {}\n';
+    writeFileSync(join(root, 'Fortnite', 'Fortnite.digest.verse'), body);
+    writeFileSync(join(root, 'Verse', 'Verse.digest.verse'), '# Generated from build: x\n');
+    writeFileSync(join(root, 'UnrealEngine', 'UnrealEngine.digest.verse'), '# Generated from build: x\n');
+
+    const first = run(['index'], { digestDir: root, project });
+    assert.equal(first.json.platform_layout.Fortnite, 'legacy');
+
+    mkdirSync(join(root, 'Digests', 'BuiltIn', 'Fortnite'), { recursive: true });
+    mkdirSync(join(root, 'Digests', 'BuiltIn', 'Verse'), { recursive: true });
+    mkdirSync(join(root, 'Digests', 'BuiltIn', 'UnrealEngine'), { recursive: true });
+    writeFileSync(join(root, 'Digests', 'BuiltIn', 'Fortnite', 'Fortnite.digest.verse'), body);
+    writeFileSync(join(root, 'Digests', 'BuiltIn', 'Verse', 'Verse.digest.verse'), '# Generated from build: x\n');
+    writeFileSync(join(root, 'Digests', 'BuiltIn', 'UnrealEngine', 'UnrealEngine.digest.verse'), '# Generated from build: x\n');
+
+    const second = run(['index'], { db: first.db, digestDir: root, project });
+    assert.equal(second.json.index.platform.Fortnite.unchanged, true);
+    assert.equal(second.json.index.platform.Fortnite.path_reconciled, true);
+    assert.match(second.json.index.platform.Fortnite.source_path, /Digests[\\/]+BuiltIn/);
+    assert.equal(second.json.platform_layout.Fortnite, 'builtin');
+  });
+});
+
+describe('digest-db Node wrapper (VISL-443)', { concurrency: false }, () => {
+  it('reindexDigests hits the same index path and is a hash no-op on the second call', async () => {
+    const { reindexDigests, reindexDigestsAfterCompile } = await import('../src/digest-db.js');
+    const db = join(mkdtempSync(join(tmpdir(), 'uefn-digest-js-')), 'digest.sqlite');
+    const opts = {
+      db,
+      digestDir: DIGEST_DIR,
+      verseProjectDir: VERSE_PROJ,
+      project: 'ProjA',
+      noSettle: true,
+    };
+    const first = await reindexDigests(opts);
+    assert.equal(first.ok, true);
+    assert.ok(first.index.platform.Fortnite.member_count > 0);
+    assert.equal(first.assets_refresh.rewritten_by_verse_compile, false);
+
+    const second = await reindexDigestsAfterCompile(opts);
+    assert.equal(second.ok, true);
+    assert.equal(second.index.platform.Fortnite.unchanged, true);
+  });
+
+  it('reindexDigestsAfterCompile returns ok:false instead of throwing', async () => {
+    const { reindexDigestsAfterCompile } = await import('../src/digest-db.js');
+    const prev = process.env.UEFN_DIGEST_PYTHON;
+    process.env.UEFN_DIGEST_PYTHON = 'not-a-real-python-visl443';
+    try {
+      const out = await reindexDigestsAfterCompile({ timeoutMs: 4000 });
+      assert.equal(out.ok, false);
+      assert.ok(out.error);
+    } finally {
+      if (prev === undefined) delete process.env.UEFN_DIGEST_PYTHON;
+      else process.env.UEFN_DIGEST_PYTHON = prev;
+    }
+  });
 });

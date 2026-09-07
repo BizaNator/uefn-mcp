@@ -68,6 +68,8 @@ import {
   sqlDigest,
   digestTool,
   digestProjectName,
+  reindexDigests,
+  reindexDigestsAfterCompile,
 } from './digest-db.js';
 import { searchHostedKb, callHostedMcp, hostedHintsForCompileErrors } from './hosted-mcp-client.js';
 import { clientStatus } from './client-status.js';
@@ -144,6 +146,11 @@ server.tool(
     try {
       const timeoutMs = (timeout || 120) * 1000;
       const result = await watchBuild(timeoutMs);
+      if (result.status === 'success') {
+        result.digestReindex = await reindexDigestsAfterCompile({
+          project: result.projectName || digestProjectName(),
+        });
+      }
       return {
         content: [{ type: 'text', text: JSON.stringify(result, null, 2) }],
       };
@@ -226,6 +233,12 @@ server.tool(
       if (numErrors > 0) {
         const hints = await hostedHintsForCompileErrors(client.logs || []);
         if (hints) out.hostedKb = hints;
+      } else {
+        // VISL-443: content_hash no-op when the live files did not change.
+        // Platform digests move on editor update, not on this compile.
+        out.digestReindex = await reindexDigestsAfterCompile({
+          project: digestProjectName(),
+        });
       }
       return { content: [{ type: 'text', text: JSON.stringify(out, null, 2) }] };
     } catch (err) {
@@ -877,6 +890,16 @@ server.tool(
 // ---------------------------------------------------------------------------
 // Local digest SQL (VISL-277) — CLIENT. Built from this machine's UEFN install.
 // ---------------------------------------------------------------------------
+
+server.tool(
+  'reindex_digests',
+  'CLIENT rebuild of the local digest SQLite from this machine\'s live *.digest.verse files (Fortnite / Verse / UnrealEngine / per-project Assets). Prefers VerseProject/<P>/Digests/BuiltIn over the legacy <P>/<Digest> layout. Hash no-op when content is unchanged. A Verse-only compile does not rewrite Assets.digest.verse — if assets.unchanged is true, that is expected. Use after an editor update or when client_status / sources look a release behind. Read tools also lazy-index when a source hash has drifted.',
+  {
+    project: z.string().optional().describe('Project name for Assets.digest.verse scoping'),
+  },
+  async ({ project }) =>
+    digestTool(() => reindexDigests({ project: project || digestProjectName() }))
+);
 
 server.tool(
   'search_digest',

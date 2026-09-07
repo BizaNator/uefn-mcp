@@ -32,7 +32,7 @@ Windows first-run: `irm https://uefnmcp.com/install.ps1 | iex` then one stdio
   a Streamable HTTP *client* to `https://uefnmcp.com/mcp`.
 - Client skills in `skills/` teach public editor tools. Hosted KB stays on
   uefnmcp.com via `search_hosted_kb`. Do not vendor server skills here.
-- Local digests → SQLite (`search_digest` / `query_digest_sql`). No local
+- Local digests → SQLite (`search_digest` / `query_digest_sql` / `reindex_digests`). No local
   embeddings. Semantic search is hosted.
 
 ## Skills
