@@ -88,10 +88,63 @@ async function runEditorTool(code, timeoutSec = 40) {
 
 /** Build the stdio MCP server. Exported so smoke tests register the real surface. */
 export function createUeFnMcpServer() {
-const server = new McpServer({
-  name: 'uefn-mcp',
-  version: '1.0.0',
-});
+const server = new McpServer(
+  {
+    name: 'uefn-mcp',
+    version: '1.0.0',
+  },
+  {
+    instructions: `
+uefn-mcp drives a LIVE, already-open UEFN editor (stdio, this machine): log/build
+tools (get_verse_errors, get_build_status, compile_project, push_verse_changes,
+watch_build, get_runtime_errors, get_session_diagnostics), scene/actor tools
+(list_level_actors, get_actor_details, place_device, place_prop, set_actor_transform,
+set_actor_property, delete_actor, duplicate_actor, set_actor_folder, get_scene_graph,
+check_validation, list_assets, list_device_classes, save_editor, spawn_actor_class),
+the run_editor_python relay (full 'unreal' Python API on the game thread), cu_*
+computer-use tools (screenshot/click/move/type/key/hotkey/drag) for anything only
+reachable through the UI, local digest SQLite (search_digest, get_symbol,
+list_members, list_modules, validate_symbol, list_devices, query_digest_sql), and
+hosted KB via search_hosted_kb / call_hosted_mcp on THIS same process (OAuth to
+https://uefnmcp.com/mcp). Do not add a second mcpServers entry for uefnmcp.com.
+
+Local digest is exact-name / read-only SQL over this install's Fortnite / Verse /
+UnrealEngine / Assets *.digest.verse files — no local embeddings. Semantic "how do
+I" is hosted Vectorize via search_hosted_kb after sign-in. Do not guess API surface;
+look it up (search_digest / get_symbol / search_hosted_kb) or read the project's
+.verse source.
+
+NO TOOL-LOOP ENFORCEMENT. Every tool here is independent — nothing chains compile
+after write, or blocks placement until validation passes. The intended workflow is
+a MANUAL loop you drive yourself: RESEARCH (search_digest / search_hosted_kb) ->
+WRITE (edit .verse under Content/Verse; assets belong elsewhere under Content, the
+Epic-enforced authored / import root) -> BUILD (compile_project or
+push_verse_changes) -> CHECK (get_verse_errors / get_build_status, then
+get_runtime_errors / get_session_diagnostics for playtest) -> repeat until clean.
+
+Load-bearing gotchas (full detail + more in skills/uefn-scene-building/SKILL.md):
+- push_verse_changes/compile_project can HANG behind a "Select Content to Save" modal
+  in the live editor — a timeout there usually means go check for that dialog, not
+  retry blind.
+- run_editor_python's '/Game/' root is the shared FORTNITE editor content, NOT your
+  UEFN project (a UEFN project mounts as a plugin at '/<ProjectName>/...'). Creating
+  assets under '/Game/...' silently "succeeds" and even lists back fine, but never
+  reaches your project's Content folder or its Verse digest. Resolve
+  '/<ProjectName>/...' first.
+- A NEW asset (e.g. a parameterized material) only becomes referenceable from Verse
+  after (a) it exists on disk under an exposed project folder, using clause included,
+  AND (b) a Verse file has compiled CLEAN without referencing it yet — THEN add the
+  reference and compile again. Budget 2+ clean-compile cycles, not one, especially
+  for parameter members.
+- Classic (non-SceneGraph) creative_device instances are NOT spawnable with
+  spawn_actor_from_class (it rejects the bare VerseClass) — use
+  EditorActorSubsystem().spawn_actor_from_object(verse_class, loc, rot) instead.
+  @editable fields on a placed device live on private Verse instance data, not the
+  VerseDevice_C wrapper's UPROPERTYs — set them via the Details panel UI, not
+  set_actor_property.
+`.trim(),
+  }
+);
 
 // Tool: get_verse_errors
 server.tool(
