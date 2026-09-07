@@ -73,6 +73,7 @@ import {
 } from './digest-db.js';
 import { searchHostedKb, callHostedMcp, hostedHintsForCompileErrors } from './hosted-mcp-client.js';
 import { clientStatus } from './client-status.js';
+import { launchEditor } from './launch-editor.js';
 
 // Shared helper for the editor-automation tools: run a Python snippet in the
 // live editor and surface its JSON `result` (or the relay error) to the caller.
@@ -97,7 +98,9 @@ const server = new McpServer(
   },
   {
     instructions: `
-uefn-mcp drives a LIVE, already-open UEFN editor (stdio, this machine): log/build
+uefn-mcp drives a LIVE UEFN editor (stdio, this machine). If the editor is closed,
+launch_editor opens the island (wraps client/relaunch_editor.ps1; a PID is not
+success — it waits until :1962 / :8765 listen). Then: log/build
 tools (get_verse_errors, get_build_status, compile_project, push_verse_changes,
 watch_build, get_runtime_errors, get_session_diagnostics), scene/actor tools
 (list_level_actors, get_actor_details, place_device, place_prop, set_actor_transform,
@@ -1064,8 +1067,35 @@ server.tool(
 );
 
 // ---------------------------------------------------------------------------
-// Setup skill packed as a tool (client_status).
+// Editor lifecycle (launch_editor) + setup health (client_status).
 // ---------------------------------------------------------------------------
+
+server.tool(
+  'launch_editor',
+  'CLIENT: open a UEFN island in the live editor. Wraps client/relaunch_editor.ps1. If the requested project is already open and :1962/:8765 are armed, returns immediately unless ifAlreadyOpen=relaunch. A PID is not success — waits until Verse workflow :1962 (and Python relay :8765 unless skipRelay) listen. Session 0 auto-uses a one-shot interactive scheduled task so the editor does not rubber-stamp compiles. Defaults projectPath to UEFN_PROJECT_PATH. MUTATING (kills leftover editor/crash-reporter processes when it actually launches).',
+  {
+    projectPath: z.string().optional().describe('Island folder or .uefnproject path. Default: UEFN_PROJECT_PATH'),
+    timeoutSec: z.number().optional().describe('Seconds to wait for ports after launch (default 300)'),
+    ifAlreadyOpen: z.enum(['skip', 'relaunch']).optional().describe('skip (default) returns if this island is already armed; relaunch kills and reopens'),
+    killOnly: z.boolean().optional().describe('Kill editor + stragglers without relaunching'),
+    noClearVerse: z.boolean().optional().describe('Do not clear Content/Verse/_gate before launch'),
+    skipRelay: z.boolean().optional().describe('Do not wait for Python relay :8765 (Verse :1962 still required)'),
+    useScheduledTask: z.boolean().optional().describe('Force schtasks /IT into the console session (auto when this process is session 0)'),
+    editorExe: z.string().optional().describe('Override UnrealEditorFortnite-Win64-Shipping.exe path'),
+    taskUser: z.string().optional().describe('DOMAIN\\user for -UseScheduledTask (default: console session owner)'),
+  },
+  async (args) => {
+    try {
+      const result = await launchEditor(args);
+      return {
+        content: [{ type: 'text', text: JSON.stringify(result, null, 2) }],
+        isError: !result.ok,
+      };
+    } catch (err) {
+      return { content: [{ type: 'text', text: `Error: ${err.message}` }], isError: true };
+    }
+  }
+);
 
 server.tool(
   'client_status',

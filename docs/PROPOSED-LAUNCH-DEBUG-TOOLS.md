@@ -5,10 +5,10 @@ primitives that made the debug loop work; promoting them to first-class MCP tool
 model (or a `/loop`) run the isolate-and-fix cycle without hand-rolled PowerShell/bash each time.
 
 ## A. Editor lifecycle (highest value — every iteration needs these)
-1. **`launch_editor`** — start UnrealEditorFortnite AND ensure the project actually OPENS (not the
-   project browser). Set `bStartupWithLastProject=True` or cu-double-click the tile; wait until
-   `:8765` relay arms (= project open, Python enabled). Returns armed/timeout. *(Today: direct exe
-   launch lands on the browser with Python disabled; had to script the tile-click.)*
+1. ✅ **`launch_editor`** — start UnrealEditorFortnite AND ensure the project actually OPENS (not the
+   project browser). Wraps `client/relaunch_editor.ps1`; waits until `:1962` / `:8765` listen.
+   Skips if this island is already armed. Session 0 uses a one-shot interactive scheduled task.
+   *(Shipped as MCP tool. Direct exe launch without the script still lands on the project browser.)*
 2. **`close_editor`** — graceful `CloseMainWindow`, fall back to taskkill; wait for exit. Needed
    before every `lore sync` (syncing under an open editor corrupts state).
 3. **`restart_editor`** — close + clear `VerseSnapshot/<project>` cache + relaunch. The cache-clear

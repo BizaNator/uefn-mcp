@@ -46,6 +46,7 @@ Every MCP tool, skill, and `client/` script is classified here. **CLIENT** stays
 | `take_screenshot` | CLIENT | Snap a viewport shot |
 | `cu_screenshot` `cu_click` `cu_move` `cu_type` `cu_key` `cu_hotkey` `cu_scroll` `cu_drag` | CLIENT | Desktop CU bridge `:8766` |
 | `session_control` | CLIENT | Start / stop / refresh a playtest |
+| `launch_editor` | CLIENT | Open the island if UEFN is closed. Wraps `client/relaunch_editor.ps1`. Skips if this project is already armed. A PID is not success — waits for `:1962` / `:8765`. Session 0 uses a one-shot interactive scheduled task. |
 | `render_device_thumbnail` `capture_device_details_panel` | CLIENT | Capture locally; NAS copy is optional outbound, not required |
 | `search_digest` `get_symbol` `list_members` `list_modules` `validate_symbol` `list_devices` `query_digest_sql` `reindex_digests` | CLIENT | **VISL-277 / VISL-443** local SQLite from this install’s digests. SQL exact / read-only SELECT. `reindex_digests` rebuilds the DB (hash no-op when unchanged). No local embeddings. |
 | `client_status` | CLIENT | Setup-skill verification packed as a tool. Includes `update` (behind `origin/main`, VISL-444). |
