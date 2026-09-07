@@ -293,7 +293,8 @@ describe('install.ps1 / docs update contract', () => {
     assert.doesNotMatch(install, /gh repo sync \$Dir/);
     assert.match(install, /UEFN-MCP-Update/);
     assert.match(install, /\/SC DAILY/);
-    assert.doesNotMatch(install, /UEFN-MCP-Update[^\n]*ONSTART/);
+    assert.doesNotMatch(install, /schtasks \/Create[^\n]*ONSTART/);
+    assert.doesNotMatch(install, /\/SC ONSTART/);
   });
 
   it('daily update task is gated on -RegisterDailyUpdate', () => {

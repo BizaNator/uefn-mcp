@@ -69,7 +69,8 @@ describe('VISL-440 scheduled tasks are opt-in', () => {
     assert.match(install, /\[switch\]\$UpdateOnly/);
     assert.match(install, /UEFN-MCP-Update/);
     assert.match(install, /\/SC DAILY/);
-    assert.doesNotMatch(install, /UEFN-MCP-Update[^\n]*ONSTART/);
+    assert.doesNotMatch(install, /schtasks \/Create[^\n]*ONSTART/);
+    assert.doesNotMatch(install, /\/SC ONSTART/);
     const createIdx = install.indexOf('schtasks /Create');
     assert.ok(createIdx > 0);
     const gateIdx = install.lastIndexOf('RegisterDailyUpdate', createIdx);

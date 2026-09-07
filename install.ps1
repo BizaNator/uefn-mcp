@@ -119,9 +119,9 @@
   print the mcpServers brief unless -ProjectPath is also given.
 
 .PARAMETER RegisterDailyUpdate
-  OPT-IN (VISL-444): create the UEFN-MCP-Update scheduled task (DAILY, not
-  ONSTART) that runs this script -UpdateOnly. Desktop default is off. Same
-  bar as VISL-440 -- never created by irm | iex.
+  OPT-IN (VISL-444): create the UEFN-MCP-Update scheduled task (/SC DAILY)
+  that runs this script -UpdateOnly. Desktop default is off. Same bar as
+  VISL-440 -- never created by irm | iex. Never uses the ONSTART trigger.
 
 .EXAMPLE
   irm https://uefnmcp.com/install.ps1 | iex
@@ -609,7 +609,7 @@ function Register-DailyUpdateTask {
     return
   }
   $tr = 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "' + $ps1 + '" -UpdateOnly'
-  if ($PSCmdlet.ShouldProcess('UEFN-MCP-Update', 'schtasks create /DAILY (not ONSTART)')) {
+  if ($PSCmdlet.ShouldProcess('UEFN-MCP-Update', 'schtasks create /DAILY')) {
     & schtasks /Create /TN "UEFN-MCP-Update" /TR $tr /SC DAILY /ST 03:00 /RL LIMITED /F
     if ($LASTEXITCODE -eq 0) { Ok 'scheduled task UEFN-MCP-Update (daily 03:00, -UpdateOnly)' }
     else { Warn "schtasks returned $LASTEXITCODE -- daily update task not created" }
