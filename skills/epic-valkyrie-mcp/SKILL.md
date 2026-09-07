@@ -135,6 +135,54 @@ Prefer `PlaceDevice` over raw actor spawning — it goes through the device fact
 
 ---
 
+### CORRECTION (2026-09): the WRITE does not need Epic's MCP
+
+`savedActor` can be set through uefn-mcp's plain Python relay:
+
+    inner = unreal.find_object(None, f"{ACTOR_PATH}.{verse_class}_0")
+    prop  = unreal.find_object(inner, "__verse_0x4E42AABD_StartButton")
+    prop.set_editor_property("savedActor", target_actor)
+
+Epic's MCP is needed only to **discover** the mangled `__verse_0xHASH_Name`. Seven `@editable`s
+on a freshly placed device were wired this way in one pass, verified by reading each
+`savedActor` back and checking its CLASS.
+
+**Verse-device-typed properties behave differently again.** For a property typed as another Verse
+device (`bank : ember_bank_device`), `GetDeviceProperties` returns the **target** object path, not
+the property path — the opposite of actor-typed properties, and easy to misread as "already
+wired" or "wired to the wrong thing". Assign the other device's inner object
+(`ember_bank_device_0`) directly; there is no `savedActor` hop.
+
+**A Verse device actor's internal class name is `Device_Volume_C_UAID_...`** because Verse devices
+are built on a volume base. A path that appears to point into a volume device is really pointing
+into your Verse device. Do not "fix" it.
+
+## 4a. Driving Epic's MCP over raw HTTP when the client is disconnected
+
+The MCP *client* dropping does not mean the server is gone. The editor keeps serving on its port,
+and it is reachable with curl — which rescued a whole wiring session.
+
+    # 1. handshake; keep the session id
+    SID=$(curl -sS -D - -o /dev/null -X POST http://127.0.0.1:8010/mcp       -H "Content-Type: application/json"       -H "Accept: application/json, text/event-stream"       -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"probe","version":"1"}}}'       | grep -i "^Mcp-Session-Id:" | tr -d '' | awk '{print $2}')
+
+    # 2. REQUIRED - the server ignores tool calls until this arrives
+    curl -sS -X POST http://127.0.0.1:8010/mcp -H "Content-Type: application/json"       -H "Accept: application/json, text/event-stream" -H "Mcp-Session-Id: $SID"       -d '{"jsonrpc":"2.0","method":"notifications/initialized"}'
+
+    # 3. any toolset tool, wrapped in call_tool
+    {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"call_tool",
+     "arguments":{"toolset_name":"ValkyrieToolset.DeviceToolset",
+                  "tool_name":"GetDeviceProperties",
+                  "arguments":{"device":{"refPath":"..."},"propertyNames":["startButton"]}}}}
+
+Notes that cost time:
+
+- **Send `notifications/initialized`** or tool calls are ignored.
+- Responses are **double-escaped JSON in a text block**. For a mangled name, skip parsing:
+  `grep -o "__verse_0x[0-9A-F]*_[A-Za-z]*"`.
+- Write request bodies with `--data-binary @file` from a directory you own. Git Bash `/tmp` is
+  **not** visible to Windows Python, so a file written there cannot be read back by a Python
+  helper — a silent `FileNotFoundError` in an otherwise working pipeline.
+
 ## 4. UMGToolSet — the WidgetTree wall is gone
 
 `WidgetTree` is a protected property in the editor Python API, so widgets could be inspected
@@ -223,7 +271,7 @@ experimental Ability System layer had to be ripped out for a cook failure.
 | Verse compile / build errors | **uefn-mcp** (`compile_project`, Verse Workflow Server :1962) |
 | Arbitrary editor Python, bulk asset ops | **uefn-mcp** (`run_editor_python`, relay :8765) |
 | Place a device | either — Epic's `PlaceDevice` goes through the device factory |
-| **Wire a Verse `@editable`** | **Epic** (`ObjectTools` + `savedActor`) |
+| **Wire a Verse `@editable`** | **uefn-mcp relay** for the write; **Epic** only to discover the mangled name (§3) |
 | **UMG widget tree edits** | **Epic** (`UMGToolSet`) |
 | **Start/stop a playtest** | **Epic** (`SessionToolset`) |
 | Push changes | either |
