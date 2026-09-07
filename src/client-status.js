@@ -2,7 +2,8 @@
 //
 // client_status — pack the setup skill's verification into an MCP tool.
 // Read-only. Reports whether THIS machine can compile / inject / search
-// local digests / reach the hosted MCP. Does not provision anything.
+// local digests / reach the hosted MCP, and whether the git checkout is
+// behind origin/main (VISL-444). Does not provision or pull anything.
 
 import { createConnection } from 'net';
 import { existsSync } from 'fs';
@@ -17,6 +18,7 @@ import {
   DEFAULT_HOSTED_MCP_URL,
 } from './hosted-mcp-client.js';
 import { defaultTokenStorePath, oauthTokenPresent } from './hosted-mcp-oauth.js';
+import { getUpdateStatus } from './client-update.js';
 
 function ping(host, port, timeoutMs = 800) {
   return new Promise((resolve) => {
@@ -95,5 +97,6 @@ export async function clientStatus(opts = {}) {
       brokerUrl: process.env.BROKER_URL || null,
       note: 'Local compile farm. Polls a broker OUTBOUND. Not a hosted tool pack.',
     },
+    update: getUpdateStatus({ repoRoot: opts.repoRoot }),
   };
 }

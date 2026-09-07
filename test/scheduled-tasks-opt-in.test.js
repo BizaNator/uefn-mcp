@@ -14,6 +14,7 @@ const KNOWN_TASKS = [
   'UEFN-Compile-Worker',
   'UEFN-Compile-Worker-Watchdog',
   'UEFN-Watchdog',
+  'UEFN-MCP-Update',
 ];
 
 describe('VISL-440 scheduled tasks are opt-in', () => {
@@ -61,6 +62,18 @@ describe('VISL-440 scheduled tasks are opt-in', () => {
     assert.match(install, /\[switch\]\$HeadlessWorker/);
     assert.match(install, /if \(\$RegisterWatchdog\) \{ \$setupArgs\.RegisterWatchdog = \$true \}/);
     assert.doesNotMatch(install, /\$setupArgs\.RegisterWatchdog = \$true\s*\n(?!.*if)/);
+  });
+
+  it('install.ps1 daily client update is opt-in and never ONSTART', () => {
+    assert.match(install, /\[switch\]\$RegisterDailyUpdate/);
+    assert.match(install, /\[switch\]\$UpdateOnly/);
+    assert.match(install, /UEFN-MCP-Update/);
+    assert.match(install, /\/SC DAILY/);
+    assert.doesNotMatch(install, /UEFN-MCP-Update[^\n]*ONSTART/);
+    const createIdx = install.indexOf('schtasks /Create');
+    assert.ok(createIdx > 0);
+    const gateIdx = install.lastIndexOf('RegisterDailyUpdate', createIdx);
+    assert.ok(gateIdx > 0 && gateIdx < createIdx, 'UEFN-MCP-Update must sit behind -RegisterDailyUpdate');
   });
 
   it('documents schtasks /Delete for every known task name', () => {

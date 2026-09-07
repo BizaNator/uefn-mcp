@@ -433,7 +433,8 @@ if (Test-Path -LiteralPath $PipelineRoot -PathType Container) {
 $knownTasks = @(
   'UEFN-Watchdog',
   'UEFN-Compile-Worker',
-  'UEFN-Compile-Worker-Watchdog'
+  'UEFN-Compile-Worker-Watchdog',
+  'UEFN-MCP-Update'
 )
 $presentTasks = @()
 if (Get-Command schtasks -ErrorAction SilentlyContinue) {
@@ -448,7 +449,7 @@ if (Get-Command schtasks -ErrorAction SilentlyContinue) {
     }
   }
   if ($presentTasks.Count -eq 0) {
-    Note 'scheduled-task' 'none of UEFN-Watchdog / UEFN-Compile-Worker / UEFN-Compile-Worker-Watchdog (desktop default)'
+    Note 'scheduled-task' 'none of UEFN-Watchdog / UEFN-Compile-Worker / UEFN-Compile-Worker-Watchdog / UEFN-MCP-Update (desktop default)'
   } else {
     Caution 'scheduled-task' ("present: {0}. Desktop installs should not have these unless you opted in. Remove: schtasks /Delete /TN `"<name>`" /F   or client\remove_scheduled_tasks.cmd" -f ($presentTasks -join ', '))
   }

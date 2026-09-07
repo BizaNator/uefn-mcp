@@ -26,10 +26,21 @@
 
   BizaNator/uefn-mcp is a PRIVATE GitHub repo. This script is public on
   https://uefnmcp.com/install.ps1, but the checkout still needs GitHub access.
-  Prefer `gh repo clone` / `gh repo sync` when `gh` is installed and
-  `gh auth status` is logged in. Fall back to git only when credentials already
-  work. Otherwise fail with `gh auth login` instructions and do not leave a
+  Prefer `gh repo clone` for a first checkout. Updates prefer
+  `git fetch origin` + `git merge --ff-only origin/main`. Do NOT run
+  `gh repo sync .` or `gh repo sync <filesystem-path>` -- gh's destination
+  is owner/repo, and BizaNator/uefn-mcp is not a fork (no parent to sync).
+  When git cannot fetch, retry with a `gh auth token` extra header, then
+  `gh repo sync --source owner/repo` from inside the checkout.
+  Otherwise fail with `gh auth login` instructions and do not leave a
   partial install dir.
+
+  Update an existing box without re-arming a project:
+
+    powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -UpdateOnly
+    npm run update
+
+  Daily scheduled update is OPT-IN only (-RegisterDailyUpdate). Never ONSTART.
 
   Does not add a second remote mcpServers entry. First hosted call signs in
   via the system browser (OAuth). HOSTED_MCP_KEY is CI/override only.
@@ -102,6 +113,16 @@
   Forwarded to client\setup.ps1 as the watchdog opt-in. Does NOT stamp
   provision_worker.cmd ONSTART tasks -- those stay /registerstartup on that script.
 
+.PARAMETER UpdateOnly
+  Fast-forward the checkout to origin/<Branch>, npm install only if the lockfile
+  changed, print old/new SHA, then exit. Does not arm a project and does not
+  print the mcpServers brief unless -ProjectPath is also given.
+
+.PARAMETER RegisterDailyUpdate
+  OPT-IN (VISL-444): create the UEFN-MCP-Update scheduled task (DAILY, not
+  ONSTART) that runs this script -UpdateOnly. Desktop default is off. Same
+  bar as VISL-440 -- never created by irm | iex.
+
 .EXAMPLE
   irm https://uefnmcp.com/install.ps1 | iex
 
@@ -129,7 +150,9 @@ param(
   [switch]$SkipTask,
   [switch]$RegisterWatchdog,
   [switch]$RegisterStartupTask,
-  [switch]$HeadlessWorker
+  [switch]$HeadlessWorker,
+  [switch]$UpdateOnly,
+  [switch]$RegisterDailyUpdate
 )
 
 $ErrorActionPreference = 'Stop'
@@ -494,33 +517,105 @@ function Invoke-ClonePrivateRepo {
   }
 }
 
-function Invoke-UpdatePrivateRepo {
+function Get-HeadSha([string]$Dir) {
+  $prev = $ErrorActionPreference
+  $ErrorActionPreference = 'Continue'
+  try {
+    $sha = & git -C $Dir rev-parse --short HEAD 2>$null
+    if ($LASTEXITCODE -eq 0 -and $sha) { return ([string]$sha).Trim() }
+    return $null
+  } finally {
+    $ErrorActionPreference = $prev
+  }
+}
+
+function Get-LockHash([string]$Dir) {
+  $lock = Join-Path $Dir 'package-lock.json'
+  if (-not (Test-Path -LiteralPath $lock)) { return $null }
+  return (Get-FileHash -LiteralPath $lock -Algorithm SHA256).Hash
+}
+
+function Invoke-GitFetchOrigin {
   param([string]$Dir)
   $slug = Get-RepoSlug
+  Info "git fetch origin $Branch"
+  $code = Invoke-Git @('-C', $Dir, 'fetch', 'origin', $Branch)
+  if ($code -eq 0) { return $true }
+
   if (Test-GhAuthenticated) {
-    Info "gh repo sync $Dir --branch $Branch"
-    $code = Invoke-Gh @('repo', 'sync', $Dir, '--branch', $Branch)
-    if ($code -eq 0) {
-      Ok "updated $Dir via gh ($Branch)"
-      return $true
+    Info 'git fetch failed -- retrying with gh auth token (not gh repo sync . / path)'
+    $prev = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    $token = $null
+    try { $token = (& gh auth token 2>$null) } finally { $ErrorActionPreference = $prev }
+    $token = if ($token) { ([string]$token).Trim() } else { $null }
+    if ($token) {
+      $prevPrompt = $env:GIT_TERMINAL_PROMPT
+      $env:GIT_TERMINAL_PROMPT = '0'
+      try {
+        $code = Invoke-Git @('-C', $Dir, '-c', ("http.extraHeader=AUTHORIZATION: bearer " + $token), 'fetch', 'origin', $Branch)
+      } finally {
+        if ($null -eq $prevPrompt) {
+          Remove-Item Env:GIT_TERMINAL_PROMPT -ErrorAction SilentlyContinue
+        } else {
+          $env:GIT_TERMINAL_PROMPT = $prevPrompt
+        }
+      }
+      if ($code -eq 0) { return $true }
     }
-    Warn "gh repo sync returned $code -- trying git if credentials already work"
+    Info ("gh repo sync --source {0} --branch {1} (cwd={2}; never pass . or a filesystem path -- destination must be owner/repo)" -f $slug, $Branch, $Dir)
+    Push-Location $Dir
+    try {
+      $code = Invoke-Gh @('repo', 'sync', '--source', $slug, '--branch', $Branch)
+    } finally {
+      Pop-Location
+    }
+    if ($code -eq 0) { return $true }
+    Warn "gh repo sync --source returned $code"
   }
 
-  if (Test-GitCanFetch -RepoDir $Dir) {
-    $code = Invoke-Git @('-C', $Dir, 'fetch', 'origin', $Branch)
-    if ($code -ne 0) { return $false }
-    $code = Invoke-Git @('-C', $Dir, 'merge', '--ff-only', "origin/$Branch")
-    if ($code -eq 0) {
-      Ok "updated $Dir via git ($Branch)"
-      return $true
-    }
-    Warn "git merge --ff-only returned $code -- leaving the checkout as-is (local commits/changes)"
+  Info "neither git nor gh could fetch $slug"
+  return $false
+}
+
+function Invoke-UpdatePrivateRepo {
+  param([string]$Dir)
+  $oldSha = Get-HeadSha $Dir
+  $oldLock = Get-LockHash $Dir
+  $script:UpdatedFromSha = $oldSha
+  if (-not (Invoke-GitFetchOrigin -Dir $Dir)) {
+    return $false
+  }
+  Info "git merge --ff-only origin/$Branch"
+  $code = Invoke-Git @('-C', $Dir, 'merge', '--ff-only', "origin/$Branch")
+  $newSha = Get-HeadSha $Dir
+  $script:UpdatedToSha = $newSha
+  if ($code -eq 0) {
+    Ok ("updated {0} {1} -> {2} ({3})" -f $Dir, $oldSha, $newSha, $Branch)
+    $newLock = Get-LockHash $Dir
+    $script:LockfileChanged = ($oldLock -and $newLock -and ($oldLock -ne $newLock))
     return $true
   }
+  Warn "git merge --ff-only returned $code -- leaving the checkout as-is (local commits/changes)"
+  Info 'Do not run  gh repo sync .  -- that destination is invalid (needs owner/repo). Prefer git fetch + ff-only.'
+  return $true
+}
 
-  Info "neither gh nor git could fetch $slug"
-  return $false
+function Register-DailyUpdateTask {
+  param([string]$Dir)
+  $ps1 = Join-Path $Dir 'install.ps1'
+  if (-not (Test-Path -LiteralPath $ps1)) {
+    Warn "cannot register UEFN-MCP-Update -- missing $ps1"
+    return
+  }
+  $tr = 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "' + $ps1 + '" -UpdateOnly'
+  if ($PSCmdlet.ShouldProcess('UEFN-MCP-Update', 'schtasks create /DAILY (not ONSTART)')) {
+    & schtasks /Create /TN "UEFN-MCP-Update" /TR $tr /SC DAILY /ST 03:00 /RL LIMITED /F
+    if ($LASTEXITCODE -eq 0) { Ok 'scheduled task UEFN-MCP-Update (daily 03:00, -UpdateOnly)' }
+    else { Warn "schtasks returned $LASTEXITCODE -- daily update task not created" }
+  } else {
+    Info '(WhatIf) would create the daily update task (VISL-444 opt-in; never the ONSTART trigger)'
+  }
 }
 
 # irm | iex cannot pass -ProjectPath; honor the same env setup.ps1 / MCP use.
@@ -539,15 +634,23 @@ if ($checkout -and -not $installDirExplicit) {
 }
 
 $script:RepoSlug = Get-RepoSlug
+$script:UpdatedFromSha = $null
+$script:UpdatedToSha = $null
+$script:LockfileChanged = $null
 
-Write-Host '=== uefn-mcp workstation bootstrap ===' -ForegroundColor Magenta
+if ($UpdateOnly) {
+  Write-Host '=== uefn-mcp client update ===' -ForegroundColor Magenta
+} else {
+  Write-Host '=== uefn-mcp workstation bootstrap ===' -ForegroundColor Magenta
+}
 Info ("install dir : {0}" -f $RepoRoot)
 Info ("repo        : {0} (private GitHub)" -f $script:RepoSlug)
 Info ("branch      : {0}" -f $Branch)
 Info ("hosted url  : {0}" -f $HostedMcpUrl)
 Info ("epic url    : {0}" -f $EpicMcpUrl)
 if ($ProjectPath) { Info ("project     : {0}" -f $ProjectPath) }
-if ($checkout -and -not $installDirExplicit) {
+if ($UpdateOnly) { Info 'mode        : UpdateOnly (no project arm unless -ProjectPath)' }
+elseif ($checkout -and -not $installDirExplicit) {
   Info 'mode        : existing checkout (pass -InstallDir to clone elsewhere)'
 } else {
   Info 'mode        : fetch/update into the default install path'
@@ -569,7 +672,7 @@ if ($needFetch) {
   $ghOk = Test-GhAuthenticated
   $gitOk = [bool](Get-Command git -ErrorAction SilentlyContinue)
   if ($ghOk) {
-    Ok 'gh authenticated (will clone/sync via gh)'
+    Ok 'gh authenticated (clone via gh; updates prefer git fetch + ff-only)'
   } elseif (Get-Command gh -ErrorAction SilentlyContinue) {
     Warn 'gh is installed but not logged in (gh auth status failed)'
   } else {
@@ -604,7 +707,7 @@ if ($SkipFetch) {
         }
       }
     } else {
-      Info "(WhatIf) would gh repo sync / git pull in $RepoRoot"
+      Info "(WhatIf) would git fetch origin + merge --ff-only in $RepoRoot"
     }
   } else {
     Info "checkout has no .git -- using files in $RepoRoot as-is"
@@ -623,7 +726,7 @@ if ($SkipFetch) {
         }
       }
     } else {
-      Info "(WhatIf) would gh repo sync / git pull in $RepoRoot"
+      Info "(WhatIf) would git fetch origin + merge --ff-only in $RepoRoot"
     }
   } else {
     $parent = Split-Path -Parent $RepoRoot
@@ -679,8 +782,13 @@ if (-not $WhatIfPreference -and -not (Test-Path -LiteralPath $indexJs)) {
 # ---------------------------------------------------------------------------
 Step 'npm install'
 
+$nodeModules = Join-Path $RepoRoot 'node_modules'
+$skipNpmBecauseLock = $UpdateOnly -and (Test-Path -LiteralPath $nodeModules) -and ($script:LockfileChanged -ne $true)
+
 if ($SkipNpm) {
   Info 'skipped (-SkipNpm)'
+} elseif ($skipNpmBecauseLock) {
+  Info 'package-lock.json unchanged -- skipped npm install'
 } elseif (-not (Get-Command npm -ErrorAction SilentlyContinue)) {
   Warn "npm not on PATH -- install Node 18+ then run 'npm install' in $RepoRoot"
 } elseif ($PSCmdlet.ShouldProcess($RepoRoot, 'npm install')) {
@@ -699,6 +807,7 @@ if ($SkipNpm) {
 # ---------------------------------------------------------------------------
 # optional project arming (existing client\setup.ps1 path)
 # ---------------------------------------------------------------------------
+# UpdateOnly does not arm a project unless -ProjectPath is also given.
 if ($ProjectPath -and -not $SkipSetup) {
   Step 'Arm the UEFN project (client\setup.ps1)'
   $setup = Join-Path $RepoRoot 'client\setup.ps1'
@@ -730,8 +839,29 @@ if ($ProjectPath -and -not $SkipSetup) {
 }
 
 # ---------------------------------------------------------------------------
-# printed mcp.json + paste-to-agent
+# printed mcp.json + paste-to-agent (skipped on UpdateOnly unless -ProjectPath)
 # ---------------------------------------------------------------------------
+if ($RegisterDailyUpdate) {
+  Step 'Register daily update task (opt-in VISL-444)'
+  Register-DailyUpdateTask -Dir $RepoRoot
+}
+
+$fromSha = $script:UpdatedFromSha
+$toSha = $script:UpdatedToSha
+if (-not $toSha) { $toSha = Get-HeadSha $RepoRoot }
+if (-not $fromSha) { $fromSha = $toSha }
+Write-Host ''
+Write-Host ("HEAD: {0} -> {1}" -f $fromSha, $toSha) -ForegroundColor Green
+Info 'Do not use: gh repo sync .   (needs owner/repo; this repo is not a fork)'
+Info 'Prefer:     git fetch origin && git merge --ff-only origin/main'
+Info 'Or:         npm run update   /   install.ps1 -UpdateOnly'
+
+if ($UpdateOnly -and -not $ProjectPath) {
+  Write-Host 'UpdateOnly: skipped mcpServers printer and project arming.' -ForegroundColor Gray
+  Write-Host 'Done.' -ForegroundColor Green
+  return
+}
+
 Step 'Print mcpServers JSON + paste-to-agent prompt'
 
 $printer = Join-Path $RepoRoot 'scripts\print-mcp-config.mjs'

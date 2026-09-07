@@ -31,6 +31,7 @@ npm test                    # syntax + real tool registration + optional pings
 npm run test:unit           # digest / hosted-client / worker / installer guards
 npm run smoke:offline       # syntax + tool registration only
 npm run print-mcp-config    # mcpServers JSON + paste-to-agent brief
+npm run update              # VISL-444: git fetch + ff-only to origin/main
 ```
 
 Windows workstation bootstrap (public script, private checkout):
@@ -43,10 +44,56 @@ Requires Node 18+, GitHub access to this private repo (`gh auth login`), and
 UEFN for editor channels. Default checkout: `%LOCALAPPDATA%\uefn-mcp`.
 
 **Publish / extend the client product:** this package is not npm-published.
-Ship by merging to `main` and re-running the installer (`gh repo sync` /
-`install.ps1`) on the UEFN box. The site one-liner is this repo's
-`install.ps1` mirrored to `https://uefnmcp.com/install.ps1` by VerseIsland —
-do not edit the hosted mirror from here.
+Ship by merging to `main`. Hosted workers auto-deploy from VerseIsland
+(Workers Builds). The Windows client does **not** — boxes stay on the SHA
+they last pulled. Update a workstation with `npm run update` or
+`install.ps1 -UpdateOnly` (not `gh repo sync .`). The site one-liner is this
+repo's `install.ps1` mirrored to `https://uefnmcp.com/install.ps1` by
+VerseIsland — do not edit the hosted mirror from here.
+
+---
+
+## Client updates (VISL-444) — two planes
+
+| Plane | How it updates | This repo's job |
+|-------|----------------|-----------------|
+| **Hosted** (`uefnmcp.com` workers) | VerseIsland `main` → Workers Builds | None. Do not reimplement deploys here. |
+| **Client** (`%LOCALAPPDATA%\uefn-mcp`) | git fetch + fast-forward to `origin/main` | `npm run update` / `install.ps1 -UpdateOnly` |
+
+**Correct sync** (inside the checkout):
+
+```powershell
+git fetch origin
+git merge --ff-only origin/main
+# or:
+npm run update
+powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1 -UpdateOnly
+```
+
+`gh repo sync .` is **invalid** — gh's destination must be `owner/repo`, and
+this repo is not a fork (no parent to sync from). `gh repo sync <path>` is
+the same mistake. Clone still uses `gh repo clone BizaNator/uefn-mcp`. When
+git cannot fetch the private remote, use `gh auth token` as a git extra
+header, or `gh repo sync --source BizaNator/uefn-mcp` **from inside** the
+checkout.
+
+`client_status.update` reports `behind` / `stale` (notify-only by default).
+stdio boot checks `origin/main` on a debounce (6h). Set
+`UEFN_MCP_AUTO_UPDATE=1` on the stdio env to ff-pull when the tree is clean
+and on `main`, then **restart the MCP client** (in-memory code does not
+reload). Do not arm a project on update unless `-ProjectPath` is also given.
+
+**Corrupt / hard-wrapped `install.ps1`:** do not run a local copy that fails
+to parse on Windows PowerShell 5.1 (chat/email hard-wrap, missing terminator
+at Default checkout). Recover with the site script, which is a fresh
+download:
+
+```powershell
+iex "& { $(irm https://uefnmcp.com/install.ps1) } -UpdateOnly"
+```
+
+Optional daily scheduled update (never ONSTART, never default):
+`install.ps1 -RegisterDailyUpdate` → task `UEFN-MCP-Update`.
 
 ---
 
@@ -97,6 +144,7 @@ create ONSTART, reboot, or minute-watchdog tasks.
 | `UEFN-Watchdog` (every 3 min) | `client\setup.ps1` | `-RegisterWatchdog` / `-RegisterStartupTask` / `-HeadlessWorker`, or interactive **yes** |
 | `UEFN-Compile-Worker` (ONSTART) | `client\provision_worker.cmd` | `/registerstartup` or `/headless` |
 | `UEFN-Compile-Worker-Watchdog` (every 5 min) | same | same flags |
+| `UEFN-MCP-Update` (daily) | `install.ps1` | `-RegisterDailyUpdate` only (VISL-444). Never ONSTART. |
 
 Remove leftover tasks from older stamps:
 
@@ -104,6 +152,7 @@ Remove leftover tasks from older stamps:
 schtasks /Delete /TN "UEFN-Watchdog" /F
 schtasks /Delete /TN "UEFN-Compile-Worker" /F
 schtasks /Delete /TN "UEFN-Compile-Worker-Watchdog" /F
+schtasks /Delete /TN "UEFN-MCP-Update" /F
 client\remove_scheduled_tasks.cmd
 ```
 
@@ -251,6 +300,8 @@ src/server.js            tool registration
 src/digest-db.js         Node wrapper → client/local_digest_db.py
 src/hosted-mcp-client.js Streamable HTTP *client* to uefnmcp.com
 src/hosted-mcp-oauth.js  first-run OAuth 2.1 + PKCE
+src/client-update.js     VISL-444 behind-detect + ff-only update
+scripts/update-client.mjs npm run update / install.ps1 -UpdateOnly
 client/setup.ps1         project arming (watchdog opt-in)
 client/provision_worker.cmd  compile-farm stamp (ONSTART opt-in)
 client/local_digest_db.py    digest → SQLite
@@ -261,7 +312,7 @@ skills/                  client agent skills only
 
 ## Do not
 
-- Create ONSTART / reboot / watchdog tasks on a default desktop install.
+- Create ONSTART / reboot / watchdog / daily-update tasks on a default desktop install.
 - Add a second remote `mcpServers` entry for uefnmcp.com.
 - Implement Vectorize, metering, Discord OpenAuth issuer, or Workers here.
 - Ship hosted/server skills or corpus dumps in this package.

@@ -1069,7 +1069,7 @@ server.tool(
 
 server.tool(
   'client_status',
-  'CLIENT read-only health of this machine: Verse Workflow / relay / CU ports, local digest discovery, hosted-MCP config, compile-worker env. Packed from the uefn-mcp-setup skill. Does not start services.',
+  'CLIENT read-only health of this machine: Verse Workflow / relay / CU ports, local digest discovery, hosted-MCP config, compile-worker env, and whether this git checkout is behind origin/main. Packed from the uefn-mcp-setup skill. Does not start services or pull updates.',
   {
     project: z.string().optional().describe('UEFN project root to check Content/Python scripts'),
     projectName: z.string().optional().describe('Project name for Assets.digest.verse discovery'),
