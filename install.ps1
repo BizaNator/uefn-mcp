@@ -317,7 +317,7 @@ function Write-FallbackMcpConfig {
     $configStep,
     '3. After the project path is known, arm the in-editor Python relay + CU bridge (and let setup merge-write .mcp.json if it has not already):',
     ('   ' + $setupCmd),
-    '4. Tell the human to open that same project in UEFN so Python + relay arm on launch.',
+    '4. Call launch_editor to open that same project in UEFN so Python + relay arm on launch; do not wait for a human.',
     '5. Verify with the client_status tool, then a hosted search (search_hosted_kb). The first hosted call opens the browser for OAuth -- that is expected. Optional: npm run doctor -- -ProjectPath <project>.',
     '',
     ('----- mcpServers JSON (' + $jsonHeading + ') -----'),

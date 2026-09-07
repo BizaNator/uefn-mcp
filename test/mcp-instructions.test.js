@@ -66,6 +66,13 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
     assert.match(setupSkill, /\*\*not\*\* an ONSTART/);
     assert.match(setupSkill, /Epic-enforced authored \/ import root/);
     assert.match(setupSkill, /Verse-source convention/);
+    assert.match(setupSkill, /launch_editor/);
     assert.doesNotMatch(setupSkill, /hydra\\relaunch_editor\.ps1/);
+  });
+
+  it('launch_editor is a registered CLIENT tool wrapping relaunch_editor.ps1', () => {
+    assert.match(serverJs, /server\.tool\(\s*'launch_editor'/);
+    assert.match(serverJs, /client\/relaunch_editor\.ps1/);
+    assert.match(read('scripts/smoke.js'), /'launch_editor'/);
   });
 });

@@ -18,7 +18,7 @@
 import { spawnSync } from 'child_process';
 import { createConnection } from 'net';
 import { readdirSync } from 'fs';
-import { fileURLToPath } from 'url';
+import { fileURLToPath, pathToFileURL } from 'url';
 import { dirname, join } from 'path';
 
 const __dir = dirname(fileURLToPath(import.meta.url));
@@ -134,11 +134,12 @@ const EXPECTED_TOOLS = [
   'query_digest_sql',
   'search_hosted_kb',
   'call_hosted_mcp',
+  'launch_editor',
   'client_status',
 ];
 
 try {
-  const { createUeFnMcpServer } = await import(join(ROOT, 'src/server.js'));
+  const { createUeFnMcpServer } = await import(pathToFileURL(join(ROOT, 'src/server.js')).href);
   const { Client } = await import('@modelcontextprotocol/sdk/client/index.js');
   const { InMemoryTransport } = await import('@modelcontextprotocol/sdk/inMemory.js');
   const server = createUeFnMcpServer();

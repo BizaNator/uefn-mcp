@@ -219,7 +219,15 @@ A brand-new UEFN project has no Verse, so there's nothing to compile. Seed one:
 
 Do not wait for a human, and do not try to click it open. **The CU bridge that would do the
 clicking is itself started by the project's `Content\Python\init_unreal.py`, which only runs
-once a project is loaded** — you cannot bootstrap the editor with the editor. Use the launcher:
+once a project is loaded** — you cannot bootstrap the editor with the editor.
+
+**Preferred:** call the `launch_editor` MCP tool (`projectPath` defaults to
+`UEFN_PROJECT_PATH`). If this island is already open and `:1962` / `:8765` are armed it
+returns immediately; pass `ifAlreadyOpen=relaunch` to kill and reopen. A PID is not
+success — the tool waits until the ports listen. Session 0 auto-uses a one-shot
+interactive scheduled task (not an ONSTART watchdog).
+
+CLI equivalent (same script the tool wraps):
 
 ```
 npm run relaunch -- -ProjectPath C:\GameDev\UEFN\<Project>          # from the uefn-mcp dir
