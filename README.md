@@ -192,8 +192,8 @@ That script (this repo's [`install.ps1`](install.ps1), mirrored on the site) wil
 
 1. Fetch or update the checkout at **`%LOCALAPPDATA%\uefn-mcp`**
 2. Run `npm install`
-3. Print the exact Cursor / Claude `mcpServers` JSON with the real absolute path to `index.js`, plus `HOSTED_MCP_URL` (`https://uefnmcp.com/mcp`)
-4. With `-ProjectPath`: merge-write `<island>/.mcp.json` and `<island>/.cursor/mcp.json` (`uefn-mcp` stdio + `uefn-epic` HTTP), enable Epic toolsets in the `.uefnproject`, and print a **paste-to-agent** brief that says **verify** those files (do not hand-author JSON from scratch)
+3. Write the full paste-to-agent brief to `%LOCALAPPDATA%\uefn-mcp\CONNECT.md` and print **one line** to paste: `Read …\CONNECT.md and configure UEFN-MCP according to those instructions.` (`-VerbosePaste` / `npm run print-mcp-config -- --verbose` dumps the old full brief)
+4. With `-ProjectPath`: merge-write `<island>/.mcp.json` and `<island>/.cursor/mcp.json` (`uefn-mcp` stdio + `uefn-epic` HTTP), enable Epic toolsets in the `.uefnproject`, copy the brief to `<island>\UEFN-MCP-CONNECT.md`, and tell the agent to **verify** those files (do not hand-author JSON from scratch)
 
 To also arm the in-editor relay for a project:
 
@@ -419,7 +419,7 @@ uefn-mcp/
     remove_scheduled_tasks.cmd
     SETUP.md
   scripts/
-    print-mcp-config.mjs      # mcpServers JSON + merge-write island .mcp.json + paste-to-agent
+    print-mcp-config.mjs      # write CONNECT.md + merge-write island .mcp.json + one-line paste-to-agent
     update-client.mjs         # npm run update (git fetch + ff-only)
   skills/
     uefn-mcp-setup/           # install / Connect / doctor

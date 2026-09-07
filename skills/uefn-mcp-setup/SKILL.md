@@ -36,12 +36,14 @@ Work one step at a time; confirm with the user before changing their project fil
   ```
 
   Default checkout: `%LOCALAPPDATA%\uefn-mcp`. The script prefers `gh repo clone`
-  `BizaNator/uefn-mcp`, runs `npm install`, and prints
-  (1) the exact `mcpServers` JSON with the **real** absolute path to `index.js` and
-  `HOSTED_MCP_URL` (`https://uefnmcp.com/mcp`), and (2) a self-contained **paste-to-agent** brief.
-  If the user pastes that brief here, follow it: ask once for the folder that contains
-  the `.uefnproject` (UEFN island, not an Unreal `.uproject`). If setup already
-  wrote `<island>/.mcp.json`, **verify** it (do not hand-author JSON from scratch);
+  `BizaNator/uefn-mcp`, runs `npm install`, writes the self-contained
+  **paste-to-agent** brief to `%LOCALAPPDATA%\uefn-mcp\CONNECT.md` (and
+  `<island>\UEFN-MCP-CONNECT.md` when `-ProjectPath` is set), and prints **one
+  line** to paste: `Read …\CONNECT.md and configure UEFN-MCP according to those
+  instructions.` If the user pastes that line (or the file), **read CONNECT.md
+  and follow it**: ask once for the folder that contains the `.uefnproject`
+  (UEFN island, not an Unreal `.uproject`). If setup already wrote
+  `<island>/.mcp.json`, **verify** it (do not hand-author JSON from scratch);
   otherwise run `client\setup.ps1 -ProjectPath <island>` so it merge-writes the file.
   Do not invent `C:\path\to\...` or a parallel seat-onboard flow.
   With a project: `iex "& { $(irm https://uefnmcp.com/install.ps1) } -ProjectPath <project>"`.
@@ -141,7 +143,8 @@ verify rather than re-author:
   `%LOCALAPPDATA%\UnrealEditorFortnite|FortniteGame\Saved\Logs`, correct on the editor host.
 
 > One-shot path: the workstation one-liner (`install.ps1`) fetches the repo + `npm install`
-> and prints mcp.json. Passing `-ProjectPath` (or running `client\setup.ps1` — see
+> and writes `CONNECT.md` (paste-to-agent is the one-liner that points at it).
+> Passing `-ProjectPath` (or running `client\setup.ps1` — see
 > `client\SETUP.md`) does steps 4 and 4c — deploy the scripts, install
 > pyautogui+pillow, enable Python-at-startup **and Epic toolsets**, and merge-write
 > island `.mcp.json` + `.cursor/mcp.json`. Crash-recovery scheduled tasks are

@@ -30,7 +30,7 @@ npm install
 npm test                    # syntax + real tool registration + optional pings
 npm run test:unit           # digest / hosted-client / worker / installer guards
 npm run smoke:offline       # syntax + tool registration only
-npm run print-mcp-config    # mcpServers JSON + paste-to-agent brief
+npm run print-mcp-config    # write CONNECT.md + one-line paste-to-agent
 npm run update              # VISL-444: git fetch + ff-only to origin/main
 ```
 
@@ -200,7 +200,10 @@ Both files get:
   (override with `-EpicMcpUrl` / `--epic-url`; do not invent a bind)
 
 If setup already wrote those files, **verify** them. Do not hand-author JSON from
-scratch.
+scratch. The full paste-to-agent brief is written to `<checkout>/CONNECT.md`
+(and `<island>/UEFN-MCP-CONNECT.md` when a project is known). Default stdout is
+one line: `Read <checkout>/CONNECT.md and configure UEFN-MCP according to those
+instructions.` Use `--verbose` / `-VerbosePaste` for the old full dump.
 
 Epic toolsets: `dataSets.experimental.toolsets.bEnableToolsetsForProject = true`
 in the `.uefnproject`. Needs a full editor relaunch. Port **8000** is the trap
@@ -218,7 +221,8 @@ See [skills/epic-valkyrie-mcp/SKILL.md](skills/epic-valkyrie-mcp/SKILL.md).
    `HOSTED_MCP_URL=https://uefnmcp.com/mcp` and the `UEFN_*` project env.
    With `-ProjectPath`, setup merge-writes island `.mcp.json` + `.cursor/mcp.json`
    (`npm run print-mcp-config -- --project <island> --write`). Verify; do not
-   hand-author JSON from scratch.
+   hand-author JSON from scratch. Paste the one-liner that points at
+   `CONNECT.md` — do not expect the installer to dump the full brief.
 2. First `search_hosted_kb` / `call_hosted_mcp` opens the system browser
    (MCP OAuth 2.1 + PKCE). Loopback:
    `http://127.0.0.1:<ephemeral-port>/callback`.
