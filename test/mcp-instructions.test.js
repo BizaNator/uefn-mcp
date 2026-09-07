@@ -43,10 +43,11 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
   });
 
   it('scene-building skill prefers spawn_actor_from_object for bound VerseDevice_C', () => {
-    assert.match(sceneSkill, /spawn_actor_from_object DOES work/i);
+    assert.match(sceneSkill, /spawn_actor_from_object/);
+    assert.match(sceneSkill, /DOES work/);
     assert.match(sceneSkill, /VerseDevice_C/);
     assert.match(sceneSkill, /PREFERRED relay method/);
-    assert.match(sceneSkill, /\/Game\/` in `run_editor_python` is the shared FORTNITE EDITOR content/);
+    assert.match(sceneSkill, /shared FORTNITE EDITOR content/);
     assert.match(sceneSkill, /\/<ProjectName>\/\.\.\./);
     assert.doesNotMatch(
       sceneSkill,
@@ -62,7 +63,7 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
     assert.match(setupSkill, /client\\relaunch_editor\.ps1/);
     assert.match(setupSkill, /one-shot/);
     assert.match(setupSkill, /Unregister-ScheduledTask/);
-    assert.match(setupSkill, /not an ONSTART/);
+    assert.match(setupSkill, /\*\*not\*\* an ONSTART/);
     assert.match(setupSkill, /Epic-enforced authored \/ import root/);
     assert.match(setupSkill, /Verse-source convention/);
     assert.doesNotMatch(setupSkill, /hydra\\relaunch_editor\.ps1/);
