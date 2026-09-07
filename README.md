@@ -47,7 +47,7 @@ Every MCP tool, skill, and `client/` script is classified here. **CLIENT** stays
 | `cu_screenshot` `cu_click` `cu_move` `cu_type` `cu_key` `cu_hotkey` `cu_scroll` `cu_drag` | CLIENT | Desktop CU bridge `:8766` |
 | `session_control` | CLIENT | Start / stop / refresh a playtest |
 | `render_device_thumbnail` `capture_device_details_panel` | CLIENT | Capture locally; NAS copy is optional outbound, not required |
-| `search_digest` `get_symbol` `list_members` `list_modules` `validate_symbol` `list_devices` `query_digest_sql` | CLIENT | **VISL-277** local SQLite from this install’s digests. SQL exact / read-only SELECT. No local embeddings. |
+| `search_digest` `get_symbol` `list_members` `list_modules` `validate_symbol` `list_devices` `query_digest_sql` `reindex_digests` | CLIENT | **VISL-277 / VISL-443** local SQLite from this install’s digests. SQL exact / read-only SELECT. `reindex_digests` rebuilds the DB (hash no-op when unchanged). No local embeddings. |
 | `client_status` | CLIENT | Setup-skill verification packed as a tool |
 | `search_hosted_kb` `call_hosted_mcp` | SERVER client | **VISL-128 / VISL-432** HTTP client. `HOSTED_MCP_URL` defaults to `https://uefnmcp.com/mcp`. Sign in once via the system browser; `HOSTED_MCP_KEY` is a CI/override. |
 
@@ -251,8 +251,10 @@ Built on first use from the live install — **never packed** (a packed DB reint
 
 | Digest | Clock | Path |
 |--------|--------|------|
-| `Fortnite.digest.verse` `Verse.digest.verse` `UnrealEngine.digest.verse` | UEFN update (cold) | `UEFN_DIGEST_DIR` or under `%LOCALAPPDATA%\UnrealEditorFortnite\Saved\VerseProject` |
-| `Assets.digest.verse` | compile/import (hot, **per project**) | `%LOCALAPPDATA%\UnrealEditorFortnite\Saved\VerseProject\<P>\<P>-Assets\Assets.digest.verse` |
+| `Fortnite.digest.verse` `Verse.digest.verse` `UnrealEngine.digest.verse` | UEFN update (cold) | Prefer `%LOCALAPPDATA%\UnrealEditorFortnite\Saved\VerseProject\<P>\Digests\BuiltIn\<Name>\<Name>.digest.verse`. Legacy `<P>\<Name>\<Name>.digest.verse` is a fallback (can lag a release). |
+| `Assets.digest.verse` | asset import / Scene Graph (hot, **per project**) | `%LOCALAPPDATA%\UnrealEditorFortnite\Saved\VerseProject\<P>\<P>-Assets\Assets.digest.verse` |
+
+`reindex_digests` (and a successful `compile_project` / `watch_build`) rebuild SQLite via content_hash — no-op when the live files did not change. Read tools also lazy-index on hash drift. A Verse-only compile does **not** rewrite `Assets.digest.verse`; `assets.unchanged` after compile is expected.
 
 **Never** read `<P>-Published-Assets` (permanent 316-byte blank). Hash-settle (blake2b, two samples) before parsing — Assets is written in-place.
 

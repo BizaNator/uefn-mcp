@@ -27,12 +27,14 @@ same four digests — not a second corpus and not a packed model.
 
 | Digest | Clock | Typical path |
 |--------|--------|----------------|
-| `Fortnite.digest.verse` | UEFN update (cold) | `%LOCALAPPDATA%\UnrealEditorFortnite\Saved\VerseProject\…` |
-| `Verse.digest.verse` | UEFN update (cold) | same tree |
-| `UnrealEngine.digest.verse` | UEFN update (cold) | same tree |
-| `Assets.digest.verse` | compile/import (hot, **per project**) | `…\VerseProject\<P>\<P>-Assets\Assets.digest.verse` |
+| `Fortnite.digest.verse` | UEFN update (cold) | Prefer `…\VerseProject\<P>\Digests\BuiltIn\Fortnite\Fortnite.digest.verse`. Legacy `…\<P>\Fortnite\…` can lag a release. |
+| `Verse.digest.verse` | UEFN update (cold) | same BuiltIn tree |
+| `UnrealEngine.digest.verse` | UEFN update (cold) | same BuiltIn tree |
+| `Assets.digest.verse` | asset import / Scene Graph (hot, **per project**) | `…\VerseProject\<P>\<P>-Assets\Assets.digest.verse` |
 
 Never read `<P>-Published-Assets` (permanent blank). Hash-settle before parse.
+
+A Verse-only `compile_project` does **not** regenerate `Assets.digest.verse`. `reindex_digests` re-ingests whatever file is on disk; `assets.unchanged` after compile is expected.
 
 Env: `UEFN_DIGEST_DIR`, `UEFN_PROJECT_NAME`, `UEFN_DIGEST_DB` (default
 `%LOCALAPPDATA%\uefn-mcp\digest.sqlite`), `UEFN_DIGEST_PYTHON`.
@@ -49,6 +51,7 @@ Schema (authoritative in `client/local_digest_db.py`):
 - `search_digest` — LIKE on name / fqn / signature
 - `get_symbol` / `list_members` / `list_modules` / `validate_symbol` / `list_devices`
 - `query_digest_sql` — one read-only `SELECT` / `WITH` / `EXPLAIN` / limited `PRAGMA`
+- `reindex_digests` — rebuild `digest.sqlite` from the live files (hash no-op when unchanged). Also runs after a successful `compile_project` / `watch_build`. Read tools lazy-index when a source hash has drifted.
 
 ## Scripts
 

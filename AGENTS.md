@@ -190,7 +190,7 @@ Unified index of this install’s **Fortnite / Verse / UnrealEngine / Assets**
 - CLI: `python client/local_digest_db.py search button_device`
 - Read-only SQL: `python client/local_digest_db.py sql "SELECT name, kind FROM members WHERE name LIKE '%button%' LIMIT 10"`
 - MCP: `search_digest`, `get_symbol`, `list_members`, `list_modules`,
-  `validate_symbol`, `list_devices`, `query_digest_sql`
+  `validate_symbol`, `list_devices`, `query_digest_sql`, `reindex_digests`
 
 **Embeddings / vector search over this same DB:** not implemented. The schema
 is `members` + `meta` only (no vec0 / FTS / embedding column). Semantic

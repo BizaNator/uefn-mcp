@@ -9,13 +9,15 @@ verse-cortex/scripts/uefn_diff.py (scope-aware nested module{} →
 fully-qualified Module::Sub.Type.member). This copy is the CLIENT-side
 canonical implementation so uefn-mcp does not import the hosted KB.
 
-Constraints encoded from VISL-277:
+Constraints encoded from VISL-277 / VISL-443:
 - BUILD on first run; rebuild when a file's hash changes. Never ship a frozen DB.
 - Per-file reindex (platform digests are COLD; Assets is HOT / per-project).
+- Prefer Digests/BuiltIn/<Name> over the legacy <Name>/<Name>.digest.verse sibling.
 - Hash-settle (blake2b, two samples) — Assets.digest.verse is written IN-PLACE.
 - NEVER resolve <Project>-Published-Assets (permanent 316-byte blank).
 - Blank Assets digest is the common case, not an error.
 - Do not implement "never accept fewer members" (legitimate shrink happens).
+- A Verse-only compile does not rewrite Assets.digest.verse; do not fake a trigger.
 """
 
 from __future__ import annotations
@@ -37,6 +39,18 @@ CANON_CAVEAT = (
 
 MISS_NOTE = (
     "no match found in {digest}; a miss is not proof of absence"
+)
+
+# VISL-443: a Verse-only compile does not rewrite Assets.digest.verse.
+# Observed live (42.10, Template_CharacterCamerasAndNPCs): identity-proven
+# compile_project left Assets content_hash / 41.30 build_label unchanged.
+# Do not invent an editor hook. Re-ingest only when the file itself drifts.
+ASSETS_REFRESH_NOTE = (
+    "Assets.digest.verse is not rewritten by a Verse-only compile_project / "
+    "watch_build. UEFN refreshes it when Verse-exposed project assets change "
+    "(import, Scene Graph, material/mesh Verse bindings). This indexer "
+    "re-ingests the file only when content_hash drifts. unchanged after a "
+    "successful Verse compile is expected — not a failed reindex."
 )
 
 PUBLISHED_ASSETS_MARK = "-Published-Assets"
@@ -357,6 +371,38 @@ def _walk_digest_files(root: Path) -> list[Path]:
     return out
 
 
+def digest_layout_kind(path: str | Path) -> str:
+    """'builtin' for …/Digests/BuiltIn/<Name>/<Name>.digest.verse, else 'legacy'.
+
+    VISL-443: 42.10 writes the live platform digests under Digests/BuiltIn.
+    The older <Project>/<Name>/<Name>.digest.verse sibling can linger a
+    release behind. First-found os.walk order is not a preference.
+    """
+    segs = [s.lower() for s in _path_segments(str(path))]
+    try:
+        i = segs.index("digests")
+    except ValueError:
+        return "legacy"
+    if i + 1 < len(segs) and segs[i + 1] == "builtin":
+        return "builtin"
+    return "legacy"
+
+
+def digest_layout_rank(path: str | Path) -> int:
+    """Lower is better. Prefer Digests/BuiltIn over the legacy sibling."""
+    return 0 if digest_layout_kind(path) == "builtin" else 1
+
+
+def assets_refresh_payload(assets_report: dict | None = None) -> dict:
+    assets = assets_report or {}
+    return {
+        "rewritten_by_verse_compile": False,
+        "unchanged": bool(assets.get("unchanged")),
+        "empty": bool(assets.get("empty")),
+        "note": ASSETS_REFRESH_NOTE,
+    }
+
+
 def _prefer_project_roots(roots: list[Path], project: str) -> list[Path]:
     """Visit VerseProject/<project> before sibling folders (first-found otherwise wins)."""
     ordered: list[Path] = []
@@ -391,17 +437,26 @@ def discover_platform_digests(
 
     When a project name is known (arg or UEFN_PROJECT_PATH / UEFN_PROJECT_NAME),
     prefer that project's VerseProject folder over the first sibling under Saved\\VerseProject.
+
+    Inside a project tree, prefer Digests/BuiltIn/<Name>/<Name>.digest.verse
+    over the legacy <Name>/<Name>.digest.verse sibling (VISL-443). discover
+    and index share this function so client_status cannot report a stale path.
     """
     prefer = (prefer_project if prefer_project is not None else derive_project_name()).strip()
     found: dict[str, Path] = {}
+    ranks: dict[str, int] = {}
     for root in _prefer_project_roots(roots, prefer):
         if not root:
             continue
         for p in _walk_digest_files(root):
             stem = p.name.replace(".digest.verse", "")
-            if stem in PLATFORM_DIGESTS and stem not in found:
+            if stem not in PLATFORM_DIGESTS:
+                continue
+            rank = digest_layout_rank(p)
+            if stem not in found or rank < ranks[stem]:
                 found[stem] = p
-        if len(found) == 3:
+                ranks[stem] = rank
+        if len(found) == 3 and all(ranks.get(n) == 0 for n in PLATFORM_DIGESTS):
             break
     return found
 
@@ -529,12 +584,30 @@ def index_file(
 
     prev = _meta_row(conn, digest, project)
     if prev and prev["content_hash"] == h:
+        prev_path = str(prev["source_path"])
+        same_path = os.path.normcase(os.path.normpath(prev_path)) == os.path.normcase(
+            os.path.normpath(str(path))
+        )
+        if not same_path:
+            # Same bytes, newer layout (BuiltIn vs legacy). Point sources at
+            # the path discover/index actually use — do not re-parse.
+            conn.execute(
+                "UPDATE meta SET source_path=? WHERE digest=? AND project=?",
+                (str(path), digest, project),
+            )
+            conn.execute(
+                "UPDATE members SET source_path=? WHERE digest=? AND project=?",
+                (str(path), digest, project),
+            )
+            conn.commit()
         return {
             "ok": True,
             "unchanged": True,
+            "path_reconciled": not same_path,
             "digest": digest,
             "project": project,
             "source_path": str(path),
+            "previous_source_path": prev_path if not same_path else None,
             "build_label": prev["build_label"],
             "member_count": prev["member_count"],
             "content_hash": h,
@@ -788,16 +861,24 @@ def _cmd_index(args: argparse.Namespace) -> dict:
     try:
         roots = [Path(args.digest_dir)] if args.digest_dir else None
         vpd = Path(args.verse_project_dir) if args.verse_project_dir else None
+        report = ensure_index(
+            conn,
+            project=args.project or "",
+            roots=roots,
+            verse_project_dir=vpd,
+            settle=not args.no_settle,
+        )
+        layouts = {
+            name: digest_layout_kind(info["source_path"])
+            for name, info in (report.get("platform") or {}).items()
+            if isinstance(info, dict) and info.get("source_path")
+        }
         return {
             "ok": True,
             "db": str(Path(args.db)),
-            "index": ensure_index(
-                conn,
-                project=args.project or "",
-                roots=roots,
-                verse_project_dir=vpd,
-                settle=not args.no_settle,
-            ),
+            "index": report,
+            "platform_layout": layouts,
+            "assets_refresh": assets_refresh_payload(report.get("assets")),
         }
     finally:
         conn.close()
@@ -846,7 +927,18 @@ def main(argv: list[str] | None = None) -> int:
         if project:
             ap = discover_assets_digest(project, Path(args.verse_project_dir) if args.verse_project_dir else None)
             assets = str(ap) if ap else None
-        json.dump({"platform": plat, "assets": assets, "db": args.db}, sys.stdout, indent=2)
+        layouts = {k: digest_layout_kind(v) for k, v in plat.items()}
+        json.dump(
+            {
+                "platform": plat,
+                "assets": assets,
+                "db": args.db,
+                "platform_layout": layouts,
+                "assets_refresh": assets_refresh_payload(),
+            },
+            sys.stdout,
+            indent=2,
+        )
         sys.stdout.write("\n")
         return 0
 

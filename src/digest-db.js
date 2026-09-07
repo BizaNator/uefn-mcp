@@ -79,7 +79,47 @@ export function runDigestDb(cmd, opts = {}) {
 }
 
 export function indexDigests(opts = {}) {
-  return runDigestDb(['index'], { ...opts, timeoutMs: opts.timeoutMs || 120_000 });
+  return runDigestDb(['index'], {
+    ...opts,
+    project: opts.project || digestProjectName(),
+    timeoutMs: opts.timeoutMs || 120_000,
+  });
+}
+
+/** In-flight coalesce. content_hash inside the Python indexer is the real no-op. */
+let reindexInflight = null;
+
+/**
+ * Explicit rebuild of digest.sqlite from the live *.digest.verse files.
+ * Same path as the Python `index` command (BuiltIn-preferring).
+ */
+export function reindexDigests(opts = {}) {
+  if (reindexInflight) return reindexInflight;
+  reindexInflight = indexDigests(opts).finally(() => {
+    reindexInflight = null;
+  });
+  return reindexInflight;
+}
+
+/**
+ * Post-compile hook. Never throws — compile_project / watch_build stay green
+ * even if Python or the digest files are missing.
+ */
+export async function reindexDigestsAfterCompile(opts = {}) {
+  try {
+    return await reindexDigests(opts);
+  } catch (err) {
+    return {
+      ok: false,
+      error: err.message,
+      assets_refresh: {
+        rewritten_by_verse_compile: false,
+        note:
+          'Assets.digest.verse is not rewritten by a Verse-only compile. ' +
+          'Local reindex failed; search tools still lazy-index on next read.',
+      },
+    };
+  }
 }
 
 export function searchDigest(query, { digest, limit, ...opts } = {}) {

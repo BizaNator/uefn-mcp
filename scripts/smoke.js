@@ -123,6 +123,7 @@ const EXPECTED_TOOLS = [
   'session_control',
   'render_device_thumbnail',
   'capture_device_details_panel',
+  'reindex_digests',
   'search_digest',
   'get_symbol',
   'list_members',
