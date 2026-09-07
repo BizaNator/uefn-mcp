@@ -1,16 +1,18 @@
 <#
 .SYNOPSIS
-  Bootstrap uefn-mcp onto a Windows UEFN workstation (clone + npm + printed MCP config).
+  Bootstrap uefn-mcp onto a Windows UEFN workstation (clone + npm + CONNECT.md).
 
 .DESCRIPTION
   One-command installer for testers. Fetches or updates this repo into a stable
-  default path, runs npm install, then prints:
+  default path, runs npm install, then:
 
-    * the exact Cursor / Claude mcpServers JSON with the real absolute path to
-      index.js (HOSTED_MCP_URL included; HOSTED_MCP_KEY is not required)
+    * writes the full paste-to-agent brief to <checkout>\CONNECT.md
+      (and <island>\UEFN-MCP-CONNECT.md when -ProjectPath is set)
+    * prints a one-line paste-to-agent that points at that file
     * when -ProjectPath is set: merge-write <island>/.mcp.json and
-      <island>/.cursor/mcp.json (uefn-mcp stdio + Epic HTTP), then a
-      paste-to-agent brief that says verify rather than hand-author
+      <island>/.cursor/mcp.json (uefn-mcp stdio + Epic HTTP). The brief
+      says verify those files rather than hand-author. -VerbosePaste
+      dumps the old full brief to the console.
 
   This file is the script the site should serve as https://uefnmcp.com/install.ps1
 
@@ -116,12 +118,18 @@
 .PARAMETER UpdateOnly
   Fast-forward the checkout to origin/<Branch>, npm install only if the lockfile
   changed, print old/new SHA, then exit. Does not arm a project and does not
-  print the mcpServers brief unless -ProjectPath is also given.
+  write CONNECT.md / print the paste-to-agent one-liner unless -ProjectPath
+  is also given.
 
 .PARAMETER RegisterDailyUpdate
   OPT-IN (VISL-444): create the UEFN-MCP-Update scheduled task (/SC DAILY)
   that runs this script -UpdateOnly. Desktop default is off. Same bar as
   VISL-440 -- never created by irm | iex. Never uses the ONSTART trigger.
+
+.PARAMETER VerbosePaste
+  Dump the full mcpServers JSON + paste-to-agent brief to the console
+  (old default). Without this switch, the brief is written to CONNECT.md
+  and stdout is the one-liner that points at that file.
 
 .EXAMPLE
   irm https://uefnmcp.com/install.ps1 | iex
@@ -152,7 +160,8 @@ param(
   [switch]$RegisterStartupTask,
   [switch]$HeadlessWorker,
   [switch]$UpdateOnly,
-  [switch]$RegisterDailyUpdate
+  [switch]$RegisterDailyUpdate,
+  [switch]$VerbosePaste
 )
 
 $ErrorActionPreference = 'Stop'
@@ -208,7 +217,8 @@ function Write-FallbackMcpConfig {
     [string]$IndexJs,
     [string]$RepoRoot,
     [string]$Project,
-    [string]$HostedUrl
+    [string]$HostedUrl,
+    [switch]$VerbosePaste
   )
   $indexJson = ConvertTo-JsonPath $IndexJs
   $repoJson = ConvertTo-JsonPath $RepoRoot
@@ -294,9 +304,6 @@ function Write-FallbackMcpConfig {
   } else {
     'complete -- write this; do not look for a separate installer printout'
   }
-  Write-Host '======== mcpServers JSON (stdio uefn-mcp + Epic HTTP peer -- paste into Cursor / Claude) ========' -ForegroundColor Magenta
-  Write-Host $json
-  Write-Host '======== paste-to-agent (copy into Cursor / Claude) ========' -ForegroundColor Magenta
   $brief = @(
     'Finish wiring uefn-mcp on this Windows UEFN workstation. This brief is self-contained -- follow it. Do not invent parallel seat onboard flows, do not load an onboard-uefn-seat skill, and do not guess paths. Stick to uefn-mcp setup / doctor.',
     '',
@@ -324,8 +331,28 @@ function Write-FallbackMcpConfig {
     $json,
     '----- end mcpServers JSON -----'
   ) -join "`n"
-  Write-Host $brief
-  Write-Host '======== end ========' -ForegroundColor Magenta
+  $connectPath = Join-Path $RepoRoot 'CONNECT.md'
+  [System.IO.File]::WriteAllText($connectPath, ($brief + "`n"))
+  if ($wroteIsland) {
+    Write-Host ('Wrote ' + (Join-Path $Project '.mcp.json'))
+    Write-Host ('Wrote ' + (Join-Path $Project '.cursor\mcp.json'))
+  }
+  Write-Host ('Wrote ' + $connectPath)
+  if ($Project -and (Test-Path -LiteralPath $Project)) {
+    $islandConnect = Join-Path $Project 'UEFN-MCP-CONNECT.md'
+    [System.IO.File]::WriteAllText($islandConnect, ($brief + "`n"))
+    Write-Host ('Wrote ' + $islandConnect)
+  }
+  $oneLiner = 'Read ' + $connectPath + ' and configure UEFN-MCP according to those instructions.'
+  Write-Host ''
+  Write-Host $oneLiner -ForegroundColor Magenta
+  if ($VerbosePaste) {
+    Write-Host '======== mcpServers JSON (stdio uefn-mcp + Epic HTTP peer -- paste into Cursor / Claude) ========' -ForegroundColor Magenta
+    Write-Host $json
+    Write-Host '======== paste-to-agent (copy into Cursor / Claude) ========' -ForegroundColor Magenta
+    Write-Host $brief
+    Write-Host '======== end ========' -ForegroundColor Magenta
+  }
 }
 
 function Invoke-Git {
@@ -839,7 +866,7 @@ if ($ProjectPath -and -not $SkipSetup) {
 }
 
 # ---------------------------------------------------------------------------
-# printed mcp.json + paste-to-agent (skipped on UpdateOnly unless -ProjectPath)
+# CONNECT.md + paste-to-agent one-liner (skipped on UpdateOnly unless -ProjectPath)
 # ---------------------------------------------------------------------------
 if ($RegisterDailyUpdate) {
   Step 'Register daily update task (opt-in VISL-444)'
@@ -862,18 +889,19 @@ if ($UpdateOnly -and -not $ProjectPath) {
   return
 }
 
-Step 'Print mcpServers JSON + paste-to-agent prompt'
+Step 'Write CONNECT.md + paste-to-agent one-liner'
 
 $printer = Join-Path $RepoRoot 'scripts\print-mcp-config.mjs'
 $printed = $false
 if ((Test-Path -LiteralPath $printer) -and (Get-Command node -ErrorAction SilentlyContinue) -and -not $WhatIfPreference) {
   $printArgs = @($printer, '--index', $indexJs, '--hosted-url', $HostedMcpUrl, '--repo', $RepoRoot, '--epic-url', $EpicMcpUrl)
   if ($ProjectPath) { $printArgs += @('--project', $ProjectPath, '--write') }
+  if ($VerbosePaste) { $printArgs += '--verbose' }
   $prev = $ErrorActionPreference
   $ErrorActionPreference = 'Continue'
   try {
     & node @printArgs
-    if ($LASTEXITCODE -eq 0) { $printed = $true; Ok 'printed from scripts/print-mcp-config.mjs' }
+    if ($LASTEXITCODE -eq 0) { $printed = $true; Ok 'wrote CONNECT.md from scripts/print-mcp-config.mjs' }
     else { Warn "print-mcp-config.mjs exited $LASTEXITCODE -- using built-in printer" }
   } finally {
     $ErrorActionPreference = $prev
@@ -882,9 +910,9 @@ if ((Test-Path -LiteralPath $printer) -and (Get-Command node -ErrorAction Silent
 
 if (-not $printed) {
   if ($WhatIfPreference -and -not (Test-Path -LiteralPath $indexJs)) {
-    Info "(WhatIf) would print mcpServers JSON for $indexJs"
+    Info "(WhatIf) would write CONNECT.md for $indexJs"
   } else {
-    Write-FallbackMcpConfig -IndexJs $indexJs -RepoRoot $RepoRoot -Project $ProjectPath -HostedUrl $HostedMcpUrl
+    Write-FallbackMcpConfig -IndexJs $indexJs -RepoRoot $RepoRoot -Project $ProjectPath -HostedUrl $HostedMcpUrl -VerbosePaste:$VerbosePaste
   }
 }
 

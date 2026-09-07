@@ -15,7 +15,7 @@ npm install
 npm test
 npm run test:unit
 npm run smoke:offline
-npm run print-mcp-config
+npm run print-mcp-config  # write CONNECT.md; stdout is the one-line paste-to-agent
 npm run update
 npm run doctor -- -ProjectPath <island>
 ```

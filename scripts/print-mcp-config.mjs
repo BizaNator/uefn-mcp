@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// Print (and optionally write) the desktop MCP config + a paste-to-agent brief.
+// Write the desktop MCP config + a paste-to-agent brief to CONNECT.md.
+// Default stdout is a one-liner that points at that file (VISL-445).
 // Used by install.ps1 / client/setup.ps1 when a UEFN island is selected.
 //
 // Desktop default: one stdio `uefn-mcp` (hosted grounding included).
@@ -9,6 +10,7 @@
 //   node scripts/print-mcp-config.mjs --index C:\Users\dev\AppData\Local\uefn-mcp\index.js
 //   node scripts/print-mcp-config.mjs --index <abs> --project <abs> --write
 //   node scripts/print-mcp-config.mjs --project <abs> --write --epic-url http://127.0.0.1:8010/mcp
+//   node scripts/print-mcp-config.mjs --verbose
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync, readdirSync } from 'fs';
 import { dirname, join, resolve } from 'path';
@@ -20,6 +22,10 @@ export const DEFAULT_INSTALL_DIR_WIN = '%LOCALAPPDATA%\\uefn-mcp';
 export const DEFAULT_EPIC_MCP_URL = 'http://127.0.0.1:8010/mcp';
 export const UEFN_MCP_SERVER = 'uefn-mcp';
 export const UEFN_EPIC_SERVER = 'uefn-epic';
+/** Install-root brief (same dir as index.js / %LOCALAPPDATA%\\uefn-mcp). */
+export const CONNECT_MD = 'CONNECT.md';
+/** Island copy — named so it does not collide with an unrelated CONNECT.md. */
+export const ISLAND_CONNECT_MD = 'UEFN-MCP-CONNECT.md';
 
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(SCRIPT_DIR, '..');
@@ -33,6 +39,7 @@ export function parsePrintMcpArgs(argv) {
     epicUrl: DEFAULT_EPIC_MCP_URL,
     write: false,
     quiet: false,
+    verbose: false,
     writeCursor: true,
   };
   for (let i = 0; i < argv.length; i++) {
@@ -57,6 +64,8 @@ export function parsePrintMcpArgs(argv) {
       out.write = true;
     } else if (a === '--quiet') {
       out.quiet = true;
+    } else if (a === '--verbose') {
+      out.verbose = true;
     } else if (a === '--no-cursor') {
       out.writeCursor = false;
     }
@@ -203,6 +212,62 @@ export function projectMcpJsonPath(projectPath) {
 
 export function projectCursorMcpJsonPath(projectPath) {
   return join(resolve(projectPath), '.cursor', 'mcp.json');
+}
+
+export function installConnectPath(repoRoot) {
+  return join(resolve(repoRoot), CONNECT_MD);
+}
+
+export function islandConnectPath(projectPath) {
+  return join(resolve(projectPath), ISLAND_CONNECT_MD);
+}
+
+export function buildPasteOneLiner(connectPath) {
+  return `Read ${resolve(connectPath)} and configure UEFN-MCP according to those instructions.`;
+}
+
+/**
+ * Write the self-contained brief to the install-root CONNECT.md and, when
+ * the island folder exists, to <island>/UEFN-MCP-CONNECT.md.
+ */
+export function writeConnectFiles({ repoRoot, projectPath = '', prompt } = {}) {
+  if (!repoRoot || !String(repoRoot).trim()) {
+    throw new Error('writeConnectFiles requires repoRoot (install checkout)');
+  }
+  if (prompt == null) {
+    throw new Error('writeConnectFiles requires prompt');
+  }
+  const body = String(prompt).endsWith('\n') ? String(prompt) : `${prompt}\n`;
+  const written = [];
+  const installPath = installConnectPath(repoRoot);
+  mkdirSync(dirname(installPath), { recursive: true });
+  writeFileSync(installPath, body, 'utf8');
+  written.push(installPath);
+  if (projectPath && String(projectPath).trim() && existsSync(projectPath)) {
+    const islandPath = islandConnectPath(projectPath);
+    writeFileSync(islandPath, body, 'utf8');
+    written.push(islandPath);
+  }
+  return written;
+}
+
+export function renderShortMcpConfigOutput({
+  connectFiles = [],
+  mcpJsonPaths = [],
+} = {}) {
+  const lines = [];
+  for (const p of mcpJsonPaths) lines.push(`Wrote ${p}`);
+  for (const p of connectFiles) lines.push(`Wrote ${p}`);
+  const connectPath = connectFiles[0] || CONNECT_MD;
+  const oneLiner = buildPasteOneLiner(connectPath);
+  if (lines.length) lines.push('');
+  lines.push(oneLiner);
+  return { shortText: lines.join('\n'), oneLiner, connectPath };
+}
+
+function colorMagenta(s) {
+  if (!process.stdout.isTTY) return s;
+  return `\x1b[35m${s}\x1b[0m`;
 }
 
 function backupUnparseable(filePath, raw) {
@@ -407,7 +472,10 @@ export function renderMcpConfigOutput(opts) {
     prompt,
     '======== end ========',
   ];
-  return { config, json, prompt, text: lines.join('\n') };
+  const repoRoot = opts.repoRoot || (opts.indexJs ? dirname(opts.indexJs) : '');
+  const connectPath = repoRoot ? installConnectPath(repoRoot) : CONNECT_MD;
+  const oneLiner = buildPasteOneLiner(connectPath);
+  return { config, json, prompt, text: lines.join('\n'), oneLiner, connectPath };
 }
 
 export function main(argv = process.argv.slice(2)) {
@@ -452,7 +520,7 @@ export function main(argv = process.argv.slice(2)) {
     }
   }
 
-  const { text } = renderMcpConfigOutput({
+  const rendered = renderMcpConfigOutput({
     indexJs,
     projectPath,
     hostedUrl: parsed.hostedUrl || DEFAULT_HOSTED_MCP_URL,
@@ -461,7 +529,26 @@ export function main(argv = process.argv.slice(2)) {
     wroteMcpJson: parsed.write && writtenPaths.length > 0,
     writtenPaths,
   });
-  if (!parsed.quiet) process.stdout.write(`${text}\n`);
+  const connectFiles = writeConnectFiles({
+    repoRoot,
+    projectPath,
+    prompt: rendered.prompt,
+  });
+  if (parsed.quiet) return;
+
+  if (parsed.verbose) {
+    process.stdout.write(`${rendered.text}\n`);
+    return;
+  }
+
+  const { shortText, oneLiner } = renderShortMcpConfigOutput({
+    connectFiles,
+    mcpJsonPaths: writtenPaths,
+  });
+  const lines = shortText.split('\n');
+  const last = lines.pop();
+  if (lines.length) process.stdout.write(`${lines.join('\n')}\n`);
+  process.stdout.write(`${colorMagenta(oneLiner || last)}\n`);
 }
 
 const invokedDirectly = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);

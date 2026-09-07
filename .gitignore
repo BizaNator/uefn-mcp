@@ -11,3 +11,4 @@ client/run_worker.cmd
 .digest-db/
 hosted-mcp-oauth.json
 *.oauth.json
+CONNECT.md

@@ -85,14 +85,15 @@ to ff-pull on stdio boot when safe. Optional daily task:
 If local `install.ps1` is hard-wrapped / fails to parse on Windows PowerShell 5.1,
 recover with `iex "& { $(irm https://uefnmcp.com/install.ps1) } -UpdateOnly"`.
 
-That fetches/updates the repo, runs `npm install`, and prints:
+That fetches/updates the repo, runs `npm install`, and writes:
 
-- the Cursor / Claude `mcpServers` JSON with the **real** absolute path to `index.js`
-  and `HOSTED_MCP_URL` (`https://uefnmcp.com/mcp`) — do **not** add a second remote
-  `mcpServers` entry for uefnmcp.com
+- `%LOCALAPPDATA%\uefn-mcp\CONNECT.md` — the self-contained **paste-to-agent** brief
+  (mcpServers JSON with the **real** absolute path to `index.js` and
+  `HOSTED_MCP_URL`). Console output is **one line** pointing at that file.
+  Do **not** add a second remote `mcpServers` entry for uefnmcp.com
 - with `-ProjectPath`: merge-written `<island>/.mcp.json` + `<island>/.cursor/mcp.json`
-  (`uefn-mcp` stdio + `uefn-epic` HTTP) and a **paste-to-agent** brief that says
-  **verify** those files (do not hand-author JSON from scratch)
+  (`uefn-mcp` stdio + `uefn-epic` HTTP) plus `<island>\UEFN-MCP-CONNECT.md`. The
+  brief says **verify** those files (do not hand-author JSON from scratch)
 
 `HOSTED_MCP_KEY` is not required. First hosted call opens the system browser (OAuth).
 
@@ -103,7 +104,7 @@ iex "& { $(irm https://uefnmcp.com/install.ps1) } -ProjectPath C:\GameDev\UEFN\M
 ```
 
 From an existing checkout: `.\install.ps1` or `install.cmd` (optionally `-ProjectPath …`).
-Re-print the JSON any time with `npm run print-mcp-config`.
+Re-write `CONNECT.md` any time with `npm run print-mcp-config` (add `-- --verbose` for the old full dump).
 
 ### 2. Project arming (`client\setup.ps1`)
 

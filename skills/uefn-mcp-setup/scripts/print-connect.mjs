@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Print the one-stdio mcpServers JSON + paste-to-agent brief (Connect step).
+// Write CONNECT.md + print the one-line paste-to-agent (Connect step).
 // Forwards to scripts/print-mcp-config.mjs — do not duplicate the printer.
 //
 //   node skills/uefn-mcp-setup/scripts/print-connect.mjs

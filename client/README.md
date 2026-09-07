@@ -9,7 +9,7 @@ duplicate `hydra/` tree — leave those copies to the other agent.
 Everything needed to bring a **fresh Windows UEFN box** online out of the box. Testers
 should start with the repo-root one-liner (`irm https://uefnmcp.com/install.ps1 | iex`)
 — the script is public; the checkout is the private `BizaNator/uefn-mcp` repo (`gh auth login`).
-It clones to `%LOCALAPPDATA%\uefn-mcp` and prints mcp.json. Then run
+It clones to `%LOCALAPPDATA%\uefn-mcp` and writes `CONNECT.md` (paste-to-agent is one line). Then run
 `setup.ps1` once (or pass `-ProjectPath` to the one-liner) and a single UEFN launch
 arms all three automation channels. Scheduled crash-recovery is opt-in
 (`-RegisterWatchdog`); default desktop installs create no ONSTART / reboot tasks.
@@ -23,7 +23,7 @@ the broker).
 ## Layout
 | File | Role |
 |------|------|
-| `../install.ps1` | Workstation bootstrap (site one-liner). Clone/update `%LOCALAPPDATA%\uefn-mcp`, `npm install`, print mcpServers JSON + paste-to-agent. `-ProjectPath` calls `setup.ps1` then merge-writes island `.mcp.json`. `-UpdateOnly` ff-pulls without arming. `-RegisterDailyUpdate` is opt-in (VISL-444, daily, never ONSTART). |
+| `../install.ps1` | Workstation bootstrap (site one-liner). Clone/update `%LOCALAPPDATA%\uefn-mcp`, `npm install`, write `CONNECT.md` + one-line paste-to-agent. `-ProjectPath` calls `setup.ps1` then merge-writes island `.mcp.json` + `UEFN-MCP-CONNECT.md`. `-UpdateOnly` ff-pulls without arming. `-RegisterDailyUpdate` is opt-in (VISL-444, daily, never ONSTART). `-VerbosePaste` dumps the old full brief. |
 | `setup.ps1` | Project arming. Idempotent (`-ProjectPath`, `-PipelineRoot`, `-SharedScripts`, `-EditorExe`, `-RelayPort`, `-CuPort`, `-EpicMcpUrl`, `-SkipNpm`, `-SkipTask`, `-RegisterWatchdog`, `-WhatIf`). Deploys scripts into `Content\Python`, enables Python + Epic toolsets, merge-writes `.mcp.json` + `.cursor/mcp.json`, `npm install`. Watchdog **task** is opt-in (VISL-440). |
 | `remove_scheduled_tasks.cmd` | VISL-440/444: delete `UEFN-Watchdog` / `UEFN-Compile-Worker` / `UEFN-Compile-Worker-Watchdog` / `UEFN-MCP-Update` if present. |
 | `doctor.ps1` | Read-only health check. Proves the stack is **armed** or names the exact fault; exits non-zero on any fault. Changes nothing. Also checks the editor's Windows session and compares the editor's resolved paths against this shell's. `-Canary` adds the check below. |
