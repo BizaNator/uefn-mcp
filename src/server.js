@@ -41,6 +41,10 @@ import {
   buildRestoreActorMetadata,
   buildSetActorFoldersBulk,
 } from './actor-metadata-tools.js';
+import {
+  bindVerseEditableReference,
+  inspectVerseEditableReference,
+} from './verse-editable-tools.js';
 import { buildGetSelectedActors } from './get-selected-actors.js';
 import { buildSelectActors } from './select-actors.js';
 import { buildFocusSelected } from './focus-selected.js';
@@ -716,6 +720,58 @@ server.tool(
   },
   async ({ rules, onlyUnfoldered, dryRun }) =>
     runEditorTool(buildSetActorFoldersBulk({ rules, onlyUnfoldered, dryRun }), 180)
+);
+
+// Tool: inspect_verse_editable_reference  (read-only)
+server.tool(
+  'inspect_verse_editable_reference',
+  'Read what a Verse @editable OBJECT REFERENCE is actually bound to on a placed device. '
+  + 'Resolves the instanced wrapper subobject and reports its savedActor. Read-only. '
+  + 'Use this rather than GetDeviceProperties, which returns the PROPERTY OWN refPath, not the target.',
+  {
+    field: z.string().describe('camelCase @editable name, e.g. "deviceClipTrigger"'),
+    deviceLabel: z.string().optional().describe('Actor label of the placed Verse device (or use devicePath)'),
+    devicePath: z.string().optional().describe('Full object path of the placed Verse device'),
+    timeoutMs: z.number().optional().describe('Editor relay timeout (default 30000)'),
+  },
+  async (args) => {
+    try {
+      const result = await inspectVerseEditableReference(args);
+      return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
+    } catch (err) {
+      return { content: [{ type: 'text', text: `Error: ${err.message}` }], isError: true };
+    }
+  }
+);
+
+// Tool: bind_verse_editable_reference
+server.tool(
+  'bind_verse_editable_reference',
+  'Bind a Verse @editable OBJECT REFERENCE (trigger_device, button_device, ...) on a placed device. '
+  + 'SetDeviceProperty CANNOT do this - the @editable is an instanced subobject, not a pointer, so an '
+  + 'actor path is always rejected. This sets wrapper.savedActor inside a ScopedEditorTransaction, then '
+  + 'VERIFIES with an independent read-back (never the setter return value) and saves the level. '
+  + 'Idempotent; refuses to replace a different existing assignment unless force=true.',
+  {
+    field: z.string().describe('camelCase @editable name, e.g. "deviceClipTrigger"'),
+    deviceLabel: z.string().optional().describe('Actor label of the placed Verse device (or use devicePath)'),
+    devicePath: z.string().optional().describe('Full object path of the placed Verse device'),
+    targetLabel: z.string().optional().describe('Actor label of the target, e.g. "Trigger3" (or use targetPath)'),
+    targetPath: z.string().optional().describe('Full object path of the target actor'),
+    expectedWrapperClass: z.string().optional().describe('Assert wrapper class, e.g. "/CreativeCoreDevices/_Verse.trigger_device"'),
+    save: z.boolean().optional().describe('Save the level after a verified bind (default true)'),
+    force: z.boolean().optional().describe('Allow replacing a DIFFERENT existing assignment (default false)'),
+    dryRun: z.boolean().optional().describe('Resolve, validate and report without writing'),
+    timeoutMs: z.number().optional().describe('Editor relay timeout (default 60000)'),
+  },
+  async (args) => {
+    try {
+      const result = await bindVerseEditableReference(args);
+      return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
+    } catch (err) {
+      return { content: [{ type: 'text', text: `Error: ${err.message}` }], isError: true };
+    }
+  }
 );
 
 // Tool: save_editor (MUTATING — persists the open level; OPT-IN)

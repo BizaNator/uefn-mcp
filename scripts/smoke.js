@@ -105,6 +105,8 @@ const EXPECTED_TOOLS = [
   'set_actor_properties',
   'duplicate_actor',
   'set_actor_folder',
+  'inspect_verse_editable_reference',
+  'bind_verse_editable_reference',
   'save_editor',
   'get_asset_info',
   'get_selected_assets',
