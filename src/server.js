@@ -155,8 +155,15 @@ Load-bearing gotchas (full detail + more in skills/uefn-scene-building/SKILL.md)
   spawn_actor_from_class (it rejects the bare VerseClass) — use
   EditorActorSubsystem().spawn_actor_from_object(verse_class, loc, rot) instead.
   @editable fields on a placed device live on private Verse instance data, not the
-  VerseDevice_C wrapper's UPROPERTYs — set them via the Details panel UI, not
-  set_actor_property.
+  VerseDevice_C wrapper's UPROPERTYs — set_actor_property will NOT reach them.
+- @editable OBJECT REFERENCES (trigger_device, button_device, ...) are INSTANCED SUBOBJECTS,
+  not pointers, so passing an actor path to DeviceToolset.SetDeviceProperty always fails
+  ("<path> is not valid trigger_device"). Use bind_verse_editable_reference, which sets
+  wrapper.savedActor in a transaction, subclass-checks the target, and VERIFIES with an
+  independent read-back. Do NOT trust DeviceToolset.GetDeviceProperties as confirmation —
+  it returns the PROPERTY'S OWN refPath, not the bound target, so it looks like success
+  when nothing was bound. Use inspect_verse_editable_reference to read a real binding.
+  (Plain scalar @editables — ints/floats/bools — do set fine via SetDeviceProperty.)
 `.trim(),
   }
 );
@@ -759,6 +766,7 @@ server.tool(
     targetLabel: z.string().optional().describe('Actor label of the target, e.g. "Trigger3" (or use targetPath)'),
     targetPath: z.string().optional().describe('Full object path of the target actor'),
     expectedWrapperClass: z.string().optional().describe('Assert wrapper class, e.g. "/CreativeCoreDevices/_Verse.trigger_device"'),
+    expectedTargetClass: z.string().optional().describe('Required target actor class (subclass-checked). REQUIRED for wrapper types with no built-in mapping.'),
     save: z.boolean().optional().describe('Save the level after a verified bind (default true)'),
     force: z.boolean().optional().describe('Allow replacing a DIFFERENT existing assignment (default false)'),
     dryRun: z.boolean().optional().describe('Resolve, validate and report without writing'),

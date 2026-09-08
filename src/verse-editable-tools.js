@@ -71,6 +71,7 @@ export async function bindVerseEditableReference({
   targetLabel = null,
   targetPath = null,
   expectedWrapperClass = null,   // e.g. '/CreativeCoreDevices/_Verse.trigger_device'
+  expectedTargetClass = null,    // required when the wrapper type has no known mapping
   save = true,
   force = false,
   dryRun = false,
@@ -81,10 +82,30 @@ export async function bindVerseEditableReference({
   if (!targetLabel && !targetPath) throw new Error('one of targetLabel or targetPath is required');
 
   const code = pythonPreamble({ deviceLabel, devicePath, field }) + `
-EXPECTED_CLASS = ${expectedWrapperClass ? JSON.stringify(expectedWrapperClass) : 'None'}
+EXPECTED_CLASS        = ${expectedWrapperClass ? JSON.stringify(expectedWrapperClass) : 'None'}
+EXPECTED_TARGET_CLASS = ${expectedTargetClass ? JSON.stringify(expectedTargetClass) : 'None'}
 TARGET_LABEL   = ${targetLabel ? JSON.stringify(targetLabel) : 'None'}
 TARGET_PATH    = ${targetPath ? JSON.stringify(targetPath) : 'None'}
 SAVE, FORCE, DRY_RUN = ${bool(save)}, ${bool(force)}, ${bool(dryRun)}
+
+# Built-in wrapper -> required target class mapping. Verified live 2026-09-08 by
+# codex-blender against Trigger3 in PID 105920. Wrapper types absent from this table
+# REQUIRE an explicit expectedTargetClass — the tool will not guess.
+KNOWN_TARGET_CLASS = {
+    '/CreativeCoreDevices/_Verse.trigger_device':
+        '/Game/Creative/Devices/Trigger/BP_Creative_Trigger.BP_Creative_Trigger_C',
+}
+
+def class_chain(obj):
+    """Full superclass chain as path strings — for SUBCLASS checking, not name text."""
+    chain, cls = [], obj.get_class()
+    while cls is not None:
+        chain.append(cls.get_path_name())
+        try: nxt = cls.get_super_class()
+        except Exception: nxt = None
+        if nxt is None or nxt == cls: break
+        cls = nxt
+    return chain
 
 # --- 2. wrapper type validation -------------------------------------------------
 if not wrapper_class.startswith(${JSON.stringify(VERSE_WRAPPER_PREFIX)}):
@@ -92,16 +113,42 @@ if not wrapper_class.startswith(${JSON.stringify(VERSE_WRAPPER_PREFIX)}):
 if EXPECTED_CLASS and wrapper_class != EXPECTED_CLASS:
     raise Exception('Wrapper class mismatch: field is %s but caller expected %s' % (wrapper_class, EXPECTED_CLASS))
 
-# --- 3. resolve the target actor ------------------------------------------------
+required_target = EXPECTED_TARGET_CLASS or KNOWN_TARGET_CLASS.get(wrapper_class)
+if required_target is None:
+    raise Exception(
+        'No known target class for wrapper %s. Pass expectedTargetClass explicitly - this tool will not '
+        'bind an unvalidated actor into an unknown Verse reference type.' % wrapper_class)
+
+# --- 3. resolve the target actor, then VALIDATE IT -------------------------------
 if TARGET_PATH:
     target = unreal.find_object(None, TARGET_PATH)
     if target is None:
-        raise Exception('Target actor not found by path: %s' % TARGET_PATH)
+        raise Exception('Target not found by path: %s' % TARGET_PATH)
 else:
     matches = [a for a in actors if a.get_actor_label() == TARGET_LABEL]
     if len(matches) != 1:
         raise Exception('Target label %r matched %d actors - need exactly 1' % (TARGET_LABEL, len(matches)))
     target = matches[0]
+
+# 3a. must be an Actor. find_object() will happily return any UObject.
+if not isinstance(target, unreal.Actor):
+    raise Exception('Target %s is a %s, not an Actor - refusing to bind'
+                    % (target.get_path_name(), target.get_class().get_path_name()))
+
+# 3b. must live in the currently loaded editor world, not another package.
+editor_world = unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).get_editor_world()
+target_world = target.get_world()
+if editor_world is None or target_world is None or target_world != editor_world:
+    raise Exception('Target %s is not in the current loaded world (%s) - refusing to bind'
+                    % (target.get_path_name(),
+                       'None' if editor_world is None else editor_world.get_path_name()))
+
+# 3c. SUBCLASS check against the required target class - not label text, not string equality.
+target_chain = class_chain(target)
+if required_target not in target_chain:
+    raise Exception('Target class mismatch for wrapper %s: %s is not a %s (chain: %s)'
+                    % (wrapper_class, target.get_class().get_path_name(), required_target,
+                       ' -> '.join(target_chain[:4])))
 
 # --- 4. existing-assignment safety ----------------------------------------------
 already = (current is not None and current == target)
@@ -133,13 +180,30 @@ if SAVE and wrote:
     if not saved:
         raise Exception('Binding verified but save_current_level() returned False - change is NOT persisted')
 
+# --- 6. truthful scope. Must describe THIS run, not the happy path. --------------
+if DRY_RUN:
+    scope = ('DRY RUN - nothing written. Resolution, wrapper type, target class and world membership '
+             'validated only. Current binding: %s' % ('none' if current is None else current.get_actor_label()))
+elif already:
+    scope = ('No write - field was ALREADY bound to the requested target. Confirmed by read-back. '
+             'Level NOT saved (nothing changed).')
+elif wrote and verified and saved:
+    scope = 'Bound, verified by independent read-back, and level saved. Runtime behaviour NOT tested.'
+elif wrote and verified and not SAVE:
+    scope = ('Bound and verified by independent read-back, but save=false - the change is IN MEMORY ONLY '
+             'and will be lost unless the level is saved.')
+else:
+    scope = 'Indeterminate state - inspect wrote/verified_by_readback/level_saved individually.'
+
 RESULT = {
   'device': pad.get_path_name(),
   'field': FIELD,
   'wrapper': wrapper.get_path_name(),
   'wrapper_class': wrapper_class,
+  'required_target_class': required_target,
   'target': target.get_path_name(),
   'target_label': target.get_actor_label(),
+  'target_class': target.get_class().get_path_name(),
   'savedActor_before': None if current is None else current.get_path_name(),
   'savedActor_after': None if measured is None else measured.get_path_name(),
   'already_bound': already,
@@ -147,7 +211,7 @@ RESULT = {
   'dry_run': DRY_RUN,
   'verified_by_readback': verified,
   'level_saved': saved,
-  'scope': 'Saved editor reference verified by independent read-back. Runtime behaviour NOT tested.',
+  'scope': scope,
 }
 `;
   return unwrap(await runEditorPython(code, { timeoutMs }));
