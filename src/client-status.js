@@ -19,6 +19,16 @@ import {
 } from './hosted-mcp-client.js';
 import { defaultTokenStorePath, oauthTokenPresent } from './hosted-mcp-oauth.js';
 import { getUpdateStatus } from './client-update.js';
+import {
+  DEFAULT_EPIC_MCP_URL,
+  desiredEpicEditorSettings,
+  epicUrlFromMcpJson,
+  epicUrlUsesPort8000,
+  parseEpicMcpUrl,
+  readEpicEditorMcpSettings,
+  resolveEpicMcpUrl,
+  settingsMatch,
+} from './epic-mcp-settings.js';
 
 function ping(host, port, timeoutMs = 800) {
   return new Promise((resolve) => {
@@ -64,6 +74,25 @@ export async function clientStatus(opts = {}) {
   ]);
 
   const hostedUrl = resolveHostedMcpUrl();
+
+  const mcpJsonPath = project ? join(project, '.mcp.json') : '';
+  const epicUrl = resolveEpicMcpUrl(
+    opts.epicUrl || epicUrlFromMcpJson(mcpJsonPath) || DEFAULT_EPIC_MCP_URL,
+  );
+  let epicParsed = null;
+  try {
+    epicParsed = parseEpicMcpUrl(epicUrl);
+  } catch (err) {
+    epicParsed = { error: err.message, url: epicUrl };
+  }
+  const iniReport = readEpicEditorMcpSettings({ env: process.env, iniPath: opts.epicIniPath });
+  const desired = epicParsed && !epicParsed.error
+    ? desiredEpicEditorSettings(epicUrl)
+    : null;
+  const epicPort = epicParsed && !epicParsed.error
+    ? await ping(epicParsed.host || '127.0.0.1', epicParsed.port)
+    : { open: false, reason: epicParsed?.error || 'unparsed' };
+
   return {
     role: 'client',
     machine: {
@@ -98,5 +127,18 @@ export async function clientStatus(opts = {}) {
       note: 'Local compile farm. Polls a broker OUTBOUND. Not a hosted tool pack.',
     },
     update: getUpdateStatus({ repoRoot: opts.repoRoot }),
+    epicMcp: {
+      url: epicUrl,
+      mcpJsonPath: mcpJsonPath || null,
+      iniPath: iniReport.path || null,
+      iniExists: Boolean(iniReport.exists),
+      settings: iniReport.settings || {},
+      matchesJson: desired ? settingsMatch(iniReport.settings, desired) : false,
+      portTrap: epicUrlUsesPort8000(epicUrl),
+      listen: epicParsed && !epicParsed.error
+        ? { host: epicParsed.host, port: epicParsed.port, path: epicParsed.path, ...epicPort }
+        : epicPort,
+      note: 'Official Epic/Valkyrie HTTP MCP (uefn-epic). Setup and launch_editor merge-write EditorPerProjectUserSettings.ini (ServerPortNumber + ServerUrlPath) to match .mcp.json. Port 8000 is the trap. -ModelContextProtocolPort does not override the INI.',
+    },
   };
 }

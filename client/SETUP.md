@@ -148,7 +148,13 @@ The installer is **idempotent** (safe to re-run). It:
    (`uefn-mcp` stdio + `uefn-epic` HTTP). Unrelated `mcpServers` keys are kept.
    `.mcp.json` is the Claude Code / shared file; `.cursor/mcp.json` is Cursor
    project MCP (same JSON). Override the Epic URL with `-EpicMcpUrl`
-   (default `http://127.0.0.1:8010/mcp` — not port 8000).
+   (default `http://127.0.0.1:8010/mcp` — not port 8000). Also merge-writes
+   `%LOCALAPPDATA%\UnrealEditorFortnite\Saved\Config\WindowsEditor\EditorPerProjectUserSettings.ini`
+   so Epic's Editor Preferences MCP bind matches that URL:
+   `[/Script/ModelContextProtocolEngine.ModelContextProtocolSettings]`
+   `ServerUrlPath=/mcp`, `ServerPortNumber=<from URL>`, `bAutoStartServer=False`,
+   `bEnableToolSearch=True`. `launch_editor` / `relaunch_editor.ps1` apply the
+   same INI **after kill, before start**.
 7. Runs `npm install` in the uefn-mcp repo.
 8. Renders `uefn-watchdog.cmd` into the pipeline root with **this box's** project/exe/log paths.
    Does **not** register `UEFN-Watchdog` unless you passed `-RegisterWatchdog` /

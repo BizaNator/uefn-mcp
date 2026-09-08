@@ -105,8 +105,10 @@ merged, not wiped.
 
 `uefn-epic` URL defaults to **`:8010`**, not Epic’s `:8000` (port-trap — see
 [skills/epic-valkyrie-mcp/SKILL.md](../epic-valkyrie-mcp/SKILL.md)). Override with
-`-EpicMcpUrl` / `--epic-url`. Match **Editor Preferences → Plugins → Model
-Context Protocol**. Do not invent a bind.
+`-EpicMcpUrl` / `--epic-url`. Setup merge-writes
+`EditorPerProjectUserSettings.ini` (`ServerPortNumber` + `ServerUrlPath`) so
+Editor Preferences → Plugins → Model Context Protocol matches that URL. Do not
+invent a bind.
 
 ## 2. Find the project (ask, then confirm)
 - Ask the user for the folder that contains their `.uefnproject` (UEFN island, not

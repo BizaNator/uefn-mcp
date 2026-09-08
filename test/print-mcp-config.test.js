@@ -201,6 +201,7 @@ describe('print-mcp-config', () => {
     assert.match(prompt, /search_hosted_kb/);
     assert.match(prompt, /seat onboard/);
     assert.match(prompt, /uefn-mcp setup \/ doctor/);
+    assert.match(prompt, /EditorPerProjectUserSettings\.ini/);
   });
 
   it('paste-to-agent confirms installer --project and still embeds JSON + setup.ps1', () => {
@@ -266,6 +267,8 @@ describe('print-mcp-config', () => {
       '--write',
       '--quiet',
       '--verbose',
+      '--editor-ini', 'D:\\tmp\\EditorPerProjectUserSettings.ini',
+      '--no-editor-ini',
     ]);
     assert.equal(parsed.index, 'D:\\uefn-mcp\\index.js');
     assert.equal(parsed.project, 'D:\\isle');
@@ -275,6 +278,8 @@ describe('print-mcp-config', () => {
     assert.equal(parsed.write, true);
     assert.equal(parsed.quiet, true);
     assert.equal(parsed.verbose, true);
+    assert.equal(parsed.editorIni, 'D:\\tmp\\EditorPerProjectUserSettings.ini');
+    assert.equal(parsed.noEditorIni, true);
   });
 
   it('writes CONNECT.md and prints a one-liner (not the full brief) by default', () => {
@@ -466,12 +471,14 @@ describe('merge-write island .mcp.json', () => {
     writeFileSync(join(project, '.mcp.json'), JSON.stringify({
       mcpServers: { leftover: { command: 'echo' } },
     }));
+    const editorIni = join(tmp, 'EditorPerProjectUserSettings.ini');
     const r = spawnSync(process.execPath, [
       PRINTER,
       '--index', join(ROOT, 'index.js'),
       '--repo', tmp,
       '--project', project,
       '--write',
+      '--editor-ini', editorIni,
     ], {
       encoding: 'utf8',
       env: { ...process.env, LOCALAPPDATA: 'C:\\Users\\Biza\\AppData\\Local' },
@@ -497,6 +504,10 @@ describe('merge-write island .mcp.json', () => {
     const armed = JSON.parse(readFileSync(projFile, 'utf8'));
     assert.equal(armed.dataSets.experimental.toolsets.bEnableToolsetsForProject, true);
     assert.equal(armed.dataSets.experimental.pythonExperimental.bEnablePythonForProject, true);
+    assert.match(r.stderr, /EditorPerProjectUserSettings\.ini/);
+    assert.ok(existsSync(editorIni));
+    assert.match(readFileSync(editorIni, 'utf8'), /ServerPortNumber=8010/);
+    assert.match(readFileSync(editorIni, 'utf8'), /ServerUrlPath=\/mcp/);
   });
 
   it('writeConnectFiles writes install-root CONNECT.md and island copy', () => {
@@ -602,6 +613,7 @@ describe('install.ps1 bootstrap contract', () => {
     assert.match(ps1, /Saved\\VerseProject/);
     assert.match(ps1, /uefn-epic/);
     assert.match(ps1, /8010\/mcp/);
+    assert.match(ps1, /EditorPerProjectUserSettings/);
     assert.match(ps1, /do not hand-author/);
     assert.match(ps1, /Epic-enforced authored \/ import root/);
     assert.match(ps1, /not an Epic requirement/);
@@ -630,6 +642,7 @@ describe('setup.ps1 project-arm contract', () => {
     assert.match(setup, /do not import assets into Verse/i);
     assert.match(setup, /Does not register ONSTART/);
     assert.doesNotMatch(setup, /schtasks[^\n]*ONSTART/);
+    assert.match(setup, /EditorPerProjectUserSettings/);
   });
 });
 

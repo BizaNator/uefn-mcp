@@ -10,11 +10,13 @@
 //   node scripts/print-mcp-config.mjs --index C:\Users\dev\AppData\Local\uefn-mcp\index.js
 //   node scripts/print-mcp-config.mjs --index <abs> --project <abs> --write
 //   node scripts/print-mcp-config.mjs --project <abs> --write --epic-url http://127.0.0.1:8010/mcp
+//   --write also merge-writes EditorPerProjectUserSettings.ini (Epic MCP port/path)
 //   node scripts/print-mcp-config.mjs --verbose
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync, readdirSync } from 'fs';
 import { dirname, join, resolve } from 'path';
 import { fileURLToPath } from 'url';
+import { applyEpicEditorMcpSettings } from '../src/epic-mcp-settings.js';
 
 export const DEFAULT_HOSTED_MCP_URL = 'https://uefnmcp.com/mcp';
 export const DEFAULT_INSTALL_DIR_WIN = '%LOCALAPPDATA%\\uefn-mcp';
@@ -41,6 +43,8 @@ export function parsePrintMcpArgs(argv) {
     quiet: false,
     verbose: false,
     writeCursor: true,
+    editorIni: '',
+    noEditorIni: false,
   };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -60,6 +64,9 @@ export function parsePrintMcpArgs(argv) {
     } else if ((a === '--epic-url' || a === '--epic-mcp-url') && next) {
       out.epicUrl = next;
       i++;
+    } else if ((a === '--editor-ini' || a === '--epic-ini') && next) {
+      out.editorIni = next;
+      i++;
     } else if (a === '--write') {
       out.write = true;
     } else if (a === '--quiet') {
@@ -68,6 +75,8 @@ export function parsePrintMcpArgs(argv) {
       out.verbose = true;
     } else if (a === '--no-cursor') {
       out.writeCursor = false;
+    } else if (a === '--no-editor-ini') {
+      out.noEditorIni = true;
     }
   }
   return out;
@@ -423,8 +432,8 @@ export function buildPasteToAgent({
       ].join('\n');
 
   const portNote = epicUrlUsesPort8000(epic)
-    ? `- Epic URL is ${epic} — port 8000 is the measured trap (another process often owns it; the editor log still looks healthy). Prefer Editor Preferences → Plugins → Model Context Protocol → a free port, then pass that URL as --epic-url. The CLI flag -ModelContextProtocolPort does not override the setting.`
-    : `- Epic HTTP URL defaults to ${epic} (not port 8000 — that port is a common squat; the editor logs a healthy bind and then every request 500s). Confirm Editor Preferences → Plugins → Model Context Protocol matches this port. -ModelContextProtocolPort on the editor command line does not work.`;
+    ? `- Epic URL is ${epic} — port 8000 is the measured trap (another process often owns it; the editor log still looks healthy). Prefer a free port in uefn-epic / --epic-url. Setup and launch_editor merge-write %LOCALAPPDATA%/UnrealEditorFortnite/Saved/Config/WindowsEditor/EditorPerProjectUserSettings.ini ([/Script/ModelContextProtocolEngine.ModelContextProtocolSettings] ServerPortNumber + ServerUrlPath) to match. The CLI flag -ModelContextProtocolPort does not override that INI.`
+    : `- Epic HTTP URL defaults to ${epic} (not port 8000 — that port is a common squat; the editor logs a healthy bind and then every request 500s). Setup / print-mcp-config --write and relaunch_editor merge-write EditorPerProjectUserSettings.ini so Editor Preferences → Plugins → Model Context Protocol matches this URL (ServerPortNumber + ServerUrlPath=/mcp, bAutoStartServer=False, bEnableToolSearch=True). -ModelContextProtocolPort on the editor command line does not work.`;
 
   return [
     'Finish wiring uefn-mcp on this Windows UEFN workstation. This brief is self-contained — follow it. Do not invent parallel "seat onboard" flows, do not load an onboard-uefn-seat skill, and do not guess paths. Stick to uefn-mcp setup / doctor.',
@@ -513,6 +522,19 @@ export function main(argv = process.argv.slice(2)) {
       const armed = enableUeFnProjectToolsets(uefnproject);
       if (!armed.ok) {
         console.error(`could not enable Epic toolsets in ${uefnproject}: ${armed.reason}`);
+      }
+    }
+    if (!parsed.noEditorIni) {
+      const applied = applyEpicEditorMcpSettings({
+        url: parsed.epicUrl,
+        mcpJsonPath: projectMcpJsonPath(projectPath),
+        iniPath: parsed.editorIni || undefined,
+      });
+      if (!applied.ok) {
+        console.error(`could not apply Epic MCP Editor Preferences: ${applied.error || 'unknown'}`);
+      } else {
+        const verb = applied.written ? 'wrote' : (applied.matched ? 'already matched' : 'updated');
+        process.stderr.write(`${verb} ${applied.path} (Epic MCP Editor Preferences → ${applied.url})\n`);
       }
     }
     for (const p of writtenPaths) {
