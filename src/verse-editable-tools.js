@@ -96,16 +96,30 @@ KNOWN_TARGET_CLASS = {
         '/Game/Creative/Devices/Trigger/BP_Creative_Trigger.BP_Creative_Trigger_C',
 }
 
-def class_chain(obj):
-    """Full superclass chain as path strings — for SUBCLASS checking, not name text."""
-    chain, cls = [], obj.get_class()
-    while cls is not None:
-        chain.append(cls.get_path_name())
-        try: nxt = cls.get_super_class()
-        except Exception: nxt = None
-        if nxt is None or nxt == cls: break
-        cls = nxt
-    return chain
+def is_of_class(obj, class_path):
+    """TRUE subclass-aware membership test.
+
+    DO NOT reintroduce a superclass walk here. unreal.Class has NO get_super_class in
+    this editor build. An earlier version walked the chain inside try/except Exception,
+    which silently swallowed the AttributeError and stopped at the CONCRETE class - so
+    it still passed exact matches and looked correct while subclass support was never
+    actually established. Silent degradation, found by codex-blender live 2026-09-08.
+
+    SystemLibrary.is_object_of_soft_class(object, soft_class) -> bool is the supported
+    test in this build; it accepts a Class and includes child classes and interfaces.
+    RAISES if unavailable rather than falling back to exact-match.
+    """
+    fn = getattr(unreal.SystemLibrary, 'is_object_of_soft_class', None)
+    if fn is None:
+        raise Exception(
+            'No subclass-aware class check available: SystemLibrary.is_object_of_soft_class is '
+            'missing in this editor build and unreal.Class has no get_super_class. Refusing to '
+            'fall back to exact-class matching, which would silently accept or reject the wrong '
+            'targets. Report the editor build so a supported test can be added.')
+    expected_cls = unreal.load_class(None, class_path)
+    if expected_cls is None:
+        raise Exception('Required target class could not be loaded: %s' % class_path)
+    return bool(fn(obj, expected_cls))
 
 # --- 2. wrapper type validation -------------------------------------------------
 if not wrapper_class.startswith(${JSON.stringify(VERSE_WRAPPER_PREFIX)}):
@@ -143,12 +157,13 @@ if editor_world is None or target_world is None or target_world != editor_world:
                     % (target.get_path_name(),
                        'None' if editor_world is None else editor_world.get_path_name()))
 
-# 3c. SUBCLASS check against the required target class - not label text, not string equality.
-target_chain = class_chain(target)
-if required_target not in target_chain:
-    raise Exception('Target class mismatch for wrapper %s: %s is not a %s (chain: %s)'
-                    % (wrapper_class, target.get_class().get_path_name(), required_target,
-                       ' -> '.join(target_chain[:4])))
+# 3c. SUBCLASS-AWARE class check. Not label text, not string equality, not a chain walk.
+target_class_path = target.get_class().get_path_name()
+if not is_of_class(target, required_target):
+    raise Exception('Target class mismatch for wrapper %s: %s is not a %s'
+                    % (wrapper_class, target_class_path, required_target))
+# Exact vs subclass is recorded so a reviewer can see WHICH held, rather than assuming.
+class_match = 'exact' if target_class_path == required_target else 'subclass'
 
 # --- 4. existing-assignment safety ----------------------------------------------
 already = (current is not None and current == target)
@@ -203,7 +218,8 @@ RESULT = {
   'required_target_class': required_target,
   'target': target.get_path_name(),
   'target_label': target.get_actor_label(),
-  'target_class': target.get_class().get_path_name(),
+  'target_class': target_class_path,
+  'class_match': class_match,
   'savedActor_before': None if current is None else current.get_path_name(),
   'savedActor_after': None if measured is None else measured.get_path_name(),
   'already_bound': already,
