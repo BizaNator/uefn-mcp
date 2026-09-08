@@ -74,6 +74,7 @@ const EXPECTED_TOOLS = [
   'watch_build',
   'get_runtime_errors',
   'get_session_diagnostics',
+  'get_log_tail',
   'compile_project',
   'push_verse_changes',
   'run_editor_python',

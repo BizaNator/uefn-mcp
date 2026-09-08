@@ -30,7 +30,8 @@ Every MCP tool, skill, and `client/` script is classified here. **CLIENT** stays
 | `get_build_status` | CLIENT | Pass/fail + counts |
 | `watch_build` | CLIENT | Tail until next compile finishes |
 | `get_runtime_errors` | CLIENT | LogVerse from editor + Fortnite client |
-| `get_session_diagnostics` | CLIENT | Multi-source playtest triage |
+| `get_session_diagnostics` | CLIENT | Multi-source playtest triage (Verse, UEFNValidation, session tracker, crashes, disconnects, hitches + stale/age per source) |
+| `get_log_tail` | CLIENT | Raw tail of editor + Fortnite client + local dedicated-server logs. Flags stale files. Cloud DS logs do not land locally. |
 | `compile_project` | CLIENT | Native Verse Workflow Server `:1962` |
 | `push_verse_changes` | CLIENT | Hot-reload via `:1962` |
 | `run_editor_python` | CLIENT | In-editor `unreal` API via relay |
@@ -348,7 +349,7 @@ Remote editor over SSH: **`docs/REMOTE-EDITOR-OVER-SSH.md`**.
 3. **Write** Verse.
 4. **`compile_project`** (or `Ctrl+Shift+B`).
 5. **`watch_build` / `get_verse_errors` / `get_build_status`**.
-6. Repeat until `"status": "success"`. Playtest: `get_runtime_errors` / `get_session_diagnostics`.
+6. Repeat until `"status": "success"`. Playtest: `get_log_tail` (raw editor/client/server) then `get_runtime_errors` / `get_session_diagnostics`.
 
 ---
 

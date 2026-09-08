@@ -1,5 +1,6 @@
 import { readFileSync, statSync } from 'fs';
-import { CONFIG, SOURCES, resolveNewest, editorLogPath } from './config.js';
+import { CONFIG, SOURCES, resolveNewest, resolveNewestMeta, editorLogPath } from './config.js';
+import { describeLogMeta } from './get-log-tail.js';
 import { parseVerseBuildLine, parseRuntimeErrorLine, deduplicateErrors } from './error-parser.js';
 import { resolveOwnEditorLog } from './log-identity.js';
 
@@ -23,9 +24,11 @@ const RUNTIME_ERROR_LINE_RE = /LogVerse:\s*(Error|Warning):/;
 // hitches/hangs (a server hang shows as the latter with no Verse error).
 const SIGNATURES = {
   verse: /LogVerse:\s*(Error|Warning):/,
+  validation: /UEFNValidation:\s*(Error|Warning):|Unable to [Pp]lay|Validation failed|FlowStep_RunLocalValidation\(\): Failed/,
   crash: /(Fatal error|Assertion failed|=== Critical error|Unhandled Exception|appError|EXCEPTION_ACCESS_VIOLATION|GPU Crash)/i,
   disconnect: /(Connection TIMED OUT|NetworkFailure|Failed to connect to beacon|LoadingNewContent - Initial failure|ServerConnectionLost|TravelFailure|PendingConnectionLost)/i,
   hitch: /(HITCHHUNTER: Hitch in GameThread of ([0-9.]+) ms|Hitch detected on gamethread \(frame hasn't finished for\s*([0-9.]+)ms)/i,
+  session: /LogValkyrieActivityTracker: Session ->/,
 };
 
 function readTail(path, maxLines = CONFIG.maxScanLines) {
@@ -193,7 +196,7 @@ export function getBuildStatus() {
 export function getRuntimeErrors() {
   const out = [];
   const seen = new Set();
-  for (const key of ['editor', 'client']) {
+  for (const key of ['editor', 'client', 'server']) {
     const path = resolveNewest(key);
     if (!path) continue;
     let lines;
@@ -225,21 +228,30 @@ export async function getSessionDiagnostics({ tailLines = 20000, perCategory = 8
   const keys = Object.keys(SOURCES);
   const results = await Promise.all(
     keys.map(async (key) => {
-      const path = resolveNewest(key);
-      if (!path) return { key, path: null };
+      const meta = resolveNewestMeta(key);
+      if (!meta) {
+        const empty = { key, path: null, exists: false, stale: true };
+        if (key === 'server') {
+          empty.note = 'No local dedicated-server log. UEFN Launch Session DS is Epic cloud; server Verse Print() relays to the editor log.';
+        }
+        return empty;
+      }
+      const freshness = describeLogMeta(meta);
       let lines;
       try {
-        lines = readTail(path, tailLines);
+        lines = readTail(meta.path, tailLines);
       } catch (e) {
-        return { key, path, error: e.message };
+        return { key, path: meta.path, error: e.message, ...freshness };
       }
-      const found = { verse: [], crash: [], disconnect: [] };
+      const found = { verse: [], validation: [], crash: [], disconnect: [], session: [] };
       let hitchCount = 0;
       let worstHitchMs = 0;
       for (const line of lines) {
         if (SIGNATURES.verse.test(line)) found.verse.push(line.trim());
+        if (SIGNATURES.validation.test(line)) found.validation.push(line.trim());
         if (SIGNATURES.crash.test(line)) found.crash.push(line.trim());
         if (SIGNATURES.disconnect.test(line)) found.disconnect.push(line.trim());
+        if (SIGNATURES.session.test(line)) found.session.push(line.trim());
         const h = SIGNATURES.hitch.exec(line);
         if (h) {
           hitchCount++;
@@ -251,8 +263,11 @@ export async function getSessionDiagnostics({ tailLines = 20000, perCategory = 8
       return {
         key,
         label: SOURCES[key].label,
-        path,
+        path: meta.path,
+        ...freshness,
         verse: lastN(found.verse),
+        validation: lastN(found.validation),
+        session: lastN(found.session),
         crashes: lastN(found.crash),
         disconnects: lastN(found.disconnect),
         hitches: { count: hitchCount, worstMs: worstHitchMs },
@@ -262,12 +277,14 @@ export async function getSessionDiagnostics({ tailLines = 20000, perCategory = 8
 
   const sources = {};
   let anyVerse = 0;
+  let anyValidation = 0;
   let anyCrash = 0;
   let anyDisconnect = 0;
   let worstHitch = 0;
   for (const r of results) {
     sources[r.key] = r;
     if (r.verse) anyVerse += r.verse.length;
+    if (r.validation) anyValidation += r.validation.length;
     if (r.crashes) anyCrash += r.crashes.length;
     if (r.disconnects) anyDisconnect += r.disconnects.length;
     if (r.hitches && r.hitches.worstMs > worstHitch) worstHitch = r.hitches.worstMs;
@@ -276,6 +293,7 @@ export async function getSessionDiagnostics({ tailLines = 20000, perCategory = 8
   return {
     summary: {
       verseErrorLines: anyVerse,
+      validationLines: anyValidation,
       crashLines: anyCrash,
       disconnectLines: anyDisconnect,
       worstHitchMs: worstHitch,

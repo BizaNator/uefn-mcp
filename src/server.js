@@ -1,6 +1,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { getVerseErrors, getBuildStatus, getRuntimeErrors, getSessionDiagnostics } from './log-parser.js';
+import { getLogTail, PLAYTEST_LOG_SOURCES } from './get-log-tail.js';
 import { watchBuild } from './build-watcher.js';
 import { VerseWorkflowClient } from './verse-workflow-client.js';
 import { runEditorPython } from './editor-python-client.js';
@@ -102,7 +103,7 @@ uefn-mcp drives a LIVE UEFN editor (stdio, this machine). If the editor is close
 launch_editor opens the island (wraps client/relaunch_editor.ps1; a PID is not
 success — it waits until :1962 / :8765 listen). Then: log/build
 tools (get_verse_errors, get_build_status, compile_project, push_verse_changes,
-watch_build, get_runtime_errors, get_session_diagnostics), scene/actor tools
+watch_build, get_runtime_errors, get_session_diagnostics, get_log_tail), scene/actor tools
 (list_level_actors, get_actor_details, place_device, place_prop, set_actor_transform,
 set_actor_property, delete_actor, duplicate_actor, set_actor_folder, get_scene_graph,
 check_validation, list_assets, list_device_classes, save_editor, spawn_actor_class),
@@ -125,7 +126,7 @@ a MANUAL loop you drive yourself: RESEARCH (search_digest / search_hosted_kb) ->
 WRITE (edit .verse under Content/Verse; assets belong elsewhere under Content, the
 Epic-enforced authored / import root) -> BUILD (compile_project or
 push_verse_changes) -> CHECK (get_verse_errors / get_build_status, then
-get_runtime_errors / get_session_diagnostics for playtest) -> repeat until clean.
+get_runtime_errors / get_session_diagnostics / get_log_tail for playtest) -> repeat until clean.
 
 Load-bearing gotchas (full detail + more in skills/uefn-scene-building/SKILL.md):
 - push_verse_changes/compile_project can HANG behind a "Select Content to Save" modal
@@ -222,7 +223,7 @@ server.tool(
 // Tool: get_runtime_errors
 server.tool(
   'get_runtime_errors',
-  'Parse LogVerse runtime errors from the newest UEFN editor log AND the Fortnite client log (server Verse output relays to one or the other), deduped with source attribution.',
+  'Parse LogVerse runtime errors from the newest UEFN editor log, Fortnite client log, and local dedicated-server log if present (server Verse Print() otherwise relays to the editor). Deduped with source attribution. Does not dump raw logs — use get_log_tail.',
   {},
   async () => {
     try {
@@ -239,10 +240,30 @@ server.tool(
   }
 );
 
+// Tool: get_log_tail — raw dump of editor / client / server logs
+server.tool(
+  'get_log_tail',
+  'CLIENT: raw tail of playtest logs. Default sources are the trio: UEFN editor, Fortnite client, local dedicated server. Diagnostics tools (get_session_diagnostics / get_runtime_errors) FILTER to regex hits — this dumps the lines. Each source reports path, mtime, ageSeconds, and stale. There is usually NO local server log: Launch Session DS is Epic cloud; server Verse Print() relays to the editor log as LogVerse. A days-old FortniteGame.log is flagged stale so it is not mistaken for this session.',
+  {
+    sources: z.array(z.enum(['editor', 'client', 'server', 'launcher', 'urc', 'vscode'])).optional()
+      .describe('Log sources to tail. Default: editor, client, server'),
+    lines: z.number().optional().describe('Max lines per source from the end (default 120)'),
+    pattern: z.string().optional().describe('Optional case-insensitive regex; only matching lines are returned'),
+  },
+  async ({ sources, lines, pattern }) => {
+    try {
+      const result = getLogTail({ sources: sources?.length ? sources : PLAYTEST_LOG_SOURCES, lines, pattern });
+      return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
+    } catch (err) {
+      return { content: [{ type: 'text', text: `Error: ${err.message}` }], isError: true };
+    }
+  }
+);
+
 // Tool: get_session_diagnostics
 server.tool(
   'get_session_diagnostics',
-  'Concurrent multi-source playtest triage. Reads the NEWEST file of every log source (UEFN editor incl. rotated _2.log, Fortnite client, launcher, revision control, VSCode plugin) and returns categorized findings: Verse runtime errors, hard crashes, server/beacon disconnects, and GameThread hitches — plus a likelyHang flag (bad hitches + disconnects with no Verse error = probable server hang). Use to diagnose "passed validation but the playtest won\'t load".',
+  'Concurrent multi-source playtest triage. Reads the NEWEST file of every log source (UEFN editor, Fortnite client, local dedicated server if any, launcher, revision control, VSCode plugin) and returns categorized findings: Verse runtime, UEFNValidation / Unable-to-Play, session tracker, crashes, disconnects, GameThread hitches, plus per-source stale/age. likelyHang = bad hitches + disconnects with no Verse error. For a raw dump use get_log_tail. Cloud DS logs never land locally.',
   {
     tailLines: z.number().optional().describe('Lines to scan from the end of each log (default 20000)'),
     perCategory: z.number().optional().describe('Max matches returned per category per source (default 8)'),

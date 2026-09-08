@@ -20,10 +20,22 @@ const FN_LOGS = process.env.FORTNITE_LOG_DIR || L('FortniteGame', 'Saved', 'Logs
 export const SOURCES = {
   editor:   { label: 'UEFN editor',       dir: UEFN_LOGS, match: /^UnrealEditorFortnite(_\d+)?\.log$/i },
   client:   { label: 'Fortnite client',   dir: FN_LOGS,   match: /^FortniteGame(-backup[^.]*)?\.log$/i },
+  // Local dedicated-server log, if any. UEFN Launch Session's DS is Epic cloud —
+  // there is usually NO local server file. get_log_tail reports that explicitly.
+  server:   { label: 'Fortnite server',   dir: FN_LOGS,   match: /^(Fortnite(Dedicated)?Server|DedicatedServer).*\.log$/i },
   launcher: { label: 'Fortnite launcher', dir: FN_LOGS,   match: /^FortniteLauncher\.log$/i },
   urc:      { label: 'Revision control',  dir: UEFN_LOGS, match: /^UnrealRevisionControl\.log$/i },
   vscode:   { label: 'VSCode/URC plugin', dir: UEFN_LOGS, match: /^urc-vscode-plugin\.log$/i },
 };
+
+/** Playtest trio the agent should always pull. */
+export const PLAYTEST_LOG_SOURCES = ['editor', 'client', 'server'];
+
+/** A log whose mtime is older than this is treated as stale (not this session). */
+export const LOG_STALE_AFTER_MS = 30 * 60 * 1000;
+
+export const CLOUD_SERVER_LOG_NOTE =
+  'UEFN Launch Session dedicated server runs in Epic cloud (ConnectToBeacon to 18.x). Those logs never land on this machine. Server-side Verse Print() is supposed to relay into the UEFN editor log as LogVerse. A local FortniteServer*.log only exists for a listen-server / local DS.';
 
 export const CONFIG = {
   // Verse source root: error paths that begin with this prefix are shortened to
@@ -74,13 +86,15 @@ export const CONFIG = {
     join(process.env.UEFN_PIPELINE_ROOT || join(tmpdir(), 'uefn-mcp'), 'shots'),
 };
 
-/** Resolve the newest existing file for a source key (by mtime), or null. */
-export function resolveNewest(sourceKey) {
+/** Newest matching log for a source: { path, mtimeMs, name } or null. */
+export function resolveNewestMeta(sourceKey, io = {}) {
   const src = SOURCES[sourceKey];
   if (!src) return null;
+  const readdir = io.readdirSync || readdirSync;
+  const stat = io.statSync || statSync;
   let files;
   try {
-    files = readdirSync(src.dir);
+    files = readdir(src.dir);
   } catch {
     return null;
   }
@@ -89,14 +103,19 @@ export function resolveNewest(sourceKey) {
     .map((f) => {
       const p = join(src.dir, f);
       try {
-        return { p, mtime: statSync(p).mtimeMs };
+        return { path: p, name: f, mtimeMs: stat(p).mtimeMs };
       } catch {
         return null;
       }
     })
     .filter(Boolean)
-    .sort((a, b) => b.mtime - a.mtime);
-  return matches.length ? matches[0].p : null;
+    .sort((a, b) => b.mtimeMs - a.mtimeMs);
+  return matches.length ? matches[0] : null;
+}
+
+/** Resolve the newest existing file for a source key (by mtime), or null. */
+export function resolveNewest(sourceKey, io) {
+  return resolveNewestMeta(sourceKey, io)?.path || null;
 }
 
 /** The active (newest) editor log — what build/runtime parsing reads. */
