@@ -75,4 +75,12 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
     assert.match(serverJs, /client\/relaunch_editor\.ps1/);
     assert.match(read('scripts/smoke.js'), /'launch_editor'/);
   });
+
+  it('relaunch_editor applies Epic MCP Editor Preferences after kill', () => {
+    const ps1 = read('client/relaunch_editor.ps1');
+    assert.match(ps1, /epic-mcp-settings\.js/);
+    assert.match(ps1, /EpicMcpUrl/);
+    assert.match(ps1, /after kill, before start/);
+    assert.match(ps1, /EditorPerProjectUserSettings\.ini/);
+  });
 });

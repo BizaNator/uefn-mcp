@@ -15,6 +15,7 @@ import { CONFIG } from './config.js';
 import { resolveRepoRoot } from './client-update.js';
 import { runEditorPython } from './editor-python-client.js';
 import { buildGetProjectInfo } from './get-project-info.js';
+import { applyEpicEditorMcpSettings } from './epic-mcp-settings.js';
 
 export const DEFAULT_TIMEOUT_SEC = 300;
 export const RELAUNCH_SCRIPT = 'client/relaunch_editor.ps1';
@@ -118,6 +119,7 @@ export function buildRelaunchArgs(opts) {
   if (opts.killOnly) args.push('-KillOnly');
   if (opts.useScheduledTask) args.push('-UseScheduledTask');
   if (opts.whatIf) args.push('-WhatIf');
+  if (opts.epicMcpUrl) args.push('-EpicMcpUrl', String(opts.epicMcpUrl));
   return args;
 }
 
@@ -139,6 +141,40 @@ export function parseRelaunchResult({ stdout = '', stderr = '', exitCode = 0 } =
 
 function sleep(ms) {
   return new Promise((r) => setTimeout(r, ms));
+}
+
+/**
+ * Unit tests set NODE_TEST_CONTEXT; never mutate the live Editor Preferences
+ * INI from those. Pass applyEpicSettings / epicIniPath / skipEpicSettings=false
+ * to exercise the write.
+ */
+export function shouldApplyEpicSettings(opts = {}) {
+  if (opts.killOnly) return false;
+  if (opts.skipEpicSettings === true) return false;
+  if (typeof opts.applyEpicSettings === 'function') return true;
+  if (opts.epicIniPath) return true;
+  if (opts.skipEpicSettings === false) return true;
+  if (process.env.NODE_TEST_CONTEXT) return false;
+  return true;
+}
+
+export function applyEpicSettingsForLaunch(opts, projectFile, { write }) {
+  const apply = typeof opts.applyEpicSettings === 'function'
+    ? opts.applyEpicSettings
+    : applyEpicEditorMcpSettings;
+  const mcpJsonPath = opts.mcpJsonPath
+    || join(dirname(projectFile), '.mcp.json');
+  try {
+    return apply({
+      url: opts.epicUrl || opts.epicMcpUrl,
+      mcpJsonPath,
+      iniPath: opts.epicIniPath,
+      env: opts.env || process.env,
+      write,
+    });
+  } catch (err) {
+    return { ok: false, error: err.message, written: false };
+  }
 }
 
 async function defaultGetProjectInfo() {
@@ -218,7 +254,7 @@ export async function launchEditor(opts = {}) {
         const info = await getInfo();
         const liveName = info?.project_name || info?.world_name || '';
         if (sameProject(liveName, wantedName)) {
-          return {
+          const already = {
             ok: true,
             alreadyOpen: true,
             launched: false,
@@ -229,6 +265,13 @@ export async function launchEditor(opts = {}) {
             projectInfo: info || null,
             note: 'Requested island is already open and armed. Pass ifAlreadyOpen=relaunch to kill and reopen.',
           };
+          if (shouldApplyEpicSettings(opts)) {
+            already.epicEditorSettings = applyEpicSettingsForLaunch(opts, projectFile, { write: false });
+            if (already.epicEditorSettings && already.epicEditorSettings.matched === false) {
+              already.note += ' Epic MCP Editor Preferences do not match uefn-epic; relaunch to apply after kill (GConfig would overwrite a live write).';
+            }
+          }
+          return already;
         }
       }
     }
@@ -265,6 +308,14 @@ export async function launchEditor(opts = {}) {
   const useScheduledTask = Boolean(opts.useScheduledTask || sessionId === 0);
 
   const exe = opts.powershell || powershellExe(env, platform);
+  let epicEditorSettings = null;
+  if (shouldApplyEpicSettings(opts)) {
+    // Report/belt-and-suspenders write. The load-bearing apply is
+    // relaunch_editor.ps1 AFTER kill (GConfig). A live editor can flush
+    // this INI on exit and undo a pre-kill write.
+    epicEditorSettings = applyEpicSettingsForLaunch(opts, projectFile, { write: true });
+  }
+
   const args = buildRelaunchArgs({
     scriptPath,
     projectPath: projectFile,
@@ -276,6 +327,7 @@ export async function launchEditor(opts = {}) {
     noClearVerse: opts.noClearVerse,
     killOnly: opts.killOnly,
     useScheduledTask,
+    epicMcpUrl: opts.epicUrl || opts.epicMcpUrl,
   });
 
   const nodeTimeoutMs = (timeoutSec + 30) * 1000;
@@ -309,6 +361,7 @@ export async function launchEditor(opts = {}) {
       noClearVerse: opts.noClearVerse,
       killOnly: opts.killOnly,
       useScheduledTask: true,
+      epicMcpUrl: opts.epicUrl || opts.epicMcpUrl,
     });
     try {
       spawned = await spawnCaptured(exe, retryArgs, { timeoutMs: nodeTimeoutMs, spawnFn });
@@ -343,6 +396,7 @@ export async function launchEditor(opts = {}) {
     exitCode: parsed.exitCode,
     log: parsed.log,
     command: [exe, ...args],
+    epicEditorSettings,
   };
   if (!parsed.ok) {
     result.error = exitHint(parsed.exitCode, parsed.log);

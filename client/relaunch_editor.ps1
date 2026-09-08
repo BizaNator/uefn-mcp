@@ -36,6 +36,11 @@
                              editor in session 0 has no GPU and rubber-stamps Verse compiles.
 .PARAMETER TaskUser          User for -UseScheduledTask (default: current user).
 .PARAMETER WhatIf            Show what would happen. Kills nothing, launches nothing.
+.PARAMETER EpicMcpUrl        Official Epic/Valkyrie HTTP MCP URL. Written into
+                             EditorPerProjectUserSettings.ini after kill, before
+                             start, so it matches island .mcp.json uefn-epic.
+                             Default: read uefn-epic.url from the island .mcp.json,
+                             else http://127.0.0.1:8010/mcp.
 
 .EXAMPLE
   pwsh client\relaunch_editor.ps1 -ProjectPath C:\GameDev\UEFN\MyProject -WhatIf
@@ -50,7 +55,8 @@ param(
   [switch]$NoClearVerse,
   [switch]$KillOnly,
   [switch]$UseScheduledTask,
-  [string]$TaskUser
+  [string]$TaskUser,
+  [string]$EpicMcpUrl
 )
 
 $ErrorActionPreference = 'Stop'
@@ -117,6 +123,44 @@ if (-not $NoClearVerse) {
 } else { Info "clear-verse skipped (-NoClearVerse)" }
 
 if ($KillOnly) { Ok "KillOnly - stopping here"; exit 0 }
+
+# --- 3b. Epic MCP Editor Preferences AFTER kill, BEFORE start --------------
+# GConfig: a running editor can flush EditorPerProjectUserSettings.ini on exit
+# and undo a pre-kill write. This is the reliable window.
+Step "Apply Epic MCP Editor Preferences (match uefn-epic)"
+$applyJs = Join-Path (Split-Path -Parent $PSScriptRoot) 'src\epic-mcp-settings.js'
+$mcpJson = Join-Path $projRoot '.mcp.json'
+if (-not (Test-Path -LiteralPath $applyJs)) {
+  Warn "epic-mcp-settings.js missing at $applyJs -- skip INI apply"
+} elseif (-not (Get-Command node -ErrorAction SilentlyContinue)) {
+  Warn "node not on PATH -- skip Epic MCP Editor Preferences INI apply"
+} else {
+  $applyArgs = @($applyJs, '--apply')
+  if ($EpicMcpUrl) {
+    $applyArgs += @('--url', $EpicMcpUrl)
+  } elseif (Test-Path -LiteralPath $mcpJson) {
+    $applyArgs += @('--mcp-json', $mcpJson)
+  }
+  if ($WhatIfPreference) { $applyArgs += '--dry-run' }
+  if ($WhatIfPreference -or $PSCmdlet.ShouldProcess('EditorPerProjectUserSettings.ini', 'merge Epic MCP port/path')) {
+    $prevEa = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+      $applyOut = & node @applyArgs 2>&1 | Out-String
+      if ($LASTEXITCODE -eq 0) {
+        Ok "Epic MCP Editor Preferences applied (after kill, before start)"
+        $trim = $applyOut.Trim()
+        if ($trim) { Info $trim }
+      } else {
+        Warn ("epic-mcp-settings --apply exited " + $LASTEXITCODE + " -- launching anyway")
+        $trim = $applyOut.Trim()
+        if ($trim) { Info $trim }
+      }
+    } finally {
+      $ErrorActionPreference = $prevEa
+    }
+  }
+}
 
 # --- 4. relaunch -------------------------------------------------------------
 Step "Relaunch"

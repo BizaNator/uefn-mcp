@@ -367,7 +367,7 @@ $cursorMcp = Join-Path $ProjectPath '.cursor\mcp.json'
 if (-not $EpicMcpUrl) { $EpicMcpUrl = 'http://127.0.0.1:8010/mcp' }
 Info "Epic authored / import root: $(Join-Path $ProjectPath 'Content')  (never drop imported assets at the island root)"
 Info "Verse convention (not Epic): $(Join-Path $ProjectPath 'Content\Verse')  -- do not import assets into Verse"
-Info "Epic MCP URL          : $EpicMcpUrl  (change Editor Preferences to match; port 8000 is the trap)"
+Info "Epic MCP URL          : $EpicMcpUrl  (print-mcp-config --write merges EditorPerProjectUserSettings.ini ServerPortNumber/ServerUrlPath to match; port 8000 is the trap)"
 
 if ($PSCmdlet.ShouldProcess($mcpJson, "merge-write .mcp.json + .cursor/mcp.json")) {
   if (-not (Test-Path -LiteralPath $indexJs)) {
@@ -515,7 +515,7 @@ Write-Host ((@(
   ('    ' + $ProjectPath + '\.mcp.json          (Claude Code + shared)'),
   ('    ' + $ProjectPath + '\.cursor\mcp.json   (Cursor project MCP -- same JSON)'),
   ('  Epic HTTP URL written as uefn-epic: ' + $EpicMcpUrl),
-  '  Set Editor Preferences -> Plugins -> Model Context Protocol to that port (not 8000).',
+  '  EditorPerProjectUserSettings.ini merged so Editor Preferences MCP matches that URL (not 8000).',
   '',
   '  uefn-mcp env (already in the island .mcp.json; override only when a default does not fit):',
   ('    UEFN_PROJECT_PATH   = ' + $ProjectPath),

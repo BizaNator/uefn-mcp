@@ -195,7 +195,7 @@ That script (this repo's [`install.ps1`](install.ps1), mirrored on the site) wil
 1. Fetch or update the checkout at **`%LOCALAPPDATA%\uefn-mcp`**
 2. Run `npm install`
 3. Write the full paste-to-agent brief to `%LOCALAPPDATA%\uefn-mcp\CONNECT.md` and print **one line** to paste: `Read …\CONNECT.md and configure UEFN-MCP according to those instructions.` (`-VerbosePaste` / `npm run print-mcp-config -- --verbose` dumps the old full brief)
-4. With `-ProjectPath`: merge-write `<island>/.mcp.json` and `<island>/.cursor/mcp.json` (`uefn-mcp` stdio + `uefn-epic` HTTP), enable Epic toolsets in the `.uefnproject`, copy the brief to `<island>\UEFN-MCP-CONNECT.md`, and tell the agent to **verify** those files (do not hand-author JSON from scratch)
+4. With `-ProjectPath`: merge-write `<island>/.mcp.json` and `<island>/.cursor/mcp.json` (`uefn-mcp` stdio + `uefn-epic` HTTP), enable Epic toolsets in the `.uefnproject`, merge-write `EditorPerProjectUserSettings.ini` (`ServerPortNumber` / `ServerUrlPath`) so Editor Preferences MCP matches `uefn-epic`, copy the brief to `<island>\UEFN-MCP-CONNECT.md`, and tell the agent to **verify** those files (do not hand-author JSON from scratch)
 
 To also arm the in-editor relay for a project:
 
@@ -270,7 +270,7 @@ The installer prints the block with your real path; it looks like this (paths fi
 }
 ```
 
-`uefn-epic` defaults to `http://127.0.0.1:8010/mcp` (not port 8000 — that port is a common squat; the editor log can look healthy while every request 500s). Override with `-EpicMcpUrl`. Match **Editor Preferences → Plugins → Model Context Protocol**. See [skills/epic-valkyrie-mcp/SKILL.md](skills/epic-valkyrie-mcp/SKILL.md).
+`uefn-epic` defaults to `http://127.0.0.1:8010/mcp` (not port 8000 — that port is a common squat; the editor log can look healthy while every request 500s). Override with `-EpicMcpUrl`. Setup and `launch_editor` write `%LOCALAPPDATA%\UnrealEditorFortnite\Saved\Config\WindowsEditor\EditorPerProjectUserSettings.ini` (`ServerPortNumber` + `ServerUrlPath`) so **Editor Preferences → Plugins → Model Context Protocol** matches. `-ModelContextProtocolPort` does not override that INI. See [skills/epic-valkyrie-mcp/SKILL.md](skills/epic-valkyrie-mcp/SKILL.md).
 
 `HOSTED_MCP_URL` defaults to `https://uefnmcp.com/mcp`. **Sign in once** on the first `search_hosted_kb` / `call_hosted_mcp` — the system browser opens for Discord/OpenAuth. Loopback redirect is `http://127.0.0.1:<ephemeral-port>/callback`. Optional: set `HOSTED_MCP_KEY` (`uefn_sk_*`) as a CI/override instead of OAuth. Do not paste a key for normal setup.
 

@@ -199,6 +199,16 @@ Both files get:
 - `uefn-epic` `{ "type": "http", "url": "http://127.0.0.1:8010/mcp" }`
   (override with `-EpicMcpUrl` / `--epic-url`; do not invent a bind)
 
+Setup also merge-writes Epic's Editor Preferences MCP bind so it matches that
+URL, into `%LOCALAPPDATA%\UnrealEditorFortnite\Saved\Config\WindowsEditor\EditorPerProjectUserSettings.ini`
+section `[/Script/ModelContextProtocolEngine.ModelContextProtocolSettings]`:
+`ServerUrlPath=/mcp`, `ServerPortNumber=8010`, `bAutoStartServer=False`,
+`bEnableToolSearch=True`. Other keys in that section stay. First write backs up
+to `*.ini.bak`. `print-mcp-config --write` / `setup.ps1 -ProjectPath` apply on
+configure; `relaunch_editor.ps1` / `launch_editor` apply **after kill, before
+start** (GConfig can flush a live editor's copy on exit). Override the INI path
+with `UEFN_EDITOR_MCP_INI`.
+
 If setup already wrote those files, **verify** them. Do not hand-author JSON from
 scratch. The full paste-to-agent brief is written to `<checkout>/CONNECT.md`
 (and `<island>/UEFN-MCP-CONNECT.md` when a project is known). Default stdout is
@@ -208,8 +218,10 @@ instructions.` Use `--verbose` / `-VerbosePaste` for the old full dump.
 Epic toolsets: `dataSets.experimental.toolsets.bEnableToolsetsForProject = true`
 in the `.uefnproject`. Needs a full editor relaunch. Port **8000** is the trap
 (another process often owns it; the editor log still looks healthy). Prefer 8010
-or another free port in **Editor Preferences → Plugins → Model Context Protocol**.
-`-ModelContextProtocolPort` on the command line does not override the setting.
+or another free port in **uefn-epic** / `-EpicMcpUrl`; setup writes
+`ServerPortNumber` into `EditorPerProjectUserSettings.ini` to match. Do not set
+the port only in the UI. `-ModelContextProtocolPort` on the command line does
+not override the INI.
 
 See [skills/epic-valkyrie-mcp/SKILL.md](skills/epic-valkyrie-mcp/SKILL.md).
 

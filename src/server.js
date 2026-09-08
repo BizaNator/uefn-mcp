@@ -1093,7 +1093,7 @@ server.tool(
 
 server.tool(
   'launch_editor',
-  'CLIENT: open a UEFN island in the live editor. Wraps client/relaunch_editor.ps1. If the requested project is already open and :1962/:8765 are armed, returns immediately unless ifAlreadyOpen=relaunch. A PID is not success — waits until Verse workflow :1962 (and Python relay :8765 unless skipRelay) listen. Session 0 auto-uses a one-shot interactive scheduled task so the editor does not rubber-stamp compiles. Defaults projectPath to UEFN_PROJECT_PATH. MUTATING (kills leftover editor/crash-reporter processes when it actually launches).',
+  'CLIENT: open a UEFN island in the live editor. Wraps client/relaunch_editor.ps1. If the requested project is already open and :1962/:8765 are armed, returns immediately unless ifAlreadyOpen=relaunch. A PID is not success — waits until Verse workflow :1962 (and Python relay :8765 unless skipRelay) listen. Session 0 auto-uses a one-shot interactive scheduled task so the editor does not rubber-stamp compiles. After kill and before start, merges Editor Preferences MCP (EditorPerProjectUserSettings.ini ServerPortNumber/ServerUrlPath) to match island .mcp.json uefn-epic. Defaults projectPath to UEFN_PROJECT_PATH. MUTATING (kills leftover editor/crash-reporter processes when it actually launches).',
   {
     projectPath: z.string().optional().describe('Island folder or .uefnproject path. Default: UEFN_PROJECT_PATH'),
     timeoutSec: z.number().optional().describe('Seconds to wait for ports after launch (default 300)'),
@@ -1120,7 +1120,7 @@ server.tool(
 
 server.tool(
   'client_status',
-  'CLIENT read-only health of this machine: Verse Workflow / relay / CU ports, local digest discovery, hosted-MCP config, compile-worker env, and whether this git checkout is behind origin/main. Packed from the uefn-mcp-setup skill. Does not start services or pull updates.',
+  'CLIENT read-only health of this machine: Verse Workflow / relay / CU ports, Epic/Valkyrie MCP Editor Preferences vs island .mcp.json, local digest discovery, hosted-MCP config, compile-worker env, and whether this git checkout is behind origin/main. Packed from the uefn-mcp-setup skill. Does not start services or pull updates.',
   {
     project: z.string().optional().describe('UEFN project root to check Content/Python scripts'),
     projectName: z.string().optional().describe('Project name for Assets.digest.verse discovery'),

@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'fs';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync, readFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { EventEmitter } from 'events';
@@ -13,6 +13,7 @@ import {
   launchEditor,
   powershellExe,
   exitHint,
+  shouldApplyEpicSettings,
 } from '../src/launch-editor.js';
 
 function fakeSpawn(exitCode, stdout, stderr = '', sink = null) {
@@ -72,6 +73,7 @@ describe('launch_editor helpers', () => {
       versePort: 1962,
       noClearVerse: true,
       useScheduledTask: true,
+      epicMcpUrl: 'http://127.0.0.1:8010/mcp',
     });
     assert.deepEqual(args.slice(0, 6), [
       '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
@@ -79,6 +81,7 @@ describe('launch_editor helpers', () => {
     ]);
     assert.ok(args.includes('-NoClearVerse'));
     assert.ok(args.includes('-UseScheduledTask'));
+    assert.equal(args[args.indexOf('-EpicMcpUrl') + 1], 'http://127.0.0.1:8010/mcp');
     assert.equal(args[args.indexOf('-TimeoutSec') + 1], '90');
     assert.equal(powershellExe({}, 'win32'), 'powershell.exe');
     assert.equal(powershellExe({ UEFN_POWERSHELL: 'pwsh' }, 'win32'), 'pwsh');
@@ -218,5 +221,60 @@ describe('launchEditor', () => {
     });
     assert.equal(result.ok, false);
     assert.match(result.error, /projectPath is required/i);
+  });
+
+  it('skips live INI writes under NODE_TEST_CONTEXT unless epicIniPath is set', () => {
+    assert.equal(shouldApplyEpicSettings({}), false);
+    assert.equal(shouldApplyEpicSettings({ skipEpicSettings: true }), false);
+    assert.equal(shouldApplyEpicSettings({ epicIniPath: 'C:\\tmp\\ini' }), true);
+  });
+
+  it('writes Epic MCP Editor Preferences before spawn when epicIniPath is set', async () => {
+    const dir = island();
+    const ini = join(dir, 'EditorPerProjectUserSettings.ini');
+    writeFileSync(join(dir, '.mcp.json'), JSON.stringify({
+      mcpServers: { 'uefn-epic': { type: 'http', url: 'http://127.0.0.1:8010/mcp' } },
+    }));
+    try {
+      const result = await launchEditor({
+        projectPath: dir,
+        ping: async () => false,
+        spawn: fakeSpawn(0, 'OK   launched PID 5 in session 1\nOK   :1962 up (Verse workflow)\nOK   :8765 up (Python relay armed)\n'),
+        scriptPath: join(dir, 'client', 'relaunch_editor.ps1'),
+        sessionId: 1,
+        platform: 'win32',
+        epicIniPath: ini,
+      });
+      assert.equal(result.ok, true);
+      assert.equal(result.epicEditorSettings.written, true);
+      assert.match(readFileSync(ini, 'utf8'), /ServerPortNumber=8010/);
+      assert.match(readFileSync(ini, 'utf8'), /ServerUrlPath=\/mcp/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('already-open reports Epic settings without writing the INI', async () => {
+    const dir = island();
+    const ini = join(dir, 'EditorPerProjectUserSettings.ini');
+    try {
+      const result = await launchEditor({
+        projectPath: dir,
+        ping: async () => true,
+        getProjectInfo: async () => ({ project_name: 'MyIsland' }),
+        spawn: () => { throw new Error('should not spawn'); },
+        scriptPath: join(dir, 'client', 'relaunch_editor.ps1'),
+        sessionId: 1,
+        platform: 'win32',
+        epicIniPath: ini,
+      });
+      assert.equal(result.ok, true);
+      assert.equal(result.alreadyOpen, true);
+      assert.equal(result.epicEditorSettings.written, false);
+      assert.equal(result.epicEditorSettings.dryRun, true);
+      assert.equal(existsSync(ini), false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

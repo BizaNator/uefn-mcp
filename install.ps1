@@ -317,7 +317,7 @@ function Write-FallbackMcpConfig {
     '- UEFN_PROJECT_PATH = the island folder (contains .uefnproject). UEFN_CONTENT_ROOT = that folder''s Content -- the Epic-enforced authored / import root. Never treat the island root as the place to drop imported assets.',
     '- UEFN_PROJECT_ROOT defaults to Content/Verse (or Plugins/<Plugin>/Content/Verse). That subfolder is a Biloxi/uefn-mcp Verse-source convention, not an Epic requirement. Do not treat Verse as the project root. Do not import assets into the Verse folder -- props/UMG/uassets belong elsewhere under Content.',
     '- UEFN_PROJECT_NAME = that folder''s basename. UEFN_DIGEST_DIR = %LOCALAPPDATA%/UnrealEditorFortnite/Saved/VerseProject/<name> so BuiltIn + Assets digests pin to this island, not the first folder under Saved\VerseProject. Override UEFN_DIGEST_DIR if the editor uses a custom LocalAppData.',
-    ('- Epic HTTP URL defaults to ' + $epicUrl + ' (not port 8000 -- that port is a common squat). Confirm Editor Preferences -> Plugins -> Model Context Protocol matches. -ModelContextProtocolPort does not work.'),
+    ('- Epic HTTP URL defaults to ' + $epicUrl + ' (not port 8000 -- that port is a common squat). Setup merge-writes EditorPerProjectUserSettings.ini ServerPortNumber/ServerUrlPath to match. -ModelContextProtocolPort does not work.'),
     '',
     'Do this, in order:',
     '1. Project path: if missing, STOP and ask once for the absolute path to the folder that contains the .uefnproject (UEFN, not Unreal .uproject). If a path is printed above, confirm it, then continue. Do not invent a path.',

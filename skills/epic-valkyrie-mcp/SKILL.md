@@ -43,11 +43,25 @@ When the port is taken, the editor logs:
 flag present in the editor's own argv while the log still bound 8000. The editor **setting
 overrides the command line.**
 
-**The fix is a preferences page that is easy to miss:**
+**The fix is the Editor Preferences INI, not the command line.** Setup and
+`launch_editor` merge-write:
 
-    Editor Preferences → Plugins → Model Context Protocol → port
+    %LOCALAPPDATA%\UnrealEditorFortnite\Saved\Config\WindowsEditor\EditorPerProjectUserSettings.ini
 
-Set a free port, relaunch, then verify with a real handshake:
+    [/Script/ModelContextProtocolEngine.ModelContextProtocolSettings]
+    ServerUrlPath=/mcp
+    ServerPortNumber=8010
+    bAutoStartServer=False
+    bEnableToolSearch=True
+
+Those four keys match island `.mcp.json` `uefn-epic.url` (port + path). Other
+keys in the section stay. Apply happens on `print-mcp-config --write` /
+`setup.ps1 -ProjectPath`, and again in `relaunch_editor.ps1` **after kill and
+before start** (a running editor's GConfig can overwrite a live write on exit).
+The UI path is the same data: Editor Preferences → Plugins → Model Context
+Protocol. Do not set it by hand unless you are overriding on purpose.
+
+Relaunch, then verify with a real handshake:
 
     curl -sS -X POST http://127.0.0.1:8010/mcp \
       -H "Content-Type: application/json" \
