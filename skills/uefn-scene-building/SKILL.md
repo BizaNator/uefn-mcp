@@ -78,7 +78,7 @@ corpus ingest here. Do not add a second remote MCP server.
   — that folder is this product's Verse-source convention, not an Epic requirement.
 
 ## Tools used
-`list_assets`, `place_prop`, `place_device`, `spawn_actor_class`,
+`list_assets`, `place_prop`, `place_device`, `list_verse_devices`, `place_verse_device`, `spawn_actor_class`,
 `set_actor_transform`, `set_actor_property`, `set_actor_properties`,
 `duplicate_actor`, `set_actor_folder`, `save_editor`, `take_screenshot`,
 `list_level_actors`, `get_actor_details`, `select_actors`, `focus_selected`,
@@ -124,12 +124,14 @@ flow, with EXACTLY which steps are relay/tag-automatable vs vision-only:
    generates the VerseClass assets to disk
    (`/<proj>/_Verse.Verse-scripts-<FOLDER>-<class> [VerseClass]`, visible in the
    AssetRegistry). NO vision click needed for this.
-7. **Place the Verse device.** UPDATE (2026-08-20, EROS/CCA proximity-rainbow
-   build): `spawn_actor_from_class` still rejects the bare `VerseClass`
-   (`TypeError: NativizeClass: Cannot nativize 'Class' as 'Class' (allowed
-   Class type: 'Actor')` — confirms the class really isn't an Actor subclass,
-   `is_child_of(Actor)` is False). But **`spawn_actor_from_object` DOES work**
-   and is now the PREFERRED relay method — try it before falling back to vision:
+7. **Place the Verse device.** UPDATE (2026-09-09): call **`place_verse_device`**
+   (`verseClass` = short name like `loot_spawner_controller`, or a `load_path`
+   from `list_verse_devices`). That is the CLIENT tool. Do not use `place_device`
+   (BP_Creative_*_C only). `spawn_actor_from_class` still rejects the bare
+   `VerseClass` (`TypeError: NativizeClass: Cannot nativize 'Class' as 'Class'`
+   — the class is not an Actor subclass). The tool uses **`spawn_actor_from_object`**
+   which DOES work and is the PREFERRED relay method — try it before falling back
+   to vision. Equivalent raw Python if you must:
    ```python
    cls = unreal.EditorAssetLibrary.load_asset(
        "/<Project>/_Verse.Verse-Scripts-<Folder>-<device_class>")
@@ -184,9 +186,9 @@ BP_Creative_*_C devices validate clean. Don't blind-click "Run Fix-up" (it can
 mutate other scenes) — clean the offending actors or playtest a clean project.
 
 **Net automation verdict:** steps 1-8 are fully relay/tag/CU-automatable
-end-to-end (`spawn_actor_from_object` + Alt+P playtest). Only the public
+end-to-end (`place_verse_device` / `spawn_actor_from_object` + Alt+P playtest). Only the public
 *Publish* (island code) needs the web Creator Portal. `compile_project` generates
-the VerseClass; `spawn_actor_from_object` places the bound `VerseDevice_C`
+the VerseClass; `place_verse_device` places the bound `VerseDevice_C`
 (preferred). Drag-in is the vision fallback if that ever regresses.
 
 ## ★ Proven CU recipes for Slate (THE reusable techniques, 2026-06-23)

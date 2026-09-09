@@ -37,7 +37,7 @@ Every MCP tool, skill, and `client/` script is classified here. **CLIENT** stays
 | `run_editor_python` | CLIENT | In-editor `unreal` API via relay |
 | `list_level_actors` `get_actor_details` `get_scene_graph` | CLIENT | Scene inspect |
 | `get_selected_actors` `select_actors` `focus_selected` `look_at` | CLIENT | What's picked / frame the shot |
-| `list_device_classes` `place_device` `spawn_actor_class` `delete_actor` `delete_actors` | CLIENT | Place devices, lights, cameras; remove |
+| `list_device_classes` `place_device` `list_verse_devices` `place_verse_device` `spawn_actor_class` `delete_actor` `delete_actors` | CLIENT | Place Fortnite devices, Verse creative_device (VerseDevice_C via spawn_actor_from_object), lights, cameras; remove |
 | `set_actor_transform` `get_actor_properties` `set_actor_property` `set_actor_properties` | CLIENT | Move and tweak placed actors |
 | `get_viewport_camera` `set_viewport_camera` | CLIENT | Park the editor camera |
 | `get_project_info` `get_level_info` `ping_editor` | CLIENT | Is the editor listening / which island |
