@@ -27,6 +27,7 @@ import {
   buildDeleteActor,
   buildCheckValidation,
 } from './editor-tools.js';
+import { buildListVerseDevices, buildPlaceVerseDevice } from './place-verse-device.js';
 import {
   buildListAssets,
   buildPlaceProp,
@@ -113,7 +114,7 @@ launch_editor opens the island (wraps client/relaunch_editor.ps1; a PID is not
 success — it waits until :1962 / :8765 listen). Then: log/build
 tools (get_verse_errors, get_build_status, compile_project, push_verse_changes,
 watch_build, get_runtime_errors, get_session_diagnostics, get_log_tail), scene/actor tools
-(list_level_actors, get_actor_details, place_device, place_prop, set_actor_transform,
+(list_level_actors, get_actor_details, place_device, place_verse_device, place_prop, set_actor_transform,
 set_actor_property, delete_actor, duplicate_actor, set_actor_folder, get_scene_graph,
 check_validation, list_assets, list_device_classes, save_editor, spawn_actor_class),
 the run_editor_python relay (full 'unreal' Python API on the game thread), cu_*
@@ -152,8 +153,8 @@ Load-bearing gotchas (full detail + more in skills/uefn-scene-building/SKILL.md)
   reference and compile again. Budget 2+ clean-compile cycles, not one, especially
   for parameter members.
 - Classic (non-SceneGraph) creative_device instances are NOT spawnable with
-  spawn_actor_from_class (it rejects the bare VerseClass) — use
-  EditorActorSubsystem().spawn_actor_from_object(verse_class, loc, rot) instead.
+  spawn_actor_from_class (it rejects the bare VerseClass) — use place_verse_device
+  (EditorActorSubsystem().spawn_actor_from_object on the compiled VerseClass).
   @editable fields on a placed device live on private Verse instance data, not the
   VerseDevice_C wrapper's UPROPERTYs — set_actor_property will NOT reach them.
 - @editable OBJECT REFERENCES (trigger_device, button_device, ...) are INSTANCED SUBOBJECTS,
@@ -423,7 +424,7 @@ server.tool(
 // Tool: place_device (MUTATING)
 server.tool(
   'place_device',
-  'Spawn a creative device or actor by class path into the open UEFN level at a location/rotation, returning the new actor (label/path/transform). MUTATING — modifies the level. Use a load_path from list_device_classes (object class path like "/Game/.../Foo.Foo_C"); a plain package path is also accepted and "_C" is appended. Remove placements with delete_actor.',
+  'Spawn a Fortnite creative device (BP_Creative_*_C) into the open UEFN level at a location/rotation, returning the new actor (label/path/transform). MUTATING — modifies the level. Use a load_path from list_device_classes. NOT for Verse creative_device classes — those are VerseClass not Actor; use place_verse_device. Remove placements with delete_actor.',
   {
     classPath: z.string().describe('Device/actor class path. Object path (".../Foo.Foo_C") or package path (".../Foo").'),
     location: z.array(z.number()).length(3).optional().describe('World location [x, y, z] (default [0,0,0])'),
@@ -432,6 +433,33 @@ server.tool(
   },
   async ({ classPath, location, rotation, label }) =>
     runEditorTool(buildPlaceDevice({ classPath, location, rotation, label }), 60)
+);
+
+// Tool: list_verse_devices (read-only)
+server.tool(
+  'list_verse_devices',
+  'CLIENT: list compiled VerseClass creative_device assets under /<Project>/_Verse. Read-only. Returns name/path/load_path to pass to place_verse_device. Skips task_* inner classes. Filter by substring (e.g. loot_spawner_controller).',
+  {
+    filter: z.string().optional().describe('Case-insensitive substring matched against class name or path'),
+    limit: z.number().optional().describe('Max devices to return (default 200)'),
+    project: z.string().optional().describe('Island plugin name (default: open world\'s /<Project>/ prefix)'),
+  },
+  async ({ filter, limit, project }) =>
+    runEditorTool(buildListVerseDevices({ filter, limit, project }), 90)
+);
+
+// Tool: place_verse_device (MUTATING)
+server.tool(
+  'place_verse_device',
+  'CLIENT: place a compiled Verse creative_device into the open level. MUTATING. Uses spawn_actor_from_object on the VerseClass (NOT spawn_actor_from_class — that rejects VerseClass). Pass a short class name (loot_spawner_controller) or a load_path from list_verse_devices (/CityOfBrains/_Verse.Verse-Scripts-LootSystem-loot_spawner_controller). Mints a VerseDevice_C wrapper. @editable object refs are not settable via set_actor_property on the wrapper — use bind_verse_editable_reference. Remove with delete_actor.',
+  {
+    verseClass: z.string().describe('Short Verse class name or full /<Project>/_Verse.<VerseClass> load_path'),
+    location: z.array(z.number()).length(3).optional().describe('World location [x, y, z] (default [0,0,0])'),
+    rotation: z.array(z.number()).length(3).optional().describe('Rotation [pitch, yaw, roll] in degrees (default [0,0,0])'),
+    label: z.string().optional().describe('Optional actor label (default: the Verse class short name)'),
+  },
+  async ({ verseClass, location, rotation, label }) =>
+    runEditorTool(buildPlaceVerseDevice({ verseClass, location, rotation, label }), 60)
 );
 
 // Tool: set_actor_transform (MUTATING)

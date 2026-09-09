@@ -70,6 +70,15 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
     assert.doesNotMatch(setupSkill, /hydra\\relaunch_editor\.ps1/);
   });
 
+  it('place_verse_device is a registered CLIENT tool', () => {
+    assert.match(serverJs, /server\.tool\(\s*'place_verse_device'/);
+    assert.match(serverJs, /server\.tool\(\s*'list_verse_devices'/);
+    assert.match(read('scripts/smoke.js'), /'place_verse_device'/);
+    assert.match(read('scripts/smoke.js'), /'list_verse_devices'/);
+    assert.match(read('src/place-verse-device.js'), /spawn_actor_from_object/);
+    assert.match(sceneSkill, /place_verse_device/);
+  });
+
   it('launch_editor is a registered CLIENT tool wrapping relaunch_editor.ps1', () => {
     assert.match(serverJs, /server\.tool\(\s*'launch_editor'/);
     assert.match(serverJs, /client\/relaunch_editor\.ps1/);

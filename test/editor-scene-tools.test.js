@@ -17,6 +17,7 @@ import { buildGetProjectInfo } from '../src/get-project-info.js';
 import { buildGetLevelInfo } from '../src/get-level-info.js';
 import { buildPingEditor } from '../src/ping-editor.js';
 import { buildDeleteActor, buildPlaceDevice } from '../src/editor-tools.js';
+import { buildListVerseDevices, buildPlaceVerseDevice } from '../src/place-verse-device.js';
 import { buildSetActorProperties } from '../src/set-actor-properties.js';
 import { buildGetSelectedAssets } from '../src/get-selected-assets.js';
 import { buildGetAssetInfo } from '../src/get-asset-info.js';
@@ -98,6 +99,30 @@ describe('selection / camera / health builders', () => {
     const device = buildPlaceDevice({ classPath: '/Game/Creative/Devices/Foo.Foo_C' });
     has(device, 'load_class');
     notHas(device, 'getattr(unreal');
+  });
+
+  it('place_verse_device uses load_asset + spawn_actor_from_object, not spawn_actor_from_class', () => {
+    const src = buildPlaceVerseDevice({
+      verseClass: 'loot_spawner_controller',
+      location: [1, 2, 3],
+      label: 'LootCtrl',
+    });
+    has(src, 'spawn_actor_from_object');
+    has(src, 'EditorAssetLibrary.load_asset');
+    has(src, 'VerseClass');
+    has(src, JSON.stringify('loot_spawner_controller'));
+    has(src, JSON.stringify('LootCtrl'));
+    notHas(src, 'spawn_actor_from_class');
+    const listed = buildListVerseDevices({ filter: 'loot_spawner' });
+    has(listed, 'class_names=["VerseClass"]');
+    has(listed, '/_Verse');
+    has(listed, 'task_');
+    has(listed, JSON.stringify('loot_spawner'));
+    const creative = buildPlaceVerseDevice({
+      verseClass: '/Game/Creative/Devices/Button/BP_Creative_Button.BP_Creative_Button_C',
+    });
+    has(creative, 'place_device');
+    has(creative, 'looks like a Fortnite creative device');
   });
 
   it('spawn_actor_class rejects non-identifier class names (no injection)', () => {
@@ -202,6 +227,9 @@ describe('generated snippets are valid Python', () => {
     buildDeleteAsset({ assetPath: '/Game/A' }),
     buildSaveAsset({ assetPath: '/Game/A' }),
     buildSearchAssets({ directory: '/Game/Materials', className: 'Material', limit: 10 }),
+    buildListVerseDevices({ filter: 'loot' }),
+    buildPlaceVerseDevice({ verseClass: 'loot_spawner_controller', location: [0, 0, 100] }),
+    buildPlaceVerseDevice({ verseClass: '/Game/Creative/Devices/Button/BP_Creative_Button.BP_Creative_Button_C' }),
   ];
 
   it('python3 compile() accepts every builder output', () => {
