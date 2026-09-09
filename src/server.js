@@ -36,6 +36,11 @@ import {
   buildSetActorFolder,
   buildSaveEditor,
 } from './asset-tools.js';
+import {
+  buildSnapshotActorMetadata,
+  buildRestoreActorMetadata,
+  buildSetActorFoldersBulk,
+} from './actor-metadata-tools.js';
 import { buildGetSelectedActors } from './get-selected-actors.js';
 import { buildSelectActors } from './select-actors.js';
 import { buildFocusSelected } from './focus-selected.js';
@@ -665,6 +670,52 @@ server.tool(
     folder: z.string().describe('Outliner folder path (e.g. "ButtonRoom/Props")'),
   },
   async ({ identifier, folder }) => runEditorTool(buildSetActorFolder({ identifier, folder }))
+);
+
+// ---------------------------------------------------------------------------
+// Actor metadata: outliner folders + tags, in bulk, with snapshot/restore.
+// ---------------------------------------------------------------------------
+
+// Tool: snapshot_actor_metadata (read-only)
+server.tool(
+  'snapshot_actor_metadata',
+  "Capture every level actor's outliner FOLDER and TAGS to JSON. Read-only. Run this on a HEALTHY level and keep the file: folders can be rebuilt from labels/classes later, but cleared TAGS leave no trace to infer them from, so a snapshot is the only way a tag loss is recoverable. Pass outPath to write the file; otherwise a summary plus sample is returned.",
+  {
+    filter: z.string().optional().describe('Case-insensitive substring matched against actor label or class'),
+    outPath: z.string().optional().describe('Absolute path to write the snapshot JSON (e.g. "B:/backups/level_metadata.json")'),
+  },
+  async ({ filter, outPath }) => runEditorTool(buildSnapshotActorMetadata({ filter, outPath }), 120)
+);
+
+// Tool: restore_actor_metadata (MUTATING — dryRun defaults true)
+server.tool(
+  'restore_actor_metadata',
+  "Re-apply outliner folders and/or tags from a snapshot_actor_metadata file. MUTATING, but dryRun defaults TRUE — call again with dryRun:false to write. Matches actors by object PATH first, then by unique label; ambiguous labels are skipped and reported rather than guessed. Always reports unmatched counts, so an empty change set cannot be mistaken for success.",
+  {
+    snapshotPath: z.string().describe('Path to the JSON written by snapshot_actor_metadata'),
+    restoreFolders: z.boolean().optional().describe('Restore outliner folders (default true)'),
+    restoreTags: z.boolean().optional().describe('Restore actor tags (default true)'),
+    dryRun: z.boolean().optional().describe('Report changes without writing (default TRUE)'),
+  },
+  async ({ snapshotPath, restoreFolders, restoreTags, dryRun }) =>
+    runEditorTool(buildRestoreActorMetadata({ snapshotPath, restoreFolders, restoreTags, dryRun }), 180)
+);
+
+// Tool: set_actor_folders_bulk (MUTATING — dryRun defaults true)
+server.tool(
+  'set_actor_folders_bulk',
+  'Rebuild an outliner folder tree by rule when no snapshot exists. Rules are ordered [{match, matchOn, folder}] regexes and the FIRST match wins; matchOn is "label" (default), "class", or "both". MUTATING, but dryRun defaults TRUE. By default only touches actors that currently have NO folder, so it cannot flatten an already-organised level.',
+  {
+    rules: z.array(z.object({
+      match: z.string().describe('Regex matched case-insensitively'),
+      matchOn: z.enum(['label', 'class', 'both']).optional().describe('What to match against (default label)'),
+      folder: z.string().describe('Destination outliner folder, "/" separated'),
+    })).describe('Ordered rules; first match wins'),
+    onlyUnfoldered: z.boolean().optional().describe('Only move actors with no folder (default true)'),
+    dryRun: z.boolean().optional().describe('Report changes without writing (default TRUE)'),
+  },
+  async ({ rules, onlyUnfoldered, dryRun }) =>
+    runEditorTool(buildSetActorFoldersBulk({ rules, onlyUnfoldered, dryRun }), 180)
 );
 
 // Tool: save_editor (MUTATING — persists the open level; OPT-IN)
