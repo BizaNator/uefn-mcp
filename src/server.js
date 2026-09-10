@@ -1028,7 +1028,7 @@ server.tool(
 // Tool: teleport_player_to_viewport (MUTATING — playtest teleport to editor camera)
 server.tool(
   'teleport_player_to_viewport',
-  'Teleport the playtest player to the current editor viewport camera (UEFN command "Teleport Player To Viewport"). MUTATING. Typical loop: look_at / set_viewport_camera to frame the NPC, then this tool. Sends Ctrl+Alt+F8 (ensure_editor_keybinds / init_unreal.py installs that chord). Requires a live session (Launch Session) and editor keyboard focus. Bindings load at editor start — if the chord was just installed, bounce UEFN once.',
+  'Teleport the playtest player to the current editor viewport camera (UEFN command "Teleport Player To Viewport"). MUTATING. Typical loop: park the camera a few meters BACK and ABOVE the target (standing height, clear of floor/device collision), look at the NPC, then this tool. If the camera is inside a mesh, floor, or NPC-spawner collision, the teleport silently does nothing — pull back and retry. Sends Ctrl+Alt+F8 (ensure_editor_keybinds / init_unreal.py). Requires a live session and editor keyboard focus. Bindings load at editor start.',
   {},
   async () => sessionControl({ action: 'teleport_player_to_viewport' })
 );

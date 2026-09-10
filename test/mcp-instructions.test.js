@@ -73,6 +73,7 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
   it('registers teleport_player_to_viewport and ensure_editor_keybinds as default tools', () => {
     assert.match(serverJs, /server\.tool\(\s*'teleport_player_to_viewport'/);
     assert.match(serverJs, /server\.tool\(\s*'ensure_editor_keybinds'/);
+    assert.match(serverJs, /inside a mesh/);
     assert.match(serverJs, /teleport_player_to_viewport/);
     assert.match(read('src/session-control.js'), /ValkyrieTeleportPlayerViewport/);
     assert.match(read('src/session-control.js'), /ensureEditorKeybinds/);

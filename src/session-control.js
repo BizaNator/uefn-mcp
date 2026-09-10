@@ -141,7 +141,7 @@ export function ensureEditorKeybinds({ iniPath } = {}) {
 
 function successNote(action) {
   if (action === 'teleport_player_to_viewport') {
-    return 'Chord sent. Needs a live Launch Session, editor keyboard focus, and Ctrl+Alt+F8 bound (ensure_editor_keybinds). Frame with look_at / set_viewport_camera first.';
+    return 'Chord sent. Needs a live Launch Session, editor keyboard focus, and Ctrl+Alt+F8 bound (ensure_editor_keybinds). Camera must be clear of floor/device collision a few meters back from the target — inside a mesh the teleport is a no-op.';
   }
   return 'Chord sent. Editor must have keyboard focus, and non-default chords must be bound in Editor Preferences → Keyboard Shortcuts (docs/SESSION-HOTKEYS.md).';
 }
