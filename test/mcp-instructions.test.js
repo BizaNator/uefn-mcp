@@ -70,6 +70,17 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
     assert.doesNotMatch(setupSkill, /hydra\\relaunch_editor\.ps1/);
   });
 
+  it('registers teleport_player_to_viewport and ensure_editor_keybinds as default tools', () => {
+    assert.match(serverJs, /server\.tool\(\s*'teleport_player_to_viewport'/);
+    assert.match(serverJs, /server\.tool\(\s*'ensure_editor_keybinds'/);
+    assert.match(serverJs, /teleport_player_to_viewport/);
+    assert.match(read('src/session-control.js'), /ValkyrieTeleportPlayerViewport/);
+    assert.match(read('src/session-control.js'), /ensureEditorKeybinds/);
+    assert.match(read('client/init_unreal.py'), /ValkyrieTeleportPlayerViewport/);
+    assert.match(read('scripts/smoke.js'), /'teleport_player_to_viewport'/);
+    assert.match(read('scripts/smoke.js'), /'ensure_editor_keybinds'/);
+  });
+
   it('place_verse_device is a registered CLIENT tool', () => {
     assert.match(serverJs, /server\.tool\(\s*'place_verse_device'/);
     assert.match(serverJs, /server\.tool\(\s*'list_verse_devices'/);
