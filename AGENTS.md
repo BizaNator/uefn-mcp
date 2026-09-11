@@ -80,8 +80,7 @@ checkout.
 `client_status.update` reports `behind` / `stale` (notify-only by default).
 When `update.stale` is true, read `update.agentAction` /
 `update.howToUpdate.preferred` and **tell the user** to run the preferred irm
-line (paste the full command), then reconnect. Do not invent a different
-update path. Do not recommend `gh repo sync .`. stdio boot checks
+line (paste the full command), then reconnect. Do not invent a different update path. Do not recommend `gh repo sync .`. stdio boot checks
 `origin/main` on a debounce (6h) and logs that same preferred command on
 stderr when stale. Set `UEFN_MCP_AUTO_UPDATE=1` on the stdio env to ff-pull
 when the tree is clean and on `main`, then **restart the MCP client**
@@ -258,8 +257,7 @@ hosted-first.
 Early in a session (or whenever tools seem missing / stubs look outdated):
 call `client_status`. If `update.stale`, **tell the user** to run
 `iex "& { $(irm https://uefnmcp.com/install.ps1) } -UpdateOnly"` (paste the
-full line), then reconnect/reload the MCP session. Do not invent a different
-update path. Do not recommend `gh repo sync .`.
+full line), then reconnect/reload the MCP session. Do not invent a different update path. Do not recommend `gh repo sync .`.
 
 How-to / guides / pitfalls / UI / scene recipes / “find verse example” /
 semantic questions → `search_hosted_kb` and/or `call_hosted_mcp` with
