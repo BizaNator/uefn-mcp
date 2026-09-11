@@ -108,6 +108,51 @@ async function runEditorTool(code, timeoutSec = 40) {
   }
 }
 
+// Dirty packages + compile/push pops UEFN's blocking "Select Content to Save"
+// modal and wedges the game thread. compile_project / push_verse_changes MUST
+// force-save first (no dialog) and MUST NOT start the workflow if that save
+// did not clear dirty packages — a 45s save timeout followed by compile is
+// how CityOfBrains OFPA still blocked the editor.
+const FORCE_SAVE_BEFORE_VERSE_MS = 180_000;
+
+async function forceSaveBeforeVerseWorkflow({ timeoutMs = FORCE_SAVE_BEFORE_VERSE_MS } = {}) {
+  try {
+    const out = await runEditorPython(
+      buildSaveEditor({ saveMapPackages: true, saveContentPackages: true }),
+      { timeoutMs }
+    );
+    const result = out?.result && typeof out.result === 'object' ? out.result : out;
+    const remaining =
+      Number(result?.remaining_map || 0) + Number(result?.remaining_content || 0);
+    const saved = !!(out?.ok && result && result.saved !== false && !result.error && remaining === 0);
+    return {
+      ok: saved,
+      saved: result,
+      error: saved
+        ? undefined
+        : (result?.error || out?.error || 'force save did not clear dirty packages'),
+    };
+  } catch (err) {
+    return { ok: false, error: String(err.message || err) };
+  }
+}
+
+function abortVerseWorkflow(kind, preSave) {
+  return {
+    content: [{
+      type: 'text',
+      text: JSON.stringify({
+        ok: false,
+        error:
+          `${kind} aborted: force save did not finish. Starting it would pop ` +
+          '"Select Content to Save" and block the editor.',
+        preSave,
+      }, null, 2),
+    }],
+    isError: true,
+  };
+}
+
 /** Build the stdio MCP server. Exported so smoke tests register the real surface.
  * @param {{ toolsets?: 'all' | string | string[] }} [options]
  *   toolsets: 'all' lists every tool (also UEFN_MCP_TOOLSETS=all). Default is
@@ -199,9 +244,11 @@ push_verse_changes) -> CHECK (get_verse_errors / get_build_status, then
 get_runtime_errors / get_session_diagnostics / get_log_tail for playtest) -> repeat until clean.
 
 Load-bearing gotchas (full playbook: call_hosted_mcp tool=get_skill id=uefn-scene-building):
-- push_verse_changes/compile_project can HANG behind a "Select Content to Save" modal
-  in the live editor — a timeout there usually means go check for that dialog, not
-  retry blind.
+- compile_project and push_verse_changes ALWAYS force-save dirty map+content packages
+  first (save_packages, no dialog). If that save fails or times out, the tool ABORTS —
+  it will not start a compile that pops "Select Content to Save" and wedges the editor.
+  A timeout AFTER a successful preSave is OpenProject_DenyVerseBuild or a human
+  recompile, not that modal.
 - run_editor_python's '/Game/' root is the shared FORTNITE editor content, NOT your
   UEFN project (a UEFN project mounts as a plugin at '/<ProjectName>/...'). Creating
   assets under '/Game/...' silently "succeeds" and even lists back fine, but never
@@ -363,11 +410,13 @@ server.tool(
 // Tool: compile_project (NATIVE build — replaces vscode-mcp pushVerseChanges)
 server.tool(
   'compile_project',
-  'Trigger a Verse compile in the RUNNING UEFN editor via its Verse Workflow Server (TCP 127.0.0.1:1962) and wait for the result. Native — needs no VS Code and no third-party vscode-mcp. Returns error/warning counts, the build log, and collected log messages. Requires UEFN to be open with the project loaded.',
+  'Trigger a Verse compile in the RUNNING UEFN editor via its Verse Workflow Server (TCP 127.0.0.1:1962) and wait for the result. ALWAYS force-saves dirty map+content packages first (no dialog) so UEFN cannot pop "Select Content to Save" and block the editor; aborts instead of compiling if that save does not finish. Native — needs no VS Code and no third-party vscode-mcp. Returns error/warning counts, the build log, collected log messages, and preSave. Requires UEFN to be open with the project loaded.',
   {
-    timeout: z.number().optional().describe('Build timeout in seconds (default 180)'),
+    timeout: z.number().optional().describe('Build timeout in seconds AFTER the force-save (default 180)'),
   },
   async ({ timeout }) => {
+    const preSave = await forceSaveBeforeVerseWorkflow();
+    if (!preSave.ok) return abortVerseWorkflow('compile', preSave);
     const client = new VerseWorkflowClient(CONFIG.verseWorkflow);
     try {
       await client.connect();
@@ -380,6 +429,7 @@ server.tool(
         message: result.message,
         buildState: client.buildState,
         logs: client.logs,
+        preSave,
       };
       // VISL-128 / VISL-432: optional remote KB hints on unknown-identifier
       // errors. Never imports Vectorize; no-op without a key or stored OAuth
@@ -396,7 +446,10 @@ server.tool(
       }
       return { content: [{ type: 'text', text: JSON.stringify(out, null, 2) }] };
     } catch (err) {
-      return { content: [{ type: 'text', text: `Error: ${err.message}` }], isError: true };
+      return {
+        content: [{ type: 'text', text: JSON.stringify({ error: err.message, preSave }, null, 2) }],
+        isError: true,
+      };
     } finally {
       client.close();
     }
@@ -406,18 +459,23 @@ server.tool(
 // Tool: push_verse_changes (NATIVE "Push Verse Changes" hot-reload)
 server.tool(
   'push_verse_changes',
-  'Push Verse changes into the running UEFN session (the "Push Verse Changes" hot-reload) via the editor Verse Workflow Server — natively, no vscode-mcp. Requires UEFN open with the project loaded.',
+  'Push Verse changes into the running UEFN session (the "Push Verse Changes" hot-reload) via the editor Verse Workflow Server — natively, no vscode-mcp. ALWAYS force-saves dirty map+content packages first (no dialog) so UEFN cannot pop "Select Content to Save" and block the editor; aborts instead of pushing if that save does not finish. Requires UEFN open with the project loaded.',
   {
     verseOnly: z.boolean().optional().describe('Push only Verse changes (default true)'),
   },
   async ({ verseOnly }) => {
+    const preSave = await forceSaveBeforeVerseWorkflow();
+    if (!preSave.ok) return abortVerseWorkflow('push_verse_changes', preSave);
     const client = new VerseWorkflowClient(CONFIG.verseWorkflow);
     try {
       await client.connect();
       const result = await client.pushChanges(verseOnly !== false);
-      return { content: [{ type: 'text', text: JSON.stringify({ ok: true, result, logs: client.logs }, null, 2) }] };
+      return { content: [{ type: 'text', text: JSON.stringify({ ok: true, result, logs: client.logs, preSave }, null, 2) }] };
     } catch (err) {
-      return { content: [{ type: 'text', text: `Error: ${err.message}` }], isError: true };
+      return {
+        content: [{ type: 'text', text: JSON.stringify({ error: err.message, preSave }, null, 2) }],
+        isError: true,
+      };
     } finally {
       client.close();
     }
@@ -873,13 +931,13 @@ server.tool(
 // Tool: save_editor (MUTATING — persists the open level; OPT-IN)
 server.tool(
   'save_editor',
-  'Save all dirty map + content packages in the open UEFN editor silently (EditorLoadingAndSavingUtils.save_dirty_packages), avoiding the blocking "Select Content to Save" modal that can freeze the editor/relay after placements. MUTATING — this persists the currently open LEVEL, so do NOT call it during a shared/corpus session where the level must stay untouched. Use after a batch of placements when you intend to keep them.',
+  'Force-save dirty map + content packages in the open UEFN editor with no dialog (save_packages, then verify dirty lists are empty). Avoids the blocking "Select Content to Save" modal that freezes the editor/relay. MUTATING — this persists the currently open LEVEL, so do NOT call it during a shared/corpus session where the level must stay untouched. compile_project / push_verse_changes already call this first.',
   {
     saveMapPackages: z.boolean().optional().describe('Save dirty map (level) packages (default true)'),
     saveContentPackages: z.boolean().optional().describe('Save dirty content packages (default true)'),
   },
   async ({ saveMapPackages, saveContentPackages }) =>
-    runEditorTool(buildSaveEditor({ saveMapPackages, saveContentPackages }))
+    runEditorTool(buildSaveEditor({ saveMapPackages, saveContentPackages }), 180)
 );
 
 // Tool: search_assets (read-only — broader than list_assets defaults)

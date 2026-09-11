@@ -27,7 +27,7 @@ import { buildDuplicateAsset } from '../src/duplicate-asset.js';
 import { buildDeleteAsset } from '../src/delete-asset.js';
 import { buildSaveAsset } from '../src/save-asset.js';
 import { buildSearchAssets } from '../src/search-assets.js';
-import { buildListAssets, buildSetActorProperty } from '../src/asset-tools.js';
+import { buildListAssets, buildSetActorProperty, buildSaveEditor } from '../src/asset-tools.js';
 
 function has(src, needle) {
   assert.ok(src.includes(needle), `expected snippet to contain ${JSON.stringify(needle)}`);
@@ -201,6 +201,19 @@ describe('asset / batch-property builders', () => {
     has(listed, '/Game/Creative/Sets');
     has(listed, 'BlueprintGeneratedClass');
   });
+
+  it('save_editor force-saves dirty packages with no dialog', () => {
+    const src = buildSaveEditor({});
+    has(src, 'get_dirty_map_packages');
+    has(src, 'get_dirty_content_packages');
+    has(src, 'save_packages');
+    has(src, 'save_dirty_packages');
+    notHas(src, 'save_dirty_packages_with_dialog');
+    notHas(src, 'save_packages_with_dialog');
+    const contentOnly = buildSaveEditor({ saveMapPackages: false, saveContentPackages: true });
+    has(contentOnly, 'False');
+    has(contentOnly, 'True');
+  });
 });
 
 describe('generated snippets are valid Python', () => {
@@ -227,6 +240,8 @@ describe('generated snippets are valid Python', () => {
     buildDeleteAsset({ assetPath: '/Game/A' }),
     buildSaveAsset({ assetPath: '/Game/A' }),
     buildSearchAssets({ directory: '/Game/Materials', className: 'Material', limit: 10 }),
+    buildSaveEditor({}),
+    buildSaveEditor({ saveMapPackages: false, saveContentPackages: true }),
     buildListVerseDevices({ filter: 'loot' }),
     buildPlaceVerseDevice({ verseClass: 'loot_spawner_controller', location: [0, 0, 100] }),
     buildPlaceVerseDevice({ verseClass: '/Game/Creative/Devices/Button/BP_Creative_Button.BP_Creative_Button_C' }),

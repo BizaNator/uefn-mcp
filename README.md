@@ -403,9 +403,10 @@ import runpy; runpy.run_path(r'<Project>\Content\Python\uefn_pyrelay.py')
 Two causes, both silent:
 
 1. **Unsaved packages.** A shallow save can miss dirty packages, and Push Changes then cooks
-   and reports success while uploading nothing new. Save with
-   `EditorLoadingAndSavingUtils.save_dirty_packages(True, True)` and confirm
-   `get_dirty_content_packages()` is empty before pushing.
+   and reports success while uploading nothing new. `compile_project` / `push_verse_changes`
+   force-save via `save_packages(..., only_dirty=False)` and abort if
+   `get_dirty_content_packages()` / `get_dirty_map_packages()` are still non-empty. Do not
+   compile past a failed `preSave`.
 2. **A server-side COOK FAILURE.** A green Verse compile and green actor validation do NOT
    mean pushable — Epic cooks the module afterwards, and a failure there blocks EVERY
    subsequent push until the offending asset or code is removed. Check the editor log:

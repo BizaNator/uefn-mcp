@@ -269,23 +269,70 @@ else:
 }
 
 // ---------------------------------------------------------------------------
-// 7. save_editor — persist dirty map + content packages programmatically.
-//    Placing/editing actors dirties packages; if the editor is left dirty and
-//    something triggers a save, UEFN can pop a blocking "Select Content to Save"
-//    MODAL that freezes the game thread (and thus the relay). This wraps
-//    EditorLoadingAndSavingUtils.save_dirty_packages, which saves silently with
-//    no dialog. OPT-IN ONLY — saving persists the open LEVEL, so do not call this
-//    during a shared/corpus session where the level must stay untouched.
+// 7. save_editor — FORCE persist dirty map + content packages, no dialog.
+//    Placing/editing actors dirties packages; compile/push then pops UEFN's
+//    blocking "Select Content to Save" modal and wedges the game thread.
+//    Never use save_*_with_dialog. Enumerate dirty packages, save_packages(
+//    only_dirty=False) so the write actually happens, then verify the dirty
+//    lists are empty. Fallback: save_dirty_packages (also silent). Saving
+//    persists the open LEVEL — do not call during a shared/corpus session
+//    where the level must stay untouched.
 // ---------------------------------------------------------------------------
 export function buildSaveEditor({ saveMapPackages = true, saveContentPackages = true } = {}) {
   const sm = saveMapPackages ? 'True' : 'False';
   const sc = saveContentPackages ? 'True' : 'False';
   return withAssetPrelude(`
-try:
-    _ok = unreal.EditorLoadingAndSavingUtils.save_dirty_packages(${sm}, ${sc})
-    RESULT = {"saved": bool(_ok), "save_map_packages": ${sm}, "save_content_packages": ${sc}}
-except Exception as _e:
-    RESULT = {"error": "save_dirty_packages failed: " + str(_e)}
+U = unreal.EditorLoadingAndSavingUtils
+_maps = list(U.get_dirty_map_packages() or []) if ${sm} else []
+_content = list(U.get_dirty_content_packages() or []) if ${sc} else []
+_dirty = _maps + _content
+
+def _pkg_names(_pkgs):
+    _out = []
+    for _p in _pkgs[:40]:
+        try:
+            _out.append(_p.get_name())
+        except Exception:
+            _out.append(str(_p))
+    return _out
+
+if not _dirty:
+    RESULT = {
+        "saved": True,
+        "dirty_map": 0,
+        "dirty_content": 0,
+        "remaining_map": 0,
+        "remaining_content": 0,
+        "skipped": "nothing dirty",
+        "save_map_packages": ${sm},
+        "save_content_packages": ${sc},
+    }
+else:
+    _err = None
+    _ok = False
+    try:
+        _ok = bool(U.save_packages(_dirty, False))
+    except Exception as _e:
+        _err = str(_e)
+        try:
+            _ok = bool(U.save_dirty_packages(${sm}, ${sc}))
+            _err = None
+        except Exception as _e2:
+            _err = _err + " / " + str(_e2)
+    _rem_m = list(U.get_dirty_map_packages() or []) if ${sm} else []
+    _rem_c = list(U.get_dirty_content_packages() or []) if ${sc} else []
+    RESULT = {
+        "saved": (_err is None) and (len(_rem_m) + len(_rem_c) == 0),
+        "ok_api": bool(_ok),
+        "dirty_map": len(_maps),
+        "dirty_content": len(_content),
+        "remaining_map": len(_rem_m),
+        "remaining_content": len(_rem_c),
+        "remaining_names": _pkg_names(_rem_m + _rem_c),
+        "error": _err,
+        "save_map_packages": ${sm},
+        "save_content_packages": ${sc},
+    }
 `);
 }
 

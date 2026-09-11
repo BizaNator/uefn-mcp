@@ -36,6 +36,14 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
     assert.match(serverJs, /CHECK \(get_verse_errors \/ get_build_status/);
   });
 
+  it('compile_project and push_verse_changes force-save then abort on save failure', () => {
+    assert.match(serverJs, /forceSaveBeforeVerseWorkflow/);
+    assert.match(serverJs, /abortVerseWorkflow\('compile'/);
+    assert.match(serverJs, /abortVerseWorkflow\('push_verse_changes'/);
+    assert.match(serverJs, /ALWAYS force-save dirty map\+content packages/);
+    assert.doesNotMatch(serverJs, /silentSaveBeforeVerseWorkflow/);
+  });
+
   it('instructions describe current digest + hosted KB, not a second mcpServers entry', () => {
     assert.match(serverJs, /search_digest/);
     assert.match(serverJs, /search_hosted_kb/);
