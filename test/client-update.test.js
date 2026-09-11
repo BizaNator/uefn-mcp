@@ -26,6 +26,9 @@ import {
   GH_SYNC_DOT_INVALID,
   DAILY_UPDATE_TASK,
   UPDATE_COMMANDS,
+  SITE_UPDATE_ONLY,
+  staleAgentAction,
+  toPublicStatus,
 } from '../src/client-update.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -148,6 +151,53 @@ describe('VISL-444 client update helpers', () => {
     assert.match(UPDATE_COMMANDS.ps1, /-UpdateOnly/);
     assert.equal(DAILY_UPDATE_TASK, 'UEFN-MCP-Update');
   });
+
+  it('UPDATE_COMMANDS prefers the site irm UpdateOnly one-liner', () => {
+    assert.equal(
+      SITE_UPDATE_ONLY,
+      'iex "& { $(irm https://uefnmcp.com/install.ps1) } -UpdateOnly"',
+    );
+    assert.equal(UPDATE_COMMANDS.preferred, SITE_UPDATE_ONLY);
+    assert.equal(UPDATE_COMMANDS.site, SITE_UPDATE_ONLY);
+    assert.equal(Object.keys(UPDATE_COMMANDS)[0], 'preferred');
+    assert.match(staleAgentAction(), /reconnect\/reload the MCP session/);
+    assert.ok(staleAgentAction().includes(SITE_UPDATE_ONLY));
+    assert.match(staleAgentAction(), /Do not invent a different update path/);
+    assert.match(staleAgentAction(), /gh repo sync \./);
+  });
+
+  it('toPublicStatus sets howToUpdate.preferred + agentAction when stale', () => {
+    const stale = toPublicStatus({
+      git: true,
+      repoRoot: '/tmp/uefn-mcp',
+      branch: 'main',
+      head: 'aaa',
+      origin: 'bbb',
+      ahead: 0,
+      behind: 3,
+      dirtyTracked: false,
+      detached: false,
+      safeToFastForward: true,
+      fetched: true,
+      note: 'behind',
+    });
+    assert.equal(stale.stale, true);
+    assert.equal(stale.howToUpdate.preferred, SITE_UPDATE_ONLY);
+    assert.equal(stale.howToUpdate.site, SITE_UPDATE_ONLY);
+    assert.ok(stale.agentAction.includes(SITE_UPDATE_ONLY));
+    assert.match(stale.agentAction, /Tell the user/);
+
+    const current = toPublicStatus({
+      git: true,
+      behind: 0,
+      ahead: 0,
+      head: 'aaa',
+      origin: 'aaa',
+    });
+    assert.equal(current.stale, false);
+    assert.equal(current.howToUpdate, null);
+    assert.equal(current.agentAction, null);
+  });
 });
 
 describe('behind detection against a real git pair', { concurrency: 1 }, () => {
@@ -174,6 +224,7 @@ describe('behind detection against a real git pair', { concurrency: 1 }, () => {
     assert.equal(after.ahead, 0);
     assert.equal(after.safeToFastForward, true);
     assert.match(after.note, /behind/);
+    assert.ok(after.note.includes(SITE_UPDATE_ONLY));
   });
 
   it('dry-run does not move HEAD', (t) => {
@@ -230,18 +281,27 @@ describe('boot check is notify-only by default', () => {
     const pair = makeBehindPair();
     try {
       const state = join(pair.root, 'state.json');
+      const logs = [];
       const status = await runBootUpdateCheck({
         repoRoot: pair.local,
         env: { UEFN_MCP_UPDATE_CHECK_MS: '0' },
         statePath: state,
         skipNpm: true,
         notifyOnly: false,
+        log: (msg) => logs.push(msg),
       });
       assert.equal(status.autoUpdate, false);
       assert.equal(status.applied, false);
       assert.equal(status.stale, true);
       assert.equal(status.behind, 1);
       assert.match(status.note, /npm run update/);
+      assert.ok(status.note.includes(SITE_UPDATE_ONLY), 'note must include preferred irm');
+      assert.equal(status.howToUpdate.preferred, SITE_UPDATE_ONLY);
+      assert.ok(status.agentAction.includes(SITE_UPDATE_ONLY));
+      assert.ok(
+        logs.some((m) => String(m).includes(SITE_UPDATE_ONLY)),
+        'boot stderr/log must include the preferred irm command',
+      );
       const headAfter = git(['rev-parse', 'HEAD'], pair.local);
       const originHead = git(['rev-parse', 'HEAD'], pair.seed);
       assert.notEqual(headAfter, originHead);
@@ -307,6 +367,7 @@ describe('install.ps1 / docs update contract', () => {
 
   it('AGENTS / README / setup skill document the two update planes', () => {
     for (const text of [agents, readme, skill]) {
+      assert.ok(text.includes(SITE_UPDATE_ONLY), 'docs must paste the preferred irm UpdateOnly command');
       assert.match(text, /npm run update/);
       assert.match(text, /-UpdateOnly/);
       assert.match(text, /UEFN_MCP_AUTO_UPDATE/);

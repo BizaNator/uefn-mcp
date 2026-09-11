@@ -159,6 +159,11 @@ parallel flows.
 LOOKUP ORDER — call tools in this order; do NOT invent Verse APIs or playbooks
 from training data when hosted tools exist. Prefer list_toolsets before
 inventing Python:
+- Early in a session (or whenever tools seem missing / stubs look outdated):
+  call client_status. If update.stale, tell the user to run this PowerShell
+  one-liner (paste the full line), then reconnect/reload the MCP session:
+  iex "& { $(irm https://uefnmcp.com/install.ps1) } -UpdateOnly"
+  Do not invent a different update path. Do not recommend gh repo sync .
 - How-to / guides / pitfalls / UI / scene recipes / "find verse example" /
   semantic questions → search_hosted_kb and/or call_hosted_mcp with list_skills /
   get_skill FIRST (sign-in once via browser).
@@ -1384,7 +1389,7 @@ server.tool(
 
 server.tool(
   'client_status',
-  'CLIENT read-only health of this machine: Verse Workflow / relay / CU ports, Epic/Valkyrie MCP Editor Preferences vs island .mcp.json, local digest discovery, hosted-MCP config, compile-worker env, and whether this git checkout is behind origin/main. Packed from the uefn-mcp-setup skill. Does not start services or pull updates.',
+  'CLIENT read-only health of this machine: Verse Workflow / relay / CU ports, Epic/Valkyrie MCP Editor Preferences vs island .mcp.json, local digest discovery, hosted-MCP config, compile-worker env, and whether this git checkout is behind origin/main. When update.stale, read update.agentAction / update.howToUpdate.preferred and tell the user to run the site irm UpdateOnly one-liner, then reconnect. Packed from the uefn-mcp-setup skill. Does not start services or pull updates.',
   {
     project: z.string().optional().describe('UEFN project root to check Content/Python scripts'),
     projectName: z.string().optional().describe('Project name for Assets.digest.verse discovery'),

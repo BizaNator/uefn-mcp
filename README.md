@@ -231,30 +231,29 @@ From an existing checkout: `.\install.ps1` or `install.cmd` (same printer). Proj
 
 Hosted `uefnmcp.com` workers auto-deploy from VerseIsland `main` (Workers Builds).
 The Windows client at `%LOCALAPPDATA%\uefn-mcp` does **not** — it stays on the
-SHA last pulled. One command:
+SHA last pulled. Preferred (tell the user this, then reconnect/reload MCP):
 
 ```powershell
-npm run update
-# or
-powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1 -UpdateOnly
+iex "& { $(irm https://uefnmcp.com/install.ps1) } -UpdateOnly"
 ```
+
+Alternates: `npm run update` or
+`powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1 -UpdateOnly`.
 
 That `git fetch` + fast-forwards to `origin/main`, runs `npm install` only if
 the lockfile changed, and prints old/new SHA. It does **not** arm a project
 unless you also pass `-ProjectPath`.
 
 Do **not** run `gh repo sync .` (invalid destination; needs `owner/repo`) and
-do not pass a filesystem path to `gh repo sync`. Prefer git. `client_status`
-includes an `update` field (`behind` / `stale`). Default is notify-only so a
+do not pass a filesystem path to `gh repo sync`. Prefer the site one-liner.
+`client_status` includes an `update` field (`behind` / `stale` /
+`howToUpdate.preferred` / `agentAction`). Default is notify-only so a
 live MCP session is not mutated. Set `UEFN_MCP_AUTO_UPDATE=1` on the stdio env
 to ff-pull when safe, then restart the MCP client.
 
 If local `install.ps1` is corrupt or hard-wrapped (PowerShell 5.1 parse
-cascade), do not run that file. Recover with a fresh download:
-
-```powershell
-iex "& { $(irm https://uefnmcp.com/install.ps1) } -UpdateOnly"
-```
+cascade), do not run that file — the preferred site one-liner is a fresh
+download.
 
 Optional daily task (never ONSTART, never default):
 `install.ps1 -RegisterDailyUpdate` → `UEFN-MCP-Update`.

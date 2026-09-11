@@ -27,11 +27,24 @@ export const DEFAULT_DEBOUNCE_MS = 6 * 60 * 60 * 1000;
 export const GH_SYNC_DOT_INVALID =
   'gh repo sync . is invalid (destination must be owner/repo). This repo is not a fork, so gh repo sync without --source also fails. Prefer: git fetch origin && git merge --ff-only origin/main';
 
+/** Site one-liner: fresh download of install.ps1, then -UpdateOnly. Preferred ritual. */
+export const SITE_UPDATE_ONLY =
+  'iex "& { $(irm https://uefnmcp.com/install.ps1) } -UpdateOnly"';
+
 export const UPDATE_COMMANDS = {
+  preferred: SITE_UPDATE_ONLY,
+  site: SITE_UPDATE_ONLY,
   npm: 'npm run update',
   ps1: 'powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1 -UpdateOnly',
-  site: 'iex "& { $(irm https://uefnmcp.com/install.ps1) } -UpdateOnly"',
 };
+
+/** Short line agents should read aloud when update.stale is true. */
+export function staleAgentAction() {
+  return (
+    `Tell the user to run this PowerShell one-liner, then reconnect/reload the MCP session: ${SITE_UPDATE_ONLY} ` +
+    'Do not invent a different update path. Do not recommend gh repo sync .'
+  );
+}
 
 let lastBootStatus = null;
 
@@ -391,6 +404,7 @@ export function toPublicStatus(info, extra = {}) {
     restartHint: extra.restartHint || null,
     note: extra.note || info?.note || null,
     howToUpdate: stale ? UPDATE_COMMANDS : null,
+    agentAction: stale ? staleAgentAction() : null,
     syncHint: GH_SYNC_DOT_INVALID,
   };
 }
@@ -406,7 +420,7 @@ function statusNote(info) {
       : info.ahead > 0
         ? ' Local commits would diverge -- not fast-forwardable.'
         : '';
-    return `Checkout is ${info.behind} commit(s) behind ${info.upstream} (${info.head} vs ${info.origin}). Run: ${UPDATE_COMMANDS.npm}  or  ${UPDATE_COMMANDS.ps1}.${extra}`;
+    return `Checkout is ${info.behind} commit(s) behind ${info.upstream} (${info.head} vs ${info.origin}). Preferred: ${UPDATE_COMMANDS.preferred}  Alternates: ${UPDATE_COMMANDS.npm}  or  ${UPDATE_COMMANDS.ps1}.${extra}`;
   }
   if (info.ahead > 0) {
     return `Checkout is ${info.ahead} commit(s) ahead of ${info.upstream}.`;
@@ -440,11 +454,19 @@ export function getUpdateStatus(opts = {}) {
     status.stale = last.behind > 0;
     status.origin = last.origin || status.origin;
     status.note = last.note || status.note;
+    if (status.stale) {
+      status.howToUpdate = last.howToUpdate || UPDATE_COMMANDS;
+      status.agentAction = last.agentAction || staleAgentAction();
+    }
   }
   return status;
 }
 
-function logUpdate(msg) {
+function logUpdate(msg, log) {
+  if (typeof log === 'function') {
+    try { log(msg); } catch { /* ignore test logger errors */ }
+    return;
+  }
   try {
     process.stderr.write(`[uefn-mcp update] ${msg}\n`);
   } catch {
@@ -479,12 +501,12 @@ export async function runBootUpdateCheck(opts = {}) {
       npm: opts.npm,
     });
     if (applied.applied) {
-      logUpdate(`${applied.oldSha} -> ${applied.newSha}. ${applied.restartHint}`);
+      logUpdate(`${applied.oldSha} -> ${applied.newSha}. ${applied.restartHint}`, opts.log);
     } else if (applied.error) {
-      logUpdate(`auto-update skipped: ${applied.error}`);
+      logUpdate(`auto-update skipped: ${applied.error}`, opts.log);
     }
   } else if (inspect.behind > 0) {
-    logUpdate(inspect.note);
+    logUpdate(inspect.note, opts.log);
   }
 
   const status = toPublicStatus(inspect, {
