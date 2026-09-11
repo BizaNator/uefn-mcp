@@ -74,6 +74,8 @@ Every MCP tool, skill, and `client/` script is classified here. **CLIENT** stays
 | `skills/uefn-level-scripting` | HOSTED stub | `uefn-level-scripting` |
 | `skills/uefn-scene-building` | HOSTED stub | `uefn-scene-building` |
 | `skills/UI` | HOSTED stub | `UI` |
+| `skills/uefn-asset-org` | HOSTED stub | `uefn-asset-org` |
+| `skills/uefn-verse-naming` | HOSTED stub | `uefn-verse-naming` |
 
 Do not vendor VerseIsland skill packs here. Stubs stay accurate if the worker
 `list_skills` / `get_skill` tools are not live yet.
@@ -445,6 +447,8 @@ uefn-mcp/
     uefn-level-scripting/     # hosted stub
     uefn-scene-building/      # hosted stub
     UI/                       # hosted stub — get_skill('UI')
+    uefn-asset-org/           # hosted stub — get_skill('uefn-asset-org')
+    uefn-verse-naming/        # hosted stub — get_skill('uefn-verse-naming')
 ```
 
 ---

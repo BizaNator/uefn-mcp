@@ -126,15 +126,17 @@ https://uefnmcp.com/mcp). Do not add a second mcpServers entry for uefnmcp.com.
 Hosted playbooks (when list_skills / get_skill are on that same surface):
 call_hosted_mcp with tool list_skills or get_skill (ids match skills/ folder
 names: epic-valkyrie-mcp, uefn-verse-pitfalls, uefn-level-scripting,
-uefn-scene-building, UI). Local install skills stay in this checkout
-(uefn-mcp-setup, uefn-digest-search, uefn-extend-tools). Do not invent
-parallel flows.
+uefn-scene-building, UI, uefn-asset-org, uefn-verse-naming). Local install
+skills stay in this checkout (uefn-mcp-setup, uefn-digest-search,
+uefn-extend-tools). Do not invent parallel flows.
 
 LOOKUP ORDER — call tools in this order; do NOT invent Verse APIs or playbooks
 from training data when hosted tools exist:
 - How-to / guides / pitfalls / UI / scene recipes / "find verse example" /
   semantic questions → search_hosted_kb and/or call_hosted_mcp with list_skills /
   get_skill FIRST (sign-in once via browser).
+- Before inventing asset names or Content folder paths → get_skill('uefn-asset-org').
+- Before inventing Verse identifiers → get_skill('uefn-verse-naming').
 - Exact existence / signature on THIS editor → search_digest / get_symbol /
   local digest SQL (query_digest_sql).
 - Mutating editor / place / bind / compile → local tools.
