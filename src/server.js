@@ -151,8 +151,8 @@ mcpServers entry for uefnmcp.com.
 Hosted playbooks (when list_skills / get_skill are on that same surface):
 call_hosted_mcp with tool list_skills or get_skill (ids match skills/ folder
 names: epic-valkyrie-mcp, uefn-verse-pitfalls, uefn-level-scripting,
-uefn-scene-building, UI, uefn-asset-org, uefn-verse-naming, uefn-p4,
-uefn-lore, uefn-concept-mode). Local install skills stay in this checkout
+uefn-scene-building, UI, uefn-asset-org, uefn-materials, uefn-verse-naming,
+uefn-p4, uefn-lore, uefn-concept-mode). Local install skills stay in this checkout
 (uefn-mcp-setup, uefn-digest-search, uefn-extend-tools). Do not invent
 parallel flows.
 
@@ -163,6 +163,7 @@ inventing Python:
   semantic questions → search_hosted_kb and/or call_hosted_mcp with list_skills /
   get_skill FIRST (sign-in once via browser).
 - Before inventing asset names or Content folder paths → get_skill('uefn-asset-org').
+- Before inventing materials / MI trees / transparency / mobile material audit → get_skill('uefn-materials').
 - Before inventing Verse identifiers → get_skill('uefn-verse-naming').
 - Depot / sync / checkout → get_skill('uefn-p4'). Submit stays human-gated.
 - Concept / theme / GDD / Doc pack → get_skill('uefn-concept-mode') then
