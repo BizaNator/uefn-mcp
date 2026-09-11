@@ -78,8 +78,9 @@ be `owner/repo`; this repo is not a fork). If neither git nor `gh` can fetch, th
 script exits with `gh auth login` steps and does **not** leave a partial install dir.
 
 Hosted workers auto-deploy from VerseIsland (Workers Builds). This client does
-not — `client_status.update` reports a stale checkout. Set `UEFN_MCP_AUTO_UPDATE=1`
-to ff-pull on stdio boot when safe. Optional daily task:
+not auto-deploy. Stdio boot ff-pulls when safe (default ON). Opt out with
+`UEFN_MCP_AUTO_UPDATE=0`. If still stale, `client_status.update` carries the
+site irm UpdateOnly cue. Optional daily task:
 `install.ps1 -RegisterDailyUpdate` (never ONSTART).
 
 If local `install.ps1` is hard-wrapped / fails to parse on Windows PowerShell 5.1,

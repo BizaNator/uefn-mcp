@@ -160,10 +160,13 @@ LOOKUP ORDER — call tools in this order; do NOT invent Verse APIs or playbooks
 from training data when hosted tools exist. Prefer list_toolsets before
 inventing Python:
 - Early in a session (or whenever tools seem missing / stubs look outdated):
-  call client_status. If update.stale, tell the user to run this PowerShell
-  one-liner (paste the full line), then reconnect/reload the MCP session:
+  call client_status. Auto-update is default (stdio boot ff-pulls when safe;
+  set UEFN_MCP_AUTO_UPDATE=0 to disable silent pulls). If update.stale or
+  the pull was refused, tell the user to run this PowerShell one-liner
+  (paste the full line), then reconnect/reload the MCP session:
   iex "& { $(irm https://uefnmcp.com/install.ps1) } -UpdateOnly"
   Do not invent a different update path. Do not recommend gh repo sync .
+  After a successful auto-pull, reconnect/reload so the new code loads.
 - How-to / guides / pitfalls / UI / scene recipes / "find verse example" /
   semantic questions → search_hosted_kb and/or call_hosted_mcp with list_skills /
   get_skill FIRST (sign-in once via browser).

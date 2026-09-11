@@ -77,15 +77,18 @@ git cannot fetch the private remote, use `gh auth token` as a git extra
 header, or `gh repo sync --source BizaNator/uefn-mcp` **from inside** the
 checkout.
 
-`client_status.update` reports `behind` / `stale` (notify-only by default).
-When `update.stale` is true, read `update.agentAction` /
-`update.howToUpdate.preferred` and **tell the user** to run the preferred irm
-line (paste the full command), then reconnect. Do not invent a different update path. Do not recommend `gh repo sync .`. stdio boot checks
-`origin/main` on a debounce (6h) and logs that same preferred command on
-stderr when stale. Set `UEFN_MCP_AUTO_UPDATE=1` on the stdio env to ff-pull
-when the tree is clean and on `main`, then **restart the MCP client**
-(in-memory code does not reload). Do not arm a project on update unless
-`-ProjectPath` is also given.
+`client_status.update` reports `behind` / `stale`. **Auto-update is default**
+(VISL-458): stdio boot ff-pulls when `isSafeToFastForward` (clean `main`,
+behind, not ahead/detached). After a successful pull, `restartHint` tells
+the agent/user to **reconnect/reload the MCP session** (in-memory code does
+not reload). If still `update.stale` or the pull was refused, read
+`update.agentAction` / `update.howToUpdate.preferred` and **tell the user**
+to run the preferred irm line (paste the full command), then reconnect.
+Do not invent a different update path. Do not recommend `gh repo sync .`.
+stdio boot checks `origin/main` on a debounce (6h) and logs that same
+preferred command on stderr when stale and not auto-pulled. Opt out of
+silent pulls with `UEFN_MCP_AUTO_UPDATE=0` / `false` / `off` / `no`. Do
+not arm a project on update unless `-ProjectPath` is also given.
 
 **Corrupt / hard-wrapped `install.ps1`:** do not run a local copy that fails
 to parse on Windows PowerShell 5.1 (chat/email hard-wrap, missing terminator
@@ -255,9 +258,10 @@ core stays listed; named groups (`verse`, `scene`, `skeletal`, `ui`, `digests`,
 hosted-first.
 
 Early in a session (or whenever tools seem missing / stubs look outdated):
-call `client_status`. If `update.stale`, **tell the user** to run
+call `client_status`. Auto-update is default (stdio boot ff-pulls when
+safe). If `update.stale` or the pull was refused, **tell the user** to run
 `iex "& { $(irm https://uefnmcp.com/install.ps1) } -UpdateOnly"` (paste the
-full line), then reconnect/reload the MCP session. Do not invent a different update path. Do not recommend `gh repo sync .`.
+full line), then reconnect/reload the MCP session. Do not invent a different update path. Do not recommend `gh repo sync .`. Set `UEFN_MCP_AUTO_UPDATE=0` to disable silent pulls.
 
 How-to / guides / pitfalls / UI / scene recipes / “find verse example” /
 semantic questions → `search_hosted_kb` and/or `call_hosted_mcp` with

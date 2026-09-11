@@ -50,6 +50,8 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
     assert.ok(serverJs.includes(SITE_UPDATE_ONLY), 'instructions must paste the exact preferred command');
     assert.match(serverJs, /call client_status/);
     assert.match(serverJs, /update\.stale/);
+    assert.match(serverJs, /Auto-update is default/);
+    assert.match(serverJs, /UEFN_MCP_AUTO_UPDATE=0/);
     assert.match(serverJs, /Do not invent a different update path/);
     assert.match(serverJs, /gh repo sync \./);
     assert.match(serverJs, /reconnect\/reload the MCP session/);
@@ -59,6 +61,8 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
     assert.ok(agents.includes(SITE_UPDATE_ONLY), 'AGENTS.md must paste the exact preferred command');
     assert.match(agents, /## LOOKUP ORDER/);
     assert.match(agents, /update\.stale/);
+    assert.match(agents, /Auto-update is default/);
+    assert.match(agents, /UEFN_MCP_AUTO_UPDATE=0/);
     assert.match(agents, /Do not invent a different update path/);
     assert.match(agents, /howToUpdate\.preferred/);
     assert.match(agents, /agentAction/);
@@ -67,6 +71,7 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
     assert.ok(connect.includes(SITE_UPDATE_ONLY), 'CONNECT brief must paste the exact preferred command');
     assert.match(connect, /update\.stale/);
     assert.match(connect, /client_status/);
+    assert.match(connect, /UEFN_MCP_AUTO_UPDATE=0/);
   });
 
   it('instructions put hosted KB + skills FIRST (LOOKUP ORDER)', () => {

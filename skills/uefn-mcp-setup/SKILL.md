@@ -294,9 +294,10 @@ Alternates: `npm run update` or
 Same git work: `git fetch origin` + `git merge --ff-only origin/main`. **Do
 not** run `gh repo sync .` — that destination is invalid (needs `owner/repo`)
 and this repo is not a fork. `client_status.update` reports `stale` / `behind`.
-When stale, read `update.agentAction` / `update.howToUpdate.preferred` and
-paste the irm line. Default is notify-only. Enable auto ff-pull with stdio
-env `UEFN_MCP_AUTO_UPDATE=1`, then restart the MCP client.
+When stale or the auto-pull was refused, read `update.agentAction` /
+`update.howToUpdate.preferred` and paste the irm line. Auto-update is
+default (stdio boot ff-pulls when safe). After a pull, restart the MCP
+client. Opt out with `UEFN_MCP_AUTO_UPDATE=0` / `false` / `off` / `no`.
 
 **Corrupt / hard-wrapped `install.ps1`:** if the local file fails to parse on
 Windows PowerShell 5.1 (chat/email hard-wrap), do not run it. The preferred

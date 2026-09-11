@@ -6,9 +6,10 @@ const server = createUeFnMcpServer();
 const transport = new StdioServerTransport();
 await server.connect(transport);
 
-// VISL-444: debounced behind-check after the stdio handshake. Default is
-// notify-only (stderr + client_status.update). UEFN_MCP_AUTO_UPDATE=1 may
-// fast-forward when safe and hint an MCP client restart. Never write to stdout.
+// VISL-458: debounced behind-check after the stdio handshake. Default is
+// auto ff-pull when safe; hint an MCP client restart after a pull. Opt out
+// with UEFN_MCP_AUTO_UPDATE=0. When stale and not pulled, stderr +
+// client_status.update carry the site irm UpdateOnly cue. Never write to stdout.
 void runBootUpdateCheck().catch((err) => {
   try { process.stderr.write(`[uefn-mcp update] check failed: ${err.message}\n`); } catch { /* ignore */ }
 });

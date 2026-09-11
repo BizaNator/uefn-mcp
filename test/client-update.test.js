@@ -90,11 +90,15 @@ function makeBehindPair() {
 }
 
 describe('VISL-444 client update helpers', () => {
-  it('parseAutoUpdateFlag is off unless 1/true/yes/on', () => {
-    assert.equal(parseAutoUpdateFlag(undefined), false);
-    assert.equal(parseAutoUpdateFlag(''), false);
+  it('parseAutoUpdateFlag defaults ON; opt-out is 0/false/off/no', () => {
+    assert.equal(parseAutoUpdateFlag(undefined), true);
+    assert.equal(parseAutoUpdateFlag(null), true);
+    assert.equal(parseAutoUpdateFlag(''), true);
+    assert.equal(parseAutoUpdateFlag('  '), true);
     assert.equal(parseAutoUpdateFlag('0'), false);
     assert.equal(parseAutoUpdateFlag('false'), false);
+    assert.equal(parseAutoUpdateFlag('OFF'), false);
+    assert.equal(parseAutoUpdateFlag('no'), false);
     assert.equal(parseAutoUpdateFlag('1'), true);
     assert.equal(parseAutoUpdateFlag('TRUE'), true);
     assert.equal(parseAutoUpdateFlag('yes'), true);
@@ -197,6 +201,20 @@ describe('VISL-444 client update helpers', () => {
     assert.equal(current.stale, false);
     assert.equal(current.howToUpdate, null);
     assert.equal(current.agentAction, null);
+
+    const pulled = toPublicStatus({
+      git: true,
+      behind: 3,
+      ahead: 0,
+      head: 'aaa',
+      origin: 'bbb',
+    }, { applied: true, restartHint: 'Restart the MCP client' });
+    assert.equal(pulled.applied, true);
+    assert.equal(pulled.stale, false);
+    assert.equal(pulled.behind, 0);
+    assert.equal(pulled.howToUpdate, null);
+    assert.equal(pulled.agentAction, null);
+    assert.match(pulled.restartHint, /Restart/);
   });
 });
 
@@ -275,8 +293,8 @@ describe('behind detection against a real git pair', { concurrency: 1 }, () => {
   });
 });
 
-describe('boot check is notify-only by default', () => {
-  it('does not apply when UEFN_MCP_AUTO_UPDATE is unset', async (t) => {
+describe('boot check auto-updates by default', () => {
+  it('does not apply when UEFN_MCP_AUTO_UPDATE=0', async (t) => {
     if (!haveGit()) { t.skip('git not on PATH'); return; }
     const pair = makeBehindPair();
     try {
@@ -284,7 +302,7 @@ describe('boot check is notify-only by default', () => {
       const logs = [];
       const status = await runBootUpdateCheck({
         repoRoot: pair.local,
-        env: { UEFN_MCP_UPDATE_CHECK_MS: '0' },
+        env: { UEFN_MCP_AUTO_UPDATE: '0', UEFN_MCP_UPDATE_CHECK_MS: '0' },
         statePath: state,
         skipNpm: true,
         notifyOnly: false,
@@ -311,6 +329,59 @@ describe('boot check is notify-only by default', () => {
     }
   });
 
+  it('does not auto-pull when dirty; still cues the site irm line', async (t) => {
+    if (!haveGit()) { t.skip('git not on PATH'); return; }
+    const pair = makeBehindPair();
+    try {
+      write(pair.local, 'index.js', 'export const dirty = 1\n');
+      const state = join(pair.root, 'state.json');
+      const logs = [];
+      const status = await runBootUpdateCheck({
+        repoRoot: pair.local,
+        env: { UEFN_MCP_UPDATE_CHECK_MS: '0' },
+        statePath: state,
+        skipNpm: true,
+        log: (msg) => logs.push(msg),
+      });
+      assert.equal(status.autoUpdate, true);
+      assert.equal(status.applied, false);
+      assert.equal(status.stale, true);
+      assert.equal(status.safeToFastForward, false);
+      assert.ok(status.agentAction.includes(SITE_UPDATE_ONLY));
+      assert.ok(
+        logs.some((m) => String(m).includes(SITE_UPDATE_ONLY)),
+        'unsafe stale boot must still log the preferred irm command',
+      );
+      assert.notEqual(git(['rev-parse', 'HEAD'], pair.local), git(['rev-parse', 'HEAD'], pair.seed));
+    } finally {
+      setLastBootStatus(null);
+      rmSync(pair.root, { recursive: true, force: true });
+    }
+  });
+
+  it('ff-pulls when UEFN_MCP_AUTO_UPDATE is unset and safe', async (t) => {
+    if (!haveGit()) { t.skip('git not on PATH'); return; }
+    const pair = makeBehindPair();
+    try {
+      const state = join(pair.root, 'state.json');
+      const status = await runBootUpdateCheck({
+        repoRoot: pair.local,
+        env: { UEFN_MCP_UPDATE_CHECK_MS: '0' },
+        statePath: state,
+        skipNpm: true,
+      });
+      assert.equal(status.autoUpdate, true);
+      assert.equal(status.applied, true);
+      assert.equal(status.stale, false);
+      assert.equal(status.agentAction, null);
+      assert.match(status.restartHint, /Restart/);
+      assert.equal(git(['rev-parse', 'HEAD'], pair.local), git(['rev-parse', 'HEAD'], pair.seed));
+    } finally {
+      setLastBootStatus(null);
+      rmSync(pair.root, { recursive: true, force: true });
+    }
+  });
+
   it('ff-pulls when UEFN_MCP_AUTO_UPDATE=1 and safe', async (t) => {
     if (!haveGit()) { t.skip('git not on PATH'); return; }
     const pair = makeBehindPair();
@@ -324,6 +395,8 @@ describe('boot check is notify-only by default', () => {
       });
       assert.equal(status.autoUpdate, true);
       assert.equal(status.applied, true);
+      assert.equal(status.stale, false);
+      assert.equal(status.agentAction, null);
       assert.match(status.restartHint, /Restart/);
       assert.equal(git(['rev-parse', 'HEAD'], pair.local), git(['rev-parse', 'HEAD'], pair.seed));
       assert.equal(existsSync(state), true);
@@ -371,6 +444,7 @@ describe('install.ps1 / docs update contract', () => {
       assert.match(text, /npm run update/);
       assert.match(text, /-UpdateOnly/);
       assert.match(text, /UEFN_MCP_AUTO_UPDATE/);
+      assert.match(text, /UEFN_MCP_AUTO_UPDATE=0/);
       assert.match(text, /gh repo sync \./);
       assert.match(text, /hosted vs client|update planes|Workers Builds/i);
     }

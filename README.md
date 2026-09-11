@@ -247,9 +247,11 @@ unless you also pass `-ProjectPath`.
 Do **not** run `gh repo sync .` (invalid destination; needs `owner/repo`) and
 do not pass a filesystem path to `gh repo sync`. Prefer the site one-liner.
 `client_status` includes an `update` field (`behind` / `stale` /
-`howToUpdate.preferred` / `agentAction`). Default is notify-only so a
-live MCP session is not mutated. Set `UEFN_MCP_AUTO_UPDATE=1` on the stdio env
-to ff-pull when safe, then restart the MCP client.
+`howToUpdate.preferred` / `agentAction`). Auto-update is default: stdio boot
+ff-pulls when safe (clean `main`, behind, not ahead). After a pull, reconnect
+the MCP client so the new code loads. If still stale or the pull was refused,
+tell the user the preferred irm line. Opt out with `UEFN_MCP_AUTO_UPDATE=0`
+/ `false` / `off` / `no`.
 
 If local `install.ps1` is corrupt or hard-wrapped (PowerShell 5.1 parse
 cascade), do not run that file — the preferred site one-liner is a fresh
@@ -355,7 +357,7 @@ npm run smoke:offline       # syntax + tool registration only
 | `BROKER_URL` / `BROKER_SECRET` | | Client compile worker outbound poll |
 | `DIGEST_DIR_WIN` | | Worker digest upload root |
 | `UEFN_DIGEST_DIR` | | Local digest discovery root (`%LOCALAPPDATA%\\UnrealEditorFortnite\\Saved\\VerseProject\\<name>` when the island is known). Override if the editor uses a custom LocalAppData. |
-| `UEFN_MCP_AUTO_UPDATE` | unset (notify-only) | `1` / `true`: stdio boot may ff-pull a clean `main` checkout when behind `origin/main`. Restart the MCP client afterwards. |
+| `UEFN_MCP_AUTO_UPDATE` | unset (default ON) | Stdio boot ff-pulls a clean `main` checkout when behind `origin/main`. Opt out: `0` / `false` / `off` / `no`. Restart the MCP client after a pull. |
 | `UEFN_MCP_UPDATE_CHECK_MS` | `21600000` (6h) | Debounce for the boot behind-check / fetch. |
 | `UEFN_MCP_UPDATE_STATE` | `%LOCALAPPDATA%/uefn-mcp-state/update-check.json` | Debounce cache. Must stay **outside** the git work tree. |
 
