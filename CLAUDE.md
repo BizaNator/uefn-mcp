@@ -61,3 +61,4 @@ Hosted stubs (`call_hosted_mcp` `list_skills` / `get_skill('<folder>')`):
 - [skills/uefn-verse-naming](skills/uefn-verse-naming/SKILL.md) — Verse identifier conventions
 - [skills/uefn-p4](skills/uefn-p4/SKILL.md) — Perforce depot / sync / checkout (`get_skill('uefn-p4')`)
 - [skills/uefn-lore](skills/uefn-lore/SKILL.md) — lore / continuity (`get_skill('uefn-lore')`)
+- [skills/uefn-concept-mode](skills/uefn-concept-mode/SKILL.md) — concept → GDD (`get_skill('uefn-concept-mode')`)
