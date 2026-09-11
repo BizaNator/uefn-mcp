@@ -123,6 +123,12 @@ reachable through the UI, local digest SQLite (search_digest, get_symbol,
 list_members, list_modules, validate_symbol, list_devices, query_digest_sql), and
 hosted KB via search_hosted_kb / call_hosted_mcp on THIS same process (OAuth to
 https://uefnmcp.com/mcp). Do not add a second mcpServers entry for uefnmcp.com.
+Hosted playbooks (when list_skills / get_skill are on that same surface):
+call_hosted_mcp with tool list_skills or get_skill (ids match skills/ folder
+names: epic-valkyrie-mcp, uefn-verse-pitfalls, uefn-level-scripting,
+uefn-scene-building, UI). Local install skills stay in this checkout
+(uefn-mcp-setup, uefn-digest-search, uefn-extend-tools). Do not invent
+parallel flows.
 
 Local digest is exact-name / read-only SQL over this install's Fortnite / Verse /
 UnrealEngine / Assets *.digest.verse files — no local embeddings. Semantic "how do
@@ -138,7 +144,7 @@ Epic-enforced authored / import root) -> BUILD (compile_project or
 push_verse_changes) -> CHECK (get_verse_errors / get_build_status, then
 get_runtime_errors / get_session_diagnostics / get_log_tail for playtest) -> repeat until clean.
 
-Load-bearing gotchas (full detail + more in skills/uefn-scene-building/SKILL.md):
+Load-bearing gotchas (full playbook: call_hosted_mcp tool=get_skill id=uefn-scene-building):
 - push_verse_changes/compile_project can HANG behind a "Select Content to Save" modal
   in the live editor — a timeout there usually means go check for that dialog, not
   retry blind.
@@ -1242,7 +1248,7 @@ server.tool(
 
 server.tool(
   'call_hosted_mcp',
-  'REMOTE CLIENT: forward one tool call to the hosted /mcp (defaults to https://uefnmcp.com/mcp). First call signs in via the system browser; HOSTED_MCP_KEY is a CI/override. Use for corpus tools that must not be implemented here. Cloud-only (no local UEFN) is optional/advanced.',
+  'REMOTE CLIENT: forward one tool call to the hosted /mcp (defaults to https://uefnmcp.com/mcp). First call signs in via the system browser; HOSTED_MCP_KEY is a CI/override. Use for corpus tools and hosted playbooks (list_skills / get_skill with id matching a skills/ folder name) that must not be implemented here. Cloud-only (no local UEFN) is optional/advanced.',
   {
     tool: z.string().describe('Hosted tool name'),
     args: z.record(z.string(), z.unknown()).optional().describe('Arguments for the hosted tool'),

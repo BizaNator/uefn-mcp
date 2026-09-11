@@ -36,13 +36,24 @@ Windows first-run: `irm https://uefnmcp.com/install.ps1 | iex` then one stdio
   may ff-pull on stdio boot. Do not run `gh repo sync .`.
 - Desktop MCP is **stdio**. This repo has no HTTP/SSE server. Hosted KB is
   a Streamable HTTP *client* to `https://uefnmcp.com/mcp`.
-- Client skills in `skills/` teach public editor tools. Hosted KB stays on
-  uefnmcp.com via `search_hosted_kb`. Do not vendor server skills here.
+- Client skills in `skills/` are local install/digest/extend **or** hosted
+  stubs. Playbooks stay on uefnmcp.com via `search_hosted_kb` /
+  `call_hosted_mcp` (`list_skills` / `get_skill`). Do not vendor server skills here.
 - Local digests → SQLite (`search_digest` / `query_digest_sql` / `reindex_digests`). No local
   embeddings. Semantic search is hosted.
 
 ## Skills
 
+Local (full playbook in this checkout):
+
 - [skills/uefn-mcp-setup/SKILL.md](skills/uefn-mcp-setup/SKILL.md) — install / Connect / doctor
 - [skills/uefn-digest-search/SKILL.md](skills/uefn-digest-search/SKILL.md) — local SQL + hosted vector
 - [skills/uefn-extend-tools/SKILL.md](skills/uefn-extend-tools/SKILL.md) — add a CLIENT tool
+
+Hosted stubs (`call_hosted_mcp` `list_skills` / `get_skill('<folder>')`):
+
+- [skills/epic-valkyrie-mcp](skills/epic-valkyrie-mcp/SKILL.md) — Epic in-editor MCP
+- [skills/uefn-verse-pitfalls](skills/uefn-verse-pitfalls/SKILL.md) — Verse compiler traps
+- [skills/uefn-level-scripting](skills/uefn-level-scripting/SKILL.md) — programmatic level edits
+- [skills/uefn-scene-building](skills/uefn-scene-building/SKILL.md) — live editor scene loop
+- [skills/UI](skills/UI/SKILL.md) — Verse UI (`get_skill('UI')`)

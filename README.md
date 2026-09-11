@@ -57,16 +57,26 @@ Every MCP tool, skill, and `client/` script is classified here. **CLIENT** stays
 
 ### Skills
 
+**Local** — full playbook in this checkout (offline / install):
+
 | Skill | Side | Notes |
 |-------|------|--------|
-| `skills/uefn-mcp-setup` | CLIENT | Install / Connect / doctor. Scripts under `skills/uefn-mcp-setup/scripts/`. |
-| `skills/uefn-digest-search` | CLIENT | Local Fortnite/Verse/UnrealEngine/Assets SQLite + SQL. Hosted vector via `search_hosted_kb`. |
-| `skills/uefn-extend-tools` | CLIENT | How to add a CLIENT `server.tool` without shipping hosted skills. |
-| `skills/uefn-scene-building` | CLIENT workflow | Uses existing editor/CU tools. Corpus/article attach is Verse Island, not this package. |
-| `skills/epic-valkyrie-mcp` | CLIENT | Complementary Epic Valkyrie MCP (v42.00): port trap, `@editable` wiring, UMG, playtests. |
+| `skills/uefn-mcp-setup` | CLIENT (local) | Install / Connect / doctor. Scripts under `skills/uefn-mcp-setup/scripts/`. |
+| `skills/uefn-digest-search` | CLIENT (local) | Local Fortnite/Verse/UnrealEngine/Assets SQLite + SQL. Hosted vector via `search_hosted_kb`. |
+| `skills/uefn-extend-tools` | CLIENT (local) | How to add a CLIENT `server.tool` without shipping hosted skills. |
 
-Client skills teach **public editor tools**. Proprietary hosted/server skills stay on
-uefnmcp.com (OAuth / `search_hosted_kb`). Do not vendor VerseIsland skill packs here.
+**Hosted** — stub only. Full playbook via `call_hosted_mcp` `list_skills` / `get_skill('<id>')` (ids match folder names). Same OAuth surface as `search_hosted_kb`.
+
+| Skill | Side | Hosted id |
+|-------|------|-----------|
+| `skills/epic-valkyrie-mcp` | HOSTED stub | `epic-valkyrie-mcp` |
+| `skills/uefn-verse-pitfalls` | HOSTED stub | `uefn-verse-pitfalls` |
+| `skills/uefn-level-scripting` | HOSTED stub | `uefn-level-scripting` |
+| `skills/uefn-scene-building` | HOSTED stub | `uefn-scene-building` |
+| `skills/UI` | HOSTED stub | `UI` |
+
+Do not vendor VerseIsland skill packs here. Stubs stay accurate if the worker
+`list_skills` / `get_skill` tools are not live yet.
 
 ### `client/` scripts (local compile farm — not a hosted tool pack)
 
@@ -145,9 +155,10 @@ so it cannot replace the relay, but it DOES provide things uefn-mcp cannot —
 **wiring Verse `@editable` references**, **UMG widget-tree editing**, and
 **starting/stopping playtests**.
 
-See [skills/epic-valkyrie-mcp/SKILL.md](skills/epic-valkyrie-mcp/SKILL.md) for connecting it
-(including the port trap that makes it return 500s while the editor log looks healthy) and a
-table of which server to use for which job.
+See [skills/epic-valkyrie-mcp/SKILL.md](skills/epic-valkyrie-mcp/SKILL.md) (hosted stub —
+`get_skill('epic-valkyrie-mcp')`) for connecting it, including the port trap that
+makes it return 500s while the editor log looks healthy, and a table of which
+server to use for which job.
 
 ---
 
@@ -272,7 +283,7 @@ The installer prints the block with your real path; it looks like this (paths fi
 }
 ```
 
-`uefn-epic` defaults to `http://127.0.0.1:8010/mcp` (not port 8000 — that port is a common squat; the editor log can look healthy while every request 500s). Override with `-EpicMcpUrl`. Setup and `launch_editor` write `%LOCALAPPDATA%\UnrealEditorFortnite\Saved\Config\WindowsEditor\EditorPerProjectUserSettings.ini` (`ServerPortNumber` + `ServerUrlPath`) so **Editor Preferences → Plugins → Model Context Protocol** matches. `-ModelContextProtocolPort` does not override that INI. See [skills/epic-valkyrie-mcp/SKILL.md](skills/epic-valkyrie-mcp/SKILL.md).
+`uefn-epic` defaults to `http://127.0.0.1:8010/mcp` (not port 8000 — that port is a common squat; the editor log can look healthy while every request 500s). Override with `-EpicMcpUrl`. Setup and `launch_editor` write `%LOCALAPPDATA%\UnrealEditorFortnite\Saved\Config\WindowsEditor\EditorPerProjectUserSettings.ini` (`ServerPortNumber` + `ServerUrlPath`) so **Editor Preferences → Plugins → Model Context Protocol** matches. `-ModelContextProtocolPort` does not override that INI. Full playbook: `get_skill('epic-valkyrie-mcp')` via `call_hosted_mcp`.
 
 `HOSTED_MCP_URL` defaults to `https://uefnmcp.com/mcp`. **Sign in once** on the first `search_hosted_kb` / `call_hosted_mcp` — the system browser opens for Discord/OpenAuth. Loopback redirect is `http://127.0.0.1:<ephemeral-port>/callback`. Optional: set `HOSTED_MCP_KEY` (`uefn_sk_*`) as a CI/override instead of OAuth. Do not paste a key for normal setup.
 
@@ -426,11 +437,14 @@ uefn-mcp/
     print-mcp-config.mjs      # write CONNECT.md + merge-write island .mcp.json + one-line paste-to-agent
     update-client.mjs         # npm run update (git fetch + ff-only)
   skills/
-    uefn-mcp-setup/           # install / Connect / doctor
-    uefn-digest-search/       # local SQL; hosted vector
-    uefn-extend-tools/        # add a CLIENT tool
-    uefn-scene-building/
-    epic-valkyrie-mcp/
+    uefn-mcp-setup/           # local — install / Connect / doctor
+    uefn-digest-search/       # local — SQL; hosted vector
+    uefn-extend-tools/        # local — add a CLIENT tool
+    epic-valkyrie-mcp/        # hosted stub — get_skill('epic-valkyrie-mcp')
+    uefn-verse-pitfalls/      # hosted stub
+    uefn-level-scripting/     # hosted stub
+    uefn-scene-building/      # hosted stub
+    UI/                       # hosted stub — get_skill('UI')
 ```
 
 ---
