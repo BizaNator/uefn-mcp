@@ -85,6 +85,7 @@ import {
 import { searchHostedKb, callHostedMcp, hostedHintsForCompileErrors } from './hosted-mcp-client.js';
 import { clientStatus } from './client-status.js';
 import { launchEditor } from './launch-editor.js';
+import { runP4 } from './p4.js';
 
 // Shared helper for the editor-automation tools: run a Python snippet in the
 // live editor and surface its JSON `result` (or the relay error) to the caller.
@@ -120,14 +121,15 @@ check_validation, list_assets, list_device_classes, save_editor, spawn_actor_cla
 the run_editor_python relay (full 'unreal' Python API on the game thread), cu_*
 computer-use tools (screenshot/click/move/type/key/hotkey/drag) for anything only
 reachable through the UI, local digest SQLite (search_digest, get_symbol,
-list_members, list_modules, validate_symbol, list_devices, query_digest_sql), and
+list_members, list_modules, validate_symbol, list_devices, query_digest_sql),
+read-only p4 (info / opened / where / sync-preview / status; never submit), and
 hosted KB via search_hosted_kb / call_hosted_mcp on THIS same process (OAuth to
 https://uefnmcp.com/mcp). Do not add a second mcpServers entry for uefnmcp.com.
 Hosted playbooks (when list_skills / get_skill are on that same surface):
 call_hosted_mcp with tool list_skills or get_skill (ids match skills/ folder
 names: epic-valkyrie-mcp, uefn-verse-pitfalls, uefn-level-scripting,
-uefn-scene-building, UI, uefn-asset-org, uefn-verse-naming). Local install
-skills stay in this checkout (uefn-mcp-setup, uefn-digest-search,
+uefn-scene-building, UI, uefn-asset-org, uefn-verse-naming, uefn-p4). Local
+install skills stay in this checkout (uefn-mcp-setup, uefn-digest-search,
 uefn-extend-tools). Do not invent parallel flows.
 
 LOOKUP ORDER — call tools in this order; do NOT invent Verse APIs or playbooks
@@ -137,6 +139,7 @@ from training data when hosted tools exist:
   get_skill FIRST (sign-in once via browser).
 - Before inventing asset names or Content folder paths → get_skill('uefn-asset-org').
 - Before inventing Verse identifiers → get_skill('uefn-verse-naming').
+- Depot / sync / checkout → get_skill('uefn-p4'). Submit stays human-gated.
 - Exact existence / signature on THIS editor → search_digest / get_symbol /
   local digest SQL (query_digest_sql).
 - Mutating editor / place / bind / compile → local tools.
@@ -1292,6 +1295,27 @@ server.tool(
   async (args) => {
     try {
       const result = await launchEditor(args);
+      return {
+        content: [{ type: 'text', text: JSON.stringify(result, null, 2) }],
+        isError: !result.ok,
+      };
+    } catch (err) {
+      return { content: [{ type: 'text', text: `Error: ${err.message}` }], isError: true };
+    }
+  }
+);
+
+server.tool(
+  'p4',
+  'CLIENT read-only Helix p4. Commands: info, opened, where, sync-preview (always p4 sync -n), status. Never submit / edit / add / delete. Depot / sync / checkout playbook: call_hosted_mcp tool=get_skill id=uefn-p4. Submit stays human-gated.',
+  {
+    command: z.enum(['info', 'opened', 'where', 'sync-preview', 'status']).describe('Read-only p4 verb. sync-preview is p4 sync -n (no transfer).'),
+    paths: z.array(z.string()).optional().describe('Optional depot or local paths (no leading dashes)'),
+    cwd: z.string().optional().describe('Working directory. Default: UEFN_PROJECT_PATH'),
+  },
+  async ({ command, paths, cwd }) => {
+    try {
+      const result = await runP4(command, { paths, cwd });
       return {
         content: [{ type: 'text', text: JSON.stringify(result, null, 2) }],
         isError: !result.ok,

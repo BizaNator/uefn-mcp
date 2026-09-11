@@ -59,3 +59,4 @@ Hosted stubs (`call_hosted_mcp` `list_skills` / `get_skill('<folder>')`):
 - [skills/UI](skills/UI/SKILL.md) — Verse UI (`get_skill('UI')`)
 - [skills/uefn-asset-org](skills/uefn-asset-org/SKILL.md) — Content layout / asset folders
 - [skills/uefn-verse-naming](skills/uefn-verse-naming/SKILL.md) — Verse identifier conventions
+- [skills/uefn-p4](skills/uefn-p4/SKILL.md) — Perforce depot / sync / checkout (`get_skill('uefn-p4')`)

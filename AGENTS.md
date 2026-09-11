@@ -258,6 +258,7 @@ APIs or playbooks from training data when hosted tools exist.
 
 Before inventing asset names or Content folder paths → `get_skill('uefn-asset-org')`.
 Before inventing Verse identifiers → `get_skill('uefn-verse-naming')`.
+Depot / sync / checkout → `get_skill('uefn-p4')`. Submit stays human-gated.
 
 ---
 
@@ -309,6 +310,7 @@ after sign-in. Playbook ids match `skills/` folder names.
 | [skills/UI](skills/UI/SKILL.md) | `UI` | Verse UI patterns |
 | [skills/uefn-asset-org](skills/uefn-asset-org/SKILL.md) | `uefn-asset-org` | Content layout / asset folders |
 | [skills/uefn-verse-naming](skills/uefn-verse-naming/SKILL.md) | `uefn-verse-naming` | Verse identifier conventions |
+| [skills/uefn-p4](skills/uefn-p4/SKILL.md) | `uefn-p4` | Perforce depot / sync / checkout (submit human-gated) |
 
 If a skill would need server-only knowledge, stop and use the hosted MCP
 instead of writing it here.
@@ -359,3 +361,6 @@ skills/                  client agent skills only
 - Import assets into `Content\Verse` — that folder is Verse source, not a dump
   for props/UMG/uassets.
 - Treat `UEFN_PROJECT_ROOT` / `Content\Verse` as the island or the Epic import root.
+- Run `p4 submit` from the agent — submit stays human-gated. Read-only local
+  wrappers (`info`, `opened`, `where`, `sync -n`, `status`) are fine; playbook
+  is `get_skill('uefn-p4')`.
