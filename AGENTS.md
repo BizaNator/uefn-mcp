@@ -249,6 +249,11 @@ Skill: [skills/uefn-mcp-setup/SKILL.md](skills/uefn-mcp-setup/SKILL.md).
 
 ## LOOKUP ORDER
 
+Prefer `list_toolsets` / `enable_toolset` before inventing Python. Always-on
+core stays listed; named groups (`verse`, `scene`, `skeletal`, `ui`, `digests`,
+`hosted`, `epic-peer`, `concept`, `p4`, `session`) are opt-in. How-to is still
+hosted-first.
+
 How-to / guides / pitfalls / UI / scene recipes / “find verse example” /
 semantic questions → `search_hosted_kb` and/or `call_hosted_mcp` with
 `list_skills` / `get_skill` FIRST (sign-in once via browser). Exact existence /
@@ -329,9 +334,10 @@ Recipe: [skills/uefn-extend-tools/SKILL.md](skills/uefn-extend-tools/SKILL.md).
 
 1. One file under `src/` (or a focused helper).
 2. `server.tool(...)` in `src/server.js`.
-3. Add the name to `EXPECTED_TOOLS` in `scripts/smoke.js`.
-4. Unit test under `test/` when the logic is non-trivial.
-5. Classify CLIENT vs SERVER in [README.md](README.md). Server behavior =
+3. Assign the name to `core` or a named group in `src/toolsets.js`.
+4. Add the name to `EXPECTED_TOOLS` in `scripts/smoke.js`.
+5. Unit test under `test/` when the logic is non-trivial.
+6. Classify CLIENT vs SERVER in [README.md](README.md). Server behavior =
    HTTP client stub only.
 
 Do not break the desktop stdio path (`index.js` → `StdioServerTransport`).
@@ -343,6 +349,7 @@ Do not break the desktop stdio path (`index.js` → `StdioServerTransport`).
 ```
 index.js                 stdio entry — do not add an HTTP listen here by accident
 src/server.js            tool registration
+src/toolsets.js          VISL-450 named groups + always-on core
 src/digest-db.js         Node wrapper → client/local_digest_db.py
 src/hosted-mcp-client.js Streamable HTTP *client* to uefnmcp.com
 src/hosted-mcp-oauth.js  first-run OAuth 2.1 + PKCE

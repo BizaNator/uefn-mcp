@@ -1,0 +1,574 @@
+// VISL-450 — named MCP toolsets + a small always-on core.
+//
+// MCP SDK (@modelcontextprotocol/sdk McpServer) supports real mid-session
+// enable: RegisteredTool.enable() / .disable() and tools/list_changed.
+// list_tools only returns tools with enabled === true; disabled tools cannot
+// be called. That is what we use — not Epic's empty-until-get_tools, and not
+// a fake catalog while 80+ tools stay listed.
+//
+// Honesty:
+// - Default connect lists CORE + any UEFN_MCP_TOOLSETS / options.toolsets.
+// - enable_toolset(id) flips SDK enabled + notifies list_changed + returns
+//   names, descriptions, and inputSchema for that group.
+// - get_toolset(id) is discovery-only (no enable).
+// - UEFN_MCP_TOOLSETS=all restores the flat dump (smoke / power users).
+// - Hosted worker toolsets are out of scope (can mirror later). Full Comfy
+//   (VISL-449) is out of scope.
+//
+// Accesses McpServer._registeredTools (SDK-private map of RegisteredTool).
+// If a future SDK drops that field, boot fails loudly instead of silently
+// dumping every tool.
+
+import { z } from 'zod';
+
+export const TOOLSET_VISIBILITY = Object.freeze({
+  sdkEnable: 'sdk-enable',
+  all: 'all',
+});
+
+/** Always listed. Highest-frequency loop: status, lookup, place/select, bind, compile. */
+export const CORE_TOOLS = Object.freeze([
+  'list_toolsets',
+  'get_toolset',
+  'enable_toolset',
+  'client_status',
+  'launch_editor',
+  'ping_editor',
+  'search_digest',
+  'get_symbol',
+  'search_hosted_kb',
+  'call_hosted_mcp',
+  'inspect_verse_editable_reference',
+  'bind_verse_editable_reference',
+  'place_device',
+  'place_verse_device',
+  'place_prop',
+  'select_actors',
+  'get_selected_actors',
+  'compile_project',
+]);
+
+/**
+ * Named groups. `tools` are exclusive (not also in CORE or another group).
+ * `already_in_core` is discovery-only: those names stay visible without enable.
+ */
+export const TOOLSETS = Object.freeze([
+  {
+    id: 'core',
+    title: 'Always-on core',
+    when_to_use:
+      'Already listed at connect: status/doctor, digest existence, hosted how-to, place/select basics, bind/inspect @editable, compile. Do not enable this — it is always on.',
+    tools: [...CORE_TOOLS],
+    already_in_core: [],
+    hosted_skills: [],
+    hosted_tools: [],
+    notes: 'Always-on. Not Epic empty-until-get_tools.',
+    always_on: true,
+  },
+  {
+    id: 'verse',
+    title: 'Verse compile extras + editor Python',
+    when_to_use:
+      'Compile-error triage, push Verse, list compiled Verse devices, or run_editor_python. Call list_toolsets / enable_toolset before inventing Python. How-to stays hosted-first (uefn-verse-pitfalls, uefn-verse-naming).',
+    tools: [
+      'get_verse_errors',
+      'get_build_status',
+      'watch_build',
+      'push_verse_changes',
+      'run_editor_python',
+      'list_verse_devices',
+    ],
+    already_in_core: ['compile_project', 'bind_verse_editable_reference', 'inspect_verse_editable_reference', 'place_verse_device'],
+    hosted_skills: ['uefn-verse-pitfalls', 'uefn-verse-naming', 'uefn-level-scripting'],
+    hosted_tools: ['list_skills', 'get_skill'],
+    notes: 'compile_project and place/bind Verse stay in core. Do not invent run_editor_python until this group is enabled.',
+    always_on: false,
+  },
+  {
+    id: 'scene',
+    title: 'Scene, actors, assets',
+    when_to_use:
+      'Inventory/transform/delete actors, camera, props, Content Browser library ops, validation, screenshots. Place/select basics are already in core.',
+    tools: [
+      'list_level_actors',
+      'get_actor_details',
+      'list_device_classes',
+      'set_actor_transform',
+      'get_scene_graph',
+      'delete_actor',
+      'delete_actors',
+      'focus_selected',
+      'look_at',
+      'spawn_actor_class',
+      'get_viewport_camera',
+      'set_viewport_camera',
+      'get_project_info',
+      'get_level_info',
+      'check_validation',
+      'list_assets',
+      'search_assets',
+      'get_actor_properties',
+      'set_actor_property',
+      'set_actor_properties',
+      'duplicate_actor',
+      'set_actor_folder',
+      'save_editor',
+      'snapshot_actor_metadata',
+      'restore_actor_metadata',
+      'set_actor_folders_bulk',
+      'get_asset_info',
+      'get_selected_assets',
+      'does_asset_exist',
+      'rename_asset',
+      'duplicate_asset',
+      'delete_asset',
+      'save_asset',
+      'take_screenshot',
+    ],
+    already_in_core: ['place_device', 'place_verse_device', 'place_prop', 'select_actors', 'get_selected_actors'],
+    hosted_skills: ['uefn-scene-building', 'uefn-level-scripting', 'uefn-asset-org'],
+    hosted_tools: ['list_skills', 'get_skill'],
+    notes: 'Hosted playbook: get_skill(uefn-scene-building).',
+    always_on: false,
+  },
+  {
+    id: 'skeletal',
+    title: 'Skeletal mesh / animation / character',
+    when_to_use:
+      'SkeletalMesh, animation, character assets. No dedicated client tools in this repo yet.',
+    tools: [],
+    already_in_core: [],
+    hosted_skills: ['uefn-scene-building', 'epic-valkyrie-mcp'],
+    hosted_tools: ['list_skills', 'get_skill', 'search_hosted_kb'],
+    notes:
+      'v0: catalog only. Search via scene.search_assets with assetClass=SkeletalMesh after enable_toolset(scene). Epic Valkyrie peer may expose more. Hosted Comfy (VISL-449) is out of scope.',
+    always_on: false,
+  },
+  {
+    id: 'ui',
+    title: 'Editor chrome / Verse UI / computer-use',
+    when_to_use:
+      'Slate Details panel, menus, UMG, or anything with no API path. Verse UI patterns are hosted get_skill(UI) — LOOKUP ORDER stays hosted-first for how-to.',
+    tools: [
+      'cu_screenshot',
+      'cu_click',
+      'cu_move',
+      'cu_type',
+      'cu_key',
+      'cu_hotkey',
+      'cu_scroll',
+      'cu_drag',
+      'render_device_thumbnail',
+      'capture_device_details_panel',
+    ],
+    already_in_core: [],
+    hosted_skills: ['UI'],
+    hosted_tools: ['list_skills', 'get_skill'],
+    notes: 'cu_* drive the desktop CU bridge (:8766), not the in-editor Python relay.',
+    always_on: false,
+  },
+  {
+    id: 'digests',
+    title: 'Local digest SQL extras',
+    when_to_use:
+      'list_members / modules / devices, validate_symbol, raw SELECT, reindex. search_digest / get_symbol are already in core.',
+    tools: [
+      'list_members',
+      'list_modules',
+      'validate_symbol',
+      'list_devices',
+      'query_digest_sql',
+      'reindex_digests',
+    ],
+    already_in_core: ['search_digest', 'get_symbol'],
+    hosted_skills: ['uefn-digest-search'],
+    hosted_tools: [],
+    notes: 'Local SQL only. Semantic how-to stays on search_hosted_kb.',
+    always_on: false,
+  },
+  {
+    id: 'hosted',
+    title: 'Hosted KB / playbooks',
+    when_to_use:
+      'How-to, skills, lore, corpus. search_hosted_kb / call_hosted_mcp are already in core. LOOKUP ORDER is still hosted-first for how-to.',
+    tools: [],
+    already_in_core: ['search_hosted_kb', 'call_hosted_mcp'],
+    hosted_skills: [
+      'epic-valkyrie-mcp',
+      'uefn-verse-pitfalls',
+      'uefn-level-scripting',
+      'uefn-scene-building',
+      'UI',
+      'uefn-asset-org',
+      'uefn-verse-naming',
+      'uefn-p4',
+      'uefn-lore',
+      'uefn-concept-mode',
+    ],
+    hosted_tools: ['list_skills', 'get_skill', 'search_lore', 'get_lore_entry', 'list_agent_types', 'write_design_doc'],
+    notes:
+      'No extra local tools to flip. Hosted worker toolsets are out of scope (can mirror later). Do not add a second mcpServers entry for uefnmcp.com.',
+    always_on: false,
+  },
+  {
+    id: 'epic-peer',
+    title: 'Epic / Valkyrie in-editor MCP (peer)',
+    when_to_use:
+      'Official Epic HTTP MCP (uefn-epic), toolsets, Editor Preferences port. Complementary to this stdio process — not a second uefnmcp.com entry.',
+    tools: [],
+    already_in_core: ['client_status', 'launch_editor', 'ping_editor'],
+    hosted_skills: ['epic-valkyrie-mcp'],
+    hosted_tools: ['list_skills', 'get_skill'],
+    notes:
+      'No extra local tools. Wire uefn-epic to http://127.0.0.1:8010/mcp (not 8000). client_status compares Editor Preferences vs island .mcp.json.',
+    always_on: false,
+  },
+  {
+    id: 'concept',
+    title: 'Concept / GDD / project docs',
+    when_to_use:
+      'Concept, theme, or GDD. Hosted-first: get_skill(uefn-concept-mode) then list_agent_types / write_design_doc. Persist the markdown pack with write_project_doc under Content/Docs/<slug>/ (dryRun first).',
+    tools: ['write_project_doc'],
+    already_in_core: ['search_hosted_kb', 'call_hosted_mcp'],
+    hosted_skills: ['uefn-concept-mode', 'uefn-lore'],
+    hosted_tools: ['list_skills', 'get_skill', 'list_agent_types', 'write_design_doc', 'search_lore', 'get_lore_entry'],
+    notes:
+      'write_project_doc is the local persist half. Hosted MCP does not write the island. Prefer dryRun. Do not invent lore — get_skill(uefn-lore).',
+    always_on: false,
+  },
+  {
+    id: 'p4',
+    title: 'Perforce (read-only)',
+    when_to_use:
+      'Depot path, opened files, where, sync preview, status. Submit stays human-gated. Playbook: get_skill(uefn-p4).',
+    tools: ['p4'],
+    already_in_core: [],
+    hosted_skills: ['uefn-p4'],
+    hosted_tools: ['list_skills', 'get_skill'],
+    notes: 'Read-only local wrapper. Never submit / edit / add / delete from this client.',
+    always_on: false,
+  },
+  {
+    id: 'session',
+    title: 'Playtest session + logs',
+    when_to_use:
+      'Start/stop/refresh playtest, teleport pawn to viewport, session diagnostics, raw log tails, runtime Verse errors.',
+    tools: [
+      'session_control',
+      'teleport_player_to_viewport',
+      'ensure_editor_keybinds',
+      'get_session_diagnostics',
+      'get_log_tail',
+      'get_runtime_errors',
+    ],
+    already_in_core: [],
+    hosted_skills: ['uefn-scene-building'],
+    hosted_tools: ['list_skills', 'get_skill'],
+    notes: 'Hotkeys load at editor start; call ensure_editor_keybinds then bounce UEFN.',
+    always_on: false,
+  },
+]);
+
+export const TOOLSET_IDS = Object.freeze(TOOLSETS.map((t) => t.id));
+
+const TOOLSET_BY_ID = new Map(TOOLSETS.map((t) => [t.id, t]));
+const stateByServer = new WeakMap();
+
+export function isToolsetId(id) {
+  return TOOLSET_BY_ID.has(String(id || '').trim());
+}
+
+export function getToolsetDef(id) {
+  return TOOLSET_BY_ID.get(String(id || '').trim()) || null;
+}
+
+/** Every tool name that belongs to exactly one exclusive group (or core). */
+export function classifiedToolNames() {
+  const names = new Set();
+  for (const ts of TOOLSETS) {
+    for (const name of ts.tools) names.add(name);
+  }
+  return names;
+}
+
+/**
+ * Tools that appear in more than one exclusive `tools` list (a catalog bug).
+ * `already_in_core` does not count.
+ */
+export function duplicateExclusiveTools() {
+  const seen = new Map();
+  const dups = [];
+  for (const ts of TOOLSETS) {
+    for (const name of ts.tools) {
+      if (seen.has(name)) dups.push({ name, a: seen.get(name), b: ts.id });
+      else seen.set(name, ts.id);
+    }
+  }
+  return dups;
+}
+
+export function parseToolsetBoot(options = {}, env = process.env) {
+  const raw = options.toolsets !== undefined ? options.toolsets : env.UEFN_MCP_TOOLSETS;
+  if (raw == null || String(raw).trim() === '' || String(raw).trim() === 'core') {
+    return { mode: 'filter', enabledIds: ['core'], unknown: [] };
+  }
+  const list = Array.isArray(raw)
+    ? raw.map((s) => String(s).trim()).filter(Boolean)
+    : String(raw)
+        .split(/[,\s]+/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+  if (list.some((id) => id === 'all')) {
+    return { mode: 'all', enabledIds: ['all'], unknown: [] };
+  }
+  const enabledIds = ['core'];
+  const unknown = [];
+  for (const id of list) {
+    if (id === 'core') continue;
+    if (!isToolsetId(id)) unknown.push(id);
+    else if (!enabledIds.includes(id)) enabledIds.push(id);
+  }
+  return { mode: 'filter', enabledIds, unknown };
+}
+
+export function registeredToolMap(server) {
+  const map = server?._registeredTools;
+  if (!map || typeof map !== 'object') {
+    throw new Error(
+      'MCP SDK McpServer._registeredTools is missing; cannot enable/disable toolsets. This build expects @modelcontextprotocol/sdk RegisteredTool.enable().'
+    );
+  }
+  return map;
+}
+
+function getState(server) {
+  let state = stateByServer.get(server);
+  if (!state) {
+    state = { mode: 'filter', enabledIds: new Set(['core']) };
+    stateByServer.set(server, state);
+  }
+  return state;
+}
+
+export function toolsetState(server) {
+  const state = getState(server);
+  return {
+    mode: state.mode,
+    enabledIds: [...state.enabledIds],
+    visibility: state.mode === 'all' ? TOOLSET_VISIBILITY.all : TOOLSET_VISIBILITY.sdkEnable,
+  };
+}
+
+export function inputSchemaJson(inputSchema) {
+  if (!inputSchema) return { type: 'object', properties: {} };
+  try {
+    if (typeof z.toJSONSchema === 'function') {
+      const json = z.toJSONSchema(inputSchema);
+      if (json && typeof json === 'object') {
+        const { $schema, ...rest } = json;
+        return rest;
+      }
+    }
+  } catch {
+    // not a Zod schema the runtime can serialize
+  }
+  return { type: 'object', properties: {} };
+}
+
+function liveToolPayload(map, name) {
+  const tool = map[name];
+  return {
+    name,
+    description: tool?.description || '',
+    enabled: Boolean(tool?.enabled),
+    inputSchema: inputSchemaJson(tool?.inputSchema),
+    registered: Boolean(tool),
+  };
+}
+
+export function listToolsetCatalog(server) {
+  const state = server ? getState(server) : { mode: 'filter', enabledIds: new Set(['core']) };
+  const allOn = state.mode === 'all';
+  return {
+    ok: true,
+    visibility: allOn ? TOOLSET_VISIBILITY.all : TOOLSET_VISIBILITY.sdkEnable,
+    visibility_note:
+      allOn
+        ? 'UEFN_MCP_TOOLSETS=all (or createUeFnMcpServer({ toolsets: "all" })): every tool is listed. enable_toolset is a no-op besides returning schemas.'
+        : 'MCP SDK RegisteredTool.enable() — list_tools hides disabled groups. enable_toolset(id) + tools/list_changed. Not Epic empty-until-get_tools; core stays visible. Hosted worker toolsets out of scope.',
+    toolsets: TOOLSETS.map((ts) => ({
+      id: ts.id,
+      title: ts.title,
+      when_to_use: ts.when_to_use,
+      tool_count: ts.tools.length,
+      enabled: ts.always_on || allOn || state.enabledIds.has(ts.id) || state.enabledIds.has('all'),
+      always_on: Boolean(ts.always_on),
+    })),
+  };
+}
+
+export function describeToolset(id, server) {
+  const key = String(id || '').trim();
+  if (key === 'all') {
+    return {
+      ok: true,
+      id: 'all',
+      title: 'Every registered tool',
+      when_to_use: 'Power-user dump. Prefer named groups. Set UEFN_MCP_TOOLSETS=all at boot to start this way.',
+      tools: server
+        ? Object.keys(registeredToolMap(server)).sort().map((name) => liveToolPayload(registeredToolMap(server), name))
+        : [],
+      hosted_skills: [],
+      hosted_tools: [],
+      notes: 'enable_toolset("all") enables every registered tool.',
+    };
+  }
+  const ts = getToolsetDef(key);
+  if (!ts) {
+    return {
+      ok: false,
+      error: `unknown toolset: ${key || '(empty)'}. Call list_toolsets.`,
+      known: [...TOOLSET_IDS, 'all'],
+    };
+  }
+  const map = server ? registeredToolMap(server) : {};
+  return {
+    ok: true,
+    id: ts.id,
+    title: ts.title,
+    when_to_use: ts.when_to_use,
+    notes: ts.notes,
+    always_on: Boolean(ts.always_on),
+    tools: ts.tools.map((name) => liveToolPayload(map, name)),
+    already_in_core: ts.already_in_core.map((name) => liveToolPayload(map, name)),
+    hosted_skills: ts.hosted_skills,
+    hosted_tools: ts.hosted_tools,
+    tool_count: ts.tools.length,
+  };
+}
+
+function namesToKeep(enabledIds) {
+  const keep = new Set(CORE_TOOLS);
+  for (const id of enabledIds) {
+    if (id === 'all') return null;
+    const ts = getToolsetDef(id);
+    if (!ts) continue;
+    for (const name of ts.tools) keep.add(name);
+  }
+  return keep;
+}
+
+function setToolEnabled(tool, enabled) {
+  if (!tool || tool.enabled === enabled) return false;
+  tool.enabled = enabled;
+  return true;
+}
+
+export function applyToolsetVisibility(server, options = {}, env = process.env) {
+  const boot = parseToolsetBoot(options, env);
+  const map = registeredToolMap(server);
+  const enabledIds = new Set(boot.enabledIds);
+  const mode = boot.mode;
+  stateByServer.set(server, { mode, enabledIds });
+
+  if (mode === 'all') {
+    let changed = false;
+    for (const tool of Object.values(map)) {
+      if (setToolEnabled(tool, true)) changed = true;
+    }
+    if (changed) server.sendToolListChanged();
+    return { ...boot, visibility: TOOLSET_VISIBILITY.all };
+  }
+
+  const keep = namesToKeep(enabledIds);
+  let changed = false;
+  for (const [name, tool] of Object.entries(map)) {
+    if (setToolEnabled(tool, keep.has(name))) changed = true;
+  }
+  if (changed) server.sendToolListChanged();
+  return { ...boot, visibility: TOOLSET_VISIBILITY.sdkEnable };
+}
+
+export function enableToolsetOnServer(server, id) {
+  const key = String(id || '').trim();
+  const map = registeredToolMap(server);
+  const state = getState(server);
+
+  if (key === 'all') {
+    const newly = [];
+    const already = [];
+    for (const [name, tool] of Object.entries(map)) {
+      if (tool.enabled) already.push(name);
+      else {
+        tool.enabled = true;
+        newly.push(name);
+      }
+    }
+    state.mode = 'all';
+    state.enabledIds = new Set(['all']);
+    server.sendToolListChanged();
+    return {
+      ok: true,
+      id: 'all',
+      title: 'Every registered tool',
+      visibility: TOOLSET_VISIBILITY.all,
+      newly_enabled: newly.sort(),
+      already_enabled: already.sort(),
+      tools: Object.keys(map).sort().map((name) => liveToolPayload(map, name)),
+      notes: 'Flat dump restored. Prefer named groups for new sessions.',
+    };
+  }
+
+  const ts = getToolsetDef(key);
+  if (!ts) {
+    return {
+      ok: false,
+      error: `unknown toolset: ${key || '(empty)'}. Call list_toolsets.`,
+      known: [...TOOLSET_IDS, 'all'],
+    };
+  }
+
+  const newly = [];
+  const already = [];
+  const missing = [];
+  for (const name of ts.tools) {
+    const tool = map[name];
+    if (!tool) {
+      missing.push(name);
+      continue;
+    }
+    if (tool.enabled) already.push(name);
+    else {
+      tool.enabled = true;
+      newly.push(name);
+    }
+  }
+  state.enabledIds.add(ts.id);
+  server.sendToolListChanged();
+  return {
+    ok: true,
+    id: ts.id,
+    title: ts.title,
+    when_to_use: ts.when_to_use,
+    visibility: state.mode === 'all' ? TOOLSET_VISIBILITY.all : TOOLSET_VISIBILITY.sdkEnable,
+    newly_enabled: newly,
+    already_enabled: already,
+    missing,
+    tools: ts.tools.map((name) => liveToolPayload(map, name)),
+    already_in_core: ts.already_in_core.map((name) => liveToolPayload(map, name)),
+    hosted_skills: ts.hosted_skills,
+    hosted_tools: ts.hosted_tools,
+    notes: ts.notes,
+    list_changed: true,
+    hint:
+      ts.tools.length === 0
+        ? 'No extra local tools in this group. Use already_in_core / hosted_skills. Hosts that ignore tools/list_changed should call list_tools anyway.'
+        : 'Hosts that ignore tools/list_changed should call list_tools to refresh schemas.',
+  };
+}
+
+export function unclassifiedRegisteredTools(server) {
+  const map = registeredToolMap(server);
+  const classified = classifiedToolNames();
+  return Object.keys(map).filter((name) => !classified.has(name)).sort();
+}
