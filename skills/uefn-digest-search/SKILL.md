@@ -12,7 +12,9 @@ on first use into one SQLite. Never packed. Never Vectorize.
 example” / semantic questions → `search_hosted_kb` and/or `call_hosted_mcp`
 (`list_skills` / `get_skill`) FIRST. This skill is the second hop: exact
 existence / signature on THIS editor → `search_digest` / `get_symbol` / SQL.
-Mutating editor / place / bind / compile → local tools. Do not invent Verse
+Mutating editor / place / bind / compile → local tools. Concept / theme / GDD
+→ hosted skill uefn-concept-mode then list_agent_types / write_design_doc via
+call_hosted_mcp; persist with write_project_doc. Do not invent Verse
 APIs or playbooks from training data when hosted tools exist.
 
 Canon in every response: *the digest says what EXISTS; the compiler says how

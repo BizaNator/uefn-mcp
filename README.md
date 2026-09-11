@@ -53,6 +53,7 @@ Every MCP tool, skill, and `client/` script is classified here. **CLIENT** stays
 | `render_device_thumbnail` `capture_device_details_panel` | CLIENT | Capture locally; NAS copy is optional outbound, not required |
 | `search_digest` `get_symbol` `list_members` `list_modules` `validate_symbol` `list_devices` `query_digest_sql` `reindex_digests` | CLIENT | **VISL-277 / VISL-443** local SQLite from this install’s digests. SQL exact / read-only SELECT. `reindex_digests` rebuilds the DB (hash no-op when unchanged). No local embeddings. |
 | `p4` | CLIENT | **VISL-454** read-only Helix `p4` (`info`, `opened`, `where`, `sync-preview` = `p4 sync -n`, `status`). Never submit. Playbook: `get_skill('uefn-p4')`. |
+| `write_project_doc` | CLIENT | **VISL-453** persist a hosted `write_design_doc` markdown pack under `UEFN_CONTENT_ROOT/Docs/<slug>/`. Creates dirs, writes only `.md`, no path escape. Prefer `dryRun`. |
 | `client_status` | CLIENT | Setup-skill verification packed as a tool. Includes `update` (behind `origin/main`, VISL-444). |
 | `search_hosted_kb` `call_hosted_mcp` | SERVER client | **VISL-128 / VISL-432** HTTP client. `HOSTED_MCP_URL` defaults to `https://uefnmcp.com/mcp`. Sign in once via the system browser; `HOSTED_MCP_KEY` is a CI/override. |
 
@@ -79,6 +80,7 @@ Every MCP tool, skill, and `client/` script is classified here. **CLIENT** stays
 | `skills/uefn-verse-naming` | HOSTED stub | `uefn-verse-naming` |
 | `skills/uefn-p4` | HOSTED stub | `uefn-p4` |
 | `skills/uefn-lore` | HOSTED stub | `uefn-lore` |
+| `skills/uefn-concept-mode` | HOSTED stub | `uefn-concept-mode` |
 
 Do not vendor VerseIsland skill packs here. Stubs stay accurate if the worker
 `list_skills` / `get_skill` tools are not live yet.
@@ -454,6 +456,7 @@ uefn-mcp/
     uefn-verse-naming/        # hosted stub — get_skill('uefn-verse-naming')
     uefn-p4/                  # hosted stub — get_skill('uefn-p4')
     uefn-lore/                # hosted stub — get_skill('uefn-lore')
+    uefn-concept-mode/        # hosted stub — get_skill('uefn-concept-mode')
 ```
 
 ---

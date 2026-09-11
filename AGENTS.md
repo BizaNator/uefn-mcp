@@ -259,6 +259,9 @@ APIs or playbooks from training data when hosted tools exist.
 Before inventing asset names or Content folder paths → `get_skill('uefn-asset-org')`.
 Before inventing Verse identifiers → `get_skill('uefn-verse-naming')`.
 Depot / sync / checkout → `get_skill('uefn-p4')`. Submit stays human-gated.
+Concept / theme / GDD / Doc pack → `get_skill('uefn-concept-mode')` then
+`list_agent_types` / `write_design_doc` via `call_hosted_mcp`. Persist with
+`write_project_doc` under `Content/Docs/<slug>/` (`dryRun` first).
 Concept / theme / lore continuity → `get_skill('uefn-lore')` and `call_hosted_mcp` `search_lore` / `get_lore_entry`. Do not invent lore.
 
 ---
@@ -313,6 +316,7 @@ after sign-in. Playbook ids match `skills/` folder names.
 | [skills/uefn-verse-naming](skills/uefn-verse-naming/SKILL.md) | `uefn-verse-naming` | Verse identifier conventions |
 | [skills/uefn-p4](skills/uefn-p4/SKILL.md) | `uefn-p4` | Perforce depot / sync / checkout (submit human-gated) |
 | [skills/uefn-lore](skills/uefn-lore/SKILL.md) | `uefn-lore` | Lore / continuity (`search_lore` / `get_lore_entry`) |
+| [skills/uefn-concept-mode](skills/uefn-concept-mode/SKILL.md) | `uefn-concept-mode` | Concept → GDD / Doc pack (`list_agent_types` / `write_design_doc`) |
 
 If a skill would need server-only knowledge, stop and use the hosted MCP
 instead of writing it here.

@@ -104,6 +104,26 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
     assert.match(read('scripts/smoke.js'), /'p4'/);
   });
 
+  it('LOOKUP ORDER routes concept / theme / GDD to get_skill(uefn-concept-mode) then write_design_doc', () => {
+    assert.match(serverJs, /get_skill\('uefn-concept-mode'\)/);
+    assert.match(serverJs, /Concept \/ theme \/ GDD \/ Doc pack/);
+    assert.match(serverJs, /list_agent_types \/ write_design_doc/);
+    assert.match(serverJs, /write_project_doc/);
+    assert.match(serverJs, /server\.tool\(\s*'write_project_doc'/);
+
+    const agents = read('AGENTS.md');
+    assert.match(agents, /get_skill\('uefn-concept-mode'\)/);
+    assert.match(agents, /list_agent_types` \/ `write_design_doc/);
+    assert.match(agents, /write_project_doc/);
+
+    const connect = read('scripts/print-mcp-config.mjs');
+    assert.match(connect, /get_skill\('uefn-concept-mode'\)/);
+    assert.match(connect, /list_agent_types \/ write_design_doc/);
+    assert.match(connect, /write_project_doc/);
+
+    assert.match(read('scripts/smoke.js'), /'write_project_doc'/);
+  });
+
   it('LOOKUP ORDER routes concept / theme / lore to get_skill(uefn-lore) and hosted search_lore', () => {
     assert.match(serverJs, /get_skill\('uefn-lore'\)/);
     assert.match(serverJs, /Concept \/ theme \/ lore continuity/);
@@ -192,6 +212,7 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
       ['skills/uefn-verse-naming/SKILL.md', 'uefn-verse-naming'],
       ['skills/uefn-p4/SKILL.md', 'uefn-p4'],
       ['skills/uefn-lore/SKILL.md', 'uefn-lore'],
+      ['skills/uefn-concept-mode/SKILL.md', 'uefn-concept-mode'],
     ];
     for (const [rel, id] of hosted) {
       const text = read(rel);
