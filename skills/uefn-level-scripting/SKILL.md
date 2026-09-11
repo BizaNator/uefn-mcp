@@ -94,33 +94,26 @@ r = unreal.Rotator(); r.set_editor_property("yaw", 37.0)
 
 ## 3. Wiring Verse `@editable` object references
 
-**`savedActor` writes work through the plain Python relay.** Epic's MCP is only needed to
-*discover* the mangled property name — not to perform the write. (Earlier guidance implied the
-write required Epic's `ObjectTools`; it does not.)
+For object-typed `@editable`s (`button_device`, `trigger_device`, …) call
+`bind_verse_editable_reference` / `inspect_verse_editable_reference`. Do not
+hand-walk `savedActor`, Epic `ObjectTools`, or `SetDeviceProperty` with actor
+paths. Full rule: `epic-valkyrie-mcp` skill §3.
 
-```python
-inner = unreal.find_object(None, f"{ACTOR_PATH}.{verse_class}_0")
-prop  = unreal.find_object(inner, "__verse_0x4E42AABD_StartButton")
-prop.set_editor_property("savedActor", target_actor)
-```
+Do not trust `GetDeviceProperties` as confirmation — it returns the property's
+own refPath, not the bound target.
 
-### Getting the mangled `__verse_0xHASH_Name`
+### Limits those tools do not cover
 
-`DeviceToolset.GetDeviceProperties` returns it inside the property's `refPath`. If the MCP client
-is disconnected, drive the editor's MCP server over plain HTTP — see the `epic-valkyrie-mcp`
-skill for the curl handshake.
-
-### Three traps
-
-- **`savedActor` accepts ANY actor.** A wrong-class wiring succeeds and reads back correctly, then
-  does nothing at runtime. **Verify by CLASS**, never by "the set worked."
-- **Another Verse device is not wired via `savedActor`.** Assign the other device's *inner object*
-  (`ember_bank_device_0`) directly. For these, `GetDeviceProperties` returns the **target** path,
-  not the property path — inconsistent with actor-typed properties, and confusing on first read.
-- **Array `@editable`s cannot be wired programmatically at all.** Elements are instanced
-  subobjects, the array starts empty, and there is no API to grow it. **Details panel only.**
-  Plan for this: name generated actors predictably (`Arena_Flower_01`…`10`) so the manual pass is
-  quick.
+- **Another Verse device is not a `savedActor` hop** (`bank : ember_bank_device`).
+  Bind/inspect do **not** handle this. Assign the other device's *inner object*
+  (`ember_bank_device_0`) directly. `GetDeviceProperties` returns the **target**
+  path, not the property path — easy to misread as already wired.
+- **Array `@editable`s cannot be wired programmatically.** Elements are instanced
+  subobjects, the array starts empty, and there is no API to grow it. **Details
+  panel only.** Name generated actors predictably (`Arena_Flower_01`…`10`) so
+  the manual pass is quick.
+- **Nested Verse structs inside an array do not read cleanly.** `Print()` and
+  read the editor log.
 
 ### A Verse device actor's internal class name is misleading
 
@@ -210,6 +203,7 @@ the wiring graph.
 - [ ] `modify()` called before every property/transform change
 - [ ] `save_packages(..., only_dirty=False)` — not `save_editor` alone
 - [ ] `.uasset` mtimes on disk match the number of actors touched
-- [ ] Every `savedActor` verified by **class**, not by "the set returned"
+- [ ] Object-typed `@editable`s via `bind_verse_editable_reference`; confirm with
+      `inspect_verse_editable_reference` (not `GetDeviceProperties`)
 - [ ] Array `@editable`s handed to a human with predictable actor names
 - [ ] Old positions and the revert delta printed before any bulk move

@@ -94,49 +94,65 @@ feed straight back into other tools.
 
 ---
 
-## 3. Wiring a Verse `@editable` — the big one
+## 3. Wiring a Verse `@editable` — use the tools
 
-Setting a Verse `@editable` object reference was previously impossible from the editor
-Python API. It is now scriptable, but **not** the obvious way.
+For **object-typed** `@editable`s (`button_device`, `trigger_device`, …) call the
+uefn-mcp tools. Do **not** DIY `savedActor` / `ObjectTools.set_properties` /
+`SetDeviceProperty` with actor paths, and do **not** treat Epic MCP as the
+discovery-then-write loop.
 
-`DeviceToolset.SetDeviceProperty` DOES see `@editable`s (camelCase, e.g. `surgeButton`), and
-scalars work directly:
+    bind_verse_editable_reference     write + independent read-back + level save
+    inspect_verse_editable_reference  read what is actually bound (read-only)
 
-    SetDeviceProperty(device, "barMax", "400")     # ints/floats: fine
+    bind_verse_editable_reference
+      field: "surgeButton"            # camelCase @editable name
+      deviceLabel: "MyHudDevice"      # or devicePath
+      targetLabel: "StartButton"      # or targetPath
+      expectedTargetClass: "/CreativeCoreDevices/Device_Button_V2.Device_Button_V2_C"
+      # required unless the wrapper is trigger_device (only built-in mapping)
 
-But passing an actor path to an object-typed `@editable` fails:
+    inspect_verse_editable_reference
+      field: "surgeButton"
+      deviceLabel: "MyHudDevice"
 
-    "<actor path> is not valid button_device for property '__verse_0xHASH_SurgeButton'"
+Confirm with `inspect_verse_editable_reference` (or the bind tool's
+`verified_by_readback` / `savedActor_after`). **Do not trust
+`DeviceToolset.GetDeviceProperties` as confirmation** — it returns the
+property's own refPath, not the bound target, so an empty field looks wired.
 
-**Because the `@editable` is an INSTANCED SUBOBJECT, not a pointer.** Its only field is
-`savedActor`. The working pattern:
+`trigger_device` is the only wrapper with a built-in target-class mapping.
+Every other CreativeCore wrapper needs `expectedTargetClass` (subclass-checked).
+The bind is idempotent and refuses to replace a *different* existing assignment
+unless `force=true`.
 
-    ObjectTools.set_properties
-      instance: ".../VerseDevice_C_UAID_xxx.<verse_device>_0.__verse_0xHASH_<PropName>"
-      values:   {"savedActor":{"refPath":".../Device_Button_V2_C_UAID_yyy"}}
-      -> true
+### Why the tools exist (not a cookbook)
 
-### How to find the mangled name
+An object-typed `@editable` is an **instanced subobject**, not a pointer. Its
+writable field is `savedActor`. That is why
+`SetDeviceProperty(device, "surgeButton", "<actor path>")` always fails with
+`"<path> is not valid button_device for property '__verse_0xHASH_…'"`. The
+tools resolve the wrapper, set `savedActor` in a transaction, and re-read it
+through a different call. You do not need the mangled `__verse_0xHASH_` name.
 
-1. `DeviceToolset.ListDeviceProperties(device)` → every `@editable` in camelCase.
-2. `DeviceToolset.GetDeviceProperties(device, ["surgeButton"])` → returns **the property's
-   own refPath**, which contains the `__verse_0xHASH_Name` form. It does NOT return the
-   target — that misleads at first read.
-3. `ObjectTools.list_properties(<subobject>)` → confirms the single `savedActor` field.
+### Known limits (tools do not cover these)
 
-**Read an ALREADY-WIRED `@editable` first and copy its shape.** That is what cracked this.
-
-Verify independently through uefn-mcp's Python relay:
-
-    inner = unreal.find_object(hud_actor, "<verse_device>_0")
-    prop  = unreal.find_object(inner, "__verse_0xHASH_SurgeButton")
-    prop.get_editor_property("savedActor").get_actor_label()
-
-### Known limit
-
-**Nested Verse structs inside an array do NOT read.** For `shop_entry_5` inside
-`[]shop_entry`, `list_properties` reports `cost` but `get_properties` refuses it. Workaround:
-add a `Print()` to the Verse and read the value at runtime from the editor log.
+- **Scalars** (`int` / `float` / `bool`) still set fine via
+  `DeviceToolset.SetDeviceProperty` — `barMax` / `"400"`. Do not use bind/inspect
+  for those.
+- **Nested Verse structs inside an array still do not read cleanly.** For
+  `shop_entry_5` inside `[]shop_entry`, `list_properties` reports `cost` but
+  `get_properties` refuses it. Bind/inspect do not help. Workaround: `Print()`
+  the value and read the editor log.
+- **Verse-device-typed properties** (`bank : ember_bank_device`) are a different
+  shape: no `savedActor` hop — you assign the other device's inner object
+  (`ember_bank_device_0`) directly. `bind_verse_editable_reference` /
+  `inspect_verse_editable_reference` do **not** handle this (they assume a
+  CreativeCore `savedActor` wrapper and require an Actor target).
+  `GetDeviceProperties` on these returns the **target** path, not the property
+  path — easy to misread as "already wired."
+- A Verse device actor's internal class name is `Device_Volume_C_UAID_...`
+  (volume base). A path that looks like a volume device is your Verse device.
+  Do not "fix" it.
 
 ### Also in DeviceToolset
 
@@ -147,34 +163,25 @@ add a `Print()` to the Verse and read the value at runtime from the editor log.
 
 Prefer `PlaceDevice` over raw actor spawning — it goes through the device factory.
 
----
+### Appendix — internals / debugging only
 
-### CORRECTION (2026-09): the WRITE does not need Epic's MCP
+Skip this unless a tool failed and you are diagnosing *why*. Do not start here.
 
-`savedActor` can be set through uefn-mcp's plain Python relay:
-
-    inner = unreal.find_object(None, f"{ACTOR_PATH}.{verse_class}_0")
-    prop  = unreal.find_object(inner, "__verse_0x4E42AABD_StartButton")
-    prop.set_editor_property("savedActor", target_actor)
-
-Epic's MCP is needed only to **discover** the mangled `__verse_0xHASH_Name`. Seven `@editable`s
-on a freshly placed device were wired this way in one pass, verified by reading each
-`savedActor` back and checking its CLASS.
-
-**Verse-device-typed properties behave differently again.** For a property typed as another Verse
-device (`bank : ember_bank_device`), `GetDeviceProperties` returns the **target** object path, not
-the property path — the opposite of actor-typed properties, and easy to misread as "already
-wired" or "wired to the wrong thing". Assign the other device's inner object
-(`ember_bank_device_0`) directly; there is no `savedActor` hop.
-
-**A Verse device actor's internal class name is `Device_Volume_C_UAID_...`** because Verse devices
-are built on a volume base. A path that appears to point into a volume device is really pointing
-into your Verse device. Do not "fix" it.
+The wrapper path looks like
+`<VerseDevice_C>.<verse_device>_0.__verse_0xHASH_<PropName>`; its only field is
+`savedActor`. `ListDeviceProperties` lists camelCase names;
+`GetDeviceProperties` embeds the mangled name in the property's **own**
+refPath (not the target). `ObjectTools.set_properties` / a relay
+`set_editor_property("savedActor", target)` can write the same field the bind
+tool writes — that is the implementation, not the agent workflow. Raw
+`savedActor` writes accept any actor; the bind tool subclass-checks so a
+wrong-class wiring does not silently no-op at runtime.
 
 ## 4a. Driving Epic's MCP over raw HTTP when the client is disconnected
 
 The MCP *client* dropping does not mean the server is gone. The editor keeps serving on its port,
-and it is reachable with curl — which rescued a whole wiring session.
+and it is reachable with curl. This is for Epic toolsets when the client is down — not a
+substitute for `bind_verse_editable_reference`.
 
     # 1. handshake; keep the session id
     SID=$(curl -sS -D - -o /dev/null -X POST http://127.0.0.1:8010/mcp       -H "Content-Type: application/json"       -H "Accept: application/json, text/event-stream"       -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"probe","version":"1"}}}'       | grep -i "^Mcp-Session-Id:" | tr -d '' | awk '{print $2}')
@@ -191,7 +198,8 @@ and it is reachable with curl — which rescued a whole wiring session.
 Notes that cost time:
 
 - **Send `notifications/initialized`** or tool calls are ignored.
-- Responses are **double-escaped JSON in a text block**. For a mangled name, skip parsing:
+- Responses are **double-escaped JSON in a text block**. If you are debugging a
+  wrapper path (§3 appendix only), skip parsing:
   `grep -o "__verse_0x[0-9A-F]*_[A-Za-z]*"`.
 - Write request bodies with `--data-binary @file` from a directory you own. Git Bash `/tmp` is
   **not** visible to Windows Python, so a file written there cannot be read back by a Python
@@ -285,7 +293,7 @@ experimental Ability System layer had to be ripped out for a cook failure.
 | Verse compile / build errors | **uefn-mcp** (`compile_project`, Verse Workflow Server :1962) |
 | Arbitrary editor Python, bulk asset ops | **uefn-mcp** (`run_editor_python`, relay :8765) |
 | Place a device | either — Epic's `PlaceDevice` goes through the device factory |
-| **Wire a Verse `@editable`** | **uefn-mcp relay** for the write; **Epic** only to discover the mangled name (§3) |
+| **Wire a Verse `@editable`** | **uefn-mcp** `bind_verse_editable_reference` / `inspect_verse_editable_reference` (§3). Do not DIY via Epic `ObjectTools` or `SetDeviceProperty` with actor paths. |
 | **UMG widget tree edits** | **Epic** (`UMGToolSet`) |
 | **Start/stop a playtest** | **Epic** (`SessionToolset`) |
 | Push changes | either |
@@ -332,4 +340,4 @@ not a dead editor.
 | "Validation failed" naming nothing | Dangling `@editable` after deleting a wired actor |
 | No runtime output from a device | It has no `Print()` calls |
 | Widget shows a stale value | Read the TREE first (§4) |
-| `is not valid <type> for property` | Use the `savedActor` subobject route (§3) |
+| `is not valid <type> for property` | `bind_verse_editable_reference` — `SetDeviceProperty` cannot take an actor path (§3) |
