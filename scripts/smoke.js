@@ -145,13 +145,18 @@ const EXPECTED_TOOLS = [
   'write_project_doc',
   'p4',
   'client_status',
+  'list_toolsets',
+  'get_toolset',
+  'enable_toolset',
 ];
 
 try {
   const { createUeFnMcpServer } = await import(pathToFileURL(join(ROOT, 'src/server.js')).href);
   const { Client } = await import('@modelcontextprotocol/sdk/client/index.js');
   const { InMemoryTransport } = await import('@modelcontextprotocol/sdk/inMemory.js');
-  const server = createUeFnMcpServer();
+  // Full surface: VISL-450 default is a small core + named toolsets.
+  // Smoke still proves every tool registers when the dump is restored.
+  const server = createUeFnMcpServer({ toolsets: 'all' });
 
   // Connect via InMemoryTransport and list tools
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();

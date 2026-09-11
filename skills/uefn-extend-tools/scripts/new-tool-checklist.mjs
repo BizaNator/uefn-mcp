@@ -15,6 +15,7 @@ const tool = checkIdx >= 0 ? argv[checkIdx + 1] : '';
 const files = [
   'src/<tool-file>.js          — implementation',
   'src/server.js               — server.tool(...) registration',
+  'src/toolsets.js             — CORE_TOOLS or a named group (VISL-450)',
   'scripts/smoke.js            — EXPECTED_TOOLS entry',
   'test/<tool>.test.js         — unit test when logic is non-trivial',
   'README.md                   — MCP tools table (CLIENT vs SERVER)',
@@ -33,8 +34,10 @@ if (!tool) process.exit(0);
 
 const server = readFileSync(join(ROOT, 'src', 'server.js'), 'utf8');
 const smoke = readFileSync(join(ROOT, 'scripts', 'smoke.js'), 'utf8');
+const toolsets = readFileSync(join(ROOT, 'src', 'toolsets.js'), 'utf8');
 const inServer = new RegExp(`server\\.tool\\(\\s*'${tool}'`).test(server);
 const inSmoke = new RegExp(`'${tool}'`).test(smoke);
+const inToolsets = new RegExp(`'${tool}'`).test(toolsets);
 if (!inServer) {
   console.error(`MISSING: server.tool('${tool}') in src/server.js`);
   process.exit(1);
@@ -43,4 +46,8 @@ if (!inSmoke) {
   console.error(`MISSING: '${tool}' in scripts/smoke.js EXPECTED_TOOLS`);
   process.exit(1);
 }
-process.stdout.write(`OK: ${tool} is registered and listed in smoke.\n`);
+if (!inToolsets) {
+  console.error(`MISSING: '${tool}' in src/toolsets.js (CORE_TOOLS or a named group)`);
+  process.exit(1);
+}
+process.stdout.write(`OK: ${tool} is registered, classified, and listed in smoke.\n`);

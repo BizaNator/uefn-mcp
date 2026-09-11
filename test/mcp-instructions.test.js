@@ -53,6 +53,8 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
     assert.match(serverJs, /search_digest \/ get_symbol/);
     assert.match(serverJs, /Mutating editor \/ place \/ bind \/ compile/);
     assert.match(serverJs, /do NOT invent Verse APIs or playbooks/);
+    assert.match(serverJs, /Prefer list_toolsets before/);
+    assert.match(serverJs, /inventing Python/);
     assert.match(serverJs, /DEFAULT first hop for how-to \/ examples \/ skills/);
     assert.match(serverJs, /Use list_skills \/ get_skill for hosted playbooks/);
 

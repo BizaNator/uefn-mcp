@@ -56,6 +56,7 @@ Every MCP tool, skill, and `client/` script is classified here. **CLIENT** stays
 | `write_project_doc` | CLIENT | **VISL-453** persist a hosted `write_design_doc` markdown pack under `UEFN_CONTENT_ROOT/Docs/<slug>/`. Creates dirs, writes only `.md`, no path escape. Prefer `dryRun`. |
 | `client_status` | CLIENT | Setup-skill verification packed as a tool. Includes `update` (behind `origin/main`, VISL-444). |
 | `search_hosted_kb` `call_hosted_mcp` | SERVER client | **VISL-128 / VISL-432** HTTP client. `HOSTED_MCP_URL` defaults to `https://uefnmcp.com/mcp`. Sign in once via the system browser; `HOSTED_MCP_KEY` is a CI/override. |
+| `list_toolsets` `get_toolset` `enable_toolset` | CLIENT | **VISL-450** always-on core + named groups (`verse`, `scene`, `skeletal`, `ui`, `digests`, `hosted`, `epic-peer`, `concept`, `p4`, `session`). `enable_toolset` uses MCP SDK `RegisteredTool.enable()` + `tools/list_changed` (real enable, not Epic empty-until-get_tools). `write_project_doc` lives in `concept`. `UEFN_MCP_TOOLSETS=all` restores the flat dump. Hosted worker toolsets out of scope. |
 
 ### Skills
 
@@ -428,6 +429,7 @@ uefn-mcp/
   install.cmd                 # Thin wrapper for install.ps1
   index.js                    # stdio entry — createUeFnMcpServer()
   src/server.js               # All MCP tool registration
+  src/toolsets.js             # VISL-450 named groups + always-on core
   src/digest-db.js            # Node wrapper → client/local_digest_db.py
   src/hosted-mcp-client.js    # Thin Streamable HTTP *client* to hosted /mcp
   src/hosted-mcp-oauth.js     # VISL-432 first-run OAuth 2.1 + PKCE + token store

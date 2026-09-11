@@ -85,6 +85,12 @@ import {
 import { searchHostedKb, callHostedMcp, hostedHintsForCompileErrors } from './hosted-mcp-client.js';
 import { clientStatus } from './client-status.js';
 import { launchEditor } from './launch-editor.js';
+import {
+  applyToolsetVisibility,
+  describeToolset,
+  enableToolsetOnServer,
+  listToolsetCatalog,
+} from './toolsets.js';
 import { runP4 } from './p4.js';
 import { writeProjectDoc } from './write-project-doc.js';
 
@@ -102,8 +108,12 @@ async function runEditorTool(code, timeoutSec = 40) {
   }
 }
 
-/** Build the stdio MCP server. Exported so smoke tests register the real surface. */
-export function createUeFnMcpServer() {
+/** Build the stdio MCP server. Exported so smoke tests register the real surface.
+ * @param {{ toolsets?: 'all' | string | string[] }} [options]
+ *   toolsets: 'all' lists every tool (also UEFN_MCP_TOOLSETS=all). Default is
+ *   the always-on core; call list_toolsets / enable_toolset for named groups.
+ */
+export function createUeFnMcpServer(options = {}) {
 const server = new McpServer(
   {
     name: 'uefn-mcp',
@@ -111,21 +121,33 @@ const server = new McpServer(
   },
   {
     instructions: `
-uefn-mcp drives a LIVE UEFN editor (stdio, this machine). If the editor is closed,
-launch_editor opens the island (wraps client/relaunch_editor.ps1; a PID is not
-success — it waits until :1962 / :8765 listen). Then: log/build
-tools (get_verse_errors, get_build_status, compile_project, push_verse_changes,
-watch_build, get_runtime_errors, get_session_diagnostics, get_log_tail), scene/actor tools
-(list_level_actors, get_actor_details, place_device, place_verse_device, place_prop, set_actor_transform,
-set_actor_property, delete_actor, duplicate_actor, set_actor_folder, get_scene_graph,
-check_validation, list_assets, list_device_classes, save_editor, spawn_actor_class),
-the run_editor_python relay (full 'unreal' Python API on the game thread), cu_*
-computer-use tools (screenshot/click/move/type/key/hotkey/drag) for anything only
-reachable through the UI, local digest SQLite (search_digest, get_symbol,
-list_members, list_modules, validate_symbol, list_devices, query_digest_sql),
-read-only p4 (info / opened / where / sync-preview / status; never submit), and
-hosted KB via search_hosted_kb / call_hosted_mcp on THIS same process (OAuth to
-https://uefnmcp.com/mcp). Do not add a second mcpServers entry for uefnmcp.com.
+uefn-mcp drives a LIVE UEFN editor (stdio, this machine). A small always-on
+core stays listed (client_status, launch_editor, ping_editor, compile_project,
+search_digest / get_symbol, search_hosted_kb / call_hosted_mcp, place_device /
+place_verse_device / place_prop, select_actors / get_selected_actors,
+bind_verse_editable_reference / inspect_verse_editable_reference, plus
+list_toolsets / get_toolset / enable_toolset). Call list_toolsets before
+inventing Python or assuming a tool is missing. enable_toolset(id) uses the
+MCP SDK RegisteredTool.enable() + tools/list_changed (real enable — not a
+catalog-only stub, not Epic empty-until-get_tools). get_toolset(id) returns
+names + descriptions without enabling. Groups: verse, scene, skeletal, ui,
+digests, hosted, epic-peer, concept, p4, session. Hosted worker toolsets are out of
+scope. UEFN_MCP_TOOLSETS=all restores the flat dump.
+
+If the editor is closed, launch_editor opens the island (wraps
+client/relaunch_editor.ps1; a PID is not success — it waits until :1962 / :8765
+listen). Named groups cover log/build (get_verse_errors, get_build_status,
+push_verse_changes, watch_build, get_runtime_errors, get_session_diagnostics,
+get_log_tail), scene/actor tools (list_level_actors, get_actor_details,
+set_actor_transform, set_actor_property, delete_actor, duplicate_actor,
+set_actor_folder, get_scene_graph, check_validation, list_assets,
+list_device_classes, save_editor, spawn_actor_class), the run_editor_python
+relay (full 'unreal' Python API on the game thread — enable verse first; do
+not invent Python because it is hidden), cu_* computer-use tools, local digest
+SQLite extras, read-only p4 (info / opened / where / sync-preview / status;
+never submit), and hosted KB via search_hosted_kb / call_hosted_mcp on THIS
+same process (OAuth to https://uefnmcp.com/mcp). Do not add a second
+mcpServers entry for uefnmcp.com.
 Hosted playbooks (when list_skills / get_skill are on that same surface):
 call_hosted_mcp with tool list_skills or get_skill (ids match skills/ folder
 names: epic-valkyrie-mcp, uefn-verse-pitfalls, uefn-level-scripting,
@@ -135,7 +157,8 @@ uefn-lore, uefn-concept-mode). Local install skills stay in this checkout
 parallel flows.
 
 LOOKUP ORDER — call tools in this order; do NOT invent Verse APIs or playbooks
-from training data when hosted tools exist:
+from training data when hosted tools exist. Prefer list_toolsets before
+inventing Python:
 - How-to / guides / pitfalls / UI / scene recipes / "find verse example" /
   semantic questions → search_hosted_kb and/or call_hosted_mcp with list_skills /
   get_skill FIRST (sign-in once via browser).
@@ -1375,5 +1398,42 @@ server.tool(
   }
 );
 
-  return server;
+// VISL-450 — meta toolsets (always-on). Registered last so applyToolsetVisibility
+// can see the full map. SDK RegisteredTool.enable() hides non-core groups.
+server.tool(
+  'list_toolsets',
+  'CLIENT: catalog of named MCP toolsets (id, title, when_to_use, tool count, enabled). Always-on. Call this before inventing Python or assuming a tool is missing. Then enable_toolset(id) or get_toolset(id). Not Epic empty-until-get_tools — core compile/digest/hosted/place/bind stay visible. Hosted worker toolsets out of scope.',
+  {},
+  async () => {
+    const result = listToolsetCatalog(server);
+    return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
+  }
+);
+
+server.tool(
+  'get_toolset',
+  'CLIENT: names + descriptions (+ inputSchema) for one toolset without enabling it. Discovery only. Use enable_toolset to register the group via MCP SDK enable + tools/list_changed. id=all lists every registered tool.',
+  {
+    id: z.string().describe('Toolset id from list_toolsets (verse, scene, skeletal, ui, digests, hosted, epic-peer, concept, p4, session, core) or "all"'),
+  },
+  async ({ id }) => {
+    const result = describeToolset(id, server);
+    return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }], isError: !result.ok };
+  }
+);
+
+server.tool(
+  'enable_toolset',
+  'CLIENT: enable one named toolset (or id=all). Uses MCP SDK RegisteredTool.enable() so those tools appear in the next tools/list (list_changed). Returns which tools became available plus descriptions and inputSchema. Core is already on. Empty groups (skeletal, hosted, epic-peer) return hosted pointers. Hosts that ignore list_changed should call list_tools again.',
+  {
+    id: z.string().describe('Toolset id from list_toolsets, or "all" to list every registered tool'),
+  },
+  async ({ id }) => {
+    const result = enableToolsetOnServer(server, id);
+    return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }], isError: !result.ok };
+  }
+);
+
+applyToolsetVisibility(server, options);
+return server;
 }

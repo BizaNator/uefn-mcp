@@ -28,12 +28,14 @@ the hosted tool name and call it remotely after OAuth.
    `src/get-project-info.js`, `src/digest-db.js`). Keep I/O injectable for tests.
 2. **Register** in `src/server.js` with `server.tool(name, description, zod, handler)`.
    Description must say CLIENT vs REMOTE CLIENT.
-3. **List** the name in `EXPECTED_TOOLS` in `scripts/smoke.js`.
-4. **Test** — `test/<name>.test.js` or extend an existing file. Run
+3. **Classify** the name in [src/toolsets.js](../../src/toolsets.js) (`CORE_TOOLS`
+   or a named group). Default connect only lists the always-on core.
+4. **List** the name in `EXPECTED_TOOLS` in `scripts/smoke.js`.
+5. **Test** — `test/<name>.test.js` or extend an existing file. Run
    `npm run test:unit` and `npm run smoke:offline`.
-5. **Document** one row in [README.md](../../README.md) “MCP tools” and, if
+6. **Document** one row in [README.md](../../README.md) “MCP tools” and, if
    agents need a procedure, a skill under `skills/` (client-only).
-6. **Do not** change `index.js` off `StdioServerTransport` unless a ticket
+7. **Do not** change `index.js` off `StdioServerTransport` unless a ticket
    explicitly adds opt-in Streamable HTTP server mode (VISL-440 gap).
 
 Checklist script (prints the files to touch; optional `--check <toolName>`):
