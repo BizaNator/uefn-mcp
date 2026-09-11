@@ -19,8 +19,9 @@ uefn-mcp gives an agent two live channels into a **running** UEFN editor:
   (Details panel, menus, dropdowns), and UEFN's Slate UI is not Win32/UIAutomation-accessible.
   The bridge is a separate, non-UEFN process running in the interactive desktop session that
   captures the full screen and injects OS mouse/keyboard via pyautogui — needed for the
-  GUI-only steps with no API path (Build Verse Code, publish/version code, @editable
-  device-ref wiring).
+  GUI-only steps with no API path (Build Verse Code, publish/version code).
+  Object-typed `@editable` device refs use `bind_verse_editable_reference` /
+  `inspect_verse_editable_reference` — not CU Details-panel clicking.
 
 Work one step at a time; confirm with the user before changing their project files.
 
