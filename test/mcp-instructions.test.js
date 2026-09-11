@@ -104,6 +104,33 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
     assert.match(read('scripts/smoke.js'), /'p4'/);
   });
 
+  it('LOOKUP ORDER routes concept / theme / lore to get_skill(uefn-lore) and hosted search_lore', () => {
+    assert.match(serverJs, /get_skill\('uefn-lore'\)/);
+    assert.match(serverJs, /Concept \/ theme \/ lore continuity/);
+    assert.match(serverJs, /search_lore \/ get_lore_entry/);
+    assert.match(serverJs, /Do not invent lore/);
+
+    const agents = read('AGENTS.md');
+    assert.match(agents, /get_skill\('uefn-lore'\)/);
+    assert.match(agents, /Concept \/ theme \/ lore continuity/);
+    assert.match(agents, /search_lore` \/ `get_lore_entry/);
+    assert.match(agents, /Do not invent lore/);
+
+    const connect = read('scripts/print-mcp-config.mjs');
+    assert.match(connect, /get_skill\('uefn-lore'\)/);
+    assert.match(connect, /search_lore \/ get_lore_entry/);
+    assert.match(connect, /Do not invent lore/);
+
+    const stub = read('skills/uefn-lore/SKILL.md');
+    assert.match(stub, /get_skill\('uefn-lore'\)/);
+    assert.match(stub, /LoreGUI is Biloxi's Lore VCS desktop GUI/);
+    assert.match(stub, /lore-mcp/);
+    assert.match(stub, /public docs \+ verseisland knowledge cards allowlist/);
+    assert.match(stub, /search_lore/);
+    assert.match(stub, /get_lore_entry/);
+    assert.match(stub, /Do not invent lore/);
+  });
+
   it('scene-building skill is a hosted stub, not a local playbook', () => {
     assert.match(sceneSkill, /get_skill\('uefn-scene-building'\)/);
     assert.match(sceneSkill, /list_skills/);
@@ -164,6 +191,7 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
       ['skills/uefn-asset-org/SKILL.md', 'uefn-asset-org'],
       ['skills/uefn-verse-naming/SKILL.md', 'uefn-verse-naming'],
       ['skills/uefn-p4/SKILL.md', 'uefn-p4'],
+      ['skills/uefn-lore/SKILL.md', 'uefn-lore'],
     ];
     for (const [rel, id] of hosted) {
       const text = read(rel);

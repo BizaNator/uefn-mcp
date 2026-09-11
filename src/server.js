@@ -128,9 +128,10 @@ https://uefnmcp.com/mcp). Do not add a second mcpServers entry for uefnmcp.com.
 Hosted playbooks (when list_skills / get_skill are on that same surface):
 call_hosted_mcp with tool list_skills or get_skill (ids match skills/ folder
 names: epic-valkyrie-mcp, uefn-verse-pitfalls, uefn-level-scripting,
-uefn-scene-building, UI, uefn-asset-org, uefn-verse-naming, uefn-p4). Local
-install skills stay in this checkout (uefn-mcp-setup, uefn-digest-search,
-uefn-extend-tools). Do not invent parallel flows.
+uefn-scene-building, UI, uefn-asset-org, uefn-verse-naming, uefn-p4,
+uefn-lore). Local install skills stay in this checkout
+(uefn-mcp-setup, uefn-digest-search, uefn-extend-tools). Do not invent
+parallel flows.
 
 LOOKUP ORDER — call tools in this order; do NOT invent Verse APIs or playbooks
 from training data when hosted tools exist:
@@ -140,6 +141,8 @@ from training data when hosted tools exist:
 - Before inventing asset names or Content folder paths → get_skill('uefn-asset-org').
 - Before inventing Verse identifiers → get_skill('uefn-verse-naming').
 - Depot / sync / checkout → get_skill('uefn-p4'). Submit stays human-gated.
+- Concept / theme / lore continuity → get_skill('uefn-lore') and call_hosted_mcp
+  search_lore / get_lore_entry. Do not invent lore.
 - Exact existence / signature on THIS editor → search_digest / get_symbol /
   local digest SQL (query_digest_sql).
 - Mutating editor / place / bind / compile → local tools.
@@ -1263,7 +1266,7 @@ server.tool(
 
 server.tool(
   'call_hosted_mcp',
-  'DEFAULT first hop for how-to / examples / skills. REMOTE CLIENT: forward one tool call to the hosted /mcp (defaults to https://uefnmcp.com/mcp). Use list_skills / get_skill for hosted playbooks (id matching a skills/ folder name). First call signs in via the system browser; HOSTED_MCP_KEY is a CI/override. Use for corpus tools that must not be implemented here. Cloud-only (no local UEFN) is optional/advanced.',
+  'DEFAULT first hop for how-to / examples / skills. REMOTE CLIENT: forward one tool call to the hosted /mcp (defaults to https://uefnmcp.com/mcp). Use list_skills / get_skill for hosted playbooks (id matching a skills/ folder name). Use search_lore / get_lore_entry for lore continuity (do not invent lore). First call signs in via the system browser; HOSTED_MCP_KEY is a CI/override. Use for corpus tools that must not be implemented here. Cloud-only (no local UEFN) is optional/advanced.',
   {
     tool: z.string().describe('Hosted tool name'),
     args: z.record(z.string(), z.unknown()).optional().describe('Arguments for the hosted tool'),
