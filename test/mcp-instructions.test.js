@@ -29,7 +29,7 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
     assert.match(serverJs, /2\+ clean-compile cycles/);
     assert.match(serverJs, /spawn_actor_from_object/);
     assert.match(serverJs, /spawn_actor_from_class/);
-    assert.match(serverJs, /RESEARCH \(search_digest \/ search_hosted_kb\)/);
+    assert.match(serverJs, /RESEARCH \(search_hosted_kb \/ call_hosted_mcp/);
     assert.match(serverJs, /WRITE \(edit \.verse under Content\/Verse/);
     assert.match(serverJs, /BUILD \(compile_project or/);
     assert.match(serverJs, /CHECK \(get_verse_errors \/ get_build_status/);
@@ -43,6 +43,31 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
     assert.match(serverJs, /get_skill/);
     assert.match(serverJs, /Do not add a second mcpServers entry/);
     assert.match(serverJs, /no local embeddings/);
+  });
+
+  it('instructions put hosted KB + skills FIRST (LOOKUP ORDER)', () => {
+    assert.match(serverJs, /LOOKUP ORDER/);
+    assert.match(serverJs, /search_hosted_kb and\/or call_hosted_mcp with list_skills/);
+    assert.match(serverJs, /get_skill FIRST/);
+    assert.match(serverJs, /Exact existence \/ signature on THIS editor/);
+    assert.match(serverJs, /search_digest \/ get_symbol/);
+    assert.match(serverJs, /Mutating editor \/ place \/ bind \/ compile/);
+    assert.match(serverJs, /do NOT invent Verse APIs or playbooks/);
+    assert.match(serverJs, /DEFAULT first hop for how-to \/ examples \/ skills/);
+    assert.match(serverJs, /Use list_skills \/ get_skill for hosted playbooks/);
+
+    const agents = read('AGENTS.md');
+    assert.match(agents, /## LOOKUP ORDER/);
+    assert.match(agents, /list_skills` \/ `get_skill` FIRST/);
+
+    const digestSkill = read('skills/uefn-digest-search/SKILL.md');
+    assert.match(digestSkill, /LOOKUP ORDER/);
+    assert.match(digestSkill, /list_skills` \/ `get_skill`\) FIRST/);
+    assert.match(digestSkill, /DEFAULT first hop for how-to/);
+
+    const connect = read('scripts/print-mcp-config.mjs');
+    assert.match(connect, /LOOKUP ORDER:/);
+    assert.match(connect, /list_skills \/ get_skill\) FIRST/);
   });
 
   it('scene-building skill is a hosted stub, not a local playbook', () => {
