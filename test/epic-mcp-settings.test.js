@@ -223,13 +223,14 @@ describe('applyEpicEditorMcpSettings', () => {
 });
 
 describe('docs name the INI write', () => {
-  it('AGENTS / skill / SETUP no longer treat Editor Preferences as a manual-only step', () => {
+  it('AGENTS / SETUP no longer treat Editor Preferences as a manual-only step', () => {
     const agents = readFileSync(join(ROOT, 'AGENTS.md'), 'utf8');
-    const skill = readFileSync(join(ROOT, 'skills', 'epic-valkyrie-mcp', 'SKILL.md'), 'utf8');
     const setup = readFileSync(join(ROOT, 'client', 'SETUP.md'), 'utf8');
-    for (const text of [agents, skill, setup]) {
+    for (const text of [agents, setup]) {
       assert.match(text, /EditorPerProjectUserSettings\.ini/);
       assert.match(text, /ServerPortNumber/);
     }
+    const stub = readFileSync(join(ROOT, 'skills', 'epic-valkyrie-mcp', 'SKILL.md'), 'utf8');
+    assert.match(stub, /get_skill\('epic-valkyrie-mcp'\)/);
   });
 });

@@ -38,17 +38,21 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
   it('instructions describe current digest + hosted KB, not a second mcpServers entry', () => {
     assert.match(serverJs, /search_digest/);
     assert.match(serverJs, /search_hosted_kb/);
+    assert.match(serverJs, /call_hosted_mcp/);
+    assert.match(serverJs, /list_skills/);
+    assert.match(serverJs, /get_skill/);
     assert.match(serverJs, /Do not add a second mcpServers entry/);
     assert.match(serverJs, /no local embeddings/);
   });
 
-  it('scene-building skill prefers spawn_actor_from_object for bound VerseDevice_C', () => {
-    assert.match(sceneSkill, /spawn_actor_from_object/);
-    assert.match(sceneSkill, /DOES work/);
-    assert.match(sceneSkill, /VerseDevice_C/);
-    assert.match(sceneSkill, /PREFERRED relay method/);
-    assert.match(sceneSkill, /shared FORTNITE EDITOR content/);
-    assert.match(sceneSkill, /\/<ProjectName>\/\.\.\./);
+  it('scene-building skill is a hosted stub, not a local playbook', () => {
+    assert.match(sceneSkill, /get_skill\('uefn-scene-building'\)/);
+    assert.match(sceneSkill, /list_skills/);
+    assert.match(sceneSkill, /Do not invent parallel flows/);
+    assert.match(sceneSkill, /call_hosted_mcp/);
+    assert.match(sceneSkill, /teleport_player_to_viewport/);
+    assert.match(sceneSkill, /ensure_editor_keybinds/);
+    assert.doesNotMatch(sceneSkill, /PREFERRED relay method/);
     assert.doesNotMatch(
       sceneSkill,
       /not relay-spawnable \(`spawn_actor_from_class` rejects it; the generic/
@@ -88,7 +92,37 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
     assert.match(read('scripts/smoke.js'), /'place_verse_device'/);
     assert.match(read('scripts/smoke.js'), /'list_verse_devices'/);
     assert.match(read('src/place-verse-device.js'), /spawn_actor_from_object/);
-    assert.match(sceneSkill, /place_verse_device/);
+    assert.match(serverJs, /place_verse_device/);
+  });
+
+  it('hosted playbook stubs point at list_skills / get_skill by folder id', () => {
+    const hosted = [
+      ['skills/epic-valkyrie-mcp/SKILL.md', 'epic-valkyrie-mcp'],
+      ['skills/uefn-verse-pitfalls/SKILL.md', 'uefn-verse-pitfalls'],
+      ['skills/uefn-level-scripting/SKILL.md', 'uefn-level-scripting'],
+      ['skills/uefn-scene-building/SKILL.md', 'uefn-scene-building'],
+      ['skills/UI/SKILL.md', 'UI'],
+    ];
+    for (const [rel, id] of hosted) {
+      const text = read(rel);
+      assert.match(text, new RegExp(`get_skill\\('${id}'\\)`));
+      assert.match(text, /list_skills/);
+      assert.match(text, /Do not invent parallel flows/);
+      assert.match(text, /call_hosted_mcp/);
+      assert.ok(text.split('\n').length < 30, `${rel} should stay a short stub`);
+    }
+  });
+
+  it('local install skills stay full playbooks in this checkout', () => {
+    for (const rel of [
+      'skills/uefn-mcp-setup/SKILL.md',
+      'skills/uefn-digest-search/SKILL.md',
+      'skills/uefn-extend-tools/SKILL.md',
+    ]) {
+      const text = read(rel);
+      assert.doesNotMatch(text, /get_skill\('/);
+      assert.ok(text.split('\n').length > 40, `${rel} should remain a local playbook`);
+    }
   });
 
   it('launch_editor is a registered CLIENT tool wrapping relaunch_editor.ps1', () => {

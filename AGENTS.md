@@ -268,25 +268,31 @@ Skill: [skills/uefn-digest-search/SKILL.md](skills/uefn-digest-search/SKILL.md).
 
 ---
 
-## Skills — client only, no hosted pack
+## Skills — local install vs hosted playbooks
 
-`skills/` in this repo teach **public editor / install / digest** workflows.
-They are the secure distribution path for agent knowledge in this package:
+`skills/` here are either **local** (must work offline: install, digest, extend
+tools) or **hosted stubs** (when-to-use + `get_skill` pointer). Do not vendor
+VerseIsland playbook bodies in this package. Hosted KB / playbooks stay on
+`uefnmcp.com` behind OAuth; agents use `search_hosted_kb` / `call_hosted_mcp`
+after sign-in. Playbook ids match `skills/` folder names.
 
-- Checked into git, reviewable, no secrets.
-- They call tools this process already exposes.
-- They do **not** ship proprietary hosted/server skills, corpus prompts, or
-  Vectorize internals. Hosted KB stays on `uefnmcp.com` behind OAuth;
-  agents use `search_hosted_kb` / `call_hosted_mcp` after sign-in.
+**Local** (full playbook in this checkout):
 
 | Skill | Use |
 |-------|-----|
 | [skills/uefn-mcp-setup](skills/uefn-mcp-setup/SKILL.md) | Install, Connect, doctor |
 | [skills/uefn-digest-search](skills/uefn-digest-search/SKILL.md) | Local SQLite + SQL; hosted vector via OAuth |
 | [skills/uefn-extend-tools](skills/uefn-extend-tools/SKILL.md) | Add a CLIENT MCP tool |
-| [skills/uefn-scene-building](skills/uefn-scene-building/SKILL.md) | Live editor scene loop |
-| [skills/epic-valkyrie-mcp](skills/epic-valkyrie-mcp/SKILL.md) | Epic’s in-editor MCP (complementary) |
-| [skills/UI](skills/UI/SKILL.md) | Verse UI patterns |
+
+**Hosted** (stub only — `call_hosted_mcp` `list_skills` / `get_skill('<id>')`):
+
+| Skill | Hosted id | Use |
+|-------|-----------|-----|
+| [skills/epic-valkyrie-mcp](skills/epic-valkyrie-mcp/SKILL.md) | `epic-valkyrie-mcp` | Epic’s in-editor MCP (complementary) |
+| [skills/uefn-verse-pitfalls](skills/uefn-verse-pitfalls/SKILL.md) | `uefn-verse-pitfalls` | Verse compiler / API traps |
+| [skills/uefn-level-scripting](skills/uefn-level-scripting/SKILL.md) | `uefn-level-scripting` | Programmatic level edits |
+| [skills/uefn-scene-building](skills/uefn-scene-building/SKILL.md) | `uefn-scene-building` | Live editor scene loop |
+| [skills/UI](skills/UI/SKILL.md) | `UI` | Verse UI patterns |
 
 If a skill would need server-only knowledge, stop and use the hosted MCP
 instead of writing it here.
