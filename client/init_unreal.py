@@ -213,19 +213,32 @@ def _ensure_session_keybinds():
             "UnrealEditorFortnite", "Saved", "Config", "WindowsEditor",
             "EditorKeyBindings.ini",
         )
+        bak = ini + ".bak-pre-session-hotkeys"
         if not os.path.exists(ini):
-            print("init_unreal: keybinds ini not found (%s); skipping." % (ini,))
-            return
+            if os.path.exists(bak):
+                import shutil
+                shutil.copyfile(bak, ini)
+                print("init_unreal: restored EditorKeyBindings.ini from bak")
+            else:
+                os.makedirs(os.path.dirname(ini), exist_ok=True)
+                with open(ini, "w", encoding="utf-8", newline="\n") as f:
+                    f.write(";METADATA=(Diff=true, UseCommands=true)\n[UserDefinedChords]\n")
+                print("init_unreal: created empty EditorKeyBindings.ini")
         Q = "~Quote~"
-        # (BindingContext, CommandName, Key) — all Ctrl+Alt chords; command names
-        # verified against the 41.20 editor binary (MainFrame context, like the
-        # shipped SyncContent/F5 entry).
+        # (BindingContext, CommandName, Key) — all Ctrl+Alt chords.
+        # Session cmds: MainFrame (verified 41.20). Teleport Player To Viewport:
+        # ValkyrieTeleportPlayerViewport (verified 42.10 Common DLL) — toolbar
+        # context plus MainFrame fallback. Skip on BindingContext+CommandName
+        # pair (not CommandName alone) so the MainFrame fallback still installs
+        # when only the toolbar row exists.
         binds = [
             ("MainFrame", "PushChanges",   "F7"),
             ("MainFrame", "LaunchSession", "F9"),
             ("MainFrame", "ExitSession",   "F10"),
             ("MainFrame", "StartGame",     "F11"),
             ("MainFrame", "EndGame",       "F12"),
+            ("ValkyrieFortniteEditorToolbar", "ValkyrieTeleportPlayerViewport", "F8"),
+            ("MainFrame", "ValkyrieTeleportPlayerViewport", "F8"),
         ]
 
         def entry(ctx, cmd, idx, ctrl, alt, key):
@@ -246,10 +259,13 @@ def _ensure_session_keybinds():
         lines = content.rstrip("\n").split("\n")
         added = 0
         for ctx, cmd, key in binds:
-            if (Q + "CommandName" + Q + ":" + Q + cmd + Q) in content:
+            marker = (Q + "BindingContext" + Q + ":" + Q + ctx + Q + ","
+                      + Q + "CommandName" + Q + ":" + Q + cmd + Q)
+            if marker in content:
                 continue  # present (ours or a user rebind) — leave alone
             lines.append(entry(ctx, cmd, 0, True, True, key))
             lines.append(entry(ctx, cmd, 1, False, False, "None"))
+            content += marker
             added += 1
         if added:
             with open(ini, "w", encoding="utf-8", newline="\n") as f:

@@ -11,6 +11,9 @@
 // and assign the chord listed in DEFAULT_CHORDS (or override via env
 // UEFN_SESSION_HOTKEYS as JSON, e.g. {"start_game":["ctrl","alt","f11"]}).
 //
+// init_unreal.py and the MCP tool ensure_editor_keybinds write those chords
+// into EditorKeyBindings.ini (idempotent). Bindings load at editor START.
+//
 // full_recook is deliberately NOT exposed: it pops a confirmation dialog (and
 // per the owner, killing the playtest + reloading is the better cycle anyway).
 //
@@ -20,18 +23,37 @@
 // (an Alt+P was stolen on CCA, 2026-07-22), hence Ctrl+Alt+F* defaults.
 
 import { callBridge } from './cu-bridge-client.js';
+import { homedir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { existsSync, readFileSync, writeFileSync, copyFileSync, mkdirSync } from 'node:fs';
 
 const DEFAULT_CHORDS = {
   // shipped UEFN defaults — work without any setup
   refresh_session: ['f5'],
   push_verse_only: ['f6'],
   // bind these once in Editor Preferences → Keyboard Shortcuts
+  // (init_unreal.py / ensure_editor_keybinds writes them into EditorKeyBindings.ini)
   push_changes: ['ctrl', 'alt', 'f7'],
+  teleport_player_to_viewport: ['ctrl', 'alt', 'f8'],
   launch_session: ['ctrl', 'alt', 'f9'],
   exit_session: ['ctrl', 'alt', 'f10'],
   start_game: ['ctrl', 'alt', 'f11'],
   stop_game: ['ctrl', 'alt', 'f12'],
 };
+
+// Mirrors client/init_unreal.py _ensure_session_keybinds. BindingContext+CommandName
+// pairs verified against UnrealEditorFortnite-Common-Win64-Shipping.dll (42.10):
+// display "Teleport Player To Viewport" → ValkyrieTeleportPlayerViewport.
+export const KEYBIND_INSTALL = [
+  { ctx: 'MainFrame', cmd: 'PushChanges', key: 'F7' },
+  { ctx: 'MainFrame', cmd: 'LaunchSession', key: 'F9' },
+  { ctx: 'MainFrame', cmd: 'ExitSession', key: 'F10' },
+  { ctx: 'MainFrame', cmd: 'StartGame', key: 'F11' },
+  { ctx: 'MainFrame', cmd: 'EndGame', key: 'F12' },
+  // toolbar context is the one the command is registered on; MainFrame is a fallback
+  { ctx: 'ValkyrieFortniteEditorToolbar', cmd: 'ValkyrieTeleportPlayerViewport', key: 'F8' },
+  { ctx: 'MainFrame', cmd: 'ValkyrieTeleportPlayerViewport', key: 'F8' },
+];
 
 function chords() {
   const merged = { ...DEFAULT_CHORDS };
@@ -50,6 +72,79 @@ function chords() {
 }
 
 export const SESSION_ACTIONS = Object.keys(DEFAULT_CHORDS);
+
+export function keybindsIniPath() {
+  const local = process.env.LOCALAPPDATA || join(homedir(), 'AppData', 'Local');
+  return join(local, 'UnrealEditorFortnite', 'Saved', 'Config', 'WindowsEditor', 'EditorKeyBindings.ini');
+}
+
+function chordLine(ctx, cmd, idx, ctrl, alt, key) {
+  const Q = '~Quote~';
+  const b = (v) => (v ? 'true' : 'false');
+  return (
+    'UserDefinedChords=~OpenBracket~' +
+    Q + 'BindingContext' + Q + ':' + Q + ctx + Q + ',' +
+    Q + 'CommandName' + Q + ':' + Q + cmd + Q + ',' +
+    Q + 'ChordIndex' + Q + ':' + String(idx) + ',' +
+    Q + 'Control' + Q + ':' + b(ctrl) + ',' +
+    Q + 'Alt' + Q + ':' + b(alt) + ',' +
+    Q + 'Shift' + Q + ':false,' +
+    Q + 'Command' + Q + ':false,' +
+    Q + 'Key' + Q + ':' + Q + key + Q + '~CloseBracket~'
+  );
+}
+
+/**
+ * Merge default session/teleport chords into EditorKeyBindings.ini. Idempotent:
+ * existing BindingContext+CommandName rows are never overwritten.
+ * @param {{ iniPath?: string }} [opts]
+ */
+export function ensureEditorKeybinds({ iniPath } = {}) {
+  const ini = iniPath || keybindsIniPath();
+  const bak = ini + '.bak-pre-session-hotkeys';
+  let content;
+  if (existsSync(ini)) {
+    content = readFileSync(ini, 'utf8');
+  } else if (existsSync(bak)) {
+    copyFileSync(bak, ini);
+    content = readFileSync(ini, 'utf8');
+  } else {
+    mkdirSync(dirname(ini), { recursive: true });
+    content = ';METADATA=(Diff=true, UseCommands=true)\n[UserDefinedChords]\n';
+  }
+  const Q = '~Quote~';
+  const lines = content.replace(/\n$/, '').split(/\r?\n/);
+  const added = [];
+  for (const { ctx, cmd, key } of KEYBIND_INSTALL) {
+    const marker =
+      Q + 'BindingContext' + Q + ':' + Q + ctx + Q + ',' +
+      Q + 'CommandName' + Q + ':' + Q + cmd + Q;
+    if (content.includes(marker)) continue;
+    lines.push(chordLine(ctx, cmd, 0, true, true, key));
+    lines.push(chordLine(ctx, cmd, 1, false, false, 'None'));
+    added.push({ ctx, cmd, chord: `Ctrl+Alt+${key}` });
+    content += marker; // so later rows in this pass still skip dupes
+  }
+  if (added.length) {
+    writeFileSync(ini, lines.join('\n') + '\n', 'utf8');
+  }
+  return {
+    ok: true,
+    ini,
+    added,
+    alreadyPresent: KEYBIND_INSTALL.length - added.length,
+    note: added.length
+      ? 'Wrote chords. EditorKeyBindings.ini is read at editor START — bounce UEFN for new binds to take effect.'
+      : 'All default chords already present. No file change.',
+  };
+}
+
+function successNote(action) {
+  if (action === 'teleport_player_to_viewport') {
+    return 'Chord sent. Needs a live Launch Session, editor keyboard focus, and Ctrl+Alt+F8 bound (ensure_editor_keybinds). Camera must be clear of floor/device collision a few meters back from the target — inside a mesh the teleport is a no-op.';
+  }
+  return 'Chord sent. Editor must have keyboard focus, and non-default chords must be bound in Editor Preferences → Keyboard Shortcuts (docs/SESSION-HOTKEYS.md).';
+}
 
 /** Send the hotkey for a session action. Returns an MCP tool result. */
 export async function sessionControl({ action, timeoutMs = 15_000 } = {}) {
@@ -72,7 +167,7 @@ export async function sessionControl({ action, timeoutMs = 15_000 } = {}) {
           action,
           sent: keys,
           note: ok
-            ? 'Chord sent. Editor must have keyboard focus, and non-default chords must be bound in Editor Preferences → Keyboard Shortcuts (docs/SESSION-HOTKEYS.md).'
+            ? successNote(action)
             : `bridge error: ${JSON.stringify(out)}`,
         }),
       }],

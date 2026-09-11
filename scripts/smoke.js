@@ -127,6 +127,8 @@ const EXPECTED_TOOLS = [
   'cu_scroll',
   'cu_drag',
   'session_control',
+  'teleport_player_to_viewport',
+  'ensure_editor_keybinds',
   'render_device_thumbnail',
   'capture_device_details_panel',
   'reindex_digests',

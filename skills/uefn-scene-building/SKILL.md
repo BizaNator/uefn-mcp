@@ -82,7 +82,8 @@ corpus ingest here. Do not add a second remote MCP server.
 `set_actor_transform`, `set_actor_property`, `set_actor_properties`,
 `duplicate_actor`, `set_actor_folder`, `save_editor`, `take_screenshot`,
 `list_level_actors`, `get_actor_details`, `select_actors`, `focus_selected`,
-`look_at`, `get_viewport_camera`, `set_viewport_camera`, `session_control`.
+`look_at`, `get_viewport_camera`, `set_viewport_camera`, `session_control`,
+`teleport_player_to_viewport`, `ensure_editor_keybinds`.
 
 ## Coexistence / safety
 - Only ONE `compile_project` at a time — don't compile while a corpus/compile run

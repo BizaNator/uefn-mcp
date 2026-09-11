@@ -12,18 +12,25 @@ UEFN ships keybinds for only two session commands. Bind the rest once:
 **UEFN → Edit → Editor Preferences → Keyboard Shortcuts**, search the command name,
 assign the chord:
 
-| Command (search for)   | Chord to assign  | session_control action |
-|------------------------|------------------|------------------------|
-| Refresh Session        | F5 *(shipped)*   | `refresh_session`      |
-| Push Verse Only        | F6 *(shipped)*   | `push_verse_only`      |
-| Push Changes           | Ctrl+Alt+F7      | `push_changes`         |
-| Launch Session         | Ctrl+Alt+F9      | `launch_session`       |
-| Exit Session           | Ctrl+Alt+F10     | `exit_session`         |
-| Start Game             | Ctrl+Alt+F11     | `start_game`           |
-| Stop Game / End Game   | Ctrl+Alt+F12     | `stop_game`            |
+| Command (search for)            | Chord to assign  | session_control action / tool        |
+|---------------------------------|------------------|--------------------------------------|
+| Refresh Session                 | F5 *(shipped)*   | `refresh_session`                    |
+| Push Verse Only                 | F6 *(shipped)*   | `push_verse_only`                    |
+| Push Changes                    | Ctrl+Alt+F7      | `push_changes`                       |
+| Teleport Player To Viewport     | Ctrl+Alt+F8      | `teleport_player_to_viewport`        |
+| Launch Session                  | Ctrl+Alt+F9      | `launch_session`                     |
+| Exit Session                    | Ctrl+Alt+F10     | `exit_session`                       |
+| Start Game                      | Ctrl+Alt+F11     | `start_game`                         |
+| Stop Game / End Game            | Ctrl+Alt+F12     | `stop_game`                          |
 
-Command display names vary slightly by UEFN version — search "session" and "game" in
-the shortcuts list. Override any chord without code changes via env:
+`init_unreal.py` (editor Python startup) and the MCP tool `ensure_editor_keybinds` write these into `%LOCALAPPDATA%\UnrealEditorFortnite\Saved\Config\WindowsEditor\EditorKeyBindings.ini`. Idempotent — existing CommandName+BindingContext rows are never overwritten. **The ini is read at editor start**, so bounce UEFN after a first-time write.
+
+`teleport_player_to_viewport` is also its own MCP tool. Frame the camera first, then call it to drop the playtest pawn on the viewport. Command id in the editor is `ValkyrieTeleportPlayerViewport` (verified against the 42.10 Common DLL display string `"Teleport Player To Viewport"`). Bound under `ValkyrieFortniteEditorToolbar` plus a `MainFrame` fallback.
+
+**Camera placement (measured 2026-09-10, waitress TEST):** do **not** park on the NPC/device origin. Character spawners have a large collision box; a camera at standing height 1–2 m in front still sits *inside* that mesh and the teleport is a silent no-op. Pull the viewport several meters **back** and a bit **above** the floor, look at the NPC, then teleport. `look_at` / `focus_selected` can also clip — prefer an explicit stand-off (`set_viewport_camera` or Python `find_look_at_rotation` with pitch 0, Z ≈ 150–200, XY offset ≈ 400–600).
+
+Command display names vary slightly by UEFN version — search "session", "game", and
+"teleport" in the shortcuts list. Override any chord without code changes via env:
 
 ```
 UEFN_SESSION_HOTKEYS={"start_game":["ctrl","alt","f11"],"stop_game":["ctrl","alt","f12"]}
@@ -34,7 +41,9 @@ UEFN_SESSION_HOTKEYS={"start_game":["ctrl","alt","f11"],"stop_game":["ctrl","alt
 - **The editor must have keyboard focus.** `cu_click` the editor title bar or viewport
   first if focus is uncertain — chords land wherever Windows focus is.
 - **Avoid bare Alt combos** — the GeForce overlay ate an Alt+P on CCA (2026-07-22).
-  Ctrl+Alt+F* chords pass through cleanly.
+  Ctrl+Alt+F* chords pass through GeForce, but **Ctrl+Alt+F9 (Launch Session) can fire
+  screen-recording software**. Prefer the toolbar Launch Session button when a recorder
+  is bound to that chord; teleport is Ctrl+Alt+F8.
 - **`full_recook` is intentionally not exposed**: it pops a confirmation dialog (blind
   automation hazard) and the better cycle is simply stop_game → push_changes →
   start_game, or exit_session → launch_session for a full fresh cook.

@@ -16,7 +16,7 @@ import {
   cuScroll,
   cuDrag,
 } from './computer-use.js';
-import { sessionControl } from './session-control.js';
+import { sessionControl, ensureEditorKeybinds } from './session-control.js';
 import {
   buildListLevelActors,
   buildGetActorDetails,
@@ -1018,11 +1018,34 @@ server.tool(
 // Tool: session_control (MUTATING — session/playtest lifecycle via editor hotkeys)
 server.tool(
   'session_control',
-  'Start, stop, launch, or refresh a playtest from the editor (Play-adjacent). MUTATING. Sends the bound hotkey — F5 refresh and F6 push-Verse-only work out of the box; launch_session / exit_session / start_game / stop_game / push_changes need one-time keybinds (docs/SESSION-HOTKEYS.md). Editor must have keyboard focus (cu_click the title bar first if unsure). Structural-change cycle: stop_game → push_changes → start_game. Full recook: exit_session → launch_session. Do not push Verse mid-game.',
+  'Drive the UEFN session/playtest lifecycle by sending the bound editor HOTKEY via the Computer-Use bridge — reliable replacement for clicking the session toolbar (whose buttons move/relabel with session state). MUTATING. Actions: refresh_session (F5) and push_verse_only (F6) work out of the box; push_changes / teleport_player_to_viewport / launch_session / exit_session / start_game / stop_game need one-time keybinds (docs/SESSION-HOTKEYS.md; init_unreal.py and ensure_editor_keybinds write them). Override chords via UEFN_SESSION_HOTKEYS env JSON. The editor must have keyboard focus — cu_click its title bar first if unsure. Structural-change cycle: stop_game → push_changes → start_game; full fresh cook: exit_session → launch_session. Do NOT push Verse mid-game (known session-updater wedge).',
   {
-    action: z.enum(['refresh_session', 'push_verse_only', 'push_changes', 'launch_session', 'exit_session', 'start_game', 'stop_game']).describe('Session lifecycle action to trigger'),
+    action: z.enum(['refresh_session', 'push_verse_only', 'push_changes', 'teleport_player_to_viewport', 'launch_session', 'exit_session', 'start_game', 'stop_game']).describe('Session lifecycle action to trigger'),
   },
   async ({ action }) => sessionControl({ action })
+);
+
+// Tool: teleport_player_to_viewport (MUTATING — playtest teleport to editor camera)
+server.tool(
+  'teleport_player_to_viewport',
+  'Teleport the playtest player to the current editor viewport camera (UEFN command "Teleport Player To Viewport"). MUTATING. Typical loop: park the camera a few meters BACK and ABOVE the target (standing height, clear of floor/device collision), look at the NPC, then this tool. If the camera is inside a mesh, floor, or NPC-spawner collision, the teleport silently does nothing — pull back and retry. Sends Ctrl+Alt+F8 (ensure_editor_keybinds / init_unreal.py). Requires a live session and editor keyboard focus. Bindings load at editor start.',
+  {},
+  async () => sessionControl({ action: 'teleport_player_to_viewport' })
+);
+
+// Tool: ensure_editor_keybinds (writes EditorKeyBindings.ini; bounce editor to apply)
+server.tool(
+  'ensure_editor_keybinds',
+  'Idempotently install the default uefn-mcp editor chords into EditorKeyBindings.ini (session lifecycle + Teleport Player To Viewport = Ctrl+Alt+F8). Does not overwrite existing CommandName+BindingContext entries. Bindings are read at editor START — bounce UEFN after a write. Same table init_unreal.py installs on Python startup.',
+  {},
+  async () => {
+    try {
+      const out = ensureEditorKeybinds();
+      return { content: [{ type: 'text', text: JSON.stringify(out, null, 2) }] };
+    } catch (err) {
+      return { content: [{ type: 'text', text: `Error: ${err.message}` }], isError: true };
+    }
+  }
 );
 
 // Tool: cu_scroll (MUTATING — mouse wheel)
