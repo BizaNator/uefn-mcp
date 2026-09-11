@@ -85,6 +85,25 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
     assert.match(connect, /get_skill\('uefn-verse-naming'\)/);
   });
 
+  it('LOOKUP ORDER routes depot / sync / checkout to get_skill(uefn-p4); submit is human-gated', () => {
+    assert.match(serverJs, /get_skill\('uefn-p4'\)/);
+    assert.match(serverJs, /Depot \/ sync \/ checkout/);
+    assert.match(serverJs, /Submit stays human-gated/);
+    assert.match(serverJs, /uefn-p4/);
+    assert.match(serverJs, /server\.tool\(\s*'p4'/);
+
+    const agents = read('AGENTS.md');
+    assert.match(agents, /get_skill\('uefn-p4'\)/);
+    assert.match(agents, /Depot \/ sync \/ checkout/);
+    assert.match(agents, /Submit stays human-gated/);
+
+    const connect = read('scripts/print-mcp-config.mjs');
+    assert.match(connect, /get_skill\('uefn-p4'\)/);
+    assert.match(connect, /Submit stays human-gated/);
+
+    assert.match(read('scripts/smoke.js'), /'p4'/);
+  });
+
   it('scene-building skill is a hosted stub, not a local playbook', () => {
     assert.match(sceneSkill, /get_skill\('uefn-scene-building'\)/);
     assert.match(sceneSkill, /list_skills/);
@@ -144,6 +163,7 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
       ['skills/UI/SKILL.md', 'UI'],
       ['skills/uefn-asset-org/SKILL.md', 'uefn-asset-org'],
       ['skills/uefn-verse-naming/SKILL.md', 'uefn-verse-naming'],
+      ['skills/uefn-p4/SKILL.md', 'uefn-p4'],
     ];
     for (const [rel, id] of hosted) {
       const text = read(rel);

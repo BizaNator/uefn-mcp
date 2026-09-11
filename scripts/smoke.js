@@ -142,6 +142,7 @@ const EXPECTED_TOOLS = [
   'search_hosted_kb',
   'call_hosted_mcp',
   'launch_editor',
+  'p4',
   'client_status',
 ];
 
