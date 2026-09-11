@@ -8,8 +8,9 @@
 // `gh repo sync <filesystem-path>` — gh's destination is owner/repo, and
 // BizaNator/uefn-mcp is not a fork (no parent to sync from).
 //
-// Default: notify-only. UEFN_MCP_AUTO_UPDATE=1 may ff-pull when safe.
-// Never writes debounce state into the git work tree.
+// Default: auto ff-pull when safe (VISL-458). Opt out with
+// UEFN_MCP_AUTO_UPDATE=0 / false / off / no. Never writes debounce
+// state into the git work tree.
 
 import { spawnSync } from 'child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs';
@@ -27,18 +28,33 @@ export const DEFAULT_DEBOUNCE_MS = 6 * 60 * 60 * 1000;
 export const GH_SYNC_DOT_INVALID =
   'gh repo sync . is invalid (destination must be owner/repo). This repo is not a fork, so gh repo sync without --source also fails. Prefer: git fetch origin && git merge --ff-only origin/main';
 
+/** Site one-liner: fresh download of install.ps1, then -UpdateOnly. Preferred ritual. */
+export const SITE_UPDATE_ONLY =
+  'iex "& { $(irm https://uefnmcp.com/install.ps1) } -UpdateOnly"';
+
 export const UPDATE_COMMANDS = {
+  preferred: SITE_UPDATE_ONLY,
+  site: SITE_UPDATE_ONLY,
   npm: 'npm run update',
   ps1: 'powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1 -UpdateOnly',
-  site: 'iex "& { $(irm https://uefnmcp.com/install.ps1) } -UpdateOnly"',
 };
+
+/** Short line agents should read aloud when update.stale is true. */
+export function staleAgentAction() {
+  return (
+    `Tell the user to run this PowerShell one-liner, then reconnect/reload the MCP session: ${SITE_UPDATE_ONLY} ` +
+    'Do not invent a different update path. Do not recommend gh repo sync .'
+  );
+}
 
 let lastBootStatus = null;
 
-export function parseAutoUpdateFlag(value = process.env[AUTO_UPDATE_ENV]) {
-  if (value == null) return false;
-  const v = String(value).trim().toLowerCase();
-  return v === '1' || v === 'true' || v === 'yes' || v === 'on';
+/** Unset / empty defaults to ON. Explicit opt-out: 0 / false / off / no. */
+export function parseAutoUpdateFlag(value) {
+  const raw = arguments.length > 0 ? value : process.env[AUTO_UPDATE_ENV];
+  if (raw == null || String(raw).trim() === '') return true;
+  const v = String(raw).trim().toLowerCase();
+  return !(v === '0' || v === 'false' || v === 'off' || v === 'no');
 }
 
 export function resolveRepoRoot(start) {
@@ -369,15 +385,17 @@ export function applyUpdate(dir, opts = {}) {
 }
 
 export function toPublicStatus(info, extra = {}) {
-  const behind = info?.behind;
+  const applied = Boolean(extra.applied);
+  const rawBehind = info?.behind;
+  const behind = applied ? 0 : rawBehind;
   const stale = behind > 0;
   return {
     git: Boolean(info?.git),
     repoRoot: info?.repoRoot || null,
     branch: info?.branch || null,
-    head: info?.head || null,
+    head: extra.head || info?.head || null,
     origin: info?.origin || null,
-    ahead: info?.ahead ?? null,
+    ahead: applied ? 0 : (info?.ahead ?? null),
     behind: behind ?? null,
     stale,
     dirtyTracked: Boolean(info?.dirtyTracked),
@@ -386,11 +404,12 @@ export function toPublicStatus(info, extra = {}) {
     fetched: Boolean(info?.fetched),
     fetchError: info?.fetchError || null,
     autoUpdate: extra.autoUpdate ?? parseAutoUpdateFlag(),
-    applied: Boolean(extra.applied),
+    applied,
     npmInstalled: Boolean(extra.npmInstalled),
     restartHint: extra.restartHint || null,
     note: extra.note || info?.note || null,
     howToUpdate: stale ? UPDATE_COMMANDS : null,
+    agentAction: stale ? staleAgentAction() : null,
     syncHint: GH_SYNC_DOT_INVALID,
   };
 }
@@ -406,7 +425,7 @@ function statusNote(info) {
       : info.ahead > 0
         ? ' Local commits would diverge -- not fast-forwardable.'
         : '';
-    return `Checkout is ${info.behind} commit(s) behind ${info.upstream} (${info.head} vs ${info.origin}). Run: ${UPDATE_COMMANDS.npm}  or  ${UPDATE_COMMANDS.ps1}.${extra}`;
+    return `Checkout is ${info.behind} commit(s) behind ${info.upstream} (${info.head} vs ${info.origin}). Preferred: ${UPDATE_COMMANDS.preferred}  Alternates: ${UPDATE_COMMANDS.npm}  or  ${UPDATE_COMMANDS.ps1}.${extra}`;
   }
   if (info.ahead > 0) {
     return `Checkout is ${info.ahead} commit(s) ahead of ${info.upstream}.`;
@@ -436,15 +455,32 @@ export function getUpdateStatus(opts = {}) {
   });
   status.lastCheckAt = last?.checkedAt || null;
   if (last?.fetched && cheap.behind == null && last.behind != null) {
-    status.behind = last.behind;
-    status.stale = last.behind > 0;
     status.origin = last.origin || status.origin;
     status.note = last.note || status.note;
+    if (last.applied) {
+      status.applied = true;
+      status.behind = 0;
+      status.stale = false;
+      status.howToUpdate = null;
+      status.agentAction = null;
+      status.restartHint = last.restartHint || status.restartHint;
+    } else {
+      status.behind = last.behind;
+      status.stale = last.behind > 0;
+      if (status.stale) {
+        status.howToUpdate = last.howToUpdate || UPDATE_COMMANDS;
+        status.agentAction = last.agentAction || staleAgentAction();
+      }
+    }
   }
   return status;
 }
 
-function logUpdate(msg) {
+function logUpdate(msg, log) {
+  if (typeof log === 'function') {
+    try { log(msg); } catch { /* ignore test logger errors */ }
+    return;
+  }
   try {
     process.stderr.write(`[uefn-mcp update] ${msg}\n`);
   } catch {
@@ -479,12 +515,12 @@ export async function runBootUpdateCheck(opts = {}) {
       npm: opts.npm,
     });
     if (applied.applied) {
-      logUpdate(`${applied.oldSha} -> ${applied.newSha}. ${applied.restartHint}`);
+      logUpdate(`${applied.oldSha} -> ${applied.newSha}. ${applied.restartHint}`, opts.log);
     } else if (applied.error) {
-      logUpdate(`auto-update skipped: ${applied.error}`);
+      logUpdate(`auto-update skipped: ${applied.error}. Preferred: ${SITE_UPDATE_ONLY}`, opts.log);
     }
   } else if (inspect.behind > 0) {
-    logUpdate(inspect.note);
+    logUpdate(inspect.note, opts.log);
   }
 
   const status = toPublicStatus(inspect, {
@@ -493,6 +529,7 @@ export async function runBootUpdateCheck(opts = {}) {
     npmInstalled: Boolean(applied?.npmInstalled),
     restartHint: applied?.restartHint || null,
     note: applied?.note || inspect.note,
+    head: applied?.applied ? applied.newSha : undefined,
   });
   status.checkedAt = now;
   status.fetched = inspect.fetched;

@@ -58,17 +58,17 @@ VerseIsland — do not edit the hosted mirror from here.
 | Plane | How it updates | This repo's job |
 |-------|----------------|-----------------|
 | **Hosted** (`uefnmcp.com` workers) | VerseIsland `main` → Workers Builds | None. Do not reimplement deploys here. |
-| **Client** (`%LOCALAPPDATA%\uefn-mcp`) | git fetch + fast-forward to `origin/main` | `npm run update` / `install.ps1 -UpdateOnly` |
+| **Client** (`%LOCALAPPDATA%\uefn-mcp`) | git fetch + fast-forward to `origin/main` | Prefer the site UpdateOnly one-liner. `npm run update` / local `install.ps1 -UpdateOnly` are alternates. |
 
-**Correct sync** (inside the checkout):
+**Preferred (tell the user this, then reconnect/reload the MCP session):**
 
 ```powershell
-git fetch origin
-git merge --ff-only origin/main
-# or:
-npm run update
-powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1 -UpdateOnly
+iex "& { $(irm https://uefnmcp.com/install.ps1) } -UpdateOnly"
 ```
+
+Alternates inside the checkout: `npm run update` or
+`powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1 -UpdateOnly`.
+Same git work: `git fetch origin` + `git merge --ff-only origin/main`.
 
 `gh repo sync .` is **invalid** — gh's destination must be `owner/repo`, and
 this repo is not a fork (no parent to sync from). `gh repo sync <path>` is
@@ -77,20 +77,23 @@ git cannot fetch the private remote, use `gh auth token` as a git extra
 header, or `gh repo sync --source BizaNator/uefn-mcp` **from inside** the
 checkout.
 
-`client_status.update` reports `behind` / `stale` (notify-only by default).
-stdio boot checks `origin/main` on a debounce (6h). Set
-`UEFN_MCP_AUTO_UPDATE=1` on the stdio env to ff-pull when the tree is clean
-and on `main`, then **restart the MCP client** (in-memory code does not
-reload). Do not arm a project on update unless `-ProjectPath` is also given.
+`client_status.update` reports `behind` / `stale`. **Auto-update is default**
+(VISL-458): stdio boot ff-pulls when `isSafeToFastForward` (clean `main`,
+behind, not ahead/detached). After a successful pull, `restartHint` tells
+the agent/user to **reconnect/reload the MCP session** (in-memory code does
+not reload). If still `update.stale` or the pull was refused, read
+`update.agentAction` / `update.howToUpdate.preferred` and **tell the user**
+to run the preferred irm line (paste the full command), then reconnect.
+Do not invent a different update path. Do not recommend `gh repo sync .`.
+stdio boot checks `origin/main` on a debounce (6h) and logs that same
+preferred command on stderr when stale and not auto-pulled. Opt out of
+silent pulls with `UEFN_MCP_AUTO_UPDATE=0` / `false` / `off` / `no`. Do
+not arm a project on update unless `-ProjectPath` is also given.
 
 **Corrupt / hard-wrapped `install.ps1`:** do not run a local copy that fails
 to parse on Windows PowerShell 5.1 (chat/email hard-wrap, missing terminator
-at Default checkout). Recover with the site script, which is a fresh
-download:
-
-```powershell
-iex "& { $(irm https://uefnmcp.com/install.ps1) } -UpdateOnly"
-```
+at Default checkout). The preferred site one-liner is also the recovery
+path (fresh download).
 
 Optional daily scheduled update (never ONSTART, never default):
 `install.ps1 -RegisterDailyUpdate` → task `UEFN-MCP-Update`.
@@ -253,6 +256,12 @@ Prefer `list_toolsets` / `enable_toolset` before inventing Python. Always-on
 core stays listed; named groups (`verse`, `scene`, `skeletal`, `ui`, `digests`,
 `hosted`, `epic-peer`, `concept`, `p4`, `session`) are opt-in. How-to is still
 hosted-first.
+
+Early in a session (or whenever tools seem missing / stubs look outdated):
+call `client_status`. Auto-update is default (stdio boot ff-pulls when
+safe). If `update.stale` or the pull was refused, **tell the user** to run
+`iex "& { $(irm https://uefnmcp.com/install.ps1) } -UpdateOnly"` (paste the
+full line), then reconnect/reload the MCP session. Do not invent a different update path. Do not recommend `gh repo sync .`. Set `UEFN_MCP_AUTO_UPDATE=0` to disable silent pulls.
 
 How-to / guides / pitfalls / UI / scene recipes / “find verse example” /
 semantic questions → `search_hosted_kb` and/or `call_hosted_mcp` with

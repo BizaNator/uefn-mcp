@@ -31,9 +31,11 @@ Windows first-run: `irm https://uefnmcp.com/install.ps1 | iex` then one stdio
   (`-RegisterWatchdog` / `provision_worker.cmd /registerstartup`).
   Daily client update (`UEFN-MCP-Update`) is the same bar:
   `-RegisterDailyUpdate` only, never ONSTART.
-- Client checkout does not auto-update with hosted workers. Use
-  `npm run update` / `install.ps1 -UpdateOnly`. `UEFN_MCP_AUTO_UPDATE=1`
-  may ff-pull on stdio boot. Do not run `gh repo sync .`.
+- Client checkout auto-updates on stdio boot when safe (clean `main`,
+  behind). After a pull, reconnect so new code loads. If
+  `client_status.update.stale` or the pull was refused, tell the user to
+  run `iex "& { $(irm https://uefnmcp.com/install.ps1) } -UpdateOnly"`.
+  Opt out: `UEFN_MCP_AUTO_UPDATE=0`. Do not run `gh repo sync .`.
 - Desktop MCP is **stdio**. This repo has no HTTP/SSE server. Hosted KB is
   a Streamable HTTP *client* to `https://uefnmcp.com/mcp`.
 - Client skills in `skills/` are local install/digest/extend **or** hosted

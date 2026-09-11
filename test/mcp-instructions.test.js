@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'fs';
 import { dirname, join } from 'path';
 import { fileURLToPath } from 'url';
+import { SITE_UPDATE_ONLY } from '../src/client-update.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -43,6 +44,34 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
     assert.match(serverJs, /get_skill/);
     assert.match(serverJs, /Do not add a second mcpServers entry/);
     assert.match(serverJs, /no local embeddings/);
+  });
+
+  it('LOOKUP hop: client_status then preferred irm UpdateOnly when stale', () => {
+    assert.ok(serverJs.includes(SITE_UPDATE_ONLY), 'instructions must paste the exact preferred command');
+    assert.match(serverJs, /call client_status/);
+    assert.match(serverJs, /update\.stale/);
+    assert.match(serverJs, /Auto-update is default/);
+    assert.match(serverJs, /UEFN_MCP_AUTO_UPDATE=0/);
+    assert.match(serverJs, /Do not invent a different update path/);
+    assert.match(serverJs, /gh repo sync \./);
+    assert.match(serverJs, /reconnect\/reload the MCP session/);
+    assert.match(serverJs, /update\.agentAction \/ update\.howToUpdate\.preferred/);
+
+    const agents = read('AGENTS.md');
+    assert.ok(agents.includes(SITE_UPDATE_ONLY), 'AGENTS.md must paste the exact preferred command');
+    assert.match(agents, /## LOOKUP ORDER/);
+    assert.match(agents, /update\.stale/);
+    assert.match(agents, /Auto-update is default/);
+    assert.match(agents, /UEFN_MCP_AUTO_UPDATE=0/);
+    assert.match(agents, /Do not invent a different update path/);
+    assert.match(agents, /howToUpdate\.preferred/);
+    assert.match(agents, /agentAction/);
+
+    const connect = read('scripts/print-mcp-config.mjs');
+    assert.ok(connect.includes(SITE_UPDATE_ONLY), 'CONNECT brief must paste the exact preferred command');
+    assert.match(connect, /update\.stale/);
+    assert.match(connect, /client_status/);
+    assert.match(connect, /UEFN_MCP_AUTO_UPDATE=0/);
   });
 
   it('instructions put hosted KB + skills FIRST (LOOKUP ORDER)', () => {

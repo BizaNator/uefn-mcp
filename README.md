@@ -231,30 +231,31 @@ From an existing checkout: `.\install.ps1` or `install.cmd` (same printer). Proj
 
 Hosted `uefnmcp.com` workers auto-deploy from VerseIsland `main` (Workers Builds).
 The Windows client at `%LOCALAPPDATA%\uefn-mcp` does **not** — it stays on the
-SHA last pulled. One command:
+SHA last pulled. Preferred (tell the user this, then reconnect/reload MCP):
 
 ```powershell
-npm run update
-# or
-powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1 -UpdateOnly
+iex "& { $(irm https://uefnmcp.com/install.ps1) } -UpdateOnly"
 ```
+
+Alternates: `npm run update` or
+`powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1 -UpdateOnly`.
 
 That `git fetch` + fast-forwards to `origin/main`, runs `npm install` only if
 the lockfile changed, and prints old/new SHA. It does **not** arm a project
 unless you also pass `-ProjectPath`.
 
 Do **not** run `gh repo sync .` (invalid destination; needs `owner/repo`) and
-do not pass a filesystem path to `gh repo sync`. Prefer git. `client_status`
-includes an `update` field (`behind` / `stale`). Default is notify-only so a
-live MCP session is not mutated. Set `UEFN_MCP_AUTO_UPDATE=1` on the stdio env
-to ff-pull when safe, then restart the MCP client.
+do not pass a filesystem path to `gh repo sync`. Prefer the site one-liner.
+`client_status` includes an `update` field (`behind` / `stale` /
+`howToUpdate.preferred` / `agentAction`). Auto-update is default: stdio boot
+ff-pulls when safe (clean `main`, behind, not ahead). After a pull, reconnect
+the MCP client so the new code loads. If still stale or the pull was refused,
+tell the user the preferred irm line. Opt out with `UEFN_MCP_AUTO_UPDATE=0`
+/ `false` / `off` / `no`.
 
 If local `install.ps1` is corrupt or hard-wrapped (PowerShell 5.1 parse
-cascade), do not run that file. Recover with a fresh download:
-
-```powershell
-iex "& { $(irm https://uefnmcp.com/install.ps1) } -UpdateOnly"
-```
+cascade), do not run that file — the preferred site one-liner is a fresh
+download.
 
 Optional daily task (never ONSTART, never default):
 `install.ps1 -RegisterDailyUpdate` → `UEFN-MCP-Update`.
@@ -356,7 +357,7 @@ npm run smoke:offline       # syntax + tool registration only
 | `BROKER_URL` / `BROKER_SECRET` | | Client compile worker outbound poll |
 | `DIGEST_DIR_WIN` | | Worker digest upload root |
 | `UEFN_DIGEST_DIR` | | Local digest discovery root (`%LOCALAPPDATA%\\UnrealEditorFortnite\\Saved\\VerseProject\\<name>` when the island is known). Override if the editor uses a custom LocalAppData. |
-| `UEFN_MCP_AUTO_UPDATE` | unset (notify-only) | `1` / `true`: stdio boot may ff-pull a clean `main` checkout when behind `origin/main`. Restart the MCP client afterwards. |
+| `UEFN_MCP_AUTO_UPDATE` | unset (default ON) | Stdio boot ff-pulls a clean `main` checkout when behind `origin/main`. Opt out: `0` / `false` / `off` / `no`. Restart the MCP client after a pull. |
 | `UEFN_MCP_UPDATE_CHECK_MS` | `21600000` (6h) | Debounce for the boot behind-check / fetch. |
 | `UEFN_MCP_UPDATE_STATE` | `%LOCALAPPDATA%/uefn-mcp-state/update-check.json` | Debounce cache. Must stay **outside** the git work tree. |
 

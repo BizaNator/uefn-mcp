@@ -283,23 +283,25 @@ Hosted vs client update planes are different:
 | Hosted `uefnmcp.com` workers | VerseIsland `main` → Workers Builds (automatic) |
 | This client (`%LOCALAPPDATA%\uefn-mcp`) | Someone pulls git. Workstations drift until they do. |
 
-```powershell
-npm run update
-powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1 -UpdateOnly
-```
-
-Prefer `git fetch origin` + `git merge --ff-only origin/main`. **Do not** run
-`gh repo sync .` — that destination is invalid (needs `owner/repo`) and this
-repo is not a fork. `client_status.update` reports `stale` / `behind`. Default
-is notify-only. Enable auto ff-pull with stdio env `UEFN_MCP_AUTO_UPDATE=1`,
-then restart the MCP client.
-
-**Corrupt / hard-wrapped `install.ps1`:** if the local file fails to parse on
-Windows PowerShell 5.1 (chat/email hard-wrap), do not run it. Recover:
+Preferred (tell the user this, then reconnect/reload the MCP session):
 
 ```powershell
 iex "& { $(irm https://uefnmcp.com/install.ps1) } -UpdateOnly"
 ```
+
+Alternates: `npm run update` or
+`powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1 -UpdateOnly`.
+Same git work: `git fetch origin` + `git merge --ff-only origin/main`. **Do
+not** run `gh repo sync .` — that destination is invalid (needs `owner/repo`)
+and this repo is not a fork. `client_status.update` reports `stale` / `behind`.
+When stale or the auto-pull was refused, read `update.agentAction` /
+`update.howToUpdate.preferred` and paste the irm line. Auto-update is
+default (stdio boot ff-pulls when safe). After a pull, restart the MCP
+client. Opt out with `UEFN_MCP_AUTO_UPDATE=0` / `false` / `off` / `no`.
+
+**Corrupt / hard-wrapped `install.ps1`:** if the local file fails to parse on
+Windows PowerShell 5.1 (chat/email hard-wrap), do not run it. The preferred
+site one-liner is the recovery path (fresh download).
 
 Optional daily task (never ONSTART, never default): `install.ps1 -RegisterDailyUpdate`.
 
