@@ -70,6 +70,21 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
     assert.match(connect, /list_skills \/ get_skill\) FIRST/);
   });
 
+  it('LOOKUP ORDER requires get_skill before inventing asset or Verse names', () => {
+    assert.match(serverJs, /get_skill\('uefn-asset-org'\)/);
+    assert.match(serverJs, /get_skill\('uefn-verse-naming'\)/);
+    assert.match(serverJs, /Before inventing asset names or Content folder paths/);
+    assert.match(serverJs, /Before inventing Verse identifiers/);
+
+    const agents = read('AGENTS.md');
+    assert.match(agents, /get_skill\('uefn-asset-org'\)/);
+    assert.match(agents, /get_skill\('uefn-verse-naming'\)/);
+
+    const connect = read('scripts/print-mcp-config.mjs');
+    assert.match(connect, /get_skill\('uefn-asset-org'\)/);
+    assert.match(connect, /get_skill\('uefn-verse-naming'\)/);
+  });
+
   it('scene-building skill is a hosted stub, not a local playbook', () => {
     assert.match(sceneSkill, /get_skill\('uefn-scene-building'\)/);
     assert.match(sceneSkill, /list_skills/);
@@ -127,6 +142,8 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
       ['skills/uefn-level-scripting/SKILL.md', 'uefn-level-scripting'],
       ['skills/uefn-scene-building/SKILL.md', 'uefn-scene-building'],
       ['skills/UI/SKILL.md', 'UI'],
+      ['skills/uefn-asset-org/SKILL.md', 'uefn-asset-org'],
+      ['skills/uefn-verse-naming/SKILL.md', 'uefn-verse-naming'],
     ];
     for (const [rel, id] of hosted) {
       const text = read(rel);

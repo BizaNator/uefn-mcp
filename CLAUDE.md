@@ -57,3 +57,5 @@ Hosted stubs (`call_hosted_mcp` `list_skills` / `get_skill('<folder>')`):
 - [skills/uefn-level-scripting](skills/uefn-level-scripting/SKILL.md) — programmatic level edits
 - [skills/uefn-scene-building](skills/uefn-scene-building/SKILL.md) — live editor scene loop
 - [skills/UI](skills/UI/SKILL.md) — Verse UI (`get_skill('UI')`)
+- [skills/uefn-asset-org](skills/uefn-asset-org/SKILL.md) — Content layout / asset folders
+- [skills/uefn-verse-naming](skills/uefn-verse-naming/SKILL.md) — Verse identifier conventions

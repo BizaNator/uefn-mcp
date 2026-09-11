@@ -256,6 +256,9 @@ signature on THIS editor → `search_digest` / `get_symbol` / local digest SQL.
 Mutating editor / place / bind / compile → local tools. Do not invent Verse
 APIs or playbooks from training data when hosted tools exist.
 
+Before inventing asset names or Content folder paths → `get_skill('uefn-asset-org')`.
+Before inventing Verse identifiers → `get_skill('uefn-verse-naming')`.
+
 ---
 
 ## Local digest SQLite (VISL-277)
@@ -304,6 +307,8 @@ after sign-in. Playbook ids match `skills/` folder names.
 | [skills/uefn-level-scripting](skills/uefn-level-scripting/SKILL.md) | `uefn-level-scripting` | Programmatic level edits |
 | [skills/uefn-scene-building](skills/uefn-scene-building/SKILL.md) | `uefn-scene-building` | Live editor scene loop |
 | [skills/UI](skills/UI/SKILL.md) | `UI` | Verse UI patterns |
+| [skills/uefn-asset-org](skills/uefn-asset-org/SKILL.md) | `uefn-asset-org` | Content layout / asset folders |
+| [skills/uefn-verse-naming](skills/uefn-verse-naming/SKILL.md) | `uefn-verse-naming` | Verse identifier conventions |
 
 If a skill would need server-only knowledge, stop and use the hosted MCP
 instead of writing it here.
