@@ -58,7 +58,8 @@ Hosted stubs (`call_hosted_mcp` `list_skills` / `get_skill('<folder>')`):
 - [skills/uefn-scene-building](skills/uefn-scene-building/SKILL.md) — live editor scene loop
 - [skills/UI](skills/UI/SKILL.md) — Verse UI (`get_skill('UI')`)
 - [skills/uefn-asset-org](skills/uefn-asset-org/SKILL.md) — Content layout / asset folders
-- [skills/uefn-verse-naming](skills/uefn-verse-naming/SKILL.md) — Verse identifier conventions
+- [skills/uefn-materials](skills/uefn-materials/SKILL.md) — materials / MI trees / mobile audit (`get_skill('uefn-materials')`)
+- [skills/uefn-verse-naming](skills/uefn-verse-naming/SKILL.md) — Epic Verse style + `@editable` Categories/ToolTip
 - [skills/uefn-p4](skills/uefn-p4/SKILL.md) — Perforce depot / sync / checkout (`get_skill('uefn-p4')`)
 - [skills/uefn-lore](skills/uefn-lore/SKILL.md) — lore / continuity (`get_skill('uefn-lore')`)
 - [skills/uefn-concept-mode](skills/uefn-concept-mode/SKILL.md) — concept → GDD (`get_skill('uefn-concept-mode')`)

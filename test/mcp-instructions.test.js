@@ -87,6 +87,24 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
     assert.match(connect, /get_skill\('uefn-verse-naming'\)/);
   });
 
+  it('LOOKUP ORDER routes materials / MI trees / transparency to get_skill(uefn-materials)', () => {
+    assert.match(serverJs, /get_skill\('uefn-materials'\)/);
+    assert.match(serverJs, /Before inventing materials \/ MI trees \/ transparency \/ mobile material audit/);
+
+    const agents = read('AGENTS.md');
+    assert.match(agents, /get_skill\('uefn-materials'\)/);
+    assert.match(agents, /Before inventing materials \/ MI trees \/ transparency \/ mobile material audit/);
+
+    const connect = read('scripts/print-mcp-config.mjs');
+    assert.match(connect, /get_skill\('uefn-materials'\)/);
+    assert.match(connect, /Before inventing materials \/ MI trees \/ transparency \/ mobile material audit/);
+
+    const stub = read('skills/uefn-materials/SKILL.md');
+    assert.match(stub, /get_skill\('uefn-materials'\)/);
+    assert.match(stub, /When to use/);
+    assert.match(stub, /Material Instance|MI trees|mobile material audit/);
+  });
+
   it('LOOKUP ORDER routes depot / sync / checkout to get_skill(uefn-p4); submit is human-gated', () => {
     assert.match(serverJs, /get_skill\('uefn-p4'\)/);
     assert.match(serverJs, /Depot \/ sync \/ checkout/);
@@ -211,6 +229,7 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
       ['skills/uefn-scene-building/SKILL.md', 'uefn-scene-building'],
       ['skills/UI/SKILL.md', 'UI'],
       ['skills/uefn-asset-org/SKILL.md', 'uefn-asset-org'],
+      ['skills/uefn-materials/SKILL.md', 'uefn-materials'],
       ['skills/uefn-verse-naming/SKILL.md', 'uefn-verse-naming'],
       ['skills/uefn-p4/SKILL.md', 'uefn-p4'],
       ['skills/uefn-lore/SKILL.md', 'uefn-lore'],
@@ -224,6 +243,11 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
       assert.match(text, /call_hosted_mcp/);
       assert.ok(text.split('\n').length < 30, `${rel} should stay a short stub`);
     }
+
+    const naming = read('skills/uefn-verse-naming/SKILL.md');
+    assert.match(naming, /Epic Verse style/);
+    assert.match(naming, /Categories/);
+    assert.match(naming, /ToolTip/);
   });
 
   it('local install skills stay full playbooks in this checkout', () => {

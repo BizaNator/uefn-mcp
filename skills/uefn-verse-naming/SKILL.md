@@ -1,11 +1,11 @@
 ---
 name: uefn-verse-naming
-description: Verse identifier conventions (modules, types, functions, files). Use before inventing Verse names when writing or generating .verse.
+description: Epic Verse style (PascalCase members) plus @editable Categories/ToolTip on every config field. Use before inventing Verse names when writing or generating .verse.
 ---
 
 # Verse naming
 
-**When to use:** before inventing Verse identifiers (modules, types, functions, files).
+**When to use:** before inventing Verse identifiers (modules, types, functions, files). Follow Epic Verse style (PascalCase members) and put Categories + ToolTip on every config `@editable`.
 
 Call hosted MCP tools `list_skills` / `get_skill('uefn-verse-naming')` for the full playbook. Do not invent parallel flows.
 
