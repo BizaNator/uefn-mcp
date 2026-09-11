@@ -129,9 +129,9 @@ Hosted playbooks (when list_skills / get_skill are on that same surface):
 call_hosted_mcp with tool list_skills or get_skill (ids match skills/ folder
 names: epic-valkyrie-mcp, uefn-verse-pitfalls, uefn-level-scripting,
 uefn-scene-building, UI, uefn-asset-org, uefn-verse-naming, uefn-p4,
-uefn-lore). Local
-install skills stay in this checkout (uefn-mcp-setup, uefn-digest-search,
-uefn-extend-tools). Do not invent parallel flows.
+uefn-lore). Local install skills stay in this checkout
+(uefn-mcp-setup, uefn-digest-search, uefn-extend-tools). Do not invent
+parallel flows.
 
 LOOKUP ORDER — call tools in this order; do NOT invent Verse APIs or playbooks
 from training data when hosted tools exist:
