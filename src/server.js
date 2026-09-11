@@ -130,15 +130,25 @@ uefn-scene-building, UI). Local install skills stay in this checkout
 (uefn-mcp-setup, uefn-digest-search, uefn-extend-tools). Do not invent
 parallel flows.
 
+LOOKUP ORDER — call tools in this order; do NOT invent Verse APIs or playbooks
+from training data when hosted tools exist:
+- How-to / guides / pitfalls / UI / scene recipes / "find verse example" /
+  semantic questions → search_hosted_kb and/or call_hosted_mcp with list_skills /
+  get_skill FIRST (sign-in once via browser).
+- Exact existence / signature on THIS editor → search_digest / get_symbol /
+  local digest SQL (query_digest_sql).
+- Mutating editor / place / bind / compile → local tools.
+
 Local digest is exact-name / read-only SQL over this install's Fortnite / Verse /
 UnrealEngine / Assets *.digest.verse files — no local embeddings. Semantic "how do
 I" is hosted Vectorize via search_hosted_kb after sign-in. Do not guess API surface;
-look it up (search_digest / get_symbol / search_hosted_kb) or read the project's
-.verse source.
+look it up in LOOKUP ORDER (hosted first for how-to; search_digest / get_symbol
+for exact live API) or read the project's .verse source.
 
 NO TOOL-LOOP ENFORCEMENT. Every tool here is independent — nothing chains compile
 after write, or blocks placement until validation passes. The intended workflow is
-a MANUAL loop you drive yourself: RESEARCH (search_digest / search_hosted_kb) ->
+a MANUAL loop you drive yourself: RESEARCH (search_hosted_kb / call_hosted_mcp
+first for how-to; search_digest for exact API) ->
 WRITE (edit .verse under Content/Verse; assets belong elsewhere under Content, the
 Epic-enforced authored / import root) -> BUILD (compile_project or
 push_verse_changes) -> CHECK (get_verse_errors / get_build_status, then
@@ -1236,7 +1246,7 @@ server.tool(
 
 server.tool(
   'search_hosted_kb',
-  'REMOTE CLIENT for the hosted knowledge MCP (semantic search, guides, corpus). Defaults to https://uefnmcp.com/mcp. First call signs in via the system browser (Discord/OpenAuth); HOSTED_MCP_KEY is a CI/override. Do not add a second mcpServers entry. For exact live-API existence use search_digest / get_symbol.',
+  'DEFAULT first hop for how-to / examples / skills. REMOTE CLIENT for the hosted knowledge MCP (semantic search, guides, pitfalls, UI, scene recipes, verse examples). Pair with call_hosted_mcp using list_skills / get_skill for hosted playbooks. Defaults to https://uefnmcp.com/mcp. First call signs in via the system browser (Discord/OpenAuth); HOSTED_MCP_KEY is a CI/override. Do not add a second mcpServers entry. For exact live-API existence use search_digest / get_symbol.',
   {
     query: z.string().describe('Natural-language or keyword query for the hosted KB'),
   },
@@ -1248,7 +1258,7 @@ server.tool(
 
 server.tool(
   'call_hosted_mcp',
-  'REMOTE CLIENT: forward one tool call to the hosted /mcp (defaults to https://uefnmcp.com/mcp). First call signs in via the system browser; HOSTED_MCP_KEY is a CI/override. Use for corpus tools and hosted playbooks (list_skills / get_skill with id matching a skills/ folder name) that must not be implemented here. Cloud-only (no local UEFN) is optional/advanced.',
+  'DEFAULT first hop for how-to / examples / skills. REMOTE CLIENT: forward one tool call to the hosted /mcp (defaults to https://uefnmcp.com/mcp). Use list_skills / get_skill for hosted playbooks (id matching a skills/ folder name). First call signs in via the system browser; HOSTED_MCP_KEY is a CI/override. Use for corpus tools that must not be implemented here. Cloud-only (no local UEFN) is optional/advanced.',
   {
     tool: z.string().describe('Hosted tool name'),
     args: z.record(z.string(), z.unknown()).optional().describe('Arguments for the hosted tool'),

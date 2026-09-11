@@ -8,6 +8,13 @@ description: Search the local unified UEFN digest SQLite (Fortnite / Verse / Unr
 Exact existence against **this machine’s** live `*.digest.verse` files. Built
 on first use into one SQLite. Never packed. Never Vectorize.
 
+**LOOKUP ORDER:** how-to / guides / pitfalls / UI / scene recipes / “find verse
+example” / semantic questions → `search_hosted_kb` and/or `call_hosted_mcp`
+(`list_skills` / `get_skill`) FIRST. This skill is the second hop: exact
+existence / signature on THIS editor → `search_digest` / `get_symbol` / SQL.
+Mutating editor / place / bind / compile → local tools. Do not invent Verse
+APIs or playbooks from training data when hosted tools exist.
+
 Canon in every response: *the digest says what EXISTS; the compiler says how
 to SPELL it.* A miss is not proof of absence.
 
@@ -73,12 +80,12 @@ python client/local_digest_db.py sql "SELECT COUNT(*) AS n FROM members"
 
 Writes (`DELETE`, `INSERT`, `UPDATE`) are refused by the `sql` command.
 
-## Hosted vector (not this DB)
+## Hosted vector (not this DB) — DEFAULT first hop for how-to
 
 After Connect/OAuth ([uefn-mcp-setup](../uefn-mcp-setup/SKILL.md)):
 
-- `search_hosted_kb` — semantic / guides / corpus
-- `call_hosted_mcp` — other hosted tools
+- `search_hosted_kb` — DEFAULT first hop for how-to / examples / skills
+- `call_hosted_mcp` — `list_skills` / `get_skill` and other hosted tools
 
 Do not implement Vectorize, do not ship hosted skills, do not add a second
 `mcpServers` remote entry. See VerseIsland `docs/UEFNMCP-SPLIT.md`.

@@ -247,6 +247,17 @@ Skill: [skills/uefn-mcp-setup/SKILL.md](skills/uefn-mcp-setup/SKILL.md).
 
 ---
 
+## LOOKUP ORDER
+
+How-to / guides / pitfalls / UI / scene recipes / “find verse example” /
+semantic questions → `search_hosted_kb` and/or `call_hosted_mcp` with
+`list_skills` / `get_skill` FIRST (sign-in once via browser). Exact existence /
+signature on THIS editor → `search_digest` / `get_symbol` / local digest SQL.
+Mutating editor / place / bind / compile → local tools. Do not invent Verse
+APIs or playbooks from training data when hosted tools exist.
+
+---
+
 ## Local digest SQLite (VISL-277)
 
 Unified index of this install’s **Fortnite / Verse / UnrealEngine / Assets**
