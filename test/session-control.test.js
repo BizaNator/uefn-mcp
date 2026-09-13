@@ -5,6 +5,8 @@ import { tmpdir } from 'os';
 import { join } from 'path';
 import {
   ensureEditorKeybinds,
+  keybindsIniPath,
+  engineVersionFromInstall,
   KEYBIND_INSTALL,
   SESSION_ACTIONS,
 } from '../src/session-control.js';
@@ -113,5 +115,50 @@ describe('ensureEditorKeybinds', () => {
     const text = readFileSync(ini, 'utf8');
     assert.match(text, /JumpToBookmark0/);
     assert.match(text, /ValkyrieTeleportPlayerViewport/);
+  });
+});
+
+describe('keybindsIniPath - engine user dir, not the project dir', () => {
+  let root;
+  beforeEach(() => { root = mkdtempSync(join(tmpdir(), 'uefn-kb-')); });
+  afterEach(() => { rmSync(root, { recursive: true, force: true }); });
+
+  const tail = join('Saved', 'Config', 'WindowsEditor', 'EditorKeyBindings.ini');
+  const noInstall = (r) => join(r, 'nope', 'a', 'b', 'c', 'x.exe');
+
+  it('honours UEFN_KEYBINDINGS_INI', () => {
+    const p = keybindsIniPath({ localAppData: root, env: { UEFN_KEYBINDINGS_INI: 'X:/custom.ini' } });
+    assert.equal(p, 'X:/custom.ini');
+  });
+
+  it('takes <Major>.<Minor> from the installed editor Build.version', () => {
+    const install = join(root, 'Fortnite');
+    const exe = join(install, 'FortniteGame', 'Binaries', 'Win64', 'UnrealEditorFortnite-Win64-Shipping.exe');
+    mkdirSync(join(install, 'Engine', 'Build'), { recursive: true });
+    writeFileSync(join(install, 'Engine', 'Build', 'Build.version'),
+      JSON.stringify({ MajorVersion: 6, MinorVersion: 0, PatchVersion: 0 }));
+    assert.equal(engineVersionFromInstall(exe), '6.0');
+    const p = keybindsIniPath({ localAppData: root, editorExe: exe, env: {} });
+    assert.equal(p, join(root, 'UnrealEngine', '6.0', tail));
+    assert.ok(!p.includes('UnrealEditorFortnite'));
+  });
+
+  it('with no install, prefers the UnrealEngine/<ver> ini that already carries UEFN rows', () => {
+    for (const v of ['5.8', '6.0']) mkdirSync(join(root, 'UnrealEngine', v, 'Saved', 'Config', 'WindowsEditor'), { recursive: true });
+    writeFileSync(join(root, 'UnrealEngine', '6.0', tail), '[UserDefinedChords]\nUserDefinedChords=~OpenBracket~~Quote~BindingContext~Quote~:~Quote~LevelViewport~Quote~~CloseBracket~\n');
+    writeFileSync(join(root, 'UnrealEngine', '5.8', tail), '[UserDefinedChords]\nUserDefinedChords=~OpenBracket~~Quote~BindingContext~Quote~:~Quote~FortniteEditorCommands~Quote~~CloseBracket~\n');
+    const p = keybindsIniPath({ localAppData: root, editorExe: noInstall(root), env: {} });
+    assert.equal(p, join(root, 'UnrealEngine', '5.8', tail));
+  });
+
+  it('with no install and no UEFN rows, uses the highest engine version present', () => {
+    for (const v of ['5.3', '6.0', '5.8']) mkdirSync(join(root, 'UnrealEngine', v), { recursive: true });
+    const p = keybindsIniPath({ localAppData: root, editorExe: noInstall(root), env: {} });
+    assert.equal(p, join(root, 'UnrealEngine', '6.0', tail));
+  });
+
+  it('falls back to the legacy project path only when no engine user dir exists', () => {
+    const p = keybindsIniPath({ localAppData: root, editorExe: noInstall(root), env: {} });
+    assert.equal(p, join(root, 'UnrealEditorFortnite', tail));
   });
 });

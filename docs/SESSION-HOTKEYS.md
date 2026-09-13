@@ -23,7 +23,7 @@ assign the chord:
 | Start Game                      | Ctrl+Alt+F11     | `start_game`                         |
 | Stop Game / End Game            | Ctrl+Alt+F12     | `stop_game`                          |
 
-`init_unreal.py` (editor Python startup) and the MCP tool `ensure_editor_keybinds` write these into `%LOCALAPPDATA%\UnrealEditorFortnite\Saved\Config\WindowsEditor\EditorKeyBindings.ini`. Idempotent — existing CommandName+BindingContext rows are never overwritten. **The ini is read at editor start**, so bounce UEFN after a first-time write.
+`init_unreal.py` (editor Python startup) and the MCP tool `ensure_editor_keybinds` write these into `%LOCALAPPDATA%\UnrealEngine\<Major.Minor>\Saved\Config\WindowsEditor\EditorKeyBindings.ini` (`UnrealEngine\6.0\` for the 42.10 editor) - the **engine** user dir, which is where the editor's Keyboard Shortcuts UI saves and where it reads at start. It is NOT the project dir `%LOCALAPPDATA%\UnrealEditorFortnite\Saved\Config\`; a file written there is never read (that was the bug until 2026-09-12). The version folder is taken from the installed editor's `Engine\Build\Build.version`; override the whole path with `UEFN_KEYBINDINGS_INI` if needed. Idempotent — existing CommandName+BindingContext rows are never overwritten. **The ini is read at editor start**, so bounce UEFN after a first-time write.
 
 `teleport_player_to_viewport` is also its own MCP tool. Frame the camera first, then call it to drop the playtest pawn on the viewport. Command id in the editor is `ValkyrieTeleportPlayerViewport` (verified against the 42.10 Common DLL display string `"Teleport Player To Viewport"`). Bound under `ValkyrieFortniteEditorToolbar` plus a `MainFrame` fallback.
 
