@@ -83,6 +83,7 @@ Every MCP tool, skill, and `client/` script is classified here. **CLIENT** stays
 | `skills/uefn-p4` | HOSTED stub | `uefn-p4` |
 | `skills/uefn-lore` | HOSTED stub | `uefn-lore` |
 | `skills/uefn-concept-mode` | HOSTED stub | `uefn-concept-mode` |
+| `skills/uefn-multiplayer-state` | HOSTED stub | `uefn-multiplayer-state` |
 
 Do not vendor VerseIsland skill packs here. Stubs stay accurate if the worker
 `list_skills` / `get_skill` tools are not live yet.
@@ -463,6 +464,7 @@ uefn-mcp/
     uefn-p4/                  # hosted stub — get_skill('uefn-p4')
     uefn-lore/                # hosted stub — get_skill('uefn-lore')
     uefn-concept-mode/        # hosted stub — get_skill('uefn-concept-mode')
+    uefn-multiplayer-state/   # hosted stub — get_skill('uefn-multiplayer-state')
 ```
 
 ---
