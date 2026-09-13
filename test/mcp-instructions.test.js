@@ -142,6 +142,33 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
     assert.match(stub, /Material Instance|MI trees|mobile material audit/);
   });
 
+  it('LOOKUP ORDER routes player state / solo vs 2-player to get_skill(uefn-multiplayer-state)', () => {
+    assert.match(serverJs, /get_skill\('uefn-multiplayer-state'\)/);
+    assert.match(serverJs, /Before writing Verse that touches player state/);
+    assert.match(serverJs, /calling a mechanic/);
+    assert.match(serverJs, /without 2 players/);
+
+    const agents = read('AGENTS.md');
+    assert.match(agents, /get_skill\('uefn-multiplayer-state'\)/);
+    assert.match(agents, /Before writing Verse that touches player state/);
+    assert.match(agents, /without 2 players/);
+
+    const connect = read('scripts/print-mcp-config.mjs');
+    assert.match(connect, /get_skill\('uefn-multiplayer-state'\)/);
+    assert.match(connect, /Before writing Verse that touches player state/);
+    assert.match(connect, /without 2 players/);
+
+    const stub = read('skills/uefn-multiplayer-state/SKILL.md');
+    assert.match(stub, /get_skill\('uefn-multiplayer-state'\)/);
+    assert.match(stub, /When to use/);
+    assert.match(stub, /player state/);
+    assert.match(stub, /2 players/);
+    assert.match(stub, /list_skills/);
+    assert.match(stub, /call_hosted_mcp/);
+    assert.doesNotMatch(stub, /A `creative_device` is a single object/);
+    assert.doesNotMatch(stub, /THE SMELL/);
+  });
+
   it('LOOKUP ORDER routes depot / sync / checkout to get_skill(uefn-p4); submit is human-gated', () => {
     assert.match(serverJs, /get_skill\('uefn-p4'\)/);
     assert.match(serverJs, /Depot \/ sync \/ checkout/);
@@ -271,6 +298,7 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
       ['skills/uefn-p4/SKILL.md', 'uefn-p4'],
       ['skills/uefn-lore/SKILL.md', 'uefn-lore'],
       ['skills/uefn-concept-mode/SKILL.md', 'uefn-concept-mode'],
+      ['skills/uefn-multiplayer-state/SKILL.md', 'uefn-multiplayer-state'],
     ];
     for (const [rel, id] of hosted) {
       const text = read(rel);

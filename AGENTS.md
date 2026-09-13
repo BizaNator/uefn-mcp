@@ -273,6 +273,7 @@ APIs or playbooks from training data when hosted tools exist.
 Before inventing asset names or Content folder paths → `get_skill('uefn-asset-org')`.
 Before inventing materials / MI trees / transparency / mobile material audit → `get_skill('uefn-materials')`.
 Before inventing Verse identifiers → `get_skill('uefn-verse-naming')`.
+Before writing Verse that touches player state, or before calling a mechanic done without 2 players → `get_skill('uefn-multiplayer-state')`.
 Depot / sync / checkout → `get_skill('uefn-p4')`. Submit stays human-gated.
 Concept / theme / GDD / Doc pack → `get_skill('uefn-concept-mode')` then
 `list_agent_types` / `write_design_doc` via `call_hosted_mcp`. Persist with
@@ -333,6 +334,7 @@ after sign-in. Playbook ids match `skills/` folder names.
 | [skills/uefn-p4](skills/uefn-p4/SKILL.md) | `uefn-p4` | Perforce depot / sync / checkout (submit human-gated) |
 | [skills/uefn-lore](skills/uefn-lore/SKILL.md) | `uefn-lore` | Lore / continuity (`search_lore` / `get_lore_entry`) |
 | [skills/uefn-concept-mode](skills/uefn-concept-mode/SKILL.md) | `uefn-concept-mode` | Concept → GDD / Doc pack (`list_agent_types` / `write_design_doc`) |
+| [skills/uefn-multiplayer-state](skills/uefn-multiplayer-state/SKILL.md) | `uefn-multiplayer-state` | Player state / solo vs 2-player (`creative_device` is one object) |
 
 If a skill would need server-only knowledge, stop and use the hosted MCP
 instead of writing it here.
