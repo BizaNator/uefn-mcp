@@ -250,6 +250,19 @@ export const TOOLSETS = Object.freeze([
     always_on: false,
   },
   {
+    id: 'fab',
+    title: 'Fab UEFN Source package',
+    when_to_use:
+      'Prepare a Fab UEFN Source listing. Epic has no in-editor export — scan blockers, scrub .py, zip one complete island. enable_toolset(fab) then prepare_fab_source. Does not wait on hosted verify_verse_calls (hook only).',
+    tools: ['prepare_fab_source'],
+    already_in_core: [],
+    hosted_skills: ['uefn-asset-org', 'uefn-verse-naming'],
+    hosted_tools: ['list_skills', 'get_skill'],
+    notes:
+      'CLIENT scan/scrub/zip only. Hosted verify_verse_calls / uefn_version are a later ViC hard-gate — do not invent that call here. Epic: https://dev.epicgames.com/documentation/fab/en-us/upload-unreal-editor-for-fortnite-source-to-fab',
+    always_on: false,
+  },
+  {
     id: 'session',
     title: 'Playtest session + logs',
     when_to_use:

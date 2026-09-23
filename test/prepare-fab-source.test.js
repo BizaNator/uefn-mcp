@@ -1,0 +1,273 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs';
+import { tmpdir } from 'os';
+import { dirname, join } from 'path';
+import { fileURLToPath } from 'url';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import { createUeFnMcpServer } from '../src/server.js';
+import {
+  FAB_MAX_ASSET_PATH,
+  FAB_SOURCE_DOCS,
+  FAB_ZIP_HARD_GATE,
+  crc32,
+  fabArchivePath,
+  isValidFabPathSegment,
+  isVagueFabName,
+  prepareFabSource,
+  readZipEntryNames,
+  runFabZipHardGate,
+  shouldExcludeFromZip,
+  zipContainsEncryption,
+} from '../src/prepare-fab-source.js';
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+
+function islandTree(name = 'DemoIsland') {
+  const parent = mkdtempSync(join(tmpdir(), 'uefn-fab-'));
+  const island = join(parent, name);
+  mkdirSync(join(island, 'Content', 'Verse'), { recursive: true });
+  writeFileSync(join(island, `${name}.uefnproject`), '{"project":"demo"}\n');
+  writeFileSync(join(island, `${name}.uplugin`), '{"FileVersion":3}\n');
+  writeFileSync(join(island, 'Content', 'Verse', 'demo_device.verse'), 'demo_device := class:\n');
+  return { parent, island, name };
+}
+
+function writeRel(island, rel, body = 'x') {
+  const dest = join(island, ...rel.split('/'));
+  mkdirSync(dirname(dest), { recursive: true });
+  writeFileSync(dest, body);
+  return dest;
+}
+
+describe('Fab path rules', () => {
+  it('allows English alphanumeric + underscore segments and dotted file extensions', () => {
+    assert.equal(isValidFabPathSegment('Content'), true);
+    assert.equal(isValidFabPathSegment('demo_device', { isFile: true }), true);
+    assert.equal(isValidFabPathSegment('SM_Box.uasset', { isFile: true }), true);
+    assert.equal(isValidFabPathSegment('foo.bar.uasset', { isFile: true }), true);
+    assert.equal(isValidFabPathSegment('My Asset'), false);
+    assert.equal(isValidFabPathSegment('bad-name'), false);
+    assert.equal(isValidFabPathSegment('Résumé'), false);
+    assert.equal(isValidFabPathSegment('SM Box.uasset', { isFile: true }), false);
+    assert.equal(isVagueFabName('Assets'), true);
+    assert.equal(isVagueFabName('NewFolder'), true);
+    assert.equal(isVagueFabName('new_folder'), true);
+    assert.equal(isVagueFabName('Verse'), false);
+    assert.equal(fabArchivePath('DemoIsland', 'Content/Verse/demo_device.verse'), 'DemoIsland/Content/Verse/demo_device.verse');
+  });
+
+  it('excludes .py, Saved/, Intermediate/ and junk from the zip set', () => {
+    assert.equal(shouldExcludeFromZip('Content/Python/uefn_pyrelay.py', { fileName: 'uefn_pyrelay.py' }).reason, 'python_file');
+    assert.equal(shouldExcludeFromZip('Saved/Logs/editor.log').reason, 'saved_folder');
+    assert.equal(shouldExcludeFromZip('Intermediate/Build/x.txt').reason, 'intermediate_folder');
+    assert.equal(shouldExcludeFromZip('Content/Saved/nope.uasset').reason, 'saved_folder');
+    assert.equal(shouldExcludeFromZip('.git/HEAD').reason, 'junk_dir');
+    assert.equal(shouldExcludeFromZip('Content/Verse/demo_device.verse').exclude, false);
+  });
+});
+
+describe('scanFabSource findings', () => {
+  it('reports .py, Saved/, Intermediate/, invalid segments, long paths, and vague names', () => {
+    const { island } = islandTree('ScanIsland');
+    try {
+      writeRel(island, 'Content/Python/uefn_pyrelay.py', 'print(1)\n');
+      writeRel(island, 'Saved/Logs/editor.log', 'log\n');
+      writeRel(island, 'Intermediate/Build/x.txt', 'x\n');
+      writeRel(island, 'Content/Assets/box.uasset', 'asset\n');
+      writeRel(island, 'Content/My Mesh/box.uasset', 'asset\n');
+      const longLeaf = `SM_${'A'.repeat(FAB_MAX_ASSET_PATH)}.uasset`;
+      writeRel(island, `Content/Verse/${longLeaf}`, 'long\n');
+
+      const scan = prepareFabSource({ mode: 'scan', projectPath: island, env: {} });
+      assert.equal(scan.ok, true);
+      assert.equal(scan.project_name, 'ScanIsland');
+      assert.ok(scan.project_file.endsWith('.uefnproject'));
+      assert.ok(scan.plugin_file.endsWith('.uplugin'));
+      assert.equal(scan.docs, FAB_SOURCE_DOCS);
+
+      const codes = scan.findings.map((f) => f.code);
+      assert.ok(codes.includes('python_file'));
+      assert.ok(codes.includes('saved_folder'));
+      assert.ok(codes.includes('intermediate_folder'));
+      assert.ok(codes.includes('invalid_path_segment'));
+      assert.ok(codes.includes('path_too_long'));
+      assert.ok(codes.includes('vague_name'));
+
+      const py = scan.findings.find((f) => f.code === 'python_file');
+      assert.equal(py.blocks_zip, false);
+      assert.match(py.path, /uefn_pyrelay\.py$/);
+
+      const invalid = scan.findings.find((f) => f.code === 'invalid_path_segment');
+      assert.equal(invalid.blocks_zip, true);
+      assert.match(invalid.path, /My Mesh/);
+
+      const long = scan.findings.find((f) => f.code === 'path_too_long');
+      assert.equal(long.blocks_zip, true);
+      assert.ok(long.message.includes(String(FAB_MAX_ASSET_PATH)));
+
+      const vague = scan.findings.find((f) => f.code === 'vague_name');
+      assert.equal(vague.severity, 'warn');
+      assert.equal(vague.blocks_zip, false);
+      assert.match(vague.path, /Assets/);
+    } finally {
+      rmSync(dirname(island), { recursive: true, force: true });
+    }
+  });
+
+  it('fails closed when the island is missing', () => {
+    const scan = prepareFabSource({ mode: 'scan', projectPath: '/tmp/does-not-exist-fab', env: {} });
+    assert.equal(scan.ok, false);
+    assert.match(scan.error, /not found|required/i);
+  });
+});
+
+describe('scrub + zip exclusion', () => {
+  it('scrub deletes .py and leaves Saved/ Intermediate/ on disk', () => {
+    const { island } = islandTree('ScrubIsland');
+    try {
+      const py = writeRel(island, 'Content/Python/helper.py', 'x = 1\n');
+      const saved = writeRel(island, 'Saved/Logs/editor.log', 'log\n');
+      const inter = writeRel(island, 'Intermediate/Build/x.txt', 'x\n');
+
+      const dry = prepareFabSource({ mode: 'scrub', projectPath: island, dryRun: true, env: {} });
+      assert.equal(dry.ok, true);
+      assert.equal(dry.scrubbed[0].action, 'would_delete');
+      assert.equal(existsSync(py), true);
+
+      const scrub = prepareFabSource({ mode: 'scrub', projectPath: island, env: {} });
+      assert.equal(scrub.ok, true);
+      assert.equal(existsSync(py), false);
+      assert.equal(existsSync(saved), true);
+      assert.equal(existsSync(inter), true);
+      assert.ok(scrub.scrubbed.some((s) => s.path.endsWith('helper.py') && s.action === 'deleted'));
+    } finally {
+      rmSync(dirname(island), { recursive: true, force: true });
+    }
+  });
+
+  it('zip excludes .py / Saved / Intermediate, includes project + plugin + Content, and is unprotected', () => {
+    const { island, parent, name } = islandTree('ZipIsland');
+    try {
+      writeRel(island, 'Content/Python/uefn_pyrelay.py', 'print(1)\n');
+      writeRel(island, 'Saved/Logs/editor.log', 'log\n');
+      writeRel(island, 'Intermediate/Build/x.txt', 'x\n');
+      writeRel(island, 'Content/Props/SM_Box.uasset', 'asset\n');
+
+      const outPath = join(parent, 'ZipIsland_fab_source.zip');
+      const result = prepareFabSource({ mode: 'zip', projectPath: island, outPath, env: {} });
+      assert.equal(result.ok, true, result.error);
+      assert.equal(result.zip.encrypted, false);
+      assert.equal(result.zip.contains_one_project, true);
+      assert.equal(result.hard_gate.skipped, true);
+      assert.equal(result.hard_gate.wired, false);
+      assert.equal(result.hard_gate.tool, 'verify_verse_calls');
+      assert.equal(existsSync(outPath), true);
+
+      const names = readZipEntryNames(readFileSync(outPath));
+      assert.ok(names.includes('ZipIsland/'));
+      assert.ok(names.some((n) => n.endsWith(`${name}.uefnproject`)));
+      assert.ok(names.some((n) => n.endsWith(`${name}.uplugin`)));
+      assert.ok(names.some((n) => n.endsWith('Content/Props/SM_Box.uasset')));
+      assert.ok(names.some((n) => n.endsWith('Content/Verse/demo_device.verse')));
+      assert.equal(names.some((n) => n.toLowerCase().includes('/saved/')), false);
+      assert.equal(names.some((n) => n.toLowerCase().includes('/intermediate/')), false);
+      assert.equal(names.some((n) => n.toLowerCase().endsWith('.py')), false);
+      assert.equal(zipContainsEncryption(readFileSync(outPath)), false);
+      assert.equal(existsSync(join(island, 'Content', 'Python', 'uefn_pyrelay.py')), true);
+    } finally {
+      rmSync(parent, { recursive: true, force: true });
+    }
+  });
+
+  it('zip fail-closes on invalid or too-long paths and does not write an archive', () => {
+    const { island, parent } = islandTree('FailIsland');
+    try {
+      writeRel(island, 'Content/My Mesh/box.uasset', 'asset\n');
+      const outPath = join(parent, 'should-not-exist.zip');
+      const result = prepareFabSource({ mode: 'zip', projectPath: island, outPath, env: {} });
+      assert.equal(result.ok, false);
+      assert.match(result.error, /refused|blocker/i);
+      assert.equal(result.zip, null);
+      assert.equal(existsSync(outPath), false);
+      assert.equal(result.hard_gate.skipped, true);
+    } finally {
+      rmSync(parent, { recursive: true, force: true });
+    }
+  });
+
+  it('vague names warn but do not block zip', () => {
+    const { island, parent } = islandTree('WarnIsland');
+    try {
+      writeRel(island, 'Content/Assets/SM_Box.uasset', 'asset\n');
+      const outPath = join(parent, 'warn.zip');
+      const result = prepareFabSource({ mode: 'zip', projectPath: island, outPath, env: {} });
+      assert.equal(result.ok, true, result.error);
+      assert.ok(result.warnings.some((f) => f.code === 'vague_name'));
+      assert.equal(existsSync(outPath), true);
+    } finally {
+      rmSync(parent, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('verify_verse_calls hook stays a no-op', () => {
+  it('does not block zip and documents the later hard-gate', () => {
+    const gate = runFabZipHardGate();
+    assert.equal(gate.ok, true);
+    assert.equal(gate.skipped, true);
+    assert.equal(gate.blocked, false);
+    assert.equal(gate.wired, false);
+    assert.equal(FAB_ZIP_HARD_GATE.tool, 'verify_verse_calls');
+    assert.equal(FAB_ZIP_HARD_GATE.stamp, 'uefn_version');
+    assert.match(gate.reason, /not wired/);
+
+    const src = readFileSync(join(ROOT, 'src', 'prepare-fab-source.js'), 'utf8');
+    assert.match(src, /TODO\(ViC \/ hosted\)/);
+    assert.match(src, /verify_verse_calls/);
+    assert.match(src, /uefn_version/);
+    assert.doesNotMatch(src, /await callHostedMcp\('verify_verse_calls'/);
+  });
+
+  it('crc32 matches a known vector (ZIP integrity)', () => {
+    assert.equal(crc32(Buffer.from('123456789')).toString(16), 'cbf43926');
+  });
+});
+
+describe('prepare_fab_source MCP registration', () => {
+  it('is registered, classified in fab, and listed in smoke', () => {
+    const server = readFileSync(join(ROOT, 'src', 'server.js'), 'utf8');
+    const smoke = readFileSync(join(ROOT, 'scripts', 'smoke.js'), 'utf8');
+    const toolsets = readFileSync(join(ROOT, 'src', 'toolsets.js'), 'utf8');
+    const readme = readFileSync(join(ROOT, 'README.md'), 'utf8');
+    assert.match(server, /server\.tool\(\s*'prepare_fab_source'/);
+    assert.match(server, /Does NOT call hosted verify_verse_calls/);
+    assert.match(smoke, /'prepare_fab_source'/);
+    assert.match(toolsets, /id: 'fab'/);
+    assert.match(toolsets, /'prepare_fab_source'/);
+    assert.match(readme, /prepare_fab_source/);
+    assert.match(readme, /verify_verse_calls/);
+    assert.match(readme, /upload-unreal-editor-for-fortnite-source-to-fab/);
+  });
+
+  it('enable_toolset(fab) exposes prepare_fab_source over MCP', async () => {
+    const server = createUeFnMcpServer();
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: 'fab-test', version: '0' }, { capabilities: {} });
+    await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+    try {
+      const before = (await client.listTools()).tools.map((t) => t.name);
+      assert.ok(!before.includes('prepare_fab_source'));
+      const enabled = await client.callTool({ name: 'enable_toolset', arguments: { id: 'fab' } });
+      const text = enabled.content?.find((c) => c.type === 'text')?.text;
+      const payload = JSON.parse(text);
+      assert.equal(payload.ok, true);
+      assert.ok(payload.newly_enabled.includes('prepare_fab_source'));
+      const after = (await client.listTools()).tools.map((t) => t.name);
+      assert.ok(after.includes('prepare_fab_source'));
+    } finally {
+      await client.close();
+    }
+  });
+});

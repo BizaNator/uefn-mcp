@@ -143,6 +143,7 @@ const EXPECTED_TOOLS = [
   'call_hosted_mcp',
   'launch_editor',
   'write_project_doc',
+  'prepare_fab_source',
   'p4',
   'client_status',
   'list_toolsets',
