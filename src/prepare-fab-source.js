@@ -5,8 +5,9 @@
 // Docs: https://dev.epicgames.com/documentation/fab/en-us/upload-unreal-editor-for-fortnite-source-to-fab
 //
 // VicMCP owns this client path. ViC owns hosted skills/validators
-// (verify_verse_calls, uefn_version). Do NOT hard-gate zip on those yet —
-// see runFabZipHardGate() for the extension point.
+// (verify_verse_calls, uefn_version). The zip hard-gate is opt-in
+// (FAB_ZIP_HARD_GATE.wired / UEFN_FAB_ZIP_HARD_GATE) so today's zip
+// path stays unchanged until the joint ViC + Cloudflare ship wave.
 
 import {
   existsSync,
@@ -19,6 +20,7 @@ import {
 } from 'fs';
 import { basename, dirname, extname, join, resolve, sep } from 'path';
 import { deflateRawSync } from 'zlib';
+import { callHostedMcp } from './hosted-mcp-client.js';
 import { resolveProjectFile } from './launch-editor.js';
 
 export const FAB_SOURCE_DOCS =
@@ -70,18 +72,36 @@ export const FAB_VAGUE_NAMES = Object.freeze([
   'folder',
 ]);
 
+/** Runtime opt-in for the hosted zip hard-gate. Default off (unset / 0 / false / off / no). */
+export const FAB_ZIP_HARD_GATE_ENV = 'UEFN_FAB_ZIP_HARD_GATE';
+
 /**
- * Hosted hard-gate that ViC will own. Client zip must stay callable without
- * it. When hosted `verify_verse_calls` + `uefn_version` exist, implement the
- * call inside runFabZipHardGate — do not scatter checks through scan/scrub.
+ * Hosted hard-gate that ViC owns. Client zip must stay callable without it.
+ * Default OFF until the joint ViC + Cloudflare ship wave (VerseIsland PR 1070
+ * is not merged / hosted deploy is not live). Flip `wired` or set
+ * UEFN_FAB_ZIP_HARD_GATE=1 to call hosted `verify_verse_calls`.
+ *
+ * Hosted contract (VISL-473 / VerseIsland#1070 draft; unit tests mock this):
+ *   verify_verse_calls({
+ *     uefn_version,                 // REQUIRED — unknown versions are a hard error
+ *     files: [{ path, source }],    // project Verse sources
+ *     mode: 'verify',
+ *   }) -> { digest_version, results: [{ status, action, ... }] }
  */
 export const FAB_ZIP_HARD_GATE = Object.freeze({
   wired: false,
   tool: 'verify_verse_calls',
   stamp: 'uefn_version',
+  env: FAB_ZIP_HARD_GATE_ENV,
   owner: 'ViC (hosted skills/validators)',
   clientOwner: 'VicMCP (scan / scrub / zip)',
+  contract: 'VISL-473 / VerseIsland#1070',
 });
+
+const OPT_IN_TRUE = new Set(['1', 'true', 'on', 'yes']);
+const OPT_IN_FALSE = new Set(['0', 'false', 'off', 'no']);
+const BLOCKING_VERIFY_STATUS = new Set(['unknown', 'misuse']);
+const BLOCKING_VERIFY_ACTION = new Set(['suggest', 'retry', 'escalate']);
 
 const SEGMENT_RE = /^[A-Za-z0-9_]+$/;
 
@@ -158,27 +178,250 @@ export function shouldExcludeFromZip(relPosix, { fileName } = {}) {
   return { exclude: false, reason: '' };
 }
 
+/** Opt-in only. Unset / empty is OFF so zip still works before Cloudflare ships. */
+export function parseFabZipHardGateFlag(value) {
+  if (value == null || String(value).trim() === '') return false;
+  const v = String(value).trim().toLowerCase();
+  if (OPT_IN_FALSE.has(v)) return false;
+  return OPT_IN_TRUE.has(v);
+}
+
 /**
- * TODO(ViC / hosted): bolt verify_verse_calls + uefn_version here when those
- * hosted validators exist. VicMCP must not block zip on that call until then.
- *
- * Intended later shape:
- *   const remote = await callHostedMcp('verify_verse_calls', { project, uefn_version });
- *   if (!remote.ok) return { ok: false, blocked: true, tool, stamp, remote };
- *
- * @returns {{ ok: true, skipped: true, wired: false, tool: string, stamp: string, reason: string }}
+ * Enabled when compile-time `wired` is flipped, env is 1/true/on/yes, or
+ * `opts.hardGate` is an explicit boolean (tests). Default is off.
  */
-export function runFabZipHardGate(_ctx = {}) {
+export function isFabZipHardGateEnabled({ env = process.env, opts = {}, wired } = {}) {
+  if (opts.hardGate === true || opts.wired === true) return true;
+  if (opts.hardGate === false || opts.wired === false) return false;
+  if (wired === true || FAB_ZIP_HARD_GATE.wired === true) return true;
+  return parseFabZipHardGateFlag(env[FAB_ZIP_HARD_GATE_ENV]);
+}
+
+export function resolveFabUefnVersion(opts = {}) {
+  const env = opts.env || process.env;
+  return (
+    trim(opts.uefnVersion)
+    || trim(opts.uefn_version)
+    || trim(env.UEFN_VERSION)
+    || trim(env.UEFN_FAB_UEFN_VERSION)
+  );
+}
+
+export function collectFabVerseFiles(scan, io = {}) {
+  const readFile = io.readFileSync || readFileSync;
+  const files = [];
+  for (const file of scan?.files || []) {
+    const name = file.name || basename(file.rel || file.full || '');
+    if (!String(name).toLowerCase().endsWith('.verse')) continue;
+    let source = '';
+    try {
+      const raw = readFile(file.full, 'utf8');
+      source = Buffer.isBuffer(raw) ? raw.toString('utf8') : String(raw ?? '');
+    } catch {
+      continue;
+    }
+    files.push({ path: asPosix(file.rel || name), source });
+  }
+  return files;
+}
+
+function parseJsonMaybe(text) {
+  const raw = trim(text);
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return null;
+  }
+}
+
+function looksLikeVerifyPayload(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  // Do not treat callHostedMcp { ok, result } envelopes as the verdict.
+  return (
+    value.digest_version != null
+    || value.digestVersion != null
+    || Array.isArray(value.results)
+    || (value.error != null && value.result == null && !Array.isArray(value.content))
+  );
+}
+
+/** Unwrap callHostedMcp / MCP text envelopes into the VISL-473 payload. */
+export function unwrapVerifyVerseCallsPayload(remote) {
+  if (!remote || typeof remote !== 'object') return null;
+  if (looksLikeVerifyPayload(remote) && !remote.result && !remote.content) return remote;
+  const fromResult = unwrapVerifyVerseCallsPayloadFromResult(remote.result);
+  if (fromResult) return fromResult;
+  const fromSelf = unwrapVerifyVerseCallsPayloadFromResult(remote);
+  if (fromSelf) return fromSelf;
+  return looksLikeVerifyPayload(remote) ? remote : null;
+}
+
+function unwrapVerifyVerseCallsPayloadFromResult(result) {
+  if (result == null) return null;
+  if (typeof result === 'string') {
+    const parsed = parseJsonMaybe(result);
+    return parsed ? unwrapVerifyVerseCallsPayload(parsed) : null;
+  }
+  if (typeof result !== 'object' || Array.isArray(result)) return null;
+  if (looksLikeVerifyPayload(result) && !Array.isArray(result.content)) return result;
+  const parts = Array.isArray(result.content) ? result.content : [];
+  for (const part of parts) {
+    const text = typeof part === 'string' ? part : part?.text;
+    if (typeof text !== 'string') continue;
+    const parsed = parseJsonMaybe(text);
+    if (!parsed) continue;
+    const inner = unwrapVerifyVerseCallsPayload(parsed);
+    if (inner) return inner;
+  }
+  return looksLikeVerifyPayload(result) ? result : null;
+}
+
+export function verifierRejects(payload, remote) {
+  if (!remote || remote.ok === false) {
+    return {
+      reject: true,
+      reason: remote?.error || 'hosted verify_verse_calls failed',
+    };
+  }
+  if (!payload) {
+    return { reject: true, reason: 'hosted verify_verse_calls returned no payload' };
+  }
+  const err = payload.error || payload.message;
+  if (payload.ok === false || err) {
+    return { reject: true, reason: String(err || 'hosted verify_verse_calls rejected this project') };
+  }
+  const results = Array.isArray(payload.results) ? payload.results : [];
+  const blocked = results.filter((row) => {
+    const status = String(row?.status || '').toLowerCase();
+    const action = String(row?.action || '').toLowerCase();
+    return BLOCKING_VERIFY_STATUS.has(status) || BLOCKING_VERIFY_ACTION.has(action);
+  });
+  if (blocked.length) {
+    return {
+      reject: true,
+      reason:
+        `hosted verify_verse_calls refused ${blocked.length} call site(s) ` +
+        '(unknown / misuse / suggest / retry / escalate). Zip was not written.',
+    };
+  }
+  return { reject: false };
+}
+
+function hardGateBase(enabled) {
   return {
-    ok: true,
-    skipped: true,
-    blocked: false,
-    wired: FAB_ZIP_HARD_GATE.wired,
     tool: FAB_ZIP_HARD_GATE.tool,
     stamp: FAB_ZIP_HARD_GATE.stamp,
     owner: FAB_ZIP_HARD_GATE.owner,
-    reason:
-      'hosted verify_verse_calls / uefn_version hard-gate is not wired. Zip proceeds on client scan+scrub only.',
+    wired: enabled,
+    enabled,
+  };
+}
+
+/**
+ * Opt-in hosted verify_verse_calls gate (VISL-473). Skipped unless wired /
+ * UEFN_FAB_ZIP_HARD_GATE. When enabled, fail-closed: no zip on reject,
+ * missing uefn_version, unknown version, or hosted error.
+ */
+export async function runFabZipHardGate(ctx = {}) {
+  const opts = ctx.opts || {};
+  const env = opts.env || ctx.env || process.env;
+  const enabled = isFabZipHardGateEnabled({ env, opts, wired: ctx.wired });
+  const base = hardGateBase(enabled);
+
+  if (!enabled) {
+    return {
+      ok: true,
+      skipped: true,
+      blocked: false,
+      ...base,
+      reason:
+        'hosted verify_verse_calls / uefn_version hard-gate is off ' +
+        '(FAB_ZIP_HARD_GATE.wired=false and UEFN_FAB_ZIP_HARD_GATE unset). ' +
+        'Zip proceeds on client scan+scrub only until the ViC Cloudflare ship wave.',
+    };
+  }
+
+  if (ctx.scan && ctx.scan.ok === false) {
+    return {
+      ok: true,
+      skipped: true,
+      blocked: false,
+      ...base,
+      reason: 'scan failed; hosted verify_verse_calls was not called.',
+    };
+  }
+
+  const uefnVersion = resolveFabUefnVersion({ ...opts, env });
+  if (!uefnVersion) {
+    return {
+      ok: false,
+      skipped: false,
+      blocked: true,
+      ...base,
+      reason:
+        'hosted verify_verse_calls hard-gate is enabled but uefn_version is missing (required). ' +
+        'Pass uefnVersion or set UEFN_VERSION. Unknown versions are refused; zip was not written.',
+    };
+  }
+
+  const scan = ctx.scan || {};
+  const files = Array.isArray(opts.files) && opts.files.length
+    ? opts.files
+    : collectFabVerseFiles(scan, opts.io || ctx.io || {});
+  const args = {
+    uefn_version: uefnVersion,
+    files,
+    mode: trim(opts.verifyMode) || 'verify',
+  };
+
+  const call = ctx.callHostedMcp || opts.callHostedMcp || callHostedMcp;
+  let remote;
+  try {
+    remote = await call(FAB_ZIP_HARD_GATE.tool, args, opts.hosted || ctx.hosted || {});
+  } catch (err) {
+    return {
+      ok: false,
+      skipped: false,
+      blocked: true,
+      ...base,
+      uefn_version: uefnVersion,
+      files: files.length,
+      reason: `hosted verify_verse_calls threw: ${err.message || err}. Zip was not written.`,
+    };
+  }
+
+  const payload = unwrapVerifyVerseCallsPayload(remote);
+  const verdict = verifierRejects(payload, remote);
+  const digestVersion = payload?.digest_version || payload?.digestVersion || null;
+  if (verdict.reject) {
+    return {
+      ok: false,
+      skipped: false,
+      blocked: true,
+      ...base,
+      uefn_version: uefnVersion,
+      digest_version: digestVersion,
+      files: files.length,
+      remote,
+      payload,
+      reason: verdict.reason || 'hosted verify_verse_calls refused this zip',
+    };
+  }
+
+  return {
+    ok: true,
+    skipped: false,
+    blocked: false,
+    ...base,
+    uefn_version: uefnVersion,
+    digest_version: digestVersion,
+    files: files.length,
+    remote,
+    payload,
+    reason: digestVersion
+      ? `hosted verify_verse_calls passed (digest_version=${digestVersion}).`
+      : 'hosted verify_verse_calls passed.',
   };
 }
 
@@ -526,21 +769,21 @@ export function defaultFabZipPath(projectDir, projectName) {
   return join(dirname(projectDir), `${projectName}_fab_source.zip`);
 }
 
-export function prepareFabSource(opts = {}) {
+export async function prepareFabSource(opts = {}) {
   const mode = FAB_MODES.includes(opts.mode) ? opts.mode : 'scan';
   if (mode === 'scan') return scanFabSource(opts);
   if (mode === 'scrub') return scrubFabSource(opts);
   return zipFabSource(opts);
 }
 
-export function zipFabSource(opts = {}) {
+export async function zipFabSource(opts = {}) {
   const io = opts.io || {};
   const writeFile = io.writeFileSync || writeFileSync;
   const mkdir = io.mkdirSync || mkdirSync;
   const readFile = io.readFileSync || readFileSync;
   const dryRun = opts.dryRun === true;
   const scan = scanFabSource(opts);
-  const hardGate = runFabZipHardGate({ scan, opts });
+  const hardGate = await runFabZipHardGate({ scan, opts });
 
   if (!scan.ok) {
     return {
@@ -552,7 +795,7 @@ export function zipFabSource(opts = {}) {
     };
   }
 
-  // hardGate.ok is always true until ViC wires verify_verse_calls.
+  // Fail-closed: do not write a zip when the hosted gate is enabled and rejects.
   if (!hardGate.ok) {
     return {
       ...scan,
@@ -631,7 +874,13 @@ export function zipFabSource(opts = {}) {
     docs: FAB_SOURCE_DOCS,
     note: dryRun
       ? `dry-run: would write unprotected zip with ${entries.filter((e) => !e.directory).length} file(s). Saved/ Intermediate/ *.py excluded.`
-      : `wrote unprotected Fab UEFN Source zip (${entries.filter((e) => !e.directory).length} files). Import into a clean UEFN project before publishing. Hosted verify_verse_calls is not a zip gate yet.`,
+      : `wrote unprotected Fab UEFN Source zip (${entries.filter((e) => !e.directory).length} files). Import into a clean UEFN project before publishing.${
+          hardGate.skipped
+            ? ' Hosted verify_verse_calls hard-gate is off until the ViC Cloudflare ship wave.'
+            : hardGate.digest_version
+              ? ` Hosted verify_verse_calls passed (digest_version=${hardGate.digest_version}).`
+              : ' Hosted verify_verse_calls passed.'
+        }`,
   };
 }
 
