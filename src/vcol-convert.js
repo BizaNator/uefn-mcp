@@ -1,0 +1,77 @@
+// Copyright BrainDead Guild.
+//
+// CLIENT convert_mesh_to_vcol — MASK/BAKE vertex-color convert in the live
+// UEFN editor. Injects client/vcol_convert.py via the pyrelay. Optional
+// CreativeProp wrap + CPD / Details color stamp.
+//
+// Recipe (must stay in the skill + tool result):
+//   M_COB_VcolCPD_vNN (graph, never on a mesh)
+//     → MM_COB_VcolCPD (unversioned defaults)
+//     → one family MI
+//   MASK vcol: R=Primary G=Secondary B=Accent, 0,0,0,0=Base
+//   CPD A=1: Base 0–3, Primary 4–7, Accent 20–23, Secondary 32–35
+//   CreativeProp: duplicate BuildingProp, assign vcol SM + family MI,
+//   stamp original atlas colors onto instance pickers AND CP_* A=1.
+
+import { readFileSync } from 'fs';
+import { dirname, join } from 'path';
+import { fileURLToPath } from 'url';
+
+const PY_PATH = join(dirname(fileURLToPath(import.meta.url)), '..', 'client', 'vcol_convert.py');
+
+export const VCOL_MATERIAL_RECIPE = Object.freeze({
+  graph: 'M_COB_VcolCPD_vNN (versioned Material — never assign to a mesh)',
+  defaults: 'MM_COB_VcolCPD (unversioned instance)',
+  switches: { UseAlbedoTexture: false, UseChannelMasks: true },
+  vcol: 'R=Primary G=Secondary B=Accent A=optional emissive; 0,0,0,0=Base',
+  cpd: {
+    '0-3': 'CP_BaseColor',
+    '4-7': 'CP_PrimaryColor',
+    '20-23': 'CP_AccentColor',
+    '32-35': 'CP_SecondaryColor',
+  },
+  creativeProp:
+    'Duplicate a BuildingProp template. Assign the vcol StaticMesh + family MI. '
+    + 'Stamp sampled original atlas colors onto Details pickers '
+    + '(BaseColor/PrimaryColor/SecondaryColor/AccentColor) AND the same RGB on CP_* with A=1. '
+    + 'Never write those colors onto the shared family MI.',
+});
+
+export function vcolConvertConfig(args = {}) {
+  return {
+    meshPath: args.meshPath,
+    mode: args.mode || 'MASK',
+    destDir: args.destDir,
+    familyMi: args.familyMi || '',
+    master: args.master || '',
+    replacePlaced: Boolean(args.replacePlaced),
+    dryRun: Boolean(args.dryRun),
+    colorApply: args.colorApply || 'CPD',
+    stampColors: args.stampColors !== false,
+    saveLevel: args.saveLevel !== false,
+    makeCreativeProp: Boolean(args.makeCreativeProp),
+    templateProp: args.templateProp || '',
+    creativePropDir: args.creativePropDir || '',
+    creativePropName: args.creativePropName || '',
+    decorationsMeshDir: args.decorationsMeshDir || '',
+    skipLabels: Array.isArray(args.skipLabels) && args.skipLabels.length
+      ? args.skipLabels
+      : ['handle', 'utility'],
+    quantize: args.quantize || 32,
+  };
+}
+
+export function buildConvertMeshToVcol(args = {}) {
+  const cfg = vcolConvertConfig(args);
+  if (!cfg.meshPath) {
+    throw new Error('meshPath is required');
+  }
+  if (!cfg.destDir && !cfg.dryRun) {
+    throw new Error('destDir is required unless dryRun');
+  }
+  if (cfg.makeCreativeProp && !cfg.templateProp) {
+    throw new Error('makeCreativeProp requires templateProp (a BuildingProp to duplicate)');
+  }
+  const body = readFileSync(PY_PATH, 'utf8');
+  return `CONFIG = ${JSON.stringify(cfg)}\n` + body;
+}

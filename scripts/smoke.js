@@ -144,6 +144,7 @@ const EXPECTED_TOOLS = [
   'launch_editor',
   'write_project_doc',
   'prepare_fab_source',
+  'convert_mesh_to_vcol',
   'p4',
   'client_status',
   'list_toolsets',

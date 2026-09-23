@@ -43,7 +43,7 @@ async function connectServer(options) {
 
 describe('VISL-450 toolset catalog', () => {
   it('lists the suggested groups plus core / p4 / session', () => {
-    for (const id of ['core', 'verse', 'scene', 'skeletal', 'ui', 'digests', 'hosted', 'epic-peer', 'concept', 'p4', 'session', 'fab']) {
+    for (const id of ['core', 'verse', 'scene', 'skeletal', 'ui', 'digests', 'hosted', 'epic-peer', 'concept', 'p4', 'session', 'fab', 'materials']) {
       assert.ok(TOOLSET_IDS.includes(id), `missing toolset ${id}`);
     }
     const catalog = listToolsetCatalog();
@@ -76,6 +76,8 @@ describe('VISL-450 toolset catalog', () => {
     assert.ok(!CORE_TOOLS.includes('write_project_doc'));
     assert.ok(TOOLSETS.find((t) => t.id === 'fab').tools.includes('prepare_fab_source'));
     assert.ok(!CORE_TOOLS.includes('prepare_fab_source'));
+    assert.ok(TOOLSETS.find((t) => t.id === 'materials').tools.includes('convert_mesh_to_vcol'));
+    assert.ok(!CORE_TOOLS.includes('convert_mesh_to_vcol'));
   });
 
   it('parseToolsetBoot reads options and env', () => {
