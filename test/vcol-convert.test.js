@@ -55,9 +55,10 @@ describe('convert_mesh_to_vcol payload', () => {
       replacePlaced: true,
       stampColors: true,
     });
-    assert.match(py, /"meshPath":"\/Game\/Pack\/SM_Prop_ToolBox_01"/);
-    assert.match(py, /"makeCreativeProp":true/);
-    assert.match(py, /"templateProp":"\/Game\/CustomProps\/Prop_WateringCan01"/);
+    assert.match(py, /CONFIG = json.loads\(/);
+    assert.match(py, /SM_Prop_ToolBox_01/);
+    assert.match(py, /makeCreativeProp/);
+    assert.match(py, /Prop_WateringCan01/);
     assert.match(py, /def convert_one\(/);
     assert.match(py, /def bind_creative_prop\(/);
     assert.match(py, /def stamp_original_look\(/);

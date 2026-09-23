@@ -73,5 +73,9 @@ export function buildConvertMeshToVcol(args = {}) {
     throw new Error('makeCreativeProp requires templateProp (a BuildingProp to duplicate)');
   }
   const body = readFileSync(PY_PATH, 'utf8');
-  return `CONFIG = ${JSON.stringify(cfg)}\n` + body;
+  const future = 'from __future__ import annotations\n';
+  const rest = body.replace(future, '');
+  // JSON in a Python assignment is invalid (false/null). json.loads a string.
+  const jsonStr = JSON.stringify(JSON.stringify(cfg));
+  return `${future}import json\nCONFIG = json.loads(${jsonStr})\n` + rest;
 }
