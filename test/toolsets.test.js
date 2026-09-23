@@ -43,7 +43,7 @@ async function connectServer(options) {
 
 describe('VISL-450 toolset catalog', () => {
   it('lists the suggested groups plus core / p4 / session', () => {
-    for (const id of ['core', 'verse', 'scene', 'skeletal', 'ui', 'digests', 'hosted', 'epic-peer', 'concept', 'p4', 'session']) {
+    for (const id of ['core', 'verse', 'scene', 'skeletal', 'ui', 'digests', 'hosted', 'epic-peer', 'concept', 'p4', 'session', 'fab']) {
       assert.ok(TOOLSET_IDS.includes(id), `missing toolset ${id}`);
     }
     const catalog = listToolsetCatalog();
@@ -74,6 +74,8 @@ describe('VISL-450 toolset catalog', () => {
     assert.ok(TOOLSETS.find((t) => t.id === 'p4').tools.includes('p4'));
     assert.ok(TOOLSETS.find((t) => t.id === 'concept').tools.includes('write_project_doc'));
     assert.ok(!CORE_TOOLS.includes('write_project_doc'));
+    assert.ok(TOOLSETS.find((t) => t.id === 'fab').tools.includes('prepare_fab_source'));
+    assert.ok(!CORE_TOOLS.includes('prepare_fab_source'));
   });
 
   it('parseToolsetBoot reads options and env', () => {
@@ -119,6 +121,7 @@ describe('VISL-450 MCP enable (SDK RegisteredTool)', () => {
       assert.ok(!names.includes('cu_click'));
       assert.ok(!names.includes('p4'));
       assert.ok(!names.includes('write_project_doc'));
+      assert.ok(!names.includes('prepare_fab_source'));
       assert.ok(names.length < 30, `core leaked extras: ${names.join(',')}`);
     } finally {
       await client.close();

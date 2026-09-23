@@ -93,6 +93,7 @@ import {
 } from './toolsets.js';
 import { runP4 } from './p4.js';
 import { writeProjectDoc } from './write-project-doc.js';
+import { prepareFabSource } from './prepare-fab-source.js';
 
 // Shared helper for the editor-automation tools: run a Python snippet in the
 // live editor and surface its JSON `result` (or the relay error) to the caller.
@@ -176,7 +177,7 @@ inventing Python or assuming a tool is missing. enable_toolset(id) uses the
 MCP SDK RegisteredTool.enable() + tools/list_changed (real enable — not a
 catalog-only stub, not Epic empty-until-get_tools). get_toolset(id) returns
 names + descriptions without enabling. Groups: verse, scene, skeletal, ui,
-digests, hosted, epic-peer, concept, p4, session. Hosted worker toolsets are out of
+digests, hosted, epic-peer, concept, p4, session, fab. Hosted worker toolsets are out of
 scope. UEFN_MCP_TOOLSETS=all restores the flat dump.
 
 If the editor is closed, launch_editor opens the island (wraps
@@ -226,6 +227,9 @@ inventing Python:
   with write_project_doc under Content/Docs/<slug>/ (dryRun first).
 - Concept / theme / lore continuity → get_skill('uefn-lore') and call_hosted_mcp
   search_lore / get_lore_entry. Do not invent lore.
+- Fab UEFN Source listing zip → enable_toolset('fab') then prepare_fab_source
+  (scan / scrub / zip). Epic has no in-editor export. Client zip does not wait
+  on hosted verify_verse_calls / uefn_version (hook only, later hard-gate).
 - Exact existence / signature on THIS editor → search_digest / get_symbol /
   local digest SQL (query_digest_sql).
 - Mutating editor / place / bind / compile → local tools.
@@ -1405,6 +1409,31 @@ server.tool(
 );
 
 server.tool(
+  'prepare_fab_source',
+  'CLIENT: scan / scrub / zip a UEFN island for a Fab UEFN Source listing. Epic has no in-editor export — this is the client package path. Scan reports .py, Saved/, Intermediate/, non-alphanumeric-underscore path segments, paths >140 chars (including the top-level folder), and vague names (Assets, NewFolder). Scrub deletes .py (Saved/Intermediate stay on disk). Zip writes one unprotected archive of exactly one complete project (project file + plugin + Content); .py / Saved / Intermediate are excluded. Path issues fail-closed (no silent rename). Does NOT call hosted verify_verse_calls — that hard-gate is a documented hook only. Docs: https://dev.epicgames.com/documentation/fab/en-us/upload-unreal-editor-for-fortnite-source-to-fab. MUTATING when mode=scrub (deletes .py) or mode=zip (writes the zip).',
+  {
+    mode: z.enum(['scan', 'scrub', 'zip']).optional().describe(
+      'scan (default, read-only report), scrub (delete .py), zip (write unprotected .zip after scan; fail-closed on path blockers)',
+    ),
+    projectPath: z.string().optional().describe('Island folder or .uefnproject. Default: UEFN_PROJECT_PATH'),
+    outPath: z.string().optional().describe('Zip destination. Default: sibling <ProjectName>_fab_source.zip (must be outside the island)'),
+    deletePython: z.boolean().optional().describe('mode=scrub only. Default true: delete *.py from the island. Zip always excludes *.py even when false'),
+    dryRun: z.boolean().optional().describe('Report planned deletes / zip without writing'),
+  },
+  async ({ mode, projectPath, outPath, deletePython, dryRun }) => {
+    try {
+      const result = prepareFabSource({ mode, projectPath, outPath, deletePython, dryRun });
+      return {
+        content: [{ type: 'text', text: JSON.stringify(result, null, 2) }],
+        isError: !result.ok,
+      };
+    } catch (err) {
+      return { content: [{ type: 'text', text: `Error: ${err.message}` }], isError: true };
+    }
+  }
+);
+
+server.tool(
   'write_project_doc',
   'CLIENT: write a hosted write_design_doc markdown pack under UEFN_CONTENT_ROOT/Docs/<slug>/ (island Content/Docs). Creates dirs. Writes only .md files; rejects path escape. Hosted MCP does not write the island. Prefer dryRun=true first. MUTATING when dryRun is false.',
   {
@@ -1483,7 +1512,7 @@ server.tool(
   'get_toolset',
   'CLIENT: names + descriptions (+ inputSchema) for one toolset without enabling it. Discovery only. Use enable_toolset to register the group via MCP SDK enable + tools/list_changed. id=all lists every registered tool.',
   {
-    id: z.string().describe('Toolset id from list_toolsets (verse, scene, skeletal, ui, digests, hosted, epic-peer, concept, p4, session, core) or "all"'),
+    id: z.string().describe('Toolset id from list_toolsets (verse, scene, skeletal, ui, digests, hosted, epic-peer, concept, p4, session, fab, core) or "all"'),
   },
   async ({ id }) => {
     const result = describeToolset(id, server);

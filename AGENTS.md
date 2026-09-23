@@ -254,7 +254,7 @@ Skill: [skills/uefn-mcp-setup/SKILL.md](skills/uefn-mcp-setup/SKILL.md).
 
 Prefer `list_toolsets` / `enable_toolset` before inventing Python. Always-on
 core stays listed; named groups (`verse`, `scene`, `skeletal`, `ui`, `digests`,
-`hosted`, `epic-peer`, `concept`, `p4`, `session`) are opt-in. How-to is still
+`hosted`, `epic-peer`, `concept`, `p4`, `session`, `fab`) are opt-in. How-to is still
 hosted-first.
 
 Early in a session (or whenever tools seem missing / stubs look outdated):
@@ -279,6 +279,7 @@ Concept / theme / GDD / Doc pack → `get_skill('uefn-concept-mode')` then
 `list_agent_types` / `write_design_doc` via `call_hosted_mcp`. Persist with
 `write_project_doc` under `Content/Docs/<slug>/` (`dryRun` first).
 Concept / theme / lore continuity → `get_skill('uefn-lore')` and `call_hosted_mcp` `search_lore` / `get_lore_entry`. Do not invent lore.
+Fab UEFN Source listing zip → `enable_toolset('fab')` then `prepare_fab_source` (`scan` / `scrub` / `zip`). Epic has no in-editor export. Client zip does not wait on hosted `verify_verse_calls` / `uefn_version` (hook only).
 
 ---
 
@@ -363,6 +364,7 @@ Do not break the desktop stdio path (`index.js` → `StdioServerTransport`).
 index.js                 stdio entry — do not add an HTTP listen here by accident
 src/server.js            tool registration
 src/toolsets.js          VISL-450 named groups + always-on core
+src/prepare-fab-source.js  Fab UEFN Source scan / scrub / zip (no verify_verse_calls gate)
 src/digest-db.js         Node wrapper → client/local_digest_db.py
 src/hosted-mcp-client.js Streamable HTTP *client* to uefnmcp.com
 src/hosted-mcp-oauth.js  first-run OAuth 2.1 + PKCE
