@@ -160,7 +160,12 @@ describe('scrub + zip exclusion', () => {
       writeRel(island, 'Content/Props/SM_Box.uasset', 'asset\n');
 
       const outPath = join(parent, 'ZipIsland_fab_source.zip');
-      const result = await prepareFabSource({ mode: 'zip', projectPath: island, outPath, env: {} });
+      const result = await prepareFabSource({
+        mode: 'zip',
+        projectPath: island,
+        outPath,
+        env: { [FAB_ZIP_HARD_GATE_ENV]: '0' },
+      });
       assert.equal(result.ok, true, result.error);
       assert.equal(result.zip.encrypted, false);
       assert.equal(result.zip.contains_one_project, true);
@@ -190,7 +195,12 @@ describe('scrub + zip exclusion', () => {
     try {
       writeRel(island, 'Content/My Mesh/box.uasset', 'asset\n');
       const outPath = join(parent, 'should-not-exist.zip');
-      const result = await prepareFabSource({ mode: 'zip', projectPath: island, outPath, env: {} });
+      const result = await prepareFabSource({
+        mode: 'zip',
+        projectPath: island,
+        outPath,
+        env: { [FAB_ZIP_HARD_GATE_ENV]: '0' },
+      });
       assert.equal(result.ok, false);
       assert.match(result.error, /refused|blocker/i);
       assert.equal(result.zip, null);
@@ -206,7 +216,12 @@ describe('scrub + zip exclusion', () => {
     try {
       writeRel(island, 'Content/Assets/SM_Box.uasset', 'asset\n');
       const outPath = join(parent, 'warn.zip');
-      const result = await prepareFabSource({ mode: 'zip', projectPath: island, outPath, env: {} });
+      const result = await prepareFabSource({
+        mode: 'zip',
+        projectPath: island,
+        outPath,
+        env: { [FAB_ZIP_HARD_GATE_ENV]: '0' },
+      });
       assert.equal(result.ok, true, result.error);
       assert.ok(result.warnings.some((f) => f.code === 'vague_name'));
       assert.equal(existsSync(outPath), true);
@@ -255,29 +270,13 @@ function mockVerifyReject(overrides = {}) {
 }
 
 describe('verify_verse_calls hard-gate', () => {
-  it('skips the hosted call when unwired (default zip path unchanged)', async () => {
-    assert.equal(FAB_ZIP_HARD_GATE.wired, false);
+  it('is ON by default (wired) without UEFN_FAB_ZIP_HARD_GATE=1', async () => {
+    assert.equal(FAB_ZIP_HARD_GATE.wired, true);
     assert.equal(FAB_ZIP_HARD_GATE.tool, 'verify_verse_calls');
     assert.equal(FAB_ZIP_HARD_GATE.stamp, 'uefn_version');
     assert.equal(FAB_ZIP_HARD_GATE.env, FAB_ZIP_HARD_GATE_ENV);
-    assert.equal(isFabZipHardGateEnabled({ env: {}, opts: {} }), false);
-
-    let called = false;
-    const gate = await runFabZipHardGate({
-      opts: {
-        env: {},
-        callHostedMcp: async () => {
-          called = true;
-          throw new Error('hosted verify_verse_calls must not run when unwired');
-        },
-      },
-    });
-    assert.equal(gate.ok, true);
-    assert.equal(gate.skipped, true);
-    assert.equal(gate.blocked, false);
-    assert.equal(gate.wired, false);
-    assert.match(gate.reason, /off|unset|ship wave/i);
-    assert.equal(called, false);
+    assert.equal(isFabZipHardGateEnabled({ env: {}, opts: {} }), true);
+    assert.equal(isFabZipHardGateEnabled({ env: { [FAB_ZIP_HARD_GATE_ENV]: '1' }, opts: {} }), true);
 
     const src = readFileSync(join(ROOT, 'src', 'prepare-fab-source.js'), 'utf8');
     assert.match(src, /from '\.\/hosted-mcp-client\.js'/);
@@ -287,7 +286,62 @@ describe('verify_verse_calls hard-gate', () => {
     assert.match(src, /UEFN_FAB_ZIP_HARD_GATE/);
   });
 
-  it('fail-closes zip when wired and the verifier rejects; does not write an archive', async () => {
+  it('opts out when UEFN_FAB_ZIP_HARD_GATE is 0 / false / off / no', async () => {
+    for (const value of ['0', 'false', 'off', 'no']) {
+      assert.equal(
+        isFabZipHardGateEnabled({ env: { [FAB_ZIP_HARD_GATE_ENV]: value }, opts: {} }),
+        false,
+        `expected opt-out for ${value}`,
+      );
+    }
+
+    let called = false;
+    const gate = await runFabZipHardGate({
+      opts: {
+        env: { [FAB_ZIP_HARD_GATE_ENV]: '0' },
+        callHostedMcp: async () => {
+          called = true;
+          throw new Error('hosted verify_verse_calls must not run when opted out');
+        },
+      },
+    });
+    assert.equal(gate.ok, true);
+    assert.equal(gate.skipped, true);
+    assert.equal(gate.blocked, false);
+    assert.equal(gate.wired, false);
+    assert.match(gate.reason, /off|opt.?out|UEFN_FAB_ZIP_HARD_GATE=0/i);
+    assert.equal(called, false);
+  });
+
+  it('fail-closes default zip when uefn_version is missing (no archive)', async () => {
+    const { island, parent } = islandTree('GateMissingVerIsland');
+    try {
+      const outPath = join(parent, 'must-not-exist.zip');
+      let called = false;
+      const result = await prepareFabSource({
+        mode: 'zip',
+        projectPath: island,
+        outPath,
+        env: {},
+        callHostedMcp: async () => {
+          called = true;
+          throw new Error('must not call hosted without uefn_version');
+        },
+      });
+      assert.equal(result.ok, false);
+      assert.equal(result.zip, null);
+      assert.equal(existsSync(outPath), false);
+      assert.equal(result.hard_gate.skipped, false);
+      assert.equal(result.hard_gate.blocked, true);
+      assert.equal(result.hard_gate.wired, true);
+      assert.match(result.error, /uefn_version is missing/);
+      assert.equal(called, false);
+    } finally {
+      rmSync(parent, { recursive: true, force: true });
+    }
+  });
+
+  it('fail-closes zip when the verifier rejects; does not write an archive', async () => {
     const { island, parent } = islandTree('GateFailIsland');
     try {
       const outPath = join(parent, 'must-not-exist.zip');
@@ -297,7 +351,6 @@ describe('verify_verse_calls hard-gate', () => {
         projectPath: island,
         outPath,
         env: {},
-        hardGate: true,
         uefnVersion: '42.10',
         callHostedMcp: async (tool, args) => {
           hostedArgs = { tool, args };
@@ -320,11 +373,10 @@ describe('verify_verse_calls hard-gate', () => {
     }
   });
 
-  it('fail-closes when wired and uefn_version is missing or unknown', async () => {
+  it('fail-closes when uefn_version is missing or unknown', async () => {
     const missing = await runFabZipHardGate({
       opts: {
         env: {},
-        hardGate: true,
         callHostedMcp: async () => {
           throw new Error('must not call hosted without uefn_version');
         },
@@ -337,7 +389,6 @@ describe('verify_verse_calls hard-gate', () => {
     const unknown = await runFabZipHardGate({
       opts: {
         env: {},
-        hardGate: true,
         uefnVersion: '99.0',
         files: [],
         callHostedMcp: async () => ({
@@ -349,6 +400,20 @@ describe('verify_verse_calls hard-gate', () => {
     assert.equal(unknown.ok, false);
     assert.equal(unknown.blocked, true);
     assert.match(unknown.reason, /unknown uefn_version/);
+
+    const hostedError = await runFabZipHardGate({
+      opts: {
+        env: {},
+        uefnVersion: '42.10',
+        files: [],
+        callHostedMcp: async () => {
+          throw new Error('hosted down');
+        },
+      },
+    });
+    assert.equal(hostedError.ok, false);
+    assert.equal(hostedError.blocked, true);
+    assert.match(hostedError.reason, /threw|hosted down/);
   });
 
   it('passes through and writes the zip when the verifier okays the project', async () => {
@@ -359,7 +424,7 @@ describe('verify_verse_calls hard-gate', () => {
         mode: 'zip',
         projectPath: island,
         outPath,
-        env: { [FAB_ZIP_HARD_GATE_ENV]: '1', UEFN_VERSION: '42.10' },
+        env: { UEFN_VERSION: '42.10' },
         callHostedMcp: async (tool, args) => {
           assert.equal(tool, 'verify_verse_calls');
           assert.equal(args.uefn_version, '42.10');
@@ -405,7 +470,8 @@ describe('prepare_fab_source MCP registration', () => {
     const toolsets = readFileSync(join(ROOT, 'src', 'toolsets.js'), 'utf8');
     const readme = readFileSync(join(ROOT, 'README.md'), 'utf8');
     assert.match(server, /server\.tool\(\s*'prepare_fab_source'/);
-    assert.match(server, /opt-in \(UEFN_FAB_ZIP_HARD_GATE=1 or FAB_ZIP_HARD_GATE\.wired\)/);
+    assert.match(server, /hard-gate is ON by default/);
+    assert.match(server, /UEFN_FAB_ZIP_HARD_GATE=0/);
     assert.match(smoke, /'prepare_fab_source'/);
     assert.match(toolsets, /id: 'fab'/);
     assert.match(toolsets, /'prepare_fab_source'/);
