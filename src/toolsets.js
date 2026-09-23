@@ -253,13 +253,13 @@ export const TOOLSETS = Object.freeze([
     id: 'fab',
     title: 'Fab UEFN Source package',
     when_to_use:
-      'Prepare a Fab UEFN Source listing. Epic has no in-editor export — scan blockers, scrub .py, zip one complete island. enable_toolset(fab) then prepare_fab_source. Does not wait on hosted verify_verse_calls (hook only).',
+      'Prepare a Fab UEFN Source listing. Epic has no in-editor export — scan blockers, scrub .py, zip one complete island. enable_toolset(fab) then prepare_fab_source. Hosted verify_verse_calls hard-gate is opt-in (UEFN_FAB_ZIP_HARD_GATE); default off.',
     tools: ['prepare_fab_source'],
     already_in_core: [],
     hosted_skills: ['uefn-asset-org', 'uefn-verse-naming'],
-    hosted_tools: ['list_skills', 'get_skill'],
+    hosted_tools: ['list_skills', 'get_skill', 'verify_verse_calls'],
     notes:
-      'CLIENT scan/scrub/zip only. Hosted verify_verse_calls / uefn_version are a later ViC hard-gate — do not invent that call here. Epic: https://dev.epicgames.com/documentation/fab/en-us/upload-unreal-editor-for-fortnite-source-to-fab',
+      'CLIENT scan/scrub/zip. Hosted verify_verse_calls is opt-in / fail-closed when UEFN_FAB_ZIP_HARD_GATE=1 or FAB_ZIP_HARD_GATE.wired — requires uefn_version, reports digest_version, refuses unknown versions. Default off until the ViC Cloudflare ship wave. Epic: https://dev.epicgames.com/documentation/fab/en-us/upload-unreal-editor-for-fortnite-source-to-fab',
     always_on: false,
   },
   {

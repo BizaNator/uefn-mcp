@@ -228,8 +228,10 @@ inventing Python:
 - Concept / theme / lore continuity → get_skill('uefn-lore') and call_hosted_mcp
   search_lore / get_lore_entry. Do not invent lore.
 - Fab UEFN Source listing zip → enable_toolset('fab') then prepare_fab_source
-  (scan / scrub / zip). Epic has no in-editor export. Client zip does not wait
-  on hosted verify_verse_calls / uefn_version (hook only, later hard-gate).
+  (scan / scrub / zip). Epic has no in-editor export. Hosted verify_verse_calls
+  hard-gate is opt-in (UEFN_FAB_ZIP_HARD_GATE / FAB_ZIP_HARD_GATE.wired); default
+  off until the ViC Cloudflare ship wave. When enabled it requires uefn_version
+  and fail-closes the zip on reject.
 - Exact existence / signature on THIS editor → search_digest / get_symbol /
   local digest SQL (query_digest_sql).
 - Mutating editor / place / bind / compile → local tools.
@@ -1410,19 +1412,20 @@ server.tool(
 
 server.tool(
   'prepare_fab_source',
-  'CLIENT: scan / scrub / zip a UEFN island for a Fab UEFN Source listing. Epic has no in-editor export — this is the client package path. Scan reports .py, Saved/, Intermediate/, non-alphanumeric-underscore path segments, paths >140 chars (including the top-level folder), and vague names (Assets, NewFolder). Scrub deletes .py (Saved/Intermediate stay on disk). Zip writes one unprotected archive of exactly one complete project (project file + plugin + Content); .py / Saved / Intermediate are excluded. Path issues fail-closed (no silent rename). Does NOT call hosted verify_verse_calls — that hard-gate is a documented hook only. Docs: https://dev.epicgames.com/documentation/fab/en-us/upload-unreal-editor-for-fortnite-source-to-fab. MUTATING when mode=scrub (deletes .py) or mode=zip (writes the zip).',
+  'CLIENT: scan / scrub / zip a UEFN island for a Fab UEFN Source listing. Epic has no in-editor export — this is the client package path. Scan reports .py, Saved/, Intermediate/, non-alphanumeric-underscore path segments, paths >140 chars (including the top-level folder), and vague names (Assets, NewFolder). Scrub deletes .py (Saved/Intermediate stay on disk). Zip writes one unprotected archive of exactly one complete project (project file + plugin + Content); .py / Saved / Intermediate are excluded. Path issues fail-closed (no silent rename). Hosted verify_verse_calls hard-gate is opt-in (UEFN_FAB_ZIP_HARD_GATE=1 or FAB_ZIP_HARD_GATE.wired); default OFF until the ViC Cloudflare ship wave. When enabled it calls verify_verse_calls with Verse sources + required uefn_version and fail-closes the zip on reject / unknown version. Docs: https://dev.epicgames.com/documentation/fab/en-us/upload-unreal-editor-for-fortnite-source-to-fab. MUTATING when mode=scrub (deletes .py) or mode=zip (writes the zip).',
   {
     mode: z.enum(['scan', 'scrub', 'zip']).optional().describe(
-      'scan (default, read-only report), scrub (delete .py), zip (write unprotected .zip after scan; fail-closed on path blockers)',
+      'scan (default, read-only report), scrub (delete .py), zip (write unprotected .zip after scan; fail-closed on path blockers or enabled verify_verse_calls reject)',
     ),
     projectPath: z.string().optional().describe('Island folder or .uefnproject. Default: UEFN_PROJECT_PATH'),
     outPath: z.string().optional().describe('Zip destination. Default: sibling <ProjectName>_fab_source.zip (must be outside the island)'),
     deletePython: z.boolean().optional().describe('mode=scrub only. Default true: delete *.py from the island. Zip always excludes *.py even when false'),
     dryRun: z.boolean().optional().describe('Report planned deletes / zip without writing'),
+    uefnVersion: z.string().optional().describe('Required only when the hosted verify_verse_calls hard-gate is enabled (UEFN_FAB_ZIP_HARD_GATE). Selects the digest snapshot. Unknown versions fail-close the zip. Falls back to UEFN_VERSION.'),
   },
-  async ({ mode, projectPath, outPath, deletePython, dryRun }) => {
+  async ({ mode, projectPath, outPath, deletePython, dryRun, uefnVersion }) => {
     try {
-      const result = prepareFabSource({ mode, projectPath, outPath, deletePython, dryRun });
+      const result = await prepareFabSource({ mode, projectPath, outPath, deletePython, dryRun, uefnVersion });
       return {
         content: [{ type: 'text', text: JSON.stringify(result, null, 2) }],
         isError: !result.ok,

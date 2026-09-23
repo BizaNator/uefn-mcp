@@ -11,14 +11,18 @@ import {
   FAB_MAX_ASSET_PATH,
   FAB_SOURCE_DOCS,
   FAB_ZIP_HARD_GATE,
+  FAB_ZIP_HARD_GATE_ENV,
+  collectFabVerseFiles,
   crc32,
   fabArchivePath,
+  isFabZipHardGateEnabled,
   isValidFabPathSegment,
   isVagueFabName,
   prepareFabSource,
   readZipEntryNames,
   runFabZipHardGate,
   shouldExcludeFromZip,
+  unwrapVerifyVerseCallsPayload,
   zipContainsEncryption,
 } from '../src/prepare-fab-source.js';
 
@@ -69,7 +73,7 @@ describe('Fab path rules', () => {
 });
 
 describe('scanFabSource findings', () => {
-  it('reports .py, Saved/, Intermediate/, invalid segments, long paths, and vague names', () => {
+  it('reports .py, Saved/, Intermediate/, invalid segments, long paths, and vague names', async () => {
     const { island } = islandTree('ScanIsland');
     try {
       writeRel(island, 'Content/Python/uefn_pyrelay.py', 'print(1)\n');
@@ -80,7 +84,7 @@ describe('scanFabSource findings', () => {
       const longLeaf = `SM_${'A'.repeat(FAB_MAX_ASSET_PATH)}.uasset`;
       writeRel(island, `Content/Verse/${longLeaf}`, 'long\n');
 
-      const scan = prepareFabSource({ mode: 'scan', projectPath: island, env: {} });
+      const scan = await prepareFabSource({ mode: 'scan', projectPath: island, env: {} });
       assert.equal(scan.ok, true);
       assert.equal(scan.project_name, 'ScanIsland');
       assert.ok(scan.project_file.endsWith('.uefnproject'));
@@ -116,27 +120,27 @@ describe('scanFabSource findings', () => {
     }
   });
 
-  it('fails closed when the island is missing', () => {
-    const scan = prepareFabSource({ mode: 'scan', projectPath: '/tmp/does-not-exist-fab', env: {} });
+  it('fails closed when the island is missing', async () => {
+    const scan = await prepareFabSource({ mode: 'scan', projectPath: '/tmp/does-not-exist-fab', env: {} });
     assert.equal(scan.ok, false);
     assert.match(scan.error, /not found|required/i);
   });
 });
 
 describe('scrub + zip exclusion', () => {
-  it('scrub deletes .py and leaves Saved/ Intermediate/ on disk', () => {
+  it('scrub deletes .py and leaves Saved/ Intermediate/ on disk', async () => {
     const { island } = islandTree('ScrubIsland');
     try {
       const py = writeRel(island, 'Content/Python/helper.py', 'x = 1\n');
       const saved = writeRel(island, 'Saved/Logs/editor.log', 'log\n');
       const inter = writeRel(island, 'Intermediate/Build/x.txt', 'x\n');
 
-      const dry = prepareFabSource({ mode: 'scrub', projectPath: island, dryRun: true, env: {} });
+      const dry = await prepareFabSource({ mode: 'scrub', projectPath: island, dryRun: true, env: {} });
       assert.equal(dry.ok, true);
       assert.equal(dry.scrubbed[0].action, 'would_delete');
       assert.equal(existsSync(py), true);
 
-      const scrub = prepareFabSource({ mode: 'scrub', projectPath: island, env: {} });
+      const scrub = await prepareFabSource({ mode: 'scrub', projectPath: island, env: {} });
       assert.equal(scrub.ok, true);
       assert.equal(existsSync(py), false);
       assert.equal(existsSync(saved), true);
@@ -147,7 +151,7 @@ describe('scrub + zip exclusion', () => {
     }
   });
 
-  it('zip excludes .py / Saved / Intermediate, includes project + plugin + Content, and is unprotected', () => {
+  it('zip excludes .py / Saved / Intermediate, includes project + plugin + Content, and is unprotected', async () => {
     const { island, parent, name } = islandTree('ZipIsland');
     try {
       writeRel(island, 'Content/Python/uefn_pyrelay.py', 'print(1)\n');
@@ -156,7 +160,7 @@ describe('scrub + zip exclusion', () => {
       writeRel(island, 'Content/Props/SM_Box.uasset', 'asset\n');
 
       const outPath = join(parent, 'ZipIsland_fab_source.zip');
-      const result = prepareFabSource({ mode: 'zip', projectPath: island, outPath, env: {} });
+      const result = await prepareFabSource({ mode: 'zip', projectPath: island, outPath, env: {} });
       assert.equal(result.ok, true, result.error);
       assert.equal(result.zip.encrypted, false);
       assert.equal(result.zip.contains_one_project, true);
@@ -181,12 +185,12 @@ describe('scrub + zip exclusion', () => {
     }
   });
 
-  it('zip fail-closes on invalid or too-long paths and does not write an archive', () => {
+  it('zip fail-closes on invalid or too-long paths and does not write an archive', async () => {
     const { island, parent } = islandTree('FailIsland');
     try {
       writeRel(island, 'Content/My Mesh/box.uasset', 'asset\n');
       const outPath = join(parent, 'should-not-exist.zip');
-      const result = prepareFabSource({ mode: 'zip', projectPath: island, outPath, env: {} });
+      const result = await prepareFabSource({ mode: 'zip', projectPath: island, outPath, env: {} });
       assert.equal(result.ok, false);
       assert.match(result.error, /refused|blocker/i);
       assert.equal(result.zip, null);
@@ -197,12 +201,12 @@ describe('scrub + zip exclusion', () => {
     }
   });
 
-  it('vague names warn but do not block zip', () => {
+  it('vague names warn but do not block zip', async () => {
     const { island, parent } = islandTree('WarnIsland');
     try {
       writeRel(island, 'Content/Assets/SM_Box.uasset', 'asset\n');
       const outPath = join(parent, 'warn.zip');
-      const result = prepareFabSource({ mode: 'zip', projectPath: island, outPath, env: {} });
+      const result = await prepareFabSource({ mode: 'zip', projectPath: island, outPath, env: {} });
       assert.equal(result.ok, true, result.error);
       assert.ok(result.warnings.some((f) => f.code === 'vague_name'));
       assert.equal(existsSync(outPath), true);
@@ -212,23 +216,181 @@ describe('scrub + zip exclusion', () => {
   });
 });
 
-describe('verify_verse_calls hook stays a no-op', () => {
-  it('does not block zip and documents the later hard-gate', () => {
-    const gate = runFabZipHardGate();
+function mockVerifyOk(digestVersion = 'hydra-42.10-test') {
+  return {
+    ok: true,
+    remote: true,
+    tool: 'verify_verse_calls',
+    result: {
+      content: [{
+        type: 'text',
+        text: JSON.stringify({
+          digest_version: digestVersion,
+          results: [{
+            path: 'Content/Verse/demo_device.verse',
+            status: 'verified',
+            action: 'pass',
+          }],
+        }),
+      }],
+    },
+  };
+}
+
+function mockVerifyReject(overrides = {}) {
+  return {
+    ok: true,
+    remote: true,
+    tool: 'verify_verse_calls',
+    result: {
+      digest_version: 'hydra-42.10-test',
+      results: [{
+        path: 'Content/Verse/demo_device.verse',
+        status: 'misuse',
+        action: 'escalate',
+      }],
+      ...overrides,
+    },
+  };
+}
+
+describe('verify_verse_calls hard-gate', () => {
+  it('skips the hosted call when unwired (default zip path unchanged)', async () => {
+    assert.equal(FAB_ZIP_HARD_GATE.wired, false);
+    assert.equal(FAB_ZIP_HARD_GATE.tool, 'verify_verse_calls');
+    assert.equal(FAB_ZIP_HARD_GATE.stamp, 'uefn_version');
+    assert.equal(FAB_ZIP_HARD_GATE.env, FAB_ZIP_HARD_GATE_ENV);
+    assert.equal(isFabZipHardGateEnabled({ env: {}, opts: {} }), false);
+
+    let called = false;
+    const gate = await runFabZipHardGate({
+      opts: {
+        env: {},
+        callHostedMcp: async () => {
+          called = true;
+          throw new Error('hosted verify_verse_calls must not run when unwired');
+        },
+      },
+    });
     assert.equal(gate.ok, true);
     assert.equal(gate.skipped, true);
     assert.equal(gate.blocked, false);
     assert.equal(gate.wired, false);
-    assert.equal(FAB_ZIP_HARD_GATE.tool, 'verify_verse_calls');
-    assert.equal(FAB_ZIP_HARD_GATE.stamp, 'uefn_version');
-    assert.match(gate.reason, /not wired/);
+    assert.match(gate.reason, /off|unset|ship wave/i);
+    assert.equal(called, false);
 
     const src = readFileSync(join(ROOT, 'src', 'prepare-fab-source.js'), 'utf8');
-    assert.match(src, /TODO\(ViC \/ hosted\)/);
+    assert.match(src, /from '\.\/hosted-mcp-client\.js'/);
     assert.match(src, /verify_verse_calls/);
     assert.match(src, /uefn_version/);
-    assert.doesNotMatch(src, /from '\.\/hosted-mcp-client\.js'/);
-    assert.match(src, /Do NOT hard-gate zip on those yet/);
+    assert.match(src, /digest_version/);
+    assert.match(src, /UEFN_FAB_ZIP_HARD_GATE/);
+  });
+
+  it('fail-closes zip when wired and the verifier rejects; does not write an archive', async () => {
+    const { island, parent } = islandTree('GateFailIsland');
+    try {
+      const outPath = join(parent, 'must-not-exist.zip');
+      let hostedArgs;
+      const result = await prepareFabSource({
+        mode: 'zip',
+        projectPath: island,
+        outPath,
+        env: {},
+        hardGate: true,
+        uefnVersion: '42.10',
+        callHostedMcp: async (tool, args) => {
+          hostedArgs = { tool, args };
+          return mockVerifyReject();
+        },
+      });
+      assert.equal(hostedArgs.tool, 'verify_verse_calls');
+      assert.equal(hostedArgs.args.uefn_version, '42.10');
+      assert.equal(hostedArgs.args.mode, 'verify');
+      assert.ok(hostedArgs.args.files.some((f) => f.path.endsWith('demo_device.verse') && f.source.includes('demo_device')));
+      assert.equal(result.ok, false);
+      assert.equal(result.zip, null);
+      assert.equal(existsSync(outPath), false);
+      assert.equal(result.hard_gate.skipped, false);
+      assert.equal(result.hard_gate.blocked, true);
+      assert.equal(result.hard_gate.wired, true);
+      assert.match(result.error, /verify_verse_calls|refused|misuse/i);
+    } finally {
+      rmSync(parent, { recursive: true, force: true });
+    }
+  });
+
+  it('fail-closes when wired and uefn_version is missing or unknown', async () => {
+    const missing = await runFabZipHardGate({
+      opts: {
+        env: {},
+        hardGate: true,
+        callHostedMcp: async () => {
+          throw new Error('must not call hosted without uefn_version');
+        },
+      },
+    });
+    assert.equal(missing.ok, false);
+    assert.equal(missing.blocked, true);
+    assert.match(missing.reason, /uefn_version is missing/);
+
+    const unknown = await runFabZipHardGate({
+      opts: {
+        env: {},
+        hardGate: true,
+        uefnVersion: '99.0',
+        files: [],
+        callHostedMcp: async () => ({
+          ok: false,
+          error: 'unknown uefn_version: 99.0',
+        }),
+      },
+    });
+    assert.equal(unknown.ok, false);
+    assert.equal(unknown.blocked, true);
+    assert.match(unknown.reason, /unknown uefn_version/);
+  });
+
+  it('passes through and writes the zip when the verifier okays the project', async () => {
+    const { island, parent } = islandTree('GatePassIsland');
+    try {
+      const outPath = join(parent, 'gate-pass.zip');
+      const result = await prepareFabSource({
+        mode: 'zip',
+        projectPath: island,
+        outPath,
+        env: { [FAB_ZIP_HARD_GATE_ENV]: '1', UEFN_VERSION: '42.10' },
+        callHostedMcp: async (tool, args) => {
+          assert.equal(tool, 'verify_verse_calls');
+          assert.equal(args.uefn_version, '42.10');
+          return mockVerifyOk('hydra-42.10-pass');
+        },
+      });
+      assert.equal(result.ok, true, result.error);
+      assert.equal(existsSync(outPath), true);
+      assert.equal(result.hard_gate.skipped, false);
+      assert.equal(result.hard_gate.blocked, false);
+      assert.equal(result.hard_gate.ok, true);
+      assert.equal(result.hard_gate.digest_version, 'hydra-42.10-pass');
+      assert.equal(
+        unwrapVerifyVerseCallsPayload(result.hard_gate.remote).digest_version,
+        'hydra-42.10-pass',
+      );
+    } finally {
+      rmSync(parent, { recursive: true, force: true });
+    }
+  });
+
+  it('collects Verse sources from the scan and unwraps MCP envelopes', async () => {
+    const { island, parent } = islandTree('GateFilesIsland');
+    try {
+      const scan = await prepareFabSource({ mode: 'scan', projectPath: island, env: {} });
+      const files = collectFabVerseFiles(scan);
+      assert.ok(files.some((f) => f.path === 'Content/Verse/demo_device.verse'));
+      assert.match(files[0].source, /demo_device/);
+    } finally {
+      rmSync(parent, { recursive: true, force: true });
+    }
   });
 
   it('crc32 matches a known vector (ZIP integrity)', () => {
@@ -243,7 +405,7 @@ describe('prepare_fab_source MCP registration', () => {
     const toolsets = readFileSync(join(ROOT, 'src', 'toolsets.js'), 'utf8');
     const readme = readFileSync(join(ROOT, 'README.md'), 'utf8');
     assert.match(server, /server\.tool\(\s*'prepare_fab_source'/);
-    assert.match(server, /Does NOT call hosted verify_verse_calls/);
+    assert.match(server, /opt-in \(UEFN_FAB_ZIP_HARD_GATE=1 or FAB_ZIP_HARD_GATE\.wired\)/);
     assert.match(smoke, /'prepare_fab_source'/);
     assert.match(toolsets, /id: 'fab'/);
     assert.match(toolsets, /'prepare_fab_source'/);
