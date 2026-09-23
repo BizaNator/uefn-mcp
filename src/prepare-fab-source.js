@@ -5,9 +5,9 @@
 // Docs: https://dev.epicgames.com/documentation/fab/en-us/upload-unreal-editor-for-fortnite-source-to-fab
 //
 // VicMCP owns this client path. ViC owns hosted skills/validators
-// (verify_verse_calls, uefn_version). The zip hard-gate is opt-in
-// (FAB_ZIP_HARD_GATE.wired / UEFN_FAB_ZIP_HARD_GATE) so today's zip
-// path stays unchanged until the joint ViC + Cloudflare ship wave.
+// (verify_verse_calls, uefn_version). The zip hard-gate is ON by
+// default (FAB_ZIP_HARD_GATE.wired). Opt out for emergencies with
+// UEFN_FAB_ZIP_HARD_GATE=0 / false / off / no.
 
 import {
   existsSync,
@@ -72,16 +72,16 @@ export const FAB_VAGUE_NAMES = Object.freeze([
   'folder',
 ]);
 
-/** Runtime opt-in for the hosted zip hard-gate. Default off (unset / 0 / false / off / no). */
+/** Runtime opt-out for the hosted zip hard-gate. Default ON (unset). */
 export const FAB_ZIP_HARD_GATE_ENV = 'UEFN_FAB_ZIP_HARD_GATE';
 
 /**
- * Hosted hard-gate that ViC owns. Client zip must stay callable without it.
- * Default OFF until the joint ViC + Cloudflare ship wave (VerseIsland PR 1070
- * is not merged / hosted deploy is not live). Flip `wired` or set
- * UEFN_FAB_ZIP_HARD_GATE=1 to call hosted `verify_verse_calls`.
+ * Hosted hard-gate that ViC owns. Default ON now that hosted
+ * `verify_verse_calls` is live (VISL-473 / uefnmcp-worker). Zip mode
+ * calls it unless `UEFN_FAB_ZIP_HARD_GATE` is an explicit opt-out
+ * (`0` / `false` / `off` / `no`).
  *
- * Hosted contract (VISL-473 / VerseIsland#1070 draft; unit tests mock this):
+ * Hosted contract (VISL-473; unit tests mock this):
  *   verify_verse_calls({
  *     uefn_version,                 // REQUIRED — unknown versions are a hard error
  *     files: [{ path, source }],    // project Verse sources
@@ -89,7 +89,7 @@ export const FAB_ZIP_HARD_GATE_ENV = 'UEFN_FAB_ZIP_HARD_GATE';
  *   }) -> { digest_version, results: [{ status, action, ... }] }
  */
 export const FAB_ZIP_HARD_GATE = Object.freeze({
-  wired: false,
+  wired: true,
   tool: 'verify_verse_calls',
   stamp: 'uefn_version',
   env: FAB_ZIP_HARD_GATE_ENV,
@@ -98,8 +98,8 @@ export const FAB_ZIP_HARD_GATE = Object.freeze({
   contract: 'VISL-473 / VerseIsland#1070',
 });
 
-const OPT_IN_TRUE = new Set(['1', 'true', 'on', 'yes']);
-const OPT_IN_FALSE = new Set(['0', 'false', 'off', 'no']);
+const GATE_TRUE = new Set(['1', 'true', 'on', 'yes']);
+const GATE_FALSE = new Set(['0', 'false', 'off', 'no']);
 const BLOCKING_VERIFY_STATUS = new Set(['unknown', 'misuse']);
 const BLOCKING_VERIFY_ACTION = new Set(['suggest', 'retry', 'escalate']);
 
@@ -178,23 +178,32 @@ export function shouldExcludeFromZip(relPosix, { fileName } = {}) {
   return { exclude: false, reason: '' };
 }
 
-/** Opt-in only. Unset / empty is OFF so zip still works before Cloudflare ships. */
+/**
+ * Parse UEFN_FAB_ZIP_HARD_GATE. Explicit on/off only; unset / empty /
+ * unrecognized returns null so the compile-time default (`wired`) wins.
+ */
 export function parseFabZipHardGateFlag(value) {
-  if (value == null || String(value).trim() === '') return false;
+  if (value == null || String(value).trim() === '') return null;
   const v = String(value).trim().toLowerCase();
-  if (OPT_IN_FALSE.has(v)) return false;
-  return OPT_IN_TRUE.has(v);
+  if (GATE_FALSE.has(v)) return false;
+  if (GATE_TRUE.has(v)) return true;
+  return null;
 }
 
 /**
- * Enabled when compile-time `wired` is flipped, env is 1/true/on/yes, or
- * `opts.hardGate` is an explicit boolean (tests). Default is off.
+ * Enabled by default (`FAB_ZIP_HARD_GATE.wired`). Explicit env
+ * `0` / `false` / `off` / `no` opts out. `1` / `true` / `on` / `yes`
+ * force on. `opts.hardGate` / `opts.wired` are test overrides.
  */
 export function isFabZipHardGateEnabled({ env = process.env, opts = {}, wired } = {}) {
   if (opts.hardGate === true || opts.wired === true) return true;
   if (opts.hardGate === false || opts.wired === false) return false;
-  if (wired === true || FAB_ZIP_HARD_GATE.wired === true) return true;
-  return parseFabZipHardGateFlag(env[FAB_ZIP_HARD_GATE_ENV]);
+  const flag = parseFabZipHardGateFlag(env[FAB_ZIP_HARD_GATE_ENV]);
+  if (flag === true) return true;
+  if (flag === false) return false;
+  if (wired === true) return true;
+  if (wired === false) return false;
+  return FAB_ZIP_HARD_GATE.wired === true;
 }
 
 export function resolveFabUefnVersion(opts = {}) {
@@ -319,9 +328,9 @@ function hardGateBase(enabled) {
 }
 
 /**
- * Opt-in hosted verify_verse_calls gate (VISL-473). Skipped unless wired /
- * UEFN_FAB_ZIP_HARD_GATE. When enabled, fail-closed: no zip on reject,
- * missing uefn_version, unknown version, or hosted error.
+ * Hosted verify_verse_calls gate (VISL-473). ON by default. Opt out with
+ * UEFN_FAB_ZIP_HARD_GATE=0 / false / off / no. When enabled, fail-closed:
+ * no zip on reject, missing uefn_version, unknown version, or hosted error.
  */
 export async function runFabZipHardGate(ctx = {}) {
   const opts = ctx.opts || {};
@@ -337,8 +346,8 @@ export async function runFabZipHardGate(ctx = {}) {
       ...base,
       reason:
         'hosted verify_verse_calls / uefn_version hard-gate is off ' +
-        '(FAB_ZIP_HARD_GATE.wired=false and UEFN_FAB_ZIP_HARD_GATE unset). ' +
-        'Zip proceeds on client scan+scrub only until the ViC Cloudflare ship wave.',
+        '(UEFN_FAB_ZIP_HARD_GATE=0 / false / off / no). ' +
+        'Zip proceeds on client scan+scrub only.',
     };
   }
 
@@ -876,7 +885,7 @@ export async function zipFabSource(opts = {}) {
       ? `dry-run: would write unprotected zip with ${entries.filter((e) => !e.directory).length} file(s). Saved/ Intermediate/ *.py excluded.`
       : `wrote unprotected Fab UEFN Source zip (${entries.filter((e) => !e.directory).length} files). Import into a clean UEFN project before publishing.${
           hardGate.skipped
-            ? ' Hosted verify_verse_calls hard-gate is off until the ViC Cloudflare ship wave.'
+            ? ' Hosted verify_verse_calls hard-gate is opted out (UEFN_FAB_ZIP_HARD_GATE=0).'
             : hardGate.digest_version
               ? ` Hosted verify_verse_calls passed (digest_version=${hardGate.digest_version}).`
               : ' Hosted verify_verse_calls passed.'
