@@ -227,7 +227,8 @@ describe('verify_verse_calls hook stays a no-op', () => {
     assert.match(src, /TODO\(ViC \/ hosted\)/);
     assert.match(src, /verify_verse_calls/);
     assert.match(src, /uefn_version/);
-    assert.doesNotMatch(src, /await callHostedMcp\('verify_verse_calls'/);
+    assert.doesNotMatch(src, /from '\.\/hosted-mcp-client\.js'/);
+    assert.match(src, /Do NOT hard-gate zip on those yet/);
   });
 
   it('crc32 matches a known vector (ZIP integrity)', () => {
