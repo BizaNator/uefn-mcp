@@ -94,6 +94,7 @@ import {
 import { runP4 } from './p4.js';
 import { writeProjectDoc } from './write-project-doc.js';
 import { prepareFabSource } from './prepare-fab-source.js';
+import { buildConvertMeshToVcol } from './vcol-convert.js';
 
 // Shared helper for the editor-automation tools: run a Python snippet in the
 // live editor and surface its JSON `result` (or the relay error) to the caller.
@@ -177,7 +178,7 @@ inventing Python or assuming a tool is missing. enable_toolset(id) uses the
 MCP SDK RegisteredTool.enable() + tools/list_changed (real enable — not a
 catalog-only stub, not Epic empty-until-get_tools). get_toolset(id) returns
 names + descriptions without enabling. Groups: verse, scene, skeletal, ui,
-digests, hosted, epic-peer, concept, p4, session, fab. Hosted worker toolsets are out of
+digests, hosted, epic-peer, concept, p4, session, fab, materials. Hosted worker toolsets are out of
 scope. UEFN_MCP_TOOLSETS=all restores the flat dump.
 
 If the editor is closed, launch_editor opens the island (wraps
@@ -228,6 +229,7 @@ inventing Python:
 - Concept / theme / lore continuity → get_skill('uefn-lore') and call_hosted_mcp
   search_lore / get_lore_entry. Do not invent lore.
 - Fab UEFN Source listing zip → enable_toolset('fab') then prepare_fab_source
+- MASK/BAKE vcol convert + CreativeProp wrap → enable_toolset('materials') then convert_mesh_to_vcol
   (scan / scrub / zip). Epic has no in-editor export. Hosted verify_verse_calls
   hard-gate is ON by default (requires uefn_version; fail-closes on reject /
   unknown version / hosted error). Opt out: UEFN_FAB_ZIP_HARD_GATE=0.
@@ -947,6 +949,44 @@ server.tool(
     runEditorTool(buildSaveEditor({ saveMapPackages, saveContentPackages }), 180)
 );
 
+// Tool: convert_mesh_to_vcol (MUTATING — GeometryScript duplicate + optional CreativeProp)
+server.tool(
+  'convert_mesh_to_vcol',
+  'CLIENT: convert a StaticMesh to MASK (or BAKE) vertex-color in the live editor. '
+  + 'Splits UV + normal seams, bakes the current albedo, splits by color, writes flat MASK vcol, '
+  + 'assigns a family MI of MM_COB_VcolCPD (UseAlbedoTexture=false, UseChannelMasks=true for MASK). '
+  + 'When makeCreativeProp=true, duplicates templateProp (a BuildingProp), assigns the vcol mesh + family MI, '
+  + 'and stamps sampled original atlas colors onto Details pickers (BaseColor/Primary/Secondary/Accent) '
+  + 'AND CP_* Custom Primitive Data A=1 (Base 0–3, Primary 4–7, Accent 20–23, Secondary 32–35). '
+  + 'Never overwrites the source mesh. Never writes those colors onto the shared family MI. '
+  + 'enable_toolset(materials) first. MUTATING unless dryRun. Returns recipe + dest mesh + optional creative_prop.',
+  {
+    meshPath: z.string().describe('Source StaticMesh package path (original pack mesh, never a previous *_Vcol)'),
+    destDir: z.string().optional().describe('Where to write <MeshName>_Vcol (required unless dryRun)'),
+    mode: z.enum(['MASK', 'BAKE', 'AUTO']).optional().describe('MASK (default, 2–4 recolorable regions), BAKE (paint in verts), AUTO'),
+    familyMi: z.string().optional().describe('Shared family MI (e.g. MI_COB_Vcol_FarmTools). Empty = mint a unique MI in destDir'),
+    master: z.string().optional().describe('Defaults instance MM_COB_VcolCPD (unversioned). Used when minting an MI'),
+    makeCreativeProp: z.boolean().optional().describe('Duplicate templateProp into a BuildingProp wrapping the vcol mesh (default false)'),
+    templateProp: z.string().optional().describe('BuildingProp to duplicate when makeCreativeProp=true (required then)'),
+    creativePropDir: z.string().optional().describe('Folder for the new Prop_* (default destDir)'),
+    creativePropName: z.string().optional().describe('Prop asset name (default Prop_<Mesh>_Vcol)'),
+    decorationsMeshDir: z.string().optional().describe('Optional copy of the vcol SM next to the CreativeProp'),
+    replacePlaced: z.boolean().optional().describe('Remap placed source meshes: SM+CPD, or spawn the CreativeProp when makeCreativeProp (default false)'),
+    stampColors: z.boolean().optional().describe('Stamp sampled original colors onto CP Details pickers + CPD A=1 (default true)'),
+    skipLabels: z.array(z.string()).optional().describe('Actor-label substrings to skip on world replace (default handle, utility)'),
+    dryRun: z.boolean().optional().describe('Cluster + recipe only; do not write assets'),
+    saveLevel: z.boolean().optional().describe('Save the current level after a mutating convert (default true)'),
+    quantize: z.number().optional().describe('K-means bins per channel (default 32; 8 merges similar greys like a toolbox latch)'),
+  },
+  async (args) => {
+    try {
+      return await runEditorTool(buildConvertMeshToVcol(args), args.dryRun ? 60 : 180);
+    } catch (err) {
+      return { content: [{ type: 'text', text: `Error: ${err.message}` }], isError: true };
+    }
+  }
+);
+
 // Tool: search_assets (read-only — broader than list_assets defaults)
 server.tool(
   'search_assets',
@@ -1514,7 +1554,7 @@ server.tool(
   'get_toolset',
   'CLIENT: names + descriptions (+ inputSchema) for one toolset without enabling it. Discovery only. Use enable_toolset to register the group via MCP SDK enable + tools/list_changed. id=all lists every registered tool.',
   {
-    id: z.string().describe('Toolset id from list_toolsets (verse, scene, skeletal, ui, digests, hosted, epic-peer, concept, p4, session, fab, core) or "all"'),
+    id: z.string().describe('Toolset id from list_toolsets (verse, scene, skeletal, ui, digests, hosted, epic-peer, concept, p4, session, fab, materials, core) or "all"'),
   },
   async ({ id }) => {
     const result = describeToolset(id, server);

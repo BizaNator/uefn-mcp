@@ -263,6 +263,19 @@ export const TOOLSETS = Object.freeze([
     always_on: false,
   },
   {
+    id: 'materials',
+    title: 'Vertex-color / material convert',
+    when_to_use:
+      'MASK/BAKE vcol convert of props: UV+normal split, bake, split-by-color, family MI, CreativeProp wrap, stamp original colors (Details pickers + CPD A=1). enable_toolset(materials) then convert_mesh_to_vcol. How-to: skills/uefn-vcol-items.',
+    tools: ['convert_mesh_to_vcol'],
+    already_in_core: [],
+    hosted_skills: ['uefn-materials'],
+    hosted_tools: ['list_skills', 'get_skill'],
+    notes:
+      'CLIENT GeometryScript. Never assign the M_ graph to a mesh. Family MI + instance CPD; optional BuildingProp duplicate for 1–2 copies. Playbook: skills/uefn-vcol-items (local).',
+    always_on: false,
+  },
+  {
     id: 'session',
     title: 'Playtest session + logs',
     when_to_use:
