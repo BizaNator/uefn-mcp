@@ -1,6 +1,6 @@
 ---
 name: uefn-mcp-setup
-description: Install and Connect uefn-mcp on a Windows UEFN box — one stdio MCP server, OAuth to hosted KB, arm the in-editor relay, doctor/canary verify. Use when adding/installing uefn-mcp, wiring mcp.json, or diagnosing a broken desktop install. Does not register ONSTART/watchdog scheduled tasks unless the human opts in.
+description: Install and Connect uefn-mcp on a Windows UEFN box — one stdio MCP server, OAuth to hosted KB, arm the in-editor relay, doctor/canary verify. Use when adding/installing uefn-mcp, wiring mcp.json, diagnosing a broken desktop install, or recovering a frozen/interrupted Fortnite or UEFN update. Does not register ONSTART/watchdog scheduled tasks unless the human opts in.
 ---
 
 # uefn-mcp setup
@@ -223,6 +223,15 @@ A brand-new UEFN project has no Verse, so there's nothing to compile. Seed one:
 
 ## 6. Editor closed, or sitting at the Project Browser — launch it yourself
 
+**Installation gate:** do not relaunch during an Epic Fortnite/UEFN update.
+Both products must finish download, installation and verification first.
+For a confirmed frozen/interrupted installation, follow
+[Fortnite / UEFN update recovery](../../docs/UEFN-EPIC-UPDATE-RECOVERY.md)
+before using `launch_editor` or the relaunch script. That procedure closes
+the complete editor, URC, Verse, Lore and Epic/Fortnite process families,
+restarts the Launcher, and finishes both installations before reopening.
+It is not the response to every MCP timeout.
+
 Do not wait for a human, and do not try to click it open. **The CU bridge that would do the
 clicking is itself started by the project's `Content\Python\init_unreal.py`, which only runs
 once a project is loaded** — you cannot bootstrap the editor with the editor.
@@ -273,6 +282,18 @@ up but Python automation is not.
 If `:8765` never arms, run `npm run doctor -- -ProjectPath <root>` (`client\doctor.ps1`)
 for a named diagnosis (usual causes: `bEnablePythonForProject` false, or
 `Content\Python\init_unreal.py` missing or erroring).
+
+## Epic Fortnite / UEFN updates and frozen-install recovery
+
+**Do not interrupt Epic product updates.** Keep tooling closed until both
+Fortnite and Unreal Editor for Fortnite are fully installed and ready to
+launch. This is a different update plane from the MCP client Git update below.
+
+Use the local [update completion and recovery procedure](../../docs/UEFN-EPIC-UPDATE-RECOVERY.md)
+for owner-reported EROS guidance, the full process-family checklist, and
+post-install verification. Save/checkpoint first where possible; identify
+process ownership before termination. Do not patch project APIs to work around
+a partial installation or automatically terminate processes after a timeout.
 
 ## Client updates (VISL-444)
 
