@@ -140,6 +140,32 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
     assert.match(stub, /get_skill\('uefn-materials'\)/);
     assert.match(stub, /When to use/);
     assert.match(stub, /Material Instance|MI trees|mobile material audit/);
+    assert.match(stub, /get_skill\('uefn-vcol-items'\)/);
+    assert.match(stub, /convert_mesh_to_vcol/);
+  });
+
+  it('LOOKUP ORDER routes MASK/vcol CreativeProp convert to get_skill(uefn-vcol-items)', () => {
+    assert.match(serverJs, /get_skill\('uefn-vcol-items'\)/);
+    assert.match(serverJs, /Before inventing MASK\/vcol CreativeProp convert/);
+    assert.match(serverJs, /convert_mesh_to_vcol/);
+
+    const agents = read('AGENTS.md');
+    assert.match(agents, /get_skill\('uefn-vcol-items'\)/);
+    assert.match(agents, /Before inventing MASK\/vcol CreativeProp convert/);
+    assert.match(agents, /convert_mesh_to_vcol/);
+
+    const connect = read('scripts/print-mcp-config.mjs');
+    assert.match(connect, /get_skill\('uefn-vcol-items'\)/);
+    assert.match(connect, /Before inventing MASK\/vcol CreativeProp convert/);
+
+    const stub = read('skills/uefn-vcol-items/SKILL.md');
+    assert.match(stub, /get_skill\('uefn-vcol-items'\)/);
+    assert.match(stub, /When to use/);
+    assert.match(stub, /enable_toolset\("materials"\)/);
+    assert.match(stub, /convert_mesh_to_vcol/);
+    assert.match(stub, /CLIENT/);
+    assert.doesNotMatch(stub, /M_COB_VcolCPD_vNN/);
+    assert.doesNotMatch(stub, /quantize=32/);
   });
 
   it('LOOKUP ORDER routes player state / solo vs 2-player to get_skill(uefn-multiplayer-state)', () => {
@@ -294,6 +320,7 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
       ['skills/UI/SKILL.md', 'UI'],
       ['skills/uefn-asset-org/SKILL.md', 'uefn-asset-org'],
       ['skills/uefn-materials/SKILL.md', 'uefn-materials'],
+      ['skills/uefn-vcol-items/SKILL.md', 'uefn-vcol-items'],
       ['skills/uefn-verse-naming/SKILL.md', 'uefn-verse-naming'],
       ['skills/uefn-p4/SKILL.md', 'uefn-p4'],
       ['skills/uefn-lore/SKILL.md', 'uefn-lore'],

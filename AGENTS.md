@@ -272,6 +272,7 @@ APIs or playbooks from training data when hosted tools exist.
 
 Before inventing asset names or Content folder paths → `get_skill('uefn-asset-org')`.
 Before inventing materials / MI trees / transparency / mobile material audit → `get_skill('uefn-materials')`.
+Before inventing MASK/vcol CreativeProp convert → `get_skill('uefn-vcol-items')` / local `convert_mesh_to_vcol`.
 Before inventing Verse identifiers → `get_skill('uefn-verse-naming')`.
 Before writing Verse that touches player state, or before calling a mechanic done without 2 players → `get_skill('uefn-multiplayer-state')`.
 Depot / sync / checkout → `get_skill('uefn-p4')`. Submit stays human-gated.
@@ -331,6 +332,7 @@ after sign-in. Playbook ids match `skills/` folder names.
 | [skills/UI](skills/UI/SKILL.md) | `UI` | Verse UI patterns |
 | [skills/uefn-asset-org](skills/uefn-asset-org/SKILL.md) | `uefn-asset-org` | Content layout / asset folders |
 | [skills/uefn-materials](skills/uefn-materials/SKILL.md) | `uefn-materials` | Materials / MI trees / transparency / mobile audit |
+| [skills/uefn-vcol-items](skills/uefn-vcol-items/SKILL.md) | `uefn-vcol-items` | MASK/vcol CreativeProp convert (`enable_toolset('materials')` then `convert_mesh_to_vcol`) |
 | [skills/uefn-verse-naming](skills/uefn-verse-naming/SKILL.md) | `uefn-verse-naming` | Epic Verse style + `@editable` Categories/ToolTip |
 | [skills/uefn-p4](skills/uefn-p4/SKILL.md) | `uefn-p4` | Perforce depot / sync / checkout (submit human-gated) |
 | [skills/uefn-lore](skills/uefn-lore/SKILL.md) | `uefn-lore` | Lore / continuity (`search_lore` / `get_lore_entry`) |

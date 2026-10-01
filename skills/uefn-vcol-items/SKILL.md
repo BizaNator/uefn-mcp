@@ -1,75 +1,14 @@
 ---
 name: uefn-vcol-items
-description: Convert UEFN props to MASK vertex-color items in the live editor. UV+normal split, bake, split-by-color, family MI of MM_COB_VcolCPD, CreativeProp wrap, stamp original atlas colors onto Details pickers and CP_* CPD A=1. Use convert_mesh_to_vcol (enable_toolset materials).
+description: Convert UEFN props to MASK vertex-color items in the live editor. Use before inventing MASK/vcol CreativeProp convert. Tool is CLIENT-only — enable_toolset("materials") then convert_mesh_to_vcol.
 ---
 
-# Vcol items (CLIENT)
+# Vcol items
 
-**Tool:** `convert_mesh_to_vcol` after `enable_toolset("materials")`.  
-**Python:** `client/vcol_convert.py` (injected by the tool; no Blender).
+**When to use:** before converting a prop to MASK vertex color, wrapping a CreativeProp, or stamping original atlas colors onto Details pickers / CP_* CPD.
 
-This is a **CLIENT** editor pipeline. Do not reimplement it as hosted Python.
+Call hosted MCP tools `list_skills` / `get_skill('uefn-vcol-items')` for the full playbook. Do not invent parallel flows.
 
-## Material recipe (required)
+Hosted tools ride on this same stdio process: `call_hosted_mcp` with `tool` `list_skills` or `get_skill` (same OAuth surface as `search_hosted_kb`). Do not add a second `mcpServers` entry for uefnmcp.com.
 
-Never assign the `M_` graph to a mesh.
-
-```
-M_COB_VcolCPD_vNN     versioned Material (graph)
-  → MM_COB_VcolCPD    unversioned defaults instance
-    → one family MI   e.g. MI_COB_Vcol_FarmTools
-```
-
-| Switch / slot | Value |
-|---|---|
-| `UseAlbedoTexture` | false |
-| `UseChannelMasks` | true for MASK, false for BAKE |
-| vcol MASK | R=Primary, G=Secondary, B=Accent, A=optional emissive, `(0,0,0,0)`=Base |
-| CPD 0–3 | `CP_BaseColor` (unmasked / body) A=1 |
-| CPD 4–7 | `CP_PrimaryColor` (vcol.R) |
-| CPD 20–23 | `CP_AccentColor` (vcol.B) |
-| CPD 32–35 | `CP_SecondaryColor` (vcol.G) |
-
-Do not call `recompile_material()`. Do not version `MM_` / `MI_` names. Do not mint `MI_SM_<mesh>_Vcol` when a family MI exists.
-
-## Convert
-
-Always from the **original** pack mesh, never from a previous `*_Vcol`.
-
-1. Split UV seams + split-normal seams (`select_mesh_uv_seam_edges`, `select_mesh_split_normal_edges`).
-2. Bake atlas at UV0, then split by quantized color (latch vs body).
-3. Face k-means, `quantize=32` (8 merges similar greys). Largest = BASE, then P/S/A. Cap 4.
-4. Write hard MASK. Assign family MI.
-5. **CreativeProp (1–2 copies):** `makeCreativeProp=true` + `templateProp` (a BuildingProp). Duplicates the template, assigns the vcol StaticMesh + family MI, stamps **sampled original atlas colors** onto:
-   - Details pickers: `BaseColor` / `PrimaryColor` / `SecondaryColor` / `AccentColor`
-   - `CP_*` Custom Primitive Data with **A=1**
-   Never write those colors onto the shared family MI.
-6. `replacePlaced=true` with a CP: destroy source static-mesh actors (skip `handle` / `utility`) and spawn the prop. Without a CP: remap the StaticMesh + stamp CPD on the component (HISM / many copies).
-
-## Call
-
-```
-enable_toolset({ id: "materials" })
-convert_mesh_to_vcol({
-  meshPath: "/MyIsland/Pack/Meshes/SM_Prop_ToolBox_01",
-  destDir: "/MyIsland/CustomProps/Vcol",
-  familyMi: "/MyIsland/MaterialLibrary/MI_COB_Vcol_FarmTools",
-  master: "/MyIsland/MaterialLibrary/MM_COB_VcolCPD",
-  mode: "MASK",
-  makeCreativeProp: true,
-  templateProp: "/MyIsland/CustomProps/Prop_WateringCan01",
-  creativePropDir: "/MyIsland/CustomProps/Decorations",
-  decorationsMeshDir: "/MyIsland/CustomProps/Decorations/Meshes",
-  replacePlaced: true,
-  stampColors: true
-})
-```
-
-Dry-run first (`dryRun=true`) to see clusters + recipe without writing.
-
-Hayforks / many copies: omit `makeCreativeProp`, set `replacePlaced=true` so CPD lands on the mesh component.
-
-## Verse tags
-
-GameplayTags inherit from the BuildingProp template (`Building.Type.Prop`, `PhysicsObject`).  
-Verse `class(tag)` (`tool_tag`, `toolbox_tag`, …) must be added in Details after a Verse compile — Python cannot attach Verse tag instances.
+**CLIENT tool:** `enable_toolset("materials")` then `convert_mesh_to_vcol`. Convert is local (live editor). Do not reimplement it as hosted Python.
