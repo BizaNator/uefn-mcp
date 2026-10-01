@@ -4,9 +4,10 @@
 #      the game thread; sees only the game viewport.
 #   2. the standalone Computer-Use desktop bridge (uefn_cu_bridge.py on :8766) —
 #      a SEPARATE, NON-UEFN process spawned detached, running in the interactive
-#      desktop session, that captures the full screen and injects OS mouse/
-#      keyboard via pyautogui (the only way to see/drive the Slate editor chrome:
-#      Details panel, menus, dropdowns).
+#      desktop session, that captures the screen and injects OS mouse/keyboard
+#      input (the only way to see/drive the Slate editor chrome: Details panel,
+#      menus, dropdowns). Standard library only — any Python 3 can run it. A
+#      running bridge older than the deployed script is replaced here.
 #
 # Defensive throughout: a failure here must NEVER break editor startup.
 # Manual fallback (relay only) if Python isn't enabled at startup:
@@ -114,18 +115,32 @@ except Exception as exc:  # never break editor startup
 
 
 # --- 2. Auto-launch the standalone Computer-Use desktop bridge ----------------
-def _bridge_already_running(host="127.0.0.1", port=8766):
-    # The bridge is single-instance via its own bind(); we pre-check here so we
-    # don't spawn a throwaway process every editor start. If :8766 accepts a
-    # connection, a bridge is already up.
+_BRIDGE_PORT = int(os.environ.get("CU_BRIDGE_PORT") or 8766)
+
+
+def _bridge_ping(port=_BRIDGE_PORT, cmd="ping", host="127.0.0.1"):
+    """Ask whatever holds the bridge port who it is.
+
+    None  -> nothing is listening.
+    {}    -> something is listening but did not answer as a bridge.
+    dict  -> the bridge's reply.
+
+    A bare connect() is not enough: the v1 bridge bound the port even when it could
+    not import pyautogui, so "port open" said nothing about whether cu_* works.
+    """
+    import json
     import socket
-    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    s.settimeout(0.4)
     try:
-        s.connect((host, port))
-        return True
+        s = socket.create_connection((host, port), timeout=0.6)
     except OSError:
-        return False
+        return None
+    try:
+        s.settimeout(3)
+        s.sendall((json.dumps({"cmd": cmd}) + "\n").encode("utf-8"))
+        line = s.makefile("rb").readline()
+        return json.loads(line.decode("utf-8")) if line else {}
+    except Exception:
+        return {}
     finally:
         try:
             s.close()
@@ -133,11 +148,74 @@ def _bridge_already_running(host="127.0.0.1", port=8766):
             pass
 
 
+def _script_bridge_version(path):
+    # BRIDGE_VERSION in the deployed script; scripts from before versioning count as 1.
+    import re
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            m = re.search(r"^BRIDGE_VERSION\s*=\s*(\d+)", f.read(), re.M)
+        return int(m.group(1)) if m else 1
+    except Exception:
+        return 1
+
+
+def _port_owner_pid(port=_BRIDGE_PORT):
+    import subprocess
+    try:
+        out = subprocess.check_output(["netstat", "-ano", "-p", "TCP"],
+                                      creationflags=0x08000000).decode("ascii", "replace")
+    except Exception:
+        return None
+    for line in out.splitlines():
+        parts = line.split()
+        if len(parts) >= 5 and parts[1].endswith(":%d" % port) and parts[3] == "LISTENING":
+            try:
+                return int(parts[4])
+            except ValueError:
+                return None
+    return None
+
+
+def _retire_bridge(port=_BRIDGE_PORT):
+    """Stop an out-of-date bridge so the deployed one can bind the port.
+
+    The bridge outlives the editor on purpose, so without this an updated script
+    would never take effect until the box rebooted. v2+ exits when asked. A v1
+    bridge has no quit command, so its process is ended instead -- but only after
+    confirming that the port's owner really is a python process.
+    """
+    import subprocess
+    import time
+    reply = _bridge_ping(port=port, cmd="quit")
+    if not (reply and reply.get("quitting")):
+        pid = _port_owner_pid(port)
+        if not pid:
+            return False
+        try:
+            row = subprocess.check_output(["tasklist", "/FI", "PID eq %d" % pid, "/FO", "CSV", "/NH"],
+                                          creationflags=0x08000000).decode("ascii", "replace")
+        except Exception:
+            return False
+        image = row.strip().split(",")[0].strip('"')
+        if not image.lower().startswith("python"):
+            print("init_unreal: :%d is held by %s, not a python bridge; leaving it alone."
+                  % (port, image or "an unknown process"))
+            return False
+        subprocess.call(["taskkill", "/PID", str(pid), "/F"], creationflags=0x08000000,
+                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    for _ in range(30):
+        if _bridge_ping(port=port) is None:
+            return True
+        time.sleep(0.1)
+    return False
+
+
 def _find_pythonw():
     # Prefer a windowless interpreter so the bridge has no console window. UEFN's
     # embedded Python (sys.executable) is UnrealEditor.exe — NOT usable to spawn
-    # a standalone process, and pyautogui isn't installed there anyway. Use a
-    # real system/conda Python; pythonw.exe runs detached without a console.
+    # a standalone process. Any real Python 3 will do: the bridge uses only the
+    # standard library (it used to need pyautogui + pillow in exactly the
+    # interpreter picked here, which the installer had no way to guarantee).
     # NB: the old hardcoded r"C:\Users\Home\miniconda3\pythonw.exe" was stale —
     # this box's profile is C:\Users\Biza, so that entry never matched and the
     # search fell through to the WindowsApps pythonw (which does work: it
@@ -164,18 +242,42 @@ def _launch_cu_bridge():
         bridge, origin = _bridge, _bridge_origin  # resolved and logged above
         if not bridge:
             print("init_unreal: WARNING no uefn_cu_bridge.py found — searched %s. "
-                  ":8766 will be DEAD and the cu_* tools will not work. "
+                  ":%d will be DEAD and the cu_* tools will not work. "
                   "Run client\\setup.ps1 against this project, or set UEFN_CU_BRIDGE."
-                  % (origin,))
+                  % (origin, _BRIDGE_PORT))
             return
-        if _bridge_already_running():
-            print("init_unreal: CU bridge already running on :8766; skipping spawn.")
+        if _session == 0:
+            print("init_unreal: CU bridge NOT launched — this editor is in Windows session 0, "
+                  "which has no desktop to capture or drive. cu_* tools need an editor started "
+                  "from the logged-on user's desktop.")
             return
+        state = _bridge_ping()
+        if state is not None:
+            if not state.get("pong"):
+                print("init_unreal: :%d is held by something that does not answer as a CU bridge; "
+                      "not launching. cu_* tools will fail until it is gone." % (_BRIDGE_PORT,))
+                return
+            running = int(state.get("version") or 1)
+            deployed = _script_bridge_version(bridge)
+            if running >= deployed:
+                note = ""
+                if state.get("warning") or state.get("usable") is False:
+                    note = " — but it reports it CANNOT drive the desktop: %s" % (
+                        state.get("warning") or state.get("problem"),)
+                print("init_unreal: CU bridge v%d already running on :%d; skipping spawn%s."
+                      % (running, _BRIDGE_PORT, note))
+                return
+            print("init_unreal: CU bridge on :%d is v%d, deployed script is v%d — replacing it."
+                  % (_BRIDGE_PORT, running, deployed))
+            if not _retire_bridge():
+                print("init_unreal: WARNING could not stop the old CU bridge; it keeps running. "
+                      "End the python process holding :%d and bounce UEFN." % (_BRIDGE_PORT,))
+                return
         py = _find_pythonw()
         if not py:
             print("init_unreal: WARNING no standalone pythonw/python found; CU bridge "
-                  "not launched and :8766 will be DEAD. Install a real Python and "
-                  "`pip install pyautogui pillow`, or set UEFN_CU_PYTHONW.")
+                  "not launched and :%d will be DEAD. Install any Python 3 (python.org, "
+                  "the Microsoft Store, or conda), or set UEFN_CU_PYTHONW." % (_BRIDGE_PORT,))
             return
         import subprocess
         # DETACHED_PROCESS (0x8) + CREATE_NEW_PROCESS_GROUP (0x200) so the bridge
@@ -189,8 +291,8 @@ def _launch_cu_bridge():
             creationflags=DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP,
             close_fds=True,
         )
-        print("init_unreal: CU bridge launched from %s [%s] via %s -> :8766"
-              % (bridge, origin, py))
+        print("init_unreal: CU bridge launched from %s [%s] via %s -> :%d"
+              % (bridge, origin, py, _BRIDGE_PORT))
     except Exception as exc:  # never break editor startup
         print("init_unreal: CU bridge launch FAILED: %r" % (exc,))
 

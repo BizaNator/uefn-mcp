@@ -1114,50 +1114,57 @@ server.tool(
 // chrome (Details panel, menus, dropdowns) — UEFN's Slate UI isn't
 // Win32/UIAutomation-accessible. Use these for the GUI-only steps that have no
 // API path: clicking "Build Verse Code", publishing, and wiring @editable
-// device refs in the Details panel. Coordinates are absolute desktop pixels;
-// take a cu_screenshot first to locate targets.
+// device refs in the Details panel. Take a cu_screenshot first to locate
+// targets. Screenshots are downscaled by default (vision models resize large
+// images, after which image pixels are not desktop pixels), so coordinates read
+// off one go back with the shot id it returned and the bridge maps them.
+// Without a shot id, x/y are absolute desktop pixels as they always were.
 // ===========================================================================
 
 // Tool: cu_screenshot (read-only — captures the full desktop incl. editor chrome)
 server.tool(
   'cu_screenshot',
-  'Capture the FULL desktop of the UEFN editor host (or a region) as a PNG via the Computer-Use bridge, so a vision agent can SEE the Slate editor chrome — Details panel, menus, dropdowns, toolbars — that the viewport-only take_screenshot cannot show. Returns the image inline. Requires uefn_cu_bridge.py running in the interactive desktop session (auto-launched by the project init_unreal.py alongside the relay). Take this first to find click coordinates for cu_click.',
+  'Capture the desktop of the UEFN editor host (primary monitor by default, or a region / another monitor) as a PNG via the Computer-Use bridge, so a vision agent can SEE the Slate editor chrome — Details panel, menus, dropdowns, toolbars — that the viewport-only take_screenshot cannot show. Returns the image inline plus a shot id. The image is downscaled to max_edge (default 1568) so what you see is what the coordinates refer to: pass the returned shot id with any x/y you read off the image to cu_click / cu_move / cu_scroll / cu_drag. To read small text, capture a region instead of raising max_edge. Requires uefn_cu_bridge.py running in the interactive desktop session (auto-launched by the project init_unreal.py alongside the relay).',
   {
-    region: z.array(z.number()).length(4).optional().describe('Optional crop region [x, y, width, height] in desktop pixels; omit for the full screen'),
+    region: z.array(z.number()).length(4).optional().describe('Optional crop region [x, y, width, height] in absolute desktop pixels; omit for the whole monitor'),
+    monitor: z.union([z.number(), z.literal('all')]).optional().describe('Monitor index to capture, or "all" for every monitor at once (default: the primary monitor)'),
+    max_edge: z.number().optional().describe('Longest image edge in pixels (default 1568). 0 = native resolution — only for images a tool will process, not ones you will read coordinates from'),
     timeout: z.number().optional().describe('Timeout in seconds (default 30)'),
   },
-  async ({ region, timeout }) => cuScreenshot({ region, timeoutMs: (timeout || 30) * 1000 })
+  async ({ region, monitor, max_edge, timeout }) => cuScreenshot({ region, monitor, maxEdge: max_edge, timeoutMs: (timeout || 30) * 1000 })
 );
 
 // Tool: cu_click (MUTATING — OS mouse click)
 server.tool(
   'cu_click',
-  'Click the mouse at absolute desktop coordinates on the UEFN editor host via the Computer-Use bridge. MUTATING — injects a real OS click into the live desktop. Use to operate the Slate editor chrome (buttons, menus, Details-panel widgets) that has no API. Locate the target with cu_screenshot first. Supports left/right/middle button and multi-click (e.g. clicks=2 for double-click).',
+  'Click the mouse on the UEFN editor host via the Computer-Use bridge. MUTATING — injects a real OS click into the live desktop. Use to operate the Slate editor chrome (buttons, menus, Details-panel widgets) that has no API. Locate the target with cu_screenshot first and pass its shot id with the x/y you read off the image. Supports left/right/middle button and multi-click (e.g. clicks=2 for double-click).',
   {
-    x: z.number().describe('Absolute desktop X pixel'),
-    y: z.number().describe('Absolute desktop Y pixel'),
+    x: z.number().describe('X pixel: in the screenshot named by shot, or an absolute desktop pixel when shot is omitted'),
+    y: z.number().describe('Y pixel: in the screenshot named by shot, or an absolute desktop pixel when shot is omitted'),
+    shot: z.string().optional().describe('Shot id from the cu_screenshot the coordinates were read off. Required whenever that screenshot was downscaled or cropped (it says so); omit for absolute desktop pixels'),
     button: z.enum(['left', 'right', 'middle']).optional().describe('Mouse button (default left)'),
     clicks: z.number().optional().describe('Number of clicks (default 1; 2 = double-click)'),
   },
-  async ({ x, y, button, clicks }) => cuClick({ x, y, button, clicks })
+  async ({ x, y, shot, button, clicks }) => cuClick({ x, y, shot, button, clicks })
 );
 
 // Tool: cu_move (MUTATING — OS mouse move, e.g. to reveal hover state)
 server.tool(
   'cu_move',
-  'Move the mouse cursor to absolute desktop coordinates on the UEFN editor host via the Computer-Use bridge without clicking. MUTATING (moves the real cursor). Useful to reveal hover tooltips/state before a cu_screenshot, or to position before a drag.',
+  'Move the mouse cursor on the UEFN editor host via the Computer-Use bridge without clicking. MUTATING (moves the real cursor). Useful to reveal hover tooltips/state before a cu_screenshot, or to position before a drag.',
   {
-    x: z.number().describe('Absolute desktop X pixel'),
-    y: z.number().describe('Absolute desktop Y pixel'),
+    x: z.number().describe('X pixel: in the screenshot named by shot, or an absolute desktop pixel when shot is omitted'),
+    y: z.number().describe('Y pixel: in the screenshot named by shot, or an absolute desktop pixel when shot is omitted'),
+    shot: z.string().optional().describe('Shot id from the cu_screenshot the coordinates were read off. Required whenever that screenshot was downscaled or cropped (it says so); omit for absolute desktop pixels'),
     duration: z.number().optional().describe('Glide duration in seconds (default 0 = instant)'),
   },
-  async ({ x, y, duration }) => cuMove({ x, y, duration })
+  async ({ x, y, shot, duration }) => cuMove({ x, y, shot, duration })
 );
 
 // Tool: cu_type (MUTATING — OS keyboard text)
 server.tool(
   'cu_type',
-  'Type text into the currently focused field on the UEFN editor host via the Computer-Use bridge (OS keystrokes). MUTATING. Click the target field with cu_click first to focus it. For non-text keys use cu_key / cu_hotkey.',
+  'Type text into the currently focused field on the UEFN editor host via the Computer-Use bridge (OS keystrokes). MUTATING. Click the target field with cu_click first to focus it. Any Unicode text works; a newline presses Enter and a tab presses Tab. For other non-text keys use cu_key / cu_hotkey.',
   {
     text: z.string().describe('Text to type into the focused field'),
     interval: z.number().optional().describe('Seconds between keystrokes (default 0)'),
@@ -1168,9 +1175,9 @@ server.tool(
 // Tool: cu_key (MUTATING — single key press)
 server.tool(
   'cu_key',
-  'Press a single named key on the UEFN editor host via the Computer-Use bridge (OS keystroke). MUTATING. Names follow pyautogui (e.g. "enter", "esc", "tab", "f5", "delete", "up"). For combos use cu_hotkey.',
+  'Press a single named key on the UEFN editor host via the Computer-Use bridge (OS keystroke). MUTATING. Names: "enter", "esc", "tab", "space", "backspace", "delete", "up"/"down"/"left"/"right", "home", "end", "pageup", "pagedown", "f1".."f24", or a single character. An unknown name is an error. For combos use cu_hotkey.',
   {
-    name: z.string().describe('pyautogui key name, e.g. "enter", "esc", "tab", "delete", "f5"'),
+    name: z.string().describe('Key name, e.g. "enter", "esc", "tab", "delete", "f5", or a single character'),
   },
   async ({ name }) => cuKey({ name })
 );
@@ -1178,7 +1185,7 @@ server.tool(
 // Tool: cu_hotkey (MUTATING — key combo)
 server.tool(
   'cu_hotkey',
-  'Press a key combination on the UEFN editor host via the Computer-Use bridge (OS keystroke, keys pressed together then released). MUTATING. Pass ordered modifier+key, e.g. ["ctrl","s"] to save or ["alt","f4"] (avoid the latter on the editor!). Names follow pyautogui.',
+  'Press a key combination on the UEFN editor host via the Computer-Use bridge (OS keystroke, keys pressed together then released). MUTATING. Pass ordered modifier+key, e.g. ["ctrl","s"] to save or ["alt","f4"] (avoid the latter on the editor!). Modifiers: "ctrl", "alt", "shift", "win"; other names as for cu_key.',
   {
     keys: z.array(z.string()).min(1).describe('Ordered keys to chord, e.g. ["ctrl","shift","s"]'),
   },
@@ -1221,28 +1228,30 @@ server.tool(
 // Tool: cu_scroll (MUTATING — mouse wheel)
 server.tool(
   'cu_scroll',
-  'Scroll the mouse wheel on the UEFN editor host via the Computer-Use bridge. MUTATING. Positive amount scrolls up, negative down. Optionally scroll at a specific point (x,y), e.g. to scroll the Details panel. Locate with cu_screenshot first.',
+  'Scroll the mouse wheel on the UEFN editor host via the Computer-Use bridge. MUTATING. Positive amount scrolls up, negative down, in wheel notches (3 is a normal flick). Give a point (x,y) to scroll a specific panel, e.g. the Details panel — the cursor is moved there first, because the wheel goes to whatever is under the cursor. Locate with cu_screenshot first.',
   {
-    amount: z.number().describe('Wheel clicks; positive = up, negative = down'),
-    x: z.number().optional().describe('Optional X pixel to scroll at (default current cursor)'),
-    y: z.number().optional().describe('Optional Y pixel to scroll at (default current cursor)'),
+    amount: z.number().describe('Wheel notches; positive = up, negative = down. (Values of 60 or more are taken as raw wheel delta, 120 per notch, for callers written against the old behaviour.)'),
+    x: z.number().optional().describe('Optional X pixel to scroll at (default current cursor); in the screenshot named by shot, else absolute'),
+    y: z.number().optional().describe('Optional Y pixel to scroll at (default current cursor); in the screenshot named by shot, else absolute'),
+    shot: z.string().optional().describe('Shot id from the cu_screenshot the coordinates were read off. Required whenever that screenshot was downscaled or cropped (it says so); omit for absolute desktop pixels'),
   },
-  async ({ amount, x, y }) => cuScroll({ amount, x, y })
+  async ({ amount, x, y, shot }) => cuScroll({ amount, x, y, shot })
 );
 
 // Tool: cu_drag (MUTATING — press-move-release)
 server.tool(
   'cu_drag',
-  'Drag the mouse from one absolute desktop point to another on the UEFN editor host via the Computer-Use bridge (press at start, move, release at end). MUTATING. Use for slider widgets, reordering, or drag-and-drop in the Slate UI. Locate endpoints with cu_screenshot first.',
+  'Drag the mouse from one point to another on the UEFN editor host via the Computer-Use bridge (press at start, travel, release at end). MUTATING. Use for slider widgets, reordering, or drag-and-drop in the Slate UI. Locate endpoints with cu_screenshot first and pass its shot id.',
   {
-    x1: z.number().describe('Start X pixel'),
-    y1: z.number().describe('Start Y pixel'),
-    x2: z.number().describe('End X pixel'),
-    y2: z.number().describe('End Y pixel'),
+    x1: z.number().describe('Start X pixel (in the screenshot named by shot, else absolute)'),
+    y1: z.number().describe('Start Y pixel (in the screenshot named by shot, else absolute)'),
+    x2: z.number().describe('End X pixel (in the screenshot named by shot, else absolute)'),
+    y2: z.number().describe('End Y pixel (in the screenshot named by shot, else absolute)'),
+    shot: z.string().optional().describe('Shot id from the cu_screenshot the coordinates were read off. Required whenever that screenshot was downscaled or cropped (it says so); omit for absolute desktop pixels'),
     button: z.enum(['left', 'right', 'middle']).optional().describe('Mouse button (default left)'),
     duration: z.number().optional().describe('Drag duration in seconds (default 0.25)'),
   },
-  async ({ x1, y1, x2, y2, button, duration }) => cuDrag({ x1, y1, x2, y2, button, duration })
+  async ({ x1, y1, x2, y2, shot, button, duration }) => cuDrag({ x1, y1, x2, y2, shot, button, duration })
 );
 
 // ===========================================================================

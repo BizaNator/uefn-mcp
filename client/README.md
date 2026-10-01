@@ -33,7 +33,7 @@ the broker).
 | `install.cmd` | Thin wrapper that calls `setup.ps1` with `-ExecutionPolicy Bypass`. Forwards all args. |
 | `SETUP.md` | The new-system guide: manual prereqs → one command → DONE, plus env vars + verification. |
 | `uefn_pyrelay.py` | In-editor Python relay (`:8765`) — game-thread `unreal` API for `run_editor_python`. Deployed into `<Project>\Content\Python\`. |
-| `uefn_cu_bridge.py` | Standalone Computer-Use desktop bridge (`:8766`) — pyautogui full-screen capture + OS input. Deployed into `<Project>\Content\Python\`. |
+| `uefn_cu_bridge.py` | Standalone Computer-Use desktop bridge (`:8766`) — screen capture + OS mouse/keyboard input through ctypes (standard library only, no pip packages). Deployed into `<Project>\Content\Python\`. |
 | `init_unreal.py` | Auto-arm hook. UEFN runs it on Python startup; arms the relay and spawns the CU bridge (detached, idempotent). Deployed into `<Project>\Content\Python\`. |
 | `uefn-watchdog.cmd` | Crash-recovery template (`@@...@@` tokens rewritten by the installer with this box's project/exe/log paths). Relaunches UEFN if it's gone or `:1962` stops listening. |
 | `local_digest_db.py` | Local digest → SQLite (VISL-277). Built on the box; never packed. |

@@ -5,7 +5,7 @@
 // game VIEWPORT and the `unreal` API — it cannot screenshot the Slate editor
 // chrome (Details panel, menus) nor inject OS mouse/keyboard. The CU bridge is a
 // SEPARATE desktop process (:8766) running in the interactive session that
-// captures the full screen and drives pyautogui. One JSON request per
+// captures the screen and injects mouse/keyboard input. One JSON request per
 // connection, one JSON line back — same framing as the editor relay.
 
 import net from 'net';

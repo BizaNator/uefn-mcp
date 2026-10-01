@@ -60,6 +60,9 @@ still needs the tunnel (Epic's, loopback-only).
 
 - The tunnel is a **new failure mode**: it drops, needs `ServerAliveInterval` + autossh; a drop
   mid-operation loses the editor. Local sockets don't have this.
+- The bridge must have been started **from that desktop** (the editor's `init_unreal.py` does it). A
+  bridge launched from the SSH session itself is in session 0, has no desktop, and now exits
+  instead of holding the port.
 - `cu_*` still needs the editor host's **desktop present, unlocked, editor foreground** — same as
   local; the tunnel doesn't change that.
 - The `:8765` relay is a **file-drop** relay under the hood — over a tunnel the socket handshake is
