@@ -199,6 +199,7 @@ Hosted playbooks (when list_skills / get_skill are on that same surface):
 call_hosted_mcp with tool list_skills or get_skill (ids match skills/ folder
 names: epic-valkyrie-mcp, uefn-verse-pitfalls, uefn-level-scripting,
 uefn-scene-building, UI, uefn-asset-org, uefn-materials, uefn-vcol-items,
+uefn-itemization, uefn-inventory, uefn-custom-weapons,
 uefn-verse-naming, uefn-p4, uefn-lore, uefn-concept-mode,
 uefn-multiplayer-state). Local install
 skills stay in this checkout (uefn-mcp-setup, uefn-digest-search,
@@ -221,6 +222,9 @@ inventing Python:
 - Before inventing asset names or Content folder paths → get_skill('uefn-asset-org').
 - Before inventing materials / MI trees / transparency / mobile material audit → get_skill('uefn-materials').
 - Before inventing MASK/vcol CreativeProp convert → get_skill('uefn-vcol-items') then enable_toolset('materials') / convert_mesh_to_vcol.
+- Before inventing Scene Graph custom items (Beta v40.20) → get_skill('uefn-itemization') (playbook only; not MASK/vcol).
+- Before inventing inventory / root/Fort hotbars / OnReceive → get_skill('uefn-inventory') (playbook only).
+- Before inventing custom weapons / v41 Weapon Templates / Armory → get_skill('uefn-custom-weapons') (playbook only).
 - Before inventing Verse identifiers → get_skill('uefn-verse-naming').
 - Before writing Verse that touches player state, or before calling a mechanic
   done without 2 players → get_skill('uefn-multiplayer-state').

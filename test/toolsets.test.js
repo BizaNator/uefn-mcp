@@ -78,6 +78,13 @@ describe('VISL-450 toolset catalog', () => {
     assert.ok(!CORE_TOOLS.includes('prepare_fab_source'));
     assert.ok(TOOLSETS.find((t) => t.id === 'materials').tools.includes('convert_mesh_to_vcol'));
     assert.ok(TOOLSETS.find((t) => t.id === 'materials').hosted_skills.includes('uefn-vcol-items'));
+    const hosted = TOOLSETS.find((t) => t.id === 'hosted');
+    for (const id of ['uefn-itemization', 'uefn-inventory', 'uefn-custom-weapons']) {
+      assert.ok(hosted.hosted_skills.includes(id), `hosted missing ${id}`);
+    }
+    assert.ok(TOOLSETS.find((t) => t.id === 'ui').hosted_skills.includes('uefn-inventory'));
+    assert.ok(TOOLSETS.find((t) => t.id === 'scene').hosted_skills.includes('uefn-itemization'));
+    assert.ok(TOOLSETS.find((t) => t.id === 'verse').hosted_skills.includes('uefn-custom-weapons'));
     assert.ok(!CORE_TOOLS.includes('convert_mesh_to_vcol'));
   });
 
