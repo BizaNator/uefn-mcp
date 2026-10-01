@@ -57,7 +57,7 @@ Every MCP tool, skill, and `client/` script is classified here. **CLIENT** stays
 | `prepare_fab_source` | CLIENT | Fab UEFN Source package path (Epic has no in-editor export). `mode=scan` (default) / `scrub` / `zip`: report `.py`, `Saved/`, `Intermediate/`, non-alphanumeric-underscore segments, paths over 140 chars (including the top-level folder), vague names (`Assets`, `NewFolder`). Zip is one unprotected archive of one complete island (project + plugin + Content); `.py` / `Saved` / `Intermediate` are excluded. Path issues fail-closed (no silent rename). Hosted `verify_verse_calls` hard-gate is **ON by default** (`FAB_ZIP_HARD_GATE.wired`): Verse sources + required `uefn_version`, returns `digest_version`, fail-closes the zip on reject / unknown version / hosted error. Opt out: `UEFN_FAB_ZIP_HARD_GATE=0` / `false` / `off` / `no`. [Epic Fab Source requirements](https://dev.epicgames.com/documentation/fab/en-us/upload-unreal-editor-for-fortnite-source-to-fab). Toolset: `fab`. |
 | `client_status` | CLIENT | Setup-skill verification packed as a tool. Includes `update` (behind `origin/main`, VISL-444). |
 | `search_hosted_kb` `call_hosted_mcp` | SERVER client | **VISL-128 / VISL-432** HTTP client. `HOSTED_MCP_URL` defaults to `https://uefnmcp.com/mcp`. Sign in once via the system browser; `HOSTED_MCP_KEY` is a CI/override. |
-| `convert_mesh_to_vcol` | CLIENT | **materials** toolset. MASK/BAKE vcol convert in the live editor (UV+normal split, bake, split-by-color, family MI). Optional CreativeProp wrap: duplicate a BuildingProp, assign vcol mesh + family MI, stamp original atlas colors onto Details pickers AND CP_* A=1. Playbook: `skills/uefn-vcol-items`. |
+| `convert_mesh_to_vcol` | CLIENT | **materials** toolset. MASK/BAKE vcol convert in the live editor (UV+normal split, bake, split-by-color, family MI). Optional CreativeProp wrap: duplicate a BuildingProp, assign vcol mesh + family MI, stamp original atlas colors onto Details pickers AND CP_* A=1. Playbook: `get_skill('uefn-vcol-items')`. |
 | `list_toolsets` `get_toolset` `enable_toolset` | CLIENT | **VISL-450** always-on core + named groups (`verse`, `scene`, `skeletal`, `ui`, `digests`, `hosted`, `epic-peer`, `concept`, `p4`, `session`, `fab`, `materials`). `enable_toolset` uses MCP SDK `RegisteredTool.enable()` + `tools/list_changed` (real enable, not Epic empty-until-get_tools). `write_project_doc` lives in `concept`. `prepare_fab_source` lives in `fab`. `convert_mesh_to_vcol` lives in `materials`. `UEFN_MCP_TOOLSETS=all` restores the flat dump. Hosted worker toolsets out of scope. |
 
 ### Skills
@@ -69,7 +69,6 @@ Every MCP tool, skill, and `client/` script is classified here. **CLIENT** stays
 | `skills/uefn-mcp-setup` | CLIENT (local) | Install / Connect / doctor. Scripts under `skills/uefn-mcp-setup/scripts/`. |
 | `skills/uefn-digest-search` | CLIENT (local) | Local Fortnite/Verse/UnrealEngine/Assets SQLite + SQL. Hosted vector via `search_hosted_kb`. |
 | `skills/uefn-extend-tools` | CLIENT (local) | How to add a CLIENT `server.tool` without shipping hosted skills. |
-| `skills/uefn-vcol-items` | CLIENT (local) | MASK/BAKE vcol convert + CreativeProp wrap + CPD stamp. Tool: `convert_mesh_to_vcol`. |
 
 **Hosted** — stub only. Full playbook via `call_hosted_mcp` `list_skills` / `get_skill('<id>')` (ids match folder names). Same OAuth surface as `search_hosted_kb`.
 
@@ -82,6 +81,7 @@ Every MCP tool, skill, and `client/` script is classified here. **CLIENT** stays
 | `skills/UI` | HOSTED stub | `UI` |
 | `skills/uefn-asset-org` | HOSTED stub | `uefn-asset-org` |
 | `skills/uefn-materials` | HOSTED stub | `uefn-materials` |
+| `skills/uefn-vcol-items` | HOSTED stub | `uefn-vcol-items` (CLIENT tool: `convert_mesh_to_vcol`) |
 | `skills/uefn-verse-naming` | HOSTED stub | `uefn-verse-naming` |
 | `skills/uefn-p4` | HOSTED stub | `uefn-p4` |
 | `skills/uefn-lore` | HOSTED stub | `uefn-lore` |
@@ -465,6 +465,7 @@ uefn-mcp/
     UI/                       # hosted stub — get_skill('UI')
     uefn-asset-org/           # hosted stub — get_skill('uefn-asset-org')
     uefn-materials/           # hosted stub — get_skill('uefn-materials')
+    uefn-vcol-items/          # hosted stub — get_skill('uefn-vcol-items'); CLIENT convert_mesh_to_vcol
     uefn-verse-naming/        # hosted stub — get_skill('uefn-verse-naming')
     uefn-p4/                  # hosted stub — get_skill('uefn-p4')
     uefn-lore/                # hosted stub — get_skill('uefn-lore')

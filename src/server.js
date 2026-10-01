@@ -198,8 +198,9 @@ mcpServers entry for uefnmcp.com.
 Hosted playbooks (when list_skills / get_skill are on that same surface):
 call_hosted_mcp with tool list_skills or get_skill (ids match skills/ folder
 names: epic-valkyrie-mcp, uefn-verse-pitfalls, uefn-level-scripting,
-uefn-scene-building, UI, uefn-asset-org, uefn-materials, uefn-verse-naming,
-uefn-p4, uefn-lore, uefn-concept-mode, uefn-multiplayer-state). Local install
+uefn-scene-building, UI, uefn-asset-org, uefn-materials, uefn-vcol-items,
+uefn-verse-naming, uefn-p4, uefn-lore, uefn-concept-mode,
+uefn-multiplayer-state). Local install
 skills stay in this checkout (uefn-mcp-setup, uefn-digest-search,
 uefn-extend-tools). Do not invent parallel flows.
 
@@ -219,6 +220,7 @@ inventing Python:
   get_skill FIRST (sign-in once via browser).
 - Before inventing asset names or Content folder paths → get_skill('uefn-asset-org').
 - Before inventing materials / MI trees / transparency / mobile material audit → get_skill('uefn-materials').
+- Before inventing MASK/vcol CreativeProp convert → get_skill('uefn-vcol-items') then enable_toolset('materials') / convert_mesh_to_vcol.
 - Before inventing Verse identifiers → get_skill('uefn-verse-naming').
 - Before writing Verse that touches player state, or before calling a mechanic
   done without 2 players → get_skill('uefn-multiplayer-state').
@@ -229,7 +231,6 @@ inventing Python:
 - Concept / theme / lore continuity → get_skill('uefn-lore') and call_hosted_mcp
   search_lore / get_lore_entry. Do not invent lore.
 - Fab UEFN Source listing zip → enable_toolset('fab') then prepare_fab_source
-- MASK/BAKE vcol convert + CreativeProp wrap → enable_toolset('materials') then convert_mesh_to_vcol
   (scan / scrub / zip). Epic has no in-editor export. Hosted verify_verse_calls
   hard-gate is ON by default (requires uefn_version; fail-closes on reject /
   unknown version / hosted error). Opt out: UEFN_FAB_ZIP_HARD_GATE=0.

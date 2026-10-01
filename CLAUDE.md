@@ -61,6 +61,7 @@ Hosted stubs (`call_hosted_mcp` `list_skills` / `get_skill('<folder>')`):
 - [skills/UI](skills/UI/SKILL.md) — Verse UI (`get_skill('UI')`)
 - [skills/uefn-asset-org](skills/uefn-asset-org/SKILL.md) — Content layout / asset folders
 - [skills/uefn-materials](skills/uefn-materials/SKILL.md) — materials / MI trees / mobile audit (`get_skill('uefn-materials')`)
+- [skills/uefn-vcol-items](skills/uefn-vcol-items/SKILL.md) — MASK/vcol convert (`get_skill('uefn-vcol-items')`; local `convert_mesh_to_vcol`)
 - [skills/uefn-verse-naming](skills/uefn-verse-naming/SKILL.md) — Epic Verse style + `@editable` Categories/ToolTip
 - [skills/uefn-p4](skills/uefn-p4/SKILL.md) — Perforce depot / sync / checkout (`get_skill('uefn-p4')`)
 - [skills/uefn-lore](skills/uefn-lore/SKILL.md) — lore / continuity (`get_skill('uefn-lore')`)
