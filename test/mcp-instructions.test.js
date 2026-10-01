@@ -144,6 +144,62 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
     assert.match(stub, /convert_mesh_to_vcol/);
   });
 
+  it('LOOKUP ORDER routes itemization / inventory / custom-weapons to hosted get_skill (playbook only)', () => {
+    for (const id of ['uefn-itemization', 'uefn-inventory', 'uefn-custom-weapons']) {
+      assert.match(serverJs, new RegExp(`get_skill\\('${id}'\\)`));
+    }
+    assert.match(serverJs, /Before inventing Scene Graph custom items \(Beta v40\.20\)/);
+    assert.match(serverJs, /Before inventing inventory \/ root\/Fort hotbars \/ OnReceive/);
+    assert.match(serverJs, /Before inventing custom weapons \/ v41 Weapon Templates \/ Armory/);
+    assert.match(serverJs, /playbook only/);
+
+    const agents = read('AGENTS.md');
+    for (const id of ['uefn-itemization', 'uefn-inventory', 'uefn-custom-weapons']) {
+      assert.match(agents, new RegExp(`get_skill\\('${id}'\\)`));
+    }
+    assert.match(agents, /Before inventing Scene Graph custom items \(Beta v40\.20\)/);
+    assert.match(agents, /Before inventing inventory \/ root\/Fort hotbars \/ OnReceive/);
+    assert.match(agents, /Before inventing custom weapons \/ v41 Weapon Templates \/ Armory/);
+
+    const connect = read('scripts/print-mcp-config.mjs');
+    for (const id of ['uefn-itemization', 'uefn-inventory', 'uefn-custom-weapons']) {
+      assert.match(connect, new RegExp(`get_skill\\('${id}'\\)`));
+    }
+    assert.match(connect, /Before inventing Scene Graph custom items \(Beta v40\.20\)/);
+    assert.match(connect, /Before inventing inventory \/ root\/Fort hotbars \/ OnReceive/);
+    assert.match(connect, /Before inventing custom weapons \/ v41 Weapon Templates \/ Armory/);
+
+    const itemization = read('skills/uefn-itemization/SKILL.md');
+    assert.match(itemization, /get_skill\('uefn-itemization'\)/);
+    assert.match(itemization, /When to use/);
+    assert.match(itemization, /Beta v40\.20/);
+    assert.match(itemization, /Playbook only/);
+    assert.match(itemization, /uefn-vcol-items/);
+    assert.match(itemization, /get_skill\('uefn-inventory'\)/);
+    assert.match(itemization, /get_skill\('uefn-custom-weapons'\)/);
+    assert.doesNotMatch(itemization, /convert_mesh_to_vcol/);
+
+    const inventory = read('skills/uefn-inventory/SKILL.md');
+    assert.match(inventory, /get_skill\('uefn-inventory'\)/);
+    assert.match(inventory, /When to use/);
+    assert.match(inventory, /OnReceive/);
+    assert.match(inventory, /hotbars/);
+    assert.match(inventory, /Playbook only/);
+    assert.match(inventory, /uefn-vcol-items/);
+    assert.match(inventory, /get_skill\('uefn-itemization'\)/);
+    assert.match(inventory, /get_skill\('uefn-custom-weapons'\)/);
+
+    const weapons = read('skills/uefn-custom-weapons/SKILL.md');
+    assert.match(weapons, /get_skill\('uefn-custom-weapons'\)/);
+    assert.match(weapons, /When to use/);
+    assert.match(weapons, /Weapon Templates/);
+    assert.match(weapons, /Armory/);
+    assert.match(weapons, /Playbook only/);
+    assert.match(weapons, /uefn-vcol-items/);
+    assert.match(weapons, /get_skill\('uefn-itemization'\)/);
+    assert.match(weapons, /get_skill\('uefn-inventory'\)/);
+  });
+
   it('LOOKUP ORDER routes MASK/vcol CreativeProp convert to get_skill(uefn-vcol-items)', () => {
     assert.match(serverJs, /get_skill\('uefn-vcol-items'\)/);
     assert.match(serverJs, /Before inventing MASK\/vcol CreativeProp convert/);
@@ -321,6 +377,9 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
       ['skills/uefn-asset-org/SKILL.md', 'uefn-asset-org'],
       ['skills/uefn-materials/SKILL.md', 'uefn-materials'],
       ['skills/uefn-vcol-items/SKILL.md', 'uefn-vcol-items'],
+      ['skills/uefn-itemization/SKILL.md', 'uefn-itemization'],
+      ['skills/uefn-inventory/SKILL.md', 'uefn-inventory'],
+      ['skills/uefn-custom-weapons/SKILL.md', 'uefn-custom-weapons'],
       ['skills/uefn-verse-naming/SKILL.md', 'uefn-verse-naming'],
       ['skills/uefn-p4/SKILL.md', 'uefn-p4'],
       ['skills/uefn-lore/SKILL.md', 'uefn-lore'],

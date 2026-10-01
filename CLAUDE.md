@@ -62,7 +62,10 @@ Hosted stubs (`call_hosted_mcp` `list_skills` / `get_skill('<folder>')`):
 - [skills/uefn-asset-org](skills/uefn-asset-org/SKILL.md) — Content layout / asset folders
 - [skills/uefn-materials](skills/uefn-materials/SKILL.md) — materials / MI trees / mobile audit (`get_skill('uefn-materials')`)
 - [skills/uefn-vcol-items](skills/uefn-vcol-items/SKILL.md) — MASK/vcol convert (`get_skill('uefn-vcol-items')`; local `convert_mesh_to_vcol`)
-- [skills/uefn-verse-naming](skills/uefn-verse-naming/SKILL.md) — Epic Verse style + `@editable` Categories/ToolTip
+- [skills/uefn-itemization](skills/uefn-itemization/SKILL.md) — SG custom items Beta v40.20 (`get_skill('uefn-itemization')`; playbook only)
+- [skills/uefn-inventory](skills/uefn-inventory/SKILL.md) — root/Fort hotbars / OnReceive (`get_skill('uefn-inventory')`; playbook only)
+- [skills/uefn-custom-weapons](skills/uefn-custom-weapons/SKILL.md) — v41 Weapon Templates / Armory (`get_skill('uefn-custom-weapons')`; playbook only)
+- [skills/uefn-verse-naming](skills/uefn-verse-naming/SKILL.md) — Epic Verse style + `@editable` Categories/ToolTip |
 - [skills/uefn-p4](skills/uefn-p4/SKILL.md) — Perforce depot / sync / checkout (`get_skill('uefn-p4')`)
 - [skills/uefn-lore](skills/uefn-lore/SKILL.md) — lore / continuity (`get_skill('uefn-lore')`)
 - [skills/uefn-concept-mode](skills/uefn-concept-mode/SKILL.md) — concept → GDD (`get_skill('uefn-concept-mode')`)

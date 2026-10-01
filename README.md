@@ -82,6 +82,9 @@ Every MCP tool, skill, and `client/` script is classified here. **CLIENT** stays
 | `skills/uefn-asset-org` | HOSTED stub | `uefn-asset-org` |
 | `skills/uefn-materials` | HOSTED stub | `uefn-materials` |
 | `skills/uefn-vcol-items` | HOSTED stub | `uefn-vcol-items` (CLIENT tool: `convert_mesh_to_vcol`) |
+| `skills/uefn-itemization` | HOSTED stub | `uefn-itemization` (playbook only) |
+| `skills/uefn-inventory` | HOSTED stub | `uefn-inventory` (playbook only) |
+| `skills/uefn-custom-weapons` | HOSTED stub | `uefn-custom-weapons` (playbook only) |
 | `skills/uefn-verse-naming` | HOSTED stub | `uefn-verse-naming` |
 | `skills/uefn-p4` | HOSTED stub | `uefn-p4` |
 | `skills/uefn-lore` | HOSTED stub | `uefn-lore` |
@@ -466,6 +469,9 @@ uefn-mcp/
     uefn-asset-org/           # hosted stub — get_skill('uefn-asset-org')
     uefn-materials/           # hosted stub — get_skill('uefn-materials')
     uefn-vcol-items/          # hosted stub — get_skill('uefn-vcol-items'); CLIENT convert_mesh_to_vcol
+    uefn-itemization/         # hosted stub — get_skill('uefn-itemization'); playbook only
+    uefn-inventory/           # hosted stub — get_skill('uefn-inventory'); playbook only
+    uefn-custom-weapons/      # hosted stub — get_skill('uefn-custom-weapons'); playbook only
     uefn-verse-naming/        # hosted stub — get_skill('uefn-verse-naming')
     uefn-p4/                  # hosted stub — get_skill('uefn-p4')
     uefn-lore/                # hosted stub — get_skill('uefn-lore')
