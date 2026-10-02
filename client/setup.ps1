@@ -9,7 +9,8 @@
     * In-editor Python relay      (uefn_pyrelay.py  -> :8765)  run_editor_python / unreal API
     * Computer-Use vision bridge  (uefn_cu_bridge.py -> :8766)  cu_* screenshot/click/type
     * Auto-arm on launch          (init_unreal.py in <Project>\Content\Python\)
-    * Python deps                 (pyautogui + pillow into a real system/conda python)
+    * Standalone Python           (any Python 3 runs the CU bridge -- standard library only;
+                                  pillow is installed for capture_device_icons)
     * Project flag                (pythonExperimental.bEnablePythonForProject = true)
     * uefn-mcp node deps          (npm install)
     * Crash-recovery watchdog     (uefn-watchdog.cmd is always rendered; the UEFN-Watchdog
@@ -158,7 +159,7 @@ if (-not (Test-Path -LiteralPath $EditorExe)) {
 # ---------------------------------------------------------------------------
 # Python: find a real (non-UEFN) interpreter + ensure deps
 # ---------------------------------------------------------------------------
-Step "Locate a standalone Python (+ pythonw) and install pyautogui + pillow"
+Step "Locate a standalone Python (+ pythonw); install pillow for device-icon capture"
 
 function Find-Python {
   $cands = @(
@@ -175,7 +176,7 @@ function Find-Python {
 $python = Find-Python
 if (-not $python) {
   Fail "No standalone Python found. Install miniconda or python.org Python, then re-run."
-  throw "Python required for pyautogui CU bridge."
+  throw "Python required for the Computer-Use bridge."
 }
 Ok "python: $python"
 
@@ -183,8 +184,15 @@ Ok "python: $python"
 $pythonw = Join-Path (Split-Path -Parent $python) 'pythonw.exe'
 if (Test-Path -LiteralPath $pythonw) { Ok "pythonw: $pythonw" } else { Warn "pythonw not found beside python; init_unreal will fall back to console python." }
 
-if ($PSCmdlet.ShouldProcess($python, "pip install pyautogui pillow")) {
-  Info "pip install pyautogui pillow ..."
+# The CU bridge itself needs NO packages: it is standard-library only (ctypes ->
+# user32/gdi32). It used to need pyautogui + pillow in exactly the interpreter that
+# init_unreal.py picks from INSIDE the editor, as the desktop user -- which is not
+# necessarily the one found here -- and a bridge that could not import them still
+# bound :8766 and looked armed while every cu_* tool failed (SBAI-11375).
+# pillow is still installed because device_icon_combine.py (capture_device_icons)
+# uses it; nothing else does.
+if ($PSCmdlet.ShouldProcess($python, "pip install pillow")) {
+  Info "pip install pillow ..."
   # Best-effort pip self-refresh. MUST NOT be fatal.
   #
   # On a miniconda python, `pip install --upgrade pip` transiently renames
@@ -209,23 +217,23 @@ if ($PSCmdlet.ShouldProcess($python, "pip install pyautogui pillow")) {
 
     & $python -m pip install --quiet --upgrade pip 2>&1 | Out-Null
 
-    & $python -m pip install --quiet pyautogui pillow 2>&1 | Out-Null
+    & $python -m pip install --quiet pillow 2>&1 | Out-Null
     if ($LASTEXITCODE -ne 0) {
-      Warn "pip install returned $LASTEXITCODE -- verify pyautogui/pillow manually."
+      Warn "pip install returned $LASTEXITCODE -- capture_device_icons needs pillow; the CU bridge does not."
     } else {
-      & $python -c "import pyautogui, PIL; print('pyautogui', pyautogui.__version__, '| pillow', PIL.__version__)" 2>&1 | Out-Null
-      if ($LASTEXITCODE -eq 0) { Ok "pyautogui + pillow present" }
-      else { Warn "pyautogui/pillow imported non-zero -- verify manually." }
+      & $python -c "import PIL; print('pillow', PIL.__version__)" 2>&1 | Out-Null
+      if ($LASTEXITCODE -eq 0) { Ok "pillow present" }
+      else { Warn "pillow imported non-zero -- capture_device_icons will fail until it is installed." }
     }
   } catch {
-    # Never fatal: the CU bridge needs these, but the relay, the deploy step, npm
-    # and the watchdog do not -- and aborting here loses all of them.
+    # Never fatal: only capture_device_icons needs pillow. The bridge, the relay, the
+    # deploy step, npm and the watchdog do not -- and aborting here loses all of them.
     Warn "pip step skipped (non-fatal): $($_.Exception.Message)"
   } finally {
     $ErrorActionPreference = $prevEAP
   }
 } else {
-  Info "(WhatIf) would pip install pyautogui pillow into $python"
+  Info "(WhatIf) would pip install pillow into $python"
 }
 
 # ---------------------------------------------------------------------------

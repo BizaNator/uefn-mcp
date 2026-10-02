@@ -14,7 +14,8 @@
     2. dataSets.experimental.pythonExperimental.bEnablePythonForProject is true
     3. all three runtime scripts are in <Project>\Content\Python\
     4. :8765 is listening AND OWNED BY an UnrealEditorFortnite process
-    5. :8766 is listening AND OWNED BY a pythonw process
+    5. :8766 is listening AND OWNED BY a pythonw process, AND the bridge behind it
+       answers a ping saying it can drive the desktop (a bound port alone proves nothing)
     6. the last `init_unreal:` line from the newest editor log, echoed verbatim
     7. which Windows SESSION the editor is in (session 0 => no GPU => rubber stamp)
     8. BOTH-SIDES path resolution: what the editor resolved vs what resolves here
@@ -249,8 +250,67 @@ foreach ($s in $expectedScripts) {
 # 4-5. port ownership by PID
 # ---------------------------------------------------------------------------
 $relayOwner = Test-PortOwnedBy 'relay-port'  $RelayPort 'UnrealEditorFortnite*' 'an UnrealEditorFortnite process (the in-editor relay)'
-$null       = Test-PortOwnedBy 'bridge-port' $CuPort    'python*'               'a pythonw process (the Computer-Use desktop bridge)'
+$bridgeOwner = Test-PortOwnedBy 'bridge-port' $CuPort    'python*'               'a pythonw process (the Computer-Use desktop bridge)'
 $relayOwnerPid = if ($relayOwner) { $relayOwner.Pid } else { $null }
+
+# ---------------------------------------------------------------------------
+# 5b. is the bridge actually ABLE to drive the desktop?
+#
+# Port ownership is not enough. The v1 bridge imported pyautogui defensively and
+# bound :8766 even when the import failed, so "listening, owned by pythonw"
+# passed on a box where every cu_* tool errored (SBAI-11375). So ASK the bridge,
+# and compare its version with the script in this checkout: the running process
+# is only as new as the last setup.ps1 run plus an editor bounce.
+# ---------------------------------------------------------------------------
+function Invoke-BridgePing([int]$port) {
+  $client = New-Object System.Net.Sockets.TcpClient
+  try {
+    $async = $client.BeginConnect('127.0.0.1', $port, $null, $null)
+    if (-not $async.AsyncWaitHandle.WaitOne(1500)) { return $null }
+    $client.EndConnect($async)
+    $stream = $client.GetStream()
+    $stream.ReadTimeout = 4000
+    $bytes = [System.Text.Encoding]::UTF8.GetBytes('{"cmd":"ping"}' + "`n")
+    $stream.Write($bytes, 0, $bytes.Length)
+    $reader = New-Object System.IO.StreamReader($stream, [System.Text.Encoding]::UTF8)
+    $line = $reader.ReadLine()
+    if (-not $line) { return $null }
+    return ($line | ConvertFrom-Json)
+  } catch {
+    return $null
+  } finally {
+    $client.Close()
+  }
+}
+
+$shippedBridgeVersion = $null
+$shippedBridge = Join-Path $PSScriptRoot 'uefn_cu_bridge.py'
+if (Test-Path -LiteralPath $shippedBridge) {
+  $verLine = Select-String -LiteralPath $shippedBridge -Pattern '^BRIDGE_VERSION\s*=\s*(\d+)' | Select-Object -First 1
+  if ($verLine) { $shippedBridgeVersion = [int]$verLine.Matches[0].Groups[1].Value }
+}
+
+if ($bridgeOwner) {
+  $ping = Invoke-BridgePing $CuPort
+  if (-not $ping -or -not $ping.pong) {
+    Fault 'bridge-usable' (":{0} is listening but did not answer a bridge ping - whatever holds the port is not a working Computer-Use bridge." -f $CuPort)
+  } else {
+    $runningVersion = 1
+    if ($ping.PSObject.Properties['version'] -and $ping.version) { $runningVersion = [int]$ping.version }
+    $problem = $null
+    if ($ping.PSObject.Properties['warning'] -and $ping.warning) { $problem = [string]$ping.warning }
+    elseif ($ping.PSObject.Properties['usable'] -and -not $ping.usable) { $problem = [string]$ping.problem }
+    elseif (-not $ping.screen) { $problem = 'it reports no screen' }
+    if ($problem) {
+      Fault 'bridge-usable' ("bridge v{0} is running but CANNOT drive the desktop: {1}. Every cu_* tool and session_control will fail." -f $runningVersion, $problem)
+    } else {
+      Pass 'bridge-usable' ("bridge v{0} answers ping and can drive the desktop (screen {1}x{2})" -f $runningVersion, $ping.screen[0], $ping.screen[1])
+    }
+    if ($shippedBridgeVersion -and $runningVersion -lt $shippedBridgeVersion) {
+      Caution 'bridge-version' ("running bridge is v{0}, this checkout ships v{1}. Re-run client\setup.ps1 -ProjectPath {2} and bounce UEFN - init_unreal.py replaces the old bridge on the next editor start." -f $runningVersion, $shippedBridgeVersion, $ProjectPath)
+    }
+  }
+}
 
 # The Verse Workflow Server is hosted by the editor itself, not by anything this
 # installer deploys -- reported for context, never a fault.

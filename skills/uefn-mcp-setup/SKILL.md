@@ -18,7 +18,7 @@ uefn-mcp gives an agent two live channels into a **running** UEFN editor:
   VIEWPORT and the `unreal` API; it **cannot** screenshot or click the Slate editor chrome
   (Details panel, menus, dropdowns), and UEFN's Slate UI is not Win32/UIAutomation-accessible.
   The bridge is a separate, non-UEFN process running in the interactive desktop session that
-  captures the full screen and injects OS mouse/keyboard via pyautogui — needed for the
+  captures the screen and injects OS mouse/keyboard input — needed for the
   GUI-only steps with no API path (Build Verse Code, publish/version code).
   Object-typed `@editable` device refs use `bind_verse_editable_reference` /
   `inspect_verse_editable_reference` — not CU Details-panel clicking.
@@ -149,7 +149,7 @@ verify rather than re-author:
 > and writes `CONNECT.md` (paste-to-agent is the one-liner that points at it).
 > Passing `-ProjectPath` (or running `client\setup.ps1` — see
 > `client\SETUP.md`) does steps 4 and 4c — deploy the scripts, install
-> pyautogui+pillow, enable Python-at-startup **and Epic toolsets**, and merge-write
+> pillow (device-icon capture only), enable Python-at-startup **and Epic toolsets**, and merge-write
 > island `.mcp.json` + `.cursor/mcp.json`. Crash-recovery scheduled tasks are
 > **opt-in** (`-RegisterWatchdog`). The steps below are the manual equivalent.
 
@@ -181,14 +181,17 @@ Doctor reports leftover `UEFN-Watchdog` / `UEFN-Compile-Worker*` tasks as warnin
 ## 4c. Computer-Use desktop bridge (auto-armed with the relay)
 The `init_unreal.py` from step 4 also **auto-launches the Computer-Use bridge** alongside the
 relay — one UEFN launch arms BOTH `:8765` (relay) and `:8766` (CU bridge). Zero manual setup.
-- One-time prereq: a **standalone (non-UEFN) Python** with `pyautogui` + `pillow`
-  (`pip install pyautogui pillow`). UEFN's embedded Python can't host a desktop process and
-  doesn't have pyautogui. `init_unreal.py` auto-discovers `pythonw.exe` (override with
+- One-time prereq: a **standalone (non-UEFN) Python 3** — any install; the bridge is
+  standard-library only, so there is nothing to `pip install`. UEFN's embedded Python can't
+  host a desktop process. `init_unreal.py` auto-discovers `pythonw.exe` (override with
   `UEFN_CU_PYTHONW`); on HYDRA it's `C:\Users\Home\miniconda3\pythonw.exe`.
 - Copy `uefn_cu_bridge.py` (repo `client/`) next to `uefn_pyrelay.py` (override path with
   `UEFN_CU_BRIDGE`). `init_unreal.py` spawns it **detached** (`DETACHED_PROCESS`), idempotent
-  (skips if `:8766` is already bound), and defensive (never breaks editor startup if pyautogui
-  is missing).
+  (asks whatever holds `:8766` for its version: an up-to-date bridge is kept, an older one is
+  replaced), and defensive (never breaks editor startup).
+- **A listening `:8766` does not mean the bridge works.** Ask it: `client_status` reports
+  `cuBridge.usable` / `version` / `stale`, and `doctor.ps1` has a `bridge-usable` line. A bridge
+  from before v2 that cannot import pyautogui still binds the port and answers ping.
 - The bridge **must** run in the interactive desktop session (console session 1), not session 0,
   to see the desktop. A UEFN-spawned child inherits that session. To start it manually outside
   UEFN, use a scheduled task with `/it` (interactive) or run it from the logged-in desktop —

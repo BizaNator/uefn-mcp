@@ -6,10 +6,12 @@
 // behind origin/main (VISL-444). Does not provision or pull anything.
 
 import { createConnection } from 'net';
-import { existsSync } from 'fs';
+import { existsSync, readFileSync } from 'fs';
 import { homedir } from 'os';
-import { join } from 'path';
+import { dirname, join } from 'path';
+import { fileURLToPath } from 'url';
 import { CONFIG } from './config.js';
+import { bridgeHealth } from './computer-use.js';
 import { discoverDigests, digestProjectName } from './digest-db.js';
 import {
   hostedMcpConfigured,
@@ -37,6 +39,34 @@ function ping(host, port, timeoutMs = 800) {
     sock.on('connect', () => { clearTimeout(timer); sock.destroy(); resolve({ open: true }); });
     sock.on('error', (e) => { clearTimeout(timer); resolve({ open: false, reason: e.code || e.message }); });
   });
+}
+
+/** BRIDGE_VERSION of the bridge script shipped in this checkout (null if unreadable). */
+export function shippedBridgeVersion(repoRoot) {
+  try {
+    const root = repoRoot || join(dirname(fileURLToPath(import.meta.url)), '..');
+    const m = /^BRIDGE_VERSION\s*=\s*(\d+)/m.exec(readFileSync(join(root, 'client', 'uefn_cu_bridge.py'), 'utf8'));
+    return m ? Number(m[1]) : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * A listening :8766 proves nothing: a bridge that cannot import its dependencies
+ * (v1 without pyautogui) still binds the port. Ask it, and compare its version with
+ * the script in this checkout -- the running bridge is only as new as the last
+ * setup.ps1 run + editor bounce, while the checkout auto-updates.
+ */
+export function describeBridge(health, shipped) {
+  const out = { usable: health.usable, version: health.version, shippedVersion: shipped };
+  if (!health.reachable) return out;
+  if (!health.usable) out.problem = health.problem;
+  if (shipped && health.version && health.version < shipped) {
+    out.stale = true;
+    out.howToUpdate = 'Running bridge is older than this checkout. Re-run client/setup.ps1 -ProjectPath <project>, then bounce UEFN (init_unreal.py replaces the old bridge).';
+  }
+  return out;
 }
 
 export async function clientStatus(opts = {}) {
@@ -73,6 +103,10 @@ export async function clientStatus(opts = {}) {
     ping(CONFIG.verseWorkflow.host, CONFIG.verseWorkflow.port),
   ]);
 
+  const bridge = cu.open
+    ? describeBridge(await (opts.bridgeHealth || bridgeHealth)(), shippedBridgeVersion(opts.repoRoot))
+    : {};
+
   const hostedUrl = resolveHostedMcpUrl();
 
   const mcpJsonPath = project ? join(project, '.mcp.json') : '';
@@ -102,7 +136,7 @@ export async function clientStatus(opts = {}) {
     channels: {
       verseWorkflow: { ...CONFIG.verseWorkflow, ...verse },
       relay: { ...CONFIG.relay, ...relay },
-      cuBridge: { ...CONFIG.cuBridge, ...cu },
+      cuBridge: { ...CONFIG.cuBridge, ...cu, ...bridge },
     },
     project: {
       path: project || null,

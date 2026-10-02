@@ -15,7 +15,7 @@ A single UEFN launch auto-arms three loopback channels (no firewall rules, no fi
 |------|---------|----------------|
 | `127.0.0.1:1962` | Verse Workflow Server (hosted by the editor) | `compile_project`, `push_verse_changes` |
 | `127.0.0.1:8765` | In-editor Python relay (`uefn_pyrelay.py`, game-thread `unreal` API) | `run_editor_python` + editor/asset tools |
-| `127.0.0.1:8766` | Computer-Use desktop bridge (`uefn_cu_bridge.py`, pyautogui full-screen) | `cu_screenshot`, `cu_click`, `cu_type`, `cu_key`, `cu_hotkey`, `cu_scroll`, `cu_drag`, `cu_move` |
+| `127.0.0.1:8766` | Computer-Use desktop bridge (`uefn_cu_bridge.py`, standard-library screen capture + input) | `cu_screenshot`, `cu_click`, `cu_type`, `cu_key`, `cu_hotkey`, `cu_scroll`, `cu_drag`, `cu_move` |
 
 **Scheduled tasks are off by default.** A desktop install must not silently create
 ONSTART, reboot, or minute-watchdog tasks. The optional **UEFN-Watchdog** task
@@ -134,7 +134,8 @@ the MCP checkout; project files change only when you pass `-ProjectPath`.
 The installer is **idempotent** (safe to re-run). It:
 
 1. Resolves + validates the project, the `.uefnproject`, the pipeline root, and the editor exe.
-2. Finds a standalone Python (+ `pythonw`) and `pip install`s **pyautogui + pillow**.
+2. Finds a standalone Python (+ `pythonw`). The Computer-Use bridge needs **no packages** (any
+   Python 3 runs it); `pillow` is installed only because `capture_device_icons` uses it.
 3. Deploys **all three** runtime scripts — `uefn_pyrelay.py`, `uefn_cu_bridge.py` and
    `init_unreal.py` — into `<ProjectPath>\Content\Python\`. The project becomes
    self-contained: it carries everything needed to arm itself, and the scripts are visible
@@ -384,7 +385,8 @@ Arm the relay by hand in the UEFN Python console — the scripts live in the pro
 import runpy; runpy.run_path(r'C:\GameDev\UEFN\MyIsland\Content\Python\uefn_pyrelay.py')
 ```
 
-The CU bridge can also be launched manually:
+The CU bridge can also be launched manually (from the logged-on desktop — started from an SSH
+shell or a service it is in session 0, has no desktop, and exits without binding the port):
 
 ```cmd
 pythonw C:\GameDev\UEFN\MyIsland\Content\Python\uefn_cu_bridge.py

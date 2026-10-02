@@ -18,6 +18,7 @@
     "canary": "node scripts/canary.mjs",
     "test:identity": "node scripts/test-log-identity.mjs",
     "test:canary": "python client/test_canary_verdict.py",
+    "test:bridge": "python client/test_cu_bridge.py",
     "relaunch": "powershell -NoProfile -ExecutionPolicy Bypass -File client/relaunch_editor.ps1",
     "test:identity-pending": "node scripts/test-identity-pending.mjs"
   },
