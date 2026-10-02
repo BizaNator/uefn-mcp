@@ -209,8 +209,12 @@ uefn-extend-tools). Do not invent parallel flows.
 LOOKUP ORDER — call tools in this order; do NOT invent Verse APIs or playbooks
 from training data when hosted tools exist. Prefer list_toolsets before
 inventing Python:
-- Early in a session (or whenever tools seem missing / stubs look outdated):
-  call client_status. Auto-update is default (stdio boot ff-pulls when safe;
+- Early in EVERY session (or whenever tools seem missing / stubs look outdated):
+  call client_status then call_hosted_mcp tool=list_skills BEFORE inventing
+  playbooks. If client_status.hosted.hint says no hosted calls this process yet,
+  you have not used uefnmcp.com. Training memory is not a substitute for
+  get_skill / search_hosted_kb. Hosted metering only moves when those tools
+  are called. Auto-update is default (stdio boot ff-pulls when safe;
   set UEFN_MCP_AUTO_UPDATE=0 to disable silent pulls). If update.stale or
   the pull was refused, tell the user to run this PowerShell one-liner
   (paste the full line), then reconnect/reload the MCP session:
@@ -218,10 +222,11 @@ inventing Python:
   Do not invent a different update path. Do not recommend gh repo sync .
   After a successful auto-pull, reconnect/reload so the new code loads.
 - First session (or when client_status.onboarding.complete is false): ask once
-  what the user wants to build. Offer Studio Sync package/upload, Fab prepare
-  (enable_toolset('fab') → prepare_fab_source), custom items via
-  get_skill('uefn-itemization'), or "just wire the editor". Do not nag every
-  message. Full playbook: get_skill('uefn-welcome'). After they pick, call
+  what the user wants to build. First action after that is always
+  call_hosted_mcp list_skills then get_skill('uefn-welcome'). Then offer
+  Studio Sync package/upload, Fab prepare (enable_toolset('fab') →
+  prepare_fab_source), custom items via get_skill('uefn-itemization'), or
+  "just wire the editor". Do not nag every message. After they pick, call
   complete_onboarding (or set UEFN_MCP_ONBOARDING_COMPLETE=1).
 - Before inventing a first-session flow → get_skill('uefn-welcome').
 - How-to / guides / pitfalls / UI / scene recipes / "find verse example" /
@@ -1545,7 +1550,7 @@ server.tool(
 
 server.tool(
   'client_status',
-  'CLIENT read-only health of this machine: Verse Workflow / relay / CU ports, Epic/Valkyrie MCP Editor Preferences vs island .mcp.json, local digest discovery, hosted-MCP config, compile-worker env, whether this git checkout is behind origin/main, and first-run onboarding (onboarding.complete / suggested). When onboarding.complete is false, ask once what they want to build (get_skill uefn-welcome) and do not nag. When update.stale, read update.agentAction / update.howToUpdate.preferred and tell the user to run the site irm UpdateOnly one-liner, then reconnect. Packed from the uefn-mcp-setup skill. Does not start services or pull updates.',
+  'CLIENT read-only health of this machine: Verse Workflow / relay / CU ports, Epic/Valkyrie MCP Editor Preferences vs island .mcp.json, local digest discovery, hosted-MCP config, compile-worker env, whether this git checkout is behind origin/main, and first-run onboarding (onboarding.complete / suggested). Read hosted.hint — if it says no hosted calls this process yet, call list_skills / search_hosted_kb before inventing playbooks (training memory is not a substitute; hosted metering only moves when those tools are called). When onboarding.complete is false, ask once what they want to build then list_skills + get_skill(uefn-welcome); do not nag. When update.stale, read update.agentAction / update.howToUpdate.preferred and tell the user to run the site irm UpdateOnly one-liner, then reconnect. Packed from the uefn-mcp-setup skill. Does not start services or pull updates.',
   {
     project: z.string().optional().describe('UEFN project root to check Content/Python scripts'),
     projectName: z.string().optional().describe('Project name for Assets.digest.verse discovery'),

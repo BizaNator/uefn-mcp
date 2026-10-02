@@ -14,6 +14,7 @@ export const WELCOME_SKILL = 'uefn-welcome';
 
 export const ONBOARDING_SUGGESTED = Object.freeze([
   'Ask once what the user wants to build (do not nag every message).',
+  "First action after that: call_hosted_mcp list_skills then get_skill('uefn-welcome'). Training memory is not a substitute.",
   'Arm the island: client/setup.ps1 -ProjectPath <island> then launch_editor.',
   'Studio Sync package/upload (hosted playbook).',
   "Fab prepare listing: enable_toolset('fab') then prepare_fab_source (scan / scrub / zip).",
@@ -78,7 +79,7 @@ export function getOnboardingStatus(opts = {}) {
     howToComplete: complete ? null : 'complete_onboarding',
     note: complete
       ? 'First-run welcome already done. Do not re-ask every message.'
-      : "First session: ask once what they want to build. Offer Studio Sync package/upload, Fab prepare (enable_toolset('fab') → prepare_fab_source), custom items via get_skill('uefn-itemization'), or just wire the editor. Do not nag every message. Full playbook: get_skill('uefn-welcome'). Then call complete_onboarding.",
+      : "First session: ask once what they want to build. First action after that is always call_hosted_mcp list_skills then get_skill('uefn-welcome'). Then offer Studio Sync package/upload, Fab prepare (enable_toolset('fab') → prepare_fab_source), custom items via get_skill('uefn-itemization'), or just wire the editor. Do not nag every message. Then call complete_onboarding.",
   };
 }
 

@@ -81,11 +81,37 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
     assert.match(stub, /get_skill\('uefn-welcome'\)/);
     assert.match(stub, /When to use/);
     assert.match(stub, /[Aa]sk once/);
+    assert.match(stub, /First action after that is always/);
+    assert.match(stub, /list_skills/);
     assert.match(stub, /Studio Sync/);
     assert.match(stub, /prepare_fab_source/);
     assert.match(stub, /uefn-itemization/);
     assert.match(stub, /complete_onboarding/);
     assert.doesNotMatch(stub, /verseisland knowledge cards/);
+  });
+
+  it('LOOKUP hop: every session client_status then hosted list_skills before inventing', () => {
+    assert.match(serverJs, /Early in EVERY session/);
+    assert.match(serverJs, /call_hosted_mcp tool=list_skills BEFORE inventing/);
+    assert.match(serverJs, /Training memory is not a substitute/);
+    assert.match(serverJs, /Hosted metering only moves when those tools/);
+    assert.match(serverJs, /hosted\.hint/);
+    assert.match(serverJs, /no hosted calls this process yet/);
+
+    const agents = read('AGENTS.md');
+    assert.match(agents, /every session/i);
+    assert.match(agents, /call_hosted_mcp` `list_skills`/);
+    assert.match(agents, /before inventing/);
+    assert.match(agents, /Training memory is not a substitute/);
+    assert.match(agents, /Hosted metering only moves when those tools/);
+    assert.match(agents, /hosted\.hint/);
+
+    const connect = read('scripts/print-mcp-config.mjs');
+    assert.match(connect, /EVERY session/);
+    assert.match(connect, /list_skills BEFORE inventing playbooks/);
+    assert.match(connect, /Training memory is not a substitute/);
+    assert.match(connect, /Hosted metering only moves when those tools/);
+    assert.match(connect, /hosted\.hint/);
   });
 
   it('LOOKUP hop: client_status then preferred irm UpdateOnly when stale', () => {

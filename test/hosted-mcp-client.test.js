@@ -10,6 +10,9 @@ import {
   hostedMcpHint,
   hostedMcpConfigured,
   hostedMcpKeyPresent,
+  describeHostedStatus,
+  getHostedInvocationStats,
+  resetHostedInvocationStats,
   resolveHostedMcpUrl,
   resolveHostedToolName,
   parseSseJsonRpcMessages,
@@ -414,6 +417,60 @@ describe('hosted MCP remote client (VISL-128 / VISL-432)', () => {
     });
     assert.equal(r.ok, false);
     assert.equal(r.status, 503);
+  });
+});
+
+describe('in-process hosted invocation counters', () => {
+  it('starts empty and hints to call list_skills / search_hosted_kb', () => {
+    resetHostedInvocationStats();
+    const empty = describeHostedStatus({
+      url: 'https://uefnmcp.com/mcp',
+      key: '',
+      storePath: join(tmpdir(), 'uefn-oauth-missing.json'),
+    });
+    assert.equal(empty.callsThisProcess, 0);
+    assert.equal(empty.lastCallAt, null);
+    assert.equal(empty.lastCallAgeMs, null);
+    assert.equal(empty.oauthTokenPresent, false);
+    assert.equal(empty.keyPresent, false);
+    assert.match(empty.hint, /no hosted calls this process yet/);
+    assert.match(empty.hint, /list_skills \/ search_hosted_kb/);
+    assert.match(empty.note, /not Cloudflare analytics/);
+    assert.match(empty.note, /Hosted metering only moves/);
+  });
+
+  it('records a successful tools/call and last-call age', async () => {
+    resetHostedInvocationStats();
+    const { fetchImpl } = mockStreamableMcp();
+    const r = await callHostedMcp('list_skills', {}, {
+      url: 'https://verseisland.example/mcp',
+      key: 'uefn_sk_test',
+      fetchImpl,
+    });
+    assert.equal(r.ok, true);
+    const now = Date.now();
+    const stats = getHostedInvocationStats(now);
+    assert.equal(stats.callsThisProcess, 1);
+    assert.equal(stats.lastTool, 'list_skills');
+    assert.equal(stats.listSkillsThisProcess, 1);
+    assert.equal(stats.lastOk, true);
+    assert.ok(stats.lastCallAgeMs != null && stats.lastCallAgeMs < 5_000);
+    const described = describeHostedStatus({
+      url: 'https://uefnmcp.com/mcp',
+      key: 'uefn_sk_test',
+      now,
+    });
+    assert.equal(described.keyPresent, true);
+    assert.match(described.hint, /Hosted called 1 time/);
+    assert.match(described.hint, /list_skills/);
+    assert.doesNotMatch(described.hint, /no hosted calls this process yet/);
+  });
+
+  it('does not count a disabled-URL early return as a hosted call', async () => {
+    resetHostedInvocationStats();
+    const r = await callHostedMcp('search', { query: 'button' }, { url: '' });
+    assert.equal(r.ok, false);
+    assert.equal(getHostedInvocationStats().callsThisProcess, 0);
   });
 });
 

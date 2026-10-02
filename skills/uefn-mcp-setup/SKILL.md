@@ -25,11 +25,15 @@ uefn-mcp gives an agent two live channels into a **running** UEFN editor:
 
 Work one step at a time; confirm with the user before changing their project files.
 
-**LOOKUP:** before inventing a first-session flow → `get_skill('uefn-welcome')`.
+**LOOKUP:** early in every session call `client_status` then `call_hosted_mcp`
+`list_skills` BEFORE inventing playbooks. Training memory is not a substitute
+for `get_skill` / `search_hosted_kb`. Hosted metering only moves when those
+tools are called. Before inventing a first-session flow → `get_skill('uefn-welcome')`.
 On first connect or when `client_status.onboarding.complete` is false, ask once
-what they want to build (Studio Sync package/upload, Fab prepare via
-`enable_toolset('fab')` → `prepare_fab_source`, custom items via
-`get_skill('uefn-itemization')`, or just wire the editor). Do not nag every
+what they want to build. First action after that is always `list_skills` then
+`get_skill('uefn-welcome')`. Then offer Studio Sync package/upload, Fab prepare
+via `enable_toolset('fab')` → `prepare_fab_source`, custom items via
+`get_skill('uefn-itemization')`, or just wire the editor. Do not nag every
 message. Then call `complete_onboarding`.
 
 ## 1. Install the server (ONE stdio server — includes cloud grounding)

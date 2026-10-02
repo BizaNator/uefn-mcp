@@ -88,6 +88,85 @@ export function hostedMcpKeyHint() {
   return hostedMcpOauthHint();
 }
 
+/** In-process only. No Cloudflare analytics, no disk. Resets on process exit. */
+const hostedInvocations = {
+  calls: 0,
+  lastAt: null,
+  lastTool: null,
+  lastRequestedTool: null,
+  lastOk: null,
+  byTool: Object.create(null),
+};
+
+export function resetHostedInvocationStats() {
+  hostedInvocations.calls = 0;
+  hostedInvocations.lastAt = null;
+  hostedInvocations.lastTool = null;
+  hostedInvocations.lastRequestedTool = null;
+  hostedInvocations.lastOk = null;
+  hostedInvocations.byTool = Object.create(null);
+}
+
+export function recordHostedInvocation({ tool, requestedTool, ok, at } = {}) {
+  const name = (tool || requestedTool || '').trim() || null;
+  const requested = (requestedTool || '').trim() || name;
+  hostedInvocations.calls += 1;
+  hostedInvocations.lastAt = at != null ? at : Date.now();
+  hostedInvocations.lastTool = name;
+  hostedInvocations.lastRequestedTool = requested;
+  hostedInvocations.lastOk = ok == null ? null : Boolean(ok);
+  if (name) {
+    hostedInvocations.byTool[name] = (hostedInvocations.byTool[name] || 0) + 1;
+  }
+}
+
+export function getHostedInvocationStats(now = Date.now()) {
+  const lastAt = hostedInvocations.lastAt;
+  const byTool = { ...hostedInvocations.byTool };
+  return {
+    callsThisProcess: hostedInvocations.calls,
+    lastCallAt: lastAt == null ? null : new Date(lastAt).toISOString(),
+    lastCallAgeMs: lastAt == null ? null : Math.max(0, now - lastAt),
+    lastTool: hostedInvocations.lastTool,
+    lastRequestedTool: hostedInvocations.lastRequestedTool,
+    lastOk: hostedInvocations.lastOk,
+    listSkillsThisProcess: byTool.list_skills || 0,
+    getSkillThisProcess: byTool.get_skill || 0,
+    searchThisProcess: (byTool.search_verse_kb || 0) + (byTool.search_hosted_kb || 0) + (byTool.search || 0),
+    byTool,
+  };
+}
+
+const NO_HOSTED_CALLS_HINT =
+  'no hosted calls this process yet — call list_skills / search_hosted_kb. Training memory is not a substitute for get_skill / search_hosted_kb. Hosted metering only moves when those tools are called.';
+
+export function describeHostedStatus(opts = {}) {
+  const stats = getHostedInvocationStats(opts.now);
+  const configured = hostedMcpConfigured(opts.url);
+  const keyPresent = hostedMcpKeyPresent(opts.key);
+  const oauthPresent = oauthTokenPresent(opts.storePath);
+  let hint;
+  if (!configured) {
+    hint = 'Hosted MCP is disabled. Set HOSTED_MCP_URL (default https://uefnmcp.com/mcp) then call list_skills / search_hosted_kb.';
+  } else if (stats.callsThisProcess === 0) {
+    hint = NO_HOSTED_CALLS_HINT;
+  } else {
+    hint =
+      `Hosted called ${stats.callsThisProcess} time(s) this process` +
+      (stats.lastTool ? ` (last ${stats.lastTool})` : '') +
+      '. Prefer get_skill / search_hosted_kb over inventing playbooks. Hosted metering only moves when those tools are called.';
+  }
+  return {
+    configured,
+    oauthTokenPresent: oauthPresent,
+    keyPresent,
+    ...stats,
+    hint,
+    note:
+      'In-process counters only — not Cloudflare analytics. Hosted metering only moves when list_skills / get_skill / search_hosted_kb are actually called. Training memory is not a substitute.',
+  };
+}
+
 async function obtainBearer(key, {
   url,
   fetchImpl,
@@ -291,6 +370,7 @@ export async function callHostedMcp(tool, args = {}, {
   let nextId = 1;
   let sessionId;
   let protocolVersion;
+  let invocationOk = false;
 
   const post = async (message, { withSession = true } = {}) => {
     const res = await fetchImpl(endpoint, {
@@ -431,6 +511,7 @@ export async function callHostedMcp(tool, args = {}, {
       };
     }
 
+    invocationOk = true;
     return {
       ok: true,
       remote: true,
@@ -450,6 +531,11 @@ export async function callHostedMcp(tool, args = {}, {
       url: resolvedUrl,
     };
   } finally {
+    recordHostedInvocation({
+      tool: hostedTool,
+      requestedTool,
+      ok: invocationOk,
+    });
     clearTimeout(timer);
   }
 }

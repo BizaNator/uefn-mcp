@@ -56,8 +56,11 @@ describe('first-run onboarding flag', () => {
       assert.match(status.note, /Studio Sync/);
       assert.match(status.note, /prepare_fab_source/);
       assert.match(status.note, /uefn-itemization/);
+      assert.match(status.suggested[1], /list_skills/);
+      assert.match(status.suggested[1], /uefn-welcome/);
       assert.ok(status.suggested.some((s) => /Fab prepare/i.test(s)));
       assert.ok(status.suggested.some((s) => /just wire the editor/i.test(s)));
+      assert.match(status.note, /list_skills/);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -109,6 +112,12 @@ describe('first-run onboarding flag', () => {
       assert.equal(status.onboarding.complete, false);
       assert.ok(Array.isArray(status.onboarding.suggested));
       assert.equal(status.onboarding.playbook, "get_skill('uefn-welcome')");
+      assert.equal(typeof status.hosted.hint, 'string');
+      assert.match(status.hosted.hint, /no hosted calls this process yet|Prefer get_skill/);
+      assert.equal(typeof status.hosted.callsThisProcess, 'number');
+      assert.equal(typeof status.hosted.oauthTokenPresent, 'boolean');
+      assert.equal(typeof status.hosted.keyPresent, 'boolean');
+      assert.match(status.hosted.note, /not Cloudflare analytics/);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
