@@ -18,9 +18,11 @@ import {
   hostedMcpKeyPresent,
   resolveHostedMcpUrl,
   DEFAULT_HOSTED_MCP_URL,
+  describeHostedStatus,
 } from './hosted-mcp-client.js';
 import { defaultTokenStorePath, oauthTokenPresent } from './hosted-mcp-oauth.js';
 import { getUpdateStatus } from './client-update.js';
+import { getOnboardingStatus } from './onboarding.js';
 import {
   DEFAULT_EPIC_MCP_URL,
   desiredEpicEditorSettings,
@@ -153,14 +155,20 @@ export async function clientStatus(opts = {}) {
       oauthTokenPresent: oauthTokenPresent(),
       oauthStore: defaultTokenStorePath(),
       defaultUrl: DEFAULT_HOSTED_MCP_URL,
-      note: 'Cloud grounding rides on this stdio server. Sign in once via the system browser on the first hosted call (loopback http://127.0.0.1:<ephemeral-port>/callback). HOSTED_MCP_KEY is a CI/override. Do not add a second mcpServers entry. HOSTED_MCP_URL defaults to https://uefnmcp.com/mcp.',
+      note: 'Cloud grounding rides on this stdio server. Sign in once via the system browser on the first hosted call (loopback http://127.0.0.1:<ephemeral-port>/callback). HOSTED_MCP_KEY is a CI/override. Do not add a second mcpServers entry. HOSTED_MCP_URL defaults to https://uefnmcp.com/mcp. Read hosted.hint — training memory is not a substitute for list_skills / get_skill / search_hosted_kb.',
     },
+    hosted: describeHostedStatus(),
     clientWorker: {
       workerEnvPresent: workerEnv,
       brokerUrl: process.env.BROKER_URL || null,
       note: 'Local compile farm. Polls a broker OUTBOUND. Not a hosted tool pack.',
     },
     update: getUpdateStatus({ repoRoot: opts.repoRoot }),
+    onboarding: getOnboardingStatus({
+      env: opts.env || process.env,
+      storePath: opts.onboardingStore,
+      platform: opts.platform,
+    }),
     epicMcp: {
       url: epicUrl,
       mcpJsonPath: mcpJsonPath || null,

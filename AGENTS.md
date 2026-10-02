@@ -257,11 +257,24 @@ core stays listed; named groups (`verse`, `scene`, `skeletal`, `ui`, `digests`,
 `hosted`, `epic-peer`, `concept`, `p4`, `session`, `fab`) are opt-in. How-to is still
 hosted-first.
 
-Early in a session (or whenever tools seem missing / stubs look outdated):
-call `client_status`. Auto-update is default (stdio boot ff-pulls when
+Early in every session (or whenever tools seem missing / stubs look outdated):
+call `client_status` then `call_hosted_mcp` `list_skills` **before inventing
+playbooks**. If `client_status.hosted.hint` says no hosted calls this process
+yet, you have not used uefnmcp.com. Training memory is not a substitute for
+`get_skill` / `search_hosted_kb`. Hosted metering only moves when those tools
+are called. Auto-update is default (stdio boot ff-pulls when
 safe). If `update.stale` or the pull was refused, **tell the user** to run
 `iex "& { $(irm https://uefnmcp.com/install.ps1) } -UpdateOnly"` (paste the
 full line), then reconnect/reload the MCP session. Do not invent a different update path. Do not recommend `gh repo sync .`. Set `UEFN_MCP_AUTO_UPDATE=0` to disable silent pulls.
+
+Before inventing a first-session flow → `get_skill('uefn-welcome')`. If
+`client_status.onboarding.complete` is false, ask once what they want to
+build. First action after that is always `call_hosted_mcp` `list_skills`
+then `get_skill('uefn-welcome')`. Then offer Studio Sync package/upload, Fab
+prepare (`enable_toolset('fab')` → `prepare_fab_source`), custom items via
+`get_skill('uefn-itemization')`, or “just wire the editor”. Do not nag
+every message. Then call `complete_onboarding` (or set
+`UEFN_MCP_ONBOARDING_COMPLETE=1`).
 
 How-to / guides / pitfalls / UI / scene recipes / “find verse example” /
 semantic questions → `search_hosted_kb` and/or `call_hosted_mcp` with
@@ -344,6 +357,7 @@ after sign-in. Playbook ids match `skills/` folder names.
 | [skills/uefn-lore](skills/uefn-lore/SKILL.md) | `uefn-lore` | Lore / continuity (`search_lore` / `get_lore_entry`) |
 | [skills/uefn-concept-mode](skills/uefn-concept-mode/SKILL.md) | `uefn-concept-mode` | Concept → GDD / Doc pack (`list_agent_types` / `write_design_doc`) |
 | [skills/uefn-multiplayer-state](skills/uefn-multiplayer-state/SKILL.md) | `uefn-multiplayer-state` | Player state / solo vs 2-player (`creative_device` is one object) |
+| [skills/uefn-welcome](skills/uefn-welcome/SKILL.md) | `uefn-welcome` | First-run ask-once welcome (Studio Sync / Fab / items / wire editor) |
 
 If a skill would need server-only knowledge, stop and use the hosted MCP
 instead of writing it here.

@@ -25,6 +25,17 @@ uefn-mcp gives an agent two live channels into a **running** UEFN editor:
 
 Work one step at a time; confirm with the user before changing their project files.
 
+**LOOKUP:** early in every session call `client_status` then `call_hosted_mcp`
+`list_skills` BEFORE inventing playbooks. Training memory is not a substitute
+for `get_skill` / `search_hosted_kb`. Hosted metering only moves when those
+tools are called. Before inventing a first-session flow → `get_skill('uefn-welcome')`.
+On first connect or when `client_status.onboarding.complete` is false, ask once
+what they want to build. First action after that is always `list_skills` then
+`get_skill('uefn-welcome')`. Then offer Studio Sync package/upload, Fab prepare
+via `enable_toolset('fab')` → `prepare_fab_source`, custom items via
+`get_skill('uefn-itemization')`, or just wire the editor. Do not nag every
+message. Then call `complete_onboarding`.
+
 ## 1. Install the server (ONE stdio server — includes cloud grounding)
 - Ensure Node 18+ is installed (`node --version`). This repo is **private**; the
   one-liner script is public on `https://uefnmcp.com/install.ps1`, but the checkout
@@ -210,7 +221,7 @@ A brand-new UEFN project has no Verse, so there's nothing to compile. Seed one:
 
 ## 5. Verify (editor must be open with the project loaded)
 - Call **`client_status`** first (the setup checks packed as a tool): ports, digest
-  discovery, hosted-MCP config. Then:
+  discovery, hosted-MCP config, `onboarding.complete`. Then:
 - `compile_project` → expect `{ ok: true, numErrors: 0, ... "SUCCESS -- Build complete." }`
   (this confirms the Verse compiler is live; a broken file would return `buildState: Errors`
   with diagnostics naming the file).

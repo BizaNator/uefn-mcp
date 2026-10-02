@@ -54,6 +54,66 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
     assert.match(serverJs, /no local embeddings/);
   });
 
+  it('LOOKUP hop: first-session welcome via get_skill(uefn-welcome)', () => {
+    assert.match(serverJs, /get_skill\('uefn-welcome'\)/);
+    assert.match(serverJs, /client_status\.onboarding\.complete/);
+    assert.match(serverJs, /ask once/);
+    assert.match(serverJs, /Studio Sync/);
+    assert.match(serverJs, /Do not nag every/);
+    assert.match(serverJs, /complete_onboarding/);
+    assert.match(serverJs, /Before inventing a first-session flow/);
+
+    const agents = read('AGENTS.md');
+    assert.match(agents, /get_skill\('uefn-welcome'\)/);
+    assert.match(agents, /Before inventing a first-session flow/);
+    assert.match(agents, /onboarding\.complete/);
+    assert.match(agents, /Studio Sync/);
+    assert.match(agents, /Do not nag/);
+
+    const connect = read('scripts/print-mcp-config.mjs');
+    assert.match(connect, /get_skill\('uefn-welcome'\)/);
+    assert.match(connect, /onboarding\.complete/);
+    assert.match(connect, /Studio Sync/);
+    assert.match(connect, /Do not nag every message/);
+    assert.match(connect, /complete_onboarding/);
+
+    const stub = read('skills/uefn-welcome/SKILL.md');
+    assert.match(stub, /get_skill\('uefn-welcome'\)/);
+    assert.match(stub, /When to use/);
+    assert.match(stub, /[Aa]sk once/);
+    assert.match(stub, /First action after that is always/);
+    assert.match(stub, /list_skills/);
+    assert.match(stub, /Studio Sync/);
+    assert.match(stub, /prepare_fab_source/);
+    assert.match(stub, /uefn-itemization/);
+    assert.match(stub, /complete_onboarding/);
+    assert.doesNotMatch(stub, /verseisland knowledge cards/);
+  });
+
+  it('LOOKUP hop: every session client_status then hosted list_skills before inventing', () => {
+    assert.match(serverJs, /Early in EVERY session/);
+    assert.match(serverJs, /call_hosted_mcp tool=list_skills BEFORE inventing/);
+    assert.match(serverJs, /Training memory is not a substitute/);
+    assert.match(serverJs, /Hosted metering only moves when those tools/);
+    assert.match(serverJs, /hosted\.hint/);
+    assert.match(serverJs, /no hosted calls this process yet/);
+
+    const agents = read('AGENTS.md');
+    assert.match(agents, /every session/i);
+    assert.match(agents, /call_hosted_mcp` `list_skills`/);
+    assert.match(agents, /before inventing/);
+    assert.match(agents, /Training memory is not a substitute/);
+    assert.match(agents, /Hosted metering only moves when those tools/);
+    assert.match(agents, /hosted\.hint/);
+
+    const connect = read('scripts/print-mcp-config.mjs');
+    assert.match(connect, /EVERY session/);
+    assert.match(connect, /list_skills BEFORE inventing playbooks/);
+    assert.match(connect, /Training memory is not a substitute/);
+    assert.match(connect, /Hosted metering only moves when those tools/);
+    assert.match(connect, /hosted\.hint/);
+  });
+
   it('LOOKUP hop: client_status then preferred irm UpdateOnly when stale', () => {
     assert.ok(serverJs.includes(SITE_UPDATE_ONLY), 'instructions must paste the exact preferred command');
     assert.match(serverJs, /call client_status/);
@@ -385,6 +445,7 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
       ['skills/uefn-lore/SKILL.md', 'uefn-lore'],
       ['skills/uefn-concept-mode/SKILL.md', 'uefn-concept-mode'],
       ['skills/uefn-multiplayer-state/SKILL.md', 'uefn-multiplayer-state'],
+      ['skills/uefn-welcome/SKILL.md', 'uefn-welcome'],
     ];
     for (const [rel, id] of hosted) {
       const text = read(rel);
@@ -408,7 +469,12 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
       'skills/uefn-extend-tools/SKILL.md',
     ]) {
       const text = read(rel);
-      assert.doesNotMatch(text, /get_skill\('/);
+      if (rel === 'skills/uefn-mcp-setup/SKILL.md') {
+        assert.match(text, /get_skill\('uefn-welcome'\)/);
+        assert.match(text, /[Bb]efore inventing a first-session flow/);
+      } else {
+        assert.doesNotMatch(text, /get_skill\('/);
+      }
       assert.ok(text.split('\n').length > 40, `${rel} should remain a local playbook`);
     }
   });
