@@ -32,6 +32,7 @@ export const CORE_TOOLS = Object.freeze([
   'get_toolset',
   'enable_toolset',
   'client_status',
+  'complete_onboarding',
   'launch_editor',
   'ping_editor',
   'search_digest',
@@ -223,6 +224,7 @@ export const TOOLSETS = Object.freeze([
       'uefn-p4',
       'uefn-lore',
       'uefn-concept-mode',
+      'uefn-welcome',
     ],
     hosted_tools: ['list_skills', 'get_skill', 'search_lore', 'get_lore_entry', 'list_agent_types', 'write_design_doc'],
     notes:

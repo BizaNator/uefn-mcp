@@ -21,6 +21,7 @@ import {
 } from './hosted-mcp-client.js';
 import { defaultTokenStorePath, oauthTokenPresent } from './hosted-mcp-oauth.js';
 import { getUpdateStatus } from './client-update.js';
+import { getOnboardingStatus } from './onboarding.js';
 import {
   DEFAULT_EPIC_MCP_URL,
   desiredEpicEditorSettings,
@@ -161,6 +162,11 @@ export async function clientStatus(opts = {}) {
       note: 'Local compile farm. Polls a broker OUTBOUND. Not a hosted tool pack.',
     },
     update: getUpdateStatus({ repoRoot: opts.repoRoot }),
+    onboarding: getOnboardingStatus({
+      env: opts.env || process.env,
+      storePath: opts.onboardingStore,
+      platform: opts.platform,
+    }),
     epicMcp: {
       url: epicUrl,
       mcpJsonPath: mcpJsonPath || null,

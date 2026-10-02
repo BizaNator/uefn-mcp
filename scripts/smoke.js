@@ -147,6 +147,7 @@ const EXPECTED_TOOLS = [
   'convert_mesh_to_vcol',
   'p4',
   'client_status',
+  'complete_onboarding',
   'list_toolsets',
   'get_toolset',
   'enable_toolset',

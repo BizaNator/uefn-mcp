@@ -54,6 +54,40 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
     assert.match(serverJs, /no local embeddings/);
   });
 
+  it('LOOKUP hop: first-session welcome via get_skill(uefn-welcome)', () => {
+    assert.match(serverJs, /get_skill\('uefn-welcome'\)/);
+    assert.match(serverJs, /client_status\.onboarding\.complete/);
+    assert.match(serverJs, /ask once/);
+    assert.match(serverJs, /Studio Sync/);
+    assert.match(serverJs, /Do not nag every/);
+    assert.match(serverJs, /complete_onboarding/);
+    assert.match(serverJs, /Before inventing a first-session flow/);
+
+    const agents = read('AGENTS.md');
+    assert.match(agents, /get_skill\('uefn-welcome'\)/);
+    assert.match(agents, /Before inventing a first-session flow/);
+    assert.match(agents, /onboarding\.complete/);
+    assert.match(agents, /Studio Sync/);
+    assert.match(agents, /Do not nag/);
+
+    const connect = read('scripts/print-mcp-config.mjs');
+    assert.match(connect, /get_skill\('uefn-welcome'\)/);
+    assert.match(connect, /onboarding\.complete/);
+    assert.match(connect, /Studio Sync/);
+    assert.match(connect, /Do not nag every message/);
+    assert.match(connect, /complete_onboarding/);
+
+    const stub = read('skills/uefn-welcome/SKILL.md');
+    assert.match(stub, /get_skill\('uefn-welcome'\)/);
+    assert.match(stub, /When to use/);
+    assert.match(stub, /ask once/);
+    assert.match(stub, /Studio Sync/);
+    assert.match(stub, /prepare_fab_source/);
+    assert.match(stub, /uefn-itemization/);
+    assert.match(stub, /complete_onboarding/);
+    assert.doesNotMatch(stub, /verseisland knowledge cards/);
+  });
+
   it('LOOKUP hop: client_status then preferred irm UpdateOnly when stale', () => {
     assert.ok(serverJs.includes(SITE_UPDATE_ONLY), 'instructions must paste the exact preferred command');
     assert.match(serverJs, /call client_status/);
@@ -385,6 +419,7 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
       ['skills/uefn-lore/SKILL.md', 'uefn-lore'],
       ['skills/uefn-concept-mode/SKILL.md', 'uefn-concept-mode'],
       ['skills/uefn-multiplayer-state/SKILL.md', 'uefn-multiplayer-state'],
+      ['skills/uefn-welcome/SKILL.md', 'uefn-welcome'],
     ];
     for (const [rel, id] of hosted) {
       const text = read(rel);
@@ -408,7 +443,12 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
       'skills/uefn-extend-tools/SKILL.md',
     ]) {
       const text = read(rel);
-      assert.doesNotMatch(text, /get_skill\('/);
+      if (rel === 'skills/uefn-mcp-setup/SKILL.md') {
+        assert.match(text, /get_skill\('uefn-welcome'\)/);
+        assert.match(text, /Before inventing a first-session flow/);
+      } else {
+        assert.doesNotMatch(text, /get_skill\('/);
+      }
       assert.ok(text.split('\n').length > 40, `${rel} should remain a local playbook`);
     }
   });

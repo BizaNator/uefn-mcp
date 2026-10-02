@@ -84,6 +84,7 @@ import {
 } from './digest-db.js';
 import { searchHostedKb, callHostedMcp, hostedHintsForCompileErrors } from './hosted-mcp-client.js';
 import { clientStatus } from './client-status.js';
+import { completeOnboarding } from './onboarding.js';
 import { launchEditor } from './launch-editor.js';
 import {
   applyToolsetVisibility,
@@ -169,7 +170,7 @@ const server = new McpServer(
   {
     instructions: `
 uefn-mcp drives a LIVE UEFN editor (stdio, this machine). A small always-on
-core stays listed (client_status, launch_editor, ping_editor, compile_project,
+core stays listed (client_status, complete_onboarding, launch_editor, ping_editor, compile_project,
 search_digest / get_symbol, search_hosted_kb / call_hosted_mcp, place_device /
 place_verse_device / place_prop, select_actors / get_selected_actors,
 bind_verse_editable_reference / inspect_verse_editable_reference, plus
@@ -201,7 +202,7 @@ names: epic-valkyrie-mcp, uefn-verse-pitfalls, uefn-level-scripting,
 uefn-scene-building, UI, uefn-asset-org, uefn-materials, uefn-vcol-items,
 uefn-itemization, uefn-inventory, uefn-custom-weapons,
 uefn-verse-naming, uefn-p4, uefn-lore, uefn-concept-mode,
-uefn-multiplayer-state). Local install
+uefn-multiplayer-state, uefn-welcome). Local install
 skills stay in this checkout (uefn-mcp-setup, uefn-digest-search,
 uefn-extend-tools). Do not invent parallel flows.
 
@@ -216,6 +217,13 @@ inventing Python:
   iex "& { $(irm https://uefnmcp.com/install.ps1) } -UpdateOnly"
   Do not invent a different update path. Do not recommend gh repo sync .
   After a successful auto-pull, reconnect/reload so the new code loads.
+- First session (or when client_status.onboarding.complete is false): ask once
+  what the user wants to build. Offer Studio Sync package/upload, Fab prepare
+  (enable_toolset('fab') → prepare_fab_source), custom items via
+  get_skill('uefn-itemization'), or "just wire the editor". Do not nag every
+  message. Full playbook: get_skill('uefn-welcome'). After they pick, call
+  complete_onboarding (or set UEFN_MCP_ONBOARDING_COMPLETE=1).
+- Before inventing a first-session flow → get_skill('uefn-welcome').
 - How-to / guides / pitfalls / UI / scene recipes / "find verse example" /
   semantic questions → search_hosted_kb and/or call_hosted_mcp with list_skills /
   get_skill FIRST (sign-in once via browser).
@@ -1537,7 +1545,7 @@ server.tool(
 
 server.tool(
   'client_status',
-  'CLIENT read-only health of this machine: Verse Workflow / relay / CU ports, Epic/Valkyrie MCP Editor Preferences vs island .mcp.json, local digest discovery, hosted-MCP config, compile-worker env, and whether this git checkout is behind origin/main. When update.stale, read update.agentAction / update.howToUpdate.preferred and tell the user to run the site irm UpdateOnly one-liner, then reconnect. Packed from the uefn-mcp-setup skill. Does not start services or pull updates.',
+  'CLIENT read-only health of this machine: Verse Workflow / relay / CU ports, Epic/Valkyrie MCP Editor Preferences vs island .mcp.json, local digest discovery, hosted-MCP config, compile-worker env, whether this git checkout is behind origin/main, and first-run onboarding (onboarding.complete / suggested). When onboarding.complete is false, ask once what they want to build (get_skill uefn-welcome) and do not nag. When update.stale, read update.agentAction / update.howToUpdate.preferred and tell the user to run the site irm UpdateOnly one-liner, then reconnect. Packed from the uefn-mcp-setup skill. Does not start services or pull updates.',
   {
     project: z.string().optional().describe('UEFN project root to check Content/Python scripts'),
     projectName: z.string().optional().describe('Project name for Assets.digest.verse discovery'),
@@ -1545,6 +1553,20 @@ server.tool(
   async ({ project, projectName }) => {
     try {
       const result = await clientStatus({ project, projectName });
+      return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
+    } catch (err) {
+      return { content: [{ type: 'text', text: `Error: ${err.message}` }], isError: true };
+    }
+  }
+);
+
+server.tool(
+  'complete_onboarding',
+  'CLIENT: mark first-run welcome done so later sessions skip the ask. Writes a flag under the user profile (not git). Env UEFN_MCP_ONBOARDING_COMPLETE=1 also skips. Playbook: call_hosted_mcp get_skill(\'uefn-welcome\'). Does not arm the editor or change the island.',
+  {},
+  async () => {
+    try {
+      const result = completeOnboarding();
       return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
     } catch (err) {
       return { content: [{ type: 'text', text: `Error: ${err.message}` }], isError: true };

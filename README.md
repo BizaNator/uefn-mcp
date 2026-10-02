@@ -55,7 +55,8 @@ Every MCP tool, skill, and `client/` script is classified here. **CLIENT** stays
 | `p4` | CLIENT | **VISL-454** read-only Helix `p4` (`info`, `opened`, `where`, `sync-preview` = `p4 sync -n`, `status`). Never submit. Playbook: `get_skill('uefn-p4')`. |
 | `write_project_doc` | CLIENT | **VISL-453** persist a hosted `write_design_doc` markdown pack under `UEFN_CONTENT_ROOT/Docs/<slug>/`. Creates dirs, writes only `.md`, no path escape. Prefer `dryRun`. |
 | `prepare_fab_source` | CLIENT | Fab UEFN Source package path (Epic has no in-editor export). `mode=scan` (default) / `scrub` / `zip`: report `.py`, `Saved/`, `Intermediate/`, non-alphanumeric-underscore segments, paths over 140 chars (including the top-level folder), vague names (`Assets`, `NewFolder`). Zip is one unprotected archive of one complete island (project + plugin + Content); `.py` / `Saved` / `Intermediate` are excluded. Path issues fail-closed (no silent rename). Hosted `verify_verse_calls` hard-gate is **ON by default** (`FAB_ZIP_HARD_GATE.wired`): Verse sources + required `uefn_version`, returns `digest_version`, fail-closes the zip on reject / unknown version / hosted error. Opt out: `UEFN_FAB_ZIP_HARD_GATE=0` / `false` / `off` / `no`. [Epic Fab Source requirements](https://dev.epicgames.com/documentation/fab/en-us/upload-unreal-editor-for-fortnite-source-to-fab). Toolset: `fab`. |
-| `client_status` | CLIENT | Setup-skill verification packed as a tool. Includes `update` (behind `origin/main`, VISL-444). |
+| `client_status` | CLIENT | Setup-skill verification packed as a tool. Includes `update` (behind `origin/main`, VISL-444) and `onboarding` (first-run welcome flag under the user profile). |
+| `complete_onboarding` | CLIENT | Mark first-run welcome done (profile file, not git). Env `UEFN_MCP_ONBOARDING_COMPLETE=1` also skips. Playbook: `get_skill('uefn-welcome')`. |
 | `search_hosted_kb` `call_hosted_mcp` | SERVER client | **VISL-128 / VISL-432** HTTP client. `HOSTED_MCP_URL` defaults to `https://uefnmcp.com/mcp`. Sign in once via the system browser; `HOSTED_MCP_KEY` is a CI/override. |
 | `convert_mesh_to_vcol` | CLIENT | **materials** toolset. MASK/BAKE vcol convert in the live editor (UV+normal split, bake, split-by-color, family MI). Optional CreativeProp wrap: duplicate a BuildingProp, assign vcol mesh + family MI, stamp original atlas colors onto Details pickers AND CP_* A=1. Playbook: `get_skill('uefn-vcol-items')`. |
 | `list_toolsets` `get_toolset` `enable_toolset` | CLIENT | **VISL-450** always-on core + named groups (`verse`, `scene`, `skeletal`, `ui`, `digests`, `hosted`, `epic-peer`, `concept`, `p4`, `session`, `fab`, `materials`). `enable_toolset` uses MCP SDK `RegisteredTool.enable()` + `tools/list_changed` (real enable, not Epic empty-until-get_tools). `write_project_doc` lives in `concept`. `prepare_fab_source` lives in `fab`. `convert_mesh_to_vcol` lives in `materials`. `UEFN_MCP_TOOLSETS=all` restores the flat dump. Hosted worker toolsets out of scope. |
@@ -90,6 +91,7 @@ Every MCP tool, skill, and `client/` script is classified here. **CLIENT** stays
 | `skills/uefn-lore` | HOSTED stub | `uefn-lore` |
 | `skills/uefn-concept-mode` | HOSTED stub | `uefn-concept-mode` |
 | `skills/uefn-multiplayer-state` | HOSTED stub | `uefn-multiplayer-state` |
+| `skills/uefn-welcome` | HOSTED stub | `uefn-welcome` (first-run ask-once welcome) |
 
 Do not vendor VerseIsland skill packs here. Stubs stay accurate if the worker
 `list_skills` / `get_skill` tools are not live yet.
@@ -477,6 +479,7 @@ uefn-mcp/
     uefn-lore/                # hosted stub — get_skill('uefn-lore')
     uefn-concept-mode/        # hosted stub — get_skill('uefn-concept-mode')
     uefn-multiplayer-state/   # hosted stub — get_skill('uefn-multiplayer-state')
+    uefn-welcome/             # hosted stub — get_skill('uefn-welcome')
 ```
 
 ---
