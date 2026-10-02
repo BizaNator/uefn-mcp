@@ -69,7 +69,7 @@ Computer-Use (`cu_*`) stays **CLIENT-only** — hosted MCP cannot drive a Window
 
 | Skill | Side | Notes |
 |-------|------|--------|
-| `skills/uefn-mcp-setup` | CLIENT (local) | Install / Connect / doctor. Scripts under `skills/uefn-mcp-setup/scripts/`. |
+| `skills/uefn-mcp-setup` | CLIENT (local) | Install / Connect / doctor; [Fortnite / UEFN update recovery](docs/UEFN-EPIC-UPDATE-RECOVERY.md). Scripts under `skills/uefn-mcp-setup/scripts/`. |
 | `skills/uefn-digest-search` | CLIENT (local) | Local Fortnite/Verse/UnrealEngine/Assets SQLite + SQL. Hosted vector via `search_hosted_kb`. |
 | `skills/uefn-extend-tools` | CLIENT (local) | How to add a CLIENT `server.tool` without shipping hosted skills. |
 

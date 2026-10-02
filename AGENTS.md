@@ -25,6 +25,13 @@ Claude Code: also read [CLAUDE.md](CLAUDE.md) (same onboard, shorter).
 
 ## Build, test, update
 
+**Epic product update gate:** never interrupt a Fortnite/UEFN update or
+relaunch the editor while either product is still installing. A confirmed
+frozen/interrupted installation follows the local
+[update recovery procedure](docs/UEFN-EPIC-UPDATE-RECOVERY.md) through the
+[setup skill](skills/uefn-mcp-setup/SKILL.md). Complete both Epic installations
+before reopening tooling. This is separate from this repo's Git updates.
+
 ```bash
 npm install
 npm test                    # syntax + real tool registration + optional pings

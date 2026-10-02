@@ -1,0 +1,72 @@
+# Fortnite / UEFN update completion and recovery
+
+This is a Windows operator procedure for Epic's **Fortnite and Unreal Editor
+for Fortnite installations**, separate from updating this `uefn-mcp` Git
+checkout. It belongs to the local [setup skill](../skills/uefn-mcp-setup/SKILL.md).
+
+## Let updates finish
+
+**Do not interrupt Fortnite or UEFN updates.** Save/checkpoint work and close
+editor/tooling sessions before updating. Keep the Epic Games Launcher running
+until **both Fortnite and Unreal Editor for Fortnite** have fully downloaded,
+installed and finished any verification. Do not reopen an editor, project or
+Verse tooling while either installation still shows work pending.
+
+A slow download, one MCP timeout or a nonresponsive editor alone does not prove
+that an update is frozen. Check the Launcher's progress and installation logs
+before deciding to recover. A process being present does not prove an update
+is running or complete.
+
+## Recover a confirmed frozen or interrupted installation
+
+Coordinate with the workstation owner and other editor users before closing
+their sessions. This procedure is manual and requires authorization to close
+applications and perform installation actions; a diagnostic timeout is not
+authorization to terminate processes.
+
+1. Save/checkpoint unsaved project work where possible. Record the affected
+   project, installed versions, update/error logs and any retained build or
+   upload IDs. Do not start a second build/upload or broadly revert project
+   files to work around an installation failure.
+2. Close **all instances of the following applications and their remaining
+   helpers on the affected workstation**. Prefer normal exit; terminate
+   stragglers only after identifying their executable path, owner/session and
+   parent process. Confirm they have exited before restarting the Launcher.
+
+   | Process family | Include |
+   | --- | --- |
+   | Code editors | VS Code and Cursor, including their editor/extension-host children |
+   | Unreal editors | Unreal Engine / `UnrealEditor` and `UnrealEditorFortnite`, including crash-report/editor helpers |
+   | Revision control | URC / Unreal Revision Control clients and helpers |
+   | Verse tooling | Verse compiler, LSP / LTSP language-server helpers and their associated editor children |
+   | Lore tooling | The workstation's Lore application and its associated helpers |
+   | Fortnite | Fortnite clients and their associated helpers |
+   | Epic components | `EpicGamesLauncher`, `EpicWebHelper`, `EpicWebStore` and all remaining Epic/Fortnite application helpers |
+
+   Process names vary by release. Check the complete process family, rather
+   than only the visible window. Do not kill every `node`, `python` or similarly
+   named process: identify which children belong to these applications. This
+   document intentionally supplies no blanket process-kill script.
+3. Restart **Epic Games Launcher first**. Resume/retry the affected updates in
+   the Launcher. Wait for **Fortnite AND Unreal Editor for Fortnite** to finish
+   download, installation and verification; neither may show Update, Install,
+   Resume, Verifying or other pending installation work. Do not manually copy,
+   delete or replace Epic content bundles to bypass this step.
+4. Confirm both products are ready to launch on the expected release. Reopen
+   tooling and a single UEFN instance only after that check. Open the intended
+   project, then verify editor identity/version, native Verse compilation and
+   current generated digests. Reconnect MCP and check `client_status`; a
+   reachable port alone does not establish project or compiler health.
+5. Verify runtime/playtest behavior separately from a successful build. If
+   startup or inherited-material/member errors persist after installation is
+   complete, retain the logs and investigate the remaining failure. Do not
+   delete shared asset APIs or project features merely to silence those errors.
+
+## Provenance and limits
+
+**Owner-reported EROS recovery, 2026-10-01 (SBAI-11368):** an interrupted v42.30
+update was followed by UEFN startup, inherited-material member and loading
+failures. The owner reported successful recovery after closing the full tool
+and Epic/Fortnite process families, restarting the Launcher, and completing
+both installations before reopening. This records that operational recovery;
+it is not proof that every timeout or missing-member error has the same cause.
