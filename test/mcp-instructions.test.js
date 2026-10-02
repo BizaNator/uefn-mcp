@@ -80,7 +80,7 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
     const stub = read('skills/uefn-welcome/SKILL.md');
     assert.match(stub, /get_skill\('uefn-welcome'\)/);
     assert.match(stub, /When to use/);
-    assert.match(stub, /ask once/);
+    assert.match(stub, /[Aa]sk once/);
     assert.match(stub, /Studio Sync/);
     assert.match(stub, /prepare_fab_source/);
     assert.match(stub, /uefn-itemization/);
@@ -445,7 +445,7 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
       const text = read(rel);
       if (rel === 'skills/uefn-mcp-setup/SKILL.md') {
         assert.match(text, /get_skill\('uefn-welcome'\)/);
-        assert.match(text, /Before inventing a first-session flow/);
+        assert.match(text, /[Bb]efore inventing a first-session flow/);
       } else {
         assert.doesNotMatch(text, /get_skill\('/);
       }
