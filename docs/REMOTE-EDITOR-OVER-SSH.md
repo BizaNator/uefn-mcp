@@ -64,7 +64,8 @@ still needs the tunnel (Epic's, loopback-only).
   bridge launched from the SSH session itself is in session 0, has no desktop, and now exits
   instead of holding the port.
 - `cu_*` still needs the editor host's **desktop present, unlocked, editor foreground** — same as
-  local; the tunnel doesn't change that.
+  local; the tunnel doesn't change that. A forwarded `:8766` is not enough — check
+  `client_status.cuBridge.usable`; when reading coords off `cu_screenshot`, pass the returned `shot`.
 - The `:8765` relay is a **file-drop** relay under the hood — over a tunnel the socket handshake is
   fine, but if you relocated the drop FOLDER to a network share, watch added latency.
 - Editor restarts on the editor host don't kill a co-located agent, so "move the agent off the

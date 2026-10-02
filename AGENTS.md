@@ -245,6 +245,8 @@ See [skills/epic-valkyrie-mcp/SKILL.md](skills/epic-valkyrie-mcp/SKILL.md).
    repo. `HOSTED_MCP_KEY` (`uefn_sk_*`) is CI/override only.
 4. Arm the editor: `client\setup.ps1 -ProjectPath <island>` then launch UEFN.
 5. Verify: `client_status`, then `npm run doctor -- -ProjectPath <island>`.
+   Before trusting `cu_*`, check `cuBridge.usable` (doctor `bridge-usable`);
+   port listening is not enough.
 
 Skill: [skills/uefn-mcp-setup/SKILL.md](skills/uefn-mcp-setup/SKILL.md).
 
@@ -275,6 +277,14 @@ prepare (`enable_toolset('fab')` → `prepare_fab_source`), custom items via
 `get_skill('uefn-itemization')`, or “just wire the editor”. Do not nag
 every message. Then call `complete_onboarding` (or set
 `UEFN_MCP_ONBOARDING_COMPLETE=1`).
+
+Before trusting Computer-Use (`cu_*`): the same `client_status` call — check
+`cuBridge.usable` (a listening `:8766` is not enough; also `version` / `stale`).
+`cu_screenshot` downscales (default `max_edge` 1568) and returns a **shot** id;
+pass that `shot` with click/move/scroll/drag coords read from the image. CU is
+never a hosted skill — it lives on this Windows box (`uefn_cu_bridge.py`). After
+UpdateOnly, re-run `setup.ps1` and relaunch UEFN so `init_unreal` replaces a
+stale v1 bridge.
 
 How-to / guides / pitfalls / UI / scene recipes / “find verse example” /
 semantic questions → `search_hosted_kb` and/or `call_hosted_mcp` with
@@ -360,7 +370,8 @@ after sign-in. Playbook ids match `skills/` folder names.
 | [skills/uefn-welcome](skills/uefn-welcome/SKILL.md) | `uefn-welcome` | First-run ask-once welcome (Studio Sync / Fab / items / wire editor) |
 
 If a skill would need server-only knowledge, stop and use the hosted MCP
-instead of writing it here.
+instead of writing it here. Computer-Use (`cu_*` / `uefn_cu_bridge.py`) is
+never a hosted skill — it stays CLIENT-only on the Windows desktop.
 
 ---
 
