@@ -118,6 +118,17 @@ change one owned variable and keep a receipt/preimage for comparison.
 
 ## Timeout, object lifetime and shared saves
 
+Before sending an editor hotkey, resolve the command in the **current native
+keybinding configuration**, including its binding context and modifiers. Match
+that command to the intended UI action or a verified purpose-built tool; a
+helper's source comment is not a binding receipt. On EROS during R31, the actual
+`MainFrame.SyncContent` binding was F5 while an old initialization comment called
+F5 `RefreshSession`. That mismatch started content synchronization and a large
+package reload, not a session push. Verify the actual configured command before
+automation and retain the operation it starts instead of retrying the presumed
+shortcut. Hotkeys vary by workstation and must not be generalized from this
+incident.
+
 The retained runner states: its relay socket timeout does **not** cancel a
 queued game-thread operation. Recipes write a named JSON receipt and an
 `.error.json` receipt on failure. A native build returns an async handle;
