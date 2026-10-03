@@ -66,6 +66,50 @@ function Info($m) { Write-Host "    ..   $m" -ForegroundColor Gray }
 function Warn($m) { Write-Host "    WARN $m" -ForegroundColor Yellow }
 function Die($m, $code) { Write-Host "    FAIL $m" -ForegroundColor Red; exit $code }
 
+
+# A tree kill can remove a later inventory entry. Only an explicit not-found
+# result means gone; access/query errors must not be hidden as success.
+function Get-RelaunchProcess([int]$TargetId) {
+  try { return Get-Process -Id $TargetId -ErrorAction Stop }
+  catch {
+    if ($_.FullyQualifiedErrorId -like 'NoProcessFoundForGivenId*') { return $null }
+    throw
+  }
+}
+
+function Stop-RelaunchProcess($Target) {
+  $current = Get-RelaunchProcess $Target.Id
+  if (-not $current) { Info "already stopped $($Target.ProcessName) ($($Target.Id))"; return }
+  if ($current.ProcessName -ne $Target.ProcessName) {
+    throw "PID $($Target.Id) is now $($current.ProcessName); refusing stale inventory kill"
+  }
+  $killOutput = ''; $killFailure = $null; $killExit = 0
+  $previousEa = $ErrorActionPreference
+  try {
+    # Native stderr/nonzero status must not abort the loop before readback.
+    $ErrorActionPreference = 'Continue'
+    $killOutput = & taskkill.exe /PID $Target.Id /F /T 2>&1 | Out-String
+    $killExit = $LASTEXITCODE
+  } catch { $killFailure = $_.Exception.Message }
+  finally { $ErrorActionPreference = $previousEa }
+  if ($killFailure -or $killExit -ne 0) {
+    if (Get-RelaunchProcess $Target.Id) {
+      throw "taskkill failed for $($Target.ProcessName) ($($Target.Id)), exit ${killExit}: $killFailure $killOutput"
+    }
+    Info "already stopped $($Target.ProcessName) ($($Target.Id)); stale taskkill result"
+    return
+  }
+  Info "termination requested for $($Target.ProcessName) ($($Target.Id))"
+}
+
+function Assert-RelaunchTargetsStopped([string[]]$Names) {
+  $survivors = @(Get-Process -ErrorAction Stop | Where-Object { $Names -contains $_.ProcessName })
+  if ($survivors.Count) {
+    $summary = ($survivors | ForEach-Object { "$($_.ProcessName) (PID $($_.Id))" }) -join ', '
+    throw "target processes still running after termination: $summary"
+  }
+}
+
 # --- resolve project (fail fast; never launch into nothing) -------------------
 Step "Resolve project"
 if (-not (Test-Path -LiteralPath $ProjectPath)) { Die "ProjectPath not found: $ProjectPath" 2 }
@@ -100,11 +144,15 @@ if ($others.Count) { Warn "plain UnrealEditor PID(s) $($others.Id -join ', ') pr
 Step "Terminate editor + stragglers"
 foreach ($p in $running) {
   if ($PSCmdlet.ShouldProcess("$($p.ProcessName) (PID $($p.Id))", "taskkill /F /T")) {
-    & taskkill.exe /PID $p.Id /F /T *> $null
-    Info "killed $($p.ProcessName) ($($p.Id))"
+    try { Stop-RelaunchProcess $p }
+    catch { Die $_.Exception.Message 10 }
   }
 }
 if ($running.Count -and $PSCmdlet.ShouldProcess("process table", "settle 3s")) { Start-Sleep -Seconds 3 }
+if (-not $WhatIfPreference) {
+  try { Assert-RelaunchTargetsStopped $killNames }
+  catch { Die $_.Exception.Message 10 }
+}
 Ok "terminate pass complete"
 
 # --- 3. clear live .verse (load-bearing: broken files block autolaunch) ------

@@ -30,6 +30,7 @@ const EXIT = {
   SESSION0: 7,
   SCHTASKS: 8,
   NO_CONSOLE_USER: 9,
+  TERMINATE: 10,
 };
 
 function defaultRepoRoot() {
@@ -384,7 +385,9 @@ export async function launchEditor(opts = {}) {
   const result = {
     ok: parsed.ok,
     alreadyOpen: false,
-    launched: !opts.killOnly,
+    // Launch evidence is an observed editor PID, not the intent to relaunch.
+    // A post-start probe failure can still be launched:true with ok:false.
+    launched: !opts.killOnly && Number.isInteger(parsed.pid) && parsed.pid > 0,
     project: wantedName,
     projectFile,
     pid: parsed.pid,
@@ -414,6 +417,7 @@ export function exitHint(code, log = '') {
     case EXIT.SESSION0: return 'Refused to launch into session 0 (rubber-stamp compiles). Logged-on console user required for -UseScheduledTask.';
     case EXIT.SCHTASKS: return 'schtasks launch produced no editor process — is the console user logged on at the desktop?';
     case EXIT.NO_CONSOLE_USER: return 'Could not determine the console user. Pass taskUser.';
+    case EXIT.TERMINATE: return 'Target processes could not be safely terminated; editor launch was not attempted. Inspect the log and surviving PIDs.';
     default: return (log.split('\n').filter((l) => /FAIL|Error/i.test(l)).pop() || `relaunch_editor.ps1 exited ${code}`).trim();
   }
 }
