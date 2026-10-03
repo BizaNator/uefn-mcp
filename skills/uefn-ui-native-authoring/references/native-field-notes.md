@@ -57,6 +57,12 @@ Use the Guid's native `export_text()` value for identity comparisons:
 binding_id = binding.get_editor_property('binding_id').export_text()
 ```
 
+Read the reflected field through `get_editor_property` before exporting it.
+On EROS R39, direct `binding.binding_id` raised `AttributeError` during a
+read-only preflight; the getter above succeeded. A reflected binding field is
+not evidence that a same-named Python attribute is exposed. Preserve the
+preflight failure and correct the reader before any mutation.
+
 On EROS R33, `str(Guid)` produced an ephemeral wrapper description such as
 `<Struct 'Guid' (0x...) {}>`. Two different bindings reused the same wrapper
 address in one inspection. The six exported IDs were distinct, and the original

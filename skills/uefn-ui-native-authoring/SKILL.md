@@ -34,7 +34,10 @@ through the same stdio uefn-mcp client.
 - Save only the changed, owned asset packages. Avoid blanket save-all or map
   reloads as incidental parts of widget authoring. Use the project's scoped
   recipe runner and its existing in-flight operation ownership.
-- Compare native Guid identities with `export_text()`, never `str(Guid)`.
+- Read reflected binding IDs with
+  `binding.get_editor_property('binding_id').export_text()`; direct
+  `.binding_id` was not exposed in the retained native read. Compare native
+  Guid identities with `export_text()`, never `str(Guid)`.
   Persist the pre-mutation contract and stage/progress receipt before changing
   fields or bindings; a later assertion can fail after those changes exist.
 - For Slate brush `image_size`, mutate the struct returned by the property,
@@ -91,6 +94,8 @@ For Scene Graph prefab editor work, read
 [native prefab limitations](references/native-prefab-limitations.md) before
 applying entity component APIs. Generic Blueprint ObjectTools resolves a CDO;
 a saved empty prefab or valid handle does not prove preview-root authoring.
+Inspect the fresh runtime entity/component tree separately: a compiled prefab
+constructor can return a hierarchy without its expected meshes or behavior.
 The bundled metadata inspector requires an actual editor object returned by an
 existing verified tool; it does not resolve numeric editor IDs or edit entities.
 

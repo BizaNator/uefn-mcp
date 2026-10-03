@@ -46,6 +46,33 @@ finish that retained object instead of replaying the additive operation. Read
 actual component-tree state before save, and verify persisted components after
 a supported commit/reload independently from a successful API return.
 
+## Compiled prefab symbol versus populated runtime instance
+
+Inspect a freshly constructed, unattached instance with the current digest's
+entity/component query APIs before admitting it to a runtime fixture. Record
+component types, child counts and traversal limits; a compiled prefab symbol
+does not prove the instance contains the expected meshes or behavior.
+
+EROS R39's `Prefab_ToolBox_SG{}` runtime inspection returned exactly two
+entities: a root and one leaf child, each with only a transform component.
+Neither contained a mesh or the expected interaction/movement behavior. That
+complete two-node readback did not support a wrapper hiding the expected body
+or lazy materialization on attachment. Local City conversion notes reported
+component stripping during Python prefab conversion and a need for subsequent
+prefab-editor completion. That note was consistent with the observed missing
+contents; it did not establish the historical cause of this asset's state.
+Do not attach a rejected instance to speculate that missing contents will appear.
+
+R40 instead authored a separate disposable runtime factory using the exact
+exported `SM_Prop_ToolBox_01_Vcol` and `SM_Prop_ToolBox_Lid_01_Vcol` mesh
+subclasses from the current asset digest, with explicit components and child
+ownership. It did not repair the saved prefab or instantiate the internal base
+`mesh_component`. The retained `r40-native-build.json` completed with **0 errors
+and 72 warnings**. At this checkpoint, the factory had compile evidence only;
+its runtime hierarchy, rendering, alignment, actions and cleanup were still
+unverified. Keep those acceptance steps separate and use current exported
+types, rather than copying these project-specific class names into another island.
+
 ## Read-only metadata observer
 
 `scripts/inspect_actual_prefab_editor_metadata.py` is an inert-on-import helper
