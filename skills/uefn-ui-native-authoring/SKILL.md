@@ -34,6 +34,9 @@ through the same stdio uefn-mcp client.
 - Save only the changed, owned asset packages. Avoid blanket save-all or map
   reloads as incidental parts of widget authoring. Use the project's scoped
   recipe runner and its existing in-flight operation ownership.
+- Compare native Guid identities with `export_text()`, never `str(Guid)`.
+  Persist the pre-mutation contract and stage/progress receipt before changing
+  fields or bindings; a later assertion can fail after those changes exist.
 - For Slate brush `image_size`, mutate the struct returned by the property,
   assign it back, then assign the brush back. Do not assume `unreal.Vector2D`
   matches the returned native struct type. See the exact pattern in the notes.

@@ -49,6 +49,39 @@ in the owner's world playtest despite valid head/eye material pins. Diagnose
 the runtime material instance and update path separately; do not claim the
 native receipt proves animated materials propagate to the world renderer.
 
+## Guid identity and partial mutation receipts
+
+Use the Guid's native `export_text()` value for identity comparisons:
+
+```python
+binding_id = binding.get_editor_property('binding_id').export_text()
+```
+
+On EROS R33, `str(Guid)` produced an ephemeral wrapper description such as
+`<Struct 'Guid' (0x...) {}>`. Two different bindings reused the same wrapper
+address in one inspection. The six exported IDs were distinct, and the original
+Wallet/Footer bindings plus four additive bindings were all present. A set
+comparison of wrapper strings falsely failed after the native mutations. Do
+not use wrapper addresses to count bindings or compare pre/post-mutation IDs.
+The offline auditor reads `BindingId` from native export text; it does not use
+receipt `idText` wrapper descriptions as identity.
+
+Write a detached receipt **before** the first native mutation, containing the
+asset, preimage location/hash, original fields, exported bindings/IDs, requested
+changes, and `compiled=false`, `saved=false`, `runtime_verified=false`. Update
+its stage after each field/binding change and capture the actual readback before
+asserting the final contract. Keep the partial receipt alongside any error
+receipt. A failed assertion after mutation does not roll back an asset; inspect
+the retained state and finish or recover that operation without replaying an
+additive recipe. Preserve the distinction between changed, compiled and saved.
+
+R33 also requested a raw `SETTINGS` message default through `AddVerseField`,
+but native field readback returned empty. The finished WBP was compiled/saved;
+its runtime sets `SETTINGS` or `UI TESTS` explicitly. This proves neither a
+nonempty native message default nor an accepted runtime layout. Read the actual
+default and do not claim the requested string was honored or guess a localized
+message serialization.
+
 ## Preserve the native Slate brush struct type
 
 The R29 reaction authoring recipe attempted:
@@ -203,6 +236,10 @@ Original source/readback evidence used to prepare these notes:
 - EROS `r30-world-face-bindings-readonly.json`: valid head/eye brush pins.
 - Root R31 readback `r31-menu-native-build.json`: explicit apply+poll returns
   retained build completion (zero errors, 72 warnings); no duplicate dispatch.
+- EROS `r33-settings-partial.json`, `r33-settings-finished.json` and corrected
+  `build_settings_debug_content_r33.py`: colliding Guid wrapper descriptions,
+  distinct exported identities, durable mutation progress and empty message
+  default with explicit runtime title assignment.
 - Crew `CURRENT.md`: separate owner runtime outcomes, recovery and R29 status.
 
 Those project paths are provenance, not runtime dependencies of this package.
