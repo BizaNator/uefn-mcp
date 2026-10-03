@@ -260,19 +260,18 @@ def _ensure_session_keybinds():
                 print("init_unreal: created empty EditorKeyBindings.ini")
         Q = "~Quote~"
         # (BindingContext, CommandName, Key) — all Ctrl+Alt chords.
-        # Session cmds: MainFrame (verified 41.20). Teleport Player To Viewport:
-        # ValkyrieTeleportPlayerViewport (verified 42.10 Common DLL) — toolbar
-        # context plus MainFrame fallback. Skip on BindingContext+CommandName
-        # pair (not CommandName alone) so the MainFrame fallback still installs
-        # when only the toolbar row exists.
+        # Session cmds stay on MainFrame. Teleport Player To Viewport:
+        # ValkyrieTeleportPlayerViewport under ValkyrieFortniteEditor — the
+        # BindingContext the Keyboard Shortcuts UI writes. Skip when that
+        # BindingContext+CommandName pair already exists (not chord alone, and
+        # not the same command under another context).
         binds = [
             ("MainFrame", "PushChanges",   "F7"),
             ("MainFrame", "LaunchSession", "F9"),
             ("MainFrame", "ExitSession",   "F10"),
             ("MainFrame", "StartGame",     "F11"),
             ("MainFrame", "EndGame",       "F12"),
-            ("ValkyrieFortniteEditorToolbar", "ValkyrieTeleportPlayerViewport", "F8"),
-            ("MainFrame", "ValkyrieTeleportPlayerViewport", "F8"),
+            ("ValkyrieFortniteEditor", "ValkyrieTeleportPlayerViewport", "F8"),
         ]
 
         def entry(ctx, cmd, idx, ctrl, alt, key):

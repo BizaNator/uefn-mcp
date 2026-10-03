@@ -2,7 +2,8 @@ import { describe, it, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
-import { join } from 'path';
+import { join, dirname } from 'path';
+import { fileURLToPath } from 'url';
 import {
   ensureEditorKeybinds,
   keybindsIniPath,
@@ -27,14 +28,23 @@ describe('SESSION_ACTIONS / KEYBIND_INSTALL', () => {
     assert.ok(SESSION_ACTIONS.includes('launch_session'));
   });
 
-  it('binds Teleport Player To Viewport under toolbar + MainFrame fallback', () => {
+  it('binds Teleport Player To Viewport under ValkyrieFortniteEditor only', () => {
     const teleport = KEYBIND_INSTALL.filter((r) => r.cmd === 'ValkyrieTeleportPlayerViewport');
-    assert.equal(teleport.length, 2);
-    assert.deepEqual(
-      teleport.map((r) => r.ctx).sort(),
-      ['MainFrame', 'ValkyrieFortniteEditorToolbar']
+    assert.equal(teleport.length, 1);
+    assert.equal(teleport[0].ctx, 'ValkyrieFortniteEditor');
+    assert.equal(teleport[0].key, 'F8');
+    const session = KEYBIND_INSTALL.filter((r) => r.cmd !== 'ValkyrieTeleportPlayerViewport');
+    assert.ok(session.length > 0);
+    assert.ok(session.every((r) => r.ctx === 'MainFrame'));
+    const py = readFileSync(
+      join(dirname(fileURLToPath(import.meta.url)), '..', 'client', 'init_unreal.py'),
+      'utf8'
     );
-    assert.ok(teleport.every((r) => r.key === 'F8'));
+    assert.match(
+      py,
+      /\("ValkyrieFortniteEditor", "ValkyrieTeleportPlayerViewport", "F8"\)/
+    );
+    assert.equal(py.includes('ValkyrieFortniteEditorToolbar'), false);
   });
 });
 
@@ -58,7 +68,11 @@ describe('ensureEditorKeybinds', () => {
     assert.equal(out.alreadyPresent, 0);
     const text = readFileSync(ini, 'utf8');
     assert.match(text, /ValkyrieTeleportPlayerViewport/);
-    assert.match(text, /ValkyrieFortniteEditorToolbar/);
+    assert.match(
+      text,
+      /BindingContext~Quote~:~Quote~ValkyrieFortniteEditor~Quote~,~Quote~CommandName~Quote~:~Quote~ValkyrieTeleportPlayerViewport/
+    );
+    assert.equal(text.includes('ValkyrieFortniteEditorToolbar'), false);
     assert.match(text, /Control~Quote~:true,~Quote~Alt~Quote~:true/);
     for (const { ctx, cmd } of KEYBIND_INSTALL) {
       assert.ok(
@@ -96,6 +110,54 @@ describe('ensureEditorKeybinds', () => {
     );
     assert.ok(pushLine && pushLine.includes('Control~Quote~:false'), 'user PushChanges chord must be left alone');
     assert.match(text, /ValkyrieTeleportPlayerViewport/);
+  });
+
+  it('skips Teleport when ValkyrieFortniteEditor already has that command, even with a different chord', () => {
+    // Editor-written shape: the live chord is ChordIndex 1, not 0.
+    writeFileSync(
+      ini,
+      HEADER +
+        'UserDefinedChords=~OpenBracket~~Quote~BindingContext~Quote~:~Quote~ValkyrieFortniteEditor~Quote~,' +
+        '~Quote~CommandName~Quote~:~Quote~ValkyrieTeleportPlayerViewport~Quote~,~Quote~ChordIndex~Quote~:1,' +
+        '~Quote~Control~Quote~:true,~Quote~Alt~Quote~:false,~Quote~Shift~Quote~:false,' +
+        '~Quote~Command~Quote~:false,~Quote~Key~Quote~:~Quote~F2~Quote~~CloseBracket~\n',
+      'utf8'
+    );
+    const out = ensureEditorKeybinds({ iniPath: ini });
+    const text = readFileSync(ini, 'utf8');
+    const editorRows = text.split('\n').filter((l) =>
+      l.includes('BindingContext~Quote~:~Quote~ValkyrieFortniteEditor~Quote~,') &&
+      l.includes('CommandName~Quote~:~Quote~ValkyrieTeleportPlayerViewport~Quote~')
+    );
+    assert.equal(editorRows.length, 1);
+    assert.ok(editorRows[0].includes('ChordIndex~Quote~:1'));
+    assert.ok(editorRows[0].includes('Key~Quote~:~Quote~F2~Quote~'));
+    assert.equal(out.added.some((a) => a.cmd === 'ValkyrieTeleportPlayerViewport'), false);
+  });
+
+  it('still writes ValkyrieFortniteEditor when Teleport exists only under another context', () => {
+    writeFileSync(
+      ini,
+      HEADER +
+        'UserDefinedChords=~OpenBracket~~Quote~BindingContext~Quote~:~Quote~MainFrame~Quote~,' +
+        '~Quote~CommandName~Quote~:~Quote~ValkyrieTeleportPlayerViewport~Quote~,~Quote~ChordIndex~Quote~:0,' +
+        '~Quote~Control~Quote~:true,~Quote~Alt~Quote~:true,~Quote~Shift~Quote~:false,' +
+        '~Quote~Command~Quote~:false,~Quote~Key~Quote~:~Quote~F8~Quote~~CloseBracket~\n' +
+        'UserDefinedChords=~OpenBracket~~Quote~BindingContext~Quote~:~Quote~ValkyrieFortniteEditorToolbar~Quote~,' +
+        '~Quote~CommandName~Quote~:~Quote~ValkyrieTeleportPlayerViewport~Quote~,~Quote~ChordIndex~Quote~:0,' +
+        '~Quote~Control~Quote~:true,~Quote~Alt~Quote~:true,~Quote~Shift~Quote~:false,' +
+        '~Quote~Command~Quote~:false,~Quote~Key~Quote~:~Quote~F8~Quote~~CloseBracket~\n',
+      'utf8'
+    );
+    const out = ensureEditorKeybinds({ iniPath: ini });
+    const text = readFileSync(ini, 'utf8');
+    assert.ok(out.added.some((a) => a.ctx === 'ValkyrieFortniteEditor' && a.cmd === 'ValkyrieTeleportPlayerViewport'));
+    const editorRows = text.split('\n').filter((l) =>
+      l.includes('BindingContext~Quote~:~Quote~ValkyrieFortniteEditor~Quote~,') &&
+      l.includes('CommandName~Quote~:~Quote~ValkyrieTeleportPlayerViewport~Quote~') &&
+      l.includes('ChordIndex~Quote~:0')
+    );
+    assert.equal(editorRows.length, 1);
   });
 
   it('restores from bak-pre-session-hotkeys when the ini is missing', () => {

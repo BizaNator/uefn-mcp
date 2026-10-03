@@ -43,18 +43,18 @@ const DEFAULT_CHORDS = {
   stop_game: ['ctrl', 'alt', 'f12'],
 };
 
-// Mirrors client/init_unreal.py _ensure_session_keybinds. BindingContext+CommandName
-// pairs verified against UnrealEditorFortnite-Common-Win64-Shipping.dll (42.10):
-// display "Teleport Player To Viewport" → ValkyrieTeleportPlayerViewport.
+// Mirrors client/init_unreal.py _ensure_session_keybinds. Session commands stay
+// on MainFrame (the context the editor already uses for them). Display
+// "Teleport Player To Viewport" → ValkyrieTeleportPlayerViewport under
+// ValkyrieFortniteEditor — the BindingContext the Keyboard Shortcuts UI writes
+// (not ValkyrieFortniteEditorToolbar, and not a MainFrame fallback).
 export const KEYBIND_INSTALL = [
   { ctx: 'MainFrame', cmd: 'PushChanges', key: 'F7' },
   { ctx: 'MainFrame', cmd: 'LaunchSession', key: 'F9' },
   { ctx: 'MainFrame', cmd: 'ExitSession', key: 'F10' },
   { ctx: 'MainFrame', cmd: 'StartGame', key: 'F11' },
   { ctx: 'MainFrame', cmd: 'EndGame', key: 'F12' },
-  // toolbar context is the one the command is registered on; MainFrame is a fallback
-  { ctx: 'ValkyrieFortniteEditorToolbar', cmd: 'ValkyrieTeleportPlayerViewport', key: 'F8' },
-  { ctx: 'MainFrame', cmd: 'ValkyrieTeleportPlayerViewport', key: 'F8' },
+  { ctx: 'ValkyrieFortniteEditor', cmd: 'ValkyrieTeleportPlayerViewport', key: 'F8' },
 ];
 
 function chords() {
@@ -167,7 +167,9 @@ function chordLine(ctx, cmd, idx, ctrl, alt, key) {
 
 /**
  * Merge default session/teleport chords into EditorKeyBindings.ini. Idempotent:
- * existing BindingContext+CommandName rows are never overwritten.
+ * an existing BindingContext+CommandName row is left alone (match that pair,
+ * not the chord). A Teleport row already under ValkyrieFortniteEditor is not
+ * duplicated; the same command under another context does not count.
  * @param {{ iniPath?: string }} [opts]
  */
 export function ensureEditorKeybinds({ iniPath } = {}) {
