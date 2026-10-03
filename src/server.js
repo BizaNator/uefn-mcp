@@ -1462,7 +1462,7 @@ server.tool(
     files: z.array(z.object({ path: z.string(), source: z.string() })).optional().describe('Several files checked together as one package'),
     paths: z.array(z.string()).optional().describe('Local .verse files to read and send; relative to UEFN_PROJECT_PATH or absolute'),
     kind: z.enum([...COMPILE_CHECK_KINDS]).optional().describe('snippet | module | lesson | forge | mcp-generation (never a full build)'),
-    timeout: z.number().optional().describe('Seconds the hosted compiler may take (15-120, default 90)'),
+    timeout: z.number().optional().describe('Seconds the hosted compiler may take (30-120, default 90)'),
   },
   async ({ source, files, paths, kind, timeout }) => {
     try {

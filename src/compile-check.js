@@ -98,10 +98,15 @@ function firstText(result) {
 export function summarizeCompileCheck(hosted) {
   if (!hosted || typeof hosted !== 'object') return { ok: false, remote: true, error: 'no hosted response' };
   if (!hosted.ok) {
+    // An MCP isError carries its reason in the content (e.g. zod rejecting a
+    // timeout under 30 s); surface it instead of the bare envelope label.
+    const detail = firstText(hosted.result);
     return {
       ok: false,
       remote: true,
-      error: hosted.error || 'hosted compile_check failed',
+      error: detail
+        ? `${hosted.error || 'hosted compile_check failed'}: ${detail.slice(0, 400)}`
+        : hosted.error || 'hosted compile_check failed',
       hint: hosted.hint,
       url: hosted.url,
       result: hosted.result,
