@@ -196,6 +196,31 @@ automation and retain the operation it starts instead of retrying the presumed
 shortcut. Hotkeys vary by workstation and must not be generalized from this
 incident.
 
+A saved INI row is still not proof of a **registered live command**. On EROS
+R35, saved `MainFrame.StartGame` / Ctrl+Alt+F11 and `MainFrame.ExitSession` /
+Ctrl+Alt+F10 did nothing, while the visible Exit Session entry was enabled and
+showed no chord. The current 42.30 Common DLL's Start Game label was adjacent to
+`ValkyrieStartGame`, and Stop Game to `ValkyrieStopGame`; the helper seeded older
+MainFrame names. These strings suggest a name/context mismatch but do not prove
+the current registration context. Verify the live command in Keyboard Shortcuts
+and its visible binding; do not silently install a guessed replacement. A
+`session_control` success means the bridge sent keys, not that the editor ran
+the command or that the server entered the game.
+
+In the same incident, two actual content updates each left `LoadingNewContent`
+active after a duplicate `StartActivity` ensure, although the same server
+reconnected and reported Ready/PreGame. A normal next push did not resolve the
+stale loading status. After retained work completed, the owner-authorized native
+**Exit Session** menu action succeeded at 10:24:12 UTC on 2026-10-03. The editor
+logged `Executing Step ClearSessionChannelActivity` followed by `Session ->
+Cleared Channel`; clean readback confirmed the same editor/world, no dirty
+packages and no queued relay job. No editor restart or direct tracker mutation
+was needed to exit this session. This proves session-exit cleanup, not a safe
+generic tracker-reset API or a successful subsequent relaunch. If a fresh
+session is authorized, launch once and verify its actual cook/client/game
+states separately. Inspect dialogs and pending operations first; do not exit
+during an update, blindly clear internal activity state, or repeatedly launch.
+
 The retained runner states: its relay socket timeout does **not** cancel a
 queued game-thread operation. Recipes write a named JSON receipt and an
 `.error.json` receipt on failure. A native build returns an async handle;

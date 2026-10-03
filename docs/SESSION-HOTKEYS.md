@@ -30,6 +30,20 @@ assign the chord:
 
 `init_unreal.py` (editor Python startup) and the MCP tool `ensure_editor_keybinds` write these into `%LOCALAPPDATA%\UnrealEditorFortnite\Saved\Config\WindowsEditor\EditorKeyBindings.ini`. Idempotent — existing CommandName+BindingContext rows are never overwritten. **The ini is read at editor start**, so bounce UEFN after a first-time write.
 
+**Saved rows are not live-command validation.** In EROS 42.30 R35, the helper's
+saved MainFrame StartGame/ExitSession chords were ineffective and the native
+Exit Session menu showed no chord. Current DLL labels refer to
+`ValkyrieStartGame` / `ValkyrieStopGame`; their exact binding context was not
+established by that disk-only audit. Do not treat the installer table as proof
+of current command names or write guessed bindings. Check the actual command
+in the running editor. `session_control` success only means key transport.
+When a completed update left a stale SessionLoading status, the enabled native
+Exit Session menu cleared Session activity without restarting the editor.
+That observed exit is a bounded recovery option after pending work is settled
+and session exit is authorized; subsequent relaunch/game readiness needs its
+own evidence. See the native UI skill's
+[field notes](../skills/uefn-ui-native-authoring/references/native-field-notes.md).
+
 `teleport_player_to_viewport` is also its own MCP tool. Frame the camera first, then call it to drop the playtest pawn on the viewport. Command id in the editor is `ValkyrieTeleportPlayerViewport` (verified against the 42.10 Common DLL display string `"Teleport Player To Viewport"`). Bound under `ValkyrieFortniteEditorToolbar` plus a `MainFrame` fallback.
 
 **Camera placement (measured 2026-09-10, waitress TEST):** do **not** park on the NPC/device origin. Character spawners have a large collision box; a camera at standing height 1–2 m in front still sits *inside* that mesh and the teleport is a silent no-op. Pull the viewport several meters **back** and a bit **above** the floor, look at the NPC, then teleport. `look_at` / `focus_selected` can also clip — prefer an explicit stand-off (`set_viewport_camera` or Python `find_look_at_rotation` with pitch 0, Z ≈ 150–200, XY offset ≈ 400–600).
