@@ -33,6 +33,7 @@ Every MCP tool, skill, and `client/` script is classified here. **CLIENT** stays
 | `get_session_diagnostics` | CLIENT | Multi-source playtest triage (Verse, UEFNValidation, session tracker, crashes, disconnects, hitches + stale/age per source) |
 | `get_log_tail` | CLIENT | Raw tail of editor + Fortnite client + local dedicated-server logs. Flags stale files. Cloud DS logs do not land locally. |
 | `compile_project` | CLIENT | Native Verse Workflow Server `:1962` |
+| `compile_check` | CLIENT -> HOSTED | **VISL-484** real compiler verdict with no editor: hosted uefnmcp.com runs Epic verse-lsp in the cloud. `source`, `files[]`, or local `.verse` via `paths[]`. Front end only (no island build). Metered on the uefnmcp account. |
 | `push_verse_changes` | CLIENT | Hot-reload via `:1962` |
 | `run_editor_python` | CLIENT | In-editor `unreal` API via relay |
 | `list_level_actors` `get_actor_details` `get_scene_graph` | CLIENT | Scene inspect |

@@ -47,6 +47,7 @@ export const CORE_TOOLS = Object.freeze([
   'select_actors',
   'get_selected_actors',
   'compile_project',
+  'compile_check',
 ]);
 
 /**
