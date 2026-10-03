@@ -110,6 +110,39 @@ This preserves the actual native type returned by the installed build. It does
 not justify manufacturing a guessed deprecated struct or replacing unrelated
 brush properties. Check readback, compile and runtime size afterward.
 
+## Slot properties and retained layout continuation
+
+R34's first layout operation stopped after changing the owned world widget's
+parent sizing because `StackBoxSlot` had no `set_padding` method. Native readback
+exposed `padding`, `horizontal_alignment` and `vertical_alignment` as editable
+properties. The corrected operation used those observed properties:
+
+```python
+updates = {
+    'padding': unreal.Margin(4, 4, 8, 4),
+    'horizontal_alignment': unreal.HorizontalAlignment.H_ALIGN_CENTER,
+    'vertical_alignment': unreal.VerticalAlignment.V_ALIGN_CENTER,
+}
+for name in updates:
+    slot.get_editor_property(name)  # Check all requested properties first.
+for name, value in updates.items():
+    slot.set_editor_property(name, value)
+```
+
+Inspect each actual slot type; do not infer a convenience method from an editor
+property. A later setter can still fail after an earlier write. The retained
+operation also auto-saved its one partially changed package. Its continuation
+kept original preimages and checked the observed partial properties/bindings,
+allowing that package's verified auto-save hash rather than demanding original
+disk bytes or replaying parent sizing. Four exact packages then compiled/saved,
+with identical field/binding contracts and no dirty-map delta. Runtime clipping,
+aspect and action acceptance remained pending.
+
+For related prefab authoring traps, see
+[native prefab limitations](native-prefab-limitations.md). Native component
+insertion on a handle does not establish access to the open editor's preview
+root or a persistence protocol.
+
 ## Native actions, modal focus, screen and world UI
 
 The Epic conversation status sample and City copies were read back as
@@ -138,8 +171,9 @@ gamepad navigation/free look just from compile or an input-mode enum.
 
 The screen ICON worked while the nested world Persona glyph appeared solid
 white. The R29 world-only TEXT probe was applied and compiled, preserving the
-screen ICON/action; its runtime text result remains unaccepted. Preserve that
-probe state and check actual client rendering before another change. Do not
+screen ICON/action. A later R34 client check displayed the player's actual Y
+keyboard binding when idle; this does not prove every state or controller
+mapping. Preserve the native action and check actual client rendering. Do not
 substitute a hardcoded physical button label or touch the working screen path.
 
 Scene Graph presentation filtering identifies recipients; it does not by
@@ -241,6 +275,12 @@ Original source/readback evidence used to prepare these notes:
   distinct exported identities, durable mutation progress and empty message
   default with explicit runtime title assignment.
 - Crew `CURRENT.md`: separate owner runtime outcomes, recovery and R29 status.
+- EROS `r34-world-controls-readonly.json`, retained partial/error receipts and
+  `r34-world-controls-layout-resumed.json`: actual StackBoxSlot editor properties,
+  scoped auto-save continuation and four exact native compiles/saves.
+- EROS `r33-native-item-api-prep/prefab-root-contract-native.json` and installed
+  Epic EditorToolset `toolsets/object.py`: exposed Scene Graph contracts and
+  generic Blueprint-to-CDO property routing; no proven prefab preview API.
 
 Those project paths are provenance, not runtime dependencies of this package.
 The detached preparation manifest records their hashes and installed client

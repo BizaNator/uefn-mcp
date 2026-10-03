@@ -40,6 +40,9 @@ through the same stdio uefn-mcp client.
 - For Slate brush `image_size`, mutate the struct returned by the property,
   assign it back, then assign the brush back. Do not assume `unreal.Vector2D`
   matches the returned native struct type. See the exact pattern in the notes.
+- Inspect the actual slot type and editor properties before using convenience
+  setters. R34's StackBoxSlot exposed padding/alignment properties but no
+  `set_padding` method; resume retained partial edits rather than replaying.
 - Keep player-specific subscriptions, widget instances, material instances,
   camera leases and presentation state separate. Cancel owned listeners and
   release owned state on hide, replacement and player departure. Use a
@@ -83,6 +86,13 @@ receipt and retained operation handle before retrying. Poll the existing build
 or upload; never dispatch a second one just because the socket returned early.
 Release transient Python UObject references after an inspection while keeping
 only the runner's explicit unfinished async handles. Do not clear peer state.
+
+For Scene Graph prefab editor work, read
+[native prefab limitations](references/native-prefab-limitations.md) before
+applying entity component APIs. Generic Blueprint ObjectTools resolves a CDO;
+a saved empty prefab or valid handle does not prove preview-root authoring.
+The bundled metadata inspector requires an actual editor object returned by an
+existing verified tool; it does not resolve numeric editor IDs or edit entities.
 
 ## Report evidence separately
 
