@@ -73,6 +73,38 @@ its runtime hierarchy, rendering, alignment, actions and cleanup were still
 unverified. Keep those acceptance steps separate and use current exported
 types, rather than copying these project-specific class names into another island.
 
+### Engine-added tag backing and component provenance
+
+R41 module 1979's controlled runtime snapshots at 2026-10-03 13:32:13 UTC
+showed root components **4 -> 5** and lid components **3 -> 4**, with only
+`AddTag` between each node's snapshots. The opaque `ToDiagnostic` output named
+the additional object `tag_component`. The exact body/lid meshes, interaction
+owner, inspect metadata, movement component and expected tags were present;
+the strict allowlist still rejected the unknown component before attachment.
+This established tag backing in those controlled fresh instances, not the
+cause of the earlier saved prefab's missing contents or working interaction.
+
+R42 handles that backing object through component **identity provenance**
+around each controlled `AddTag`, rather than a private type cast or parsed
+diagnostic name: require a singleton added component, its owning `Entity`, and
+current membership in that entity's component list. Accept only that captured
+backing object alongside the explicit factory's known components; retain
+rejection of unrelated extras.
+Diagnostic strings remain observations, not a stable type/API contract. R42
+compiled with **0 errors and 72 warnings**. In module 1980, the controlled
+instance was admitted and attached at 2026-10-03 13:51:57.288 UTC. Its shared
+world card showed Open/Inspect/Search. Local E selection executed Open at
+13:54:15.018, routed the canonical Search tag-driven handler at 13:54:15.104,
+and visibly lifted the lid while the body stayed stationary. The 180-second
+expiry removed the owned fixture and card at 13:54:57.342.
+
+This was partial runtime proof: Down focus remained on Open in two observed
+attempts, and the lid stayed raised beyond its configured eight-second
+auto-close. Inspect, explicit Close and cancellation were not accepted; the
+player-height fixture placement was not a ground solve. Do not report full
+interaction/lifecycle acceptance or repair of the saved prefab. Its missing
+contents' historical cause remains unknown.
+
 ## Read-only metadata observer
 
 `scripts/inspect_actual_prefab_editor_metadata.py` is an inert-on-import helper

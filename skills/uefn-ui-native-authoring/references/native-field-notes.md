@@ -72,6 +72,13 @@ not use wrapper addresses to count bindings or compare pre/post-mutation IDs.
 The offline auditor reads `BindingId` from native export text; it does not use
 receipt `idText` wrapper descriptions as identity.
 
+The same identity-versus-description distinction matters for runtime
+components. R41 isolated one engine-added backing component per fresh entity
+across `AddTag` snapshots; its diagnostic name did not establish a public cast.
+R42 captured the singleton component's identity, owning entity and current
+membership instead. See [the bounded prefab observations and partial runtime
+proof](native-prefab-limitations.md#engine-added-tag-backing-and-component-provenance).
+
 Write a detached receipt **before** the first native mutation, containing the
 asset, preimage location/hash, original fields, exported bindings/IDs, requested
 changes, and `compiled=false`, `saved=false`, `runtime_verified=false`. Update
@@ -115,6 +122,24 @@ image.set_editor_property('brush', brush)
 This preserves the actual native type returned by the installed build. It does
 not justify manufacturing a guessed deprecated struct or replacing unrelated
 brush properties. Check readback, compile and runtime size afterward.
+
+## HUD fill geometry versus static color paths
+
+R41's read-only `r41-hud-fill-declarations.json` inspected saved SDF and
+segmented-bar declarations and function producers. It observed no dirty-state
+delta; protected usage links and runtime material/GPU output were not observed.
+A normalized UV-plane fill threshold is not the fraction of a shaped icon's
+visible area. Correlate the fill mask, texture bounds and actual runtime phases
+before treating a solid-looking icon as a broken progress value.
+
+The retained graph readback showed `FillColor2/StrokeColor` contributing to
+gradient/stroke paths. The Minimal animator wrote `FillColor1` and `BarColor`,
+while that second endpoint remained statically authored. A surviving outline
+or gradient endpoint can affect appearance at low/empty fill; this did not
+prove the cause of the observed amber icons. Neither the bounded graph nor
+still captures justified changing fill direction or alpha. Do not invent a
+Verse setter for a parameter absent from the current generated contract, or
+change a shared shader to turn this observation into an assumed fix.
 
 ## Slot properties and retained layout continuation
 
