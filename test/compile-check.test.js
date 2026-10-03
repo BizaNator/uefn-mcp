@@ -119,6 +119,17 @@ describe('summarizeCompileCheck', () => {
     assert.match(out.error, /Daily limit/);
   });
 
+  it('surfaces the MCP isError content, e.g. a rejected timeout', () => {
+    const out = summarizeCompileCheck({
+      ok: false,
+      remote: true,
+      error: 'hosted MCP tool returned isError',
+      result: { content: [{ type: 'text', text: 'Invalid arguments for tool compile_check: timeout: Too small' }] },
+    });
+    assert.equal(out.ok, false);
+    assert.match(out.error, /isError: Invalid arguments .*timeout/);
+  });
+
   it('passes through a transport or sign-in failure', () => {
     const out = summarizeCompileCheck({ ok: false, remote: true, error: 'sign in first', hint: 'open browser' });
     assert.equal(out.ok, false);
