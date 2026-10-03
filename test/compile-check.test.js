@@ -1,0 +1,153 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { join, resolve } from 'path';
+import {
+  COMPILE_CHECK_KINDS,
+  COMPILE_CHECK_TIMEOUT_MS,
+  HOSTED_COMPILE_CHECK_TOOL,
+  MAX_COMPILE_CHECK_PATHS,
+  buildCompileCheckArgs,
+  projectRootFrom,
+  runCompileCheck,
+  summarizeCompileCheck,
+} from '../src/compile-check.js';
+
+function hostedEnvelope(payload, ok = true) {
+  return {
+    ok,
+    remote: true,
+    tool: 'compile_check',
+    result: { content: [{ type: 'text', text: JSON.stringify(payload) }] },
+  };
+}
+
+describe('projectRootFrom', () => {
+  it('accepts a folder or a .uefnproject path', () => {
+    assert.equal(projectRootFrom('C:\\VerseIsland\\projects\\VIC'), 'C:\\VerseIsland\\projects\\VIC');
+    assert.equal(projectRootFrom('C:\\VerseIsland\\projects\\VIC\\VIC.uefnproject'), 'C:\\VerseIsland\\projects\\VIC');
+    assert.equal(projectRootFrom(''), '');
+    assert.equal(projectRootFrom(undefined), '');
+  });
+});
+
+describe('buildCompileCheckArgs', () => {
+  it('sends a single source as-is', async () => {
+    const args = await buildCompileCheckArgs({ source: 'x := 1\n' });
+    assert.deepEqual(args, { source: 'x := 1\n' });
+  });
+
+  it('reads paths[] relative to the project root and keeps forward-slash paths', async () => {
+    const root = resolve('C:/island');
+    const seen = [];
+    const args = await buildCompileCheckArgs(
+      { paths: ['Content/Verse/door.verse', join(root, 'Content', 'Verse', 'util.verse')], kind: 'MODULE', timeout: 60.9 },
+      {
+        projectRoot: root,
+        readFileImpl: async (abs) => {
+          seen.push(abs);
+          return `// ${abs}\n`;
+        },
+      },
+    );
+    assert.equal(seen.length, 2);
+    assert.deepEqual(args.files.map((f) => f.path), ['Content/Verse/door.verse', 'Content/Verse/util.verse']);
+    assert.match(args.files[0].source, /door\.verse/);
+    assert.equal(args.kind, 'module');
+    assert.equal(args.timeout, 60);
+    assert.equal(args.source, undefined);
+  });
+
+  it('falls back to the basename for a file outside the project root', async () => {
+    const args = await buildCompileCheckArgs(
+      { paths: [resolve('C:/elsewhere/thing.verse')] },
+      { projectRoot: resolve('C:/island'), readFileImpl: async () => 'a' },
+    );
+    assert.deepEqual(args.files.map((f) => f.path), ['thing.verse']);
+  });
+
+  it('rejects non-verse paths, empty input, bad kinds, and too many files', async () => {
+    await assert.rejects(buildCompileCheckArgs({ paths: ['notes.md'] }, { readFileImpl: async () => 'a' }), /not a \.verse file/);
+    await assert.rejects(buildCompileCheckArgs({}), /needs source/);
+    await assert.rejects(buildCompileCheckArgs({ source: 'a', kind: 'full-build' }), /not one of/);
+    await assert.rejects(buildCompileCheckArgs({ files: [{ path: 'a.verse', source: '' }] }), /has no source/);
+    const many = Array.from({ length: MAX_COMPILE_CHECK_PATHS + 1 }, (_, i) => `f${i}.verse`);
+    await assert.rejects(buildCompileCheckArgs({ paths: many }, { readFileImpl: async () => 'a' }), /limit is/);
+    assert.ok(!COMPILE_CHECK_KINDS.includes('full-build'));
+  });
+});
+
+describe('summarizeCompileCheck', () => {
+  it('unwraps a failing verdict as ok:true passed:false with the errors', () => {
+    const out = summarizeCompileCheck(hostedEnvelope({
+      tool: 'compile_check',
+      tier: 'free',
+      result: {
+        job_id: 'j1',
+        passed: false,
+        numErrors: 1,
+        numWarnings: 0,
+        errors: [{ code: '3506', file: 'snippet.verse', line: 4, col: 9, message: 'Unknown identifier' }],
+        message: '1 error',
+        files: ['snippet.verse'],
+        kind: 'snippet',
+        elapsed_ms: 11700,
+        guidance: 'fix it',
+      },
+      usage: { remaining: 59, limit: 60 },
+    }));
+    assert.equal(out.ok, true);
+    assert.equal(out.passed, false);
+    assert.equal(out.numErrors, 1);
+    assert.equal(out.errors[0].code, '3506');
+    assert.equal(out.source, 'verse-lsp');
+    assert.equal(out.frontEndOnly, true);
+    assert.deepEqual(out.usage, { remaining: 59, limit: 60 });
+    assert.equal(out.tier, 'free');
+  });
+
+  it('unwraps a clean verdict', () => {
+    const out = summarizeCompileCheck(hostedEnvelope({ tool: 'compile_check', tier: 'pro', result: { passed: true, numErrors: 0, errors: [] } }));
+    assert.equal(out.ok, true);
+    assert.equal(out.passed, true);
+    assert.equal(out.numErrors, 0);
+  });
+
+  it('surfaces a hosted error payload (quota, tier, infra) as ok:false', () => {
+    const out = summarizeCompileCheck(hostedEnvelope({ error: { code: 'rate_limited', message: 'Daily limit reached.' } }));
+    assert.equal(out.ok, false);
+    assert.equal(out.code, 'rate_limited');
+    assert.match(out.error, /Daily limit/);
+  });
+
+  it('passes through a transport or sign-in failure', () => {
+    const out = summarizeCompileCheck({ ok: false, remote: true, error: 'sign in first', hint: 'open browser' });
+    assert.equal(out.ok, false);
+    assert.equal(out.error, 'sign in first');
+    assert.equal(out.hint, 'open browser');
+    assert.equal(summarizeCompileCheck(null).ok, false);
+    assert.match(summarizeCompileCheck({ ok: true, result: { content: [{ type: 'text', text: 'not json' }] } }).error, /no JSON verdict/);
+  });
+});
+
+describe('runCompileCheck', () => {
+  it('calls the hosted compile_check with the built args and a long timeout', async () => {
+    const calls = [];
+    const out = await runCompileCheck(
+      { source: 'bad := \n' },
+      {
+        callHosted: async (tool, args, opts) => {
+          calls.push({ tool, args, opts });
+          return hostedEnvelope({ tool, tier: 'free', result: { passed: false, numErrors: 2, errors: [{}, {}] } });
+        },
+      },
+    );
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].tool, HOSTED_COMPILE_CHECK_TOOL);
+    assert.deepEqual(calls[0].args, { source: 'bad := \n' });
+    assert.equal(calls[0].opts.timeoutMs, COMPILE_CHECK_TIMEOUT_MS);
+    assert.equal(out.ok, true);
+    assert.equal(out.passed, false);
+    assert.equal(out.numErrors, 2);
+    assert.deepEqual(out.sent, { files: ['snippet.verse'], kind: 'snippet' });
+  });
+});

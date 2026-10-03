@@ -83,6 +83,7 @@ import {
   reindexDigestsAfterCompile,
 } from './digest-db.js';
 import { searchHostedKb, callHostedMcp, hostedHintsForCompileErrors } from './hosted-mcp-client.js';
+import { COMPILE_CHECK_KINDS, projectRootFrom, runCompileCheck } from './compile-check.js';
 import { clientStatus } from './client-status.js';
 import { completeOnboarding } from './onboarding.js';
 import { launchEditor } from './launch-editor.js';
@@ -474,7 +475,15 @@ server.tool(
       return { content: [{ type: 'text', text: JSON.stringify(out, null, 2) }] };
     } catch (err) {
       return {
-        content: [{ type: 'text', text: JSON.stringify({ error: err.message, preSave }, null, 2) }],
+        content: [{
+          type: 'text',
+          text: JSON.stringify({
+            error: err.message,
+            preSave,
+            // VISL-484: a dead editor is not the end of the road for a source check.
+            hint: 'If the editor is not running, compile_check sends the source to the hosted compiler front end (no editor needed).',
+          }, null, 2),
+        }],
         isError: true,
       };
     } finally {
@@ -1442,6 +1451,29 @@ server.tool(
   async ({ tool, args }) => {
     const result = await callHostedMcp(tool, args || {});
     return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }], isError: !result.ok };
+  }
+);
+
+server.tool(
+  'compile_check',
+  'CLIENT -> HOSTED: real Verse compiler verdict WITHOUT the editor (VISL-484). Sends source, files[{path,source}], or local .verse files via paths[] (relative to UEFN_PROJECT_PATH or absolute) to the hosted uefnmcp.com compile_check, which runs Epic verse-lsp against the current Fortnite digests in the cloud and answers in about 10 s with passed / numErrors / errors[{code,file,line,col,message}]. Use it on a machine with no UEFN (iPad, claude.ai, plain Claude Code), or before compile_project to catch errors cheaply. Front end only: no asset reflection, no device bindings, no island build and never a full build - compile_project does that. Metered on your uefnmcp account. First hosted call signs in via the system browser.',
+  {
+    source: z.string().optional().describe('One Verse file to check (sent as snippet.verse)'),
+    files: z.array(z.object({ path: z.string(), source: z.string() })).optional().describe('Several files checked together as one package'),
+    paths: z.array(z.string()).optional().describe('Local .verse files to read and send; relative to UEFN_PROJECT_PATH or absolute'),
+    kind: z.enum([...COMPILE_CHECK_KINDS]).optional().describe('snippet | module | lesson | forge | mcp-generation (never a full build)'),
+    timeout: z.number().optional().describe('Seconds the hosted compiler may take (15-120, default 90)'),
+  },
+  async ({ source, files, paths, kind, timeout }) => {
+    try {
+      const result = await runCompileCheck(
+        { source, files, paths, kind, timeout },
+        { projectRoot: projectRootFrom(process.env.UEFN_PROJECT_PATH) },
+      );
+      return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }], isError: !result.ok };
+    } catch (err) {
+      return { content: [{ type: 'text', text: JSON.stringify({ ok: false, error: err.message }, null, 2) }], isError: true };
+    }
   }
 );
 

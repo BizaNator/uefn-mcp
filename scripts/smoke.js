@@ -76,6 +76,7 @@ const EXPECTED_TOOLS = [
   'get_session_diagnostics',
   'get_log_tail',
   'compile_project',
+  'compile_check',
   'push_verse_changes',
   'run_editor_python',
   'list_level_actors',
