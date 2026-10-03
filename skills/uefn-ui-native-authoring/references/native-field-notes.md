@@ -281,6 +281,57 @@ evidence produces a warning; it is not a broken-binding finding. The tool does
 not validate that a source field exists in a different receipt, infer widget
 semantics, validate publishing, run a build, or establish runtime acceptance.
 
+## Editable-reference readback depends on the field type
+
+`GetDeviceProperties(..., [field])` is not a universal binding verifier. For
+native creative-device references such as `trigger_device`, its `refPath` can
+identify the field's instanced wrapper; the actual actor assignment is the
+wrapper's `savedActor`. Preserve that independent readback before crediting
+a native binding or changing it.
+
+For a custom Verse device reference, the same call can return the actual
+inner Verse instance on a different placed actor. EROS's retained
+`r37-catalog-world-devices.json` records `interaction controller.TagController`
+pointing to `Verse-Scripts-TagSystem-tag_controller_0` inside the separately
+listed `tag controller` actor. That custom instance has no `savedActor`.
+An inspector must classify the resolved object before querying native-wrapper
+properties; a missing native property is not proof that the custom reference
+is broken.
+
+The parent's subsequent exact read-only R37 inspection succeeded in the live
+EROS editor: the resolved class was
+`/CityOfBrains/_Verse.Verse-Scripts-TagSystem-tag_controller`, its actual outer
+actor was labeled `tag controller`, and that actor was both in the loaded
+actor list and distinct from `interaction controller`. The two-object outer
+chain was observed with `get_outer`; `savedActor_applicable=false`, `bound=null`
+and `binding_verified=false` correctly retained the limited evidence scope.
+This verifies the custom-instance inspector path in that build, not custom
+binding mutation, field-type compatibility or gameplay behavior.
+
+`inspect_verse_editable_reference` now preserves native-wrapper readback and
+reports custom Verse object/class identity, a bounded outer chain, and whether
+the discovered actor is in the current loaded actor list and differs from the
+source device. It uses the documented read-only
+[`Object.get_outer`](https://dev.epicgames.com/documentation/en-us/unreal-engine/python-api/class/_ObjectBase?application_version=5.6)
+method and `isinstance(..., unreal.Actor)`, without walking class inheritance,
+loading assets, saving, or touching Scene Graph entity hierarchy. Generated
+class-path naming provides the classification; it is not a subclass assertion.
+Unavailable/failed/cyclic/overlong outer traversal is reported explicitly.
+
+For custom, stale or unknown reference objects, `bound` remains null and
+`binding_verified` is false. Even a resolved instance on another placed actor
+is identity evidence, not independent field-type/binding or runtime proof.
+Native `savedActor` read failures still propagate rather than falling back to
+custom metadata. The write binder is unchanged and still handles validated
+native wrappers only; this inspector extension does not add a custom binder.
+
+Do not assume `unreal.Class` exposes `get_super_class`. A separate R37 registrar
+recipe failed on that missing method in the EROS editor, matching the existing
+native binder's documented restriction. Report an unavailable class-relationship
+check rather than guessing another traversal getter or silently substituting
+class-path equality for subclass validation. The inspector's generated class
+path classification and UObject outer chain make no inheritance claim.
+
 ## Provenance for maintainers
 
 Original source/readback evidence used to prepare these notes:
@@ -293,6 +344,10 @@ Original source/readback evidence used to prepare these notes:
   native action/class/property readbacks.
 - EROS `r29-reaction-native.json.error.json`: exact native type failure.
 - EROS `r30-world-face-bindings-readonly.json`: valid head/eye brush pins.
+- EROS `r37-catalog-world-devices.json`: a custom Verse editable reference
+  resolves to an instance on a different existing placed actor.
+- EROS `r37-custom-reference-output.txt`: the parent-executed read-only custom
+  reference classification and actual outer-actor traversal succeeded.
 - Root R31 readback `r31-menu-native-build.json`: explicit apply+poll returns
   retained build completion (zero errors, 72 warnings); no duplicate dispatch.
 - EROS `r33-settings-partial.json`, `r33-settings-finished.json` and corrected

@@ -905,9 +905,10 @@ server.tool(
 // Tool: inspect_verse_editable_reference  (read-only)
 server.tool(
   'inspect_verse_editable_reference',
-  'Read what a Verse @editable OBJECT REFERENCE is actually bound to on a placed device. '
-  + 'Resolves the instanced wrapper subobject and reports its savedActor. Read-only. '
-  + 'Use this rather than GetDeviceProperties, which returns the PROPERTY OWN refPath, not the target.',
+  'CLIENT: inspect a Verse @editable OBJECT REFERENCE on a placed device. Read-only. '
+  + 'Native creative-device wrappers report savedActor binding readback. Custom Verse instances '
+  + 'report resolved object/class and bounded outer-actor evidence without claiming a verified binding. '
+  + 'GetDeviceProperties refPath is type-dependent; it is not by itself native-wrapper binding proof.',
   {
     field: z.string().describe('camelCase @editable name, e.g. "deviceClipTrigger"'),
     deviceLabel: z.string().optional().describe('Actor label of the placed Verse device (or use devicePath)'),

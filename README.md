@@ -36,6 +36,7 @@ Every MCP tool, skill, and `client/` script is classified here. **CLIENT** stays
 | `push_verse_changes` | CLIENT | Hot-reload via `:1962` |
 | `run_editor_python` | CLIENT | In-editor `unreal` API via relay |
 | `list_level_actors` `get_actor_details` `get_scene_graph` | CLIENT | Scene inspect |
+| `inspect_verse_editable_reference` | CLIENT | Read-only native `savedActor` binding readback, or custom Verse instance/class/outer-actor evidence. Custom observations do not claim verified binding or runtime behavior. |
 | `get_selected_actors` `select_actors` `focus_selected` `look_at` | CLIENT | What's picked / frame the shot |
 | `list_device_classes` `place_device` `list_verse_devices` `place_verse_device` `spawn_actor_class` `delete_actor` `delete_actors` | CLIENT | Place Fortnite devices, Verse creative_device (VerseDevice_C via spawn_actor_from_object), lights, cameras; remove |
 | `set_actor_transform` `get_actor_properties` `set_actor_property` `set_actor_properties` | CLIENT | Move and tweak placed actors |
