@@ -302,7 +302,8 @@ _launch_cu_bridge()
 
 # --- 3. Ensure the session-control editor keybinds exist ----------------------
 # session_control (uefn-mcp) drives the playtest lifecycle via editor hotkeys;
-# UEFN only ships F5 (Refresh Session) + F6 (Push Verse Only), so the remaining
+# Do not assume F5 means Refresh Session: it can be MainFrame.SyncContent.
+# Verify current bindings; the following additional
 # chords are installed into the EDITOR-WIDE default keybindings ini. Idempotent:
 # existing CommandName entries are never touched, so user rebinds are respected.
 # Bindings load at editor START, so entries added here take effect on the NEXT

@@ -8,14 +8,19 @@ coordinates unreliable in practice (2026-07-24 CCA session).
 
 ## One-time editor setup
 
-UEFN ships keybinds for only two session commands. Bind the rest once:
+Verify every chord in the running editor. Refresh Session has no assumed default:
+F5 was observed as `MainFrame.SyncContent` in 42.30, triggering Perforce sync and
+a reload of 30,170 packages. The client therefore sends no default refresh chord.
+Explicit overrides matching a configured Sync Content chord are also rejected.
+This file check is a conflict guard; it cannot prove the editor has loaded a new
+binding or that a session action completed. Bind commands once:
 **UEFN → Edit → Editor Preferences → Keyboard Shortcuts**, search the command name,
 assign the chord:
 
 | Command (search for)            | Chord to assign  | session_control action / tool        |
 |---------------------------------|------------------|--------------------------------------|
-| Refresh Session                 | F5 *(shipped)*   | `refresh_session`                    |
-| Push Verse Only                 | F6 *(shipped)*   | `push_verse_only`                    |
+| Refresh Session                 | Verify; no default | `refresh_session`                 |
+| Push Verse Only                 | F6 (verify)     | `push_verse_only`                    |
 | Push Changes                    | Ctrl+Alt+F7      | `push_changes`                       |
 | Teleport Player To Viewport     | Ctrl+Alt+F8      | `teleport_player_to_viewport`        |
 | Launch Session                  | Ctrl+Alt+F9      | `launch_session`                     |
