@@ -1,0 +1,199 @@
+# Native widget authoring field notes
+
+These original CLIENT notes come from retained City UI work on EROS, with
+Fortnite/UEFN **42.30 CL58557680**. They describe observed native contracts and
+bounded diagnostics; discover and verify them again on another engine build.
+They do not copy the hosted UI skill or require the City project's paths.
+
+## Saved conversion pins carry the actual input bindings
+
+The current native inspection pattern used in the retained recipes is:
+
+```python
+mvvm = unreal.get_default_object(unreal.MVVMToolset)
+bindings = mvvm.call_method('ListWidgetViewBindings', args=(bp,))
+for binding in bindings:
+    exported = binding.export_text()
+    conversion = binding.get_editor_property('conversion')
+    function = conversion.get_editor_property('source_to_destination_conversion')
+    pins = [] if not function else [
+        pin.export_text() for pin in function.get_editor_property('saved_pins')
+    ]
+```
+
+This is an observed editor-Python API pattern, not a promise that every future
+client exposes these classes. Run it only through the existing discovered
+editor integration when needed; the bundled script instead reads prior JSON.
+`VerseFieldsToolset.ListVerseFields(bp)` was used alongside this readback to
+check exact field names, types and defaults.
+
+The R30 world face receipt contains a valid head brush conversion:
+
+| Readback item | Observed value |
+| --- | --- |
+| Destination | `CityHead.Brush` |
+| Outer source | `Source=None`, empty `Paths` |
+| Direction | `OneWayToDestination` |
+| Binding | `bEnabled=True`, `bCompile=True` |
+| Conversion `Material` pin | `PortraitHead`, `Source=SelfContext`, `Status=Valid` |
+| Conversion width/height pins | no field path, `Status=Valid` |
+
+The outer source is empty because the function has its own inputs. Do not
+repair it merely to make that path nonempty. Inspect the saved pin binding and
+expected semantic field. R21 VoiceStatus visibility readback instead had a
+valid `bIsVisible` pin bound to `IsPlayingAudio`; validity alone cannot tell
+whether a design wanted that field or `ShowActionWidget`.
+
+Readback proves the saved graph contract. R30 FaceUI lips/brows remained frozen
+in the owner's world playtest despite valid head/eye material pins. Diagnose
+the runtime material instance and update path separately; do not claim the
+native receipt proves animated materials propagate to the world renderer.
+
+## Preserve the native Slate brush struct type
+
+The R29 reaction authoring recipe attempted:
+
+```python
+brush.set_editor_property('image_size', unreal.Vector2D(32, 32))
+```
+
+The error receipt reports `Cannot nativize 'Vector2D' as
+'DeprecateSlateVector2D'`. The same operation was associated with an editor
+ensure/access violation and required recovery. Python conversion failures can
+therefore be more consequential than an ordinary rejected property write.
+
+The retained recipes use this typed mutation pattern:
+
+```python
+brush = image.get_editor_property('brush')
+size = brush.get_editor_property('image_size')
+size.set_editor_property('x', 32.0)
+size.set_editor_property('y', 32.0)
+brush.set_editor_property('image_size', size)
+image.set_editor_property('brush', brush)
+```
+
+This preserves the actual native type returned by the installed build. It does
+not justify manufacturing a guessed deprecated struct or replacing unrelated
+brush properties. Check readback, compile and runtime size afterward.
+
+## Native actions, modal focus, screen and world UI
+
+The Epic conversation status sample and City copies were read back as
+`/Script/FNE_UILibrary.ActionWidget`, with:
+
+- `enhanced_input_action` pointing to
+  `/CRD_AIPrompt/Orator/IA_PersonaPushToTalk.IA_PersonaPushToTalk`;
+- native `ActionWidgetDisplayType.ICON` and `TEXT` enum members;
+- native visibility and opacity bindings plus ancestor visibility;
+- getters including `get_owning_local_player`, not an editable
+  `owning_player` property in this inspection.
+
+The distinction between an exposed getter and an editable property matters:
+the latter read failed in the actual audit. Do not guess a setter from a name.
+Editor `GetIcon`/preview output without a runtime owning player is insufficient
+evidence that a client glyph can or cannot render.
+
+In the retained R23 layout, changing the conversation screen root from modal
+input `All` to `None` and removing its focus request allowed native Persona
+recording, button animation, voice and replies to work in the owner's test.
+R24 separated nonmodal Voice from modal Choices and retained native return
+input. This is a layout-specific accepted fix, not a universal rule that `All`
+can never coexist with Persona. Likewise, `None` plus focus did **not** provide
+the desired cardinal navigation in the floating menu test. Do not promise
+gamepad navigation/free look just from compile or an input-mode enum.
+
+The screen ICON worked while the nested world Persona glyph appeared solid
+white. The R29 world-only TEXT probe was applied and compiled, preserving the
+screen ICON/action; its runtime text result remains unaccepted. Preserve that
+probe state and check actual client rendering before another change. Do not
+substitute a hardcoded physical button label or touch the working screen path.
+
+Scene Graph presentation filtering identifies recipients; it does not by
+itself establish the same owning-local-player context as a screen widget.
+Check world orientation upright across camera angles, draw size at real
+distance, clipping, tint/opacity, material parameters, action display type,
+and native player input context as separate hypotheses. Each diagnosis should
+change one owned variable and keep a receipt/preimage for comparison.
+
+## Timeout, object lifetime and shared saves
+
+The retained runner states: its relay socket timeout does **not** cancel a
+queued game-thread operation. Recipes write a named JSON receipt and an
+`.error.json` receipt on failure. A native build returns an async handle;
+`is_complete` and its detached diagnostic result determine completion.
+
+The runner preserves one unfinished native build handle, rejects duplicate
+dispatch, and uses an explicit `poll` to consume a completed JSON result. A
+transport timeout does not authorize a replacement build/upload or replay of
+an asset mutation. Inspect receipts and the original operation first. A caller
+receiving no result is different from a proven canceled operation.
+
+For the maintained City runner, the explicit completion poll is:
+
+```text
+python run_city_ui_recipe.py build_city_verse_native.py --apply --ids poll --receipt native-build.json
+```
+
+`build_city_verse_native.py` requires `--apply` even when `--ids poll` is present.
+Omitting it produces an error receipt rather than a completion receipt. The
+correct poll consumes the retained completion; it does not dispatch another
+`BuildAll`. These filenames/options belong to the observed City runner, not a
+new generic uefn-mcp tool API. Use its actual path in the destination project.
+
+Transient recipe namespaces previously retained actors/world/config/export
+objects. A map reload crashed with `World Memory Leaks: 2`; retained refs were
+a plausible contributor, not proven the sole cause of every transient
+`VERSE_DEAD` class warning. A sequential later read found live generated
+classes. The runner now releases its owned transient references in `finally`,
+retaining only explicit unfinished build handles or JSON snapshots. Do not
+force-GC/clear a peer namespace as a generic repair.
+
+Check current ownership before edits and preserve peer dirty work. Scope saves
+to named owned assets; avoid incidental map reloads and blanket saves. Keep
+source changes, native asset changes and map/device changes reviewable. Owner
+authorization governs check-in/push; this skill adds no arbitrary permission
+rule. Check P4/Git conventions in the destination project before adoption.
+
+## Reusable receipt shapes and limits
+
+`scripts/audit_ui_receipts.py` accepts these observed data shapes:
+
+```json
+{"asset":"/Example/Widget", "bindings":[
+  {"binding":"native export_text()", "savedPins":["native pin export_text()"]}
+]}
+```
+
+Legacy `bindings` string arrays and `rows[].pins` grouped exports are supported.
+Action audit `rows[].properties` are summarized without treating a failed probe
+for an unsupported property as proof the asset is broken. Native build receipts
+retain their explicit `complete`, `numErrors`, `numWarnings`, and `ok` state.
+An unsupported/malformed shape fails visibly rather than silently passing.
+
+The parser checks native export-text delimiters/quoted values and pin status.
+It never executes export text. It exposes source fields, destination and pin
+defaults for a human to compare against the desired contract. Missing pin
+evidence produces a warning; it is not a broken-binding finding. The tool does
+not validate that a source field exists in a different receipt, infer widget
+semantics, validate publishing, run a build, or establish runtime acceptance.
+
+## Provenance for maintainers
+
+Original source/readback evidence used to prepare these notes:
+
+- `Verse/Docs/specs/13-city-ui-kit/tools/run_city_ui_recipe.py` and
+  `build_city_verse_native.py`: scoped namespace cleanup and retained build.
+- `inspect_player_card_bindings.py`: native fields/binding export API.
+- `build_voice_card_r27.py`: brush typed mutation and preserved native events.
+- EROS `r21-voice-pins.json`, `r21-voice-action.json`: saved conversion pins,
+  native action/class/property readbacks.
+- EROS `r29-reaction-native.json.error.json`: exact native type failure.
+- EROS `r30-world-face-bindings-readonly.json`: valid head/eye brush pins.
+- Root R31 readback `r31-menu-native-build.json`: explicit apply+poll returns
+  retained build completion (zero errors, 72 warnings); no duplicate dispatch.
+- Crew `CURRENT.md`: separate owner runtime outcomes, recovery and R29 status.
+
+Those project paths are provenance, not runtime dependencies of this package.
+The detached preparation manifest records their hashes and installed client
+baseline; do not install the scratch manifest as part of the skill.
