@@ -13,6 +13,8 @@
 //
 // init_unreal.py and the MCP tool ensure_editor_keybinds write those chords
 // into EditorKeyBindings.ini (idempotent). Bindings load at editor START.
+// The file lives under the ENGINE user dir (UnrealEngine/<M.m>/Saved/Config),
+// not the project one - see keybindsIniPath().
 //
 // full_recook is deliberately NOT exposed: it pops a confirmation dialog (and
 // per the owner, killing the playtest + reloading is the better cycle anyway).
@@ -25,7 +27,7 @@
 import { callBridge } from './cu-bridge-client.js';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { existsSync, readFileSync, writeFileSync, copyFileSync, mkdirSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync, copyFileSync, mkdirSync, readdirSync } from 'node:fs';
 
 const DEFAULT_CHORDS = {
   // shipped UEFN defaults — work without any setup
@@ -41,18 +43,18 @@ const DEFAULT_CHORDS = {
   stop_game: ['ctrl', 'alt', 'f12'],
 };
 
-// Mirrors client/init_unreal.py _ensure_session_keybinds. BindingContext+CommandName
-// pairs verified against UnrealEditorFortnite-Common-Win64-Shipping.dll (42.10):
-// display "Teleport Player To Viewport" → ValkyrieTeleportPlayerViewport.
+// Mirrors client/init_unreal.py _ensure_session_keybinds. Session commands stay
+// on MainFrame (the context the editor already uses for them). Display
+// "Teleport Player To Viewport" → ValkyrieTeleportPlayerViewport under
+// ValkyrieFortniteEditor — the BindingContext the Keyboard Shortcuts UI writes
+// (not ValkyrieFortniteEditorToolbar, and not a MainFrame fallback).
 export const KEYBIND_INSTALL = [
   { ctx: 'MainFrame', cmd: 'PushChanges', key: 'F7' },
   { ctx: 'MainFrame', cmd: 'LaunchSession', key: 'F9' },
   { ctx: 'MainFrame', cmd: 'ExitSession', key: 'F10' },
   { ctx: 'MainFrame', cmd: 'StartGame', key: 'F11' },
   { ctx: 'MainFrame', cmd: 'EndGame', key: 'F12' },
-  // toolbar context is the one the command is registered on; MainFrame is a fallback
-  { ctx: 'ValkyrieFortniteEditorToolbar', cmd: 'ValkyrieTeleportPlayerViewport', key: 'F8' },
-  { ctx: 'MainFrame', cmd: 'ValkyrieTeleportPlayerViewport', key: 'F8' },
+  { ctx: 'ValkyrieFortniteEditor', cmd: 'ValkyrieTeleportPlayerViewport', key: 'F8' },
 ];
 
 function chords() {
@@ -73,9 +75,78 @@ function chords() {
 
 export const SESSION_ACTIONS = Object.keys(DEFAULT_CHORDS);
 
-export function keybindsIniPath() {
-  const local = process.env.LOCALAPPDATA || join(homedir(), 'AppData', 'Local');
-  return join(local, 'UnrealEditorFortnite', 'Saved', 'Config', 'WindowsEditor', 'EditorKeyBindings.ini');
+const DEFAULT_EDITOR_EXE =
+  'C:\\Program Files\\Epic Games\\Fortnite\\FortniteGame\\Binaries\\Win64\\UnrealEditorFortnite-Win64-Shipping.exe';
+const INI_TAIL = ['Saved', 'Config', 'WindowsEditor', 'EditorKeyBindings.ini'];
+// Rows only a Fortnite/UEFN editor would have written. Used to pick the right
+// UnrealEngine/<M.m>/ folder when several engine versions have run on the box.
+const UEFN_MARKERS = ['FortniteEditorCommands', 'Valkyrie', 'SyncContent', 'LaunchSession'];
+
+/**
+ * "<Major>.<Minor>" of the installed UEFN editor, from Engine/Build/Build.version
+ * next to the editor exe. null when the install (or the file) is not there.
+ */
+export function engineVersionFromInstall(editorExe = DEFAULT_EDITOR_EXE) {
+  try {
+    // <Fortnite>/FortniteGame/Binaries/Win64/<exe> -> <Fortnite>/Engine/Build/Build.version
+    const install = dirname(dirname(dirname(dirname(editorExe))));
+    const bv = join(install, 'Engine', 'Build', 'Build.version');
+    if (!existsSync(bv)) return null;
+    const j = JSON.parse(readFileSync(bv, 'utf8'));
+    if (Number.isInteger(j.MajorVersion) && Number.isInteger(j.MinorVersion)) {
+      return `${j.MajorVersion}.${j.MinorVersion}`;
+    }
+  } catch {
+    // unreadable install: fall through to the on-disk scan
+  }
+  return null;
+}
+
+/**
+ * Where UEFN actually reads user keybinds from.
+ *
+ * NOT %LOCALAPPDATA%\UnrealEditorFortnite\Saved\Config\... (the project's
+ * generated-config dir, where EditorPerProjectUserSettings.ini lives). Editor-wide
+ * keybinds go to the ENGINE user dir: %LOCALAPPDATA%\UnrealEngine\<Major.Minor>\
+ * Saved\Config\WindowsEditor\EditorKeyBindings.ini. Measured 2026-09-12 on a
+ * 42.10 (UE 6.0) editor: unreal.Paths.engine_saved_dir() = .../UnrealEngine/6.0/Saved/,
+ * the file there carried the chords the Keyboard Shortcuts UI had just written, and
+ * the UnrealEditorFortnite path did not exist at all - so the old writer created a
+ * file nothing ever read.
+ *
+ * Resolution order:
+ *   1. UEFN_KEYBINDINGS_INI (explicit override)
+ *   2. UnrealEngine/<M.m> from the installed editor's Build.version
+ *   3. scan UnrealEngine/<M.m>/ folders: prefer one whose ini already has UEFN rows,
+ *      else the highest version present
+ *   4. legacy UnrealEditorFortnite path (kept so an old file is still found)
+ */
+export function keybindsIniPath({ localAppData, editorExe, env = process.env } = {}) {
+  if (env.UEFN_KEYBINDINGS_INI) return env.UEFN_KEYBINDINGS_INI;
+  const local = localAppData || env.LOCALAPPDATA || join(homedir(), 'AppData', 'Local');
+  const ver = engineVersionFromInstall(editorExe || env.UEFN_EDITOR_EXE || DEFAULT_EDITOR_EXE);
+  if (ver) return join(local, 'UnrealEngine', ver, ...INI_TAIL);
+  const root = join(local, 'UnrealEngine');
+  let versions = [];
+  try {
+    versions = readdirSync(root).filter((d) => /^\d+\.\d+$/.test(d));
+  } catch {
+    versions = [];
+  }
+  const numeric = (v) => v.split('.').map(Number);
+  versions.sort((a, b) => {
+    const [am, an] = numeric(a);
+    const [bm, bn] = numeric(b);
+    return bm - am || bn - an;
+  });
+  for (const v of versions) {
+    const ini = join(root, v, ...INI_TAIL);
+    if (!existsSync(ini)) continue;
+    const text = readFileSync(ini, 'utf8');
+    if (UEFN_MARKERS.some((m) => text.includes(m))) return ini;
+  }
+  if (versions.length) return join(root, versions[0], ...INI_TAIL);
+  return join(local, 'UnrealEditorFortnite', ...INI_TAIL);
 }
 
 function chordLine(ctx, cmd, idx, ctrl, alt, key) {
@@ -96,7 +167,9 @@ function chordLine(ctx, cmd, idx, ctrl, alt, key) {
 
 /**
  * Merge default session/teleport chords into EditorKeyBindings.ini. Idempotent:
- * existing BindingContext+CommandName rows are never overwritten.
+ * an existing BindingContext+CommandName row is left alone (match that pair,
+ * not the chord). A Teleport row already under ValkyrieFortniteEditor is not
+ * duplicated; the same command under another context does not count.
  * @param {{ iniPath?: string }} [opts]
  */
 export function ensureEditorKeybinds({ iniPath } = {}) {

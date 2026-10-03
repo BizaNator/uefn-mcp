@@ -303,18 +303,52 @@ _launch_cu_bridge()
 # --- 3. Ensure the session-control editor keybinds exist ----------------------
 # session_control (uefn-mcp) drives the playtest lifecycle via editor hotkeys;
 # UEFN only ships F5 (Refresh Session) + F6 (Push Verse Only), so the remaining
-# chords are installed into the EDITOR-WIDE default keybindings ini. Idempotent:
+# chords are installed into the EDITOR-WIDE keybindings ini under the engine user
+# dir (UnrealEngine/<M.m>/Saved/Config) - see _keybinds_ini_path(). Idempotent:
 # existing CommandName entries are never touched, so user rebinds are respected.
 # Bindings load at editor START, so entries added here take effect on the NEXT
 # bounce — we only log when something was actually added.
 # Chord table mirrors docs/SESSION-HOTKEYS.md and src/session-control.js.
+def _keybinds_ini_path():
+    """Where THIS editor reads user keybinds from.
+
+    Editor-wide keybinds live under the ENGINE user dir
+    (%LOCALAPPDATA%/UnrealEngine/<Major.Minor>/Saved/Config/WindowsEditor/), not the
+    project generated-config dir (%LOCALAPPDATA%/UnrealEditorFortnite/...). Measured
+    2026-09-12 on 42.10 / UE 6.0: unreal.Paths.engine_saved_dir() is
+    .../UnrealEngine/6.0/Saved/ and the ini there held the chords the Keyboard
+    Shortcuts UI had just saved; the UnrealEditorFortnite path did not exist. The
+    previous hard-coded path created a file the editor never read.
+
+    Order: UEFN_KEYBINDINGS_INI override -> Paths.engine_saved_dir() -> engine
+    version string -> legacy path.
+    """
+    override = os.environ.get("UEFN_KEYBINDINGS_INI")
+    if override:
+        return override
+    local = os.environ.get("LOCALAPPDATA", "")
+    tail = ("Config", "WindowsEditor", "EditorKeyBindings.ini")
+    try:
+        import unreal
+        saved = unreal.Paths.engine_saved_dir()          # .../UnrealEngine/<M.m>/Saved/
+        if saved:
+            return os.path.join(os.path.normpath(saved), *tail)
+    except Exception:
+        pass
+    try:
+        import unreal
+        ver = unreal.SystemLibrary.get_engine_version()   # "6.0.0-57819926+++Fortnite+Release-42.10"
+        mm = ".".join(ver.split(".")[:2])
+        if mm:
+            return os.path.join(local, "UnrealEngine", mm, "Saved", *tail)
+    except Exception:
+        pass
+    return os.path.join(local, "UnrealEditorFortnite", "Saved", *tail)
+
+
 def _ensure_session_keybinds():
     try:
-        ini = os.path.join(
-            os.environ.get("LOCALAPPDATA", ""),
-            "UnrealEditorFortnite", "Saved", "Config", "WindowsEditor",
-            "EditorKeyBindings.ini",
-        )
+        ini = _keybinds_ini_path()
         bak = ini + ".bak-pre-session-hotkeys"
         if not os.path.exists(ini):
             if os.path.exists(bak):
@@ -328,19 +362,18 @@ def _ensure_session_keybinds():
                 print("init_unreal: created empty EditorKeyBindings.ini")
         Q = "~Quote~"
         # (BindingContext, CommandName, Key) — all Ctrl+Alt chords.
-        # Session cmds: MainFrame (verified 41.20). Teleport Player To Viewport:
-        # ValkyrieTeleportPlayerViewport (verified 42.10 Common DLL) — toolbar
-        # context plus MainFrame fallback. Skip on BindingContext+CommandName
-        # pair (not CommandName alone) so the MainFrame fallback still installs
-        # when only the toolbar row exists.
+        # Session cmds stay on MainFrame. Teleport Player To Viewport:
+        # ValkyrieTeleportPlayerViewport under ValkyrieFortniteEditor — the
+        # BindingContext the Keyboard Shortcuts UI writes. Skip when that
+        # BindingContext+CommandName pair already exists (not chord alone, and
+        # not the same command under another context).
         binds = [
             ("MainFrame", "PushChanges",   "F7"),
             ("MainFrame", "LaunchSession", "F9"),
             ("MainFrame", "ExitSession",   "F10"),
             ("MainFrame", "StartGame",     "F11"),
             ("MainFrame", "EndGame",       "F12"),
-            ("ValkyrieFortniteEditorToolbar", "ValkyrieTeleportPlayerViewport", "F8"),
-            ("MainFrame", "ValkyrieTeleportPlayerViewport", "F8"),
+            ("ValkyrieFortniteEditor", "ValkyrieTeleportPlayerViewport", "F8"),
         ]
 
         def entry(ctx, cmd, idx, ctrl, alt, key):
