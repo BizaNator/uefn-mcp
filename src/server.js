@@ -97,6 +97,7 @@ import { runP4 } from './p4.js';
 import { writeProjectDoc } from './write-project-doc.js';
 import { prepareFabSource } from './prepare-fab-source.js';
 import { buildConvertMeshToVcol } from './vcol-convert.js';
+import { optimizeAudio, audioToMidi } from './audio-convert.js';
 import { authorSceneGraphEntities } from './scene-graph-author.js';
 import { EpicMcpClient } from './epic-mcp-client.js';
 
@@ -237,7 +238,7 @@ inventing Python:
   get_skill FIRST (sign-in once via browser).
 - Before inventing asset names or Content folder paths → get_skill('uefn-asset-org').
 - Before inventing materials / MI trees / transparency / mobile material audit → get_skill('uefn-materials').
-- Before inventing UEFN audio → get_skill('uefn-audio') and the child pointer (get_skill('uefn-audio-metasound'), get_skill('uefn-audio-attenuation'), get_skill('uefn-audio-mixer'), get_skill('uefn-audio-clips'), get_skill('uefn-audio-patchwork'), get_skill('uefn-audio-sync')). Preset repair in the editor uses skills/uefn-audio/uefn-audio-metasound/scripts/preset_audio.py.
+- Before inventing UEFN audio → get_skill('uefn-audio') and the child pointer (get_skill('uefn-audio-metasound'), get_skill('uefn-audio-attenuation'), get_skill('uefn-audio-mixer'), get_skill('uefn-audio-clips'), get_skill('uefn-audio-patchwork'), get_skill('uefn-audio-sync'), get_skill('uefn-audio-optimize'), get_skill('uefn-audio-midi')). Preset repair in the editor uses skills/uefn-audio/uefn-audio-metasound/scripts/preset_audio.py. Shrink or transcribe a file with enable_toolset('audio') then optimize_audio / audio_to_midi.
 - Before inventing MASK/vcol CreativeProp convert → get_skill('uefn-vcol-items') then enable_toolset('materials') / convert_mesh_to_vcol.
 - Before inventing Scene Graph custom items (Beta v40.20) → get_skill('uefn-itemization') (playbook only; not MASK/vcol).
 - Before inventing inventory / root/Fort hotbars / OnReceive → get_skill('uefn-inventory') (playbook only).
@@ -1018,6 +1019,53 @@ server.tool(
   }
 );
 
+function audioToolResult(result) {
+  return {
+    content: [{ type: 'text', text: JSON.stringify(result, null, 2) }],
+    isError: !result.ok,
+  };
+}
+
+// Tool: optimize_audio (CLIENT file conversion — machine Python, not the editor interpreter)
+server.tool(
+  'optimize_audio',
+  'CLIENT: shrink a local audio file before UEFN import. Downmixes to mono, lowers the sample rate, and lowers bit depth when the written file is smaller. Default output is 16-bit WAV. UEFN converts imports to 16-bit PCM; cooked size follows channel count and sample rate. enable_toolset(audio) first. Runs client/audio_convert.py (soundfile + soxr; pip install -r client/requirements-audio.txt) on the machine Python, not run_editor_python. Import the wav under Content. Example mount: /ExampleProject.',
+  {
+    inputPath: z.string().describe('Source audio file (.wav, .aif, .flac, .ogg, and other libsndfile formats)'),
+    outputPath: z.string().optional().describe('Destination wav. Default: <input>.optimized.wav beside the source. Must not be under Content/Verse'),
+    sampleRate: z.number().int().positive().optional().describe('Target sample rate, only when lower than the source. Default: half, snapped to a standard rate (44100→22050, 48000→24000)'),
+    bitDepth: z.number().int().optional().describe('8, 16, or 24. Applied only when it is lower than the source and the file shrinks. Default: 16 when the source is wider than 16-bit'),
+    mono: z.boolean().optional().describe('Downmix to mono when the source has more than one channel (default true)'),
+  },
+  async ({ inputPath, outputPath, sampleRate, bitDepth, mono }) => {
+    try {
+      const result = await optimizeAudio({ inputPath, outputPath, sampleRate, bitDepth, mono });
+      return audioToolResult(result);
+    } catch (err) {
+      return { content: [{ type: 'text', text: `Error: ${err.message}` }], isError: true };
+    }
+  }
+);
+
+// Tool: audio_to_midi (CLIENT file conversion — machine Python, not the editor interpreter)
+server.tool(
+  'audio_to_midi',
+  'CLIENT: transcribe a local audio file to a Type 0 MIDI file on channel 1 (one dominant pitch at a time) for Song Sync, a Patchwork player, or a drum device. enable_toolset(audio) first. Runs client/audio_convert.py (soundfile + numpy + mido; pip install -r client/requirements-audio.txt) on the machine Python, not run_editor_python. Import the .mid under Content. Example mount: /ExampleProject.',
+  {
+    inputPath: z.string().describe('Source audio file'),
+    outputPath: z.string().optional().describe('Destination .mid. Default: <input>.mid beside the source. Must not be under Content/Verse'),
+    bpm: z.number().int().optional().describe('Tempo written into the MIDI file (default 120). Timing follows the audio'),
+  },
+  async ({ inputPath, outputPath, bpm }) => {
+    try {
+      const result = await audioToMidi({ inputPath, outputPath, bpm });
+      return audioToolResult(result);
+    } catch (err) {
+      return { content: [{ type: 'text', text: `Error: ${err.message}` }], isError: true };
+    }
+  }
+);
+
 // Tool: author_scene_graph_entities (MUTATING — Epic EntityToolset + relay)
 const sgVec3 = z.array(z.number()).length(3);
 server.tool(
@@ -1686,7 +1734,7 @@ server.tool(
   'get_toolset',
   'CLIENT: names + descriptions (+ inputSchema) for one toolset without enabling it. Discovery only. Use enable_toolset to register the group via MCP SDK enable + tools/list_changed. id=all lists every registered tool.',
   {
-    id: z.string().describe('Toolset id from list_toolsets (verse, scene, skeletal, ui, digests, hosted, epic-peer, concept, p4, session, fab, materials, core) or "all"'),
+    id: z.string().describe('Toolset id from list_toolsets (verse, scene, skeletal, ui, digests, hosted, epic-peer, concept, p4, session, fab, materials, audio, core) or "all"'),
   },
   async ({ id }) => {
     const result = describeToolset(id, server);

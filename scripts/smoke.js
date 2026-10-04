@@ -147,6 +147,8 @@ const EXPECTED_TOOLS = [
   'write_project_doc',
   'prepare_fab_source',
   'convert_mesh_to_vcol',
+  'optimize_audio',
+  'audio_to_midi',
   'p4',
   'client_status',
   'complete_onboarding',

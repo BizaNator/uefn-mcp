@@ -454,6 +454,8 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
       ['skills/uefn-audio/uefn-audio-clips/SKILL.md', 'uefn-audio-clips'],
       ['skills/uefn-audio/uefn-audio-patchwork/SKILL.md', 'uefn-audio-patchwork'],
       ['skills/uefn-audio/uefn-audio-sync/SKILL.md', 'uefn-audio-sync'],
+      ['skills/uefn-audio/uefn-audio-optimize/SKILL.md', 'uefn-audio-optimize'],
+      ['skills/uefn-audio/uefn-audio-midi/SKILL.md', 'uefn-audio-midi'],
     ];
     for (const [rel, id] of hosted) {
       const text = read(rel);
@@ -479,6 +481,8 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
       ['skills/uefn-audio/uefn-audio-clips/SKILL.md', 'uefn-audio-clips'],
       ['skills/uefn-audio/uefn-audio-patchwork/SKILL.md', 'uefn-audio-patchwork'],
       ['skills/uefn-audio/uefn-audio-sync/SKILL.md', 'uefn-audio-sync'],
+      ['skills/uefn-audio/uefn-audio-optimize/SKILL.md', 'uefn-audio-optimize'],
+      ['skills/uefn-audio/uefn-audio-midi/SKILL.md', 'uefn-audio-midi'],
     ];
     for (const [rel, id] of pointers) {
       const text = read(rel);
@@ -496,14 +500,27 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
       'uefn-audio-clips',
       'uefn-audio-patchwork',
       'uefn-audio-sync',
+      'uefn-audio-optimize',
+      'uefn-audio-midi',
     ]) {
       assert.match(parent, new RegExp(`get_skill\\('${id}'\\)`));
     }
     for (const child of pointers.slice(1)) {
       assert.match(read(child[0]), /get_skill\('uefn-audio'\)/);
     }
-    assert.match(read('skills/uefn-audio/uefn-audio-metasound/SKILL.md'), /preset_audio\.py/);
-    assert.match(read('skills/uefn-audio/uefn-audio-metasound/SKILL.md'), /\/ExampleProject/);
+    const metasound = read('skills/uefn-audio/uefn-audio-metasound/SKILL.md');
+    assert.match(metasound, /preset_audio\.py/);
+    assert.match(metasound, /\/ExampleProject/);
+    assert.match(metasound, /read-only/i);
+    assert.match(metasound, /MSS Play Random Loop/);
+    assert.match(metasound, /MSS Play Random Oneshot/);
+    assert.match(metasound, /Unreal Editor/);
+    assert.match(metasound, /cannot add your own MetaSound nodes/);
+    assert.doesNotMatch(metasound, /Import MetaSound/);
+    assert.match(read('skills/uefn-audio/uefn-audio-optimize/SKILL.md'), /optimize_audio/);
+    assert.match(read('skills/uefn-audio/uefn-audio-optimize/SKILL.md'), /\/ExampleProject/);
+    assert.match(read('skills/uefn-audio/uefn-audio-midi/SKILL.md'), /audio_to_midi/);
+    assert.match(read('skills/uefn-audio/uefn-audio-midi/SKILL.md'), /\/ExampleProject/);
     for (const rel of [
       'skills/uefn-audio/uefn-audio-attenuation/SKILL.md',
       'skills/uefn-audio/uefn-audio-mixer/SKILL.md',
@@ -527,17 +544,29 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
     assert.match(serverJs, /get_skill\('uefn-audio-clips'\)/);
     assert.match(serverJs, /get_skill\('uefn-audio-patchwork'\)/);
     assert.match(serverJs, /get_skill\('uefn-audio-sync'\)/);
+    assert.match(serverJs, /get_skill\('uefn-audio-optimize'\)/);
+    assert.match(serverJs, /get_skill\('uefn-audio-midi'\)/);
+    assert.match(serverJs, /server\.tool\(\s*'optimize_audio'/);
+    assert.match(serverJs, /server\.tool\(\s*'audio_to_midi'/);
     assert.doesNotMatch(serverJs, /uefn-metasounds/);
     assert.match(serverJs, /preset_audio\.py/);
     const agents = read('AGENTS.md');
     assert.match(agents, /get_skill\('uefn-audio-metasound'\)/);
     assert.match(agents, /skills\/uefn-audio\/uefn-audio-metasound\/scripts\/preset_audio\.py/);
+    assert.match(agents, /get_skill\('uefn-audio-optimize'\)/);
+    assert.match(agents, /get_skill\('uefn-audio-midi'\)/);
+    assert.match(agents, /optimize_audio/);
+    assert.match(agents, /audio_to_midi/);
     assert.doesNotMatch(agents, /uefn-metasounds/);
     const connect = read('scripts/print-mcp-config.mjs');
     assert.match(connect, /get_skill\('uefn-audio-metasound'\)/);
     assert.match(connect, /get_skill\('uefn-audio-clips'\)/);
     assert.match(connect, /get_skill\('uefn-audio-patchwork'\)/);
     assert.match(connect, /get_skill\('uefn-audio-sync'\)/);
+    assert.match(connect, /get_skill\('uefn-audio-optimize'\)/);
+    assert.match(connect, /get_skill\('uefn-audio-midi'\)/);
+    assert.match(connect, /optimize_audio/);
+    assert.match(connect, /audio_to_midi/);
     assert.doesNotMatch(connect, /uefn-metasounds/);
     assert.match(connect, /preset_audio\.py/);
   });

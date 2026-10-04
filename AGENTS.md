@@ -263,7 +263,7 @@ Skill: [skills/uefn-mcp-setup/SKILL.md](skills/uefn-mcp-setup/SKILL.md).
 
 Prefer `list_toolsets` / `enable_toolset` before inventing Python. Always-on
 core stays listed; named groups (`verse`, `scene`, `skeletal`, `ui`, `digests`,
-`hosted`, `epic-peer`, `concept`, `p4`, `session`, `fab`) are opt-in. How-to is still
+`hosted`, `epic-peer`, `concept`, `p4`, `session`, `fab`, `audio`) are opt-in. How-to is still
 hosted-first.
 
 Early in every session (or whenever tools seem missing / stubs look outdated):
@@ -302,7 +302,7 @@ APIs or playbooks from training data when hosted tools exist.
 
 Before inventing asset names or Content folder paths → `get_skill('uefn-asset-org')`.
 Before inventing materials / MI trees / transparency / mobile material audit → `get_skill('uefn-materials')`.
-Before inventing UEFN audio → `get_skill('uefn-audio')` and the child pointer (`get_skill('uefn-audio-metasound')`, `get_skill('uefn-audio-attenuation')`, `get_skill('uefn-audio-mixer')`, `get_skill('uefn-audio-clips')`, `get_skill('uefn-audio-patchwork')`, `get_skill('uefn-audio-sync')`). Preset repair in the editor uses `skills/uefn-audio/uefn-audio-metasound/scripts/preset_audio.py`.
+Before inventing UEFN audio → `get_skill('uefn-audio')` and the child pointer (`get_skill('uefn-audio-metasound')`, `get_skill('uefn-audio-attenuation')`, `get_skill('uefn-audio-mixer')`, `get_skill('uefn-audio-clips')`, `get_skill('uefn-audio-patchwork')`, `get_skill('uefn-audio-sync')`, `get_skill('uefn-audio-optimize')`, `get_skill('uefn-audio-midi')`). Preset repair in the editor uses `skills/uefn-audio/uefn-audio-metasound/scripts/preset_audio.py`. Shrink or transcribe a file with `enable_toolset('audio')` then `optimize_audio` / `audio_to_midi`.
 Before inventing MASK/vcol CreativeProp convert → `get_skill('uefn-vcol-items')` / local `convert_mesh_to_vcol`.
 Before inventing Scene Graph custom items (Beta v40.20) → `get_skill('uefn-itemization')` (playbook only; not MASK/vcol).
 Before inventing inventory / root/Fort hotbars / OnReceive → `get_skill('uefn-inventory')` (playbook only).
@@ -379,12 +379,14 @@ nested under `skills/uefn-audio/`; the hosted id is the leaf folder name.
 | [skills/uefn-multiplayer-state](skills/uefn-multiplayer-state/SKILL.md) | `uefn-multiplayer-state` | Player state / solo vs 2-player (`creative_device` is one object) |
 | [skills/uefn-welcome](skills/uefn-welcome/SKILL.md) | `uefn-welcome` | First-run ask-once welcome (Studio Sync / Fab / items / wire editor) |
 | [skills/uefn-audio](skills/uefn-audio/SKILL.md) | `uefn-audio` | Audio parent pointer (MetaSounds, attenuation, mixer) |
-| [skills/uefn-audio/uefn-audio-metasound](skills/uefn-audio/uefn-audio-metasound/SKILL.md) | `uefn-audio-metasound` | MetaSound presets (editor script `preset_audio.py`) |
+| [skills/uefn-audio/uefn-audio-metasound](skills/uefn-audio/uefn-audio-metasound/SKILL.md) | `uefn-audio-metasound` | Unreal MetaSound graph + UEFN read-only presets (`preset_audio.py`) |
 | [skills/uefn-audio/uefn-audio-attenuation](skills/uefn-audio/uefn-audio-attenuation/SKILL.md) | `uefn-audio-attenuation` | Distance attenuation (playbook only) |
 | [skills/uefn-audio/uefn-audio-mixer](skills/uefn-audio/uefn-audio-mixer/SKILL.md) | `uefn-audio-mixer` | Control Buses / Audio Mixer (playbook only) |
 | [skills/uefn-audio/uefn-audio-clips](skills/uefn-audio/uefn-audio-clips/SKILL.md) | `uefn-audio-clips` | Audio clips (playbook only) |
 | [skills/uefn-audio/uefn-audio-patchwork](skills/uefn-audio/uefn-audio-patchwork/SKILL.md) | `uefn-audio-patchwork` | Patchwork audio (playbook only) |
 | [skills/uefn-audio/uefn-audio-sync](skills/uefn-audio/uefn-audio-sync/SKILL.md) | `uefn-audio-sync` | Audio sync (playbook only) |
+| [skills/uefn-audio/uefn-audio-optimize](skills/uefn-audio/uefn-audio-optimize/SKILL.md) | `uefn-audio-optimize` | Stereo/rate/bit-depth shrink (`optimize_audio`) |
+| [skills/uefn-audio/uefn-audio-midi](skills/uefn-audio/uefn-audio-midi/SKILL.md) | `uefn-audio-midi` | Audio to MIDI (`audio_to_midi`) |
 
 If a skill would need server-only knowledge, stop and use the hosted MCP
 instead of writing it here. Computer-Use (`cu_*` / `uefn_cu_bridge.py`) is
@@ -416,6 +418,7 @@ src/server.js            tool registration
 src/toolsets.js          VISL-450 named groups + always-on core
 src/prepare-fab-source.js  Fab UEFN Source scan / scrub / zip (verify_verse_calls hard-gate ON by default)
 src/digest-db.js         Node wrapper → client/local_digest_db.py
+src/audio-convert.js     Node wrapper → client/audio_convert.py
 src/hosted-mcp-client.js Streamable HTTP *client* to uefnmcp.com
 src/hosted-mcp-oauth.js  first-run OAuth 2.1 + PKCE
 src/client-update.js     VISL-444 behind-detect + ff-only update
@@ -423,6 +426,7 @@ scripts/update-client.mjs npm run update / install.ps1 -UpdateOnly
 client/setup.ps1         project arming (watchdog opt-in)
 client/provision_worker.cmd  compile-farm stamp (ONSTART opt-in)
 client/local_digest_db.py    digest → SQLite
+client/audio_convert.py       stereo/rate/bit-depth + audio to MIDI
 skills/                  client agent skills only
 ```
 

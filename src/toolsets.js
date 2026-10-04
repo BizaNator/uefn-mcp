@@ -298,6 +298,26 @@ export const TOOLSETS = Object.freeze([
     always_on: false,
   },
   {
+    id: 'audio',
+    title: 'Imported audio convert',
+    when_to_use:
+      'Shrink a file before UEFN import, or transcribe audio to MIDI for Song Sync, a Patchwork player, or a drum device. enable_toolset(audio) then optimize_audio / audio_to_midi. How-to: get_skill(uefn-audio-optimize) / get_skill(uefn-audio-midi).',
+    tools: ['optimize_audio', 'audio_to_midi'],
+    already_in_core: [],
+    hosted_skills: [
+      'uefn-audio',
+      'uefn-audio-optimize',
+      'uefn-audio-midi',
+      'uefn-audio-metasound',
+      'uefn-audio-sync',
+      'uefn-audio-patchwork',
+    ],
+    hosted_tools: ['list_skills', 'get_skill'],
+    notes:
+      'CLIENT file conversion via client/audio_convert.py (soundfile, soxr, mido). pip install -r client/requirements-audio.txt. Machine Python, not run_editor_python. MetaSound preset repair stays on preset_audio.py.',
+    always_on: false,
+  },
+  {
     id: 'session',
     title: 'Playtest session + logs',
     when_to_use:

@@ -62,7 +62,9 @@ Every MCP tool, skill, and `client/` script is classified here. **CLIENT** stays
 | `complete_onboarding` | CLIENT | Mark first-run welcome done (profile file, not git). Env `UEFN_MCP_ONBOARDING_COMPLETE=1` also skips. Playbook: `get_skill('uefn-welcome')`. |
 | `search_hosted_kb` `call_hosted_mcp` | SERVER client | **VISL-128 / VISL-432** HTTP client. `HOSTED_MCP_URL` defaults to `https://uefnmcp.com/mcp`. Sign in once via the system browser; `HOSTED_MCP_KEY` is a CI/override. |
 | `convert_mesh_to_vcol` | CLIENT | **materials** toolset. MASK/BAKE vcol convert in the live editor (UV+normal split, bake, split-by-color, family MI). Optional CreativeProp wrap: duplicate a BuildingProp, assign vcol mesh + family MI, stamp original atlas colors onto Details pickers AND CP_* A=1. Playbook: `get_skill('uefn-vcol-items')`. |
-| `list_toolsets` `get_toolset` `enable_toolset` | CLIENT | **VISL-450** always-on core + named groups (`verse`, `scene`, `skeletal`, `ui`, `digests`, `hosted`, `epic-peer`, `concept`, `p4`, `session`, `fab`, `materials`). `enable_toolset` uses MCP SDK `RegisteredTool.enable()` + `tools/list_changed` (real enable, not Epic empty-until-get_tools). `write_project_doc` lives in `concept`. `prepare_fab_source` lives in `fab`. `convert_mesh_to_vcol` lives in `materials`. `UEFN_MCP_TOOLSETS=all` restores the flat dump. Hosted worker toolsets out of scope. |
+| `optimize_audio` | CLIENT | **audio** toolset. Shrink a file before import: stereo to mono, lower sample rate, lower bit depth when the file gets smaller. 16-bit WAV out. `client/audio_convert.py` (soundfile + soxr). `pip install -r client/requirements-audio.txt`. Machine Python, not `run_editor_python`. Playbook: `get_skill('uefn-audio-optimize')`. |
+| `audio_to_midi` | CLIENT | **audio** toolset. Dominant-pitch transcription to a Type 0 MIDI file on channel 1 for Song Sync, a Patchwork player, or a drum device. `client/audio_convert.py` (soundfile + numpy + mido). Playbook: `get_skill('uefn-audio-midi')`. |
+| `list_toolsets` `get_toolset` `enable_toolset` | CLIENT | **VISL-450** always-on core + named groups (`verse`, `scene`, `skeletal`, `ui`, `digests`, `hosted`, `epic-peer`, `concept`, `p4`, `session`, `fab`, `materials`, `audio`). `enable_toolset` uses MCP SDK `RegisteredTool.enable()` + `tools/list_changed` (real enable, not Epic empty-until-get_tools). `write_project_doc` lives in `concept`. `prepare_fab_source` lives in `fab`. `convert_mesh_to_vcol` lives in `materials`. `optimize_audio` and `audio_to_midi` live in `audio`. `UEFN_MCP_TOOLSETS=all` restores the flat dump. Hosted worker toolsets out of scope. |
 
 Computer-Use (`cu_*`) stays **CLIENT-only** — hosted MCP cannot drive a Windows desktop, so do not invent a hosted Worker / remote-desktop path. The bridge is stdlib-only (ctypes; no pyautogui). A listening `:8766` is not enough: `client_status.cuBridge.usable` (and doctor `bridge-usable`) is the real check; `version` / `stale` say whether setup has replaced an old v1 process. `cu_screenshot` downscales (default `max_edge` 1568) and returns a **shot** id — pass that `shot` with any click/move/scroll/drag coords you read off the image. After `install.ps1 -UpdateOnly`, re-run `client\setup.ps1 -ProjectPath <island>` and relaunch UEFN so `init_unreal` swaps a live stale bridge.
 
@@ -100,12 +102,14 @@ Computer-Use (`cu_*`) stays **CLIENT-only** — hosted MCP cannot drive a Window
 | `skills/uefn-multiplayer-state` | HOSTED stub | `uefn-multiplayer-state` |
 | `skills/uefn-welcome` | HOSTED stub | `uefn-welcome` (first-run ask-once welcome) |
 | `skills/uefn-audio` | HOSTED stub | `uefn-audio` (parent; children nested here) |
-| `skills/uefn-audio/uefn-audio-metasound` | HOSTED stub | `uefn-audio-metasound` (CLIENT editor script: `preset_audio.py`) |
+| `skills/uefn-audio/uefn-audio-metasound` | HOSTED stub | `uefn-audio-metasound` (Unreal graph stays in Unreal; UEFN presets are read-only; CLIENT editor script: `preset_audio.py`) |
 | `skills/uefn-audio/uefn-audio-attenuation` | HOSTED stub | `uefn-audio-attenuation` (playbook only) |
 | `skills/uefn-audio/uefn-audio-mixer` | HOSTED stub | `uefn-audio-mixer` (playbook only) |
 | `skills/uefn-audio/uefn-audio-clips` | HOSTED stub | `uefn-audio-clips` (playbook only) |
 | `skills/uefn-audio/uefn-audio-patchwork` | HOSTED stub | `uefn-audio-patchwork` (playbook only) |
 | `skills/uefn-audio/uefn-audio-sync` | HOSTED stub | `uefn-audio-sync` (playbook only) |
+| `skills/uefn-audio/uefn-audio-optimize` | HOSTED stub | `uefn-audio-optimize` (CLIENT tool: `optimize_audio`) |
+| `skills/uefn-audio/uefn-audio-midi` | HOSTED stub | `uefn-audio-midi` (CLIENT tool: `audio_to_midi`) |
 
 Do not vendor VerseIsland skill packs here. Stubs stay accurate if the worker
 `list_skills` / `get_skill` tools are not live yet.
@@ -118,6 +122,7 @@ Do not vendor VerseIsland skill packs here. Stubs stay accurate if the worker
 | `init_unreal.py` `uefn_pyrelay.py` `uefn_cu_bridge.py` `uefn-watchdog.cmd` `relaunch_editor.ps1` | CLIENT | Arm relay + CU + crash recovery |
 | `canary_verdict.py` `test_canary_verdict.py` | CLIENT | Honest-compile canary (shared verdict core) |
 | `local_digest_db.py` | CLIENT | **VISL-277** digest parse + SQLite (build on the box, never pack) |
+| `audio_convert.py` | CLIENT | `optimize_audio` / `audio_to_midi`. Deps: `requirements-audio.txt` (soundfile, soxr, mido, numpy) |
 | `compile_worker.py` `compile_worker.cmd` | CLIENT | **VISL-85** outbound poll `GET /work`, local compile, `POST` result |
 | `provision_worker.cmd` | CLIENT | **VISL-23** stamp a new build VM as a worker (not the broker). **VISL-440:** ONSTART tasks only with `/registerstartup` or `/headless`. |
 | `remove_scheduled_tasks.cmd` | CLIENT | Delete `UEFN-Watchdog` / `UEFN-Compile-Worker` / `UEFN-Compile-Worker-Watchdog` / `UEFN-MCP-Update` |
@@ -459,6 +464,7 @@ uefn-mcp/
   src/server.js               # All MCP tool registration
   src/toolsets.js             # VISL-450 named groups + always-on core
   src/digest-db.js            # Node wrapper → client/local_digest_db.py
+  src/audio-convert.js        # Node wrapper → client/audio_convert.py
   src/hosted-mcp-client.js    # Thin Streamable HTTP *client* to hosted /mcp
   src/hosted-mcp-oauth.js     # VISL-432 first-run OAuth 2.1 + PKCE + token store
   src/client-status.js         # Setup verification tool (includes update/stale)
@@ -466,6 +472,8 @@ uefn-mcp/
   src/get-selected-actors.js   # One file per editor/library tool (plus siblings)
   client/
     local_digest_db.py        # VISL-277 SQLite index (client canonical)
+    audio_convert.py          # stereo/rate/bit-depth + audio to MIDI
+    requirements-audio.txt    # soundfile, soxr, mido, numpy
     compile_worker.py         # VISL-85 outbound compile farm
     provision_worker.cmd      # VISL-23 worker-only provision (ONSTART opt-in)
     remove_scheduled_tasks.cmd
