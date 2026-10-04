@@ -78,3 +78,7 @@ Hosted stubs (`call_hosted_mcp` `list_skills` / `get_skill('<folder>')`):
 - [skills/uefn-concept-mode](skills/uefn-concept-mode/SKILL.md) — concept → GDD (`get_skill('uefn-concept-mode')`)
 - [skills/uefn-multiplayer-state](skills/uefn-multiplayer-state/SKILL.md) — player state / solo vs 2-player (`get_skill('uefn-multiplayer-state')`)
 - [skills/uefn-welcome](skills/uefn-welcome/SKILL.md) — first-run ask-once welcome (`get_skill('uefn-welcome')`)
+- [skills/uefn-audio](skills/uefn-audio/SKILL.md) — audio parent (`get_skill('uefn-audio')`)
+- [skills/uefn-audio/uefn-metasounds](skills/uefn-audio/uefn-metasounds/SKILL.md) — MetaSound presets (`get_skill('uefn-metasounds')`; editor `preset_audio.py`)
+- [skills/uefn-audio/uefn-audio-attenuation](skills/uefn-audio/uefn-audio-attenuation/SKILL.md) — distance attenuation (`get_skill('uefn-audio-attenuation')`; playbook only)
+- [skills/uefn-audio/uefn-audio-mixer](skills/uefn-audio/uefn-audio-mixer/SKILL.md) — Control Buses / Audio Mixer (`get_skill('uefn-audio-mixer')`; playbook only)

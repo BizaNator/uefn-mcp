@@ -1,6 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'fs';
+import { execFileSync } from 'child_process';
 import { dirname, join } from 'path';
 import { fileURLToPath } from 'url';
 import { SITE_UPDATE_ONLY } from '../src/client-update.js';
@@ -446,6 +447,10 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
       ['skills/uefn-concept-mode/SKILL.md', 'uefn-concept-mode'],
       ['skills/uefn-multiplayer-state/SKILL.md', 'uefn-multiplayer-state'],
       ['skills/uefn-welcome/SKILL.md', 'uefn-welcome'],
+      ['skills/uefn-audio/SKILL.md', 'uefn-audio'],
+      ['skills/uefn-audio/uefn-metasounds/SKILL.md', 'uefn-metasounds'],
+      ['skills/uefn-audio/uefn-audio-attenuation/SKILL.md', 'uefn-audio-attenuation'],
+      ['skills/uefn-audio/uefn-audio-mixer/SKILL.md', 'uefn-audio-mixer'],
     ];
     for (const [rel, id] of hosted) {
       const text = read(rel);
@@ -460,6 +465,52 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
     assert.match(naming, /Epic Verse style/);
     assert.match(naming, /Categories/);
     assert.match(naming, /ToolTip/);
+  });
+
+  it('audio skills are hierarchical hosted pointers; preset repair stays an editor script', () => {
+    const pointers = [
+      ['skills/uefn-audio/SKILL.md', 'uefn-audio'],
+      ['skills/uefn-audio/uefn-metasounds/SKILL.md', 'uefn-metasounds'],
+      ['skills/uefn-audio/uefn-audio-attenuation/SKILL.md', 'uefn-audio-attenuation'],
+      ['skills/uefn-audio/uefn-audio-mixer/SKILL.md', 'uefn-audio-mixer'],
+    ];
+    for (const [rel, id] of pointers) {
+      const text = read(rel);
+      assert.match(text, new RegExp(`^name: ${id}$`, 'm'));
+      assert.match(text, new RegExp(`get_skill\\('${id}'\\)`));
+      assert.doesNotMatch(text, /Carnival|CityOfBrains|VehicleSystem|CL7839/i);
+      assert.ok(text.split('\n').length < 30, `${rel} should stay a short pointer`);
+    }
+    const parent = read('skills/uefn-audio/SKILL.md');
+    assert.match(parent, /get_skill\('uefn-metasounds'\)/);
+    assert.match(parent, /get_skill\('uefn-audio-attenuation'\)/);
+    assert.match(parent, /get_skill\('uefn-audio-mixer'\)/);
+    for (const child of pointers.slice(1)) {
+      assert.match(read(child[0]), /get_skill\('uefn-audio'\)/);
+    }
+    assert.match(read('skills/uefn-audio/uefn-metasounds/SKILL.md'), /preset_audio\.py/);
+    assert.match(read('skills/uefn-audio/uefn-metasounds/SKILL.md'), /\/ExampleProject/);
+    assert.match(read('skills/uefn-audio/uefn-audio-attenuation/SKILL.md'), /Playbook only/);
+    assert.match(read('skills/uefn-audio/uefn-audio-mixer/SKILL.md'), /Playbook only/);
+
+    const script = read('skills/uefn-audio/uefn-metasounds/scripts/preset_audio.py');
+    assert.match(script, /def configure_presets/);
+    assert.match(script, /\/ExampleProject/);
+    assert.doesNotMatch(script, /Carnival|CityOfBrains|VehicleSystem|CL7839/i);
+    assert.doesNotMatch(script, /references\/NATIVE_PRESETS|UEFN_632_VALIDATION|VEHICLE_PROVENANCE/);
+    execFileSync('python3', ['-m', 'py_compile', join(ROOT, 'skills/uefn-audio/uefn-metasounds/scripts/preset_audio.py')], {
+      stdio: 'pipe',
+    });
+
+    assert.match(serverJs, /get_skill\('uefn-audio'\)/);
+    assert.match(serverJs, /preset_audio\.py/);
+    const agents = read('AGENTS.md');
+    assert.match(agents, /get_skill\('uefn-audio'\)/);
+    assert.match(agents, /skills\/uefn-audio\/uefn-metasounds\/scripts\/preset_audio\.py/);
+    const connect = read('scripts/print-mcp-config.mjs');
+    assert.match(connect, /get_skill\('uefn-audio'\)/);
+    assert.match(connect, /get_skill\('uefn-metasounds'\)/);
+    assert.match(connect, /preset_audio\.py/);
   });
 
   it('local install skills stay full playbooks in this checkout', () => {

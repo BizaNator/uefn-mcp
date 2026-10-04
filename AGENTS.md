@@ -302,6 +302,7 @@ APIs or playbooks from training data when hosted tools exist.
 
 Before inventing asset names or Content folder paths → `get_skill('uefn-asset-org')`.
 Before inventing materials / MI trees / transparency / mobile material audit → `get_skill('uefn-materials')`.
+Before inventing MetaSound presets, distance attenuation, or Control Bus mixes → `get_skill('uefn-audio')` and the child pointer (`get_skill('uefn-metasounds')`, `get_skill('uefn-audio-attenuation')`, `get_skill('uefn-audio-mixer')`). Preset repair in the editor uses `skills/uefn-audio/uefn-metasounds/scripts/preset_audio.py`.
 Before inventing MASK/vcol CreativeProp convert → `get_skill('uefn-vcol-items')` / local `convert_mesh_to_vcol`.
 Before inventing Scene Graph custom items (Beta v40.20) → `get_skill('uefn-itemization')` (playbook only; not MASK/vcol).
 Before inventing inventory / root/Fort hotbars / OnReceive → `get_skill('uefn-inventory')` (playbook only).
@@ -344,7 +345,8 @@ Skill: [skills/uefn-digest-search/SKILL.md](skills/uefn-digest-search/SKILL.md).
 tools) or **hosted stubs** (when-to-use + `get_skill` pointer). Do not vendor
 VerseIsland playbook bodies in this package. Hosted KB / playbooks stay on
 `uefnmcp.com` behind OAuth; agents use `search_hosted_kb` / `call_hosted_mcp`
-after sign-in. Playbook ids match `skills/` folder names.
+after sign-in. Playbook ids match `skills/` folder names. Audio children are
+nested under `skills/uefn-audio/`; the hosted id is the leaf folder name.
 
 **Local** (full playbook in this checkout):
 
@@ -376,6 +378,10 @@ after sign-in. Playbook ids match `skills/` folder names.
 | [skills/uefn-concept-mode](skills/uefn-concept-mode/SKILL.md) | `uefn-concept-mode` | Concept → GDD / Doc pack (`list_agent_types` / `write_design_doc`) |
 | [skills/uefn-multiplayer-state](skills/uefn-multiplayer-state/SKILL.md) | `uefn-multiplayer-state` | Player state / solo vs 2-player (`creative_device` is one object) |
 | [skills/uefn-welcome](skills/uefn-welcome/SKILL.md) | `uefn-welcome` | First-run ask-once welcome (Studio Sync / Fab / items / wire editor) |
+| [skills/uefn-audio](skills/uefn-audio/SKILL.md) | `uefn-audio` | Audio parent pointer (MetaSounds, attenuation, mixer) |
+| [skills/uefn-audio/uefn-metasounds](skills/uefn-audio/uefn-metasounds/SKILL.md) | `uefn-metasounds` | MetaSound presets (editor script `preset_audio.py`) |
+| [skills/uefn-audio/uefn-audio-attenuation](skills/uefn-audio/uefn-audio-attenuation/SKILL.md) | `uefn-audio-attenuation` | Distance attenuation (playbook only) |
+| [skills/uefn-audio/uefn-audio-mixer](skills/uefn-audio/uefn-audio-mixer/SKILL.md) | `uefn-audio-mixer` | Control Buses / Audio Mixer (playbook only) |
 
 If a skill would need server-only knowledge, stop and use the hosted MCP
 instead of writing it here. Computer-Use (`cu_*` / `uefn_cu_bridge.py`) is
