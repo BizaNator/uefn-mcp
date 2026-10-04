@@ -87,6 +87,7 @@ const EXPECTED_TOOLS = [
   'place_verse_device',
   'set_actor_transform',
   'get_scene_graph',
+  'author_scene_graph_entities',
   'delete_actor',
   'delete_actors',
   'get_selected_actors',

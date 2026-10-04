@@ -104,6 +104,7 @@ export const TOOLSETS = Object.freeze([
       'list_device_classes',
       'set_actor_transform',
       'get_scene_graph',
+      'author_scene_graph_entities',
       'delete_actor',
       'delete_actors',
       'focus_selected',
@@ -144,7 +145,7 @@ export const TOOLSETS = Object.freeze([
       'uefn-custom-weapons',
     ],
     hosted_tools: ['list_skills', 'get_skill'],
-    notes: 'Hosted playbook: get_skill(uefn-scene-building).',
+    notes: 'Hosted playbook: get_skill(uefn-scene-building). author_scene_graph_entities (Scene Graph entities/prefab from a spec) also needs the Epic in-editor MCP; local skill skills/scene-graph-author.',
     always_on: false,
   },
   {

@@ -97,6 +97,8 @@ import { runP4 } from './p4.js';
 import { writeProjectDoc } from './write-project-doc.js';
 import { prepareFabSource } from './prepare-fab-source.js';
 import { buildConvertMeshToVcol } from './vcol-convert.js';
+import { authorSceneGraphEntities } from './scene-graph-author.js';
+import { EpicMcpClient } from './epic-mcp-client.js';
 
 // Shared helper for the editor-automation tools: run a Python snippet in the
 // live editor and surface its JSON `result` (or the relay error) to the caller.
@@ -189,7 +191,7 @@ listen). Named groups cover log/build (get_verse_errors, get_build_status,
 push_verse_changes, watch_build, get_runtime_errors, get_session_diagnostics,
 get_log_tail), scene/actor tools (list_level_actors, get_actor_details,
 set_actor_transform, set_actor_property, delete_actor, duplicate_actor,
-set_actor_folder, get_scene_graph, check_validation, list_assets,
+set_actor_folder, get_scene_graph, author_scene_graph_entities, check_validation, list_assets,
 list_device_classes, save_editor, spawn_actor_class), the run_editor_python
 relay (full 'unreal' Python API on the game thread — enable verse first; do
 not invent Python because it is hidden), cu_* computer-use tools, local digest
@@ -1010,6 +1012,55 @@ server.tool(
       return await runEditorTool(buildConvertMeshToVcol(args), args.dryRun ? 60 : 180);
     } catch (err) {
       return { content: [{ type: 'text', text: `Error: ${err.message}` }], isError: true };
+    }
+  }
+);
+
+// Tool: author_scene_graph_entities (MUTATING — Epic EntityToolset + relay)
+const sgVec3 = z.array(z.number()).length(3);
+server.tool(
+  'author_scene_graph_entities',
+  'CLIENT: author Scene Graph entities (and optionally one prefab) from a JSON spec in the live UEFN editor. '
+  + 'Per entity: FindEntities duplicate guard (refuses an existing name), CreateEntity, AddComponent per component, '
+  + 'then each property: plain JSON -> EntityToolset SetComponentProperty + GetComponentProperty readback; '
+  + '{"$texture": "/Proj/Path/T_X"} -> creates an Assets_texture wrapper under the component via the python relay and points the field at it; '
+  + '{"$message": "text"} -> NOT settable (Verse_message text is native) — listed in receipt.manual_messages for a Details-panel step or runtime Verse. '
+  + 'Optional prefab: create_empty_prefab + create_prefab_from_entities via the relay, refuses to overwrite, saves only that prefab. '
+  + 'Talks to Epic in-editor MCP (uefn-epic, default http://127.0.0.1:8010/mcp, ValkyrieToolset.EntityToolset) AND the relay :8765. '
+  + 'Never saves the level. dry_run=true touches nothing. Returns a receipt JSON. Playbook: skills/scene-graph-author/SKILL.md.',
+  {
+    schema_version: z.literal(1).optional().describe('Spec schema version (1)'),
+    entities: z.array(z.object({
+      name: z.string().describe('Entity name (also the duplicate-guard key)'),
+      class: z.string().optional().describe('Entity class refPath (default /EntityFramework/_Verse/VNI/Entity.entity)'),
+      transform: z.object({
+        location: sgVec3.optional().describe('[x, y, z] cm'),
+        rotation: sgVec3.optional().describe('[pitch, yaw, roll] degrees'),
+        scale: sgVec3.optional().describe('[x, y, z]'),
+      }).optional(),
+      components: z.array(z.object({
+        class: z.string().describe('Component class refPath (EntityToolset ListComponentClasses)'),
+        properties: z.record(z.string(), z.unknown()).optional().describe(
+          'Verse property names -> plain JSON value | {"$texture": assetPath} | {"$message": text}'),
+      })).optional(),
+    })).min(1).describe('Entities to create, in order'),
+    prefab: z.object({
+      name: z.string().describe('Prefab asset name, e.g. PF_ITEM_Foo'),
+      package_path: z.string().describe('Full package path, e.g. /MyIsland/Items/Foo/PF_ITEM_Foo'),
+    }).optional().describe('Group every created entity into one new prefab (skipped if any error)'),
+    dry_run: z.boolean().optional().describe('Report what would be created; no editor calls'),
+    epic_url: z.string().optional().describe('Epic MCP URL override (default: UEFN_EPIC_MCP_URL, island .mcp.json uefn-epic, then http://127.0.0.1:8010/mcp)'),
+  },
+  async ({ epic_url, dry_run, ...spec }) => {
+    try {
+      const epic = new EpicMcpClient({ url: epic_url });
+      const receipt = await authorSceneGraphEntities(spec, { epic, dryRun: dry_run });
+      return { content: [{ type: 'text', text: JSON.stringify(receipt, null, 2) }], isError: !receipt.ok };
+    } catch (err) {
+      return {
+        content: [{ type: 'text', text: JSON.stringify({ ok: false, error: err.message, receipt: err.receipt }, null, 2) }],
+        isError: true,
+      };
     }
   }
 );
