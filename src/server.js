@@ -83,6 +83,7 @@ import {
   reindexDigestsAfterCompile,
 } from './digest-db.js';
 import { searchHostedKb, callHostedMcp, hostedHintsForCompileErrors } from './hosted-mcp-client.js';
+import { COMPILE_CHECK_KINDS, COMPILE_CHECK_TIMEOUT_MS, projectRootFrom, runCompileCheck } from './compile-check.js';
 import { clientStatus } from './client-status.js';
 import { completeOnboarding } from './onboarding.js';
 import { launchEditor } from './launch-editor.js';
@@ -96,6 +97,8 @@ import { runP4 } from './p4.js';
 import { writeProjectDoc } from './write-project-doc.js';
 import { prepareFabSource } from './prepare-fab-source.js';
 import { buildConvertMeshToVcol } from './vcol-convert.js';
+import { authorSceneGraphEntities } from './scene-graph-author.js';
+import { EpicMcpClient } from './epic-mcp-client.js';
 
 // Shared helper for the editor-automation tools: run a Python snippet in the
 // live editor and surface its JSON `result` (or the relay error) to the caller.
@@ -188,7 +191,7 @@ listen). Named groups cover log/build (get_verse_errors, get_build_status,
 push_verse_changes, watch_build, get_runtime_errors, get_session_diagnostics,
 get_log_tail), scene/actor tools (list_level_actors, get_actor_details,
 set_actor_transform, set_actor_property, delete_actor, duplicate_actor,
-set_actor_folder, get_scene_graph, check_validation, list_assets,
+set_actor_folder, get_scene_graph, author_scene_graph_entities, check_validation, list_assets,
 list_device_classes, save_editor, spawn_actor_class), the run_editor_python
 relay (full 'unreal' Python API on the game thread — enable verse first; do
 not invent Python because it is hidden), cu_* computer-use tools, local digest
@@ -474,7 +477,15 @@ server.tool(
       return { content: [{ type: 'text', text: JSON.stringify(out, null, 2) }] };
     } catch (err) {
       return {
-        content: [{ type: 'text', text: JSON.stringify({ error: err.message, preSave }, null, 2) }],
+        content: [{
+          type: 'text',
+          text: JSON.stringify({
+            error: err.message,
+            preSave,
+            // VISL-484: a dead editor is not the end of the road for a source check.
+            hint: 'If the editor is not running, compile_check sends the source to the hosted compiler front end (no editor needed).',
+          }, null, 2),
+        }],
         isError: true,
       };
     } finally {
@@ -1006,6 +1017,55 @@ server.tool(
   }
 );
 
+// Tool: author_scene_graph_entities (MUTATING — Epic EntityToolset + relay)
+const sgVec3 = z.array(z.number()).length(3);
+server.tool(
+  'author_scene_graph_entities',
+  'CLIENT: author Scene Graph entities (and optionally one prefab) from a JSON spec in the live UEFN editor. '
+  + 'Per entity: FindEntities duplicate guard (refuses an existing name), CreateEntity, AddComponent per component, '
+  + 'then each property: plain JSON -> EntityToolset SetComponentProperty + GetComponentProperty readback; '
+  + '{"$texture": "/Proj/Path/T_X"} -> creates an Assets_texture wrapper under the component via the python relay and points the field at it; '
+  + '{"$message": "text"} -> NOT settable (Verse_message text is native) — listed in receipt.manual_messages for a Details-panel step or runtime Verse. '
+  + 'Optional prefab: create_empty_prefab + create_prefab_from_entities via the relay, refuses to overwrite, saves only that prefab. '
+  + 'Talks to Epic in-editor MCP (uefn-epic, default http://127.0.0.1:8010/mcp, ValkyrieToolset.EntityToolset) AND the relay :8765. '
+  + 'Never saves the level. dry_run=true touches nothing. Returns a receipt JSON. Playbook: skills/scene-graph-author/SKILL.md.',
+  {
+    schema_version: z.literal(1).optional().describe('Spec schema version (1)'),
+    entities: z.array(z.object({
+      name: z.string().describe('Entity name (also the duplicate-guard key)'),
+      class: z.string().optional().describe('Entity class refPath (default /EntityFramework/_Verse/VNI/Entity.entity)'),
+      transform: z.object({
+        location: sgVec3.optional().describe('[x, y, z] cm'),
+        rotation: sgVec3.optional().describe('[pitch, yaw, roll] degrees'),
+        scale: sgVec3.optional().describe('[x, y, z]'),
+      }).optional(),
+      components: z.array(z.object({
+        class: z.string().describe('Component class refPath (EntityToolset ListComponentClasses)'),
+        properties: z.record(z.string(), z.unknown()).optional().describe(
+          'Verse property names -> plain JSON value | {"$texture": assetPath} | {"$message": text}'),
+      })).optional(),
+    })).min(1).describe('Entities to create, in order'),
+    prefab: z.object({
+      name: z.string().describe('Prefab asset name, e.g. PF_ITEM_Foo'),
+      package_path: z.string().describe('Full package path, e.g. /MyIsland/Items/Foo/PF_ITEM_Foo'),
+    }).optional().describe('Group every created entity into one new prefab (skipped if any error)'),
+    dry_run: z.boolean().optional().describe('Report what would be created; no editor calls'),
+    epic_url: z.string().optional().describe('Epic MCP URL override (default: UEFN_EPIC_MCP_URL, island .mcp.json uefn-epic, then http://127.0.0.1:8010/mcp)'),
+  },
+  async ({ epic_url, dry_run, ...spec }) => {
+    try {
+      const epic = new EpicMcpClient({ url: epic_url });
+      const receipt = await authorSceneGraphEntities(spec, { epic, dryRun: dry_run });
+      return { content: [{ type: 'text', text: JSON.stringify(receipt, null, 2) }], isError: !receipt.ok };
+    } catch (err) {
+      return {
+        content: [{ type: 'text', text: JSON.stringify({ ok: false, error: err.message, receipt: err.receipt }, null, 2) }],
+        isError: true,
+      };
+    }
+  }
+);
+
 // Tool: search_assets (read-only — broader than list_assets defaults)
 server.tool(
   'search_assets',
@@ -1439,10 +1499,39 @@ server.tool(
   {
     tool: z.string().describe('Hosted tool name'),
     args: z.record(z.string(), z.unknown()).optional().describe('Arguments for the hosted tool'),
+    timeout_ms: z.number().optional().describe('Client-side wait for the hosted call (default 20000; compile_check defaults to 180000 because the compiler container may be cold)'),
   },
-  async ({ tool, args }) => {
-    const result = await callHostedMcp(tool, args || {});
+  async ({ tool, args, timeout_ms }) => {
+    // VISL-484: the generic path must not give up at 20 s on a compile.
+    const isCompile = String(tool || '').trim() === 'compile_check';
+    const timeoutMs = Number.isFinite(Number(timeout_ms)) && Number(timeout_ms) > 0
+      ? Math.trunc(Number(timeout_ms))
+      : isCompile ? COMPILE_CHECK_TIMEOUT_MS : undefined;
+    const result = await callHostedMcp(tool, args || {}, timeoutMs ? { timeoutMs } : {});
     return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }], isError: !result.ok };
+  }
+);
+
+server.tool(
+  'compile_check',
+  'CLIENT -> HOSTED: real Verse compiler verdict WITHOUT the editor (VISL-484). Sends source, files[{path,source}], or local .verse files via paths[] (relative to UEFN_PROJECT_PATH or absolute) to the hosted uefnmcp.com compile_check, which runs Epic verse-lsp against the current Fortnite digests in the cloud and answers in about 10 s with passed / numErrors / errors[{code,file,line,col,message}]. Use it on a machine with no UEFN (iPad, claude.ai, plain Claude Code), or before compile_project to catch errors cheaply. Front end only: no asset reflection, no device bindings, no island build and never a full build - compile_project does that. Metered on your uefnmcp account. First hosted call signs in via the system browser.',
+  {
+    source: z.string().optional().describe('One Verse file to check (sent as snippet.verse)'),
+    files: z.array(z.object({ path: z.string(), source: z.string() })).optional().describe('Several files checked together as one package'),
+    paths: z.array(z.string()).optional().describe('Local .verse files to read and send; relative to UEFN_PROJECT_PATH or absolute'),
+    kind: z.enum([...COMPILE_CHECK_KINDS]).optional().describe('snippet | module | lesson | forge | mcp-generation (never a full build)'),
+    timeout: z.number().optional().describe('Seconds the hosted compiler may take (30-120, default 90)'),
+  },
+  async ({ source, files, paths, kind, timeout }) => {
+    try {
+      const result = await runCompileCheck(
+        { source, files, paths, kind, timeout },
+        { projectRoot: projectRootFrom(process.env.UEFN_PROJECT_PATH) },
+      );
+      return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }], isError: !result.ok };
+    } catch (err) {
+      return { content: [{ type: 'text', text: JSON.stringify({ ok: false, error: err.message }, null, 2) }], isError: true };
+    }
   }
 );
 
