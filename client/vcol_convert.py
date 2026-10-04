@@ -33,6 +33,7 @@ DRY_RUN = False
 REPLACE_PLACED = False
 COLOR_APPLY = "CPD"  # MI | CPD
 DEST_DIR = ""
+DEST_NAME = ""  # optional vcol asset name (default: <mesh>_Vcol)
 MASTER = ""  # MM_COB_VcolCPD (unversioned defaults instance)
 FAMILY_MI = ""  # shared look family; empty = mint unique MI
 MAKE_CREATIVE_PROP = False
@@ -48,6 +49,7 @@ MIN_TRIS_FOR_BAKE = 80
 QUANTIZE = 32  # 8 collapsed toolbox latch into body grey
 FACE_BASED = True
 SEED = 42
+WIND_ON_LEAVES = False  # foliage: A=1 on canopy islands, A=0 on trunk/stem
 STATUS = None
 
 CHANNEL_MASKS = {
@@ -88,7 +90,7 @@ def apply_config(cfg):
     global MESH_PATH, MODE, DRY_RUN, REPLACE_PLACED, COLOR_APPLY, DEST_DIR
     global MASTER, FAMILY_MI, MAKE_CREATIVE_PROP, TEMPLATE_PROP
     global CREATIVE_PROP_DIR, CREATIVE_PROP_NAME, DECORATIONS_MESH_DIR
-    global SKIP_LABELS, STAMP_COLORS, SAVE_LEVEL, STATUS, QUANTIZE
+    global SKIP_LABELS, STAMP_COLORS, SAVE_LEVEL, STATUS, QUANTIZE, WIND_ON_LEAVES
     MESH_PATH = cfg.get("meshPath") or cfg.get("mesh_path") or MESH_PATH
     MODE = cfg.get("mode") or MODE
     if "dryRun" in cfg:
@@ -116,6 +118,8 @@ def apply_config(cfg):
     STATUS = cfg.get("statusPath") or STATUS
     if cfg.get("quantize"):
         QUANTIZE = int(cfg.get("quantize"))
+    if "windOnLeaves" in cfg or "wind_on_leaves" in cfg:
+        WIND_ON_LEAVES = bool(cfg.get("windOnLeaves", cfg.get("wind_on_leaves")))
     status["mesh"] = MESH_PATH
     status["mode"] = MODE
     status["dry_run"] = DRY_RUN
@@ -132,7 +136,7 @@ def material_recipe(chosen_mode, mi_pkg):
             "UseChannelMasks": chosen_mode != "BAKE",
         },
         "vcol": {
-            "MASK": "R=Primary G=Secondary B=Accent A=optional emissive; 0,0,0,0=Base",
+            "MASK": "R=Primary G=Secondary B=Accent A=wind 0-1 on foliage; 0,0,0,0=Base",
             "BAKE": "vertex RGB is the paint; BaseColor tints the whole mesh",
         }.get(chosen_mode, "MASK"),
         "cpd": {
@@ -233,20 +237,69 @@ def albedo_texture(mesh):
         return None, None
     mat_path = mat.get_path_name()
     texs = []
-    try:
-        texs = list(unreal.MaterialEditingLibrary.get_used_textures(mat) or [])
-    except Exception:
-        texs = []
+    walk = mat
+    for _ in range(4):
+        if not walk:
+            break
+        try:
+            texs = list(unreal.MaterialEditingLibrary.get_used_textures(walk) or [])
+        except Exception:
+            texs = []
+        if texs:
+            break
+        walk = getattr(walk, "parent", None)
     prefer = []
+    skip_name = ("emissive", "normal", "rough", "metal", "mask", "spec", "gradient")
+    skip_path = ("/blanks/", "t_default_", "/engine/", "/epicbasetextures/")
     for t in texs:
         if not t:
             continue
         name = t.get_name().lower()
-        path = t.get_path_name()
-        if any(k in name or k in path.lower() for k in ("emissive", "normal", "rough", "metal", "mask", "spec")):
+        path = t.get_path_name().lower()
+        if any(k in name or k in path for k in skip_name):
+            continue
+        if any(k in path for k in skip_path):
             continue
         prefer.append(t)
-    pick = prefer[0] if prefer else (texs[0] if texs else None)
+    pick = prefer[0] if prefer else None
+    if not pick:
+        # Texture params on the MI (get_used_textures often only returns engine blanks
+        # after a COB alt reparent).
+        try:
+            names = list(unreal.MaterialEditingLibrary.get_texture_parameter_names(mat) or [])
+        except Exception:
+            names = []
+        names = list(names)
+        names.sort(
+            key=lambda n: 0
+            if any(k in str(n).lower() for k in ("basecolor", "base_color", "albedo", "diffuse"))
+            else 1
+        )
+        for n in names:
+            try:
+                t = unreal.MaterialEditingLibrary.get_material_instance_texture_parameter_value(mat, n)
+            except Exception:
+                t = None
+            if not t:
+                continue
+            path = t.get_path_name().lower()
+            name = t.get_name().lower()
+            if any(k in name or k in path for k in skip_name):
+                continue
+            if any(k in path for k in skip_path):
+                continue
+            pick = t
+            break
+    if not pick:
+        for fb in (
+            "/CityOfBrains/CityOfBrainsAssets/TextureLibrary/Alts/T_PolygonFarm_02_C",
+            "/CityOfBrains/PolygonFarm/Textures/T_PolygonFarm_01_A",
+            "/CityOfBrains/PolygonFarm/Textures/T_PolygonFarm_02_C",
+            "/CityOfBrains/CityOfBrainsAssets/TextureLibrary/Alts/T_PolygonCity_02_A",
+        ):
+            pick = unreal.EditorAssetLibrary.load_asset(fb)
+            if pick:
+                break
     return mat_path, pick
 
 
@@ -341,11 +394,19 @@ def read_vertex_colors(dm):
 
 
 def sample_vertex_colors(dm, texture):
+    n = int(unreal.GeometryScript_MeshQueries.get_vertex_count(dm))
+    if not texture:
+        return [(0.0, 0.0, 0.0, 1.0)] * n
     _dm, uvlist, *_ = unreal.GeometryScript_UVs.get_mesh_per_vertex_u_vs(dm, 0)
     sopts = unreal.GeometryScriptSampleTextureOptions()
     clist = unreal.GeometryScript_TextureUtils.sample_texture2d_at_uv_positions(uvlist, texture, sopts)
     arr = list(unreal.GeometryScript_List.convert_color_list_to_array(clist) or [])
-    return [lin_tuple(c) for c in arr]
+    colors = [lin_tuple(c) for c in arr]
+    if len(colors) < n:
+        colors = colors + [(0.0, 0.0, 0.0, 1.0)] * (n - len(colors))
+    elif len(colors) > n:
+        colors = colors[:n]
+    return colors
 
 
 def triangle_vertex_ids(dm):
@@ -354,6 +415,322 @@ def triangle_vertex_ids(dm):
     out = []
     for t in arr:
         out.append((int(t.x), int(t.y), int(t.z)))
+    return out
+
+
+def vertex_positions(dm, n):
+    """Mesh-space (x,y,z) per vertex id 0..n-1. None if GeometryScript has no positions."""
+    queries = unreal.GeometryScript_MeshQueries
+    lst = unreal.GeometryScript_List
+    for skip in (False, True):
+        try:
+            got = queries.get_all_vertex_positions(dm, skip)
+        except TypeError:
+            try:
+                got = queries.get_all_vertex_positions(dm)
+            except Exception:
+                got = None
+        except Exception:
+            got = None
+        if got is None:
+            continue
+        vlist = got[1] if isinstance(got, tuple) else got
+        try:
+            arr = list(lst.convert_vector_list_to_array(vlist) or [])
+        except Exception:
+            arr = list(vlist or [])
+        if len(arr) >= n:
+            out = []
+            for v in arr[:n]:
+                try:
+                    out.append((float(v.x), float(v.y), float(v.z)))
+                except Exception:
+                    out.append((float(v[0]), float(v[1]), float(v[2])))
+            return out
+    getter = getattr(queries, "get_vertex_position", None)
+    if not getter:
+        return None
+    out = []
+    for i in range(n):
+        try:
+            got = getter(dm, i)
+            p = got[1] if isinstance(got, tuple) else got
+            out.append((float(p.x), float(p.y), float(p.z)))
+        except Exception:
+            out.append((0.0, 0.0, 0.0))
+    return out
+
+
+def connected_vert_islands(n, tris):
+    parent = list(range(n))
+    rank = [0] * n
+
+    def find(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    def union(a, b):
+        ra, rb = find(a), find(b)
+        if ra == rb:
+            return
+        if rank[ra] < rank[rb]:
+            parent[ra] = rb
+        elif rank[ra] > rank[rb]:
+            parent[rb] = ra
+        else:
+            parent[rb] = ra
+            rank[ra] += 1
+
+    for a, b, c in tris:
+        if 0 <= a < n and 0 <= b < n:
+            union(a, b)
+        if 0 <= b < n and 0 <= c < n:
+            union(b, c)
+        if 0 <= c < n and 0 <= a < n:
+            union(c, a)
+    groups = {}
+    for i in range(n):
+        groups.setdefault(find(i), []).append(i)
+    return list(groups.values())
+
+
+def _chroma(rgb):
+    return max(rgb[:3]) - min(rgb[:3])
+
+
+def _height_t(z, min_z, span):
+    t = (z - min_z) / span
+    if t < 0.0:
+        return 0.0
+    if t > 1.0:
+        return 1.0
+    return t * t
+
+
+def apply_plant_wind_alpha(vert_mask, tris, positions, atlas_cols=None):
+    """Vertex A is SimpleGrassWind weight: 0 = rigid, 1 = full sway.
+
+    Not CPD A (that is color-override). Stalk/base ~0, ramp up, fruit/heavy ~0
+    with a proximity falloff so the mesh does not tear at the join.
+    """
+    n = len(vert_mask)
+    zs = [positions[i][2] for i in range(n)]
+    min_z = min(zs)
+    span = max(max(zs) - min_z, 1.0)
+    ground = min_z + max(5.0, 0.08 * span)
+    islands = connected_vert_islands(n, tris)
+    groups = {}
+    for i, (r, g, b, _a) in enumerate(vert_mask):
+        groups.setdefault((round(r, 2), round(g, 2), round(b, 2)), []).append(i)
+
+    def atlas_mean(vs):
+        if not atlas_cols:
+            return (0.0, 0.0, 0.0)
+        acc = [0.0, 0.0, 0.0]
+        c = 0
+        for i in vs:
+            if i < len(atlas_cols):
+                acc[0] += atlas_cols[i][0]
+                acc[1] += atlas_cols[i][1]
+                acc[2] += atlas_cols[i][2]
+                c += 1
+        if not c:
+            return (0.0, 0.0, 0.0)
+        return (acc[0] / c, acc[1] / c, acc[2] / c)
+
+    nonground = 0
+    for isl in islands:
+        if min(zs[v] for v in isl) > ground:
+            nonground += len(isl)
+    canopy_frac = nonground / float(n) if n else 0.0
+
+    fruit = set()
+    cattail = set()
+    trunk = set()
+    for k, vs in groups.items():
+        cz = [zs[i] for i in vs]
+        mean = sum(cz) / float(len(cz))
+        zsp = max(cz) - min(cz)
+        compact = zsp < 0.45 * span
+        high = mean >= min_z + 0.45 * span
+        am = atlas_mean(vs)
+        ch = _chroma(am)
+        redish = am[0] > 0.14 and am[0] > am[1] * 1.35 and am[0] > am[2] * 1.35
+        orangish = am[0] > 0.25 and am[1] < 0.45 and am[2] < 0.12 and am[0] > am[1]
+        # Leaf cards on a tree are compact+high — that is NOT a cattail.
+        if compact and high and canopy_frac <= 0.5:
+            cattail.update(vs)
+        elif (redish or orangish) and not high:
+            fruit.update(vs)
+        elif ch < 0.12 and mean < min_z + 0.45 * span and zsp >= 0.25 * span:
+            trunk.update(vs)
+
+    if canopy_frac > 0.5:
+        for isl in islands:
+            iz = [zs[v] for v in isl]
+            if min(iz) <= ground and (max(iz) - min(iz)) >= 0.25 * span:
+                trunk.update(isl)
+        if len(groups) >= 2:
+            mean_z = {
+                k: sum(zs[i] for i in vs) / float(len(vs))
+                for k, vs in groups.items()
+            }
+            low = min(mean_z, key=mean_z.get)
+            high = max(mean_z, key=mean_z.get)
+            if mean_z[high] - mean_z[low] > 0.12 * span:
+                trunk.update(groups[low])
+
+    fruit_pts = [(positions[i][0], positions[i][1], positions[i][2]) for i in fruit]
+    fruit_r = max(8.0, 0.07 * span)
+    fruit_r2 = fruit_r * fruit_r
+
+    if len(groups) == 1:
+        fruit.clear()
+        cattail.clear()
+        trunk.clear()
+        fruit_pts = []
+        leaf_max, trunk_max = 1.0, 1.0
+    elif fruit:
+        leaf_max, trunk_max = 0.62, 0.18
+    elif canopy_frac > 0.5:
+        leaf_max, trunk_max = 0.28, 0.0
+    else:
+        leaf_max, trunk_max = 0.05, 0.4
+
+    out = []
+    n_fruit = n_cattail = n_trunk = 0
+    a_sum = 0.0
+    for i, (r, g, b, _a) in enumerate(vert_mask):
+        t = _height_t(zs[i], min_z, span)
+        if i in fruit:
+            a = 0.0
+            n_fruit += 1
+        elif i in cattail:
+            a = max(0.7, t)
+            n_cattail += 1
+        elif i in trunk and i not in cattail:
+            a = t * trunk_max
+            n_trunk += 1
+        elif canopy_frac <= 0.5 and not cattail:
+            a = max(0.0, min(1.0, (t ** 0.5 - 0.35) / 0.65))
+        else:
+            a = t * leaf_max
+        if fruit_pts and a > 0.0:
+            px, py, pz = positions[i]
+            d2 = fruit_r2
+            for fx, fy, fz in fruit_pts:
+                dx = px - fx
+                dy = py - fy
+                dz = pz - fz
+                dd = dx * dx + dy * dy + dz * dz
+                if dd < d2:
+                    d2 = dd
+            a *= (d2 ** 0.5) / fruit_r
+        if a < 0.0:
+            a = 0.0
+        elif a > 1.0:
+            a = 1.0
+        a_sum += a
+        out.append((r, g, b, a))
+    stats = {
+        "method": "plant-ramp-fruit",
+        "canopy_frac": round(canopy_frac, 3),
+        "n_fruit": n_fruit,
+        "n_cattail": n_cattail,
+        "n_trunk": n_trunk,
+        "leaf_max": leaf_max,
+        "trunk_max": trunk_max,
+        "a_mean": round(a_sum / float(n), 3) if n else 0.0,
+        "rigid_verts": sum(1 for _r, _g, _b, a in out if a <= 0.01),
+        "sway_verts": sum(1 for _r, _g, _b, a in out if a >= 0.99),
+        "z_span": round(span, 2),
+    }
+    return out, stats
+
+
+def apply_reed_wind_alpha(vert_mask, positions):
+    """Blades rigid, stalk 0→1 by height, cattail (high compact cluster) A=1.
+
+    Used when there is no tree canopy (reeds/grass). RGB MASK is unchanged.
+    """
+    n = len(vert_mask)
+    zs = [positions[i][2] for i in range(n)]
+    min_z = min(zs)
+    span = max(max(zs) - min_z, 1.0)
+    groups = {}
+    for i, (r, g, b, _a) in enumerate(vert_mask):
+        groups.setdefault((round(r, 2), round(g, 2), round(b, 2)), []).append(i)
+
+    cattail = set()
+    compact_high = []
+    for _k, vs in groups.items():
+        cz = [zs[i] for i in vs]
+        zsp = max(cz) - min(cz)
+        mean = sum(cz) / float(len(cz))
+        if zsp < 0.45 * span and mean >= min_z + 0.45 * span:
+            compact_high.append((mean, vs))
+    if compact_high:
+        compact_high.sort(key=lambda t: t[0])
+        cattail.update(compact_high[-1][1])
+
+    largest_key = max(groups, key=lambda k: len(groups[k]))
+    stalk = set()
+    for k, vs in groups.items():
+        if k == largest_key:
+            continue
+        if cattail and all(i in cattail for i in vs):
+            continue
+        cz = [zs[i] for i in vs]
+        if max(cz) - min(cz) >= 0.6 * span:
+            stalk.update(vs)
+
+    cattail_lo = min((zs[i] for i in cattail), default=min_z + 0.65 * span)
+    denom = max(cattail_lo - min_z, 1.0)
+    out = []
+    n_cattail = n_stalk = n_blade = 0
+    a_sum = 0.0
+    single = len(groups) == 1 or not cattail
+    for i, (r, g, b, _a) in enumerate(vert_mask):
+        if single:
+            t = (zs[i] - min_z) / span
+            a = max(0.0, min(1.0, (t - 0.65) / 0.35))
+        elif i in cattail:
+            a = 1.0
+            n_cattail += 1
+        elif i in stalk:
+            a = max(0.0, min(1.0, (zs[i] - min_z) / denom))
+            n_stalk += 1
+        else:
+            a = 0.0
+            n_blade += 1
+        a_sum += a
+        out.append((r, g, b, a))
+    stats = {
+        "method": "reed-height-top" if single else "reed-blade0-stalk-ramp-cattail1",
+        "rigid_verts": sum(1 for _r, _g, _b, a in out if a <= 0.01),
+        "sway_verts": sum(1 for _r, _g, _b, a in out if a >= 0.99),
+        "n_cattail": n_cattail,
+        "n_stalk": n_stalk,
+        "n_blade": n_blade,
+        "a_mean": round(a_sum / float(n), 3) if n else 0.0,
+        "cattail_z": round(cattail_lo, 2),
+    }
+    return out, stats
+
+
+def apply_wind_alpha(vert_mask, tris, positions=None, atlas_cols=None):
+    """Paint vertex A as 0–1 SimpleGrassWind weight. RGB MASK unchanged.
+
+    0 = rigid, 1 = full sway. This is NOT CPD A (CPD A=1 means color override).
+    """
+    n = len(vert_mask)
+    if not positions or len(positions) < n:
+        status["wind_alpha"] = {"method": "no-positions", "rigid_verts": n, "sway_verts": 0}
+        return [(r, g, b, 0.0) for (r, g, b, _a) in vert_mask]
+    out, stats = apply_plant_wind_alpha(vert_mask, tris, positions, atlas_cols)
+    status["wind_alpha"] = stats
     return out
 
 
@@ -367,7 +744,7 @@ def decide_mode(n_unique, n_tris, requested):
     return "MASK"
 
 
-def build_masks(vert_cols, tris, mode):
+def build_masks(vert_cols, tris, mode, positions=None):
     """Return per-vertex LinearColor list + sampled channel colors."""
     n = len(vert_cols)
     if mode == "BAKE":
@@ -460,6 +837,8 @@ def build_masks(vert_cols, tris, mode):
         for vi in (a, b, c):
             if 0 <= vi < n:
                 vert_mask[vi] = rgba
+    if WIND_ON_LEAVES:
+        vert_mask = apply_wind_alpha(vert_mask, tris, positions, vert_cols)
     colors = [unreal.LinearColor(*rgba) for rgba in vert_mask]
 
     def chan(name):
@@ -486,6 +865,7 @@ def build_masks(vert_cols, tris, mode):
             "emissive_a": chan("EMISSIVE"),
         },
         "clusters": sampled,
+        "wind_alpha": status.get("wind_alpha") if WIND_ON_LEAVES else None,
     }
     return colors, params
 
@@ -577,15 +957,16 @@ def make_mi(parent_path, name, params, use_masks):
 def assign_mesh_material(mesh_path, mi_path):
     mesh = unreal.EditorAssetLibrary.load_asset(mesh_path)
     mi = unreal.EditorAssetLibrary.load_asset(mi_path)
+    n_slots = 1
     try:
-        mesh.set_material(0, mi)
-    except Exception as exc:
-        status["set_material_err"] = str(exc)
+        n_slots = max(1, int(mesh.get_num_sections(0)))
+    except Exception:
+        n_slots = 1
+    for slot in range(n_slots):
         try:
-            smes = unreal.get_editor_subsystem(unreal.StaticMeshEditorSubsystem)
-            smes.set_lod_material_slot(mesh, 0, 0)
-        except Exception as exc2:
-            status["set_material_err2"] = str(exc2)
+            mesh.set_material(slot, mi)
+        except Exception as exc:
+            status["set_material_err"] = str(exc)
     unreal.EditorAssetLibrary.save_asset(mesh_path)
 
 
@@ -910,7 +1291,8 @@ def convert_one(mesh_path, mode=MODE, dry_run=DRY_RUN, replace_placed=REPLACE_PL
     nverts = int(unreal.GeometryScript_MeshQueries.get_vertex_count(dm))
     unique = {qcolor(c, QUANTIZE) for c in vert_cols}
     chosen = decide_mode(len(unique), len(tris), mode)
-    colors, params = build_masks(vert_cols, tris, chosen)
+    positions = vertex_positions(dm, nverts)
+    colors, params = build_masks(vert_cols, tris, chosen, positions)
     result = {
         "mesh": mesh_path,
         "material": mat_path,
@@ -929,7 +1311,7 @@ def convert_one(mesh_path, mode=MODE, dry_run=DRY_RUN, replace_placed=REPLACE_PL
 
     write_vertex_colors(dm, colors)
     short = mesh.get_name()
-    dest_name = short + "_Vcol"
+    dest_name = DEST_NAME or (short + "_Vcol")
     dest_pkg, how = duplicate_and_commit(mesh, dm, dest_name)
     if FAMILY_MI:
         mi_pkg, mi_how = FAMILY_MI, "family"
