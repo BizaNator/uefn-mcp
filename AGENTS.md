@@ -340,6 +340,9 @@ Skill: [skills/uefn-digest-search/SKILL.md](skills/uefn-digest-search/SKILL.md).
 
 ## Skills — local install vs hosted playbooks
 
+Local audio parent: [uefn-audio](skills/uefn-audio/SKILL.md); children [MetaSounds](skills/uefn-metasounds/SKILL.md), [attenuation](skills/uefn-audio-attenuation/SKILL.md), [Control Buses / Audio Mixer](skills/uefn-audio-mixer/SKILL.md). Includes native preset repair recipes; no hosted implementation.
+
+
 `skills/` here are either **local** (must work offline: install, digest, extend
 tools) or **hosted stubs** (when-to-use + `get_skill` pointer). Do not vendor
 VerseIsland playbook bodies in this package. Hosted KB / playbooks stay on

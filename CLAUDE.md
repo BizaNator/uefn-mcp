@@ -52,6 +52,9 @@ Windows first-run: `irm https://uefnmcp.com/install.ps1 | iex` then one stdio
 
 ## Skills
 
+Local audio parent: [uefn-audio](skills/uefn-audio/SKILL.md); children [MetaSounds](skills/uefn-metasounds/SKILL.md), [attenuation](skills/uefn-audio-attenuation/SKILL.md), [Control Buses / Audio Mixer](skills/uefn-audio-mixer/SKILL.md). Includes native preset repair recipes; no hosted implementation.
+
+
 Local (full playbook in this checkout):
 
 - [skills/uefn-mcp-setup/SKILL.md](skills/uefn-mcp-setup/SKILL.md) — install / Connect / doctor

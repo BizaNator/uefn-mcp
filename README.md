@@ -68,6 +68,9 @@ Computer-Use (`cu_*`) stays **CLIENT-only** — hosted MCP cannot drive a Window
 
 ### Skills
 
+Local audio parent: [uefn-audio](skills/uefn-audio/SKILL.md); children [MetaSounds](skills/uefn-metasounds/SKILL.md), [attenuation](skills/uefn-audio-attenuation/SKILL.md), [Control Buses / Audio Mixer](skills/uefn-audio-mixer/SKILL.md). Includes native preset repair recipes; no hosted implementation.
+
+
 **Local** — full playbook in this checkout (offline / install):
 
 | Skill | Side | Notes |
