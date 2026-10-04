@@ -302,7 +302,7 @@ APIs or playbooks from training data when hosted tools exist.
 
 Before inventing asset names or Content folder paths → `get_skill('uefn-asset-org')`.
 Before inventing materials / MI trees / transparency / mobile material audit → `get_skill('uefn-materials')`.
-Before inventing UEFN audio → `get_skill('uefn-audio')` and the child pointer (`get_skill('uefn-audio-metasound')`, `get_skill('uefn-audio-attenuation')`, `get_skill('uefn-audio-mixer')`, `get_skill('uefn-audio-clips')`, `get_skill('uefn-audio-patchwork')`, `get_skill('uefn-audio-sync')`, `get_skill('uefn-audio-optimize')`, `get_skill('uefn-audio-midi')`). Preset repair in the editor uses `skills/uefn-audio/uefn-audio-metasound/scripts/preset_audio.py`. Shrink or transcribe a file with `enable_toolset('audio')` then `optimize_audio` / `audio_to_midi`.
+Before inventing UEFN audio → `get_skill('uefn-audio')` and the child pointer (`get_skill('uefn-audio-metasound')`, `get_skill('uefn-audio-attenuation')`, `get_skill('uefn-audio-mixer')`, `get_skill('uefn-audio-clips')`, `get_skill('uefn-audio-patchwork')`, `get_skill('uefn-audio-sync')`, `get_skill('uefn-audio-optimize')`, `get_skill('uefn-audio-midi')`). Preset repair in the editor uses `skills/uefn-audio/uefn-audio-metasound/scripts/preset_audio.py`. Shrink, measure loudness, or transcribe a file with `enable_toolset('audio')` then `optimize_audio` / `measure_audio_loudness` / `audio_to_midi`.
 Before inventing MASK/vcol CreativeProp convert → `get_skill('uefn-vcol-items')` / local `convert_mesh_to_vcol`.
 Before inventing Scene Graph custom items (Beta v40.20) → `get_skill('uefn-itemization')` (playbook only; not MASK/vcol).
 Before inventing inventory / root/Fort hotbars / OnReceive → `get_skill('uefn-inventory')` (playbook only).
@@ -385,7 +385,7 @@ nested under `skills/uefn-audio/`; the hosted id is the leaf folder name.
 | [skills/uefn-audio/uefn-audio-clips](skills/uefn-audio/uefn-audio-clips/SKILL.md) | `uefn-audio-clips` | Audio clips (playbook only) |
 | [skills/uefn-audio/uefn-audio-patchwork](skills/uefn-audio/uefn-audio-patchwork/SKILL.md) | `uefn-audio-patchwork` | Patchwork audio (playbook only) |
 | [skills/uefn-audio/uefn-audio-sync](skills/uefn-audio/uefn-audio-sync/SKILL.md) | `uefn-audio-sync` | Audio sync (playbook only) |
-| [skills/uefn-audio/uefn-audio-optimize](skills/uefn-audio/uefn-audio-optimize/SKILL.md) | `uefn-audio-optimize` | Stereo/rate/bit-depth shrink (`optimize_audio`) |
+| [skills/uefn-audio/uefn-audio-optimize](skills/uefn-audio/uefn-audio-optimize/SKILL.md) | `uefn-audio-optimize` | Shrink imported audio (`optimize_audio`) and measure LUFS (`measure_audio_loudness`) |
 | [skills/uefn-audio/uefn-audio-midi](skills/uefn-audio/uefn-audio-midi/SKILL.md) | `uefn-audio-midi` | Audio to MIDI (`audio_to_midi`) |
 
 If a skill would need server-only knowledge, stop and use the hosted MCP

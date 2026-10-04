@@ -97,7 +97,7 @@ import { runP4 } from './p4.js';
 import { writeProjectDoc } from './write-project-doc.js';
 import { prepareFabSource } from './prepare-fab-source.js';
 import { buildConvertMeshToVcol } from './vcol-convert.js';
-import { optimizeAudio, audioToMidi } from './audio-convert.js';
+import { optimizeAudio, measureAudioLoudness, audioToMidi } from './audio-convert.js';
 import { authorSceneGraphEntities } from './scene-graph-author.js';
 import { EpicMcpClient } from './epic-mcp-client.js';
 
@@ -238,7 +238,7 @@ inventing Python:
   get_skill FIRST (sign-in once via browser).
 - Before inventing asset names or Content folder paths → get_skill('uefn-asset-org').
 - Before inventing materials / MI trees / transparency / mobile material audit → get_skill('uefn-materials').
-- Before inventing UEFN audio → get_skill('uefn-audio') and the child pointer (get_skill('uefn-audio-metasound'), get_skill('uefn-audio-attenuation'), get_skill('uefn-audio-mixer'), get_skill('uefn-audio-clips'), get_skill('uefn-audio-patchwork'), get_skill('uefn-audio-sync'), get_skill('uefn-audio-optimize'), get_skill('uefn-audio-midi')). Preset repair in the editor uses skills/uefn-audio/uefn-audio-metasound/scripts/preset_audio.py. Shrink or transcribe a file with enable_toolset('audio') then optimize_audio / audio_to_midi.
+- Before inventing UEFN audio → get_skill('uefn-audio') and the child pointer (get_skill('uefn-audio-metasound'), get_skill('uefn-audio-attenuation'), get_skill('uefn-audio-mixer'), get_skill('uefn-audio-clips'), get_skill('uefn-audio-patchwork'), get_skill('uefn-audio-sync'), get_skill('uefn-audio-optimize'), get_skill('uefn-audio-midi')). Preset repair in the editor uses skills/uefn-audio/uefn-audio-metasound/scripts/preset_audio.py. Shrink, measure loudness, or transcribe a file with enable_toolset('audio') then optimize_audio / measure_audio_loudness / audio_to_midi.
 - Before inventing MASK/vcol CreativeProp convert → get_skill('uefn-vcol-items') then enable_toolset('materials') / convert_mesh_to_vcol.
 - Before inventing Scene Graph custom items (Beta v40.20) → get_skill('uefn-itemization') (playbook only; not MASK/vcol).
 - Before inventing inventory / root/Fort hotbars / OnReceive → get_skill('uefn-inventory') (playbook only).
@@ -1040,6 +1040,23 @@ server.tool(
   async ({ inputPath, outputPath, sampleRate, bitDepth, mono }) => {
     try {
       const result = await optimizeAudio({ inputPath, outputPath, sampleRate, bitDepth, mono });
+      return audioToolResult(result);
+    } catch (err) {
+      return { content: [{ type: 'text', text: `Error: ${err.message}` }], isError: true };
+    }
+  }
+);
+
+// Tool: measure_audio_loudness (CLIENT measurement — ffmpeg loudnorm, no rewrite)
+server.tool(
+  'measure_audio_loudness',
+  'CLIENT: measure integrated LUFS and true peak of a wav. Returns input_i (LUFS) and input_tp (dBTP) from ffmpeg loudnorm print_format=json, the same measurement family as ebu-scan in https://github.com/chmaha/ebu-norm-tools. Says whether input_i sits within 1 LU of the EBU R128 broadcast anchor of -23 LUFS. Does not rewrite the file. enable_toolset(audio) first. Requires ffmpeg on PATH (UEFN_FFMPEG overrides).',
+  {
+    inputPath: z.string().describe('Wav (or another file ffmpeg can read) to measure. The file is not modified.'),
+  },
+  async ({ inputPath }) => {
+    try {
+      const result = await measureAudioLoudness({ inputPath });
       return audioToolResult(result);
     } catch (err) {
       return { content: [{ type: 'text', text: `Error: ${err.message}` }], isError: true };

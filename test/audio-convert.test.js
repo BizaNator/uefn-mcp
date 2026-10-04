@@ -6,7 +6,7 @@ import { tmpdir } from 'os';
 import { join, dirname } from 'path';
 import { mkdtempSync } from 'fs';
 import { fileURLToPath } from 'url';
-import { optimizeAudio, audioToMidi } from '../src/audio-convert.js';
+import { optimizeAudio, measureAudioLoudness, audioToMidi } from '../src/audio-convert.js';
 import { TOOLSETS, CORE_TOOLS } from '../src/toolsets.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -16,24 +16,25 @@ function read(rel) {
   return readFileSync(join(ROOT, rel), 'utf8');
 }
 
-function writeTone(path, { subtype = 'PCM_16', stereo = true, rate = 44100, seconds = 1, freq = 440 } = {}) {
+function writeTone(path, { subtype = 'PCM_16', stereo = true, rate = 44100, seconds = 1, freq = 440, amplitude = 0.6 } = {}) {
   const code = `
 import json, sys
 import numpy as np, soundfile as sf
-path, subtype, stereo, rate, seconds, freq = sys.argv[1:]
+path, subtype, stereo, rate, seconds, freq, amp = sys.argv[1:]
 rate = int(rate)
 seconds = float(seconds)
 freq = float(freq)
+amp = float(amp)
 n = int(rate * seconds)
 t = np.linspace(0, seconds, n, endpoint=False)
-tone = (0.6 * np.sin(2 * np.pi * freq * t)).astype(np.float32)
+tone = (amp * np.sin(2 * np.pi * freq * t)).astype(np.float32)
 data = np.column_stack([tone, tone * 0.5]) if stereo == '1' else tone
 sf.write(path, data, rate, subtype=subtype)
 info = sf.info(path)
 print(json.dumps({"channels": info.channels, "sample_rate": info.samplerate, "subtype": info.subtype, "bytes": info.frames}))
 `;
   const r = spawnSync(py, [
-    '-c', code, path, subtype, stereo ? '1' : '0', String(rate), String(seconds), String(freq),
+    '-c', code, path, subtype, stereo ? '1' : '0', String(rate), String(seconds), String(freq), String(amplitude),
   ], { encoding: 'utf8' });
   if (r.status !== 0) {
     throw new Error(r.stderr || r.stdout);
@@ -67,16 +68,22 @@ print(json.dumps({"type": mid.type, "notes": [m.note for m in ons], "channels": 
 describe('audio convert tools', () => {
   it('registers optimize_audio and audio_to_midi on the audio toolset', () => {
     assert.match(read('src/server.js'), /server\.tool\(\s*'optimize_audio'/);
+    assert.match(read('src/server.js'), /server\.tool\(\s*'measure_audio_loudness'/);
     assert.match(read('src/server.js'), /server\.tool\(\s*'audio_to_midi'/);
     assert.match(read('scripts/smoke.js'), /'optimize_audio'/);
+    assert.match(read('scripts/smoke.js'), /'measure_audio_loudness'/);
     assert.match(read('scripts/smoke.js'), /'audio_to_midi'/);
     const audio = TOOLSETS.find((t) => t.id === 'audio');
     assert.ok(audio);
-    assert.deepEqual(audio.tools, ['optimize_audio', 'audio_to_midi']);
+    assert.deepEqual(audio.tools, ['optimize_audio', 'measure_audio_loudness', 'audio_to_midi']);
     assert.ok(audio.hosted_skills.includes('uefn-audio-optimize'));
     assert.ok(audio.hosted_skills.includes('uefn-audio-midi'));
     assert.ok(!CORE_TOOLS.includes('optimize_audio'));
+    assert.ok(!CORE_TOOLS.includes('measure_audio_loudness'));
     assert.ok(!CORE_TOOLS.includes('audio_to_midi'));
+    assert.match(read('skills/uefn-audio/uefn-audio-optimize/SKILL.md'), /measure_audio_loudness/);
+    assert.match(read('skills/uefn-audio/uefn-audio-optimize/SKILL.md'), /-23 LUFS/);
+    assert.doesNotMatch(read('client/audio_convert.py'), /I=-21|-21 LUFS|target_lufs['"]?\s*[:=]\s*-21/);
     for (const id of ['uefn-audio-optimize', 'uefn-audio-midi']) {
       assert.match(read(`skills/uefn-audio/${id}/SKILL.md`), new RegExp(`^name: ${id}$`, 'm'));
       assert.match(read(`skills/uefn-audio/${id}/SKILL.md`), new RegExp(`get_skill\\('${id}'\\)`));
@@ -161,6 +168,34 @@ describe('audio convert tools', () => {
     assert.ok(parsed.notes.length >= 1);
     assert.ok(parsed.notes.includes(69));
     assert.ok(parsed.channels.every((channel) => channel === 0));
+  });
+
+  it('measures input_i and true peak of a generated tone against -23 LUFS', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'uefn-audio-lufs-'));
+    const loud = join(dir, 'half.wav');
+    const anchored = join(dir, 'anchor.wav');
+    writeTone(loud, { subtype: 'PCM_16', stereo: false, rate: 44100, seconds: 2, freq: 1000, amplitude: 0.5 });
+    // 0.5 amplitude is about -6 dBTP. A second tone is scaled toward the -23 LUFS anchor.
+    writeTone(anchored, { subtype: 'PCM_16', stereo: false, rate: 44100, seconds: 2, freq: 1000, amplitude: 0.1 });
+
+    const measured = await measureAudioLoudness({ inputPath: loud });
+    assert.equal(measured.ok, true);
+    assert.equal(measured.rewritten, false);
+    assert.equal(typeof measured.input_i, 'number');
+    assert.equal(typeof measured.input_tp, 'number');
+    assert.ok(Math.abs(measured.input_tp - (-6.02)) < 1.5, `true peak ${measured.input_tp}`);
+    assert.equal(measured.broadcast_anchor_lufs, -23);
+    assert.equal(measured.near_window_lu, 1);
+    assert.equal(measured.near_broadcast_anchor, Math.abs(measured.input_i - (-23)) <= 1);
+    assert.equal(measured.output_i, undefined);
+    assert.doesNotMatch(JSON.stringify(measured), /-21/);
+
+    const near = await measureAudioLoudness({ inputPath: anchored });
+    assert.equal(near.ok, true);
+    assert.equal(typeof near.input_i, 'number');
+    assert.ok(Math.abs(near.input_i - (-23)) <= 1, `input_i ${near.input_i} is not near -23`);
+    assert.equal(near.near_broadcast_anchor, true);
+    assert.doesNotMatch(JSON.stringify(near), /-21/);
   });
 
   it('refuses to write converted audio under Content/Verse', async () => {

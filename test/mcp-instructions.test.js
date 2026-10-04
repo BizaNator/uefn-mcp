@@ -518,6 +518,8 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
     assert.match(metasound, /cannot add your own MetaSound nodes/);
     assert.doesNotMatch(metasound, /Import MetaSound/);
     assert.match(read('skills/uefn-audio/uefn-audio-optimize/SKILL.md'), /optimize_audio/);
+    assert.match(read('skills/uefn-audio/uefn-audio-optimize/SKILL.md'), /measure_audio_loudness/);
+    assert.match(read('skills/uefn-audio/uefn-audio-optimize/SKILL.md'), /-23 LUFS/);
     assert.match(read('skills/uefn-audio/uefn-audio-optimize/SKILL.md'), /\/ExampleProject/);
     assert.match(read('skills/uefn-audio/uefn-audio-midi/SKILL.md'), /audio_to_midi/);
     assert.match(read('skills/uefn-audio/uefn-audio-midi/SKILL.md'), /\/ExampleProject/);
@@ -547,6 +549,7 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
     assert.match(serverJs, /get_skill\('uefn-audio-optimize'\)/);
     assert.match(serverJs, /get_skill\('uefn-audio-midi'\)/);
     assert.match(serverJs, /server\.tool\(\s*'optimize_audio'/);
+    assert.match(serverJs, /server\.tool\(\s*'measure_audio_loudness'/);
     assert.match(serverJs, /server\.tool\(\s*'audio_to_midi'/);
     assert.doesNotMatch(serverJs, /uefn-metasounds/);
     assert.match(serverJs, /preset_audio\.py/);
@@ -556,6 +559,7 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
     assert.match(agents, /get_skill\('uefn-audio-optimize'\)/);
     assert.match(agents, /get_skill\('uefn-audio-midi'\)/);
     assert.match(agents, /optimize_audio/);
+    assert.match(agents, /measure_audio_loudness/);
     assert.match(agents, /audio_to_midi/);
     assert.doesNotMatch(agents, /uefn-metasounds/);
     const connect = read('scripts/print-mcp-config.mjs');
@@ -566,6 +570,7 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
     assert.match(connect, /get_skill\('uefn-audio-optimize'\)/);
     assert.match(connect, /get_skill\('uefn-audio-midi'\)/);
     assert.match(connect, /optimize_audio/);
+    assert.match(connect, /measure_audio_loudness/);
     assert.match(connect, /audio_to_midi/);
     assert.doesNotMatch(connect, /uefn-metasounds/);
     assert.match(connect, /preset_audio\.py/);

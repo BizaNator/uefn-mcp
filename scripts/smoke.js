@@ -148,6 +148,7 @@ const EXPECTED_TOOLS = [
   'prepare_fab_source',
   'convert_mesh_to_vcol',
   'optimize_audio',
+  'measure_audio_loudness',
   'audio_to_midi',
   'p4',
   'client_status',

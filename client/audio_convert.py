@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""CLIENT file conversion for UEFN audio import.
+"""CLIENT file conversion and loudness measurement for UEFN audio import.
 
 optimize: stereo to mono, lower sample rate, lower bit depth when the file shrinks.
+loudness: integrated LUFS (input_i) and true peak via ffmpeg loudnorm. No rewrite.
 midi: dominant-pitch transcription to a Type 0 MIDI file on channel 1.
 
 Prints one JSON object on stdout. Dependencies live in
@@ -10,6 +11,9 @@ machine Python, not the in-editor Unreal interpreter.
 """
 import argparse
 import json
+import os
+import shutil
+import subprocess
 import sys
 import tempfile
 from importlib.metadata import version as pkg_version
@@ -26,6 +30,10 @@ _WIDTH = {
     'DOUBLE': 64,
 }
 _SUBTYPE_FOR_DEPTH = {8: 'PCM_U8', 16: 'PCM_16', 24: 'PCM_24'}
+# EBU R128 broadcast anchor. ebu-norm's default normalize target is this same
+# level; this client only measures and compares. It does not rewrite the file.
+_BROADCAST_ANCHOR_LUFS = -23.0
+_NEAR_ANCHOR_LU = 1.0
 _UEFN_NOTE = (
     'UEFN accepts .wav .aif .flac .ogg and converts imports to 16-bit PCM before cook. '
     'Channel count and sample rate are what shrink the cooked asset. '
@@ -382,6 +390,94 @@ def audio_to_midi(input_path, output_path=None, bpm=120):
     })
 
 
+def parse_loudnorm_number(raw):
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        return None
+    if value != value or value == float('inf') or value == float('-inf'):
+        return None
+    return value
+
+
+def measure_loudness(input_path):
+    src = Path(input_path)
+    if not src.is_file():
+        fail('input not found: ' + str(src))
+    ffmpeg = os_ffmpeg()
+    # Measurement pass only. loudnorm's print_format=json reports input_i
+    # (integrated LUFS) and input_tp (true peak, dBTP). The filter's own
+    # default target is left untouched and its output_* fields are not returned.
+    cmd = [
+        ffmpeg, '-hide_banner', '-nostats',
+        '-i', str(src),
+        '-af', 'loudnorm=print_format=json',
+        '-f', 'null', '-',
+    ]
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+    except subprocess.TimeoutExpired:
+        fail('ffmpeg loudnorm timed out')
+    if proc.returncode != 0:
+        fail('ffmpeg loudnorm failed', detail=(proc.stderr or proc.stdout or '')[-800:])
+    stats = parse_loudnorm_json(proc.stderr)
+    input_i = parse_loudnorm_number(stats.get('input_i'))
+    input_tp = parse_loudnorm_number(stats.get('input_tp'))
+    if input_i is None:
+        delta = None
+        near = False
+    else:
+        delta = round(input_i - _BROADCAST_ANCHOR_LUFS, 2)
+        near = abs(input_i - _BROADCAST_ANCHOR_LUFS) <= _NEAR_ANCHOR_LU
+    emit({
+        'ok': True,
+        'action': 'loudness',
+        'input': str(src),
+        'input_i': input_i,
+        'input_tp': input_tp,
+        'input_lra': parse_loudnorm_number(stats.get('input_lra')),
+        'input_thresh': parse_loudnorm_number(stats.get('input_thresh')),
+        'units': {'input_i': 'LUFS', 'input_tp': 'dBTP'},
+        'broadcast_anchor_lufs': _BROADCAST_ANCHOR_LUFS,
+        'delta_from_anchor_lu': delta,
+        'near_window_lu': _NEAR_ANCHOR_LU,
+        'near_broadcast_anchor': near,
+        'rewritten': False,
+        'reference': (
+            'ffmpeg loudnorm print_format=json. '
+            'chmaha/ebu-norm-tools ebu-scan shells out to ffmpeg ebur128 for the same kind of measurement.'
+        ),
+        'anchor_note': (
+            'EBU R128 broadcast anchor is -23 LUFS. '
+            'near_broadcast_anchor is true when measured input_i is within 1 LU of that anchor.'
+        ),
+    })
+
+
+def os_ffmpeg():
+    exe = (os.environ.get('UEFN_FFMPEG') or '').strip() or shutil.which('ffmpeg')
+    if not exe:
+        fail(
+            'ffmpeg not found',
+            install='Install ffmpeg and put it on PATH, or set UEFN_FFMPEG. ebu-scan uses the same ffmpeg loudness filters.',
+        )
+    return exe
+
+
+def parse_loudnorm_json(stderr):
+    start = (stderr or '').rfind('{')
+    end = (stderr or '').rfind('}')
+    if start < 0 or end < start:
+        fail('ffmpeg loudnorm did not return JSON', detail=(stderr or '')[-800:])
+    try:
+        data = json.loads(stderr[start:end + 1])
+    except json.JSONDecodeError:
+        fail('ffmpeg loudnorm JSON did not parse', detail=(stderr or '')[-800:])
+    if 'input_i' not in data:
+        fail('ffmpeg loudnorm JSON has no input_i', detail=json.dumps(data)[:800])
+    return data
+
+
 def main(argv):
     parser = argparse.ArgumentParser(description='Convert audio for UEFN import')
     sub = parser.add_subparsers(dest='command', required=True)
@@ -398,6 +494,9 @@ def main(argv):
     midi.add_argument('--output')
     midi.add_argument('--bpm', type=int, default=120)
 
+    loud = sub.add_parser('loudness')
+    loud.add_argument('--input', required=True)
+
     args = parser.parse_args(argv)
     try:
         if args.command == 'optimize':
@@ -408,6 +507,8 @@ def main(argv):
                 bit_depth=args.bit_depth,
                 mono=not args.keep_stereo,
             )
+        elif args.command == 'loudness':
+            measure_loudness(args.input)
         else:
             audio_to_midi(args.input, args.output, bpm=args.bpm)
     except SystemExit:

@@ -1,7 +1,8 @@
-# CLIENT optimize_audio / audio_to_midi.
+# CLIENT optimize_audio / measure_audio_loudness / audio_to_midi.
 # Install on the machine Python (not the in-editor Unreal interpreter):
 #   pip install -r client/requirements-audio.txt
 # Wheels only. No model checkpoint is downloaded or stored in git.
+# measure_audio_loudness also needs ffmpeg on PATH (or UEFN_FFMPEG). Not a pip package.
 soundfile>=0.13.1,<1
 soxr>=1.0.0,<2
 mido>=1.3.0,<2

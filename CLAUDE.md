@@ -85,5 +85,5 @@ Hosted stubs (`call_hosted_mcp` `list_skills` / `get_skill('<folder>')`):
 - [skills/uefn-audio/uefn-audio-clips](skills/uefn-audio/uefn-audio-clips/SKILL.md) — audio clips (`get_skill('uefn-audio-clips')`; playbook only)
 - [skills/uefn-audio/uefn-audio-patchwork](skills/uefn-audio/uefn-audio-patchwork/SKILL.md) — Patchwork audio (`get_skill('uefn-audio-patchwork')`; playbook only)
 - [skills/uefn-audio/uefn-audio-sync](skills/uefn-audio/uefn-audio-sync/SKILL.md) — audio sync (`get_skill('uefn-audio-sync')`; playbook only)
-- [skills/uefn-audio/uefn-audio-optimize](skills/uefn-audio/uefn-audio-optimize/SKILL.md) — shrink imported audio (`get_skill('uefn-audio-optimize')`; `optimize_audio`)
+- [skills/uefn-audio/uefn-audio-optimize](skills/uefn-audio/uefn-audio-optimize/SKILL.md) — shrink imported audio and measure LUFS (`get_skill('uefn-audio-optimize')`; `optimize_audio`, `measure_audio_loudness`)
 - [skills/uefn-audio/uefn-audio-midi](skills/uefn-audio/uefn-audio-midi/SKILL.md) — audio to MIDI (`get_skill('uefn-audio-midi')`; `audio_to_midi`)

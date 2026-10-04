@@ -79,8 +79,10 @@ describe('VISL-450 toolset catalog', () => {
     assert.ok(TOOLSETS.find((t) => t.id === 'materials').tools.includes('convert_mesh_to_vcol'));
     assert.ok(TOOLSETS.find((t) => t.id === 'materials').hosted_skills.includes('uefn-vcol-items'));
     assert.ok(TOOLSETS.find((t) => t.id === 'audio').tools.includes('optimize_audio'));
+    assert.ok(TOOLSETS.find((t) => t.id === 'audio').tools.includes('measure_audio_loudness'));
     assert.ok(TOOLSETS.find((t) => t.id === 'audio').tools.includes('audio_to_midi'));
     assert.ok(!CORE_TOOLS.includes('optimize_audio'));
+    assert.ok(!CORE_TOOLS.includes('measure_audio_loudness'));
     assert.ok(!CORE_TOOLS.includes('audio_to_midi'));
     const hosted = TOOLSETS.find((t) => t.id === 'hosted');
     for (const id of ['uefn-itemization', 'uefn-inventory', 'uefn-custom-weapons', 'uefn-welcome']) {

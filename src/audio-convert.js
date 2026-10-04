@@ -1,4 +1,4 @@
-// CLIENT optimize_audio / audio_to_midi.
+// CLIENT optimize_audio / measure_audio_loudness / audio_to_midi.
 // Spawns client/audio_convert.py on the machine Python (soundfile, soxr, mido).
 // Not the in-editor Unreal interpreter: those wheels are not part of UEFN's Python.
 
@@ -67,6 +67,13 @@ export function optimizeAudio(args = {}, opts = {}) {
   if (args.bitDepth != null) cmd.push('--bit-depth', String(args.bitDepth));
   if (args.mono === false) cmd.push('--keep-stereo');
   return runAudioConvert(cmd, opts);
+}
+
+export function measureAudioLoudness(args = {}, opts = {}) {
+  if (!args.inputPath) {
+    return Promise.reject(new Error('inputPath is required'));
+  }
+  return runAudioConvert(['loudness', '--input', args.inputPath], opts);
 }
 
 export function audioToMidi(args = {}, opts = {}) {
