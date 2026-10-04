@@ -10,6 +10,8 @@ import {
   engineVersionFromInstall,
   KEYBIND_INSTALL,
   SESSION_ACTIONS,
+  sessionControl,
+  validateSessionChord,
 } from '../src/session-control.js';
 
 const HEADER = ';METADATA=(Diff=true, UseCommands=true)\n[UserDefinedChords]\n';
@@ -45,6 +47,67 @@ describe('SESSION_ACTIONS / KEYBIND_INSTALL', () => {
       /\("ValkyrieFortniteEditor", "ValkyrieTeleportPlayerViewport", "F8"\)/
     );
     assert.equal(py.includes('ValkyrieFortniteEditorToolbar'), false);
+  });
+});
+
+describe('session dispatch conflict guard', () => {
+  let root;
+  let ini;
+  let prior;
+  beforeEach(() => {
+    ({ root, ini } = tmpIni());
+    prior = process.env.UEFN_SESSION_HOTKEYS;
+    delete process.env.UEFN_SESSION_HOTKEYS;
+  });
+  afterEach(() => {
+    if (prior === undefined) delete process.env.UEFN_SESSION_HOTKEYS;
+    else process.env.UEFN_SESSION_HOTKEYS = prior;
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  const syncRow = (key = 'F5', control = false) => 'UserDefinedChords=' + JSON.stringify({
+    BindingContext: 'MainFrame', CommandName: 'SyncContent', ChordIndex: 0,
+    Control: control, Alt: false, Shift: false, Command: false, Key: key,
+  }).replaceAll('{', '~OpenBracket~').replaceAll('}', '~CloseBracket~').replaceAll('"', '~Quote~') + '\n';
+
+  it('sends no default refresh input even without an ini', async () => {
+    let called = false;
+    const out = await sessionControl({ action: 'refresh_session', iniPath: ini, bridge: async () => { called = true; } });
+    assert.equal(out.isError, true);
+    assert.equal(called, false);
+    assert.match(out.content[0].text, /No input sent/);
+  });
+
+  it('rejects the observed F5 SyncContent override before bridge dispatch', async () => {
+    writeFileSync(ini, HEADER + syncRow());
+    process.env.UEFN_SESSION_HOTKEYS = JSON.stringify({ refresh_session: ['f5'] });
+    let called = false;
+    const out = await sessionControl({ action: 'refresh_session', iniPath: ini, bridge: async () => { called = true; } });
+    assert.equal(out.isError, true);
+    assert.equal(called, false);
+    assert.match(out.content[0].text, /MainFrame.SyncContent/);
+  });
+
+  it('checks the same collision for other actions and modifiers', async () => {
+    writeFileSync(ini, HEADER + syncRow('F9', true));
+    process.env.UEFN_SESSION_HOTKEYS = JSON.stringify({ launch_session: ['control_l', 'f9'] });
+    const out = await sessionControl({ action: 'launch_session', iniPath: ini, bridge: async () => { assert.fail('must not send'); } });
+    assert.equal(out.isError, true);
+    assert.equal(validateSessionChord(['f9'], syncRow('F9', true)).ok, true);
+  });
+
+  it('preserves a nonconflicting existing push route without real input', async () => {
+    writeFileSync(ini, HEADER + syncRow());
+    const calls = [];
+    const out = await sessionControl({ action: 'push_changes', iniPath: ini, bridge: async (...args) => { calls.push(args); return { ok: true }; } });
+    assert.equal(out.isError, false);
+    assert.deepEqual(calls[0][0], { cmd: 'hotkey', keys: ['ctrl', 'alt', 'f7'] });
+  });
+
+  it('empty overrides cannot enable an unverified default refresh', async () => {
+    process.env.UEFN_SESSION_HOTKEYS = JSON.stringify({ refresh_session: [] });
+    const out = await sessionControl({ action: 'refresh_session', iniPath: ini, bridge: async () => { assert.fail('must not send'); } });
+    assert.equal(out.isError, true);
   });
 });
 

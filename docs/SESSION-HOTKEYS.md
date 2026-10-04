@@ -8,14 +8,19 @@ coordinates unreliable in practice (2026-07-24 CCA session).
 
 ## One-time editor setup
 
-UEFN ships keybinds for only two session commands. Bind the rest once:
+Verify every chord in the running editor. Refresh Session has no assumed default:
+F5 was observed as `MainFrame.SyncContent` in 42.30, triggering Perforce sync and
+a reload of 30,170 packages. The client therefore sends no default refresh chord.
+Explicit overrides matching a configured Sync Content chord are also rejected.
+This file check is a conflict guard; it cannot prove the editor has loaded a new
+binding or that a session action completed. Bind commands once:
 **UEFN → Edit → Editor Preferences → Keyboard Shortcuts**, search the command name,
 assign the chord:
 
 | Command (search for)            | Chord to assign  | session_control action / tool        |
 |---------------------------------|------------------|--------------------------------------|
-| Refresh Session                 | F5 *(shipped)*   | `refresh_session`                    |
-| Push Verse Only                 | F6 *(shipped)*   | `push_verse_only`                    |
+| Refresh Session                 | Verify; no default | `refresh_session`                 |
+| Push Verse Only                 | F6 (verify)     | `push_verse_only`                    |
 | Push Changes                    | Ctrl+Alt+F7      | `push_changes`                       |
 | Teleport Player To Viewport     | Ctrl+Alt+F8      | `teleport_player_to_viewport`        |
 | Launch Session                  | Ctrl+Alt+F9      | `launch_session`                     |
@@ -24,6 +29,20 @@ assign the chord:
 | Stop Game / End Game            | Ctrl+Alt+F12     | `stop_game`                          |
 
 `init_unreal.py` (editor Python startup) and the MCP tool `ensure_editor_keybinds` write these into `%LOCALAPPDATA%\UnrealEngine\<Major.Minor>\Saved\Config\WindowsEditor\EditorKeyBindings.ini` (`UnrealEngine\6.0\` for the 42.10 editor) - the **engine** user dir, which is where the editor's Keyboard Shortcuts UI saves and where it reads at start. It is NOT the project dir `%LOCALAPPDATA%\UnrealEditorFortnite\Saved\Config\`; a file written there is never read (that was the bug until 2026-09-12). The version folder is taken from the installed editor's `Engine\Build\Build.version`; override the whole path with `UEFN_KEYBINDINGS_INI` if needed. Idempotent — existing CommandName+BindingContext rows are never overwritten. **The ini is read at editor start**, so bounce UEFN after a first-time write.
+
+**Saved rows are not live-command validation.** In EROS 42.30 R35, the helper's
+saved MainFrame StartGame/ExitSession chords were ineffective and the native
+Exit Session menu showed no chord. Current DLL labels refer to
+`ValkyrieStartGame` / `ValkyrieStopGame`; their exact binding context was not
+established by that disk-only audit. Do not treat the installer table as proof
+of current command names or write guessed bindings. Check the actual command
+in the running editor. `session_control` success only means key transport.
+When a completed update left a stale SessionLoading status, the enabled native
+Exit Session menu cleared Session activity without restarting the editor.
+That observed exit is a bounded recovery option after pending work is settled
+and session exit is authorized; subsequent relaunch/game readiness needs its
+own evidence. See the native UI skill's
+[field notes](../skills/uefn-ui-native-authoring/references/native-field-notes.md).
 
 `teleport_player_to_viewport` is also its own MCP tool. Frame the camera first, then call it to drop the playtest pawn on the viewport. Command id in the editor is `ValkyrieTeleportPlayerViewport`. The Keyboard Shortcuts UI writes it under BindingContext `ValkyrieFortniteEditor` (not `ValkyrieFortniteEditorToolbar` or `MainFrame`). Other session chords stay on `MainFrame`.
 

@@ -5,8 +5,9 @@
 // clicks (toolbar buttons shift position with session state, which made
 // click-driving unreliable; see docs/SESSION-HOTKEYS.md).
 //
-// UEFN ships defaults for only two of these (Refresh Session = F5, Push Verse
-// Only = F6). The rest must be bound once in the editor:
+// Refresh has no safe assumed chord: F5 can be MainFrame.SyncContent and reload
+// every project package. Verify the command in this editor before an override.
+// The other actions must also match the current editor's bindings:
 //   UEFN → Edit → Editor Preferences → Keyboard Shortcuts → search the command
 // and assign the chord listed in DEFAULT_CHORDS (or override via env
 // UEFN_SESSION_HOTKEYS as JSON, e.g. {"start_game":["ctrl","alt","f11"]}).
@@ -30,8 +31,8 @@ import { dirname, join } from 'node:path';
 import { existsSync, readFileSync, writeFileSync, copyFileSync, mkdirSync, readdirSync } from 'node:fs';
 
 const DEFAULT_CHORDS = {
-  // shipped UEFN defaults — work without any setup
-  refresh_session: ['f5'],
+  // No default: F5 was observed bound to MainFrame.SyncContent in 42.30.
+  refresh_session: null,
   push_verse_only: ['f6'],
   // bind these once in Editor Preferences → Keyboard Shortcuts
   // (init_unreal.py / ensure_editor_keybinds writes them into EditorKeyBindings.ini)
@@ -64,7 +65,7 @@ function chords() {
     try {
       const overrides = JSON.parse(raw);
       for (const [k, v] of Object.entries(overrides)) {
-        if (Array.isArray(v) && v.every((s) => typeof s === 'string')) merged[k] = v;
+        if (Object.hasOwn(merged, k) && Array.isArray(v) && v.length && v.every((s) => typeof s === 'string' && s.trim())) merged[k] = v;
       }
     } catch {
       // bad JSON in the env var: keep defaults, callers still work
@@ -149,6 +150,31 @@ export function keybindsIniPath({ localAppData, editorExe, env = process.env } =
   return join(local, 'UnrealEditorFortnite', ...INI_TAIL);
 }
 
+/** Reject the known destructive-for-playtesting Sync Content chord. This reads
+ * configuration, not the running editor's command table or readiness state. */
+export function validateSessionChord(keys, iniText) {
+  const aliases = { control: 'ctrl', control_l: 'ctrl', alt_l: 'alt', shift_l: 'shift', command: 'cmd' };
+  const normalize = (parts) => parts.map((p) => aliases[p.toLowerCase()] || p.toLowerCase()).sort().join('+');
+  const requested = normalize(keys);
+  for (const line of iniText.split(/\r?\n/)) {
+    if (!/^\s*\+?UserDefinedChords\s*=/.test(line)) continue;
+    const raw = line.slice(line.indexOf('=') + 1).trim()
+      .replaceAll('~OpenBracket~', '{').replaceAll('~CloseBracket~', '}').replaceAll('~Quote~', '"');
+    let row;
+    try { row = JSON.parse(raw); } catch { continue; }
+    if (row.BindingContext !== 'MainFrame' || row.CommandName !== 'SyncContent' || !row.Key || row.Key === 'None') continue;
+    const bound = [row.Key];
+    if (row.Control) bound.push('ctrl');
+    if (row.Alt) bound.push('alt');
+    if (row.Shift) bound.push('shift');
+    if (row.Command) bound.push('cmd');
+    if (normalize(bound) === requested) {
+      return { ok: false, command: 'MainFrame.SyncContent', error: 'Refusing a chord configured for Sync Content; it can start a Perforce sync and reload project packages. No input sent.' };
+    }
+  }
+  return { ok: true };
+}
+
 function chordLine(ctx, cmd, idx, ctrl, alt, key) {
   const Q = '~Quote~';
   const b = (v) => (v ? 'true' : 'false');
@@ -220,17 +246,25 @@ function successNote(action) {
 }
 
 /** Send the hotkey for a session action. Returns an MCP tool result. */
-export async function sessionControl({ action, timeoutMs = 15_000 } = {}) {
+export async function sessionControl({ action, timeoutMs = 15_000, iniPath, bridge = callBridge } = {}) {
   const map = chords();
   const keys = map[action];
-  if (!keys) {
+  if (!Object.hasOwn(map, action)) {
     return {
       content: [{ type: 'text', text: `Unknown action '${action}'. Valid: ${Object.keys(map).join(', ')}` }],
       isError: true,
     };
   }
+  if (!keys) {
+    return { content: [{ type: 'text', text: 'Refresh Session has no verified default chord. F5 can invoke Sync Content. Use the visible Refresh Session command, or set UEFN_SESSION_HOTKEYS only after verifying the actual command binding. No input sent.' }], isError: true };
+  }
   try {
-    const out = await callBridge({ cmd: 'hotkey', keys }, { timeoutMs });
+    const ini = iniPath || keybindsIniPath();
+    const checked = validateSessionChord(keys, existsSync(ini) ? readFileSync(ini, 'utf8') : '');
+    if (!checked.ok) {
+      return { content: [{ type: 'text', text: JSON.stringify({ ...checked, action, requested: keys, ini }) }], isError: true };
+    }
+    const out = await bridge({ cmd: 'hotkey', keys }, { timeoutMs });
     const ok = out && out.ok !== false;
     return {
       content: [{

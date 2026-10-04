@@ -3,7 +3,7 @@
 //
 // WHY THIS TOOL EXISTS
 // --------------------
-// A Verse @editable object reference is an INSTANCED SUBOBJECT, not a pointer. So
+// A native creative-device @editable reference uses an INSTANCED WRAPPER. So
 // `DeviceToolset.SetDeviceProperty(device, "myTrigger", "<actor path>")` ALWAYS fails
 // with "<path> is not valid trigger_device for property '__verse_0xHASH_MyTrigger'",
 // on both optional (?trigger_device) and ordinary (trigger_device) fields.
@@ -12,8 +12,10 @@
 //     <device>.<verse_device>_0.__verse_0xHASH_<Prop>.savedActor = <target actor>
 //
 // 🔴 THE TRAP THIS TOOL EXISTS TO PREVENT
-// `DeviceToolset.GetDeviceProperties(device, [field])` returns THE PROPERTY'S OWN
-// refPath — NOT the bound target. Reading that back after a set looks like success and
+// For those native wrappers, GetDeviceProperties returns THE PROPERTY'S OWN
+// refPath — NOT the bound target. Custom Verse device fields can instead return
+// the actual inner Verse instance on another placed actor; they have no savedActor.
+// Reading a native wrapper refPath back after a set looks like success and
 // is not. A real char-claude incident on 2026-09-08: three pads reported "wired", the
 // echo was the property address, nothing was bound, and it was only caught when a live
 // read showed null. Hence: this tool NEVER reports success from a setter's return
@@ -28,8 +30,8 @@ import { runEditorPython } from './editor-python-client.js';
 const VERSE_WRAPPER_PREFIX = '/CreativeCoreDevices/_Verse.';
 
 /**
- * Discover the wrapper subobject for a Verse @editable and report what it is bound to.
- * Read-only. Never writes.
+ * Resolve a Verse @editable reference without assuming every type has savedActor.
+ * Native-wrapper binding readback is preserved; custom Verse objects are observations.
  */
 export async function inspectVerseEditableReference({
   deviceLabel = null,
@@ -37,22 +39,86 @@ export async function inspectVerseEditableReference({
   field,
   timeoutMs = 30_000,
 } = {}) {
+  const code = buildInspectVerseEditableReference({ deviceLabel, devicePath, field });
+  return unwrap(await runEditorPython(code, { timeoutMs }));
+}
+
+/** Pure snippet builder for offline inspector tests. Never connects to an editor. */
+export function buildInspectVerseEditableReference({ deviceLabel = null, devicePath = null, field } = {}) {
   if (!field) throw new Error('field is required (camelCase @editable name, e.g. "deviceClipTrigger")');
   if (!deviceLabel && !devicePath) throw new Error('one of deviceLabel or devicePath is required');
-  const code = pythonPreamble({ deviceLabel, devicePath, field }) + `
+  return pythonPreamble({ deviceLabel, devicePath, field }, { readSavedActor: false }) + `
+reference_path = wrapper.get_path_name()
+if reference_path != props[FIELD]['refPath']:
+    raise Exception('Resolved editable reference path differs from its reported refPath')
+native_wrapper = wrapper_class.startswith(${JSON.stringify(VERSE_WRAPPER_PREFIX)})
+current = None
+outer_actor = None
+outer_chain = []
+outer_status = 'not_inspected'
+if native_wrapper:
+    reference_kind = 'native_device_wrapper'
+    # A native wrapper read failure must propagate, never fall back to custom metadata.
+    current = wrapper.get_editor_property('savedActor')
+elif 'VERSE_DEAD' in wrapper_class:
+    reference_kind = 'stale_verse_instance'
+elif '/_Verse.Verse-' in wrapper_class:
+    reference_kind = 'custom_verse_instance'
+    # Object.get_outer is documented; no class inheritance walk or guessed getter.
+    cursor = wrapper
+    seen = set()
+    for hop in range(16):
+        if cursor is None:
+            outer_status = 'no_actor_outer'
+            break
+        cursor_path = cursor.get_path_name()
+        if cursor_path in seen:
+            outer_status = 'cycle'
+            break
+        seen.add(cursor_path)
+        outer_chain.append(cursor_path)
+        if isinstance(cursor, unreal.Actor):
+            outer_actor = cursor
+            outer_status = 'actor_found'
+            break
+        getter = getattr(cursor, 'get_outer', None)
+        if not callable(getter):
+            outer_status = 'get_outer_unavailable'
+            break
+        try:
+            cursor = getter()
+        except Exception as exc:
+            outer_status = 'get_outer_failed: %s' % exc
+            break
+    else:
+        outer_status = 'limit_exceeded'
+else:
+    reference_kind = 'unknown_reference_object'
 RESULT = {
   'device': pad.get_path_name(),
   'device_label': pad.get_actor_label(),
   'field': FIELD,
   'wrapper': wrapper.get_path_name(),
   'wrapper_class': wrapper_class,
-  'wrapper_class_ok': wrapper_class.startswith(${JSON.stringify(VERSE_WRAPPER_PREFIX)}),
+  'wrapper_class_ok': native_wrapper,
+  'reference_kind': reference_kind,
+  'reference_path': reference_path,
+  'savedActor_applicable': native_wrapper,
   'savedActor': None if current is None else current.get_path_name(),
   'savedActor_label': None if current is None else current.get_actor_label(),
-  'bound': current is not None,
+  'bound': (current is not None) if native_wrapper else None,
+  'binding_verified': native_wrapper,
+  'outer_actor': None if outer_actor is None else outer_actor.get_path_name(),
+  'outer_actor_label': None if outer_actor is None else outer_actor.get_actor_label(),
+  'outer_actor_class': None if outer_actor is None else outer_actor.get_class().get_path_name(),
+  'outer_actor_in_loaded_level': None if outer_actor is None else outer_actor in actors,
+  'outer_actor_distinct_from_device': None if outer_actor is None else outer_actor != pad,
+  'outer_chain': outer_chain,
+  'outer_status': outer_status,
+  'scope': ('Native savedActor readback only; runtime behavior not tested.' if native_wrapper else
+            'Resolved object/class and outer metadata only; custom binding and runtime behavior not verified.'),
 }
 `;
-  return unwrap(await runEditorPython(code, { timeoutMs }));
 }
 
 /**
@@ -238,7 +304,7 @@ RESULT = {
 function bool(v) { return v ? 'True' : 'False'; }
 
 /** Shared discovery: resolve device, get the wrapper subobject, read current binding. */
-function pythonPreamble({ deviceLabel, devicePath, field }) {
+function pythonPreamble({ deviceLabel, devicePath, field }, { readSavedActor = true } = {}) {
   return `
 import json, unreal
 FIELD = ${JSON.stringify(field)}
@@ -258,7 +324,7 @@ else:
         raise Exception('Device label %r matched %d actors - need exactly 1' % (DEVICE_LABEL, len(hits)))
     pad = hits[0]
 
-# GetDeviceProperties returns THE PROPERTY'S OWN refPath, not the bound target.
+# Native wrappers return their own refPath; custom Verse instances can point elsewhere.
 tool = unreal.DeviceToolset.get_default_object()
 props = json.loads(tool.call_method('GetDeviceProperties', (pad, [FIELD])))
 if FIELD not in props:
@@ -268,7 +334,7 @@ wrapper = unreal.find_object(None, props[FIELD]['refPath'])
 if wrapper is None:
     raise Exception('Could not resolve wrapper subobject for %s' % FIELD)
 wrapper_class = wrapper.get_class().get_path_name()
-current = wrapper.get_editor_property('savedActor')
+${readSavedActor ? "current = wrapper.get_editor_property('savedActor')" : ''}
 `;
 }
 

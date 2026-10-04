@@ -213,6 +213,44 @@ describe('launchEditor', () => {
     }
   });
 
+
+  it('does not claim launched when termination aborts before editor start', async () => {
+    const dir = island();
+    try {
+      const result = await launchEditor({ projectPath: dir, ping: async () => false,
+        spawn: fakeSpawn(10, 'FAIL target processes still running after termination: UEFN (PID 71444)'),
+        scriptPath: join(dir, 'client', 'relaunch_editor.ps1'), sessionId: 1, platform: 'win32' });
+      assert.equal(result.ok, false);
+      assert.equal(result.launched, false);
+      assert.equal(result.pid, null);
+      assert.match(result.error, /not attempted/);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  it('reports actual PID launch while keeping port verification failure', async () => {
+    const dir = island();
+    try {
+      const result = await launchEditor({ projectPath: dir, ping: async () => false,
+        spawn: fakeSpawn(5, 'OK launched PID 42 in session 1\nFAIL :1962 never came up'),
+        scriptPath: join(dir, 'client', 'relaunch_editor.ps1'), sessionId: 1, platform: 'win32' });
+      assert.equal(result.ok, false);
+      assert.equal(result.launched, true);
+      assert.equal(result.pid, 42);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  it('does not infer a launch from successful kill-only/no-PID output', async () => {
+    const dir = island();
+    try {
+      const result = await launchEditor({ projectPath: dir, killOnly: true,
+        spawn: fakeSpawn(0, 'OK KillOnly - stopping here'),
+        scriptPath: join(dir, 'client', 'relaunch_editor.ps1'), platform: 'win32' });
+      assert.equal(result.ok, true);
+      assert.equal(result.launched, false);
+      assert.equal(result.pid, null);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
   it('returns a structured error when ProjectPath is missing', async () => {
     const result = await launchEditor({
       env: {},

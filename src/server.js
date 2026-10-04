@@ -916,9 +916,10 @@ server.tool(
 // Tool: inspect_verse_editable_reference  (read-only)
 server.tool(
   'inspect_verse_editable_reference',
-  'Read what a Verse @editable OBJECT REFERENCE is actually bound to on a placed device. '
-  + 'Resolves the instanced wrapper subobject and reports its savedActor. Read-only. '
-  + 'Use this rather than GetDeviceProperties, which returns the PROPERTY OWN refPath, not the target.',
+  'CLIENT: inspect a Verse @editable OBJECT REFERENCE on a placed device. Read-only. '
+  + 'Native creative-device wrappers report savedActor binding readback. Custom Verse instances '
+  + 'report resolved object/class and bounded outer-actor evidence without claiming a verified binding. '
+  + 'GetDeviceProperties refPath is type-dependent; it is not by itself native-wrapper binding proof.',
   {
     field: z.string().describe('camelCase @editable name, e.g. "deviceClipTrigger"'),
     deviceLabel: z.string().optional().describe('Actor label of the placed Verse device (or use devicePath)'),
@@ -1268,7 +1269,7 @@ server.tool(
 // Tool: session_control (MUTATING — session/playtest lifecycle via editor hotkeys)
 server.tool(
   'session_control',
-  'Drive the UEFN session/playtest lifecycle by sending the bound editor HOTKEY via the Computer-Use bridge — reliable replacement for clicking the session toolbar (whose buttons move/relabel with session state). MUTATING. Actions: refresh_session (F5) and push_verse_only (F6) work out of the box; push_changes / teleport_player_to_viewport / launch_session / exit_session / start_game / stop_game need one-time keybinds (docs/SESSION-HOTKEYS.md; init_unreal.py and ensure_editor_keybinds write them). Override chords via UEFN_SESSION_HOTKEYS env JSON. The editor must have keyboard focus — cu_click its title bar first if unsure. Structural-change cycle: stop_game → push_changes → start_game; full fresh cook: exit_session → launch_session. Do NOT push Verse mid-game (known session-updater wedge).',
+  'Drive the UEFN session/playtest lifecycle by sending a configured editor HOTKEY via the Computer-Use bridge. MUTATING. refresh_session has NO default chord: F5 can invoke MainFrame.SyncContent and reload all project packages. Verify the actual command binding before setting UEFN_SESSION_HOTKEYS; overrides colliding with configured SyncContent are rejected. Other actions require matching current bindings (docs/SESSION-HOTKEYS.md; init_unreal.py and ensure_editor_keybinds install additional chords). The config check cannot prove loaded bindings or action completion. The editor must have keyboard focus. Structural-change cycle: stop_game → push_changes → start_game; full fresh cook: exit_session → launch_session. Do NOT push Verse mid-game (known session-updater wedge).',
   {
     action: z.enum(['refresh_session', 'push_verse_only', 'push_changes', 'teleport_player_to_viewport', 'launch_session', 'exit_session', 'start_game', 'stop_game']).describe('Session lifecycle action to trigger'),
   },

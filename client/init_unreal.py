@@ -302,9 +302,10 @@ _launch_cu_bridge()
 
 # --- 3. Ensure the session-control editor keybinds exist ----------------------
 # session_control (uefn-mcp) drives the playtest lifecycle via editor hotkeys;
-# UEFN only ships F5 (Refresh Session) + F6 (Push Verse Only), so the remaining
-# chords are installed into the EDITOR-WIDE keybindings ini under the engine user
-# dir (UnrealEngine/<M.m>/Saved/Config) - see _keybinds_ini_path(). Idempotent:
+# Do not assume F5 means Refresh Session: it can be MainFrame.SyncContent.
+# Verify current bindings. Additional chords are installed into the EDITOR-WIDE
+# engine user dir (UnrealEngine/<M.m>/Saved/Config); see _keybinds_ini_path().
+# Idempotent:
 # existing CommandName entries are never touched, so user rebinds are respected.
 # Bindings load at editor START, so entries added here take effect on the NEXT
 # bounce — we only log when something was actually added.
