@@ -100,9 +100,12 @@ Computer-Use (`cu_*`) stays **CLIENT-only** — hosted MCP cannot drive a Window
 | `skills/uefn-multiplayer-state` | HOSTED stub | `uefn-multiplayer-state` |
 | `skills/uefn-welcome` | HOSTED stub | `uefn-welcome` (first-run ask-once welcome) |
 | `skills/uefn-audio` | HOSTED stub | `uefn-audio` (parent; children nested here) |
-| `skills/uefn-audio/uefn-metasounds` | HOSTED stub | `uefn-metasounds` (CLIENT editor script: `preset_audio.py`) |
+| `skills/uefn-audio/uefn-audio-metasound` | HOSTED stub | `uefn-audio-metasound` (CLIENT editor script: `preset_audio.py`) |
 | `skills/uefn-audio/uefn-audio-attenuation` | HOSTED stub | `uefn-audio-attenuation` (playbook only) |
 | `skills/uefn-audio/uefn-audio-mixer` | HOSTED stub | `uefn-audio-mixer` (playbook only) |
+| `skills/uefn-audio/uefn-audio-clips` | HOSTED stub | `uefn-audio-clips` (playbook only) |
+| `skills/uefn-audio/uefn-audio-patchwork` | HOSTED stub | `uefn-audio-patchwork` (playbook only) |
+| `skills/uefn-audio/uefn-audio-sync` | HOSTED stub | `uefn-audio-sync` (playbook only) |
 
 Do not vendor VerseIsland skill packs here. Stubs stay accurate if the worker
 `list_skills` / `get_skill` tools are not live yet.
