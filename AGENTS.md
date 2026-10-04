@@ -302,7 +302,7 @@ APIs or playbooks from training data when hosted tools exist.
 
 Before inventing asset names or Content folder paths → `get_skill('uefn-asset-org')`.
 Before inventing materials / MI trees / transparency / mobile material audit → `get_skill('uefn-materials')`.
-Before inventing MASK/vcol CreativeProp convert → `get_skill('uefn-vcol-items')` / local `convert_mesh_to_vcol`.
+Before inventing MASK/vcol CreativeProp convert → local skill `skills/uefn-vcol-items` (no hosted converter) then `enable_toolset('materials')` / `convert_mesh_to_vcol`.
 Before inventing Scene Graph custom items (Beta v40.20) → `get_skill('uefn-itemization')` (playbook only; not MASK/vcol).
 Before inventing inventory / root/Fort hotbars / OnReceive → `get_skill('uefn-inventory')` (playbook only).
 Before inventing custom weapons / v41 Weapon Templates / Armory → `get_skill('uefn-custom-weapons')` (playbook only).
@@ -353,6 +353,7 @@ after sign-in. Playbook ids match `skills/` folder names.
 | [skills/uefn-mcp-setup](skills/uefn-mcp-setup/SKILL.md) | Install, Connect, doctor |
 | [skills/uefn-digest-search](skills/uefn-digest-search/SKILL.md) | Local SQLite + SQL; hosted vector via OAuth |
 | [skills/uefn-extend-tools](skills/uefn-extend-tools/SKILL.md) | Add a CLIENT MCP tool |
+| [skills/uefn-vcol-items](skills/uefn-vcol-items/SKILL.md) | MASK/vcol CreativeProp convert in the live editor (`enable_toolset('materials')` then `convert_mesh_to_vcol`). No hosted converter |
 
 **Hosted** (stub only — `call_hosted_mcp` `list_skills` / `get_skill('<id>')`):
 
@@ -365,7 +366,6 @@ after sign-in. Playbook ids match `skills/` folder names.
 | [skills/UI](skills/UI/SKILL.md) | `UI` | Verse UI patterns |
 | [skills/uefn-asset-org](skills/uefn-asset-org/SKILL.md) | `uefn-asset-org` | Content layout / asset folders |
 | [skills/uefn-materials](skills/uefn-materials/SKILL.md) | `uefn-materials` | Materials / MI trees / transparency / mobile audit |
-| [skills/uefn-vcol-items](skills/uefn-vcol-items/SKILL.md) | `uefn-vcol-items` | MASK/vcol CreativeProp convert (`enable_toolset('materials')` then `convert_mesh_to_vcol`) |
 | [skills/uefn-itemization](skills/uefn-itemization/SKILL.md) | `uefn-itemization` | SG custom items Beta v40.20 (playbook only) |
 | [skills/uefn-inventory](skills/uefn-inventory/SKILL.md) | `uefn-inventory` | Root/Fort hotbars / OnReceive (playbook only) |
 | [skills/uefn-custom-weapons](skills/uefn-custom-weapons/SKILL.md) | `uefn-custom-weapons` | v41 Weapon Templates / Armory (playbook only) |

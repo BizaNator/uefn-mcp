@@ -59,7 +59,7 @@ Every MCP tool, skill, and `client/` script is classified here. **CLIENT** stays
 | `client_status` | CLIENT | Setup-skill verification packed as a tool. Includes `update` (behind `origin/main`, VISL-444), `onboarding` (first-run welcome flag under the user profile), `hosted` (in-process call counts + hint — not Cloudflare analytics), and `cuBridge.usable` / `version` / `stale` (a listening `:8766` is not enough). |
 | `complete_onboarding` | CLIENT | Mark first-run welcome done (profile file, not git). Env `UEFN_MCP_ONBOARDING_COMPLETE=1` also skips. Playbook: `get_skill('uefn-welcome')`. |
 | `search_hosted_kb` `call_hosted_mcp` | SERVER client | **VISL-128 / VISL-432** HTTP client. `HOSTED_MCP_URL` defaults to `https://uefnmcp.com/mcp`. Sign in once via the system browser; `HOSTED_MCP_KEY` is a CI/override. |
-| `convert_mesh_to_vcol` | CLIENT | **materials** toolset. MASK/BAKE vcol convert in the live editor (UV+normal split, bake, split-by-color, family MI). Optional CreativeProp wrap: duplicate a BuildingProp, assign vcol mesh + family MI, stamp original atlas colors onto Details pickers AND CP_* A=1. Playbook: `get_skill('uefn-vcol-items')`. |
+| `convert_mesh_to_vcol` | CLIENT | **materials** toolset. MASK/BAKE vcol convert in the live editor (UV+normal split, bake, split-by-color, family MI). Optional CreativeProp wrap and `windOnLeaves` (vertex A wind weight). Playbook is the local skill `skills/uefn-vcol-items`. No hosted converter. |
 | `list_toolsets` `get_toolset` `enable_toolset` | CLIENT | **VISL-450** always-on core + named groups (`verse`, `scene`, `skeletal`, `ui`, `digests`, `hosted`, `epic-peer`, `concept`, `p4`, `session`, `fab`, `materials`). `enable_toolset` uses MCP SDK `RegisteredTool.enable()` + `tools/list_changed` (real enable, not Epic empty-until-get_tools). `write_project_doc` lives in `concept`. `prepare_fab_source` lives in `fab`. `convert_mesh_to_vcol` lives in `materials`. `UEFN_MCP_TOOLSETS=all` restores the flat dump. Hosted worker toolsets out of scope. |
 
 Computer-Use (`cu_*`) stays **CLIENT-only** — hosted MCP cannot drive a Windows desktop, so do not invent a hosted Worker / remote-desktop path. The bridge is stdlib-only (ctypes; no pyautogui). A listening `:8766` is not enough: `client_status.cuBridge.usable` (and doctor `bridge-usable`) is the real check; `version` / `stale` say whether setup has replaced an old v1 process. `cu_screenshot` downscales (default `max_edge` 1568) and returns a **shot** id — pass that `shot` with any click/move/scroll/drag coords you read off the image. After `install.ps1 -UpdateOnly`, re-run `client\setup.ps1 -ProjectPath <island>` and relaunch UEFN so `init_unreal` swaps a live stale bridge.
@@ -73,6 +73,7 @@ Computer-Use (`cu_*`) stays **CLIENT-only** — hosted MCP cannot drive a Window
 | `skills/uefn-mcp-setup` | CLIENT (local) | Install / Connect / doctor; [Fortnite / UEFN update recovery](docs/UEFN-EPIC-UPDATE-RECOVERY.md). Scripts under `skills/uefn-mcp-setup/scripts/`. |
 | `skills/uefn-digest-search` | CLIENT (local) | Local Fortnite/Verse/UnrealEngine/Assets SQLite + SQL. Hosted vector via `search_hosted_kb`. |
 | `skills/uefn-extend-tools` | CLIENT (local) | How to add a CLIENT `server.tool` without shipping hosted skills. |
+| `skills/uefn-vcol-items` | CLIENT (local) | MASK/vcol convert playbook. Tool `convert_mesh_to_vcol` stays in the live editor. No hosted converter. |
 
 **Hosted** — stub only. Full playbook via `call_hosted_mcp` `list_skills` / `get_skill('<id>')` (ids match folder names). Same OAuth surface as `search_hosted_kb`.
 
@@ -85,7 +86,6 @@ Computer-Use (`cu_*`) stays **CLIENT-only** — hosted MCP cannot drive a Window
 | `skills/UI` | HOSTED stub | `UI` |
 | `skills/uefn-asset-org` | HOSTED stub | `uefn-asset-org` |
 | `skills/uefn-materials` | HOSTED stub | `uefn-materials` |
-| `skills/uefn-vcol-items` | HOSTED stub | `uefn-vcol-items` (CLIENT tool: `convert_mesh_to_vcol`) |
 | `skills/uefn-itemization` | HOSTED stub | `uefn-itemization` (playbook only) |
 | `skills/uefn-inventory` | HOSTED stub | `uefn-inventory` (playbook only) |
 | `skills/uefn-custom-weapons` | HOSTED stub | `uefn-custom-weapons` (playbook only) |
@@ -466,6 +466,7 @@ uefn-mcp/
     uefn-mcp-setup/           # local — install / Connect / doctor
     uefn-digest-search/       # local — SQL; hosted vector
     uefn-extend-tools/        # local — add a CLIENT tool
+    uefn-vcol-items/          # local — MASK/vcol convert; no hosted converter
     epic-valkyrie-mcp/        # hosted stub — get_skill('epic-valkyrie-mcp')
     uefn-verse-pitfalls/      # hosted stub
     uefn-level-scripting/     # hosted stub
@@ -473,7 +474,6 @@ uefn-mcp/
     UI/                       # hosted stub — get_skill('UI')
     uefn-asset-org/           # hosted stub — get_skill('uefn-asset-org')
     uefn-materials/           # hosted stub — get_skill('uefn-materials')
-    uefn-vcol-items/          # hosted stub — get_skill('uefn-vcol-items'); CLIENT convert_mesh_to_vcol
     uefn-itemization/         # hosted stub — get_skill('uefn-itemization'); playbook only
     uefn-inventory/           # hosted stub — get_skill('uefn-inventory'); playbook only
     uefn-custom-weapons/      # hosted stub — get_skill('uefn-custom-weapons'); playbook only

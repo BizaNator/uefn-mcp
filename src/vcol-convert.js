@@ -4,11 +4,13 @@
 // UEFN editor. Injects client/vcol_convert.py via the pyrelay. Optional
 // CreativeProp wrap + CPD / Details color stamp.
 //
-// Recipe (must stay in the skill + tool result):
-//   M_COB_VcolCPD_vNN (graph, never on a mesh)
-//     → MM_COB_VcolCPD (unversioned defaults)
-//     → one family MI
-//   MASK vcol: R=Primary G=Secondary B=Accent, 0,0,0,0=Base
+// Recipe (must stay in the skill + tool result). Island asset names are
+// arguments (master / familyMi), not a hardcoded material.
+//   versioned Material graph — never assign to a mesh
+//     → unversioned defaults instance (master)
+//     → one family MI (familyMi)
+//   MASK vcol: R=Primary G=Secondary B=Accent, A=wind 0–1 when windOnLeaves,
+//   0,0,0,0=Base
 //   CPD A=1: Base 0–3, Primary 4–7, Accent 20–23, Secondary 32–35
 //   CreativeProp: duplicate BuildingProp, assign vcol SM + family MI,
 //   stamp original atlas colors onto instance pickers AND CP_* A=1.
@@ -20,10 +22,10 @@ import { fileURLToPath } from 'url';
 const PY_PATH = join(dirname(fileURLToPath(import.meta.url)), '..', 'client', 'vcol_convert.py');
 
 export const VCOL_MATERIAL_RECIPE = Object.freeze({
-  graph: 'M_COB_VcolCPD_vNN (versioned Material — never assign to a mesh)',
-  defaults: 'MM_COB_VcolCPD (unversioned instance)',
+  graph: 'versioned Material (graph) — never assign to a mesh',
+  defaults: 'unversioned defaults instance (pass master)',
   switches: { UseAlbedoTexture: false, UseChannelMasks: true },
-  vcol: 'R=Primary G=Secondary B=Accent A=optional emissive; 0,0,0,0=Base',
+  vcol: 'R=Primary G=Secondary B=Accent A=wind 0-1 when windOnLeaves; 0,0,0,0=Base',
   cpd: {
     '0-3': 'CP_BaseColor',
     '4-7': 'CP_PrimaryColor',
@@ -58,6 +60,7 @@ export function vcolConvertConfig(args = {}) {
       ? args.skipLabels
       : ['handle', 'utility'],
     quantize: args.quantize || 32,
+    windOnLeaves: Boolean(args.windOnLeaves),
   };
 }
 

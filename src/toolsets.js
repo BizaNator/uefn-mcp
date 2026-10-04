@@ -217,7 +217,6 @@ export const TOOLSETS = Object.freeze([
       'UI',
       'uefn-asset-org',
       'uefn-materials',
-      'uefn-vcol-items',
       'uefn-itemization',
       'uefn-inventory',
       'uefn-custom-weapons',
@@ -287,13 +286,13 @@ export const TOOLSETS = Object.freeze([
     id: 'materials',
     title: 'Vertex-color / material convert',
     when_to_use:
-      'MASK/BAKE vcol convert of props: UV+normal split, bake, split-by-color, family MI, CreativeProp wrap, stamp original colors (Details pickers + CPD A=1). enable_toolset(materials) then convert_mesh_to_vcol. How-to: get_skill(uefn-vcol-items).',
+      'MASK/BAKE vcol convert of props: UV+normal split, bake, split-by-color, family MI, CreativeProp wrap, stamp original colors (Details pickers + CPD A=1). enable_toolset(materials) then convert_mesh_to_vcol. How-to: local skill skills/uefn-vcol-items. No hosted converter.',
     tools: ['convert_mesh_to_vcol'],
     already_in_core: [],
-    hosted_skills: ['uefn-materials', 'uefn-vcol-items'],
+    hosted_skills: ['uefn-materials'],
     hosted_tools: ['list_skills', 'get_skill'],
     notes:
-      'CLIENT GeometryScript. Never assign the M_ graph to a mesh. Family MI + instance CPD; optional BuildingProp duplicate for 1–2 copies. Playbook: get_skill(uefn-vcol-items). Convert is CLIENT-only.',
+      'CLIENT GeometryScript. Never assign the M_ graph to a mesh. Family MI + instance CPD; optional BuildingProp duplicate for 1–2 copies. Playbook is the local skill skills/uefn-vcol-items. Convert is CLIENT-only — do not add a hosted worker copy.',
     always_on: false,
   },
   {

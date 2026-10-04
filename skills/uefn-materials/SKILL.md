@@ -11,4 +11,4 @@ Call hosted MCP tools `list_skills` / `get_skill('uefn-materials')` for the full
 
 Hosted tools ride on this same stdio process: `call_hosted_mcp` with `tool` `list_skills` or `get_skill` (same OAuth surface as `search_hosted_kb`). Do not add a second `mcpServers` entry for uefnmcp.com.
 
-Before inventing MASK/vcol CreativeProp convert → `get_skill('uefn-vcol-items')` / local `convert_mesh_to_vcol`.
+Before inventing MASK/vcol CreativeProp convert → local skill `skills/uefn-vcol-items`, then `convert_mesh_to_vcol`. No hosted converter.
