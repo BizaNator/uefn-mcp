@@ -61,17 +61,17 @@ Local (full playbook in this checkout):
 
 Hosted stubs (`call_hosted_mcp` `list_skills` / `get_skill('<folder>')`):
 
-- [skills/epic-valkyrie-mcp](skills/epic-valkyrie-mcp/SKILL.md) — Epic in-editor MCP
-- [skills/uefn-verse-pitfalls](skills/uefn-verse-pitfalls/SKILL.md) — Verse compiler traps
+- [skills/epic-valkyrie-mcp](skills/epic-valkyrie-mcp/SKILL.md) — Epic in-editor MCP (42.30 Verse event fields to UMG; dialogs no longer stall)
+- [skills/uefn-verse-pitfalls](skills/uefn-verse-pitfalls/SKILL.md) — Verse compiler traps (42.30 ability compile breaks)
 - [skills/uefn-level-scripting](skills/uefn-level-scripting/SKILL.md) — programmatic level edits
-- [skills/uefn-scene-building](skills/uefn-scene-building/SKILL.md) — live editor scene loop
-- [skills/UI](skills/UI/SKILL.md) — Verse UI (`get_skill('UI')`)
+- [skills/uefn-scene-building](skills/uefn-scene-building/SKILL.md) — live editor scene loop (42.30 client OnReceive ignored and logged)
+- [skills/UI](skills/UI/SKILL.md) — Verse UI (`get_skill('UI')`; 42.30 Marketplace moved to `/UnrealEngine.com/Marketplace`)
 - [skills/uefn-asset-org](skills/uefn-asset-org/SKILL.md) — Content layout / asset folders
 - [skills/uefn-materials](skills/uefn-materials/SKILL.md) — materials / MI trees / mobile audit (`get_skill('uefn-materials')`)
 - [skills/uefn-vcol-items](skills/uefn-vcol-items/SKILL.md) — MASK/vcol convert (`get_skill('uefn-vcol-items')`; local `convert_mesh_to_vcol`)
 - [skills/uefn-itemization](skills/uefn-itemization/SKILL.md) — SG custom items Beta v40.20 (`get_skill('uefn-itemization')`; playbook only)
-- [skills/uefn-inventory](skills/uefn-inventory/SKILL.md) — root/Fort hotbars / OnReceive (`get_skill('uefn-inventory')`; playbook only)
-- [skills/uefn-custom-weapons](skills/uefn-custom-weapons/SKILL.md) — v41 Weapon Templates / Armory (`get_skill('uefn-custom-weapons')`; playbook only)
+- [skills/uefn-inventory](skills/uefn-inventory/SKILL.md) — root/Fort hotbars / OnReceive (`get_skill('uefn-inventory')`; 42.30 client OnReceive ignored and logged; playbook only)
+- [skills/uefn-custom-weapons](skills/uefn-custom-weapons/SKILL.md) — v41 Weapon Templates / Armory / `held_item_template` (`get_skill('uefn-custom-weapons')`; playbook only)
 - [skills/uefn-verse-naming](skills/uefn-verse-naming/SKILL.md) — Epic Verse style + `@editable` Categories/ToolTip |
 - [skills/uefn-p4](skills/uefn-p4/SKILL.md) — Perforce depot / sync / checkout (`get_skill('uefn-p4')`)
 - [skills/uefn-lore](skills/uefn-lore/SKILL.md) — lore / continuity (`get_skill('uefn-lore')`)

@@ -305,8 +305,9 @@ Before inventing materials / MI trees / transparency / mobile material audit →
 Before inventing UEFN audio → `get_skill('uefn-audio')` and the child pointer (`get_skill('uefn-audio-metasound')`, `get_skill('uefn-audio-attenuation')`, `get_skill('uefn-audio-mixer')`, `get_skill('uefn-audio-clips')`, `get_skill('uefn-audio-patchwork')`, `get_skill('uefn-audio-sync')`, `get_skill('uefn-audio-optimize')`, `get_skill('uefn-audio-midi')`). Preset repair in the editor uses `skills/uefn-audio/uefn-audio-metasound/scripts/preset_audio.py`. Shrink, measure loudness, or transcribe a file with `enable_toolset('audio')` then `optimize_audio` / `measure_audio_loudness` / `audio_to_midi`.
 Before inventing MASK/vcol CreativeProp convert → `get_skill('uefn-vcol-items')` / local `convert_mesh_to_vcol`.
 Before inventing Scene Graph custom items (Beta v40.20) → `get_skill('uefn-itemization')` (playbook only; not MASK/vcol).
-Before inventing inventory / root/Fort hotbars / OnReceive → `get_skill('uefn-inventory')` (playbook only).
-Before inventing custom weapons / v41 Weapon Templates / Armory → `get_skill('uefn-custom-weapons')` (playbook only).
+Before inventing inventory / root/Fort hotbars / OnReceive → `get_skill('uefn-inventory')` (playbook only). 42.30 client Scene Graph OnReceive is ignored and logged; rework it (also `get_skill('uefn-scene-building')`).
+Before inventing custom weapons / v41 Weapon Templates / Armory / held_item_template → `get_skill('uefn-custom-weapons')` (playbook only).
+42.30 ability compile breaks → `get_skill('uefn-verse-pitfalls')`. `Fortnite.com/Marketplace` moved to `/UnrealEngine.com/Marketplace` → `get_skill('UI')`. Epic MCP Verse event fields on UMG (dialogs no longer stall) → `get_skill('epic-valkyrie-mcp')`.
 Before inventing Verse identifiers → `get_skill('uefn-verse-naming')`.
 Before writing Verse that touches player state, or before calling a mechanic done without 2 players → `get_skill('uefn-multiplayer-state')`.
 Depot / sync / checkout → `get_skill('uefn-p4')`. Submit stays human-gated.
@@ -361,17 +362,17 @@ nested under `skills/uefn-audio/`; the hosted id is the leaf folder name.
 
 | Skill | Hosted id | Use |
 |-------|-----------|-----|
-| [skills/epic-valkyrie-mcp](skills/epic-valkyrie-mcp/SKILL.md) | `epic-valkyrie-mcp` | Epic’s in-editor MCP (complementary) |
-| [skills/uefn-verse-pitfalls](skills/uefn-verse-pitfalls/SKILL.md) | `uefn-verse-pitfalls` | Verse compiler / API traps |
+| [skills/epic-valkyrie-mcp](skills/epic-valkyrie-mcp/SKILL.md) | `epic-valkyrie-mcp` | Epic’s in-editor MCP (42.30 Verse event fields to UMG; dialogs no longer stall) |
+| [skills/uefn-verse-pitfalls](skills/uefn-verse-pitfalls/SKILL.md) | `uefn-verse-pitfalls` | Verse compiler / API traps (42.30 ability compile breaks) |
 | [skills/uefn-level-scripting](skills/uefn-level-scripting/SKILL.md) | `uefn-level-scripting` | Programmatic level edits |
-| [skills/uefn-scene-building](skills/uefn-scene-building/SKILL.md) | `uefn-scene-building` | Live editor scene loop |
-| [skills/UI](skills/UI/SKILL.md) | `UI` | Verse UI patterns |
+| [skills/uefn-scene-building](skills/uefn-scene-building/SKILL.md) | `uefn-scene-building` | Live editor scene loop (42.30 client OnReceive ignored and logged) |
+| [skills/UI](skills/UI/SKILL.md) | `UI` | Verse UI patterns (42.30 Marketplace moved to `/UnrealEngine.com/Marketplace`) |
 | [skills/uefn-asset-org](skills/uefn-asset-org/SKILL.md) | `uefn-asset-org` | Content layout / asset folders |
 | [skills/uefn-materials](skills/uefn-materials/SKILL.md) | `uefn-materials` | Materials / MI trees / transparency / mobile audit |
 | [skills/uefn-vcol-items](skills/uefn-vcol-items/SKILL.md) | `uefn-vcol-items` | MASK/vcol CreativeProp convert (`enable_toolset('materials')` then `convert_mesh_to_vcol`) |
 | [skills/uefn-itemization](skills/uefn-itemization/SKILL.md) | `uefn-itemization` | SG custom items Beta v40.20 (playbook only) |
-| [skills/uefn-inventory](skills/uefn-inventory/SKILL.md) | `uefn-inventory` | Root/Fort hotbars / OnReceive (playbook only) |
-| [skills/uefn-custom-weapons](skills/uefn-custom-weapons/SKILL.md) | `uefn-custom-weapons` | v41 Weapon Templates / Armory (playbook only) |
+| [skills/uefn-inventory](skills/uefn-inventory/SKILL.md) | `uefn-inventory` | Root/Fort hotbars / OnReceive (42.30 client OnReceive ignored and logged; playbook only) |
+| [skills/uefn-custom-weapons](skills/uefn-custom-weapons/SKILL.md) | `uefn-custom-weapons` | v41 Weapon Templates / Armory / `held_item_template` (playbook only) |
 | [skills/uefn-verse-naming](skills/uefn-verse-naming/SKILL.md) | `uefn-verse-naming` | Epic Verse style + `@editable` Categories/ToolTip |
 | [skills/uefn-p4](skills/uefn-p4/SKILL.md) | `uefn-p4` | Perforce depot / sync / checkout (submit human-gated) |
 | [skills/uefn-lore](skills/uefn-lore/SKILL.md) | `uefn-lore` | Lore / continuity (`search_lore` / `get_lore_entry`) |

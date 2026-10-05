@@ -85,17 +85,17 @@ Computer-Use (`cu_*`) stays **CLIENT-only** — hosted MCP cannot drive a Window
 
 | Skill | Side | Hosted id |
 |-------|------|-----------|
-| `skills/epic-valkyrie-mcp` | HOSTED stub | `epic-valkyrie-mcp` |
-| `skills/uefn-verse-pitfalls` | HOSTED stub | `uefn-verse-pitfalls` |
+| `skills/epic-valkyrie-mcp` | HOSTED stub | `epic-valkyrie-mcp` (42.30 Verse event fields to UMG; dialogs no longer stall) |
+| `skills/uefn-verse-pitfalls` | HOSTED stub | `uefn-verse-pitfalls` (42.30 ability compile breaks) |
 | `skills/uefn-level-scripting` | HOSTED stub | `uefn-level-scripting` |
-| `skills/uefn-scene-building` | HOSTED stub | `uefn-scene-building` |
-| `skills/UI` | HOSTED stub | `UI` |
+| `skills/uefn-scene-building` | HOSTED stub | `uefn-scene-building` (42.30 client OnReceive ignored and logged) |
+| `skills/UI` | HOSTED stub | `UI` (42.30 Marketplace moved to `/UnrealEngine.com/Marketplace`) |
 | `skills/uefn-asset-org` | HOSTED stub | `uefn-asset-org` |
 | `skills/uefn-materials` | HOSTED stub | `uefn-materials` |
 | `skills/uefn-vcol-items` | HOSTED stub | `uefn-vcol-items` (CLIENT tool: `convert_mesh_to_vcol`) |
 | `skills/uefn-itemization` | HOSTED stub | `uefn-itemization` (playbook only) |
-| `skills/uefn-inventory` | HOSTED stub | `uefn-inventory` (playbook only) |
-| `skills/uefn-custom-weapons` | HOSTED stub | `uefn-custom-weapons` (playbook only) |
+| `skills/uefn-inventory` | HOSTED stub | `uefn-inventory` (42.30 client OnReceive ignored and logged; playbook only) |
+| `skills/uefn-custom-weapons` | HOSTED stub | `uefn-custom-weapons` (`held_item_template`; playbook only) |
 | `skills/uefn-verse-naming` | HOSTED stub | `uefn-verse-naming` |
 | `skills/uefn-p4` | HOSTED stub | `uefn-p4` |
 | `skills/uefn-lore` | HOSTED stub | `uefn-lore` |
@@ -487,17 +487,17 @@ uefn-mcp/
     uefn-digest-search/       # local — SQL; hosted vector
     uefn-extend-tools/        # local — add a CLIENT tool
     scene-graph-author/       # local — author_scene_graph_entities spec / message limit
-    epic-valkyrie-mcp/        # hosted stub — get_skill('epic-valkyrie-mcp')
-    uefn-verse-pitfalls/      # hosted stub
+    epic-valkyrie-mcp/        # hosted stub — get_skill('epic-valkyrie-mcp'); 42.30 Verse event fields to UMG
+    uefn-verse-pitfalls/      # hosted stub — 42.30 ability compile breaks
     uefn-level-scripting/     # hosted stub
-    uefn-scene-building/      # hosted stub
-    UI/                       # hosted stub — get_skill('UI')
+    uefn-scene-building/      # hosted stub — 42.30 client OnReceive ignored and logged
+    UI/                       # hosted stub — get_skill('UI'); 42.30 Marketplace path move
     uefn-asset-org/           # hosted stub — get_skill('uefn-asset-org')
     uefn-materials/           # hosted stub — get_skill('uefn-materials')
     uefn-vcol-items/          # hosted stub — get_skill('uefn-vcol-items'); CLIENT convert_mesh_to_vcol
     uefn-itemization/         # hosted stub — get_skill('uefn-itemization'); playbook only
-    uefn-inventory/           # hosted stub — get_skill('uefn-inventory'); playbook only
-    uefn-custom-weapons/      # hosted stub — get_skill('uefn-custom-weapons'); playbook only
+    uefn-inventory/           # hosted stub — get_skill('uefn-inventory'); 42.30 client OnReceive; playbook only
+    uefn-custom-weapons/      # hosted stub — get_skill('uefn-custom-weapons'); held_item_template; playbook only
     uefn-verse-naming/        # hosted stub — get_skill('uefn-verse-naming')
     uefn-p4/                  # hosted stub — get_skill('uefn-p4')
     uefn-lore/                # hosted stub — get_skill('uefn-lore')
