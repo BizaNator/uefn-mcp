@@ -73,11 +73,10 @@ authorization to terminate processes.
    complete, retain the logs and investigate the remaining failure. Do not
    delete shared asset APIs or project features merely to silence those errors.
 
-## Provenance and limits
+## Limits
 
-**Owner-reported EROS recovery, 2026-10-01 (SBAI-11368):** an interrupted v42.30
-update was followed by UEFN startup, inherited-material member and loading
-failures. The owner reported successful recovery after closing the full tool
-and Epic/Fortnite process families, restarting the Launcher, and completing
-both installations before reopening. This records that operational recovery;
-it is not proof that every timeout or missing-member error has the same cause.
+An interrupted product update can be followed by UEFN startup, inherited-material
+member, and loading failures. One reported recovery closed the full tool and
+Epic/Fortnite process families, restarted the Launcher, and completed both
+installations before reopening. That records one operational recovery. It is
+not proof that every timeout or missing-member error has the same cause.

@@ -192,10 +192,10 @@ describe('epic_update_state', () => {
     assert.match(serverJs, /Get-EpicUpdateState\.ps1/);
     assert.match(serverJs, /get_skill\('uefn-epic-update-troubleshooting'\)/);
     assert.match(smoke, /'epic_update_state'/);
-    for (const rel of ['AGENTS.md', 'CLAUDE.md', 'README.md', 'scripts/print-mcp-config.mjs', 'docs/UEFN-EPIC-UPDATE-RECOVERY.md', 'skills/uefn-mcp-setup/SKILL.md']) {
+    for (const rel of ['AGENTS.md', 'CLAUDE.md', 'README.md', 'scripts/print-mcp-config.mjs', 'docs/UEFN-EPIC-UPDATE-RECOVERY.md', 'skills/uefn-mcp-setup/SKILL.md', 'src/toolsets.js']) {
       const text = read(rel);
       assert.match(text, /epic_update_state/, rel);
-      assert.match(text, /uefn-epic-update-troubleshooting/, rel);
+      assert.match(text, /get_skill\('uefn-epic-update-troubleshooting'\)/, rel);
     }
     const group = TOOLSETS.find((t) => t.id === 'epic-update');
     assert.ok(group, 'epic-update toolset missing');

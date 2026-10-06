@@ -340,7 +340,7 @@ export const TOOLSETS = Object.freeze([
     id: 'epic-update',
     title: 'Epic Fortnite / UEFN update snapshot',
     when_to_use:
-      'A Fortnite or UEFN update will not install (launcher says still running, an update fails or loops, UEFN will not update). enable_toolset(epic-update) then epic_update_state. How-to: get_skill(uefn-epic-update-troubleshooting). Separate from this repo git update (client_status.update).',
+      "A Fortnite or UEFN update will not install (launcher says still running, an update fails or loops, UEFN will not update). enable_toolset(epic-update) then epic_update_state. How-to: get_skill('uefn-epic-update-troubleshooting'). Separate from this repo git update (client_status.update).",
     tools: ['epic_update_state'],
     already_in_core: [],
     hosted_skills: ['uefn-epic-update-troubleshooting'],

@@ -304,8 +304,7 @@ Fortnite and Unreal Editor for Fortnite are fully installed and ready to
 launch. This is a different update plane from the MCP client Git update below.
 
 Use the local [update completion and recovery procedure](../../docs/UEFN-EPIC-UPDATE-RECOVERY.md)
-for owner-reported EROS guidance, the full process-family checklist, and
-post-install verification. Save/checkpoint first where possible; identify
+for the full process-family checklist and post-install verification. Save/checkpoint first where possible; identify
 process ownership before termination. Do not patch project APIs to work around
 a partial installation or automatically terminate processes after a timeout.
 
