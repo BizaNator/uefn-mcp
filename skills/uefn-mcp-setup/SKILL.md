@@ -304,10 +304,17 @@ Fortnite and Unreal Editor for Fortnite are fully installed and ready to
 launch. This is a different update plane from the MCP client Git update below.
 
 Use the local [update completion and recovery procedure](../../docs/UEFN-EPIC-UPDATE-RECOVERY.md)
-for owner-reported EROS guidance, the full process-family checklist, and
-post-install verification. Save/checkpoint first where possible; identify
+for the full process-family checklist and post-install verification. Save/checkpoint first where possible; identify
 process ownership before termination. Do not patch project APIs to work around
 a partial installation or automatically terminate processes after a timeout.
+
+Before closing anything, diagnose with hosted
+`get_skill('uefn-epic-update-troubleshooting')`. On this machine,
+`enable_toolset('epic-update')` then `epic_update_state` runs the read-only snapshot
+(`skills/uefn-epic-update-troubleshooting/scripts/Get-EpicUpdateState.ps1`): it stops no
+process and writes no file. The local
+[skill stub](../uefn-epic-update-troubleshooting/SKILL.md) is a pointer to that hosted
+playbook and the tool.
 
 ## Client updates (VISL-444)
 

@@ -98,6 +98,7 @@ import { writeProjectDoc } from './write-project-doc.js';
 import { prepareFabSource } from './prepare-fab-source.js';
 import { buildConvertMeshToVcol } from './vcol-convert.js';
 import { optimizeAudio, measureAudioLoudness, audioToMidi } from './audio-convert.js';
+import { runEpicUpdateState } from './epic-update-state.js';
 import { authorSceneGraphEntities } from './scene-graph-author.js';
 import { EpicMcpClient } from './epic-mcp-client.js';
 
@@ -183,7 +184,7 @@ inventing Python or assuming a tool is missing. enable_toolset(id) uses the
 MCP SDK RegisteredTool.enable() + tools/list_changed (real enable — not a
 catalog-only stub, not Epic empty-until-get_tools). get_toolset(id) returns
 names + descriptions without enabling. Groups: verse, scene, skeletal, ui,
-digests, hosted, epic-peer, concept, p4, session, fab, materials. Hosted worker toolsets are out of
+digests, hosted, epic-peer, concept, p4, session, fab, materials, audio, epic-update. Hosted worker toolsets are out of
 scope. UEFN_MCP_TOOLSETS=all restores the flat dump.
 
 If the editor is closed, launch_editor opens the island (wraps
@@ -206,7 +207,7 @@ names: epic-valkyrie-mcp, uefn-verse-pitfalls, uefn-level-scripting,
 uefn-scene-building, UI, uefn-asset-org, uefn-materials, uefn-vcol-items,
 uefn-itemization, uefn-inventory, uefn-custom-weapons,
 uefn-verse-naming, uefn-p4, uefn-lore, uefn-concept-mode,
-uefn-multiplayer-state, uefn-welcome). Local install
+uefn-multiplayer-state, uefn-welcome, uefn-epic-update-troubleshooting). Local install
 skills stay in this checkout (uefn-mcp-setup, uefn-digest-search,
 uefn-extend-tools). Do not invent parallel flows.
 
@@ -256,6 +257,11 @@ inventing Python:
   (scan / scrub / zip). Epic has no in-editor export. Hosted verify_verse_calls
   hard-gate is ON by default (requires uefn_version; fail-closes on reject /
   unknown version / hosted error). Opt out: UEFN_FAB_ZIP_HARD_GATE=0.
+- Before closing processes to recover a stuck Fortnite or UEFN install →
+  get_skill('uefn-epic-update-troubleshooting'), then enable_toolset('epic-update')
+  and epic_update_state. The snapshot is read-only (stops nothing, writes nothing).
+  The close-everything procedure stays in docs/UEFN-EPIC-UPDATE-RECOVERY.md.
+  This is the Epic product install, separate from this repo's git update.
 - Exact existence / signature on THIS editor → search_digest / get_symbol /
   local digest SQL (query_digest_sql).
 - Mutating editor / place / bind / compile → local tools.
@@ -1704,6 +1710,27 @@ server.tool(
   }
 );
 
+// Tool: epic_update_state (CLIENT read-only Epic launcher snapshot — stops nothing, writes nothing)
+server.tool(
+  'epic_update_state',
+  'CLIENT read-only snapshot of why a Fortnite / UEFN update is not installing on this Windows machine. Runs skills/uefn-epic-update-troubleshooting/scripts/Get-EpicUpdateState.ps1: processes matched by executable path, launcher self-update, installed and pending records, recent launcher alerts, the newest install-helper verification, and free disk. Stops no process and writes no file. Does not resume an install or run the close-everything recovery. enable_toolset(epic-update) first. Playbook: get_skill(\'uefn-epic-update-troubleshooting\'). This is the Epic product install, separate from client_status.update (this repo\'s git checkout). userProfile is the desktop user when this process is session 0.',
+  {
+    userProfile: z.string().optional().describe('Profile whose launcher logs to read. Default: the current user. Pass the desktop user profile when this process is an SSH / session-0 shell.'),
+    tail: z.number().int().min(1).max(200000).optional().describe('Launcher-log lines to scan from the end. Default 20000. Max 200000.'),
+  },
+  async ({ userProfile, tail }) => {
+    try {
+      const result = await runEpicUpdateState({ userProfile, tail });
+      return {
+        content: [{ type: 'text', text: JSON.stringify(result, null, 2) }],
+        isError: result.ok === false,
+      };
+    } catch (err) {
+      return { content: [{ type: 'text', text: `Error: ${err.message}` }], isError: true };
+    }
+  }
+);
+
 server.tool(
   'client_status',
   'CLIENT read-only health of this machine: Verse Workflow / relay / CU ports, Epic/Valkyrie MCP Editor Preferences vs island .mcp.json, local digest discovery, hosted-MCP config, compile-worker env, whether this git checkout is behind origin/main, and first-run onboarding (onboarding.complete / suggested). Read hosted.hint — if it says no hosted calls this process yet, call list_skills / search_hosted_kb before inventing playbooks (training memory is not a substitute; hosted metering only moves when those tools are called). When onboarding.complete is false, ask once what they want to build then list_skills + get_skill(uefn-welcome); do not nag. When update.stale, read update.agentAction / update.howToUpdate.preferred and tell the user to run the site irm UpdateOnly one-liner, then reconnect. Packed from the uefn-mcp-setup skill. Does not start services or pull updates.',
@@ -1751,7 +1778,7 @@ server.tool(
   'get_toolset',
   'CLIENT: names + descriptions (+ inputSchema) for one toolset without enabling it. Discovery only. Use enable_toolset to register the group via MCP SDK enable + tools/list_changed. id=all lists every registered tool.',
   {
-    id: z.string().describe('Toolset id from list_toolsets (verse, scene, skeletal, ui, digests, hosted, epic-peer, concept, p4, session, fab, materials, audio, core) or "all"'),
+    id: z.string().describe('Toolset id from list_toolsets (verse, scene, skeletal, ui, digests, hosted, epic-peer, concept, p4, session, fab, materials, audio, epic-update, core) or "all"'),
   },
   async ({ id }) => {
     const result = describeToolset(id, server);

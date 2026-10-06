@@ -336,6 +336,19 @@ export const TOOLSETS = Object.freeze([
     notes: 'Hotkeys load at editor start; call ensure_editor_keybinds then bounce UEFN.',
     always_on: false,
   },
+  {
+    id: 'epic-update',
+    title: 'Epic Fortnite / UEFN update snapshot',
+    when_to_use:
+      "A Fortnite or UEFN update will not install (launcher says still running, an update fails or loops, UEFN will not update). enable_toolset(epic-update) then epic_update_state. How-to: get_skill('uefn-epic-update-troubleshooting'). Separate from this repo git update (client_status.update).",
+    tools: ['epic_update_state'],
+    already_in_core: [],
+    hosted_skills: ['uefn-epic-update-troubleshooting'],
+    hosted_tools: ['list_skills', 'get_skill'],
+    notes:
+      'CLIENT read-only snapshot via Get-EpicUpdateState.ps1. Processes are matched by executable path. Stops no process and writes no file. The signatures and fixes are hosted.',
+    always_on: false,
+  },
 ]);
 
 export const TOOLSET_IDS = Object.freeze(TOOLSETS.map((t) => t.id));
