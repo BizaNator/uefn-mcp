@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Fail if install.ps1 / client/setup.ps1 would not parse on Windows PowerShell 5.1.
+// Fail if install.ps1 / client/setup.ps1 / Get-EpicUpdateState.ps1 would not parse on Windows PowerShell 5.1.
 //
 //   node scripts/check-ps1-parse.mjs
 //
@@ -20,7 +20,11 @@ import { fileURLToPath } from 'url';
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url));
 export const REPO_ROOT = resolve(SCRIPT_DIR, '..');
 
-export const DEFAULT_PS1_FILES = ['install.ps1', 'client/setup.ps1'];
+export const DEFAULT_PS1_FILES = [
+  'install.ps1',
+  'client/setup.ps1',
+  'skills/uefn-epic-update-troubleshooting/scripts/Get-EpicUpdateState.ps1',
+];
 
 // UTF-8 sequences that Windows-1252 misreads as quote-like bytes (0x92/0x94).
 export const UNSAFE_PS51_CHARS = /[—–―→←“”‘’]/u;

@@ -43,7 +43,7 @@ async function connectServer(options) {
 
 describe('VISL-450 toolset catalog', () => {
   it('lists the suggested groups plus core / p4 / session', () => {
-    for (const id of ['core', 'verse', 'scene', 'skeletal', 'ui', 'digests', 'hosted', 'epic-peer', 'concept', 'p4', 'session', 'fab', 'materials', 'audio']) {
+    for (const id of ['core', 'verse', 'scene', 'skeletal', 'ui', 'digests', 'hosted', 'epic-peer', 'concept', 'p4', 'session', 'fab', 'materials', 'audio', 'epic-update']) {
       assert.ok(TOOLSET_IDS.includes(id), `missing toolset ${id}`);
     }
     const catalog = listToolsetCatalog();
@@ -84,6 +84,9 @@ describe('VISL-450 toolset catalog', () => {
     assert.ok(!CORE_TOOLS.includes('optimize_audio'));
     assert.ok(!CORE_TOOLS.includes('measure_audio_loudness'));
     assert.ok(!CORE_TOOLS.includes('audio_to_midi'));
+    assert.ok(TOOLSETS.find((t) => t.id === 'epic-update').tools.includes('epic_update_state'));
+    assert.ok(TOOLSETS.find((t) => t.id === 'epic-update').hosted_skills.includes('uefn-epic-update-troubleshooting'));
+    assert.ok(!CORE_TOOLS.includes('epic_update_state'));
     const hosted = TOOLSETS.find((t) => t.id === 'hosted');
     for (const id of ['uefn-itemization', 'uefn-inventory', 'uefn-custom-weapons', 'uefn-welcome']) {
       assert.ok(hosted.hosted_skills.includes(id), `hosted missing ${id}`);

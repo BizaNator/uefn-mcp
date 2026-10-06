@@ -144,6 +144,7 @@ const EXPECTED_TOOLS = [
   'search_hosted_kb',
   'call_hosted_mcp',
   'launch_editor',
+  'epic_update_state',
   'write_project_doc',
   'prepare_fab_source',
   'convert_mesh_to_vcol',

@@ -19,11 +19,14 @@ is running or complete.
 
 ## Diagnose before recovering
 
-The Launcher's message is often not the cause: "still running" with nothing running is usually
-a staged Launcher self-update, and `IS-EO-ih_early_exit` is a build-verification failure logged
-by the install helper. Run the read-only snapshot and match the signature in
-[uefn-epic-update-troubleshooting](../skills/uefn-epic-update-troubleshooting/SKILL.md) first;
-several cases need only a Launcher restart or a resumed install, not the full procedure below.
+Before the close-everything procedure below, find why the update will not install.
+Call hosted `get_skill('uefn-epic-update-troubleshooting')` for the signatures and the
+smallest fix. On this machine, `enable_toolset('epic-update')` then `epic_update_state`
+runs the read-only snapshot (`Get-EpicUpdateState.ps1`): it stops no process and writes
+no file. The local
+[skill stub](../skills/uefn-epic-update-troubleshooting/SKILL.md) only points at that
+hosted playbook and the tool. Several cases need a Launcher restart or a resumed
+install, and the full procedure below is the step after that diagnosis.
 
 ## Recover a confirmed frozen or interrupted installation
 

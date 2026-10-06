@@ -53,6 +53,7 @@ Every MCP tool, skill, and `client/` script is classified here. **CLIENT** stays
 | `teleport_player_to_viewport` | CLIENT | Playtest pawn → editor camera (`ValkyrieTeleportPlayerViewport`, Ctrl+Alt+F8) |
 | `ensure_editor_keybinds` | CLIENT | Idempotent write of default session + teleport chords into `EditorKeyBindings.ini` |
 | `launch_editor` | CLIENT | Open the island if UEFN is closed. Wraps `client/relaunch_editor.ps1`. Skips if this project is already armed. A PID is not success — waits for `:1962` / `:8765`. Session 0 uses a one-shot interactive scheduled task. |
+| `epic_update_state` | CLIENT | **epic-update** toolset. Read-only snapshot of why a Fortnite/UEFN update is not installing: processes by executable path, launcher self-update, install records, recent alerts, newest install-helper verification, free disk. Runs `skills/uefn-epic-update-troubleshooting/scripts/Get-EpicUpdateState.ps1`. Stops no process and writes no file. This is the Epic product install, separate from `client_status.update` (this repo's git checkout). Playbook: `get_skill('uefn-epic-update-troubleshooting')`. |
 | `render_device_thumbnail` `capture_device_details_panel` | CLIENT | Capture locally; NAS copy is optional outbound, not required |
 | `search_digest` `get_symbol` `list_members` `list_modules` `validate_symbol` `list_devices` `query_digest_sql` `reindex_digests` | CLIENT | **VISL-277 / VISL-443** local SQLite from this install’s digests. SQL exact / read-only SELECT. `reindex_digests` rebuilds the DB (hash no-op when unchanged). No local embeddings. |
 | `p4` | CLIENT | **VISL-454** read-only Helix `p4` (`info`, `opened`, `where`, `sync-preview` = `p4 sync -n`, `status`). Never submit. Playbook: `get_skill('uefn-p4')`. |
@@ -65,7 +66,7 @@ Every MCP tool, skill, and `client/` script is classified here. **CLIENT** stays
 | `optimize_audio` | CLIENT | **audio** toolset. Shrink a file before import: stereo to mono, lower sample rate, lower bit depth when the file gets smaller. 16-bit WAV out. `client/audio_convert.py` (soundfile + soxr). `pip install -r client/requirements-audio.txt`. Machine Python, not `run_editor_python`. Playbook: `get_skill('uefn-audio-optimize')`. |
 | `measure_audio_loudness` | CLIENT | **audio** toolset. Integrated LUFS (`input_i`) and true peak (`input_tp`) via ffmpeg `loudnorm` (same measurement family as [ebu-scan](https://github.com/chmaha/ebu-norm-tools)). Reports whether `input_i` sits within 1 LU of the EBU R128 broadcast anchor of -23 LUFS. Does not rewrite the file. Requires ffmpeg (`UEFN_FFMPEG`). Playbook: `get_skill('uefn-audio-optimize')`. |
 | `audio_to_midi` | CLIENT | **audio** toolset. Dominant-pitch transcription to a Type 0 MIDI file on channel 1 for Song Sync, a Patchwork player, or a drum device. `client/audio_convert.py` (soundfile + numpy + mido). Playbook: `get_skill('uefn-audio-midi')`. |
-| `list_toolsets` `get_toolset` `enable_toolset` | CLIENT | **VISL-450** always-on core + named groups (`verse`, `scene`, `skeletal`, `ui`, `digests`, `hosted`, `epic-peer`, `concept`, `p4`, `session`, `fab`, `materials`, `audio`). `enable_toolset` uses MCP SDK `RegisteredTool.enable()` + `tools/list_changed` (real enable, not Epic empty-until-get_tools). `write_project_doc` lives in `concept`. `prepare_fab_source` lives in `fab`. `convert_mesh_to_vcol` lives in `materials`. `optimize_audio`, `measure_audio_loudness`, and `audio_to_midi` live in `audio`. `UEFN_MCP_TOOLSETS=all` restores the flat dump. Hosted worker toolsets out of scope. |
+| `list_toolsets` `get_toolset` `enable_toolset` | CLIENT | **VISL-450** always-on core + named groups (`verse`, `scene`, `skeletal`, `ui`, `digests`, `hosted`, `epic-peer`, `concept`, `p4`, `session`, `fab`, `materials`, `audio`, `epic-update`). `enable_toolset` uses MCP SDK `RegisteredTool.enable()` + `tools/list_changed` (real enable, not Epic empty-until-get_tools). `write_project_doc` lives in `concept`. `prepare_fab_source` lives in `fab`. `convert_mesh_to_vcol` lives in `materials`. `optimize_audio`, `measure_audio_loudness`, and `audio_to_midi` live in `audio`. `epic_update_state` lives in `epic-update`. `UEFN_MCP_TOOLSETS=all` restores the flat dump. Hosted worker toolsets out of scope. |
 
 Computer-Use (`cu_*`) stays **CLIENT-only** — hosted MCP cannot drive a Windows desktop, so do not invent a hosted Worker / remote-desktop path. The bridge is stdlib-only (ctypes; no pyautogui). A listening `:8766` is not enough: `client_status.cuBridge.usable` (and doctor `bridge-usable`) is the real check; `version` / `stale` say whether setup has replaced an old v1 process. `cu_screenshot` downscales (default `max_edge` 1568) and returns a **shot** id — pass that `shot` with any click/move/scroll/drag coords you read off the image. After `install.ps1 -UpdateOnly`, re-run `client\setup.ps1 -ProjectPath <island>` and relaunch UEFN so `init_unreal` swaps a live stale bridge.
 
@@ -76,7 +77,6 @@ Computer-Use (`cu_*`) stays **CLIENT-only** — hosted MCP cannot drive a Window
 | Skill | Side | Notes |
 |-------|------|--------|
 | `skills/uefn-mcp-setup` | CLIENT (local) | Install / Connect / doctor; [Fortnite / UEFN update recovery](docs/UEFN-EPIC-UPDATE-RECOVERY.md). Scripts under `skills/uefn-mcp-setup/scripts/`. |
-| `skills/uefn-epic-update-troubleshooting` | CLIENT (local) | Diagnose a Fortnite/UEFN update that will not install ("still running", `IS-EO-ih_early_exit`, UEFN stuck behind Fortnite). Read-only `scripts/Get-EpicUpdateState.ps1`. |
 | `skills/uefn-digest-search` | CLIENT (local) | Local Fortnite/Verse/UnrealEngine/Assets SQLite + SQL. Hosted vector via `search_hosted_kb`. |
 | `skills/uefn-extend-tools` | CLIENT (local) | How to add a CLIENT `server.tool` without shipping hosted skills. |
 | `skills/uefn-ui-native-authoring` | CLIENT (local) | Native WBP saved-contract checks and offline conversion-pin receipt audit. Original client field notes; hosted `UI` remains the broader playbook. |
@@ -103,6 +103,7 @@ Computer-Use (`cu_*`) stays **CLIENT-only** — hosted MCP cannot drive a Window
 | `skills/uefn-concept-mode` | HOSTED stub | `uefn-concept-mode` |
 | `skills/uefn-multiplayer-state` | HOSTED stub | `uefn-multiplayer-state` |
 | `skills/uefn-welcome` | HOSTED stub | `uefn-welcome` (first-run ask-once welcome) |
+| `skills/uefn-epic-update-troubleshooting` | HOSTED stub | `uefn-epic-update-troubleshooting` (CLIENT tool: `epic_update_state`; script `Get-EpicUpdateState.ps1`) |
 | `skills/uefn-audio` | HOSTED stub | `uefn-audio` (parent; children nested here) |
 | `skills/uefn-audio/uefn-audio-metasound` | HOSTED stub | `uefn-audio-metasound` (Unreal graph stays in Unreal; UEFN presets are read-only; CLIENT editor script: `preset_audio.py`) |
 | `skills/uefn-audio/uefn-audio-attenuation` | HOSTED stub | `uefn-audio-attenuation` (playbook only) |
@@ -467,6 +468,7 @@ uefn-mcp/
   src/toolsets.js             # VISL-450 named groups + always-on core
   src/digest-db.js            # Node wrapper → client/local_digest_db.py
   src/audio-convert.js        # Node wrapper → client/audio_convert.py
+  src/epic-update-state.js    # epic_update_state → Get-EpicUpdateState.ps1 (read-only)
   src/hosted-mcp-client.js    # Thin Streamable HTTP *client* to hosted /mcp
   src/hosted-mcp-oauth.js     # VISL-432 first-run OAuth 2.1 + PKCE + token store
   src/client-status.js         # Setup verification tool (includes update/stale)
@@ -505,6 +507,7 @@ uefn-mcp/
     uefn-concept-mode/        # hosted stub — get_skill('uefn-concept-mode')
     uefn-multiplayer-state/   # hosted stub — get_skill('uefn-multiplayer-state')
     uefn-welcome/             # hosted stub — get_skill('uefn-welcome')
+    uefn-epic-update-troubleshooting/  # hosted stub — get_skill('uefn-epic-update-troubleshooting'); CLIENT epic_update_state
 ```
 
 ---

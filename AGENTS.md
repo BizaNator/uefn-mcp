@@ -30,8 +30,9 @@ relaunch the editor while either product is still installing. A confirmed
 frozen/interrupted installation follows the local
 [update recovery procedure](docs/UEFN-EPIC-UPDATE-RECOVERY.md) through the
 [setup skill](skills/uefn-mcp-setup/SKILL.md). Diagnose a stuck or failing update first with
-[skills/uefn-epic-update-troubleshooting](skills/uefn-epic-update-troubleshooting/SKILL.md).
-Complete both Epic installations
+`get_skill('uefn-epic-update-troubleshooting')` and the read-only CLIENT tool
+`epic_update_state` (`enable_toolset('epic-update')`). The local skill file is a pointer;
+the playbook is hosted. Complete both Epic installations
 before reopening tooling. This is separate from this repo's Git updates.
 
 ```bash
@@ -265,7 +266,7 @@ Skill: [skills/uefn-mcp-setup/SKILL.md](skills/uefn-mcp-setup/SKILL.md).
 
 Prefer `list_toolsets` / `enable_toolset` before inventing Python. Always-on
 core stays listed; named groups (`verse`, `scene`, `skeletal`, `ui`, `digests`,
-`hosted`, `epic-peer`, `concept`, `p4`, `session`, `fab`, `audio`) are opt-in. How-to is still
+`hosted`, `epic-peer`, `concept`, `p4`, `session`, `fab`, `materials`, `audio`, `epic-update`) are opt-in. How-to is still
 hosted-first.
 
 Early in every session (or whenever tools seem missing / stubs look outdated):
@@ -317,6 +318,7 @@ Concept / theme / GDD / Doc pack → `get_skill('uefn-concept-mode')` then
 `write_project_doc` under `Content/Docs/<slug>/` (`dryRun` first).
 Concept / theme / lore continuity → `get_skill('uefn-lore')` and `call_hosted_mcp` `search_lore` / `get_lore_entry`. Do not invent lore.
 Fab UEFN Source listing zip → `enable_toolset('fab')` then `prepare_fab_source` (`scan` / `scrub` / `zip`). Epic has no in-editor export. Hosted `verify_verse_calls` hard-gate is ON by default (`FAB_ZIP_HARD_GATE.wired`); requires `uefn_version` and fail-closes the zip on reject / unknown version / hosted error. Opt out: `UEFN_FAB_ZIP_HARD_GATE=0`.
+Before closing processes to recover a stuck Fortnite or UEFN install → `get_skill('uefn-epic-update-troubleshooting')`, then `enable_toolset('epic-update')` and `epic_update_state`. The snapshot is read-only (stops nothing, writes nothing). The close-everything procedure stays in [docs/UEFN-EPIC-UPDATE-RECOVERY.md](docs/UEFN-EPIC-UPDATE-RECOVERY.md). This is the Epic product install, separate from this repo's git update.
 
 ---
 
@@ -355,7 +357,6 @@ nested under `skills/uefn-audio/`; the hosted id is the leaf folder name.
 | Skill | Use |
 |-------|-----|
 | [skills/uefn-mcp-setup](skills/uefn-mcp-setup/SKILL.md) | Install, Connect, doctor |
-| [skills/uefn-epic-update-troubleshooting](skills/uefn-epic-update-troubleshooting/SKILL.md) | Why a Fortnite/UEFN update will not install: read-only snapshot + log signatures |
 | [skills/uefn-digest-search](skills/uefn-digest-search/SKILL.md) | Local SQLite + SQL; hosted vector via OAuth |
 | [skills/uefn-extend-tools](skills/uefn-extend-tools/SKILL.md) | Add a CLIENT MCP tool |
 | [skills/scene-graph-author](skills/scene-graph-author/SKILL.md) | Scene Graph entities + prefab from a spec (`author_scene_graph_entities`, scene toolset) |
@@ -381,6 +382,7 @@ nested under `skills/uefn-audio/`; the hosted id is the leaf folder name.
 | [skills/uefn-concept-mode](skills/uefn-concept-mode/SKILL.md) | `uefn-concept-mode` | Concept → GDD / Doc pack (`list_agent_types` / `write_design_doc`) |
 | [skills/uefn-multiplayer-state](skills/uefn-multiplayer-state/SKILL.md) | `uefn-multiplayer-state` | Player state / solo vs 2-player (`creative_device` is one object) |
 | [skills/uefn-welcome](skills/uefn-welcome/SKILL.md) | `uefn-welcome` | First-run ask-once welcome (Studio Sync / Fab / items / wire editor) |
+| [skills/uefn-epic-update-troubleshooting](skills/uefn-epic-update-troubleshooting/SKILL.md) | `uefn-epic-update-troubleshooting` | Why a Fortnite/UEFN update will not install (`enable_toolset('epic-update')` then `epic_update_state`) |
 | [skills/uefn-audio](skills/uefn-audio/SKILL.md) | `uefn-audio` | Audio parent pointer (MetaSounds, attenuation, mixer) |
 | [skills/uefn-audio/uefn-audio-metasound](skills/uefn-audio/uefn-audio-metasound/SKILL.md) | `uefn-audio-metasound` | Unreal MetaSound graph + UEFN read-only presets (`preset_audio.py`) |
 | [skills/uefn-audio/uefn-audio-attenuation](skills/uefn-audio/uefn-audio-attenuation/SKILL.md) | `uefn-audio-attenuation` | Distance attenuation (playbook only) |
@@ -422,6 +424,7 @@ src/toolsets.js          VISL-450 named groups + always-on core
 src/prepare-fab-source.js  Fab UEFN Source scan / scrub / zip (verify_verse_calls hard-gate ON by default)
 src/digest-db.js         Node wrapper → client/local_digest_db.py
 src/audio-convert.js     Node wrapper → client/audio_convert.py
+src/epic-update-state.js Node wrapper → Get-EpicUpdateState.ps1 (read-only)
 src/hosted-mcp-client.js Streamable HTTP *client* to uefnmcp.com
 src/hosted-mcp-oauth.js  first-run OAuth 2.1 + PKCE
 src/client-update.js     VISL-444 behind-detect + ff-only update

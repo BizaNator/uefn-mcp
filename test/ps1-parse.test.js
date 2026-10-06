@@ -54,7 +54,7 @@ describe('PowerShell 5.1 parse gate', () => {
     });
   }
 
-  it('Parser::ParseFile reports zero errors on install.ps1 and setup.ps1', (t) => {
+  it('Parser::ParseFile reports zero errors on install.ps1, setup.ps1, and Get-EpicUpdateState.ps1', (t) => {
     const pwsh = findPwsh();
     if (!pwsh) {
       t.skip('pwsh not on PATH -- static 5.1 lint still ran');

@@ -55,7 +55,6 @@ Windows first-run: `irm https://uefnmcp.com/install.ps1 | iex` then one stdio
 Local (full playbook in this checkout):
 
 - [skills/uefn-mcp-setup/SKILL.md](skills/uefn-mcp-setup/SKILL.md) — install / Connect / doctor
-- [skills/uefn-epic-update-troubleshooting/SKILL.md](skills/uefn-epic-update-troubleshooting/SKILL.md) — why a Fortnite/UEFN update will not install
 - [skills/uefn-digest-search/SKILL.md](skills/uefn-digest-search/SKILL.md) — local SQL + hosted vector
 - [skills/uefn-extend-tools/SKILL.md](skills/uefn-extend-tools/SKILL.md) — add a CLIENT tool
 - [skills/scene-graph-author/SKILL.md](skills/scene-graph-author/SKILL.md) — Scene Graph entities + prefab from a spec (`author_scene_graph_entities`)
@@ -79,6 +78,7 @@ Hosted stubs (`call_hosted_mcp` `list_skills` / `get_skill('<folder>')`):
 - [skills/uefn-concept-mode](skills/uefn-concept-mode/SKILL.md) — concept → GDD (`get_skill('uefn-concept-mode')`)
 - [skills/uefn-multiplayer-state](skills/uefn-multiplayer-state/SKILL.md) — player state / solo vs 2-player (`get_skill('uefn-multiplayer-state')`)
 - [skills/uefn-welcome](skills/uefn-welcome/SKILL.md) — first-run ask-once welcome (`get_skill('uefn-welcome')`)
+- [skills/uefn-epic-update-troubleshooting](skills/uefn-epic-update-troubleshooting/SKILL.md) — why a Fortnite/UEFN update will not install (`get_skill('uefn-epic-update-troubleshooting')`; `epic_update_state`)
 - [skills/uefn-audio](skills/uefn-audio/SKILL.md) — audio parent (`get_skill('uefn-audio')`)
 - [skills/uefn-audio/uefn-audio-metasound](skills/uefn-audio/uefn-audio-metasound/SKILL.md) — Unreal MetaSound graph + UEFN read-only presets (`get_skill('uefn-audio-metasound')`; editor `preset_audio.py`)
 - [skills/uefn-audio/uefn-audio-attenuation](skills/uefn-audio/uefn-audio-attenuation/SKILL.md) — distance attenuation (`get_skill('uefn-audio-attenuation')`; playbook only)

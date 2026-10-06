@@ -309,10 +309,13 @@ post-install verification. Save/checkpoint first where possible; identify
 process ownership before termination. Do not patch project APIs to work around
 a partial installation or automatically terminate processes after a timeout.
 
-Before closing anything, diagnose with
-[uefn-epic-update-troubleshooting](../uefn-epic-update-troubleshooting/SKILL.md): a read-only
-state snapshot and the known log signatures (staged launcher self-update, `IS-EO-ih_early_exit` /
-`BuildVerifyFail`, UEFN blocked by an interrupted main Fortnite install).
+Before closing anything, diagnose with hosted
+`get_skill('uefn-epic-update-troubleshooting')`. On this machine,
+`enable_toolset('epic-update')` then `epic_update_state` runs the read-only snapshot
+(`skills/uefn-epic-update-troubleshooting/scripts/Get-EpicUpdateState.ps1`): it stops no
+process and writes no file. The local
+[skill stub](../uefn-epic-update-troubleshooting/SKILL.md) is a pointer to that hosted
+playbook and the tool.
 
 ## Client updates (VISL-444)
 

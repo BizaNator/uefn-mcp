@@ -26,6 +26,15 @@ param(
 )
 $ErrorActionPreference = 'SilentlyContinue'
 
+# Windows PowerShell 5.1 writes UTF-16LE when stdout is a pipe. The MCP tool reads UTF-8.
+try {
+    if ($PSVersionTable.PSVersion.Major -lt 6) {
+        $utf8 = New-Object System.Text.UTF8Encoding $false
+        [Console]::OutputEncoding = $utf8
+        $OutputEncoding = $utf8
+    }
+} catch {}
+
 function Section($t) { ''; "=== $t ===" }
 function Clip($s, $n = 240) { if ($s.Length -gt $n) { $s.Substring(0, $n) } else { $s } }
 
