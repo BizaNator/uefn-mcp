@@ -55,6 +55,7 @@ Windows first-run: `irm https://uefnmcp.com/install.ps1 | iex` then one stdio
 Local (full playbook in this checkout):
 
 - [skills/uefn-mcp-setup/SKILL.md](skills/uefn-mcp-setup/SKILL.md) — install / Connect / doctor
+- [skills/uefn-epic-update-troubleshooting/SKILL.md](skills/uefn-epic-update-troubleshooting/SKILL.md) — why a Fortnite/UEFN update will not install
 - [skills/uefn-digest-search/SKILL.md](skills/uefn-digest-search/SKILL.md) — local SQL + hosted vector
 - [skills/uefn-extend-tools/SKILL.md](skills/uefn-extend-tools/SKILL.md) — add a CLIENT tool
 - [skills/scene-graph-author/SKILL.md](skills/scene-graph-author/SKILL.md) — Scene Graph entities + prefab from a spec (`author_scene_graph_entities`)

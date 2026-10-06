@@ -309,6 +309,11 @@ post-install verification. Save/checkpoint first where possible; identify
 process ownership before termination. Do not patch project APIs to work around
 a partial installation or automatically terminate processes after a timeout.
 
+Before closing anything, diagnose with
+[uefn-epic-update-troubleshooting](../uefn-epic-update-troubleshooting/SKILL.md): a read-only
+state snapshot and the known log signatures (staged launcher self-update, `IS-EO-ih_early_exit` /
+`BuildVerifyFail`, UEFN blocked by an interrupted main Fortnite install).
+
 ## Client updates (VISL-444)
 
 Hosted vs client update planes are different:

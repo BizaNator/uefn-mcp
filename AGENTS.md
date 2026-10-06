@@ -29,7 +29,9 @@ Claude Code: also read [CLAUDE.md](CLAUDE.md) (same onboard, shorter).
 relaunch the editor while either product is still installing. A confirmed
 frozen/interrupted installation follows the local
 [update recovery procedure](docs/UEFN-EPIC-UPDATE-RECOVERY.md) through the
-[setup skill](skills/uefn-mcp-setup/SKILL.md). Complete both Epic installations
+[setup skill](skills/uefn-mcp-setup/SKILL.md). Diagnose a stuck or failing update first with
+[skills/uefn-epic-update-troubleshooting](skills/uefn-epic-update-troubleshooting/SKILL.md).
+Complete both Epic installations
 before reopening tooling. This is separate from this repo's Git updates.
 
 ```bash
@@ -353,6 +355,7 @@ nested under `skills/uefn-audio/`; the hosted id is the leaf folder name.
 | Skill | Use |
 |-------|-----|
 | [skills/uefn-mcp-setup](skills/uefn-mcp-setup/SKILL.md) | Install, Connect, doctor |
+| [skills/uefn-epic-update-troubleshooting](skills/uefn-epic-update-troubleshooting/SKILL.md) | Why a Fortnite/UEFN update will not install: read-only snapshot + log signatures |
 | [skills/uefn-digest-search](skills/uefn-digest-search/SKILL.md) | Local SQLite + SQL; hosted vector via OAuth |
 | [skills/uefn-extend-tools](skills/uefn-extend-tools/SKILL.md) | Add a CLIENT MCP tool |
 | [skills/scene-graph-author](skills/scene-graph-author/SKILL.md) | Scene Graph entities + prefab from a spec (`author_scene_graph_entities`, scene toolset) |

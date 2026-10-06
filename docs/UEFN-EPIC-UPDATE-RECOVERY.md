@@ -17,6 +17,14 @@ that an update is frozen. Check the Launcher's progress and installation logs
 before deciding to recover. A process being present does not prove an update
 is running or complete.
 
+## Diagnose before recovering
+
+The Launcher's message is often not the cause: "still running" with nothing running is usually
+a staged Launcher self-update, and `IS-EO-ih_early_exit` is a build-verification failure logged
+by the install helper. Run the read-only snapshot and match the signature in
+[uefn-epic-update-troubleshooting](../skills/uefn-epic-update-troubleshooting/SKILL.md) first;
+several cases need only a Launcher restart or a resumed install, not the full procedure below.
+
 ## Recover a confirmed frozen or interrupted installation
 
 Coordinate with the workstation owner and other editor users before closing
