@@ -11,6 +11,6 @@ Call hosted MCP tools `list_skills` / `get_skill('uefn-verse-pitfalls')` for the
 
 Hosted tools ride on this same stdio process: `call_hosted_mcp` with `tool` `list_skills` or `get_skill` (same OAuth surface as `search_hosted_kb`). Do not add a second `mcpServers` entry for uefnmcp.com.
 
-**Known issue (FORT-1143321, fixed in 42.40):** `fort_template_ability.Use` with `ability_context` Instigator set to a player fails on player targets and works on NPCs.
+**Known issue (FORT-1143321, Closed, fixed for 42.40):** `fort_template_ability.Use` with `ability_context` Instigator set to a player fails on player targets and works on NPCs.
 
-**Known issue (FORT-1022796, backlogged):** A prop manipulator binds only props loaded at game start. `SpawnProp` and spatially loaded props never fire `DamagedEvent` or `DestroyedEvent`. Workarounds: pre-place the prop hidden under `/ExampleProject` and teleport it, or turn off Is Spatially Loaded.
+**Known issue (FORT-1022796, Backlogged):** The ticket covers `DamagedEvent` on `SpawnProp` (also `HarvestingEvent`). Community workarounds from thread 1201347, not the ticket: `DestroyedEvent`, pre-place a hidden prop under `/ExampleProject` and teleport it, or turn off Is Spatially Loaded.

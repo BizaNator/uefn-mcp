@@ -15,8 +15,8 @@ Playtest pawn: park the camera a few meters back and above the target (clear of 
 
 Before inventing SG custom items (Beta v40.20) → `get_skill('uefn-itemization')`. Custom weapons / Armory → `get_skill('uefn-custom-weapons')`. Inventory / hotbars → `get_skill('uefn-inventory')`.
 
-**Known issue (FORT-1112736, open):** A custom Verse Scene Graph component pulls the whole compiled Verse binary into live memory.
+**Known issue (FORT-1149996, To Do):** A custom Verse Scene Graph component pulls the whole compiled Verse binary into live memory.
 
 **Known issue:** Cooking `/ExampleProject` fails when many `.verse` files are staged (`candidate_handler_too_many_staged_files`).
 
-**42.30 camera:** A camera on a keyframed entity renders about one frame behind the mesh. Regression from 42.20.
+**42.30 camera (FORT-1164690, Ready for QA as of 2026-10-05):** A camera on a keyframed entity renders about one frame behind the mesh. Regression from 42.20.
