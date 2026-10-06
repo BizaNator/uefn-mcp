@@ -392,6 +392,37 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
     );
   });
 
+  it('known-issue pointers stay short notes on the parent skill stubs', () => {
+    const pitfalls = read('skills/uefn-verse-pitfalls/SKILL.md');
+    assert.match(pitfalls, /fort_template_ability\.Use/);
+    assert.match(pitfalls, /ability_context/);
+    assert.match(pitfalls, /FORT-1143321/);
+    assert.match(pitfalls, /fixed in 42\.40/);
+    assert.match(pitfalls, /player targets/);
+    assert.match(pitfalls, /works on NPCs/);
+    assert.match(pitfalls, /FORT-1022796/);
+    assert.match(pitfalls, /backlogged/);
+    assert.match(pitfalls, /SpawnProp/);
+    assert.match(pitfalls, /DamagedEvent/);
+    assert.match(pitfalls, /DestroyedEvent/);
+    assert.match(pitfalls, /Is Spatially Loaded/);
+    assert.match(pitfalls, /\/ExampleProject/);
+
+    const scene = read('skills/uefn-scene-building/SKILL.md');
+    assert.match(scene, /FORT-1112736/);
+    assert.match(scene, /open/);
+    assert.match(scene, /compiled Verse binary/);
+    assert.match(scene, /candidate_handler_too_many_staged_files/);
+    assert.match(scene, /\/ExampleProject/);
+    assert.match(scene, /42\.30 camera/);
+    assert.match(scene, /one frame behind/);
+    assert.match(scene, /42\.20/);
+
+    const named = /CityOfBrains|Carnival|VehicleSystem|CL7839|EROS/i;
+    assert.doesNotMatch(pitfalls, named);
+    assert.doesNotMatch(scene, named);
+  });
+
   it('setup skill documents session-0 relaunch without silent ONSTART tasks', () => {
     assert.match(setupSkill, /## 6\. Editor closed/);
     assert.match(setupSkill, /session 0/);
