@@ -141,11 +141,12 @@ export const TOOLSETS = Object.freeze([
       'uefn-level-scripting',
       'uefn-asset-org',
       'uefn-materials',
+      'uefn-vcol-items',
       'uefn-itemization',
       'uefn-custom-weapons',
     ],
     hosted_tools: ['list_skills', 'get_skill'],
-    notes: 'Hosted playbook: get_skill(uefn-scene-building). author_scene_graph_entities (Scene Graph entities/prefab from a spec) also needs the Epic in-editor MCP; local skill skills/scene-graph-author.',
+    notes: 'Hosted playbook: get_skill(uefn-scene-building); materials get_skill(uefn-materials); VCOL masks get_skill(uefn-vcol-items). author_scene_graph_entities (Scene Graph entities/prefab from a spec) also needs the Epic in-editor MCP; local skill skills/scene-graph-author. A material asset ref is not a serializer (plain JSON refPath is forwarded, untested live).',
     always_on: false,
   },
   {

@@ -1098,6 +1098,7 @@ server.tool(
   + 'then each property: plain JSON -> EntityToolset SetComponentProperty + GetComponentProperty readback; '
   + '{"$texture": "/Proj/Path/T_X"} -> creates an Assets_texture wrapper under the component via the python relay and points the field at it; '
   + '{"$message": "text"} -> NOT settable (Verse_message text is native) — listed in receipt.manual_messages for a Details-panel step or runtime Verse. '
+  + 'A material asset is not a value kind: a plain {refPath} object is forwarded as JSON (untested in a live editor); there is no $material wrapper (Details panel on the instance mesh component, recorded like manual_messages, or runtime Verse). '
   + 'Optional prefab: create_empty_prefab + create_prefab_from_entities via the relay, refuses to overwrite, saves only that prefab. '
   + 'Talks to Epic in-editor MCP (uefn-epic, default http://127.0.0.1:8010/mcp, ValkyrieToolset.EntityToolset) AND the relay :8765. '
   + 'Never saves the level. dry_run=true touches nothing. Returns a receipt JSON. Playbook: skills/scene-graph-author/SKILL.md.',

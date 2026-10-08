@@ -1,31 +1,91 @@
 ---
 name: scene-graph-author
-description: Author UEFN Scene Graph entities (and turn them into a prefab) from a JSON spec in the live editor with author_scene_graph_entities. Use when creating entities with components and property values (items, interactables, props), setting a Verse texture field on a component, or building a prefab from entities without clicking. Explains the spec schema, the Assets_texture wrapper, why message (text) fields cannot be set from tools, and the failure modes.
+description: Author UEFN Scene Graph entities (and turn them into a prefab) from a JSON spec in the live editor with author_scene_graph_entities. Use when creating entities with components and property values (items, interactables, props), setting a Verse texture field on a component, choosing a per-instance material override (including when this tool cannot serialize a material asset), or building a prefab from entities without clicking. Explains the spec schema, the Assets_texture wrapper, why message (text) fields cannot be set from tools, and the failure modes.
 ---
 
 # Scene Graph entity + prefab authoring
 
 `author_scene_graph_entities` creates Scene Graph entities, adds components, sets component properties (with a
 readback of every write) and optionally groups the result into a new prefab, all against a **running UEFN
-editor**. The only step it cannot do is typed message text (see "Message fields").
+editor**. It cannot set typed message text (see "Message fields") or build a material-asset
+wrapper (see "Material variation on instances").
 
-Proven 2026-10-03 on UEFN 42.30 (CityOfBrains ItemSystem item kits). Nothing in it is item-specific.
+Proven 2026-10-03 on UEFN 42.30 against an item-kit project. Nothing in it is item-specific.
+That run covers entity creation, plain JSON properties, the texture wrapper, the message-field
+limit, and prefab grouping. It does not cover material slots or material parameters.
 
 ## Material variation on instances
 
 Scene Graph supports per-instance materials and parameter overrides on mesh
 components. Expose the material and artist controls on the entity/prefab; reuse
-one prefab and shared parameterized material instead of creating a saved MI asset
-or CPD setup for every color variation. Keep instance overrides independent of
-shared defaults. VCOL masks remain a useful way to color separate regions.
+one prefab and one shared parameterized material instead of creating a saved MI
+asset or CPD setup for every color variation. Keep instance overrides independent
+of shared defaults.
 
-This is the standard authoring workflow, not a feature requiring a capability
-prototype. For an automated write, inspect the actual generated property names
-and supported value serialization, then use the normal write/readback receipt.
-Do not invent a `$material` shorthand: this tool's documented special wrappers are
-listed below. A missing serializer is a tool limitation, not a Scene Graph limit.
-Full reuse/palette guidance: hosted `get_skill('uefn-scene-building')`; material
-rules: `get_skill('uefn-materials')`.
+Hosted pointers only (do not copy those playbooks here): `get_skill('uefn-scene-building')`
+for reuse and palette, `get_skill('uefn-materials')` for material rules, and
+`get_skill('uefn-vcol-items')` for VCOL region masks.
+
+### What this tool can set today
+
+`author_scene_graph_entities` (`src/scene-graph-author.js`) has three value kinds.
+None of them is a material serializer. Do not invent a `$material` shorthand. The
+only special keys are `$texture` and `$message` (see "Value kinds").
+
+* **Plain JSON is a real write path.** A number, bool, string, or object is
+  `JSON.stringify`'d and sent to `SetComponentProperty`, then read back with
+  `GetComponentProperty`. A material *parameter* whose generated Verse property
+  is already one of those kinds (a float, a bool, a color-like object) uses this
+  path — the same path as `ResourceId`. Inspect the generated property name, and
+  a readback on a slot that already has a value, before writing. This has **not**
+  been run against a material parameter in a live editor.
+* **A material asset reference has no wrapper.** A Verse `texture` field holds an
+  `Assets_texture` subobject, not the texture, so `$texture` builds that subobject
+  through the relay and sets `{"refPath": <wrapper>}`. This tool does not create
+  an equivalent subobject for a material. A plain object such as
+  `{"refPath": "/MyIsland/Materials/MI_Shared"}` is not rejected by the client:
+  the non-wrapper branch forwards it as JSON text, and that `refPath` is the
+  asset path you wrote, not a wrapper the tool built. Whether a mesh-component
+  material slot accepts that shape is **untested**. If the slot is a Verse
+  asset-wrapper type, the way `texture` is, a `refPath` to the asset is the wrong
+  shape and the write fails. A `SetComponentProperty` error, or a readback that
+  is not the material you set, means the serializer is missing. That is a tool
+  limitation, not a Scene Graph limitation.
+* **`{"$material": ...}` is not interpreted.** The key is not special. The whole
+  object is sent as plain JSON, no wrapper is built, and nothing is added to
+  `manual_messages`. Do not send it.
+
+Today the only material-related write the tool will attempt is that plain-JSON
+forward. It does not know how to set a material **slot** (the asset on the
+instance's mesh component). Do not treat a slot write as done without a readback
+that shows the asset.
+
+### When the tool cannot set it
+
+Stop inventing spec shapes. Use one of these:
+
+1. **Details panel** override on that instance's mesh component (select the
+   instance, set the material slot or parameter). Record it the way message text
+   is recorded in `manual_messages`: entity, component, property, and the
+   intended value. The tool files that list only for `$message`. Keep the
+   material step as a manual checklist next to the receipt.
+2. **Runtime Verse** that assigns the material or the parameter on the instance.
+
+### How to add the missing serializer
+
+Mirror the `$texture` path (`buildTextureWrapperPython` in `src/scene-graph-author.js`)
+through the relay. Do not add a `$material` key until that path exists and has tests.
+
+1. Confirm the wrapper class and the editor property that stores the asset.
+   Texture uses `/VerseEngine/_Verse/VNI/VerseAssets.Assets_texture` and
+   `assetForEditor`. Do not guess a material class from the texture name.
+2. Relay Python: `load_class` the wrapper, `EditorAssetLibrary.load_asset` the
+   material, `find_object` an existing subobject of a stable name or `new_object`
+   under the component, `set_editor_property` the asset, return the wrapper path.
+3. `SetComponentProperty` with `{"refPath": <wrapper>}`, then `GetComponentProperty`
+   on the receipt — the same readback plain JSON and `$texture` already use.
+4. Unit-test the Python payload the way `buildTextureWrapperPython` is tested.
+   A live editor run is still required before calling the wrapper proven.
 
 ## Before you call it
 
@@ -80,6 +140,8 @@ The tool's arguments are the spec plus `dry_run` (and optional `epic_url`):
     "Assets_texture_<field>")`, sets `assetForEditor` = the texture; reuses an existing wrapper of that name) and
     sets the field to `{"refPath": <wrapper>}`.
   * **`{"$message": "text"}`**: **not settable** (next section). Recorded in `manual_messages`.
+  * **material asset**: not a value kind. A `{refPath}` object is plain JSON (forwarded,
+    untested on a material slot). `{"$material": ...}` is not interpreted. See "Material variation on instances".
 * `prefab` (optional): runs only when every entity and property succeeded. The relay resolves each created entity
   with `SceneGraphScriptSubsystem.find_entity(level, name)` (tries the created object name, then the spec name),
   checks `can_create_prefab_from_entities`, **refuses if the prefab asset already exists**, then
@@ -130,6 +192,7 @@ routes until a UEFN release exposes message text.
 | AddComponent fails for a project mesh class | The mesh is not in the project yet, or the island Verse has not built since it was added (the `Assets.*` class is generated by the build). |
 | `relay: ...` / `Cannot reach editor relay` | The python relay is not armed in this UEFN session (`ping_editor`; re-run setup or restart the editor). |
 | `component or texture not found` | Wrong texture asset path, or the component refPath changed (entity deleted or undone). |
+| Material slot or parameter did not stick | No material serializer. Plain `{refPath}` is forwarded and untested on a material slot. Use the Details panel on the instance's mesh component (record it like `manual_messages`) or runtime Verse. Do not invent `$material`. |
 | `prefab already exists` | The tool never overwrites. Delete or rename the prefab in the Content Browser first. |
 | `can_create_prefab_from_entities is false` | Entities are in different levels or data layers, or one is already a prefab instance. |
 | `prefab: skipped (dry run or earlier errors)` | Fix the listed errors and re-run (delete the half-made entities first; the duplicate guard will refuse them). |

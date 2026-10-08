@@ -38,7 +38,7 @@ Every MCP tool, skill, and `client/` script is classified here. **CLIENT** stays
 | `run_editor_python` | CLIENT | In-editor `unreal` API via relay |
 | `list_level_actors` `get_actor_details` `get_scene_graph` | CLIENT | Scene inspect |
 | `inspect_verse_editable_reference` | CLIENT | Read-only native `savedActor` binding readback, or custom Verse instance/class/outer-actor evidence. Custom observations do not claim verified binding or runtime behavior. |
-| `author_scene_graph_entities` | CLIENT | **scene** toolset. Scene Graph entities (+ optional prefab) from a JSON spec in the live editor: FindEntities duplicate guard, CreateEntity, AddComponent, SetComponentProperty with GetComponentProperty readback (Epic in-editor MCP `uefn-epic`, `ValkyrieToolset.EntityToolset`). `{"$texture": path}` builds an `Assets_texture` wrapper via the relay; `{"$message": text}` is not settable and lands in `manual_messages`. Prefab via `SceneGraphScriptSubsystem` (never overwrites; saves only the prefab). `dry_run` touches nothing. Skill: `skills/scene-graph-author`. |
+| `author_scene_graph_entities` | CLIENT | **scene** toolset. Scene Graph entities (+ optional prefab) from a JSON spec in the live editor: FindEntities duplicate guard, CreateEntity, AddComponent, SetComponentProperty with GetComponentProperty readback (Epic in-editor MCP `uefn-epic`, `ValkyrieToolset.EntityToolset`). `{"$texture": path}` builds an `Assets_texture` wrapper via the relay; `{"$message": text}` is not settable and lands in `manual_messages`. A material asset is not a value kind (plain `{refPath}` is forwarded as JSON and is untested in a live editor; no `$material` wrapper — Details panel on the instance mesh component, or runtime Verse). Prefab via `SceneGraphScriptSubsystem` (never overwrites; saves only the prefab). `dry_run` touches nothing. Skill: `skills/scene-graph-author`. |
 | `get_selected_actors` `select_actors` `focus_selected` `look_at` | CLIENT | What's picked / frame the shot |
 | `list_device_classes` `place_device` `list_verse_devices` `place_verse_device` `spawn_actor_class` `delete_actor` `delete_actors` | CLIENT | Place Fortnite devices, Verse creative_device (VerseDevice_C via spawn_actor_from_object), lights, cameras; remove |
 | `set_actor_transform` `get_actor_properties` `set_actor_property` `set_actor_properties` | CLIENT | Move and tweak placed actors |
@@ -80,7 +80,7 @@ Computer-Use (`cu_*`) stays **CLIENT-only** — hosted MCP cannot drive a Window
 | `skills/uefn-digest-search` | CLIENT (local) | Local Fortnite/Verse/UnrealEngine/Assets SQLite + SQL. Hosted vector via `search_hosted_kb`. |
 | `skills/uefn-extend-tools` | CLIENT (local) | How to add a CLIENT `server.tool` without shipping hosted skills. |
 | `skills/uefn-ui-native-authoring` | CLIENT (local) | Native WBP saved-contract checks and offline conversion-pin receipt audit. Original client field notes; hosted `UI` remains the broader playbook. |
-| `skills/scene-graph-author` | CLIENT (local) | Scene Graph entity + prefab authoring from a spec (`author_scene_graph_entities`): schema, texture wrappers, the message-field limit, failure modes. |
+| `skills/scene-graph-author` | CLIENT (local) | Scene Graph entity + prefab authoring from a spec (`author_scene_graph_entities`): schema, texture wrappers, the message-field limit, per-instance material overrides (plain JSON only; no material-asset serializer), failure modes. Hosted pointers: `get_skill('uefn-scene-building')`, `get_skill('uefn-materials')`, `get_skill('uefn-vcol-items')`. |
 
 **Hosted** — stub only. Full playbook via `call_hosted_mcp` `list_skills` / `get_skill('<id>')` (ids match folder names). Same OAuth surface as `search_hosted_kb`.
 
@@ -489,7 +489,7 @@ uefn-mcp/
     uefn-mcp-setup/           # local — install / Connect / doctor
     uefn-digest-search/       # local — SQL; hosted vector
     uefn-extend-tools/        # local — add a CLIENT tool
-    scene-graph-author/       # local — author_scene_graph_entities spec / message limit
+    scene-graph-author/       # local — author_scene_graph_entities spec / message limit / material override gap
     epic-valkyrie-mcp/        # hosted stub — get_skill('epic-valkyrie-mcp')
     uefn-verse-pitfalls/      # hosted stub
     uefn-level-scripting/     # hosted stub

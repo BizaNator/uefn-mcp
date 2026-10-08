@@ -85,6 +85,30 @@ describe('author_scene_graph_entities loop', () => {
     });
   });
 
+  it('a material refPath object is plain JSON; $material is not a wrapper or a manual step', async () => {
+    const epic = new FakeEpic();
+    const relay = fakeRelay();
+    const material = { refPath: '/MyIsland/Materials/MI_Shared' };
+    const shorthand = { $material: '/MyIsland/Materials/MI_Shared' };
+    const rec = await authorSceneGraphEntities({
+      entities: [{
+        name: 'ITEM_Mat',
+        components: [{ class: IDENTITY, properties: { Material: material, Tint: shorthand } }],
+      }],
+    }, { epic, relay });
+    assert.equal(rec.ok, true, JSON.stringify(rec.errors));
+    assert.deepEqual(rec.manual_messages, []);
+    assert.equal(relay.calls.length, 0, 'no material wrapper is built');
+    const sets = epic.calls.filter(([t]) => t === 'SetComponentProperty').map(([, a]) => [a.propertyName, a.value]);
+    assert.deepEqual(sets, [
+      ['Material', JSON.stringify(material)],
+      ['Tint', JSON.stringify(shorthand)],
+    ]);
+    const props = rec.entities[0].components[0].properties;
+    assert.deepEqual(props.Material, { set: material, readback: '42' });
+    assert.deepEqual(props.Tint, { set: shorthand, readback: '42' });
+  });
+
   it('$texture builds an Assets_texture wrapper via the relay and sets {refPath: wrapper}', async () => {
     const spec = {
       entities: [{

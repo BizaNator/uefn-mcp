@@ -2,7 +2,7 @@
 //
 // author_scene_graph_entities — Scene Graph entities (+ optional prefab) from a
 // JSON spec, against a RUNNING UEFN editor. Port of the proven sg_author.py
-// (CityOfBrains ItemSystem, UEFN 42.30, 2026-10-03).
+// (UEFN 42.30, 2026-10-03, item-kit project).
 //
 // Two editor endpoints, both loopback:
 //  * Epic/Valkyrie in-editor MCP (src/epic-mcp-client.js) — EntityToolset
@@ -19,6 +19,9 @@
 //                             SetComponentProperty({"refPath": wrapper})
 //  * {"$message": text}    -> NOT settable (Verse_message keeps its text
 //                             natively); recorded in receipt.manual_messages
+//  * material asset        -> no serializer. A plain {refPath} object is
+//                             forwarded as JSON (untested on a material slot).
+//                             {"$material": ...} is not interpreted.
 // Nothing is saved except the prefab package this run creates.
 
 import { runEditorPython } from './editor-python-client.js';
