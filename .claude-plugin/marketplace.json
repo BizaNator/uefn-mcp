@@ -1,0 +1,37 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-marketplace.json",
+  "name": "uefn-mcp",
+  "description": "UEFN MCP plugins: hosted knowledge for machines without the editor, and the local editor driver.",
+  "version": "1.0.0",
+  "owner": {
+    "name": "uefn-mcp",
+    "url": "https://uefnmcp.com"
+  },
+  "interface": {
+    "displayName": "UEFN MCP"
+  },
+  "plugins": [
+    {
+      "name": "uefnmcp",
+      "source": "./plugins/uefnmcp",
+      "description": "Hosted UEFN knowledge MCP for machines without the editor.",
+      "version": "1.0.0",
+      "category": "knowledge",
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      }
+    },
+    {
+      "name": "uefn-mcp",
+      "source": "./plugins/uefn-mcp",
+      "description": "Local UEFN editor driver. Run install.ps1 first. Replaces the hosted plugin on an editor machine.",
+      "version": "1.0.0",
+      "category": "editor",
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      }
+    }
+  ]
+}

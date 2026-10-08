@@ -1,0 +1,12 @@
+{
+  "name": "uefnmcp",
+  "version": "1.0.0",
+  "description": "Hosted UEFN knowledge MCP for machines without the editor.",
+  "skills": "./skills/",
+  "mcpServers": "./.mcp.json",
+  "interface": {
+    "displayName": "UEFN MCP Hosted",
+    "shortDescription": "Hosted UEFN knowledge without the editor",
+    "longDescription": "Connects to the hosted UEFN knowledge MCP. Use this on machines that do not run the editor. On an editor machine, use the local uefn-mcp plugin instead."
+  }
+}

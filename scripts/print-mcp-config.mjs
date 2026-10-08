@@ -45,6 +45,7 @@ export function parsePrintMcpArgs(argv) {
     writeCursor: true,
     editorIni: '',
     noEditorIni: false,
+    agents: '',
   };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -77,7 +78,23 @@ export function parsePrintMcpArgs(argv) {
       out.writeCursor = false;
     } else if (a === '--no-editor-ini') {
       out.noEditorIni = true;
+    } else if (a === '--agents' && next) {
+      out.agents = next;
+      i++;
     }
+  }
+  return out;
+}
+
+/** Desktop agents install.ps1 registers. Empty means Claude + Cursor (historical default). */
+export function resolveAgents(raw) {
+  if (raw == null || String(raw).trim() === '') return ['claude', 'cursor'];
+  const known = new Set(['claude', 'cursor', 'codex']);
+  const out = [];
+  for (const part of String(raw).split(',')) {
+    const name = part.trim().toLowerCase();
+    if (!name || !known.has(name) || out.includes(name)) continue;
+    out.push(name);
   }
   return out;
 }
@@ -306,6 +323,7 @@ export function writeProjectMcpJson({
   localAppData,
   epicUrl,
   writeCursor = true,
+  writeClaude = true,
 } = {}) {
   if (!projectPath || !String(projectPath).trim()) {
     throw new Error('--write requires --project (island folder that contains the .uefnproject)');
@@ -318,8 +336,10 @@ export function writeProjectMcpJson({
     epicUrl,
   });
   const written = [];
-  const island = writeMergedMcpFile(projectMcpJsonPath(projectPath), incoming);
-  written.push(island.path);
+  if (writeClaude) {
+    const island = writeMergedMcpFile(projectMcpJsonPath(projectPath), incoming);
+    written.push(island.path);
+  }
   if (writeCursor) {
     const cursor = writeMergedMcpFile(projectCursorMcpJsonPath(projectPath), incoming);
     written.push(cursor.path);
@@ -423,12 +443,14 @@ export function buildPasteToAgent({
         '   - `uefn-mcp` stdio → this checkout’s index.js, env includes UEFN_PROJECT_PATH, UEFN_CONTENT_ROOT (island/Content — Epic import root), UEFN_PROJECT_ROOT (Content/Verse — this product’s Verse convention, not an Epic requirement), UEFN_PROJECT_NAME, UEFN_DIGEST_DIR, HOSTED_MCP_URL.',
         `   - \`uefn-epic\` type http → ${epic} (Epic/Valkyrie in-editor MCP). Not hosted; not uefnmcp.com.`,
         '   - Unrelated mcpServers keys must still be present (merge, do not wipe).',
-        '   Claude Code reads project-root .mcp.json. Cursor project MCP is the same JSON at .cursor/mcp.json. Setup writes both. User-level ~/.cursor/mcp.json is not touched.',
+        '   Claude Code reads project-root .mcp.json. Cursor project MCP is the same JSON at .cursor/mcp.json. Setup writes both when those agents are selected. User-level ~/.cursor/mcp.json is not touched.',
+        '   Codex: one stdio server, not a second remote. Installer runs `codex mcp add uefn-mcp --env HOSTED_MCP_URL=' + hosted + (hasProject ? ' --env UEFN_PROJECT_PATH=' + projectAbs : '') + ' -- node ' + index + '` when codex is selected. If that command is missing or fails, it merge-writes ~/.codex/config.toml [mcp_servers.uefn-mcp] and [mcp_servers.uefn-mcp.env] and leaves every other table alone.',
       ].join('\n')
     : [
         '2. Write the mcpServers JSON at the bottom of this brief (fill UEFN_PROJECT_PATH, UEFN_CONTENT_ROOT, UEFN_PROJECT_ROOT, UEFN_PROJECT_NAME, and UEFN_DIGEST_DIR once the island path is known), or re-run setup.ps1 / print-mcp-config --write so the installer writes it:',
         '   - Claude Code: project-root .mcp.json, or `claude mcp add` equivalent with the same env.',
         '   - Cursor: .cursor/mcp.json (same JSON). Setup writes both files when a project is selected.',
+        '   - Codex: `codex mcp add uefn-mcp --env HOSTED_MCP_URL=' + hosted + (hasProject ? ' --env UEFN_PROJECT_PATH=' + projectAbs : '') + ' -- node ' + index + '`. If the flags do not fit, merge-write ~/.codex/config.toml [mcp_servers.uefn-mcp] (command node, args the index.js path) and [mcp_servers.uefn-mcp.env] HOSTED_MCP_URL' + (hasProject ? ' and UEFN_PROJECT_PATH' : '') + '. Do not remove other mcp_servers entries. Do not add a second remote server for https://uefnmcp.com/mcp.',
       ].join('\n');
 
   const portNote = epicUrlUsesPort8000(epic)
@@ -475,8 +497,8 @@ export function renderMcpConfigOutput(opts) {
   const json = formatMcpServersJson(config);
   const prompt = buildPasteToAgent({ ...opts, json });
   const heading = opts.wroteMcpJson
-    ? '======== mcpServers JSON (written to the island — verify in Cursor / Claude) ========'
-    : '======== mcpServers JSON (stdio uefn-mcp + Epic HTTP peer — paste into Cursor / Claude) ========';
+    ? '======== mcpServers JSON (written to the island — verify in Cursor / Claude / Codex) ========'
+    : '======== mcpServers JSON (stdio uefn-mcp + Epic HTTP peer — paste into Cursor / Claude / Codex) ========';
   const lines = [
     heading,
     json,
@@ -510,6 +532,7 @@ export function main(argv = process.argv.slice(2)) {
     process.exit(1);
   }
 
+  const agents = resolveAgents(parsed.agents);
   let writtenPaths = [];
   if (parsed.write) {
     const result = writeProjectMcpJson({
@@ -517,7 +540,8 @@ export function main(argv = process.argv.slice(2)) {
       projectPath,
       hostedUrl: parsed.hostedUrl || DEFAULT_HOSTED_MCP_URL,
       epicUrl: parsed.epicUrl,
-      writeCursor: parsed.writeCursor,
+      writeCursor: parsed.writeCursor && agents.includes('cursor'),
+      writeClaude: agents.includes('claude'),
     });
     writtenPaths = result.written;
     const uefnproject = findUeFnProjectFile(projectPath);

@@ -1,0 +1,22 @@
+---
+name: uefn-epic-update-troubleshooting
+description: Find why a Fortnite or UEFN update will not install before closing or reinstalling anything. Use when the Epic Games Launcher says an app is still running, an update fails or loops, or UEFN will not update. Playbook is hosted get_skill('uefn-epic-update-troubleshooting'). CLIENT tool epic_update_state.
+---
+
+# Fortnite / UEFN update troubleshooting
+
+**When to use:** the Epic Games Launcher says Fortnite or UEFN is still running, an update fails or loops, or UEFN will not update while Fortnite looks fine.
+
+**What it does:** `epic_update_state` reads launcher processes, self-update state, install records, alerts, and the newest install-helper verification. The hosted playbook maps that snapshot to the smallest fix.
+
+**Scope:** the snapshot stops no process and writes no file. Closing processes and finishing both installs stays in the Epic product update recovery procedure. This file is a pointer. Signatures and fixes are hosted.
+
+Call hosted MCP tools `list_skills` / `get_skill('uefn-epic-update-troubleshooting')` for the full playbook. Do not invent parallel flows.
+
+Hosted tools ride on this same stdio process: `call_hosted_mcp` with `tool` `list_skills` or `get_skill` (same OAuth surface as `search_hosted_kb`). Do not add a second `mcpServers` entry for uefnmcp.com.
+
+**CLIENT tool:** `enable_toolset('epic-update')` then `epic_update_state`. It runs `skills/uefn-epic-update-troubleshooting/scripts/Get-EpicUpdateState.ps1` and returns the text. Optional `userProfile` is the desktop user's profile when this process is session 0. The same script from a shell:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File skills\uefn-epic-update-troubleshooting\scripts\Get-EpicUpdateState.ps1
+```
