@@ -303,6 +303,12 @@ signature on THIS editor → `search_digest` / `get_symbol` / local digest SQL.
 Mutating editor / place / bind / compile → local tools. Do not invent Verse
 APIs or playbooks from training data when hosted tools exist.
 
+To publish a picture of the level → `enable_toolset('scene')` then
+`share_screenshot` (viewport, or a local `.png` / `.jpg` / `.jpeg` / `.webp`
+up to 10 MB). The link is public to anyone who has it and expires.
+`delete_shared_screenshot` removes it. Same OAuth as `search_hosted_kb`.
+Do not put R2 or Cloudflare credentials on the client.
+
 Before inventing asset names or Content folder paths → `get_skill('uefn-asset-org')`.
 Before inventing materials / MI trees / transparency / mobile material audit → `get_skill('uefn-materials')`.
 Before inventing UEFN audio → `get_skill('uefn-audio')` and the child pointer (`get_skill('uefn-audio-metasound')`, `get_skill('uefn-audio-attenuation')`, `get_skill('uefn-audio-mixer')`, `get_skill('uefn-audio-clips')`, `get_skill('uefn-audio-patchwork')`, `get_skill('uefn-audio-sync')`, `get_skill('uefn-audio-optimize')`, `get_skill('uefn-audio-midi')`). Preset repair in the editor uses `skills/uefn-audio/uefn-audio-metasound/scripts/preset_audio.py`. Shrink, measure loudness, or transcribe a file with `enable_toolset('audio')` then `optimize_audio` / `measure_audio_loudness` / `audio_to_midi`.
@@ -368,7 +374,7 @@ nested under `skills/uefn-audio/`; the hosted id is the leaf folder name.
 | [skills/epic-valkyrie-mcp](skills/epic-valkyrie-mcp/SKILL.md) | `epic-valkyrie-mcp` | Epic’s in-editor MCP (complementary) |
 | [skills/uefn-verse-pitfalls](skills/uefn-verse-pitfalls/SKILL.md) | `uefn-verse-pitfalls` | Verse compiler / API traps |
 | [skills/uefn-level-scripting](skills/uefn-level-scripting/SKILL.md) | `uefn-level-scripting` | Programmatic level edits |
-| [skills/uefn-scene-building](skills/uefn-scene-building/SKILL.md) | `uefn-scene-building` | Live editor scene loop |
+| [skills/uefn-scene-building](skills/uefn-scene-building/SKILL.md) | `uefn-scene-building` | Live editor scene loop. Client tools on the scene toolset: `share_screenshot`, `delete_shared_screenshot` (public expiring link) |
 | [skills/UI](skills/UI/SKILL.md) | `UI` | Verse UI patterns |
 | [skills/uefn-asset-org](skills/uefn-asset-org/SKILL.md) | `uefn-asset-org` | Content layout / asset folders |
 | [skills/uefn-materials](skills/uefn-materials/SKILL.md) | `uefn-materials` | Materials / MI trees / transparency / mobile audit |
@@ -427,6 +433,7 @@ src/audio-convert.js     Node wrapper → client/audio_convert.py
 src/epic-update-state.js Node wrapper → Get-EpicUpdateState.ps1 (read-only)
 src/hosted-mcp-client.js Streamable HTTP *client* to uefnmcp.com
 src/hosted-mcp-oauth.js  first-run OAuth 2.1 + PKCE
+src/share-screenshot.js  POST/DELETE hosted /mcp-api/shares (same OAuth bearer; no R2 keys)
 src/client-update.js     VISL-444 behind-detect + ff-only update
 scripts/update-client.mjs npm run update / install.ps1 -UpdateOnly
 client/setup.ps1         project arming (watchdog opt-in)
