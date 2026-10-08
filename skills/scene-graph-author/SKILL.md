@@ -11,6 +11,22 @@ editor**. The only step it cannot do is typed message text (see "Message fields"
 
 Proven 2026-10-03 on UEFN 42.30 (CityOfBrains ItemSystem item kits). Nothing in it is item-specific.
 
+## Material variation on instances
+
+Scene Graph supports per-instance materials and parameter overrides on mesh
+components. Expose the material and artist controls on the entity/prefab; reuse
+one prefab and shared parameterized material instead of creating a saved MI asset
+or CPD setup for every color variation. Keep instance overrides independent of
+shared defaults. VCOL masks remain a useful way to color separate regions.
+
+This is the standard authoring workflow, not a feature requiring a capability
+prototype. For an automated write, inspect the actual generated property names
+and supported value serialization, then use the normal write/readback receipt.
+Do not invent a `$material` shorthand: this tool's documented special wrappers are
+listed below. A missing serializer is a tool limitation, not a Scene Graph limit.
+Full reuse/palette guidance: hosted `get_skill('uefn-scene-building')`; material
+rules: `get_skill('uefn-materials')`.
+
 ## Before you call it
 
 1. `enable_toolset('scene')` (the tool lives in the `scene` group).
