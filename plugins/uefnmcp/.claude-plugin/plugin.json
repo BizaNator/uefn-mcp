@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-plugin-manifest.json",
+  "name": "uefnmcp",
+  "displayName": "UEFN MCP Hosted",
+  "version": "1.0.0",
+  "description": "Hosted UEFN knowledge MCP for machines without the editor. Connects to https://uefnmcp.com/mcp.",
+  "author": {
+    "name": "uefn-mcp",
+    "url": "https://uefnmcp.com"
+  },
+  "homepage": "https://uefnmcp.com",
+  "keywords": ["uefn", "fortnite", "verse"]
+}

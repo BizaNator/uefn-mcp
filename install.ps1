@@ -131,6 +131,14 @@
   (old default). Without this switch, the brief is written to CONNECT.md
   and stdout is the one-liner that points at that file.
 
+.PARAMETER Agents
+  Which desktop agents to register. Default: claude and cursor, plus codex
+  when codex is on PATH. Pass an explicit list to override, for example
+  -Agents claude,cursor,codex. Codex registration runs
+  codex mcp add uefn-mcp --env HOSTED_MCP_URL=... --env UEFN_PROJECT_PATH=... -- node index.js
+  and, if that command is missing or fails, merge-writes [mcp_servers.uefn-mcp]
+  into ~/.codex/config.toml without removing other entries.
+
 .EXAMPLE
   irm https://uefnmcp.com/install.ps1 | iex
 
@@ -161,7 +169,8 @@ param(
   [switch]$HeadlessWorker,
   [switch]$UpdateOnly,
   [switch]$RegisterDailyUpdate,
-  [switch]$VerbosePaste
+  [switch]$VerbosePaste,
+  [string[]]$Agents
 )
 
 $ErrorActionPreference = 'Stop'
@@ -260,6 +269,12 @@ function Write-FallbackMcpConfig {
       'After the island path is known, also set UEFN_CONTENT_ROOT to that folder''s Content (Epic-enforced authored / import root -- never the island root), UEFN_PROJECT_NAME to that folder''s basename, and UEFN_DIGEST_DIR to %LOCALAPPDATA%/UnrealEditorFortnite/Saved/VerseProject/<name>. Override UEFN_DIGEST_DIR only if the editor uses a custom LocalAppData. UEFN_PROJECT_ROOT defaults to Content/Verse -- a Biloxi/uefn-mcp Verse-source convention, not an Epic layout. Do not import assets into Verse.'
     ) -join "`n"
   }
+  $codexAdd = 'codex mcp add uefn-mcp --env HOSTED_MCP_URL=' + $HostedUrl
+  if ($Project) {
+    $codexAdd += ' --env UEFN_PROJECT_PATH=' + (ConvertTo-JsonPath $Project)
+  }
+  $codexAdd += ' -- node ' + $indexJson
+  $codexLine = '   - Codex: ' + $codexAdd + '. If that command is missing or fails, merge-write ~/.codex/config.toml [mcp_servers.uefn-mcp] and [mcp_servers.uefn-mcp.env]. Do not remove other entries. Do not add a second remote server for https://uefnmcp.com/mcp.'
   # Build JSON and the paste brief with single-quoted / concatenated lines.
   # Expandable here-strings (@") plus embedded ASCII quotes break Windows
   # PowerShell 5.1 parse (cascade: missing terminator at Default checkout).
@@ -291,12 +306,14 @@ function Write-FallbackMcpConfig {
       '   - uefn-mcp stdio with UEFN_PROJECT_PATH, UEFN_CONTENT_ROOT, UEFN_PROJECT_ROOT, UEFN_PROJECT_NAME, UEFN_DIGEST_DIR, HOSTED_MCP_URL.'
       '   - uefn-epic type http -> ' + $epicUrl + ' (not hosted; not uefnmcp.com).'
       '   Claude Code: project-root .mcp.json. Cursor: .cursor/mcp.json (same JSON).'
+      $codexLine
     ) -join "`n"
   } else {
     @(
       '2. Write the mcpServers JSON at the bottom of this brief (fill UEFN_PROJECT_PATH, UEFN_CONTENT_ROOT, UEFN_PROJECT_ROOT, UEFN_PROJECT_NAME, and UEFN_DIGEST_DIR once the island path is known), or re-run setup.ps1 so the installer writes it:'
       '   - Claude Code: project-root .mcp.json, or ``claude mcp add`` equivalent with the same env.'
       '   - Cursor: .cursor/mcp.json (same JSON). Setup writes both files when a project is selected.'
+      $codexLine
     ) -join "`n"
   }
   $jsonHeading = if ($wroteIsland) {
@@ -313,6 +330,7 @@ function Write-FallbackMcpConfig {
     '',
     'Rules:',
     '- ONE stdio server (uefn-mcp in the JSON below) plus the official Epic HTTP peer (uefn-epic). Do NOT add a second remote server for https://uefnmcp.com/mcp.',
+    '- Codex uses that same stdio server (codex mcp add, or [mcp_servers.uefn-mcp] in ~/.codex/config.toml). Do NOT add a second remote server for https://uefnmcp.com/mcp.',
     ('- OAuth-first: HOSTED_MCP_URL is ' + $HostedUrl + '. First hosted call opens the system browser (OAuth). Do not set HOSTED_MCP_KEY unless this is CI.'),
     '- UEFN_PROJECT_PATH = the island folder (contains .uefnproject). UEFN_CONTENT_ROOT = that folder''s Content -- the Epic-enforced authored / import root. Never treat the island root as the place to drop imported assets.',
     '- UEFN_PROJECT_ROOT defaults to Content/Verse (or Plugins/<Plugin>/Content/Verse). That subfolder is a Biloxi/uefn-mcp Verse-source convention, not an Epic requirement. Do not treat Verse as the project root. Do not import assets into the Verse folder -- props/UMG/uassets belong elsewhere under Content.',
@@ -347,11 +365,98 @@ function Write-FallbackMcpConfig {
   Write-Host ''
   Write-Host $oneLiner -ForegroundColor Magenta
   if ($VerbosePaste) {
-    Write-Host '======== mcpServers JSON (stdio uefn-mcp + Epic HTTP peer -- paste into Cursor / Claude) ========' -ForegroundColor Magenta
+    Write-Host '======== mcpServers JSON (stdio uefn-mcp + Epic HTTP peer -- paste into Cursor / Claude / Codex) ========' -ForegroundColor Magenta
     Write-Host $json
-    Write-Host '======== paste-to-agent (copy into Cursor / Claude) ========' -ForegroundColor Magenta
+    Write-Host '======== paste-to-agent (copy into Cursor / Claude / Codex) ========' -ForegroundColor Magenta
     Write-Host $brief
     Write-Host '======== end ========' -ForegroundColor Magenta
+  }
+}
+
+function Get-DefaultAgentList {
+  # Comma-separated so a one-name result is not unwrapped by the pipeline.
+  $list = 'claude,cursor'
+  if (Get-Command codex -ErrorAction SilentlyContinue) { $list += ',codex' }
+  return $list
+}
+
+function Expand-AgentTokens {
+  param([string[]]$Requested)
+  $known = @('claude', 'cursor', 'codex')
+  $seen = @{}
+  $out = New-Object System.Collections.Generic.List[string]
+  foreach ($raw in $Requested) {
+    foreach ($part in ($raw -split ',')) {
+      $name = $part.Trim().ToLowerInvariant()
+      if (-not $name) { continue }
+      if ($known -notcontains $name) {
+        Warn ('unknown -Agents value ignored: ' + $name)
+        continue
+      }
+      if (-not $seen.ContainsKey($name)) {
+        $seen[$name] = $true
+        $out.Add($name)
+      }
+    }
+  }
+  return ($out -join ',')
+}
+
+function Register-CodexStdioServer {
+  param(
+    [string]$IndexJs,
+    [string]$HostedUrl,
+    [string]$Project,
+    [string]$RepoRoot
+  )
+  if ($WhatIfPreference) {
+    Info '(WhatIf) would register Codex stdio server uefn-mcp'
+    return
+  }
+  $added = $false
+  if (Get-Command codex -ErrorAction SilentlyContinue) {
+    $codexArgs = @('mcp', 'add', 'uefn-mcp', '--env', ('HOSTED_MCP_URL=' + $HostedUrl))
+    if ($Project) {
+      $codexArgs += @('--env', ('UEFN_PROJECT_PATH=' + (ConvertTo-JsonPath $Project)))
+    }
+    $codexArgs += @('--', 'node', (ConvertTo-JsonPath $IndexJs))
+    Info ('codex ' + ($codexArgs -join ' '))
+    $prev = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+      & codex @codexArgs
+      if ($LASTEXITCODE -eq 0) {
+        $added = $true
+        Ok 'registered uefn-mcp with codex mcp add'
+      } else {
+        Warn ('codex mcp add exited ' + $LASTEXITCODE + ' -- merge-writing config.toml')
+      }
+    } finally {
+      $ErrorActionPreference = $prev
+    }
+  } else {
+    Info 'codex not on PATH -- merge-writing ~/.codex/config.toml'
+  }
+  if ($added) { return }
+  $merger = Join-Path $RepoRoot 'scripts\merge-codex-mcp.mjs'
+  if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
+    Warn 'node not on PATH -- could not merge-write Codex config.toml'
+    return
+  }
+  if (-not (Test-Path -LiteralPath $merger)) {
+    Warn ('missing ' + $merger)
+    return
+  }
+  $mergeArgs = @($merger, '--index', $IndexJs, '--hosted-url', $HostedUrl)
+  if ($Project) { $mergeArgs += @('--project', $Project) }
+  $prev = $ErrorActionPreference
+  $ErrorActionPreference = 'Continue'
+  try {
+    & node @mergeArgs
+    if ($LASTEXITCODE -eq 0) { Ok 'merge-wrote [mcp_servers.uefn-mcp] in Codex config.toml' }
+    else { Warn ('merge-codex-mcp.mjs exited ' + $LASTEXITCODE) }
+  } finally {
+    $ErrorActionPreference = $prev
   }
 }
 
@@ -891,10 +996,19 @@ if ($UpdateOnly -and -not $ProjectPath) {
 
 Step 'Write CONNECT.md + paste-to-agent one-liner'
 
+$agentList = ''
+if ($PSBoundParameters.ContainsKey('Agents')) {
+  $agentList = [string](Expand-AgentTokens $Agents)
+  if (-not $agentList) { throw '-Agents resolved to an empty list. Use claude, cursor, and/or codex.' }
+} else {
+  $agentList = [string](Get-DefaultAgentList)
+}
+Info ('Agents: ' + $agentList)
+
 $printer = Join-Path $RepoRoot 'scripts\print-mcp-config.mjs'
 $printed = $false
 if ((Test-Path -LiteralPath $printer) -and (Get-Command node -ErrorAction SilentlyContinue) -and -not $WhatIfPreference) {
-  $printArgs = @($printer, '--index', $indexJs, '--hosted-url', $HostedMcpUrl, '--repo', $RepoRoot, '--epic-url', $EpicMcpUrl)
+  $printArgs = @($printer, '--index', $indexJs, '--hosted-url', $HostedMcpUrl, '--repo', $RepoRoot, '--epic-url', $EpicMcpUrl, '--agents', $agentList)
   if ($ProjectPath) { $printArgs += @('--project', $ProjectPath, '--write') }
   if ($VerbosePaste) { $printArgs += '--verbose' }
   $prev = $ErrorActionPreference
@@ -914,6 +1028,11 @@ if (-not $printed) {
   } else {
     Write-FallbackMcpConfig -IndexJs $indexJs -RepoRoot $RepoRoot -Project $ProjectPath -HostedUrl $HostedMcpUrl -VerbosePaste:$VerbosePaste
   }
+}
+
+if (($agentList -split ',') -contains 'codex') {
+  Step 'Register Codex stdio server'
+  Register-CodexStdioServer -IndexJs $indexJs -HostedUrl $HostedMcpUrl -Project $ProjectPath -RepoRoot $RepoRoot
 }
 
 Write-Host ''

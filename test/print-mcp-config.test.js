@@ -34,6 +34,7 @@ import {
   buildPasteOneLiner,
   writeConnectFiles,
   renderShortMcpConfigOutput,
+  resolveAgents,
 } from '../scripts/print-mcp-config.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -202,6 +203,9 @@ describe('print-mcp-config', () => {
     assert.match(prompt, /seat onboard/);
     assert.match(prompt, /uefn-mcp setup \/ doctor/);
     assert.match(prompt, /EditorPerProjectUserSettings\.ini/);
+    assert.match(prompt, /codex mcp add uefn-mcp/);
+    assert.match(prompt, /mcp_servers\.uefn-mcp/);
+    assert.match(prompt, /HOSTED_MCP_URL=/);
   });
 
   it('paste-to-agent confirms installer --project and still embeds JSON + setup.ps1', () => {
@@ -466,6 +470,30 @@ describe('merge-write island .mcp.json', () => {
     assert.ok(!cursor.mcpServers.extras, 'Cursor file must not gain an island-only extra');
   });
 
+  it('resolveAgents defaults to claude and cursor and drops unknown names', () => {
+    assert.deepEqual(resolveAgents(''), ['claude', 'cursor']);
+    assert.deepEqual(resolveAgents(null), ['claude', 'cursor']);
+    assert.deepEqual(resolveAgents('codex, claude, nope'), ['codex', 'claude']);
+  });
+
+  it('--agents cursor writes only .cursor/mcp.json and leaves .mcp.json untouched', () => {
+    const { project } = makeIsland('AgentGate');
+    writeFileSync(join(project, '.mcp.json'), '{"mcpServers":{"keep":{"command":"echo"}}}\n');
+    const result = writeProjectMcpJson({
+      projectPath: project,
+      indexJs: join(ROOT, 'index.js'),
+      writeCursor: true,
+      writeClaude: false,
+    });
+    assert.deepEqual(result.written.map((p) => p.replace(/\\/g, '/')).filter((p) => p.endsWith('.mcp.json') && !p.includes('/.cursor/')), []);
+    assert.equal(result.written.length, 1);
+    assert.match(result.written[0].replace(/\\/g, '/'), /\.cursor\/mcp\.json$/);
+    const island = JSON.parse(readFileSync(join(project, '.mcp.json'), 'utf8'));
+    assert.deepEqual(island.mcpServers, { keep: { command: 'echo' } });
+    const cursor = JSON.parse(readFileSync(join(project, '.cursor', 'mcp.json'), 'utf8'));
+    assert.equal(cursor.mcpServers['uefn-mcp'].command, 'node');
+  });
+
   it('CLI --write merge-writes files, arms toolsets, and tells the agent to verify', () => {
     const { tmp, project } = makeIsland();
     writeFileSync(join(project, '.mcp.json'), JSON.stringify({
@@ -618,6 +646,16 @@ describe('install.ps1 bootstrap contract', () => {
     assert.match(ps1, /Epic-enforced authored \/ import root/);
     assert.match(ps1, /not an Epic requirement/);
     assert.match(ps1, /Do not import assets into the Verse folder/);
+    assert.match(ps1, /-Agents/);
+    assert.match(ps1, /Get-DefaultAgentList/);
+    assert.match(ps1, /codex mcp add uefn-mcp/);
+    assert.match(ps1, /--env/);
+    assert.match(ps1, /HOSTED_MCP_URL=/);
+    assert.match(ps1, /UEFN_PROJECT_PATH=/);
+    assert.match(ps1, /'--'/);
+    assert.match(ps1, /merge-codex-mcp\.mjs/);
+    assert.match(ps1, /\[mcp_servers\.uefn-mcp\]/);
+    assert.match(ps1, /Do not remove other entries/);
   });
 
   it('does not tell testers to add a remote uefnmcp.com mcpServers entry', () => {

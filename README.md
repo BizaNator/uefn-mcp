@@ -259,6 +259,46 @@ iex "& { $(irm https://uefnmcp.com/install.ps1) } -ProjectPath C:\GameDev\UEFN\M
 
 From an existing checkout: `.\install.ps1` or `install.cmd` (same printer). Project-only arming is still `client\setup.ps1` / `client\install.cmd` — see [client/SETUP.md](client/SETUP.md).
 
+`-Agents` chooses which desktop clients get a config write. The default is `claude` and `cursor`, plus `codex` when `codex` is on PATH. Example: `-Agents claude,cursor,codex`.
+
+### Claude Code
+
+Add this repo's marketplace, then install one plugin:
+
+```text
+/plugin marketplace add BizaNator/uefn-mcp
+```
+
+- `uefnmcp` is the hosted HTTP MCP (`https://uefnmcp.com/mcp`) for a machine without the editor.
+- `uefn-mcp` is the local stdio driver. Run `install.ps1` first so `%LOCALAPPDATA%\uefn-mcp\index.js` exists. Enable this plugin in place of `uefnmcp`: the local client already forwards hosted tools, and CONNECT.md says to keep a single remote off `https://uefnmcp.com/mcp`.
+
+### Codex
+
+Add the same marketplace (Codex reads `.claude-plugin/marketplace.json`):
+
+```bash
+codex plugin marketplace add BizaNator/uefn-mcp
+```
+
+Hosted-only, on a machine without the editor:
+
+```bash
+codex mcp add uefnmcp --url https://uefnmcp.com/mcp
+codex mcp login uefnmcp
+```
+
+On an editor machine, `install.ps1` registers the local stdio server when `codex` is selected:
+
+```bash
+codex mcp add uefn-mcp --env HOSTED_MCP_URL=https://uefnmcp.com/mcp --env UEFN_PROJECT_PATH=<island> -- node "%LOCALAPPDATA%/uefn-mcp/index.js"
+```
+
+If `codex mcp add` is missing or exits non-zero, the installer merge-writes `[mcp_servers.uefn-mcp]` and `[mcp_servers.uefn-mcp.env]` in `~/.codex/config.toml` and leaves every other table in place. The local server already forwards hosted tools, so leave the remote `uefnmcp` entry out.
+
+### Cursor
+
+With `-ProjectPath`, the installer merge-writes `<island>/.cursor/mcp.json` (same JSON as the project `.mcp.json` Claude Code reads). User-level `~/.cursor/mcp.json` is left untouched. The block below is that stdio server plus Epic's HTTP peer.
+
 ### Client updates (VISL-444) — hosted vs client planes
 
 Hosted `uefnmcp.com` workers auto-deploy from VerseIsland `main` (Workers Builds).
