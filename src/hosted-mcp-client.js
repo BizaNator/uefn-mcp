@@ -194,6 +194,25 @@ async function obtainBearer(key, {
   return { ok: true, token, source: result.source || 'oauth' };
 }
 
+/**
+ * Bearer for hosted HTTP calls (shares API and /mcp).
+ * HOSTED_MCP_KEY (uefn_sk_*) wins; otherwise the same OAuth 2.1 + PKCE
+ * loopback path as search_hosted_kb / call_hosted_mcp. Never a Cloudflare
+ * or R2 credential.
+ */
+export async function resolveHostedAccessToken({
+  url,
+  key,
+  fetchImpl = globalThis.fetch,
+  oauth = {},
+} = {}) {
+  const resolvedUrl = resolveHostedMcpUrl(url);
+  if (!hostedMcpConfigured(resolvedUrl)) return hostedMcpHint();
+  const auth = await obtainBearer(key, { url: resolvedUrl, fetchImpl, oauth });
+  if (!auth?.ok) return auth || hostedMcpOauthHint();
+  return { ...auth, url: resolvedUrl };
+}
+
 export function headerValue(headers, name) {
   if (!headers || !name) return undefined;
   if (typeof headers.get === 'function') {

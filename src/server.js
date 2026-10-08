@@ -7,6 +7,12 @@ import { VerseWorkflowClient } from './verse-workflow-client.js';
 import { runEditorPython } from './editor-python-client.js';
 import { takeScreenshot } from './screenshot.js';
 import {
+  shareScreenshot,
+  deleteSharedScreenshot,
+  formatShareToolResult,
+  formatDeleteShareToolResult,
+} from './share-screenshot.js';
+import {
   cuScreenshot,
   cuClick,
   cuMove,
@@ -264,6 +270,11 @@ inventing Python:
   This is the Epic product install, separate from this repo's git update.
 - Exact existence / signature on THIS editor → search_digest / get_symbol /
   local digest SQL (query_digest_sql).
+- To publish a picture of the level → enable_toolset('scene') then
+  share_screenshot (viewport, or a local .png/.jpg/.jpeg/.webp). The link is
+  public to anyone who has it and expires. delete_shared_screenshot removes it.
+  Same OAuth as search_hosted_kb. Do not put R2 or Cloudflare credentials on
+  the client.
 - Mutating editor / place / bind / compile → local tools.
 
 Local digest is exact-name / read-only SQL over this install's Fortnite / Verse /
@@ -1250,7 +1261,55 @@ server.tool(
     } catch (err) {
       return { content: [{ type: 'text', text: `Error: ${err.message}` }], isError: true };
     }
-  }
+  },
+);
+
+// Tool: share_screenshot (publishes a public, expiring link)
+server.tool(
+  'share_screenshot',
+  'CLIENT: upload a viewport capture or a local image and return a link. The link is public to anyone who has it and expires. source=viewport reuses take_screenshot (UEFN open and the :8765 relay armed). source=path reads one existing .png, .jpg, .jpeg, or .webp no larger than 10 MB. POSTs the raw bytes to hosted /mcp-api/shares (origin from HOSTED_MCP_URL) with the same sign-in as search_hosted_kb / call_hosted_mcp (browser OAuth 2.1 + PKCE loopback, or a uefn_sk_* HOSTED_MCP_KEY). Does not return image bytes or base64. This client holds no R2 or Cloudflare credentials. enable_toolset(scene). Remove the link with delete_shared_screenshot.',
+  {
+    source: z.enum(['viewport', 'path']).describe("viewport captures the live editor; path uploads a local image"),
+    path: z.string().optional().describe('Local .png, .jpg, .jpeg, or .webp when source is path. Must exist and be at most 10 MB'),
+    width: z.number().optional().describe('Viewport width px (default 1280). Used only for source=viewport'),
+    height: z.number().optional().describe('Viewport height px (default 720). Used only for source=viewport'),
+    title: z.string().optional().describe('Optional title stored with the public share'),
+  },
+  {
+    readOnlyHint: false,
+    destructiveHint: false,
+    openWorldHint: true,
+  },
+  async ({ source, path, width, height, title }) => {
+    try {
+      const result = await shareScreenshot({ source, path, width, height, title });
+      return formatShareToolResult(result);
+    } catch (err) {
+      return { content: [{ type: 'text', text: `Error: ${err.message}` }], isError: true };
+    }
+  },
+);
+
+// Tool: delete_shared_screenshot (removes a public share)
+server.tool(
+  'delete_shared_screenshot',
+  'CLIENT: delete one public screenshot share by id (DELETE /mcp-api/shares/:id on the hosted origin). Same sign-in as share_screenshot (browser OAuth or uefn_sk_* HOSTED_MCP_KEY). Destructive: the public link stops working. enable_toolset(scene). This client holds no R2 or Cloudflare credentials.',
+  {
+    id: z.string().describe('Share id returned by share_screenshot'),
+  },
+  {
+    readOnlyHint: false,
+    destructiveHint: true,
+    openWorldHint: true,
+  },
+  async ({ id }) => {
+    try {
+      const result = await deleteSharedScreenshot(id);
+      return formatDeleteShareToolResult(result);
+    } catch (err) {
+      return { content: [{ type: 'text', text: `Error: ${err.message}` }], isError: true };
+    }
+  },
 );
 
 // ===========================================================================

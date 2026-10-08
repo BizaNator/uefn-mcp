@@ -13,4 +13,6 @@ Hosted tools ride on this same stdio process: `call_hosted_mcp` with `tool` `lis
 
 Playtest pawn: park the camera a few meters back and above the target (clear of floor/device collision), then `teleport_player_to_viewport` (`ensure_editor_keybinds` installs Ctrl+Alt+F8).
 
+Publish a picture with `enable_toolset('scene')` then `share_screenshot` (`source=viewport`, or `source=path` for an existing `.png` / `.jpg` / `.jpeg` / `.webp` up to 10 MB). The link is public to anyone who has it and expires. `delete_shared_screenshot` removes it. Sign-in is the same hosted OAuth as `search_hosted_kb` (a `uefn_sk_*` key is CI-only). This client does not hold R2 or Cloudflare credentials. `take_screenshot` still returns the image inline and does not publish it.
+
 Before inventing SG custom items (Beta v40.20) → `get_skill('uefn-itemization')`. Custom weapons / Armory → `get_skill('uefn-custom-weapons')`. Inventory / hotbars → `get_skill('uefn-inventory')`.

@@ -120,6 +120,8 @@ const EXPECTED_TOOLS = [
   'delete_asset',
   'save_asset',
   'take_screenshot',
+  'share_screenshot',
+  'delete_shared_screenshot',
   'cu_screenshot',
   'cu_click',
   'cu_move',

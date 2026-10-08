@@ -49,6 +49,11 @@ Windows first-run: `irm https://uefnmcp.com/install.ps1 | iex` then one stdio
   that `shot` with click/move/scroll/drag coords read from the image. After
   UpdateOnly, re-run `setup.ps1` and relaunch UEFN so `init_unreal` replaces a
   stale v1 bridge.
+- `share_screenshot` (scene toolset) publishes a viewport capture or a local
+  `.png` / `.jpg` / `.jpeg` / `.webp` as a public link that anyone with it can
+  open, and that expires. `delete_shared_screenshot` removes it. Auth is the
+  same hosted OAuth / `uefn_sk_*` key as `search_hosted_kb`. Do not put R2 or
+  Cloudflare credentials on the client.
 
 ## Skills
 
@@ -64,7 +69,7 @@ Hosted stubs (`call_hosted_mcp` `list_skills` / `get_skill('<folder>')`):
 - [skills/epic-valkyrie-mcp](skills/epic-valkyrie-mcp/SKILL.md) — Epic in-editor MCP
 - [skills/uefn-verse-pitfalls](skills/uefn-verse-pitfalls/SKILL.md) — Verse compiler traps
 - [skills/uefn-level-scripting](skills/uefn-level-scripting/SKILL.md) — programmatic level edits
-- [skills/uefn-scene-building](skills/uefn-scene-building/SKILL.md) — live editor scene loop
+- [skills/uefn-scene-building](skills/uefn-scene-building/SKILL.md) — live editor scene loop (`share_screenshot` / `delete_shared_screenshot` publish or remove a public expiring link)
 - [skills/UI](skills/UI/SKILL.md) — Verse UI (`get_skill('UI')`)
 - [skills/uefn-asset-org](skills/uefn-asset-org/SKILL.md) — Content layout / asset folders
 - [skills/uefn-materials](skills/uefn-materials/SKILL.md) — materials / MI trees / mobile audit (`get_skill('uefn-materials')`)
