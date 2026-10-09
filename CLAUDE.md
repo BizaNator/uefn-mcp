@@ -69,7 +69,8 @@ Hosted stubs (`call_hosted_mcp` `list_skills` / `get_skill('<folder>')`):
 - [skills/epic-valkyrie-mcp](skills/epic-valkyrie-mcp/SKILL.md) — Epic in-editor MCP
 - [skills/uefn-verse-pitfalls](skills/uefn-verse-pitfalls/SKILL.md) — Verse compiler traps
 - [skills/uefn-level-scripting](skills/uefn-level-scripting/SKILL.md) — programmatic level edits
-- [skills/uefn-scene-building](skills/uefn-scene-building/SKILL.md) — live editor scene loop (`share_screenshot` / `delete_shared_screenshot` publish or remove a public expiring link)
+- [skills/uefn-scene-building](skills/uefn-scene-building/SKILL.md) — live editor scene loop and Scene Graph prefabs / scene events / LUF transforms (`get_skill('uefn-scene-building')`; `share_screenshot` / `delete_shared_screenshot`)
+- [skills/uefn-scene-building/uefn-building](skills/uefn-scene-building/uefn-building/SKILL.md) — building grid, piece sizes, galleries (`get_skill('uefn-building')`; playbook only)
 - [skills/UI](skills/UI/SKILL.md) — Verse UI (`get_skill('UI')`)
 - [skills/uefn-asset-org](skills/uefn-asset-org/SKILL.md) — Content layout / asset folders
 - [skills/uefn-materials](skills/uefn-materials/SKILL.md) — materials / MI trees / mobile audit (`get_skill('uefn-materials')`)

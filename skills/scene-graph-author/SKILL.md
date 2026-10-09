@@ -23,7 +23,8 @@ asset or CPD setup for every color variation. Keep instance overrides independen
 of shared defaults.
 
 Hosted pointers only (do not copy those playbooks here): `get_skill('uefn-scene-building')`
-for reuse and palette, `get_skill('uefn-materials')` for material rules, and
+for Scene Graph prefabs, scene events, and LUF transforms, `get_skill('uefn-building')`
+for the building grid, piece sizes, and galleries, `get_skill('uefn-materials')` for material rules, and
 `get_skill('uefn-vcol-items')` for VCOL region masks.
 
 ### What this tool can set today

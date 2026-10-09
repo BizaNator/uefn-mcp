@@ -90,7 +90,8 @@ Computer-Use (`cu_*`) stays **CLIENT-only** — hosted MCP cannot drive a Window
 | `skills/epic-valkyrie-mcp` | HOSTED stub | `epic-valkyrie-mcp` |
 | `skills/uefn-verse-pitfalls` | HOSTED stub | `uefn-verse-pitfalls` |
 | `skills/uefn-level-scripting` | HOSTED stub | `uefn-level-scripting` |
-| `skills/uefn-scene-building` | HOSTED stub | `uefn-scene-building` |
+| `skills/uefn-scene-building` | HOSTED stub | `uefn-scene-building` (Scene Graph parent; child `uefn-building`) |
+| `skills/uefn-scene-building/uefn-building` | HOSTED stub | `uefn-building` (grid, piece sizes, galleries; playbook only) |
 | `skills/UI` | HOSTED stub | `UI` |
 | `skills/uefn-asset-org` | HOSTED stub | `uefn-asset-org` |
 | `skills/uefn-materials` | HOSTED stub | `uefn-materials` |
@@ -534,7 +535,7 @@ uefn-mcp/
     epic-valkyrie-mcp/        # hosted stub — get_skill('epic-valkyrie-mcp')
     uefn-verse-pitfalls/      # hosted stub
     uefn-level-scripting/     # hosted stub
-    uefn-scene-building/      # hosted stub
+    uefn-scene-building/      # hosted stub — get_skill('uefn-scene-building'); child uefn-building
     UI/                       # hosted stub — get_skill('UI')
     uefn-asset-org/           # hosted stub — get_skill('uefn-asset-org')
     uefn-materials/           # hosted stub — get_skill('uefn-materials')

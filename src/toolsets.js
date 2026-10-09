@@ -140,6 +140,7 @@ export const TOOLSETS = Object.freeze([
     already_in_core: ['place_device', 'place_verse_device', 'place_prop', 'select_actors', 'get_selected_actors'],
     hosted_skills: [
       'uefn-scene-building',
+      'uefn-building',
       'uefn-level-scripting',
       'uefn-asset-org',
       'uefn-materials',
@@ -148,7 +149,7 @@ export const TOOLSETS = Object.freeze([
       'uefn-custom-weapons',
     ],
     hosted_tools: ['list_skills', 'get_skill'],
-    notes: 'Hosted playbook: get_skill(uefn-scene-building); materials get_skill(uefn-materials); VCOL masks get_skill(uefn-vcol-items). author_scene_graph_entities (Scene Graph entities/prefab from a spec) also needs the Epic in-editor MCP; local skill skills/scene-graph-author. A material asset ref is not a serializer (plain JSON refPath is forwarded, untested live). share_screenshot / delete_shared_screenshot publish or remove a public expiring image link (hosted /mcp-api/shares, same OAuth as search_hosted_kb; no R2 credentials on the client).',
+    notes: 'Hosted playbook: get_skill(uefn-scene-building) for Scene Graph prefabs, scene events, and LUF transforms; child get_skill(uefn-building) for the building grid, piece sizes, and galleries. Materials get_skill(uefn-materials); VCOL masks get_skill(uefn-vcol-items). author_scene_graph_entities (Scene Graph entities/prefab from a spec) also needs the Epic in-editor MCP; local skill skills/scene-graph-author. A material asset ref is not a serializer (plain JSON refPath is forwarded, untested live). share_screenshot / delete_shared_screenshot publish or remove a public expiring image link (hosted /mcp-api/shares, same OAuth as search_hosted_kb; no R2 credentials on the client).',
     always_on: false,
   },
   {
@@ -218,6 +219,7 @@ export const TOOLSETS = Object.freeze([
       'uefn-verse-pitfalls',
       'uefn-level-scripting',
       'uefn-scene-building',
+      'uefn-building',
       'UI',
       'uefn-asset-org',
       'uefn-materials',
