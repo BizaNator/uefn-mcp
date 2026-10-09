@@ -70,6 +70,7 @@ Hosted stubs (`call_hosted_mcp` `list_skills` / `get_skill('<folder>')`):
 - [skills/uefn-verse-pitfalls](skills/uefn-verse-pitfalls/SKILL.md) — Verse compiler traps
 - [skills/uefn-level-scripting](skills/uefn-level-scripting/SKILL.md) — programmatic level edits
 - [skills/uefn-scene-building](skills/uefn-scene-building/SKILL.md) — live editor scene loop and Scene Graph prefabs / scene events / LUF transforms (`get_skill('uefn-scene-building')`; `share_screenshot` / `delete_shared_screenshot`)
+- [skills/uefn-scene-building/uefn-scene-graph-kits](skills/uefn-scene-building/uefn-scene-graph-kits/SKILL.md) — kits as Scene Graph entity trees: runtime assembly, per-entity materials via `MI_X{}`, keyframed motion, entity budgets (`get_skill('uefn-scene-graph-kits')`; playbook only)
 - [skills/uefn-scene-building/uefn-building](skills/uefn-scene-building/uefn-building/SKILL.md) — building grid, piece sizes, galleries (`get_skill('uefn-building')`; playbook only)
 - [skills/UI](skills/UI/SKILL.md) — Verse UI (`get_skill('UI')`)
 - [skills/uefn-asset-org](skills/uefn-asset-org/SKILL.md) — Content layout / asset folders

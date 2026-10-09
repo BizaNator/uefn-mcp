@@ -13,7 +13,7 @@ Call hosted MCP tools `list_skills` / `get_skill('uefn-scene-building')` for the
 
 Hosted tools ride on this same stdio process: `call_hosted_mcp` with `tool` `list_skills` or `get_skill` (same OAuth surface as `search_hosted_kb`). Do not add a second `mcpServers` entry for uefnmcp.com.
 
-Child pointer: `get_skill('uefn-building')`.
+Child pointers: `get_skill('uefn-building')` (grid, pieces, galleries); `get_skill('uefn-scene-graph-kits')` (kits as entity trees, per-entity materials, motion, runtime assembly).
 
 Playtest pawn: park the camera a few meters back and above the target (clear of floor/device collision), then `teleport_player_to_viewport` (`ensure_editor_keybinds` installs Ctrl+Alt+F8).
 

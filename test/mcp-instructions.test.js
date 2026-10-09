@@ -459,6 +459,7 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
       ['skills/uefn-level-scripting/SKILL.md', 'uefn-level-scripting'],
       ['skills/uefn-scene-building/SKILL.md', 'uefn-scene-building'],
       ['skills/uefn-scene-building/uefn-building/SKILL.md', 'uefn-building'],
+      ['skills/uefn-scene-building/uefn-scene-graph-kits/SKILL.md', 'uefn-scene-graph-kits'],
       ['skills/UI/SKILL.md', 'UI'],
       ['skills/uefn-asset-org/SKILL.md', 'uefn-asset-org'],
       ['skills/uefn-materials/SKILL.md', 'uefn-materials'],
@@ -491,6 +492,14 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
       assert.match(text, /call_hosted_mcp/);
       assert.ok(text.split('\n').length < 30, `${rel} should stay a short stub`);
     }
+
+    const kits = read('skills/uefn-scene-building/uefn-scene-graph-kits/SKILL.md');
+    assert.match(kits, /compile_check/);
+    assert.match(kits, /search_digest/);
+    assert.match(kits, /author_scene_graph_entities/);
+    assert.match(kits, /Not for:/);
+    assert.doesNotMatch(kits, /SpawnProp cap/);
+    assert.doesNotMatch(kits, /100\/200/);
 
     const naming = read('skills/uefn-verse-naming/SKILL.md');
     assert.match(naming, /Epic Verse style/);
