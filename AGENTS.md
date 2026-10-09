@@ -366,7 +366,7 @@ nested under `skills/uefn-audio/`; the hosted id is the leaf folder name.
 | [skills/uefn-digest-search](skills/uefn-digest-search/SKILL.md) | Local SQLite + SQL; hosted vector via OAuth |
 | [skills/uefn-extend-tools](skills/uefn-extend-tools/SKILL.md) | Add a CLIENT MCP tool |
 | [skills/scene-graph-author](skills/scene-graph-author/SKILL.md) | Scene Graph entities + prefab from a spec (`author_scene_graph_entities`, scene toolset). Per-instance material overrides: plain JSON only; no material-asset serializer. |
-| [skills/uefn-build-rules](skills/uefn-build-rules/SKILL.md) | Fortnite grid (512 tile / 384 storey from origin, 90 degree yaw), Epic piece sizes + LOD0 budgets, place / snap-audit / readback with scene tools, prefabs + galleries (`place_prop`, `SpawnProp` cap), Scene Graph events / LUF transforms |
+| [skills/uefn-build-rules](skills/uefn-build-rules/SKILL.md) | Kits of one-cell grid pieces assembled by data (never one giant mesh); Fortnite grid (512 tile / 384 storey from origin, 90 degree yaw), Epic piece sizes + LOD0 budgets, place / snap-audit / readback with scene tools, prefabs + galleries (`place_prop`, `SpawnProp` cap), Scene Graph events / LUF transforms |
 
 **Hosted** (stub only — `call_hosted_mcp` `list_skills` / `get_skill('<id>')`):
 

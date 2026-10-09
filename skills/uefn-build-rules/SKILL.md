@@ -1,6 +1,6 @@
 ---
 name: uefn-build-rules
-description: Build and place UEFN architecture on the Fortnite grid with uefn-mcp - Epic's 512 cm tile / 384 cm storey piece sizes and LOD0 vertex budgets, placement snapped from world origin with a transform readback receipt, finding and placing Fortnite prefab and gallery props (CP_*_C) for decoration, spawning them at runtime for dynamic environments and procedural interiors (SpawnProp, 200-prop island cap), Scene Graph prefabs, scene events and LUF transforms. Use before authoring or placing buildings, kits, roads, interiors or prop sets, or when auditing placed actors for off-grid transforms.
+description: Build and place UEFN architecture on the Fortnite grid with uefn-mcp - first hard rule: buildings, towers, walls, shells and roads are modular kits of one-grid-cell pieces assembled by a generator, prefab or placement JSON (never one mesh per facade, tower, storey shell or wall run); Epic's 512 cm tile / 384 cm storey piece sizes and LOD0 vertex budgets, placement snapped from world origin with a transform readback receipt, finding and placing Fortnite prefab and gallery props (CP_*_C) for decoration, spawning them at runtime for dynamic environments and procedural interiors (SpawnProp, 200-prop island cap), Scene Graph prefabs, scene events and LUF transforms. Use before authoring or placing buildings, kits, roads, interiors or prop sets, or when auditing placed actors for off-grid transforms.
 ---
 
 # UEFN build rules (grid, pieces, galleries, Scene Graph)
@@ -9,6 +9,35 @@ Local skill: everything here runs through this client's tools against a live edi
 hosted `get_skill('uefn-scene-building')` and `get_skill('uefn-level-scripting')`; Scene Graph authoring from a
 spec: [scene-graph-author](../scene-graph-author/SKILL.md). Sources are Epic pages linked per section; numbers come
 from them, not from memory.
+
+## 0. First hard rule: kits of grid pieces, never one giant mesh
+
+**Buildings, towers, walls, shells and roads are built as modular KITS of grid pieces (each piece inside one grid
+cell: 512 bay, 384 storey, 24 cm walls; Epic architectural guidelines + LOD0 vertex budgets) and ASSEMBLED by a
+generator / prefab / placement JSON for any size. Never author one mesh for a whole facade, tower, storey shell or
+wall run. Reject single-mesh deliverables.**
+
+Why:
+- **Snapping:** grid pieces snap to each other, to the world grid and to Fortnite gallery pieces; a giant mesh
+  snaps to nothing.
+- **Any size:** the same kit assembles a 4 x 4, a 6 x 4 or a 10 x 17 building by changing the assembly data, not
+  the art. A one-piece mesh is one size forever.
+- **Per-piece control:** each piece carries its own collision (a door bay is open, a wall bay is solid) and its own
+  window/light state; a giant mesh needs one complex collision and one window table for everything.
+- **Download:** "Placing multiple instances of one object means that the project takes on the data size for the
+  first asset placed" (Epic architectural guidelines). A kit of ~10 pieces repeated 500 times costs ~10 meshes;
+  every unique giant mesh costs its full size again.
+
+Counter-examples (reject them in review):
+- A **one-piece tower exterior**: every storey, window and trim of a tower in one StaticMesh.
+- A **one-piece storey shell**: all walls of a floor in one mesh.
+- A wall run or facade longer than one bay exported as one mesh.
+
+What a deliverable looks like instead: wall bay, window bay, door/entry bay, corner pier, floor tile, trim, roof and
+crown pieces, each inside one cell and under its LOD0 budget, plus the assembly data (generator script, placement
+JSON or Scene Graph prefab) that lays them out on the grid for a given footprint and storey count. Review rule: a
+building change that adds one mesh spanning more than one grid cell (outside trims and Epic's allowed overhangs) is
+rejected.
 
 ## 1. The grid
 
@@ -136,9 +165,23 @@ Sources:
 
 ## 6. Before you land a placement or kit change
 
+0. It is a kit (section 0): every new mesh fits one grid cell; the building is assembly data, not a mesh.
 1. Piece sizes per section 2, LOD0 under budget, pivot on the building system.
 2. Every placed transform passes the section 3 audit; the receipt goes with the change.
 3. `check_validation` passes.
 4. Reuse before new: an existing mesh, material instance or parent. New masters and static-switch permutations add
    shaders and download; state the estimated cooked delta when a change adds a lot.
 5. Spawned props stay under the cap and are disposed when their room unloads.
+
+## 7. How to extend this skill
+
+Keep this skill growing as you learn: an Epic page, a digest signature, a measured readback or a tool recipe that
+worked. Generic UEFN facts only; project names, hosts and studio paths stay in your own project's skills (the
+plugin tests reject them in shared skills).
+
+1. Never edit the installed checkout (`%LOCALAPPDATA%\uefn-mcp`). Make a worktree from `origin/main`:
+   `git worktree add <dir> -b skill/<topic> origin/main`.
+2. Edit `skills/uefn-build-rules/SKILL.md`; cite the source for every number. If the frontmatter description
+   changes, update this skill's rows in `AGENTS.md`, `CLAUDE.md` and `README.md`.
+3. `npm install` once, then `npm run test:unit`.
+4. Push the branch and open a pull request on `BizaNator/uefn-mcp` (`gh pr create`, not a draft).
