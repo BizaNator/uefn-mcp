@@ -95,6 +95,8 @@ describe('VISL-450 toolset catalog', () => {
     assert.ok(TOOLSETS.find((t) => t.id === 'scene').hosted_skills.includes('uefn-itemization'));
     assert.ok(TOOLSETS.find((t) => t.id === 'scene').hosted_skills.includes('uefn-building'));
     assert.ok(hosted.hosted_skills.includes('uefn-building'));
+    assert.ok(TOOLSETS.find((t) => t.id === 'scene').hosted_skills.includes('uefn-scene-graph-kits'));
+    assert.ok(hosted.hosted_skills.includes('uefn-scene-graph-kits'));
     assert.ok(TOOLSETS.find((t) => t.id === 'verse').hosted_skills.includes('uefn-custom-weapons'));
     assert.ok(!CORE_TOOLS.includes('convert_mesh_to_vcol'));
     assert.ok(TOOLSETS.find((t) => t.id === 'scene').tools.includes('author_scene_graph_entities'));
