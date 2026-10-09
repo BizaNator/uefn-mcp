@@ -82,7 +82,6 @@ Computer-Use (`cu_*`) stays **CLIENT-only** — hosted MCP cannot drive a Window
 | `skills/uefn-extend-tools` | CLIENT (local) | How to add a CLIENT `server.tool` without shipping hosted skills. |
 | `skills/uefn-ui-native-authoring` | CLIENT (local) | Native WBP saved-contract checks and offline conversion-pin receipt audit. Original client field notes; hosted `UI` remains the broader playbook. |
 | `skills/scene-graph-author` | CLIENT (local) | Scene Graph entity + prefab authoring from a spec (`author_scene_graph_entities`): schema, texture wrappers, the message-field limit, per-instance material overrides (plain JSON only; no material-asset serializer), failure modes. Hosted pointers: `get_skill('uefn-scene-building')`, `get_skill('uefn-materials')`, `get_skill('uefn-vcol-items')`. |
-| `skills/uefn-build-rules` | CLIENT (local) | Build rules: buildings are kits of one-cell grid pieces assembled by data (never one giant mesh); Fortnite 512/384 grid from world origin, Epic architectural piece sizes and LOD0 vertex budgets, place / snap-audit / readback with the scene toolset and `run_editor_python`, Fortnite prefabs and galleries for decoration and procedural fill (`place_prop`, Verse `SpawnProp` and its 200-prop island cap), Scene Graph events and LUF transforms. |
 
 **Hosted** — stub only. Full playbook via `call_hosted_mcp` `list_skills` / `get_skill('<id>')` (ids match folder names). Same OAuth surface as `search_hosted_kb`.
 
@@ -91,7 +90,8 @@ Computer-Use (`cu_*`) stays **CLIENT-only** — hosted MCP cannot drive a Window
 | `skills/epic-valkyrie-mcp` | HOSTED stub | `epic-valkyrie-mcp` |
 | `skills/uefn-verse-pitfalls` | HOSTED stub | `uefn-verse-pitfalls` |
 | `skills/uefn-level-scripting` | HOSTED stub | `uefn-level-scripting` |
-| `skills/uefn-scene-building` | HOSTED stub | `uefn-scene-building` |
+| `skills/uefn-scene-building` | HOSTED stub | `uefn-scene-building` (Scene Graph parent; child `uefn-building`) |
+| `skills/uefn-scene-building/uefn-building` | HOSTED stub | `uefn-building` (grid, piece sizes, galleries; playbook only) |
 | `skills/UI` | HOSTED stub | `UI` |
 | `skills/uefn-asset-org` | HOSTED stub | `uefn-asset-org` |
 | `skills/uefn-materials` | HOSTED stub | `uefn-materials` |
@@ -532,11 +532,10 @@ uefn-mcp/
     uefn-digest-search/       # local — SQL; hosted vector
     uefn-extend-tools/        # local — add a CLIENT tool
     scene-graph-author/       # local — author_scene_graph_entities spec / message limit / material override gap
-    uefn-build-rules/         # local — grid, piece sizes, place/snap-audit/readback, galleries, Scene Graph
     epic-valkyrie-mcp/        # hosted stub — get_skill('epic-valkyrie-mcp')
     uefn-verse-pitfalls/      # hosted stub
     uefn-level-scripting/     # hosted stub
-    uefn-scene-building/      # hosted stub
+    uefn-scene-building/      # hosted stub — get_skill('uefn-scene-building'); child uefn-building
     UI/                       # hosted stub — get_skill('UI')
     uefn-asset-org/           # hosted stub — get_skill('uefn-asset-org')
     uefn-materials/           # hosted stub — get_skill('uefn-materials')

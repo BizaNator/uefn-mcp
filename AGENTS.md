@@ -309,6 +309,7 @@ up to 10 MB). The link is public to anyone who has it and expires.
 `delete_shared_screenshot` removes it. Same OAuth as `search_hosted_kb`.
 Do not put R2 or Cloudflare credentials on the client.
 
+Before placing modular architecture (grid, piece sizes, galleries) → `get_skill('uefn-building')`, child of `get_skill('uefn-scene-building')`. Scene Graph prefabs, scene events, and LUF transforms stay on `get_skill('uefn-scene-building')`. `uefn-level-scripting` is the sibling for programmatic level edits.
 Before inventing asset names or Content folder paths → `get_skill('uefn-asset-org')`.
 Before inventing materials / MI trees / transparency / mobile material audit → `get_skill('uefn-materials')`.
 Before inventing UEFN audio → `get_skill('uefn-audio')` and the child pointer (`get_skill('uefn-audio-metasound')`, `get_skill('uefn-audio-attenuation')`, `get_skill('uefn-audio-mixer')`, `get_skill('uefn-audio-clips')`, `get_skill('uefn-audio-patchwork')`, `get_skill('uefn-audio-sync')`, `get_skill('uefn-audio-optimize')`, `get_skill('uefn-audio-midi')`). Preset repair in the editor uses `skills/uefn-audio/uefn-audio-metasound/scripts/preset_audio.py`. Shrink, measure loudness, or transcribe a file with `enable_toolset('audio')` then `optimize_audio` / `measure_audio_loudness` / `audio_to_midi`.
@@ -356,7 +357,8 @@ tools) or **hosted stubs** (when-to-use + `get_skill` pointer). Do not vendor
 VerseIsland playbook bodies in this package. Hosted KB / playbooks stay on
 `uefnmcp.com` behind OAuth; agents use `search_hosted_kb` / `call_hosted_mcp`
 after sign-in. Playbook ids match `skills/` folder names. Audio children are
-nested under `skills/uefn-audio/`; the hosted id is the leaf folder name.
+nested under `skills/uefn-audio/`; the building child is nested under
+`skills/uefn-scene-building/`. The hosted id is the leaf folder name.
 
 **Local** (full playbook in this checkout):
 
@@ -366,7 +368,6 @@ nested under `skills/uefn-audio/`; the hosted id is the leaf folder name.
 | [skills/uefn-digest-search](skills/uefn-digest-search/SKILL.md) | Local SQLite + SQL; hosted vector via OAuth |
 | [skills/uefn-extend-tools](skills/uefn-extend-tools/SKILL.md) | Add a CLIENT MCP tool |
 | [skills/scene-graph-author](skills/scene-graph-author/SKILL.md) | Scene Graph entities + prefab from a spec (`author_scene_graph_entities`, scene toolset). Per-instance material overrides: plain JSON only; no material-asset serializer. |
-| [skills/uefn-build-rules](skills/uefn-build-rules/SKILL.md) | Kits of one-cell grid pieces assembled by data (never one giant mesh); Fortnite grid (512 tile / 384 storey from origin, 90 degree yaw), Epic piece sizes + LOD0 budgets, place / snap-audit / readback with scene tools, prefabs + galleries (`place_prop`, `SpawnProp` cap), Scene Graph events / LUF transforms |
 
 **Hosted** (stub only — `call_hosted_mcp` `list_skills` / `get_skill('<id>')`):
 
@@ -375,7 +376,8 @@ nested under `skills/uefn-audio/`; the hosted id is the leaf folder name.
 | [skills/epic-valkyrie-mcp](skills/epic-valkyrie-mcp/SKILL.md) | `epic-valkyrie-mcp` | Epic’s in-editor MCP (complementary) |
 | [skills/uefn-verse-pitfalls](skills/uefn-verse-pitfalls/SKILL.md) | `uefn-verse-pitfalls` | Verse compiler / API traps |
 | [skills/uefn-level-scripting](skills/uefn-level-scripting/SKILL.md) | `uefn-level-scripting` | Programmatic level edits |
-| [skills/uefn-scene-building](skills/uefn-scene-building/SKILL.md) | `uefn-scene-building` | Live editor scene loop. Client tools on the scene toolset: `share_screenshot`, `delete_shared_screenshot` (public expiring link) |
+| [skills/uefn-scene-building](skills/uefn-scene-building/SKILL.md) | `uefn-scene-building` | Live editor scene loop, Scene Graph prefabs / scene events / LUF transforms. Client tools on the scene toolset: `share_screenshot`, `delete_shared_screenshot` (public expiring link). Child: `uefn-building` |
+| [skills/uefn-scene-building/uefn-building](skills/uefn-scene-building/uefn-building/SKILL.md) | `uefn-building` | Fortnite building grid, piece sizes, galleries (playbook only; scene tools `place_prop`, `run_editor_python`) |
 | [skills/UI](skills/UI/SKILL.md) | `UI` | Verse UI patterns |
 | [skills/uefn-asset-org](skills/uefn-asset-org/SKILL.md) | `uefn-asset-org` | Content layout / asset folders |
 | [skills/uefn-materials](skills/uefn-materials/SKILL.md) | `uefn-materials` | Materials / MI trees / transparency / mobile audit |

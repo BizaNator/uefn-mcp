@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'fs';
+import { existsSync, readFileSync } from 'fs';
 import { execFileSync } from 'child_process';
 import { dirname, join } from 'path';
 import { fileURLToPath } from 'url';
@@ -378,6 +378,30 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
     assert.match(stub, /Do not invent lore/);
   });
 
+  it('building grid is a hosted child of scene-building, not a local playbook', () => {
+    const building = read('skills/uefn-scene-building/uefn-building/SKILL.md');
+    assert.match(building, /get_skill\('uefn-building'\)/);
+    assert.match(building, /get_skill\('uefn-scene-building'\)/);
+    assert.match(building, /\*\*When to use:\*\*/);
+    assert.match(building, /\*\*Not for:\*\*/);
+    assert.match(building, /place_prop/);
+    assert.match(building, /run_editor_python/);
+    assert.match(building, /get_symbol/);
+    assert.match(building, /Editor Cell Snap has no client tool/);
+    assert.doesNotMatch(building, /uefn-build-rules/);
+    assert.doesNotMatch(building, /200 total per island/);
+    assert.doesNotMatch(building, /BizaNator/);
+    assert.ok(building.split('\n').length < 30);
+    assert.match(sceneSkill, /get_skill\('uefn-building'\)/);
+    assert.match(sceneSkill, /scene events/);
+    assert.match(sceneSkill, /LUF transforms/);
+    assert.match(read('src/server.js'), /get_skill\('uefn-building'\)/);
+    assert.match(read('AGENTS.md'), /get_skill\('uefn-building'\)/);
+    assert.match(read('scripts/print-mcp-config.mjs'), /get_skill\('uefn-building'\)/);
+    assert.ok(read('src/toolsets.js').includes("'uefn-building'"));
+    assert.equal(existsSync(join(ROOT, 'skills/uefn-build-rules/SKILL.md')), false);
+  });
+
   it('scene-building skill is a hosted stub, not a local playbook', () => {
     assert.match(sceneSkill, /get_skill\('uefn-scene-building'\)/);
     assert.match(sceneSkill, /list_skills/);
@@ -434,6 +458,7 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
       ['skills/uefn-verse-pitfalls/SKILL.md', 'uefn-verse-pitfalls'],
       ['skills/uefn-level-scripting/SKILL.md', 'uefn-level-scripting'],
       ['skills/uefn-scene-building/SKILL.md', 'uefn-scene-building'],
+      ['skills/uefn-scene-building/uefn-building/SKILL.md', 'uefn-building'],
       ['skills/UI/SKILL.md', 'UI'],
       ['skills/uefn-asset-org/SKILL.md', 'uefn-asset-org'],
       ['skills/uefn-materials/SKILL.md', 'uefn-materials'],

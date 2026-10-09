@@ -30,6 +30,7 @@ export const COPIED_SKILLS = [
   'epic-valkyrie-mcp/SKILL.md',
   'uefn-level-scripting/SKILL.md',
   'uefn-scene-building/SKILL.md',
+  'uefn-scene-building/uefn-building/SKILL.md',
   'UI/SKILL.md',
   'uefn-vcol-items/SKILL.md',
   'uefn-itemization/SKILL.md',
