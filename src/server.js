@@ -213,7 +213,8 @@ names: epic-valkyrie-mcp, uefn-verse-pitfalls, uefn-level-scripting,
 uefn-scene-building, uefn-building, uefn-scene-graph-kits, UI, uefn-asset-org, uefn-materials, uefn-vcol-items,
 uefn-itemization, uefn-inventory, uefn-custom-weapons,
 uefn-verse-naming, uefn-p4, uefn-lore, uefn-concept-mode,
-uefn-multiplayer-state, uefn-welcome, uefn-epic-update-troubleshooting). Local install
+uefn-multiplayer-state, uefn-welcome, uefn-epic-update-troubleshooting,
+uefn-performance-audit). Local install
 skills stay in this checkout (uefn-mcp-setup, uefn-digest-search,
 uefn-extend-tools). Do not invent parallel flows.
 
@@ -270,6 +271,11 @@ inventing Python:
   and epic_update_state. The snapshot is read-only (stops nothing, writes nothing).
   The close-everything procedure stays in docs/UEFN-EPIC-UPDATE-RECOVERY.md.
   This is the Epic product install, separate from this repo's git update.
+- Before a memory, download-size, or startup-performance audit →
+  get_skill('uefn-performance-audit'), then the local scripts under
+  skills/uefn-performance-audit/scripts/ (collect_evidence.py,
+  export_timing_insights.py, audit_capture_bundle.py, package_skill.py).
+  They do not upload, control the editor, or delete content.
 - Exact existence / signature on THIS editor → search_digest / get_symbol /
   local digest SQL (query_digest_sql).
 - To publish a picture of the level → enable_toolset('scene') then

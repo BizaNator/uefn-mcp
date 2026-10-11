@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "allow_network_sources": false,
+  "run": {"id": "", "project": "UNKNOWN", "engine_build": "UNKNOWN", "module_version": "UNKNOWN", "source_revision": "UNKNOWN", "platform": "UNKNOWN", "client": "UNKNOWN", "scenario": "Historical and current local exports; individual run association unverified", "cook_method": "UNKNOWN", "captured_utc": ""},
+  "operator_pinned_run": false,
+  "classified_files": [],
+  "limits": {"max_depth": 16, "max_scan_entries": 100000, "max_files": 50000, "max_file_bytes": 10737418240, "max_total_bytes": 10737418240},
+  "sources": [
+    {"id": "uefn_logs", "kind": "uefn_log", "directory": "${LOCALAPPDATA}/UnrealEditorFortnite/Saved/Logs", "patterns": ["*"], "recursive": true, "required": true},
+    {"id": "client_logs", "kind": "client_log", "directory": "${LOCALAPPDATA}/FortniteGame/Saved/Logs", "patterns": ["*"], "recursive": true, "required": false},
+    {"id": "memory_results", "kind": "publish_memory_export", "directory": "${LOCALAPPDATA}/UnrealEditorFortnite/Saved/MemoryTestResults", "patterns": ["*"], "recursive": true, "required": false}
+  ]
+}

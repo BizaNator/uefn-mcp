@@ -474,6 +474,7 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
       ['skills/uefn-multiplayer-state/SKILL.md', 'uefn-multiplayer-state'],
       ['skills/uefn-welcome/SKILL.md', 'uefn-welcome'],
       ['skills/uefn-epic-update-troubleshooting/SKILL.md', 'uefn-epic-update-troubleshooting'],
+      ['skills/uefn-performance-audit/SKILL.md', 'uefn-performance-audit'],
       ['skills/uefn-audio/SKILL.md', 'uefn-audio'],
       ['skills/uefn-audio/uefn-audio-metasound/SKILL.md', 'uefn-audio-metasound'],
       ['skills/uefn-audio/uefn-audio-attenuation/SKILL.md', 'uefn-audio-attenuation'],
@@ -625,6 +626,41 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
         assert.doesNotMatch(text, /get_skill\('/);
       }
       assert.ok(text.split('\n').length > 40, `${rel} should remain a local playbook`);
+    }
+  });
+
+  it('uefn-performance-audit is a hosted pointer plus local scripts', () => {
+    const text = read('skills/uefn-performance-audit/SKILL.md');
+    assert.match(text, /^name: uefn-performance-audit$/m);
+    assert.match(text, /get_skill\('uefn-performance-audit'\)/);
+    assert.match(text, /\/ExampleProject/);
+    assert.match(text, /do not upload/i);
+    assert.match(text, /control the editor/i);
+    assert.match(text, /delete content/i);
+    for (const script of [
+      'collect_evidence.py',
+      'export_timing_insights.py',
+      'audit_capture_bundle.py',
+      'package_skill.py',
+    ]) {
+      assert.match(text, new RegExp(script));
+      assert.equal(existsSync(join(ROOT, 'skills/uefn-performance-audit/scripts', script)), true);
+    }
+    for (const gone of [
+      'skills/uefn-performance-audit/ISLAND_PERFORMANCE_AUDIT_SYSTEM.md',
+      'skills/uefn-performance-audit/PACKAGING.md',
+      'skills/uefn-performance-audit/references/EPIC_MEMORY_OPTIMIZATION_KB.md',
+      'skills/uefn-performance-audit/references/TIMING_INSIGHTS_SYSTEM.md',
+      'skills/uefn-performance-audit/references/DOC_COVERAGE.json',
+      'skills/uefn-performance-audit/references/RESULTS_CONTRACT.md',
+      'skills/island-performance-audit/SKILL.md',
+    ]) {
+      assert.equal(existsSync(join(ROOT, gone)), false, gone);
+    }
+    for (const rel of ['README.md', 'AGENTS.md', 'CLAUDE.md', 'src/server.js', 'scripts/print-mcp-config.mjs']) {
+      const index = read(rel);
+      assert.match(index, /get_skill\('uefn-performance-audit'\)/, rel);
+      assert.doesNotMatch(index, /island-performance-audit/, rel);
     }
   });
 

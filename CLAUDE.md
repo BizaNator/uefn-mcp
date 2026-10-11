@@ -86,6 +86,7 @@ Hosted stubs (`call_hosted_mcp` `list_skills` / `get_skill('<folder>')`):
 - [skills/uefn-multiplayer-state](skills/uefn-multiplayer-state/SKILL.md) — player state / solo vs 2-player (`get_skill('uefn-multiplayer-state')`)
 - [skills/uefn-welcome](skills/uefn-welcome/SKILL.md) — first-run ask-once welcome (`get_skill('uefn-welcome')`)
 - [skills/uefn-epic-update-troubleshooting](skills/uefn-epic-update-troubleshooting/SKILL.md) — why a Fortnite/UEFN update will not install (`get_skill('uefn-epic-update-troubleshooting')`; `epic_update_state`)
+- [skills/uefn-performance-audit](skills/uefn-performance-audit/SKILL.md) — memory, download size, and startup performance (`get_skill('uefn-performance-audit')`; local `collect_evidence.py`, `export_timing_insights.py`, `audit_capture_bundle.py`, `package_skill.py`)
 - [skills/uefn-audio](skills/uefn-audio/SKILL.md) — audio parent (`get_skill('uefn-audio')`)
 - [skills/uefn-audio/uefn-audio-metasound](skills/uefn-audio/uefn-audio-metasound/SKILL.md) — Unreal MetaSound graph + UEFN read-only presets (`get_skill('uefn-audio-metasound')`; editor `preset_audio.py`)
 - [skills/uefn-audio/uefn-audio-attenuation](skills/uefn-audio/uefn-audio-attenuation/SKILL.md) — distance attenuation (`get_skill('uefn-audio-attenuation')`; playbook only)
