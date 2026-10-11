@@ -1,6 +1,6 @@
 {
   "name": "uefn-performance-audit",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "manifest_schema_version": 1,
   "python_minimum": "3.10",
   "dependencies": "Python standard library; compatible UnrealInsights only for native trace export",

@@ -273,7 +273,8 @@ inventing Python:
   This is the Epic product install, separate from this repo's git update.
 - Before a memory, download-size, or startup-performance audit →
   get_skill('uefn-performance-audit'), then the local scripts under
-  skills/uefn-performance-audit/scripts/ (collect_evidence.py,
+  skills/uefn-performance-audit/scripts/ (diagnose_memory_calculation.py,
+  collect_evidence.py,
   export_timing_insights.py, audit_capture_bundle.py, package_skill.py).
   They do not upload, control the editor, or delete content.
 - Exact existence / signature on THIS editor → search_digest / get_symbol /
