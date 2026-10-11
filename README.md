@@ -77,7 +77,6 @@ Computer-Use (`cu_*`) stays **CLIENT-only** — hosted MCP cannot drive a Window
 
 | Skill | Side | Notes |
 |-------|------|--------|
-| [skills/island-performance-audit](skills/island-performance-audit/SKILL.md) | CLIENT (local) | Portable memory/performance evidence collection, full offline Timing Insights exports, integrity checks and interactive HTML reports. Python 3.10+; uses `%LOCALAPPDATA%`. No automatic upload or live editor control. |
 | `skills/uefn-mcp-setup` | CLIENT (local) | Install / Connect / doctor; [Fortnite / UEFN update recovery](docs/UEFN-EPIC-UPDATE-RECOVERY.md). Scripts under `skills/uefn-mcp-setup/scripts/`. |
 | `skills/uefn-digest-search` | CLIENT (local) | Local Fortnite/Verse/UnrealEngine/Assets SQLite + SQL. Hosted vector via `search_hosted_kb`. |
 | `skills/uefn-extend-tools` | CLIENT (local) | How to add a CLIENT `server.tool` without shipping hosted skills. |
@@ -108,6 +107,7 @@ Computer-Use (`cu_*`) stays **CLIENT-only** — hosted MCP cannot drive a Window
 | `skills/uefn-multiplayer-state` | HOSTED stub | `uefn-multiplayer-state` |
 | `skills/uefn-welcome` | HOSTED stub | `uefn-welcome` (first-run ask-once welcome) |
 | `skills/uefn-epic-update-troubleshooting` | HOSTED stub | `uefn-epic-update-troubleshooting` (CLIENT tool: `epic_update_state`; script `Get-EpicUpdateState.ps1`) |
+| `skills/uefn-performance-audit` | HOSTED stub | `uefn-performance-audit` (playbook hosted; local scripts `collect_evidence.py`, `export_timing_insights.py`, `audit_capture_bundle.py`, `package_skill.py`; no upload, no editor control, no content deletion) |
 | `skills/uefn-audio` | HOSTED stub | `uefn-audio` (parent; children nested here) |
 | `skills/uefn-audio/uefn-audio-metasound` | HOSTED stub | `uefn-audio-metasound` (Unreal graph stays in Unreal; UEFN presets are read-only; CLIENT editor script: `preset_audio.py`) |
 | `skills/uefn-audio/uefn-audio-attenuation` | HOSTED stub | `uefn-audio-attenuation` (playbook only) |
@@ -552,6 +552,7 @@ uefn-mcp/
     uefn-multiplayer-state/   # hosted stub — get_skill('uefn-multiplayer-state')
     uefn-welcome/             # hosted stub — get_skill('uefn-welcome')
     uefn-epic-update-troubleshooting/  # hosted stub — get_skill('uefn-epic-update-troubleshooting'); CLIENT epic_update_state
+    uefn-performance-audit/   # hosted stub — get_skill('uefn-performance-audit'); local scripts collect_evidence.py, export_timing_insights.py, audit_capture_bundle.py, package_skill.py
 ```
 
 ---
