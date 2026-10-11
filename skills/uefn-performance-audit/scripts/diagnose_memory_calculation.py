@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Classify a UEFN publish-memory calculation from the editor log.
 
-This tool is deliberately read-only.  It identifies the narrow state in which
-UEFN 42.30 was observed to leave the sampler ready while the editor activity
-toast stayed on "Launching Memory Calculation...".  It never clicks Cancel or
-starts a game; an agent must first inspect the current UI and operation.
+Read-only. Reports one status for the latest memory-calculation attempt:
+complete, running, stuck_activity_recovery_candidate, normal_game_running,
+sampler_ready_not_recoverable_yet, or waiting_or_unknown. It never clicks
+the editor. Observed on UEFN 42.30 (community workaround, not documented
+by Epic). Follow the recovery steps in hosted get_skill('uefn-performance-audit')
+section 'Stuck memory calculation' before any click.
 """
 
 from __future__ import annotations
@@ -135,7 +137,15 @@ def classify_text(text: str, *, truncated: bool = False) -> dict[str, Any]:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--log", type=Path, default=None, help="UnrealEditorFortnite.log path")
+    parser.add_argument(
+        "--log",
+        type=Path,
+        default=None,
+        help=(
+            "UnrealEditorFortnite.log path. On Windows the default is "
+            r"%%LOCALAPPDATA%%\UnrealEditorFortnite\Saved\Logs\UnrealEditorFortnite.log"
+        ),
+    )
     parser.add_argument("--max-bytes", type=int, default=32 * 1024 * 1024, help="tail bytes to inspect")
     parser.add_argument("--json", action="store_true", help="emit compact JSON only")
     args = parser.parse_args()

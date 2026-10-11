@@ -85,6 +85,17 @@ class DiagnoseMemoryCalculationTests(unittest.TestCase):
         out = classify_text(old + "\n" + new)
         self.assertNotEqual(out["status"], "complete")
 
+    def test_log_without_attempt_marker_is_waiting_or_unknown(self):
+        text = "\n".join(
+            [
+                "LogInit: Display: Engine is initialized",
+                "Connection TIMED OUT",
+            ]
+        )
+        out = classify_text(text)
+        self.assertEqual(out["status"], "waiting_or_unknown")
+        self.assertFalse(out["attempt_marker_found"])
+
 
 if __name__ == "__main__":
     unittest.main()
