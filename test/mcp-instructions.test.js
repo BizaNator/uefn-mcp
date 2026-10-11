@@ -638,6 +638,7 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
     assert.match(text, /control the editor/i);
     assert.match(text, /delete content/i);
     for (const script of [
+      'diagnose_memory_calculation.py',
       'collect_evidence.py',
       'export_timing_insights.py',
       'audit_capture_bundle.py',

@@ -326,7 +326,7 @@ Concept / theme / GDD / Doc pack → `get_skill('uefn-concept-mode')` then
 Concept / theme / lore continuity → `get_skill('uefn-lore')` and `call_hosted_mcp` `search_lore` / `get_lore_entry`. Do not invent lore.
 Fab UEFN Source listing zip → `enable_toolset('fab')` then `prepare_fab_source` (`scan` / `scrub` / `zip`). Epic has no in-editor export. Hosted `verify_verse_calls` hard-gate is ON by default (`FAB_ZIP_HARD_GATE.wired`); requires `uefn_version` and fail-closes the zip on reject / unknown version / hosted error. Opt out: `UEFN_FAB_ZIP_HARD_GATE=0`.
 Before closing processes to recover a stuck Fortnite or UEFN install → `get_skill('uefn-epic-update-troubleshooting')`, then `enable_toolset('epic-update')` and `epic_update_state`. The snapshot is read-only (stops nothing, writes nothing). The close-everything procedure stays in [docs/UEFN-EPIC-UPDATE-RECOVERY.md](docs/UEFN-EPIC-UPDATE-RECOVERY.md). This is the Epic product install, separate from this repo's git update.
-Before a memory, download-size, or startup-performance audit → `get_skill('uefn-performance-audit')`, then the local scripts under `skills/uefn-performance-audit/scripts/` (`collect_evidence.py`, `export_timing_insights.py`, `audit_capture_bundle.py`, `package_skill.py`). They do not upload, control the editor, or delete content.
+Before a memory, download-size, or startup-performance audit → `get_skill('uefn-performance-audit')`, then the local scripts under `skills/uefn-performance-audit/scripts/` (`diagnose_memory_calculation.py`, `collect_evidence.py`, `export_timing_insights.py`, `audit_capture_bundle.py`, `package_skill.py`). They do not upload, control the editor, or delete content.
 
 ---
 
@@ -394,7 +394,7 @@ nested under `skills/uefn-audio/`; the building child is nested under
 | [skills/uefn-multiplayer-state](skills/uefn-multiplayer-state/SKILL.md) | `uefn-multiplayer-state` | Player state / solo vs 2-player (`creative_device` is one object) |
 | [skills/uefn-welcome](skills/uefn-welcome/SKILL.md) | `uefn-welcome` | First-run ask-once welcome (Studio Sync / Fab / items / wire editor) |
 | [skills/uefn-epic-update-troubleshooting](skills/uefn-epic-update-troubleshooting/SKILL.md) | `uefn-epic-update-troubleshooting` | Why a Fortnite/UEFN update will not install (`enable_toolset('epic-update')` then `epic_update_state`) |
-| [skills/uefn-performance-audit](skills/uefn-performance-audit/SKILL.md) | `uefn-performance-audit` | Memory, download size, and startup performance. Local scripts `collect_evidence.py`, `export_timing_insights.py`, `audit_capture_bundle.py`, `package_skill.py` (no upload, no editor control, no content deletion) |
+| [skills/uefn-performance-audit](skills/uefn-performance-audit/SKILL.md) | `uefn-performance-audit` | Memory, download size, and startup performance. Local scripts `diagnose_memory_calculation.py`, `collect_evidence.py`, `export_timing_insights.py`, `audit_capture_bundle.py`, `package_skill.py` (no upload, no editor control, no content deletion) |
 | [skills/uefn-audio](skills/uefn-audio/SKILL.md) | `uefn-audio` | Audio parent pointer (MetaSounds, attenuation, mixer) |
 | [skills/uefn-audio/uefn-audio-metasound](skills/uefn-audio/uefn-audio-metasound/SKILL.md) | `uefn-audio-metasound` | Unreal MetaSound graph + UEFN read-only presets (`preset_audio.py`) |
 | [skills/uefn-audio/uefn-audio-attenuation](skills/uefn-audio/uefn-audio-attenuation/SKILL.md) | `uefn-audio-attenuation` | Distance attenuation (playbook only) |

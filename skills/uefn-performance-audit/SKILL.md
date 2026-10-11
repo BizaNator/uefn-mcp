@@ -13,6 +13,7 @@ Hosted tools ride on this same stdio process: `call_hosted_mcp` with `tool` `lis
 
 Local scripts (Python 3.10+, standard library). Run them from the shell. They do not upload, control the editor, or delete content.
 
+- `python skills/uefn-performance-audit/scripts/diagnose_memory_calculation.py --json` — read-only classification of the latest memory-calculation attempt in UnrealEditorFortnite.log (statuses complete/running/stuck_activity_recovery_candidate/normal_game_running/sampler_ready_not_recoverable_yet/waiting_or_unknown). It never clicks the editor. Observed on UEFN 42.30 (community workaround, not documented by Epic). Follow the recovery steps in hosted get_skill('uefn-performance-audit') section 'Stuck memory calculation' before any click.
 - `python skills/uefn-performance-audit/scripts/collect_evidence.py --config skills/uefn-performance-audit/templates/collection_config.template.json --output NEW_DIR` — copy Logs and configured exports into a new hashed bundle.
 - `python skills/uefn-performance-audit/scripts/export_timing_insights.py TRACE.utrace --insights UNREAL_INSIGHTS_EXE --output NEW_DIR` — plan a saved-trace export; add `--execute` to run it.
 - `python skills/uefn-performance-audit/scripts/audit_capture_bundle.py init --output NEW_DIR` — write a starter manifest; `review MANIFEST.json --output NEW_REPORT_DIR` writes `audit.json` and `report.html`.
