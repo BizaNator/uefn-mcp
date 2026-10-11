@@ -1,0 +1,10 @@
+{
+  "name": "island-performance-audit",
+  "version": "1.0.0",
+  "manifest_schema_version": 1,
+  "python_minimum": "3.10",
+  "dependencies": "Python standard library; compatible UnrealInsights only for native trace export",
+  "distribution": "self-contained skill folder",
+  "automatic_upload": false,
+  "live_editor_control": false
+}
