@@ -271,10 +271,11 @@ inventing Python:
 - Before inventing asset names or Content folder paths → get_skill('uefn-asset-org').
 - Before inventing materials / MI trees / transparency / mobile material audit → get_skill('uefn-materials').
 - Before inventing UEFN audio → get_skill('uefn-audio') and the child pointer (get_skill('uefn-audio-metasound'), get_skill('uefn-audio-attenuation'), get_skill('uefn-audio-mixer'), get_skill('uefn-audio-clips'), get_skill('uefn-audio-patchwork'), get_skill('uefn-audio-sync'), get_skill('uefn-audio-optimize'), get_skill('uefn-audio-midi')). Preset repair in the editor uses skills/uefn-audio/uefn-audio-metasound/scripts/preset_audio.py. Shrink, measure loudness, or transcribe a file with enable_toolset('audio') then optimize_audio / measure_audio_loudness / audio_to_midi.
-- Before inventing MASK/vcol CreativeProp convert → get_skill('uefn-vcol-items') then enable_toolset('materials') / convert_mesh_to_vcol.
+- Before inventing MASK/vcol CreativeProp convert → get_skill('uefn-vcol-items') / local convert_mesh_to_vcol (optional windOnLeaves). No hosted converter.
 - Before inventing Scene Graph custom items (Beta v40.20) → get_skill('uefn-itemization') (playbook only; not MASK/vcol).
-- Before inventing inventory / root/Fort hotbars / OnReceive → get_skill('uefn-inventory') (playbook only).
-- Before inventing custom weapons / v41 Weapon Templates / Armory → get_skill('uefn-custom-weapons') (playbook only).
+- Before inventing inventory / root/Fort hotbars / OnReceive → get_skill('uefn-inventory') (playbook only). 42.30 client Scene Graph OnReceive is ignored and logged; rework it (also get_skill('uefn-scene-building')).
+- Before inventing custom weapons / v41 Weapon Templates / Armory / held_item_template → get_skill('uefn-custom-weapons') (playbook only).
+- 42.30 ability compile breaks → get_skill('uefn-verse-pitfalls'). Fortnite.com/Marketplace moved to /UnrealEngine.com/Marketplace → get_skill('UI'). Epic MCP Verse event fields on UMG (dialogs no longer stall) → get_skill('epic-valkyrie-mcp').
 - Before inventing Verse identifiers → get_skill('uefn-verse-naming').
 - Before writing Verse that touches player state, or before calling a mechanic
   done without 2 players → get_skill('uefn-multiplayer-state').
@@ -1035,19 +1036,24 @@ server.tool(
 server.tool(
   'convert_mesh_to_vcol',
   'CLIENT: convert a StaticMesh to MASK (or BAKE) vertex-color in the live editor. '
-  + 'Splits UV + normal seams, bakes the current albedo, splits by color, writes flat MASK vcol, '
-  + 'assigns a family MI of MM_COB_VcolCPD (UseAlbedoTexture=false, UseChannelMasks=true for MASK). '
+  + 'Splits UV + normal seams, bakes the current albedo, splits by color, writes flat MASK vcol '
+  + '(R=Primary, G=Secondary, B=Accent, A=wind when windOnLeaves). '
+  + 'Assigns the family MI you pass, or mints one from master. Never assign the Material graph to the mesh '
+  + '(UseAlbedoTexture=false, UseChannelMasks=true for MASK). '
   + 'When makeCreativeProp=true, duplicates templateProp (a BuildingProp), assigns the vcol mesh + family MI, '
   + 'and stamps sampled original atlas colors onto Details pickers (BaseColor/Primary/Secondary/Accent) '
   + 'AND CP_* Custom Primitive Data A=1 (Base 0–3, Primary 4–7, Accent 20–23, Secondary 32–35). '
   + 'Never overwrites the source mesh. Never writes those colors onto the shared family MI. '
-  + 'enable_toolset(materials) first. MUTATING unless dryRun. Returns recipe + dest mesh + optional creative_prop.',
+  + 'enable_toolset(materials) first. Playbook: get_skill(\'uefn-vcol-items\'). No hosted converter. '
+  + 'MUTATING unless dryRun. Returns recipe + dest mesh + optional creative_prop.',
   {
     meshPath: z.string().describe('Source StaticMesh package path (original pack mesh, never a previous *_Vcol)'),
     destDir: z.string().optional().describe('Where to write <MeshName>_Vcol (required unless dryRun)'),
     mode: z.enum(['MASK', 'BAKE', 'AUTO']).optional().describe('MASK (default, 2–4 recolorable regions), BAKE (paint in verts), AUTO'),
-    familyMi: z.string().optional().describe('Shared family MI (e.g. MI_COB_Vcol_FarmTools). Empty = mint a unique MI in destDir'),
-    master: z.string().optional().describe('Defaults instance MM_COB_VcolCPD (unversioned). Used when minting an MI'),
+    familyMi: z.string().optional().describe('Shared family Material Instance for this island. Empty = mint a unique MI in destDir'),
+    master: z.string().optional().describe('Unversioned defaults Material Instance. Used when minting an MI. Do not pass the Material graph'),
+    windOnLeaves: z.boolean().optional().describe('Paint vertex A as 0–1 wind weight (plant per connected island). Default false. RGB MASK is unchanged'),
+    windPainter: z.enum(['plant', 'reed', 'auto']).optional().describe('With windOnLeaves: plant (default; trees, bushes, fruit), reed (blades rigid, stalk ramps by height, top cluster sways), or auto (reed when there is no canopy and no fruit)'),
     makeCreativeProp: z.boolean().optional().describe('Duplicate templateProp into a BuildingProp wrapping the vcol mesh (default false)'),
     templateProp: z.string().optional().describe('BuildingProp to duplicate when makeCreativeProp=true (required then)'),
     creativePropDir: z.string().optional().describe('Folder for the new Prop_* (default destDir)'),
@@ -1059,6 +1065,8 @@ server.tool(
     dryRun: z.boolean().optional().describe('Cluster + recipe only; do not write assets'),
     saveLevel: z.boolean().optional().describe('Save the current level after a mutating convert (default true)'),
     quantize: z.number().optional().describe('K-means bins per channel (default 32; 8 merges similar greys like a toolbox latch)'),
+    flatRegionPlan: z.record(z.string(), z.any()).optional().describe('Optional pinned texel-boundary subdivision plan for flat BAKE/MASK; one LOD, complete slot zero, source_uv0 pins. See uefn-vcol-items.'),
+    exportFlatRegionInput: z.string().optional().describe('Export-only (no asset writes): absolute folder on the editor machine. Writes <mesh>_flat_input.json (uv0, tris, source_triangle_ids, slot-zero only) + <mesh>_albedo.png for scripts/vcol-flat-regions.py. Implies dryRun. get_skill(uefn-vcol-items).'),
   },
   async (args) => {
     try {
