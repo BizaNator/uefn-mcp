@@ -77,8 +77,7 @@ describe('VISL-450 toolset catalog', () => {
     assert.ok(TOOLSETS.find((t) => t.id === 'fab').tools.includes('prepare_fab_source'));
     assert.ok(!CORE_TOOLS.includes('prepare_fab_source'));
     assert.ok(TOOLSETS.find((t) => t.id === 'materials').tools.includes('convert_mesh_to_vcol'));
-    assert.ok(!TOOLSETS.find((t) => t.id === 'materials').hosted_skills.includes('uefn-vcol-items'));
-    assert.ok(!TOOLSETS.find((t) => t.id === 'hosted').hosted_skills.includes('uefn-vcol-items'));
+    assert.ok(TOOLSETS.find((t) => t.id === 'materials').hosted_skills.includes('uefn-vcol-items'));
     assert.ok(TOOLSETS.find((t) => t.id === 'audio').tools.includes('optimize_audio'));
     assert.ok(TOOLSETS.find((t) => t.id === 'audio').tools.includes('measure_audio_loudness'));
     assert.ok(TOOLSETS.find((t) => t.id === 'audio').tools.includes('audio_to_midi'));

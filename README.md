@@ -64,7 +64,7 @@ Every MCP tool, skill, and `client/` script is classified here. **CLIENT** stays
 | `client_status` | CLIENT | Setup-skill verification packed as a tool. Includes `update` (behind `origin/main`, VISL-444), `onboarding` (first-run welcome flag under the user profile), `hosted` (in-process call counts + hint — not Cloudflare analytics), and `cuBridge.usable` / `version` / `stale` (a listening `:8766` is not enough). |
 | `complete_onboarding` | CLIENT | Mark first-run welcome done (profile file, not git). Env `UEFN_MCP_ONBOARDING_COMPLETE=1` also skips. Playbook: `get_skill('uefn-welcome')`. |
 | `search_hosted_kb` `call_hosted_mcp` | SERVER client | **VISL-128 / VISL-432** HTTP client. `HOSTED_MCP_URL` defaults to `https://uefnmcp.com/mcp`. Sign in once via the system browser; `HOSTED_MCP_KEY` is a CI/override. |
-| `convert_mesh_to_vcol` | CLIENT | **materials** toolset. MASK/BAKE vcol convert in the live editor (UV+normal split, bake, split-by-color, family MI). Optional CreativeProp wrap and `windOnLeaves` (vertex A wind weight). Playbook is the local skill `skills/uefn-vcol-items`. No hosted converter. |
+| `convert_mesh_to_vcol` | CLIENT | **materials** toolset. MASK/BAKE vcol convert in the live editor (UV+normal split, bake, split-by-color, family MI). Optional CreativeProp wrap: duplicate a BuildingProp, assign vcol mesh + family MI, stamp original atlas colors onto Details pickers AND CP_* A=1. Optional `windOnLeaves` (vertex A wind weight). Playbook: `get_skill('uefn-vcol-items')`. |
 | `optimize_audio` | CLIENT | **audio** toolset. Shrink a file before import: stereo to mono, lower sample rate, lower bit depth when the file gets smaller. 16-bit WAV out. `client/audio_convert.py` (soundfile + soxr). `pip install -r client/requirements-audio.txt`. Machine Python, not `run_editor_python`. Playbook: `get_skill('uefn-audio-optimize')`. |
 | `measure_audio_loudness` | CLIENT | **audio** toolset. Integrated LUFS (`input_i`) and true peak (`input_tp`) via ffmpeg `loudnorm` (same measurement family as [ebu-scan](https://github.com/chmaha/ebu-norm-tools)). Reports whether `input_i` sits within 1 LU of the EBU R128 broadcast anchor of -23 LUFS. Does not rewrite the file. Requires ffmpeg (`UEFN_FFMPEG`). Playbook: `get_skill('uefn-audio-optimize')`. |
 | `audio_to_midi` | CLIENT | **audio** toolset. Dominant-pitch transcription to a Type 0 MIDI file on channel 1 for Song Sync, a Patchwork player, or a drum device. `client/audio_convert.py` (soundfile + numpy + mido). Playbook: `get_skill('uefn-audio-midi')`. |
@@ -83,7 +83,6 @@ Computer-Use (`cu_*`) stays **CLIENT-only** — hosted MCP cannot drive a Window
 | `skills/uefn-extend-tools` | CLIENT (local) | How to add a CLIENT `server.tool` without shipping hosted skills. |
 | `skills/uefn-ui-native-authoring` | CLIENT (local) | Native WBP saved-contract checks and offline conversion-pin receipt audit. Original client field notes; hosted `UI` remains the broader playbook. |
 | `skills/scene-graph-author` | CLIENT (local) | Scene Graph entity + prefab authoring from a spec (`author_scene_graph_entities`): schema, texture wrappers, the message-field limit, per-instance material overrides (plain JSON only; no material-asset serializer), failure modes. Hosted pointers: `get_skill('uefn-scene-building')`, `get_skill('uefn-materials')`, `get_skill('uefn-vcol-items')`. |
-| `skills/uefn-vcol-items` | CLIENT (local) | MASK/vcol convert playbook. Tool `convert_mesh_to_vcol` stays in the live editor. No hosted converter. |
 
 **Hosted** — stub only. Full playbook via `call_hosted_mcp` `list_skills` / `get_skill('<id>')` (ids match folder names). Same OAuth surface as `search_hosted_kb`.
 
@@ -98,6 +97,7 @@ Computer-Use (`cu_*`) stays **CLIENT-only** — hosted MCP cannot drive a Window
 | `skills/UI` | HOSTED stub | `UI` |
 | `skills/uefn-asset-org` | HOSTED stub | `uefn-asset-org` |
 | `skills/uefn-materials` | HOSTED stub | `uefn-materials` |
+| `skills/uefn-vcol-items` | HOSTED stub | `uefn-vcol-items` (CLIENT tool: `convert_mesh_to_vcol`) |
 | `skills/uefn-itemization` | HOSTED stub | `uefn-itemization` (playbook only) |
 | `skills/uefn-inventory` | HOSTED stub | `uefn-inventory` (playbook only) |
 | `skills/uefn-custom-weapons` | HOSTED stub | `uefn-custom-weapons` (playbook only) |
@@ -571,7 +571,6 @@ uefn-mcp/
     uefn-digest-search/       # local — SQL; hosted vector
     uefn-extend-tools/        # local — add a CLIENT tool
     scene-graph-author/       # local — author_scene_graph_entities spec / message limit / material override gap
-    uefn-vcol-items/          # local — MASK/vcol convert; no hosted converter
     epic-valkyrie-mcp/        # hosted stub — get_skill('epic-valkyrie-mcp')
     uefn-verse-pitfalls/      # hosted stub
     uefn-level-scripting/     # hosted stub
@@ -579,6 +578,7 @@ uefn-mcp/
     UI/                       # hosted stub — get_skill('UI')
     uefn-asset-org/           # hosted stub — get_skill('uefn-asset-org')
     uefn-materials/           # hosted stub — get_skill('uefn-materials')
+    uefn-vcol-items/          # hosted stub — get_skill('uefn-vcol-items'); CLIENT convert_mesh_to_vcol
     uefn-itemization/         # hosted stub — get_skill('uefn-itemization'); playbook only
     uefn-inventory/           # hosted stub — get_skill('uefn-inventory'); playbook only
     uefn-custom-weapons/      # hosted stub — get_skill('uefn-custom-weapons'); playbook only

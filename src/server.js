@@ -211,14 +211,13 @@ mcpServers entry for uefnmcp.com.
 Hosted playbooks (when list_skills / get_skill are on that same surface):
 call_hosted_mcp with tool list_skills or get_skill (ids match skills/ folder
 names: epic-valkyrie-mcp, uefn-verse-pitfalls, uefn-level-scripting,
-uefn-scene-building, uefn-building, uefn-scene-graph-kits, UI, uefn-asset-org, uefn-materials,
+uefn-scene-building, uefn-building, uefn-scene-graph-kits, UI, uefn-asset-org, uefn-materials, uefn-vcol-items,
 uefn-itemization, uefn-inventory, uefn-custom-weapons,
 uefn-verse-naming, uefn-p4, uefn-lore, uefn-concept-mode,
 uefn-multiplayer-state, uefn-welcome, uefn-epic-update-troubleshooting,
 uefn-performance-audit). Local install
 skills stay in this checkout (uefn-mcp-setup, uefn-digest-search,
-uefn-extend-tools, uefn-vcol-items). The vcol converter has no hosted
-copy — it drives Geometry Script in the live editor. Do not invent parallel flows.
+uefn-extend-tools). Do not invent parallel flows.
 
 LOOKUP ORDER — call tools in this order; do NOT invent Verse APIs or playbooks
 from training data when hosted tools exist. Prefer list_toolsets before
@@ -251,7 +250,7 @@ inventing Python:
 - Before inventing asset names or Content folder paths → get_skill('uefn-asset-org').
 - Before inventing materials / MI trees / transparency / mobile material audit → get_skill('uefn-materials').
 - Before inventing UEFN audio → get_skill('uefn-audio') and the child pointer (get_skill('uefn-audio-metasound'), get_skill('uefn-audio-attenuation'), get_skill('uefn-audio-mixer'), get_skill('uefn-audio-clips'), get_skill('uefn-audio-patchwork'), get_skill('uefn-audio-sync'), get_skill('uefn-audio-optimize'), get_skill('uefn-audio-midi')). Preset repair in the editor uses skills/uefn-audio/uefn-audio-metasound/scripts/preset_audio.py. Shrink, measure loudness, or transcribe a file with enable_toolset('audio') then optimize_audio / measure_audio_loudness / audio_to_midi.
-- Before inventing MASK/vcol CreativeProp convert → local skill skills/uefn-vcol-items (no hosted converter) then enable_toolset('materials') / convert_mesh_to_vcol.
+- Before inventing MASK/vcol CreativeProp convert → get_skill('uefn-vcol-items') then enable_toolset('materials') / convert_mesh_to_vcol.
 - Before inventing Scene Graph custom items (Beta v40.20) → get_skill('uefn-itemization') (playbook only; not MASK/vcol).
 - Before inventing inventory / root/Fort hotbars / OnReceive → get_skill('uefn-inventory') (playbook only).
 - Before inventing custom weapons / v41 Weapon Templates / Armory → get_skill('uefn-custom-weapons') (playbook only).
@@ -1023,7 +1022,7 @@ server.tool(
   + 'and stamps sampled original atlas colors onto Details pickers (BaseColor/Primary/Secondary/Accent) '
   + 'AND CP_* Custom Primitive Data A=1 (Base 0–3, Primary 4–7, Accent 20–23, Secondary 32–35). '
   + 'Never overwrites the source mesh. Never writes those colors onto the shared family MI. '
-  + 'enable_toolset(materials) first. Playbook: skills/uefn-vcol-items (no hosted converter). '
+  + 'enable_toolset(materials) first. Playbook: get_skill(uefn-vcol-items). '
   + 'MUTATING unless dryRun. Returns recipe + dest mesh + optional creative_prop.',
   {
     meshPath: z.string().describe('Source StaticMesh package path (original pack mesh, never a previous *_Vcol)'),

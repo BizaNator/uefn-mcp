@@ -47,8 +47,8 @@ describe('convert_mesh_to_vcol payload', () => {
     const py = buildConvertMeshToVcol({
       meshPath: '/Game/Pack/SM_Prop_ToolBox_01',
       destDir: '/Game/CustomProps/Vcol',
-      familyMi: '/Game/MaterialLibrary/MI_COB_Vcol_FarmTools',
-      master: '/Game/MaterialLibrary/MM_COB_VcolCPD',
+      familyMi: '/Game/Materials/MI_Vcol_Family',
+      master: '/Game/Materials/MM_Vcol',
       makeCreativeProp: true,
       templateProp: '/Game/CustomProps/Prop_WateringCan01',
       creativePropDir: '/Game/CustomProps/Decorations',
