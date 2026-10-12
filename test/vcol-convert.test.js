@@ -103,3 +103,14 @@ describe('convert_mesh_to_vcol toolset', () => {
     assert.match(tool.description, /family MI/);
   });
 });
+
+describe('optional flat texel-region plan', () => {
+  it('keeps legacy callers unchanged and forwards an explicit plan', () => {
+    assert.equal(vcolConvertConfig({}).flatRegionPlan, null);
+    const plan = { lods: [], source_uv0: [] };
+    assert.deepEqual(vcolConvertConfig({ flatRegionPlan: plan }).flatRegionPlan, plan);
+    const payload = buildConvertMeshToVcol({ meshPath: '/Game/SM', dryRun: true, flatRegionPlan: plan });
+    assert.match(payload, /def apply_flat_region_plan/);
+    assert.match(payload, /source UV pin drift/);
+  });
+});

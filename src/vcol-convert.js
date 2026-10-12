@@ -58,6 +58,7 @@ export function vcolConvertConfig(args = {}) {
       ? args.skipLabels
       : ['handle', 'utility'],
     quantize: args.quantize || 32,
+    flatRegionPlan: args.flatRegionPlan ?? null,
   };
 }
 

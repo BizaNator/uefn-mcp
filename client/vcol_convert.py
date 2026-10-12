@@ -49,6 +49,7 @@ QUANTIZE = 32  # 8 collapsed toolbox latch into body grey
 FACE_BASED = True
 SEED = 42
 STATUS = None
+FLAT_REGION_PLAN = None
 
 CHANNEL_MASKS = {
     "BASE": (0.0, 0.0, 0.0, 0.0),
@@ -88,7 +89,7 @@ def apply_config(cfg):
     global MESH_PATH, MODE, DRY_RUN, REPLACE_PLACED, COLOR_APPLY, DEST_DIR
     global MASTER, FAMILY_MI, MAKE_CREATIVE_PROP, TEMPLATE_PROP
     global CREATIVE_PROP_DIR, CREATIVE_PROP_NAME, DECORATIONS_MESH_DIR
-    global SKIP_LABELS, STAMP_COLORS, SAVE_LEVEL, STATUS, QUANTIZE
+    global SKIP_LABELS, STAMP_COLORS, SAVE_LEVEL, STATUS, QUANTIZE, FLAT_REGION_PLAN
     MESH_PATH = cfg.get("meshPath") or cfg.get("mesh_path") or MESH_PATH
     MODE = cfg.get("mode") or MODE
     if "dryRun" in cfg:
@@ -113,6 +114,7 @@ def apply_config(cfg):
         STAMP_COLORS = bool(cfg.get("stampColors"))
     if "saveLevel" in cfg:
         SAVE_LEVEL = bool(cfg.get("saveLevel"))
+    FLAT_REGION_PLAN = cfg.get("flatRegionPlan")
     STATUS = cfg.get("statusPath") or STATUS
     if cfg.get("quantize"):
         QUANTIZE = int(cfg.get("quantize"))
@@ -514,7 +516,7 @@ def duplicate_and_commit(src_mesh, dm, dest_name):
     to_opts = unreal.GeometryScriptCopyMeshToAssetOptions()
     try:
         to_opts.set_editor_property("enable_recompute_normals", False)
-        to_opts.set_editor_property("enable_recompute_tangents", False)
+        to_opts.set_editor_property("enable_recompute_tangents", FLAT_REGION_PLAN is not None)
         to_opts.set_editor_property("use_original_vertex_order", False)
         to_opts.set_editor_property("emit_transaction", False)
     except Exception:
@@ -884,6 +886,98 @@ def replace_world_with_prop(src_mesh_path, dest_mesh_path, prop_pkg, params, mi_
     return {"n_spawned": spawned, "n_stamped_existing": stamped_existing, "n_victims": len(victims)}
 
 
+def apply_flat_region_plan(mesh, dm, plan, lod=0):
+    """Optional flat-face topology prepass; source UV pins guard external texel plans.
+
+    The CPU planner clips exact texel-color regions and supplies barycentric
+    corners. This function preserves original positions, normals, UV channels,
+    non-target material IDs and faces. It does not save or touch a material.
+    """
+    import math
+    rows = plan['lods'][lod]
+    if not rows or len(rows) > 250000:
+        raise ValueError('flat region plan must have 1..250000 faces')
+    pins = plan['source_uv0'][lod]
+    count = dm.get_triangle_count()
+    n_uv = unreal.get_editor_subsystem(unreal.StaticMeshEditorSubsystem).get_num_uv_channels(mesh, lod)
+    if not 1 <= n_uv <= 4:
+        raise ValueError('flat regions require 1..4 source UV channels')
+    def first(value):
+        return value[0] if isinstance(value, tuple) else value
+    def tri_ids(tid):
+        v = first(dm.get_triangle_indices(tid))
+        return [v.x, v.y, v.z]
+    covered = {}
+    for row in rows:
+        tid = row['source_triangle']
+        if not isinstance(tid, int) or not 0 <= tid < count:
+            raise ValueError('invalid source triangle')
+        bary = row['bary']
+        if len(bary) != 3 or any(len(b) != 3 or any(not math.isfinite(v) or v < -1e-8 or v > 1+1e-8 for v in b) or abs(sum(b)-1) > 1e-8 for b in bary):
+            raise ValueError('invalid barycentric triangle')
+        colour = row['color']
+        if len(colour) != 4 or any(not math.isfinite(v) or v < 0 or v > 1 for v in colour):
+            raise ValueError('invalid linear RGBA')
+        a,b,c = bary
+        determinant = (b[1]-a[1])*(c[2]-a[2])-(b[2]-a[2])*(c[1]-a[1])
+        if determinant <= 0:
+            raise ValueError('degenerate or reversed child triangle')
+        covered[tid] = covered.get(tid,0.) + determinant
+    for tid, area_sum in covered.items():
+        if abs(area_sum-1.) > 1e-6:
+            raise ValueError('child triangles do not conserve source area')
+        for j, bary in enumerate([(1,0,0),(0,1,0),(0,0,1)]):
+            got = dm.get_interpolated_triangle_uv(0,tid,unreal.Vector(*bary))[-1]
+            want = pins[str(tid)][j]
+            if max(abs(got.x-want[0]),abs(got.y-want[1])) > 1e-6:
+                raise ValueError('source UV pin drift')
+        matid = dm.get_triangle_material_id(tid)[0]
+        if matid != 0:
+            raise ValueError('flatRegionPlan only replaces slot zero')
+    target = {tid for tid in range(count) if dm.get_triangle_material_id(tid)[0] == 0}
+    if set(covered) != target:
+        raise ValueError('plan must cover every slot-zero face exactly')
+    # Preserve the already-native no-subdivision route (house palette faces).
+    if len(rows) == len(covered):
+        selection = dm.convert_index_array_to_mesh_selection(list(range(count)), unreal.GeometryScriptMeshSelectionType.TRIANGLES)[1]
+        dm = _disconnect_along(dm, selection)
+        size = (getattr(dm,'get_num_vertex_ids',None) or getattr(dm,'get_num_vertex_i_ds'))()
+        colours = [[1.,1.,1.,1.] for _ in range(size)]
+        # Independent corners also preserve any non-target color seams.
+        for tid in range(count):
+            native = [c for c in dm.get_triangle_vertex_colors(tid) if isinstance(c, unreal.LinearColor)]
+            if len(native) == 3:
+                for vi,c in zip(tri_ids(tid),native): colours[vi]=[c.r,c.g,c.b,c.a]
+        selected = []
+        for row in rows:
+            ids = tri_ids(row['source_triangle']); selected.append(ids)
+            for vi in ids: colours[vi] = row['color']
+        return dm, colours, selected
+    # Subdivided triangles get independent corners, so BAKE and MASK remain flat.
+    original = dm
+    all_rows = list(rows) + [{'source_triangle':tid,'bary':[[1,0,0],[0,1,0],[0,0,1]],'color':None} for tid in range(count) if tid not in covered]
+    buf = unreal.GeometryScriptSimpleMeshBuffers()
+    positions=[]; normals=[]; uvs=[[] for _ in range(n_uv)]; indices=[]; colours=[]; materials=[]
+    for i,row in enumerate(all_rows):
+        tid=row['source_triangle']; vertices=[first(original.get_vertex_position(vi)) for vi in tri_ids(tid)]
+        materials.append(original.get_triangle_material_id(tid)[0])
+        for weights in row['bary']:
+            bary=unreal.Vector(*weights)
+            positions.append(sum((v*w for v,w in zip(vertices,weights)),unreal.Vector()))
+            normals.append(original.get_interpolated_triangle_normal(tid,bary)[-1])
+            for channel in range(n_uv):uvs[channel].append(original.get_interpolated_triangle_uv(channel,tid,bary)[-1])
+            if row['color'] is not None: colours.append(row['color'])
+            else:
+                c=original.get_interpolated_triangle_vertex_color(tid,bary,unreal.LinearColor(1,1,1,1))[-1]
+                colours.append([c.r,c.g,c.b,c.a])
+        indices.append(unreal.IntVector(i*3,i*3+1,i*3+2))
+    buf.vertices=positions;buf.normals=normals;buf.triangles=indices
+    for channel,values in enumerate(uvs):buf.set_editor_property('uv'+str(channel),values)
+    dm=unreal.DynamicMesh();dm.append_buffers_to_mesh(buf,0,True)
+    for tid,material in enumerate(materials):dm.set_triangle_material_id(tid,material,True)
+    return dm, colours, [[i*3,i*3+1,i*3+2] for i in range(len(rows))]
+
+
 def convert_one(mesh_path, mode=MODE, dry_run=DRY_RUN, replace_placed=REPLACE_PLACED):
     mesh = unreal.EditorAssetLibrary.load_asset(mesh_path)
     if not mesh:
@@ -892,32 +986,44 @@ def convert_one(mesh_path, mode=MODE, dry_run=DRY_RUN, replace_placed=REPLACE_PL
     if not tex:
         raise RuntimeError("no albedo texture on " + mesh_path)
     dm, outcome = copy_dynamic(mesh)
-    # Sample atlas (bake in memory), split by those colors, compact, re-sample.
-    # Do not commit bake RGB onto the dest — MASK overwrites vcol.
-    vert_cols = sample_vertex_colors(dm, tex)
-    tris = triangle_vertex_ids(dm)
-    try:
-        dm = split_by_baked_color(dm, vert_cols, tris)
-    except Exception as exc:
-        status.setdefault("color_split_err", str(exc))
-    try:
-        got = unreal.GeometryScript_MeshRepair.compact_mesh(dm)
-        dm = got[0] if isinstance(got, tuple) else got
-    except Exception:
-        pass
-    vert_cols = sample_vertex_colors(dm, tex)
-    tris = triangle_vertex_ids(dm)
+    if FLAT_REGION_PLAN is not None:
+        if mesh.get_num_lods() != 1:
+            raise ValueError('flatRegionPlan currently requires exactly one source LOD')
+        dm, vert_cols, tris = apply_flat_region_plan(mesh, dm, FLAT_REGION_PLAN)
+    else:
+        # Sample atlas (bake in memory), split by those colors, compact, re-sample.
+        # Do not commit bake RGB onto the dest — MASK overwrites vcol.
+        vert_cols = sample_vertex_colors(dm, tex)
+        tris = triangle_vertex_ids(dm)
+        try:
+            dm = split_by_baked_color(dm, vert_cols, tris)
+        except Exception as exc:
+            status.setdefault("color_split_err", str(exc))
+        try:
+            got = unreal.GeometryScript_MeshRepair.compact_mesh(dm)
+            dm = got[0] if isinstance(got, tuple) else got
+        except Exception:
+            pass
+        vert_cols = sample_vertex_colors(dm, tex)
+        tris = triangle_vertex_ids(dm)
     nverts = int(unreal.GeometryScript_MeshQueries.get_vertex_count(dm))
     unique = {qcolor(c, QUANTIZE) for c in vert_cols}
     chosen = decide_mode(len(unique), len(tris), mode)
     colors, params = build_masks(vert_cols, tris, chosen)
+    if FLAT_REGION_PLAN is not None:
+        selected_vertices = {vi for tri in tris for vi in tri}
+        for vi, original in enumerate(vert_cols):
+            if vi not in selected_vertices:
+                colors[vi] = unreal.LinearColor(*original)
     result = {
         "mesh": mesh_path,
         "material": mat_path,
         "texture": tex.get_path_name(),
         "copy_outcome": outcome,
+        "flat_regions": FLAT_REGION_PLAN is not None,
         "nverts_dynamic": nverts,
-        "ntris": len(tris),
+        "ntris": int(dm.get_triangle_count()),
+        "converted_faces": len(tris),
         "n_unique_q": len(unique),
         "chosen_mode": chosen,
         "params": params,

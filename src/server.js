@@ -995,6 +995,7 @@ server.tool(
     dryRun: z.boolean().optional().describe('Cluster + recipe only; do not write assets'),
     saveLevel: z.boolean().optional().describe('Save the current level after a mutating convert (default true)'),
     quantize: z.number().optional().describe('K-means bins per channel (default 32; 8 merges similar greys like a toolbox latch)'),
+    flatRegionPlan: z.record(z.string(), z.any()).optional().describe('Optional pinned texel-boundary subdivision plan for flat BAKE/MASK; one LOD, complete slot zero, source_uv0 pins. See uefn-vcol-items.'),
   },
   async (args) => {
     try {
