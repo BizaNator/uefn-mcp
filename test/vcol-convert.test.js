@@ -104,6 +104,33 @@ describe('convert_mesh_to_vcol payload', () => {
     assert.doesNotMatch(py, /CityOfBrains/);
   });
 
+  it('wires windPainter to the reed painter', () => {
+    assert.equal(vcolConvertConfig({ meshPath: '/Game/SM' }).windPainter, 'plant');
+    assert.equal(vcolConvertConfig({ meshPath: '/Game/SM', windPainter: 'reed' }).windPainter, 'reed');
+    assert.equal(vcolConvertConfig({ meshPath: '/Game/SM', windPainter: 'bogus' }).windPainter, 'plant');
+    const script = `
+import json, pathlib
+text = pathlib.Path("client/vcol_convert.py").read_text()
+ns = {"status": {}}
+exec(text[text.index("def vertex_positions"):text.index("def decide_mode")], ns)
+positions = [(0,0,0),(1,0,0),(0,1,40),(5,0,70),(6,0,90),(5,1,100)]
+tris = [(0,1,2),(3,4,5)]
+vm = [(0.2,0.2,0.2,0)]*3 + [(0.1,0.6,0.1,0)]*3
+out = {}
+for p in ("plant", "reed", "auto"):
+    ns["WIND_PAINTER"] = p
+    ns["apply_wind_alpha"](vm, tris, positions, None)
+    out[p] = [ns["status"]["wind_alpha"]["painter"], ns["status"]["wind_alpha"]["method"]]
+print(json.dumps(out))
+`;
+    const run = spawnSync('python3', ['-c', script], { encoding: 'utf8', cwd: ROOT });
+    assert.equal(run.status, 0, run.stderr);
+    const got = JSON.parse(run.stdout);
+    assert.equal(got.plant[1], 'plant-ramp-fruit');
+    assert.match(got.reed[1], /^reed-/);
+    assert.equal(got.auto[0], 'auto');
+  });
+
   it('keeps the plant and reed wind-alpha numbers from the source branch', () => {
     const script = `
 import json, pathlib
@@ -178,5 +205,31 @@ describe('convert_mesh_to_vcol toolset', () => {
     const wind = tool.inputSchema?.properties?.windOnLeaves;
     assert.ok(wind, 'convert_mesh_to_vcol must accept windOnLeaves');
     assert.equal(wind.type, 'boolean');
+  });
+});
+
+describe('optional flat texel-region plan', () => {
+  it('keeps legacy callers unchanged and forwards an explicit plan', () => {
+    assert.equal(vcolConvertConfig({}).flatRegionPlan, null);
+    const plan = { lods: [], source_uv0: [] };
+    assert.deepEqual(vcolConvertConfig({ flatRegionPlan: plan }).flatRegionPlan, plan);
+    const payload = buildConvertMeshToVcol({ meshPath: '/Game/SM', dryRun: true, flatRegionPlan: plan });
+    assert.match(payload, /def apply_flat_region_plan/);
+    assert.match(payload, /source UV pin drift/);
+  });
+});
+
+describe('flat-region planner input export', () => {
+  it('exportFlatRegionInput is export-only and needs no destDir', () => {
+    const cfg = vcolConvertConfig({ meshPath: '/Game/SM', exportFlatRegionInput: 'C:/tmp/flat' });
+    assert.equal(cfg.dryRun, true);
+    assert.equal(cfg.exportFlatRegionInput, 'C:/tmp/flat');
+    const payload = buildConvertMeshToVcol({ meshPath: '/Game/SM', exportFlatRegionInput: 'C:/tmp/flat' });
+    assert.match(payload, /def export_flat_region_input/);
+    assert.match(payload, /TextureExporterPNG/);
+    assert.equal(vcolConvertConfig({}).exportFlatRegionInput, '');
+  });
+  it('rejects export and plan in one call', () => {
+    assert.throws(() => buildConvertMeshToVcol({ meshPath: '/Game/SM', exportFlatRegionInput: 'x', flatRegionPlan: {} }), /separate steps/);
   });
 });

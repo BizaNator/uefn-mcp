@@ -47,7 +47,7 @@ export function vcolConvertConfig(args = {}) {
     familyMi: args.familyMi || '',
     master: args.master || '',
     replacePlaced: Boolean(args.replacePlaced),
-    dryRun: Boolean(args.dryRun),
+    dryRun: Boolean(args.dryRun || args.exportFlatRegionInput),
     colorApply: args.colorApply || 'CPD',
     stampColors: args.stampColors !== false,
     saveLevel: args.saveLevel !== false,
@@ -61,6 +61,9 @@ export function vcolConvertConfig(args = {}) {
       : ['handle', 'utility'],
     quantize: args.quantize || 32,
     windOnLeaves: Boolean(args.windOnLeaves),
+    windPainter: ['plant', 'reed', 'auto'].includes(args.windPainter) ? args.windPainter : 'plant',
+    flatRegionPlan: args.flatRegionPlan ?? null,
+    exportFlatRegionInput: args.exportFlatRegionInput || '',
   };
 }
 
@@ -68,6 +71,9 @@ export function buildConvertMeshToVcol(args = {}) {
   const cfg = vcolConvertConfig(args);
   if (!cfg.meshPath) {
     throw new Error('meshPath is required');
+  }
+  if (cfg.exportFlatRegionInput && cfg.flatRegionPlan) {
+    throw new Error('exportFlatRegionInput and flatRegionPlan are separate steps; export first, plan off-editor, then convert');
   }
   if (!cfg.destDir && !cfg.dryRun) {
     throw new Error('destDir is required unless dryRun');

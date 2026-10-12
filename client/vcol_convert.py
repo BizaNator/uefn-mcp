@@ -49,7 +49,10 @@ QUANTIZE = 32  # 8 collapsed toolbox latch into body grey
 FACE_BASED = True
 SEED = 42
 WIND_ON_LEAVES = False  # foliage: A=1 on canopy islands, A=0 on trunk/stem
+WIND_PAINTER = "plant"  # plant | reed | auto (auto: reed when no canopy and no fruit)
 STATUS = None
+FLAT_REGION_PLAN = None
+EXPORT_FLAT_INPUT = None
 
 CHANNEL_MASKS = {
     "BASE": (0.0, 0.0, 0.0, 0.0),
@@ -90,7 +93,9 @@ def apply_config(cfg):
     global MESH_PATH, MODE, DRY_RUN, REPLACE_PLACED, COLOR_APPLY, DEST_DIR
     global MASTER, FAMILY_MI, MAKE_CREATIVE_PROP, TEMPLATE_PROP
     global CREATIVE_PROP_DIR, CREATIVE_PROP_NAME, DECORATIONS_MESH_DIR
-    global SKIP_LABELS, STAMP_COLORS, SAVE_LEVEL, STATUS, QUANTIZE, WIND_ON_LEAVES
+    global SKIP_LABELS, STAMP_COLORS, SAVE_LEVEL, STATUS, QUANTIZE, WIND_ON_LEAVES, FLAT_REGION_PLAN
+    global WIND_PAINTER
+    global EXPORT_FLAT_INPUT
     MESH_PATH = cfg.get("meshPath") or cfg.get("mesh_path") or MESH_PATH
     MODE = cfg.get("mode") or MODE
     if "dryRun" in cfg:
@@ -115,11 +120,17 @@ def apply_config(cfg):
         STAMP_COLORS = bool(cfg.get("stampColors"))
     if "saveLevel" in cfg:
         SAVE_LEVEL = bool(cfg.get("saveLevel"))
+    FLAT_REGION_PLAN = cfg.get("flatRegionPlan")
+    EXPORT_FLAT_INPUT = cfg.get("exportFlatRegionInput") or None
+    if EXPORT_FLAT_INPUT:
+        DRY_RUN = True
     STATUS = cfg.get("statusPath") or STATUS
     if cfg.get("quantize"):
         QUANTIZE = int(cfg.get("quantize"))
     if "windOnLeaves" in cfg or "wind_on_leaves" in cfg:
         WIND_ON_LEAVES = bool(cfg.get("windOnLeaves", cfg.get("wind_on_leaves")))
+    wp = str(cfg.get("windPainter") or cfg.get("wind_painter") or "plant").lower()
+    WIND_PAINTER = wp if wp in ("plant", "reed", "auto") else "plant"
     status["mesh"] = MESH_PATH
     status["mode"] = MODE
     status["dry_run"] = DRY_RUN
@@ -272,6 +283,12 @@ def copy_dynamic(mesh):
     dm = unreal.DynamicMesh()
     opts = unreal.GeometryScriptCopyMeshFromAssetOptions()
     lod = unreal.GeometryScriptMeshReadLOD()
+    if FLAT_REGION_PLAN is not None:
+        # Plans are pinned to source triangle/UV order, never render-data order.
+        opts.apply_build_settings = False
+        opts.use_build_scale = False
+        lod.lod_type = unreal.GeometryScriptLODType.SOURCE_MODEL
+        lod.lod_index = 0
     dm, outcome = unreal.GeometryScript_AssetUtils.copy_mesh_from_static_mesh(mesh, dm, opts, lod)
     dm, uvsel = _unpack_mesh_sel(
         unreal.GeometryScript_MeshSelection.select_mesh_uv_seam_edges(dm, 0)
@@ -680,7 +697,14 @@ def apply_wind_alpha(vert_mask, tris, positions=None, atlas_cols=None):
     if not positions or len(positions) < n:
         status["wind_alpha"] = {"method": "no-positions", "rigid_verts": n, "sway_verts": 0}
         return [(r, g, b, 0.0) for (r, g, b, _a) in vert_mask]
-    out, stats = apply_plant_wind_alpha(vert_mask, tris, positions, atlas_cols)
+    painter = WIND_PAINTER
+    if painter == "reed":
+        out, stats = apply_reed_wind_alpha(vert_mask, positions)
+    else:
+        out, stats = apply_plant_wind_alpha(vert_mask, tris, positions, atlas_cols)
+        if painter == "auto" and stats.get("canopy_frac", 1.0) <= 0.5 and not stats.get("n_fruit"):
+            out, stats = apply_reed_wind_alpha(vert_mask, positions)
+    stats["painter"] = painter
     status["wind_alpha"] = stats
     return out
 
@@ -845,7 +869,7 @@ def duplicate_and_commit(src_mesh, dm, dest_name):
     to_opts = unreal.GeometryScriptCopyMeshToAssetOptions()
     try:
         to_opts.set_editor_property("enable_recompute_normals", False)
-        to_opts.set_editor_property("enable_recompute_tangents", False)
+        to_opts.set_editor_property("enable_recompute_tangents", FLAT_REGION_PLAN is not None)
         to_opts.set_editor_property("use_original_vertex_order", False)
         to_opts.set_editor_property("emit_transaction", False)
     except Exception:
@@ -1215,6 +1239,211 @@ def replace_world_with_prop(src_mesh_path, dest_mesh_path, prop_pkg, params, mi_
     return {"n_spawned": spawned, "n_stamped_existing": stamped_existing, "n_victims": len(victims)}
 
 
+def apply_flat_region_plan(mesh, dm, plan, lod=0):
+    """Optional flat-face topology prepass; source UV pins guard external texel plans.
+
+    The CPU planner clips exact texel-color regions and supplies barycentric
+    corners. This function preserves original positions, normals, UV channels,
+    non-target material IDs and faces. It does not save or touch a material.
+    """
+    import math
+    rows = plan['lods'][lod]
+    budget = plan.get('max_output_triangles',250000)
+    if not isinstance(budget,int) or not 1 <= budget <= 1000000 or not rows or len(rows) > budget:
+        raise ValueError('flat region plan exceeds explicit bounded face budget')
+    pins = plan['source_uv0'][lod]
+    count = dm.get_triangle_count()
+    n_uv = unreal.get_editor_subsystem(unreal.StaticMeshEditorSubsystem).get_num_uv_channels(mesh, lod)
+    if not 1 <= n_uv <= 4:
+        raise ValueError('flat regions require 1..4 source UV channels')
+    def first(value):
+        return value[0] if isinstance(value, tuple) else value
+    def tri_ids(tid):
+        v = first(dm.get_triangle_indices(tid))
+        return [v.x, v.y, v.z]
+    covered = {}
+    for row in rows:
+        tid = row['source_triangle']
+        if not isinstance(tid, int) or not 0 <= tid < count:
+            raise ValueError('invalid source triangle')
+        bary = row['bary']
+        if len(bary) != 3 or any(len(b) != 3 or any(not math.isfinite(v) or v < -1e-8 or v > 1+1e-8 for v in b) or abs(sum(b)-1) > 1e-8 for b in bary):
+            raise ValueError('invalid barycentric triangle')
+        colour = row['color']
+        if len(colour) != 4 or any(not math.isfinite(v) or v < 0 or v > 1 for v in colour):
+            raise ValueError('invalid linear RGBA')
+        a,b,c = bary
+        determinant = (b[1]-a[1])*(c[2]-a[2])-(b[2]-a[2])*(c[1]-a[1])
+        if determinant <= 0:
+            raise ValueError('degenerate or reversed child triangle')
+        covered[tid] = covered.get(tid,0.) + determinant
+    for tid, area_sum in covered.items():
+        if abs(area_sum-1.) > 1e-6:
+            raise ValueError('child triangles do not conserve source area')
+        for j, bary in enumerate([(1,0,0),(0,1,0),(0,0,1)]):
+            got = dm.get_interpolated_triangle_uv(0,tid,unreal.Vector(*bary))[-1]
+            want = pins[str(tid)][j]
+            if max(abs(got.x-want[0]),abs(got.y-want[1])) > 1e-6:
+                raise ValueError('source UV pin drift')
+        matid = dm.get_triangle_material_id(tid)[0]
+        if matid != 0:
+            raise ValueError('flatRegionPlan only replaces slot zero')
+    target = {tid for tid in range(count) if dm.get_triangle_material_id(tid)[0] == 0}
+    if set(covered) != target:
+        raise ValueError('plan must cover every slot-zero face exactly')
+    # Preserve the already-native no-subdivision route (house palette faces).
+    if len(rows) == len(covered):
+        selection = dm.convert_index_array_to_mesh_selection(list(range(count)), unreal.GeometryScriptMeshSelectionType.TRIANGLES)[1]
+        dm = _disconnect_along(dm, selection)
+        size = (getattr(dm,'get_num_vertex_ids',None) or getattr(dm,'get_num_vertex_i_ds'))()
+        colours = [[1.,1.,1.,1.] for _ in range(size)]
+        # Independent corners also preserve any non-target color seams.
+        for tid in range(count):
+            native = [c for c in dm.get_triangle_vertex_colors(tid) if isinstance(c, unreal.LinearColor)]
+            if len(native) == 3:
+                for vi,c in zip(tri_ids(tid),native): colours[vi]=[c.r,c.g,c.b,c.a]
+        selected = []
+        for row in rows:
+            ids = tri_ids(row['source_triangle']); selected.append(ids)
+            for vi in ids: colours[vi] = row['color']
+        return dm, colours, selected
+    # Subdivided triangles get independent corners, so BAKE and MASK remain flat.
+    original = dm
+    all_rows = list(rows) + [{'source_triangle':tid,'bary':[[1,0,0],[0,1,0],[0,0,1]],'color':None} for tid in range(count) if tid not in covered]
+    buf = unreal.GeometryScriptSimpleMeshBuffers()
+    positions=[]; normals=[]; uvs=[[] for _ in range(n_uv)]; indices=[]; colours=[]; materials=[]
+    for i,row in enumerate(all_rows):
+        tid=row['source_triangle']; vertices=[first(original.get_vertex_position(vi)) for vi in tri_ids(tid)]
+        materials.append(original.get_triangle_material_id(tid)[0])
+        for weights in row['bary']:
+            bary=unreal.Vector(*weights)
+            positions.append(sum((v*w for v,w in zip(vertices,weights)),unreal.Vector()))
+            normals.append(original.get_interpolated_triangle_normal(tid,bary)[-1])
+            for channel in range(n_uv):uvs[channel].append(original.get_interpolated_triangle_uv(channel,tid,bary)[-1])
+            if row['color'] is not None: colours.append(row['color'])
+            else:
+                c=original.get_interpolated_triangle_vertex_color(tid,bary,unreal.LinearColor(1,1,1,1))[-1]
+                colours.append([c.r,c.g,c.b,c.a])
+        indices.append(unreal.IntVector(i*3,i*3+1,i*3+2))
+    buf.vertices=positions;buf.normals=normals;buf.triangles=indices
+    for channel,values in enumerate(uvs):buf.set_editor_property('uv'+str(channel),values)
+    dm=unreal.DynamicMesh();dm.append_buffers_to_mesh(buf,0,True)
+    for tid,material in enumerate(materials):dm.set_triangle_material_id(tid,material,True)
+    return dm, colours, [[i*3,i*3+1,i*3+2] for i in range(len(rows))]
+
+
+def build_flat_region_input(corner_uvs, corner_positions, material_ids, png,
+                            address_u="wrap", address_v="wrap", max_output_triangles=None):
+    """Pure helper: planner input for scripts/vcol-flat-regions.py.
+
+    corner_uvs / corner_positions: one [[u,v]x3] / [[x,y,z]x3] per source
+    triangle, in source triangle id order (the same order
+    apply_flat_region_plan validates). Only slot-zero faces are emitted, so the
+    plan covers exactly the faces the converter replaces.
+    """
+    if not (len(corner_uvs) == len(corner_positions) == len(material_ids)):
+        raise ValueError("corner_uvs, corner_positions and material_ids must align")
+    uv0, tris, ids = [], [], []
+    for tid, (uvs, pos, mat) in enumerate(zip(corner_uvs, corner_positions, material_ids)):
+        if mat != 0:
+            continue
+        if len(uvs) != 3 or len(pos) != 3:
+            raise ValueError("triangle %d needs three corners" % tid)
+        a, b, c = pos
+        e1 = [b[k] - a[k] for k in range(3)]
+        e2 = [c[k] - a[k] for k in range(3)]
+        cross = [e1[1]*e2[2]-e1[2]*e2[1], e1[2]*e2[0]-e1[0]*e2[2], e1[0]*e2[1]-e1[1]*e2[0]]
+        area = 0.5 * sum(v*v for v in cross) ** 0.5
+        base = len(uv0)
+        uv0.extend([float(u), float(v)] for u, v in uvs)
+        tris.append([[base, base + 1, base + 2], 0, area])
+        ids.append(tid)
+    if not tris:
+        raise ValueError("mesh has no slot-zero triangles")
+    out = {
+        "uv_origin": "ue_top_left",
+        "slots": [{"png": png, "address_u": address_u, "address_v": address_v}],
+        "lods": [{"uv0": uv0, "tris": tris, "source_triangle_ids": ids}],
+        "skipped_non_slot_zero": sum(1 for m in material_ids if m != 0),
+    }
+    if max_output_triangles is not None:
+        out["max_output_triangles"] = int(max_output_triangles)
+    return out
+
+
+def _address_name(tex, prop):
+    try:
+        value = str(tex.get_editor_property(prop)).upper()
+    except Exception:
+        return "wrap"
+    if "CLAMP" in value:
+        return "clamp"
+    if "MIRROR" in value:
+        return "mirror"
+    return "wrap"
+
+
+def export_flat_region_input(mesh_path, out_dir):
+    """Write <mesh>_flat_input.json + <mesh>_albedo.png for the off-editor planner.
+
+    Read-only on assets: copies the source model LOD0 into a DynamicMesh with
+    the same options the plan path uses, reads UV0 corners through the same
+    interpolation the converter checks, and exports the albedo as PNG.
+    """
+    global FLAT_REGION_PLAN
+    mesh = unreal.EditorAssetLibrary.load_asset(mesh_path)
+    if not mesh:
+        raise RuntimeError("missing mesh " + mesh_path)
+    if mesh.get_num_lods() != 1:
+        raise ValueError("flat regions currently require exactly one source LOD")
+    mat_path, tex = albedo_texture(mesh)
+    if not tex:
+        raise RuntimeError("no albedo texture on " + mesh_path)
+    prev, FLAT_REGION_PLAN = FLAT_REGION_PLAN, {}  # source-model copy options
+    try:
+        dm, outcome = copy_dynamic(mesh)
+    finally:
+        FLAT_REGION_PLAN = prev
+    os.makedirs(out_dir, exist_ok=True)
+    name = mesh_path.rstrip("/").split("/")[-1].split(".")[0]
+    png = os.path.join(out_dir, name + "_albedo.png")
+    task = unreal.AssetExportTask()
+    task.object = tex
+    task.filename = png
+    task.automated = True
+    task.prompt = False
+    task.replace_identical = True
+    try:
+        task.exporter = unreal.TextureExporterPNG()
+    except Exception:
+        pass
+    if not unreal.Exporter.run_asset_export_task(task) or not os.path.exists(png):
+        raise RuntimeError("PNG export failed for " + tex.get_path_name())
+    def first(value):
+        return value[0] if isinstance(value, tuple) else value
+    corner_uvs, corner_pos, mats = [], [], []
+    for tid in range(dm.get_triangle_count()):
+        v = first(dm.get_triangle_indices(tid))
+        corner_pos.append([[p.x, p.y, p.z] for p in (first(dm.get_vertex_position(i)) for i in (v.x, v.y, v.z))])
+        uvs = []
+        for bary in ((1, 0, 0), (0, 1, 0), (0, 0, 1)):
+            got = dm.get_interpolated_triangle_uv(0, tid, unreal.Vector(*bary))[-1]
+            uvs.append([got.x, got.y])
+        corner_uvs.append(uvs)
+        mats.append(dm.get_triangle_material_id(tid)[0])
+    data = build_flat_region_input(corner_uvs, corner_pos, mats, png,
+                                   _address_name(tex, "address_x"), _address_name(tex, "address_y"))
+    data["source"] = {"mesh": mesh_path, "material": mat_path, "texture": tex.get_path_name()}
+    path = os.path.join(out_dir, name + "_flat_input.json")
+    with open(path, "w", encoding="utf-8") as handle:
+        json.dump(data, handle)
+    return {"mesh": mesh_path, "input_json": path, "png": png, "copy_outcome": outcome,
+            "source_triangles": len(mats), "slot_zero_triangles": len(data["lods"][0]["tris"]),
+            "skipped_non_slot_zero": data["skipped_non_slot_zero"],
+            "address": [data["slots"][0]["address_u"], data["slots"][0]["address_v"]],
+            "next": "python scripts/vcol-flat-regions.py <input_json> plan.json, then pass plan as flatRegionPlan"}
+
+
 def convert_one(mesh_path, mode=MODE, dry_run=DRY_RUN, replace_placed=REPLACE_PLACED):
     mesh = unreal.EditorAssetLibrary.load_asset(mesh_path)
     if not mesh:
@@ -1223,33 +1452,45 @@ def convert_one(mesh_path, mode=MODE, dry_run=DRY_RUN, replace_placed=REPLACE_PL
     if not tex:
         raise RuntimeError("no albedo texture on " + mesh_path)
     dm, outcome = copy_dynamic(mesh)
-    # Sample atlas (bake in memory), split by those colors, compact, re-sample.
-    # Do not commit bake RGB onto the dest — MASK overwrites vcol.
-    vert_cols = sample_vertex_colors(dm, tex)
-    tris = triangle_vertex_ids(dm)
-    try:
-        dm = split_by_baked_color(dm, vert_cols, tris)
-    except Exception as exc:
-        status.setdefault("color_split_err", str(exc))
-    try:
-        got = unreal.GeometryScript_MeshRepair.compact_mesh(dm)
-        dm = got[0] if isinstance(got, tuple) else got
-    except Exception:
-        pass
-    vert_cols = sample_vertex_colors(dm, tex)
-    tris = triangle_vertex_ids(dm)
+    if FLAT_REGION_PLAN is not None:
+        if mesh.get_num_lods() != 1:
+            raise ValueError('flatRegionPlan currently requires exactly one source LOD')
+        dm, vert_cols, tris = apply_flat_region_plan(mesh, dm, FLAT_REGION_PLAN)
+    else:
+        # Sample atlas (bake in memory), split by those colors, compact, re-sample.
+        # Do not commit bake RGB onto the dest — MASK overwrites vcol.
+        vert_cols = sample_vertex_colors(dm, tex)
+        tris = triangle_vertex_ids(dm)
+        try:
+            dm = split_by_baked_color(dm, vert_cols, tris)
+        except Exception as exc:
+            status.setdefault("color_split_err", str(exc))
+        try:
+            got = unreal.GeometryScript_MeshRepair.compact_mesh(dm)
+            dm = got[0] if isinstance(got, tuple) else got
+        except Exception:
+            pass
+        vert_cols = sample_vertex_colors(dm, tex)
+        tris = triangle_vertex_ids(dm)
     nverts = int(unreal.GeometryScript_MeshQueries.get_vertex_count(dm))
     unique = {qcolor(c, QUANTIZE) for c in vert_cols}
     chosen = decide_mode(len(unique), len(tris), mode)
     positions = vertex_positions(dm, nverts)
     colors, params = build_masks(vert_cols, tris, chosen, positions)
+    if FLAT_REGION_PLAN is not None:
+        selected_vertices = {vi for tri in tris for vi in tri}
+        for vi, original in enumerate(vert_cols):
+            if vi not in selected_vertices:
+                colors[vi] = unreal.LinearColor(*original)
     result = {
         "mesh": mesh_path,
         "material": mat_path,
         "texture": tex.get_path_name(),
         "copy_outcome": outcome,
+        "flat_regions": FLAT_REGION_PLAN is not None,
         "nverts_dynamic": nverts,
-        "ntris": len(tris),
+        "ntris": int(dm.get_triangle_count()),
+        "converted_faces": len(tris),
         "n_unique_q": len(unique),
         "chosen_mode": chosen,
         "params": params,
@@ -1304,9 +1545,13 @@ _autorun = isinstance(_cfg, dict) and bool(_cfg.get("meshPath") or _cfg.get("mes
 if _autorun:
     apply_config(_cfg)
     try:
-        if not DEST_DIR:
-            raise RuntimeError("destDir required")
-        status["result"] = convert_one(MESH_PATH, MODE, DRY_RUN, REPLACE_PLACED)
+        if EXPORT_FLAT_INPUT:
+            # Export-only: writes JSON + PNG to disk, no asset or level changes.
+            status["result"] = export_flat_region_input(MESH_PATH, EXPORT_FLAT_INPUT)
+        else:
+            if not DEST_DIR:
+                raise RuntimeError("destDir required")
+            status["result"] = convert_one(MESH_PATH, MODE, DRY_RUN, REPLACE_PLACED)
         status["phase"] = "done"
     except Exception:
         import traceback

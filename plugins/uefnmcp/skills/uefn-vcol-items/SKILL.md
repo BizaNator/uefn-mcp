@@ -11,4 +11,6 @@ Call hosted MCP tools `list_skills` / `get_skill('uefn-vcol-items')` for the ful
 
 Hosted tools ride on this same stdio process: `call_hosted_mcp` with `tool` `list_skills` or `get_skill` (same OAuth surface as `search_hosted_kb`). Do not add a second `mcpServers` entry for uefnmcp.com.
 
-**CLIENT tool:** `enable_toolset("materials")` then `convert_mesh_to_vcol` (optional `windOnLeaves`). Convert is local (live editor Geometry Script). Do not reimplement it as hosted Python.
+**CLIENT tool:** `enable_toolset("materials")` then `convert_mesh_to_vcol` (optional `windOnLeaves`, with `windPainter` `plant` / `reed` / `auto`). Convert is local (live editor Geometry Script). Do not reimplement it as hosted Python.
+
+**Flat texel regions (pilot):** `convert_mesh_to_vcol({ exportFlatRegionInput })` writes the planner input, `scripts/vcol-flat-regions.py` builds the plan, then pass it as `flatRegionPlan`. Steps and limits: `get_skill('uefn-vcol-items')`.
