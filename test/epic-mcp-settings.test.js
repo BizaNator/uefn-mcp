@@ -62,7 +62,7 @@ describe('parseEpicMcpUrl', () => {
     assert.deepEqual(desiredEpicEditorSettings(DEFAULT_EPIC_MCP_URL), {
       ServerUrlPath: '/mcp',
       ServerPortNumber: '8010',
-      bAutoStartServer: 'False',
+      bAutoStartServer: 'True',
       bEnableToolSearch: 'True',
     });
   });
@@ -99,7 +99,7 @@ describe('upsertIniSection', () => {
       'ServerUrlPath=/old',
       'ServerPortNumber=8000',
       'FutureKey=stay',
-      'bAutoStartServer=True',
+      'bAutoStartServer=False',
       'bEnableToolSearch=False',
       '',
       '[DetailMultiObjectNodeExpansion]',
@@ -111,7 +111,7 @@ describe('upsertIniSection', () => {
     assert.equal(keys.ServerPortNumber, '8010');
     assert.equal(keys.ServerUrlPath, '/mcp');
     assert.equal(keys.FutureKey, 'stay');
-    assert.equal(keys.bAutoStartServer, 'False');
+    assert.equal(keys.bAutoStartServer, 'True');
     assert.equal(keys.bEnableToolSearch, 'True');
     assert.match(next, /\[SomeOther\]/);
     assert.match(next, /KeepMe=1/);
