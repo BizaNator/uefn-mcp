@@ -45,12 +45,15 @@ fab, performance, epic-update, p4, ...) call `list_toolsets`, then
 registered with `UEFN_MCP_TOOLSETS=all` because it may not refresh after
 `tools/list_changed`.
 
-**EPIC'S MCP:** setup auto-starts Epic's own in-editor MCP (`uefn-epic`,
-`http://127.0.0.1:8010/mcp`). It is a separate server with its own Valkyrie
-tools (Scene Graph entities/components, UMG widget trees, `@editable` wiring).
-Locally it can be a second HTTP server in `.mcp.json`; from LAN (8010 is
-loopback-only) or when it isn't registered, use `call_epic_mcp`
-(`action=list`, then `action=call`). Use uefn-mcp for Python, compile,
+**EPIC'S MCP:** setup configures Epic's server to auto-start on
+`127.0.0.1:8010/mcp` (Epic's documented default is `http://127.0.0.1:8000/mcp`).
+Valkyrie is the internal name for Epic's UEFN MCP toolsets (Toolset Registry).
+It is a separate server (`uefn-epic`) with its own tools (Scene Graph
+entities/components, UMG widget trees, `@editable` wiring). Locally it can be
+a second HTTP server in `.mcp.json`. `call_epic_mcp` is loopback-only
+(`127.0.0.1`, `localhost`, or `[::1]`) and runs as part of the authenticated
+LAN session (`http://<editor-pc>:8767/mcp`; no unauthenticated path):
+`action=list`, then `action=call`. Use uefn-mcp for Python, compile,
 place/select, playtest and computer use. Playbook: `get_skill('epic-valkyrie-mcp')`.
 
 ## 1. Install the server (ONE stdio server — includes cloud grounding)
@@ -132,12 +135,14 @@ project MCP is the same payload at `<island>/.cursor/mcp.json`. Setup writes
 User-level `~/.cursor/mcp.json` is not touched. Unrelated `mcpServers` keys are
 merged, not wiped.
 
-`uefn-epic` URL defaults to **`:8010`**, not Epic’s `:8000` (port-trap — see
+Setup configures Epic's server to auto-start on **`127.0.0.1:8010/mcp`**
+(Epic's documented default is `http://127.0.0.1:8000/mcp`; port 8000 is a
+common squat — see
 [skills/epic-valkyrie-mcp/SKILL.md](../epic-valkyrie-mcp/SKILL.md)). Override with
-`-EpicMcpUrl` / `--epic-url`. Setup merge-writes
-`EditorPerProjectUserSettings.ini` (`ServerPortNumber` + `ServerUrlPath`) so
-Editor Preferences → Plugins → Model Context Protocol matches that URL. Do not
-invent a bind.
+`-EpicMcpUrl` / `--epic-url` (loopback only). Setup merge-writes
+`EditorPerProjectUserSettings.ini` (`bAutoStartServer=True`, `ServerPortNumber`,
+`ServerUrlPath=/mcp`) so Editor Preferences → Plugins → Model Context Protocol
+matches that URL, including Auto Start Server. Do not invent a bind.
 
 ## 2. Find the project (ask, then confirm)
 - Ask the user for the folder that contains their `.uefnproject` (UEFN island, not
@@ -337,7 +342,7 @@ The stdio server also serves MCP over Streamable HTTP so agents on your LAN can 
 - **URL:** `http://<editor-pc>:8767/mcp` (bound to `0.0.0.0`, on by default).
 - **Auth:** every request needs `Authorization: Bearer <token>`, where the token is the caller's own **uefnmcp API key** (`uefn_sk_…`, from the uefnmcp.com portal) or the **OAuth access token** it already uses for `https://uefnmcp.com/mcp`. The client checks it with `GET https://uefnmcp.com/mcp/whoami` and allows the caller if it is the account signed in on this client (`HOSTED_MCP_KEY` or the stored OAuth sign-in), or **any member of a uefnmcp studio that account belongs to, viewers included**. Everything else gets `401`. Allowed results are cached for 10 minutes, with a 1-hour grace if uefnmcp.com is unreachable.
 - **Who is calling:** each new session and each denied request is logged to stderr as `[uefn-mcp lan] … <ip> uid=<uid>`. Tokens are never logged.
-- **Ports:** only the authenticated MCP endpoint is on the LAN. The raw Python relays (`:8765`, `:8766`), the Verse Workflow Server (`:1962`) and Epic's MCP (`:8010`) stay on `127.0.0.1`.
+- **Ports:** only the authenticated MCP endpoint is on the LAN. The raw Python relays (`:8765`, `:8766`), the Verse Workflow Server (`:1962`) and Epic's MCP (setup uses `:8010`; Epic's documented default is `:8000`) stay on `127.0.0.1`. `call_epic_mcp` is the loopback-only relay and runs as part of that authenticated session (no unauthenticated path).
 - **Firewall:** `client\setup.ps1` adds an inbound rule for TCP 8767 on the **Private** profile, `RemoteAddress LocalSubnet,100.64.0.0/10` (LAN plus Tailscale CGNAT peers; run it elevated, or it prints the command; `-SkipLanFirewall` to skip, `-LanPort` to change). The rule only opens the port on networks Windows classes as **Private**; if a public Wi-Fi network is marked Private, the port is open there too, so check the network profile or set `UEFN_LAN=0` when travelling.
 - **Cleartext:** the LAN endpoint is plain HTTP, so bearer tokens (uefnmcp keys / OAuth tokens) travel unencrypted on the LAN. Use it only on networks you trust.
 - **Hosted calls run as the caller:** uefnmcp.com calls made in a LAN session (hosted KB, skills, compile_check, share_screenshot) use the caller's own token, never the editor owner's. Editor tools (Python relay, cu_*, compile) run locally on the editor PC.

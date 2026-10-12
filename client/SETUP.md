@@ -150,7 +150,7 @@ The installer is **idempotent** (safe to re-run). It:
    (`uefn-mcp` stdio + `uefn-epic` HTTP). Unrelated `mcpServers` keys are kept.
    `.mcp.json` is the Claude Code / shared file; `.cursor/mcp.json` is Cursor
    project MCP (same JSON). Override the Epic URL with `-EpicMcpUrl`
-   (default `http://127.0.0.1:8010/mcp` — not port 8000). Also merge-writes
+   (setup configures auto-start on `http://127.0.0.1:8010/mcp`; Epic's documented default is `http://127.0.0.1:8000/mcp`). Also merge-writes
    `%LOCALAPPDATA%\UnrealEditorFortnite\Saved\Config\WindowsEditor\EditorPerProjectUserSettings.ini`
    so Epic's Editor Preferences MCP bind matches that URL:
    `[/Script/ModelContextProtocolEngine.ModelContextProtocolSettings]`
@@ -171,10 +171,10 @@ The installer is **idempotent** (safe to re-run). It:
 | `-SharedScripts` | Also drop the relay + bridge in `-PipelineRoot` for a fleet-shared copy. |
 | `-EditorExe <path>` | UnrealEditorFortnite shipping exe for relaunch (default: standard Epic path). |
 | `-RelayPort` / `-CuPort` | Override `:8765` / `:8766` (also set the matching env vars below). |
-| `-EpicMcpUrl` | Epic/Valkyrie HTTP URL written as `uefn-epic` (default `http://127.0.0.1:8010/mcp`). |
+| `-EpicMcpUrl` | Loopback Epic HTTP URL written as `uefn-epic`. Valkyrie is the internal name for Epic's UEFN MCP toolsets (Toolset Registry). Setup default `http://127.0.0.1:8010/mcp` (Epic's documented default is `http://127.0.0.1:8000/mcp`). |
 | `-SkipNpm` / `-SkipTask` | Skip node deps / the scheduled task (`-SkipTask` is the default after VISL-440). |
 | `-RegisterWatchdog` / `-RegisterStartupTask` / `-HeadlessWorker` | Opt-in: register `UEFN-Watchdog` (every 3 min). |
-| `-LanPort` / `-SkipLanFirewall` | LAN endpoint port (default `8767`) / skip its Windows firewall rule (Private profile, LocalSubnet). |
+| `-LanPort` / `-SkipLanFirewall` | LAN endpoint port (default `8767`) / skip its Windows firewall rule (Private profile, `RemoteAddress LocalSubnet,100.64.0.0/10`). |
 | `-WhatIf` | Dry run — prints every action, changes nothing. |
 
 Default `EditorExe` (standard install):
@@ -389,8 +389,8 @@ The stdio server also serves MCP over Streamable HTTP so agents on your LAN can 
 - **URL:** `http://<editor-pc>:8767/mcp` (bound to `0.0.0.0`, on by default).
 - **Auth:** every request needs `Authorization: Bearer <token>`, where the token is the caller's own **uefnmcp API key** (`uefn_sk_…`, from the uefnmcp.com portal) or the **OAuth access token** it already uses for `https://uefnmcp.com/mcp`. The client checks it with `GET https://uefnmcp.com/mcp/whoami` and allows the caller if it is the account signed in on this client (`HOSTED_MCP_KEY` or the stored OAuth sign-in), or **any member of a uefnmcp studio that account belongs to, viewers included**. Everything else gets `401`. Allowed results are cached for 10 minutes, with a 1-hour grace if uefnmcp.com is unreachable.
 - **Who is calling:** each new session and each denied request is logged to stderr as `[uefn-mcp lan] … <ip> uid=<uid>`. Tokens are never logged.
-- **Ports:** only the authenticated MCP endpoint is on the LAN. The raw Python relays (`:8765`, `:8766`), the Verse Workflow Server (`:1962`) and Epic's MCP (`:8010`) stay on `127.0.0.1`.
-- **Firewall:** `client\setup.ps1` adds an inbound rule for TCP 8767 on the **Private** profile, `RemoteAddress LocalSubnet` (run it elevated, or it prints the command; `-SkipLanFirewall` to skip, `-LanPort` to change). The rule only opens the port on networks Windows classes as **Private**; if a public Wi-Fi network is marked Private, the port is open there too, so check the network profile or set `UEFN_LAN=0` when travelling.
+- **Ports:** only the authenticated MCP endpoint is on the LAN. The raw Python relays (`:8765`, `:8766`), the Verse Workflow Server (`:1962`) and Epic's MCP (setup uses `:8010`; Epic's documented default is `:8000`) stay on `127.0.0.1`. `call_epic_mcp` is the loopback-only relay and runs as part of that authenticated session (no unauthenticated path).
+- **Firewall:** `client\setup.ps1` adds an inbound rule for TCP 8767 on the **Private** profile, `RemoteAddress LocalSubnet,100.64.0.0/10` (LAN plus Tailscale CGNAT peers; run it elevated, or it prints the command; `-SkipLanFirewall` to skip, `-LanPort` to change). When run elevated, setup widens an older LocalSubnet-only rule to that range. The rule only opens the port on networks Windows classes as **Private**; if a public Wi-Fi network is marked Private, the port is open there too, so check the network profile or set `UEFN_LAN=0` when travelling.
 - **Cleartext:** the LAN endpoint is plain HTTP, so bearer tokens (uefnmcp keys / OAuth tokens) travel unencrypted on the LAN. Use it only on networks you trust.
 - **Hosted calls run as the caller:** uefnmcp.com calls made in a LAN session (hosted KB, skills, compile_check, share_screenshot) use the caller's own token, never the editor owner's. Editor tools (Python relay, cu_*, compile) run locally on the editor PC.
 - **DNS-rebinding guard:** requests must use a localhost / private-LAN IP, a dotless machine name or a `.local`/`.lan`/`.home.arpa`/`.internal`/`.ts.net` (Tailscale MagicDNS) Host; a browser Origin must match the same rule (no Origin is fine). Extra names: `UEFN_LAN_ALLOWED_HOSTS=name1,name2`.

@@ -70,8 +70,10 @@
   Written into the printed mcpServers env. Default: https://uefnmcp.com/mcp
 
 .PARAMETER EpicMcpUrl
-  Official Epic/Valkyrie HTTP MCP URL written as uefn-epic.
-  Default: http://127.0.0.1:8010/mcp (not port 8000). Forwarded to setup.ps1.
+  Loopback Epic HTTP MCP URL written as uefn-epic. Valkyrie is the internal
+  name for Epic's UEFN MCP toolsets (Toolset Registry). Setup default:
+  http://127.0.0.1:8010/mcp (Epic's documented default is http://127.0.0.1:8000/mcp).
+  Forwarded to setup.ps1.
 
 .PARAMETER SkipNpm
   Skip npm install.
@@ -335,7 +337,7 @@ function Write-FallbackMcpConfig {
     '- UEFN_PROJECT_PATH = the island folder (contains .uefnproject). UEFN_CONTENT_ROOT = that folder''s Content -- the Epic-enforced authored / import root. Never treat the island root as the place to drop imported assets.',
     '- UEFN_PROJECT_ROOT defaults to Content/Verse (or Plugins/<Plugin>/Content/Verse). That subfolder is a Biloxi/uefn-mcp Verse-source convention, not an Epic requirement. Do not treat Verse as the project root. Do not import assets into the Verse folder -- props/UMG/uassets belong elsewhere under Content.',
     '- UEFN_PROJECT_NAME = that folder''s basename. UEFN_DIGEST_DIR = %LOCALAPPDATA%/UnrealEditorFortnite/Saved/VerseProject/<name> so BuiltIn + Assets digests pin to this island, not the first folder under Saved\VerseProject. Override UEFN_DIGEST_DIR if the editor uses a custom LocalAppData.',
-    ('- Epic HTTP URL defaults to ' + $epicUrl + ' (not port 8000 -- that port is a common squat). Setup merge-writes EditorPerProjectUserSettings.ini ServerPortNumber/ServerUrlPath to match. -ModelContextProtocolPort does not work.'),
+    ('- Setup configures Epic''s server to auto-start on ' + $epicUrl + ' (Epic''s documented default is http://127.0.0.1:8000/mcp). Setup merge-writes EditorPerProjectUserSettings.ini bAutoStartServer, ServerPortNumber, and ServerUrlPath to match. -ModelContextProtocolPort does not work. call_epic_mcp is loopback-only and runs as part of the authenticated LAN session (no unauthenticated path).'),
     '',
     'Do this, in order:',
     '1. Project path: if missing, STOP and ask once for the absolute path to the folder that contains the .uefnproject (UEFN, not Unreal .uproject). If a path is printed above, confirm it, then continue. Do not invent a path.',
@@ -344,7 +346,7 @@ function Write-FallbackMcpConfig {
     ('   ' + $setupCmd),
     '4. Call launch_editor to open that same project in UEFN so Python + relay arm on launch; do not wait for a human.',
     '5. Verify with the client_status tool, then a hosted search (search_hosted_kb). The first hosted call opens the browser for OAuth -- that is expected. Optional: npm run doctor -- -ProjectPath <project>.',
-    '6. Toolsets: core (incl. run_editor_python and call_epic_mcp) plus verse, scene, session and ui are listed by default (UEFN_MCP_TOOLSETS=verse,scene,session,ui), locally and over LAN. For other groups (audio, materials, fab, performance, epic-update, ...) call list_toolsets then enable_toolset(...) before the task, in every new session. Codex is registered with UEFN_MCP_TOOLSETS=all. Epic''s own MCP (uefn-epic, auto-started at http://127.0.0.1:8010/mcp) is a separate server with Valkyrie tools (Scene Graph entities, UMG widget trees, @editable wiring): use it as the second uefn-epic server locally, or through call_epic_mcp (always from LAN, since 8010 is loopback-only). Prefer uefn-mcp for Python, compile, place/select, playtest and computer use.',
+    '6. Toolsets: core (incl. run_editor_python and call_epic_mcp) plus verse, scene, session and ui are listed by default (UEFN_MCP_TOOLSETS=verse,scene,session,ui), locally and over LAN. For other groups (audio, materials, fab, performance, epic-update, ...) call list_toolsets then enable_toolset(...) before the task, in every new session. Codex is registered with UEFN_MCP_TOOLSETS=all. Setup configures Epic''s server to auto-start on 127.0.0.1:8010/mcp (Epic''s documented default is http://127.0.0.1:8000/mcp). Valkyrie is the internal name for Epic''s UEFN MCP toolsets (Toolset Registry). Epic''s server (uefn-epic) is separate (Scene Graph entities, UMG widget trees, @editable wiring): use it as the second uefn-epic server locally, or through call_epic_mcp, which is loopback-only and runs as part of the authenticated LAN session (no unauthenticated path). Prefer uefn-mcp for Python, compile, place/select, playtest and computer use.',
     '',
     ('----- mcpServers JSON (' + $jsonHeading + ') -----'),
     $json,
