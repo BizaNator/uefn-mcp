@@ -57,7 +57,8 @@
 .PARAMETER LanPort     Default 8767   (uefn-mcp LAN endpoint, http://<this-pc>:8767/mcp)
 .PARAMETER SkipLanFirewall
   Do not add the Windows firewall rule for the LAN endpoint. The rule allows
-  TCP LanPort inbound on the Private profile from LocalSubnet only. Needs an
+  TCP LanPort inbound on the Private profile from LocalSubnet and Tailscale
+  CGNAT 100.64.0.0/10. Needs an
   elevated shell; otherwise setup prints the command to run.
 
 .PARAMETER EpicMcpUrl
@@ -508,7 +509,7 @@ if ($wantTask) {
 # ---------------------------------------------------------------------------
 # LAN endpoint firewall rule (uefn-mcp HTTP, bearer = uefnmcp key/token)
 # ---------------------------------------------------------------------------
-Step "LAN endpoint firewall rule (TCP $LanPort, Private profile, LocalSubnet)"
+Step "LAN endpoint firewall rule (TCP $LanPort, Private profile, LocalSubnet+Tailscale)"
 $fwName = 'uefn-mcp LAN (TCP ' + $LanPort + ')'
 $fwCmd = "New-NetFirewallRule -DisplayName '" + $fwName + "' -Direction Inbound -Protocol TCP -LocalPort " + $LanPort + " -Action Allow -Profile Private -RemoteAddress LocalSubnet,100.64.0.0/10"
 if ($SkipLanFirewall) {
@@ -519,12 +520,13 @@ if ($SkipLanFirewall) {
   $existing = Get-NetFirewallRule -DisplayName $fwName -ErrorAction SilentlyContinue
   $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
   if ($existing) {
-    Ok "firewall rule '$fwName' already present"
+    # Older installs may still be LocalSubnet-only; print the refresh command.
+    Ok "firewall rule '$fwName' already present (expected RemoteAddress LocalSubnet,100.64.0.0/10; refresh with: $fwCmd)"
   } elseif (-not $isAdmin) {
     Warn "not elevated; run once in an admin PowerShell: $fwCmd"
   } elseif ($PSCmdlet.ShouldProcess($fwName, 'New-NetFirewallRule')) {
     New-NetFirewallRule -DisplayName $fwName -Direction Inbound -Protocol TCP -LocalPort $LanPort -Action Allow -Profile Private -RemoteAddress LocalSubnet,100.64.0.0/10 | Out-Null
-    Ok "firewall rule '$fwName' (Private profile, LocalSubnet only)"
+    Ok "firewall rule '$fwName' (Private profile, LocalSubnet + Tailscale 100.64.0.0/10)"
   } else {
     Info "(WhatIf) would: $fwCmd"
   }
