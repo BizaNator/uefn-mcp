@@ -379,6 +379,14 @@ Overrides honored by `init_unreal.py` — all optional, the in-project copies ar
 | `UEFN_CU_PYTHONW` | Force a specific `pythonw.exe` for the bridge. |
 
 ## Manual fallback (if Python-at-startup is off)
+
+> **Can't find the Python toggle?** The Python Editor Scripting beta switch is in
+> **Project Settings** (Edit → Project Settings), not **Editor Preferences**. The two windows
+> look alike; if you see no Beta Access / Python option, check that you opened Project
+> Settings. If the editor log shows `LogPython: Python disabled via CVar
+> 'Engine.Python.IsEnabledByDefault'`, Python is still off for the project. (Community
+> report on the Epic forums, Oct 11, 2026; not an Epic doc.)
+
 Arm the relay by hand in the UEFN Python console — the scripts live in the project now:
 
 ```python

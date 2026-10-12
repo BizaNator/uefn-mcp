@@ -181,6 +181,12 @@ Doctor reports leftover `UEFN-Watchdog` / `UEFN-Compile-Worker*` tasks as warnin
 - For auto-arm on every launch: copy `init_unreal.py` (repo `client/`) into the project's
   `Content\Python\init_unreal.py`, editing its path to point at the relay. (Auto-arm needs
   Python enabled at editor startup; otherwise use the manual arm below.)
+- **Can't find the Python toggle?** The Python Editor Scripting beta switch is in
+  **Project Settings** (Edit → Project Settings), not **Editor Preferences**. The two windows
+  look alike; if you see no Beta Access / Python option, check that you opened Project
+  Settings. If the editor log shows `LogPython: Python disabled via CVar
+  'Engine.Python.IsEnabledByDefault'`, Python is still off for the project. (Community
+  report on the Epic forums, Oct 11, 2026; not an Epic doc.)
 - Manual arm (always works): in the **UEFN Python console**, run:
   ```python
   import runpy; runpy.run_path(r'<path>\uefn_pyrelay.py')
