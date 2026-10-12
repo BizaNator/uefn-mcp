@@ -110,3 +110,67 @@ test('HTTP endpoint: 401 without/with foreign token, MCP initialize works for a 
     server.closeAllConnections?.();
   }
 });
+
+test('DNS-rebinding guard: private/loopback hosts and absent Origin pass; public ones fail', async () => {
+  const { checkHostOrigin, isAllowedLanHostname } = await import('../src/lan-auth.js');
+  for (const h of ['127.0.0.1:8767', 'localhost:8767', '192.168.1.20:8767', '10.0.0.5', '172.20.1.1:8767', 'EDITOR-PC:8767', 'editor.local', '[::1]:8767', '[fd00::1]:8767']) {
+    assert.equal(isAllowedLanHostname(h, {}), true, h);
+  }
+  for (const h of ['evil.com', 'evil.com:8767', '8.8.8.8:8767', '172.32.0.1', '', 'a.b.example.net']) {
+    assert.equal(isAllowedLanHostname(h, {}), false, h);
+  }
+  assert.equal(isAllowedLanHostname('pc.corp.example', { UEFN_LAN_ALLOWED_HOSTS: 'pc.corp.example' }), true);
+  assert.equal(checkHostOrigin({ host: '192.168.1.20:8767' }, {}).ok, true);
+  assert.equal(checkHostOrigin({ host: '192.168.1.20:8767', origin: 'http://192.168.1.20:3000' }, {}).ok, true);
+  assert.equal(checkHostOrigin({ host: '192.168.1.20:8767', origin: 'https://evil.com' }, {}).ok, false);
+  assert.equal(checkHostOrigin({ host: 'rebind.evil.com:8767' }, {}).ok, false);
+  assert.equal(checkHostOrigin({ host: 'localhost', origin: 'null' }, {}).ok, false);
+});
+
+test('HTTP endpoint rejects rebinding Host/Origin before auth; /lan-status is loopback-only and reports sessions', async () => {
+  const server = await startLanServer({
+    createServer: () => new McpServer({ name: 't', version: '1' }),
+    config: { enabled: true, lan: false, host: '127.0.0.1', port: 0 },
+    authorizer: authz({ fetchImpl: fakeFetch() }),
+    logger: () => {},
+  });
+  const { port } = server.address();
+  const http = await import('node:http');
+  const req = (path, headers) => new Promise((resolve, reject) => {
+    const r = http.request({ host: '127.0.0.1', port, path, method: 'GET', headers }, (res) => {
+      let b = ''; res.on('data', (d) => { b += d; }); res.on('end', () => resolve({ status: res.statusCode, body: b }));
+    });
+    r.on('error', reject); r.end();
+  });
+  try {
+    assert.equal((await req('/mcp', { host: 'evil.com', authorization: 'Bearer tok-owner' })).status, 403);
+    assert.equal((await req('/mcp', { host: `127.0.0.1:${port}`, origin: 'https://evil.com', authorization: 'Bearer tok-owner' })).status, 403);
+    const st = await req('/lan-status', { host: `127.0.0.1:${port}` });
+    assert.equal(st.status, 200);
+    const j = JSON.parse(st.body);
+    assert.equal(j.sessions, 0);
+    assert.equal(j.port, 0);
+    assert.ok(!st.body.includes('tok-'));
+    const { lanStatus } = await import('../src/lan-server.js');
+    const ls = lanStatus();
+    assert.equal(ls.listening, true);
+    assert.equal(ls.activeSessions, 0);
+    assert.ok('owner' in ls);
+  } finally {
+    server.close();
+    server.closeAllConnections?.();
+  }
+});
+
+test('hosted bearer resolves to the LAN caller inside a LAN request, owner key outside', async () => {
+  const { runWithCaller } = await import('../src/request-context.js');
+  const { resolveHostedAccessToken } = await import('../src/hosted-mcp-client.js');
+  const url = 'https://uefnmcp.com/mcp';
+  const outside = await resolveHostedAccessToken({ url, key: 'uefn_sk_owner' });
+  assert.equal(outside.token, 'uefn_sk_owner');
+  const inside = await runWithCaller({ token: 'tok-viewer', uid: 'github:2' }, () => resolveHostedAccessToken({ url, key: 'uefn_sk_owner' }));
+  assert.equal(inside.token, 'tok-viewer');
+  assert.equal(inside.source, 'lan-caller');
+  const none = await runWithCaller({ token: '' }, () => resolveHostedAccessToken({ url, key: 'uefn_sk_owner' }));
+  assert.equal(none.ok, false);
+});

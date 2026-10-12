@@ -21,6 +21,7 @@ import {
   describeHostedStatus,
 } from './hosted-mcp-client.js';
 import { defaultTokenStorePath, oauthTokenPresent } from './hosted-mcp-oauth.js';
+import { lanStatus } from './lan-server.js';
 import { getUpdateStatus } from './client-update.js';
 import { getOnboardingStatus } from './onboarding.js';
 import {
@@ -158,6 +159,10 @@ export async function clientStatus(opts = {}) {
       note: 'Cloud grounding rides on this stdio server. Sign in once via the system browser on the first hosted call (loopback http://127.0.0.1:<ephemeral-port>/callback). HOSTED_MCP_KEY is a CI/override. Do not add a second mcpServers entry. HOSTED_MCP_URL defaults to https://uefnmcp.com/mcp. Read hosted.hint — training memory is not a substitute for list_skills / get_skill / search_hosted_kb.',
     },
     hosted: describeHostedStatus(),
+    lanMode: {
+      ...lanStatus(),
+      ownerSignedIn: hostedMcpKeyPresent() || oauthTokenPresent(),
+    },
     clientWorker: {
       workerEnvPresent: workerEnv,
       brokerUrl: process.env.BROKER_URL || null,

@@ -107,20 +107,24 @@ export function createLanAuthorizer({
 } = {}) {
   const allowCache = new Map(); // sha256(token) -> { identity, decision, at }
   let ownerCache = null; // { identity, at }
+  let ownerError = null;
 
   async function owner() {
     const t = now();
     if (ownerCache && t - ownerCache.at < allowTtlMs) return ownerCache.identity;
     const token = await ownerToken();
     if (!token) {
+      ownerError = 'not signed in';
       if (ownerCache && t - ownerCache.at < allowTtlMs + offlineGraceMs) return ownerCache.identity;
       throw new WhoamiError('this client is not signed in to uefnmcp (run any hosted tool once, or set HOSTED_MCP_KEY)');
     }
     try {
       const identity = await fetchWhoami(whoamiUrl, token, fetchImpl, timeoutMs);
       ownerCache = { identity, at: t };
+      ownerError = null;
       return identity;
     } catch (err) {
+      ownerError = err.message;
       if (err.network && ownerCache && t - ownerCache.at < allowTtlMs + offlineGraceMs) return ownerCache.identity;
       throw err;
     }
@@ -152,5 +156,75 @@ export function createLanAuthorizer({
     }
   }
 
-  return { authorize, clear: () => { allowCache.clear(); ownerCache = null; } };
+  function ownerStatus() {
+    return {
+      verified: !!ownerCache,
+      uid: ownerCache?.identity?.uid || null,
+      username: ownerCache?.identity?.username || null,
+      verifiedAt: ownerCache ? new Date(ownerCache.at).toISOString() : null,
+      lastError: ownerError,
+    };
+  }
+
+  return { authorize, ownerStatus, clear: () => { allowCache.clear(); ownerCache = null; } };
+}
+
+// ---------------------------------------------------------------------------
+// DNS-rebinding protection (Origin / Host). A browser page on a public site
+// can resolve its own hostname to this PC; it then sends that public Host and
+// Origin. We only accept loopback / private-LAN IP literals, dotless machine
+// names, and *.local / *.lan / *.home.arpa / *.internal names, plus any extra
+// names in UEFN_LAN_ALLOWED_HOSTS (comma-separated). Requests with no Origin
+// (CLI agents, curl, SDK clients) pass the Origin check.
+
+function stripPort(hostHeader) {
+  const h = String(hostHeader || '').trim().toLowerCase();
+  if (!h) return '';
+  if (h.startsWith('[')) return h.slice(1, h.indexOf(']') > 0 ? h.indexOf(']') : undefined);
+  const parts = h.split(':');
+  return parts.length === 2 ? parts[0] : h; // bare IPv6 has many colons
+}
+
+function isPrivateIpv4(h) {
+  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(h);
+  if (!m) return null;
+  const [a, b] = [Number(m[1]), Number(m[2])];
+  if ([m[1], m[2], m[3], m[4]].some((x) => Number(x) > 255)) return false;
+  return a === 127 || a === 10 || (a === 172 && b >= 16 && b <= 31)
+    || (a === 192 && b === 168) || (a === 169 && b === 254) || (a === 100 && b >= 64 && b <= 127);
+}
+
+function isPrivateIpv6(h) {
+  if (!h.includes(':')) return null;
+  if (h === '::1') return true;
+  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(h);
+  if (mapped) return isPrivateIpv4(mapped[1]) === true;
+  return /^f[cd][0-9a-f]{0,2}:/.test(h) || /^fe[89ab][0-9a-f]?:/.test(h);
+}
+
+export function isAllowedLanHostname(hostname, env = process.env) {
+  const h = stripPort(hostname).replace(/\.$/, '');
+  if (!h) return false;
+  const extra = String(env.UEFN_LAN_ALLOWED_HOSTS || '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
+  if (extra.includes(h)) return true;
+  if (h === 'localhost' || h.endsWith('.localhost')) return true;
+  const v4 = isPrivateIpv4(h);
+  if (v4 !== null) return v4;
+  const v6 = isPrivateIpv6(h);
+  if (v6 !== null) return v6;
+  if (!/^[a-z0-9.-]+$/.test(h)) return false;
+  if (!h.includes('.')) return true; // NetBIOS / mDNS-less machine name, e.g. EDITOR-PC
+  return /\.(local|lan|home\.arpa|internal)$/.test(h);
+}
+
+/** @returns {{ ok: true } | { ok: false, reason: string }} */
+export function checkHostOrigin(headers = {}, env = process.env) {
+  const host = headers.host;
+  if (!isAllowedLanHostname(host, env)) return { ok: false, reason: `Host not allowed: ${host || '(none)'}` };
+  const origin = headers.origin;
+  if (origin === undefined || origin === '') return { ok: true };
+  let oh;
+  try { oh = new URL(String(origin)).host; } catch { return { ok: false, reason: `Origin not allowed: ${origin}` }; }
+  if (String(origin) === 'null' || !isAllowedLanHostname(oh, env)) return { ok: false, reason: `Origin not allowed: ${origin}` };
+  return { ok: true };
 }

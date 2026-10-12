@@ -7,7 +7,8 @@ import http from 'node:http';
 import { randomUUID } from 'node:crypto';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { isInitializeRequest } from '@modelcontextprotocol/sdk/types.js';
-import { bearerFrom, createLanAuthorizer, lanConfig } from './lan-auth.js';
+import { bearerFrom, checkHostOrigin, createLanAuthorizer, lanConfig } from './lan-auth.js';
+import { runWithCaller } from './request-context.js';
 
 const MAX_BODY = 8 * 1024 * 1024;
 const MAX_SESSIONS = 32;
@@ -46,12 +47,25 @@ function remoteIp(req) {
  * Build the request handler (exported for tests).
  * @param {{ createServer: () => import('@modelcontextprotocol/sdk/server/mcp.js').McpServer, authorizer: { authorize(token: string): Promise<any> }, logger?: (line: string) => void }} opts
  */
-export function createLanHandler({ createServer, authorizer, logger = log }) {
+export function createLanHandler({ createServer, authorizer, logger = log, env = process.env, status = () => ({}) }) {
   const sessions = new Map(); // sessionId -> { transport, uid }
 
   const handler = async (req, res) => {
     const ip = remoteIp(req);
     const url = new URL(req.url || '/', 'http://localhost');
+    // DNS-rebinding protection: private-LAN / localhost Host, and an Origin
+    // that is absent (CLI agents) or itself private-LAN / localhost.
+    const ho = checkHostOrigin(req.headers, env);
+    if (!ho.ok) {
+      logger(`deny ${ip} ${ho.reason}`);
+      return sendJson(res, 403, { jsonrpc: '2.0', error: { code: -32000, message: ho.reason }, id: null });
+    }
+    // Loopback-only status for doctor.ps1 / client_status: no secrets, no auth.
+    if (url.pathname === '/lan-status' && req.method === 'GET') {
+      const loop = ip === '127.0.0.1' || ip === '::1';
+      if (!loop) return sendJson(res, 404, { error: 'not_found' });
+      return sendJson(res, 200, { ...status(), sessions: sessions.size });
+    }
     if (url.pathname.replace(/\/+$/, '') !== '/mcp') {
       return sendJson(res, 404, { error: 'not_found', message: 'uefn-mcp serves MCP at /mcp' });
     }
@@ -98,16 +112,45 @@ export function createLanHandler({ createServer, authorizer, logger = log }) {
     } else if (!verdict.cached) {
       logger(`allow ${ip} uid=${verdict.uid} ${req.method}`);
     }
-    await entry.transport.handleRequest(req, res, body);
+    // Hosted uefnmcp.com calls made while serving this request use the
+    // CALLER's bearer (request-context.js), never the editor owner's.
+    const token = bearerFrom(req.headers.authorization);
+    await runWithCaller({ token, uid: verdict.uid }, () => entry.transport.handleRequest(req, res, body));
   };
   handler.sessions = sessions;
   return handler;
 }
 
+// In-process LAN state for client_status.
+const lanState = { config: null, listening: false, handler: null, authorizer: null };
+
+/** LAN listen address, owner sign-in state and active session count. */
+export function lanStatus() {
+  const config = lanState.config || lanConfig();
+  const owner = lanState.authorizer?.ownerStatus ? lanState.authorizer.ownerStatus() : null;
+  return {
+    enabled: config.enabled,
+    lan: config.lan,
+    listening: lanState.listening,
+    listen: `${config.host}:${config.port}`,
+    url: `http://${config.lan ? '<this-pc-lan-ip>' : '127.0.0.1'}:${config.port}/mcp`,
+    owner,
+    activeSessions: lanState.handler ? lanState.handler.sessions.size : 0,
+    note: 'Bearer = caller\'s own uefnmcp key/token; hosted calls run as the caller. Plain HTTP: tokens travel in cleartext on the LAN. UEFN_LAN=0 = localhost only.',
+  };
+}
+
 /** Start the HTTP endpoint. Resolves to the server, or null when disabled or the port is taken. */
 export function startLanServer({ createServer, config = lanConfig(), authorizer = createLanAuthorizer(), logger = log, unref = true } = {}) {
+  lanState.config = config;
+  lanState.listening = false;
   if (!config.enabled) return Promise.resolve(null);
-  const handler = createLanHandler({ createServer, authorizer, logger });
+  const handler = createLanHandler({
+    createServer, authorizer, logger,
+    status: () => ({ listening: lanState.listening, host: config.host, port: config.port, lan: config.lan, url: `http://${config.host}:${config.port}/mcp`, owner: authorizer.ownerStatus ? authorizer.ownerStatus() : null }),
+  });
+  lanState.handler = handler;
+  lanState.authorizer = authorizer;
   const server = http.createServer((req, res) => {
     handler(req, res).catch((err) => {
       logger(`error ${remoteIp(req)}: ${err?.message || err}`);
@@ -125,6 +168,8 @@ export function startLanServer({ createServer, config = lanConfig(), authorizer 
       logger(`MCP endpoint http://${config.host}:${config.port}/mcp (${config.lan ? 'LAN' : 'localhost only'}; bearer = uefnmcp key/token)`);
       // Do not keep the process alive once the stdio client goes away.
       if (unref) server.unref();
+      lanState.listening = true;
+      server.on('close', () => { lanState.listening = false; });
       resolve(server);
     });
   });
