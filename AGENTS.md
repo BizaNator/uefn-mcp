@@ -383,7 +383,7 @@ nested under `skills/uefn-audio/`; the building child is nested under
 | [skills/UI](skills/UI/SKILL.md) | `UI` | Verse UI patterns |
 | [skills/uefn-asset-org](skills/uefn-asset-org/SKILL.md) | `uefn-asset-org` | Content layout / asset folders |
 | [skills/uefn-materials](skills/uefn-materials/SKILL.md) | `uefn-materials` | Materials / MI trees / transparency / mobile audit |
-| [skills/uefn-vcol-items](skills/uefn-vcol-items/SKILL.md) | `uefn-vcol-items` | MASK/vcol CreativeProp convert (`enable_toolset('materials')` then `convert_mesh_to_vcol`) |
+| [skills/uefn-vcol-items](skills/uefn-vcol-items/SKILL.md) | `uefn-vcol-items` | MASK/vcol CreativeProp convert (`enable_toolset('materials')` then `convert_mesh_to_vcol`, optional `windOnLeaves`). No hosted converter |
 | [skills/uefn-itemization](skills/uefn-itemization/SKILL.md) | `uefn-itemization` | SG custom items Beta v40.20 (playbook only) |
 | [skills/uefn-inventory](skills/uefn-inventory/SKILL.md) | `uefn-inventory` | Root/Fort hotbars / OnReceive (playbook only) |
 | [skills/uefn-custom-weapons](skills/uefn-custom-weapons/SKILL.md) | `uefn-custom-weapons` | v41 Weapon Templates / Armory (playbook only) |

@@ -281,8 +281,14 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
     assert.match(stub, /enable_toolset\("materials"\)/);
     assert.match(stub, /convert_mesh_to_vcol/);
     assert.match(stub, /CLIENT/);
-    assert.doesNotMatch(stub, /M_COB_VcolCPD_vNN/);
+    assert.match(stub, /windOnLeaves/);
+    assert.match(stub, /list_skills/);
+    assert.doesNotMatch(stub, /M_COB_VcolCPD/);
     assert.doesNotMatch(stub, /quantize=32/);
+    assert.doesNotMatch(stub, /Paint Vertex Colors/);
+    assert.ok(stub.split('\n').length < 30, 'vcol skill should stay a short stub');
+    assert.equal(read('plugins/uefnmcp/skills/uefn-vcol-items/SKILL.md'), stub);
+    assert.match(read('README.md'), /No hosted converter/);
   });
 
   it('LOOKUP ORDER routes player state / solo vs 2-player to get_skill(uefn-multiplayer-state)', () => {
