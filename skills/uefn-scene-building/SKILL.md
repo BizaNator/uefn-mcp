@@ -1,11 +1,11 @@
 ---
 name: uefn-scene-building
-description: Build a UEFN lesson/tutorial scene in the live editor (place Fortnite prefabs + devices, theme it, save, screenshot). Use for Scene Graph prefabs, scene events, and LUF transforms. Also for known issues with a custom Verse Scene Graph component, staged .verse cooks, and the 42.30 keyframed-entity camera. Building grid, piece sizes, and galleries are the child skill uefn-building.
+description: Build a UEFN lesson/tutorial scene in the live editor (place Fortnite prefabs + devices, theme it, save, screenshot). Use for Scene Graph prefabs, scene events, and LUF transforms, and the 42.30 client OnReceive change (ignored and logged). Also for known issues with a custom Verse Scene Graph component, staged .verse cooks, and the 42.30 keyframed-entity camera. Building grid, piece sizes, and galleries are the child skill uefn-building.
 ---
 
 # UEFN scene-building pipeline
 
-**When to use:** building sample maps/scenes for lessons or capstone islands in the live editor (place, theme, save, screenshot), and for Scene Graph prefab composition, scene events, and LUF transforms, or when a custom Scene Graph component, a staged Verse cook, or a keyframed camera misbehaves. Corpus/article publishing is Verse Island, not this client.
+**When to use:** building sample maps/scenes for lessons or capstone islands in the live editor (place, theme, save, screenshot), and for Scene Graph prefab composition, scene events, and LUF transforms, or when a custom Scene Graph component, a staged Verse cook, or a keyframed camera misbehaves, or when Scene Graph OnReceive no longer runs on the client. Corpus/article publishing is Verse Island, not this client.
 
 **Not for:** Fortnite building-grid metrics, piece sizes, and galleries (`get_skill('uefn-building')`). Programmatic level edits are the sibling `get_skill('uefn-level-scripting')`.
 
@@ -19,10 +19,10 @@ Playtest pawn: park the camera a few meters back and above the target (clear of 
 
 Publish a picture with `enable_toolset('scene')` then `share_screenshot` (`source=viewport`, or `source=path` for an existing `.png` / `.jpg` / `.jpeg` / `.webp` up to 10 MB). The link is public to anyone who has it and expires. `delete_shared_screenshot` removes it. Sign-in is the same hosted OAuth as `search_hosted_kb` (a `uefn_sk_*` key is CI-only). This client does not hold R2 or Cloudflare credentials. `take_screenshot` still returns the image inline and does not publish it.
 
-Before inventing SG custom items (Beta v40.20) → `get_skill('uefn-itemization')`. Custom weapons / Armory → `get_skill('uefn-custom-weapons')`. Inventory / hotbars → `get_skill('uefn-inventory')`.
+Before inventing SG custom items (Beta v40.20) → `get_skill('uefn-itemization')`. Custom weapons / Armory / `held_item_template` → `get_skill('uefn-custom-weapons')`. Inventory / hotbars → `get_skill('uefn-inventory')`.
 
 **Known issue (FORT-1149996, To Do):** A custom Verse Scene Graph component pulls the whole compiled Verse binary into live memory.
 
 **Known issue:** Cooking `/ExampleProject` fails when many `.verse` files are staged (`candidate_handler_too_many_staged_files`).
 
-**42.30 camera (FORT-1164690, Ready for QA as of 2026-10-05):** A camera on a keyframed entity renders about one frame behind the mesh. Regression from 42.20.
+**42.30 camera (FORT-1164690, Ready for QA as of 2026-10-05):** A camera on a keyframed entity renders about one frame behind the mesh. Regression from 42.20. **42.30 OnReceive:** Scene Graph OnReceive on the client is ignored and logged (no crash). Rework any setup that depended on that client invocation. Inventory hop: `get_skill('uefn-inventory')`.
