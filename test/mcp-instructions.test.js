@@ -201,8 +201,9 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
     assert.match(stub, /get_skill\('uefn-materials'\)/);
     assert.match(stub, /When to use/);
     assert.match(stub, /Material Instance|MI trees|mobile material audit/);
-    assert.match(stub, /get_skill\('uefn-vcol-items'\)/);
+    assert.match(stub, /skills\/uefn-vcol-items/);
     assert.match(stub, /convert_mesh_to_vcol/);
+    assert.match(stub, /No hosted converter/);
   });
 
   it('LOOKUP ORDER routes itemization / inventory / custom-weapons to hosted get_skill (playbook only)', () => {
@@ -261,28 +262,42 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
     assert.match(weapons, /get_skill\('uefn-inventory'\)/);
   });
 
-  it('LOOKUP ORDER routes MASK/vcol CreativeProp convert to get_skill(uefn-vcol-items)', () => {
-    assert.match(serverJs, /get_skill\('uefn-vcol-items'\)/);
+  it('LOOKUP ORDER routes MASK/vcol CreativeProp convert to the local skill', () => {
+    assert.match(serverJs, /skills\/uefn-vcol-items/);
+    assert.match(serverJs, /no hosted converter/i);
     assert.match(serverJs, /Before inventing MASK\/vcol CreativeProp convert/);
     assert.match(serverJs, /convert_mesh_to_vcol/);
+    assert.doesNotMatch(serverJs, /get_skill\('uefn-vcol-items'\)/);
 
     const agents = read('AGENTS.md');
-    assert.match(agents, /get_skill\('uefn-vcol-items'\)/);
+    assert.match(agents, /skills\/uefn-vcol-items/);
+    assert.match(agents, /no hosted converter/i);
     assert.match(agents, /Before inventing MASK\/vcol CreativeProp convert/);
     assert.match(agents, /convert_mesh_to_vcol/);
+    assert.doesNotMatch(agents, /get_skill\('uefn-vcol-items'\)/);
 
     const connect = read('scripts/print-mcp-config.mjs');
-    assert.match(connect, /get_skill\('uefn-vcol-items'\)/);
+    assert.match(connect, /skills\/uefn-vcol-items/);
+    assert.match(connect, /no hosted converter/i);
     assert.match(connect, /Before inventing MASK\/vcol CreativeProp convert/);
 
-    const stub = read('skills/uefn-vcol-items/SKILL.md');
-    assert.match(stub, /get_skill\('uefn-vcol-items'\)/);
-    assert.match(stub, /When to use/);
-    assert.match(stub, /enable_toolset\("materials"\)/);
-    assert.match(stub, /convert_mesh_to_vcol/);
-    assert.match(stub, /CLIENT/);
-    assert.doesNotMatch(stub, /M_COB_VcolCPD_vNN/);
-    assert.doesNotMatch(stub, /quantize=32/);
+    const playbook = read('skills/uefn-vcol-items/SKILL.md');
+    assert.match(playbook, /When to use/);
+    assert.match(playbook, /enable_toolset\("materials"\)/);
+    assert.match(playbook, /convert_mesh_to_vcol/);
+    assert.match(playbook, /CLIENT/);
+    assert.match(playbook, /windOnLeaves/);
+    assert.match(playbook, /R = Primary/);
+    assert.match(playbook, /CreativeProp/);
+    assert.match(playbook, /Never assign the Material graph/);
+    assert.match(playbook, /Paint Vertex Colors/);
+    assert.match(playbook, /## Project-specific assets/);
+    assert.match(playbook, /Not the default recipe/);
+    assert.doesNotMatch(playbook, /get_skill\('uefn-vcol-items'\)/);
+    assert.doesNotMatch(playbook, /\/MyIsland\//);
+    assert.doesNotMatch(playbook, /TreesPine|TreesDead|TreesFall|FOLIAGE\.md|MF_COB_|M_COB_VcolFoliage/);
+    const call = playbook.slice(playbook.indexOf('## Call'), playbook.indexOf('## Paint'));
+    assert.doesNotMatch(call, /_COB_|CityOfBrains/);
   });
 
   it('LOOKUP ORDER routes player state / solo vs 2-player to get_skill(uefn-multiplayer-state)', () => {
@@ -463,7 +478,6 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
       ['skills/UI/SKILL.md', 'UI'],
       ['skills/uefn-asset-org/SKILL.md', 'uefn-asset-org'],
       ['skills/uefn-materials/SKILL.md', 'uefn-materials'],
-      ['skills/uefn-vcol-items/SKILL.md', 'uefn-vcol-items'],
       ['skills/uefn-itemization/SKILL.md', 'uefn-itemization'],
       ['skills/uefn-inventory/SKILL.md', 'uefn-inventory'],
       ['skills/uefn-custom-weapons/SKILL.md', 'uefn-custom-weapons'],
@@ -617,6 +631,7 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
       'skills/uefn-mcp-setup/SKILL.md',
       'skills/uefn-digest-search/SKILL.md',
       'skills/uefn-extend-tools/SKILL.md',
+      'skills/uefn-vcol-items/SKILL.md',
     ]) {
       const text = read(rel);
       if (rel === 'skills/uefn-mcp-setup/SKILL.md') {

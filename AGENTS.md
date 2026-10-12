@@ -313,7 +313,7 @@ Before placing modular architecture (grid, piece sizes, galleries) → `get_skil
 Before inventing asset names or Content folder paths → `get_skill('uefn-asset-org')`.
 Before inventing materials / MI trees / transparency / mobile material audit → `get_skill('uefn-materials')`.
 Before inventing UEFN audio → `get_skill('uefn-audio')` and the child pointer (`get_skill('uefn-audio-metasound')`, `get_skill('uefn-audio-attenuation')`, `get_skill('uefn-audio-mixer')`, `get_skill('uefn-audio-clips')`, `get_skill('uefn-audio-patchwork')`, `get_skill('uefn-audio-sync')`, `get_skill('uefn-audio-optimize')`, `get_skill('uefn-audio-midi')`). Preset repair in the editor uses `skills/uefn-audio/uefn-audio-metasound/scripts/preset_audio.py`. Shrink, measure loudness, or transcribe a file with `enable_toolset('audio')` then `optimize_audio` / `measure_audio_loudness` / `audio_to_midi`.
-Before inventing MASK/vcol CreativeProp convert → `get_skill('uefn-vcol-items')` / local `convert_mesh_to_vcol`.
+Before inventing MASK/vcol CreativeProp convert → local skill `skills/uefn-vcol-items` (no hosted converter) then `enable_toolset('materials')` / `convert_mesh_to_vcol`.
 Before inventing Scene Graph custom items (Beta v40.20) → `get_skill('uefn-itemization')` (playbook only; not MASK/vcol).
 Before inventing inventory / root/Fort hotbars / OnReceive → `get_skill('uefn-inventory')` (playbook only).
 Before inventing custom weapons / v41 Weapon Templates / Armory → `get_skill('uefn-custom-weapons')` (playbook only).
@@ -369,6 +369,7 @@ nested under `skills/uefn-audio/`; the building child is nested under
 | [skills/uefn-digest-search](skills/uefn-digest-search/SKILL.md) | Local SQLite + SQL; hosted vector via OAuth |
 | [skills/uefn-extend-tools](skills/uefn-extend-tools/SKILL.md) | Add a CLIENT MCP tool |
 | [skills/scene-graph-author](skills/scene-graph-author/SKILL.md) | Scene Graph entities + prefab from a spec (`author_scene_graph_entities`, scene toolset). Per-instance material overrides: plain JSON only; no material-asset serializer. |
+| [skills/uefn-vcol-items](skills/uefn-vcol-items/SKILL.md) | MASK/vcol CreativeProp convert in the live editor (`enable_toolset('materials')` then `convert_mesh_to_vcol`). No hosted converter |
 
 **Hosted** (stub only — `call_hosted_mcp` `list_skills` / `get_skill('<id>')`):
 
@@ -383,7 +384,6 @@ nested under `skills/uefn-audio/`; the building child is nested under
 | [skills/UI](skills/UI/SKILL.md) | `UI` | Verse UI patterns |
 | [skills/uefn-asset-org](skills/uefn-asset-org/SKILL.md) | `uefn-asset-org` | Content layout / asset folders |
 | [skills/uefn-materials](skills/uefn-materials/SKILL.md) | `uefn-materials` | Materials / MI trees / transparency / mobile audit |
-| [skills/uefn-vcol-items](skills/uefn-vcol-items/SKILL.md) | `uefn-vcol-items` | MASK/vcol CreativeProp convert (`enable_toolset('materials')` then `convert_mesh_to_vcol`) |
 | [skills/uefn-itemization](skills/uefn-itemization/SKILL.md) | `uefn-itemization` | SG custom items Beta v40.20 (playbook only) |
 | [skills/uefn-inventory](skills/uefn-inventory/SKILL.md) | `uefn-inventory` | Root/Fort hotbars / OnReceive (playbook only) |
 | [skills/uefn-custom-weapons](skills/uefn-custom-weapons/SKILL.md) | `uefn-custom-weapons` | v41 Weapon Templates / Armory (playbook only) |
