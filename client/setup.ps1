@@ -510,7 +510,7 @@ if ($wantTask) {
 # ---------------------------------------------------------------------------
 Step "LAN endpoint firewall rule (TCP $LanPort, Private profile, LocalSubnet)"
 $fwName = 'uefn-mcp LAN (TCP ' + $LanPort + ')'
-$fwCmd = "New-NetFirewallRule -DisplayName '" + $fwName + "' -Direction Inbound -Protocol TCP -LocalPort " + $LanPort + " -Action Allow -Profile Private -RemoteAddress LocalSubnet"
+$fwCmd = "New-NetFirewallRule -DisplayName '" + $fwName + "' -Direction Inbound -Protocol TCP -LocalPort " + $LanPort + " -Action Allow -Profile Private -RemoteAddress LocalSubnet,100.64.0.0/10"
 if ($SkipLanFirewall) {
   Info "skipped (-SkipLanFirewall). LAN agents cannot reach :$LanPort until a rule exists."
 } elseif (-not (Get-Command New-NetFirewallRule -ErrorAction SilentlyContinue)) {
@@ -523,7 +523,7 @@ if ($SkipLanFirewall) {
   } elseif (-not $isAdmin) {
     Warn "not elevated; run once in an admin PowerShell: $fwCmd"
   } elseif ($PSCmdlet.ShouldProcess($fwName, 'New-NetFirewallRule')) {
-    New-NetFirewallRule -DisplayName $fwName -Direction Inbound -Protocol TCP -LocalPort $LanPort -Action Allow -Profile Private -RemoteAddress LocalSubnet | Out-Null
+    New-NetFirewallRule -DisplayName $fwName -Direction Inbound -Protocol TCP -LocalPort $LanPort -Action Allow -Profile Private -RemoteAddress LocalSubnet,100.64.0.0/10 | Out-Null
     Ok "firewall rule '$fwName' (Private profile, LocalSubnet only)"
   } else {
     Info "(WhatIf) would: $fwCmd"
