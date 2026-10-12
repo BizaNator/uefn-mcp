@@ -261,6 +261,67 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
     assert.match(weapons, /get_skill\('uefn-inventory'\)/);
   });
 
+  it('42.30 hosted expansions stay short pointers on existing parent skills', () => {
+    const weapons = read('skills/uefn-custom-weapons/SKILL.md');
+    assert.match(weapons, /held_item_template/);
+    assert.match(weapons, /\/ExampleProject/);
+    assert.match(weapons, /42\.30/);
+
+    const pitfalls = read('skills/uefn-verse-pitfalls/SKILL.md');
+    assert.match(pitfalls, /fort_template_ability/);
+    assert.match(pitfalls, /\[\]fort_target_affiliation/);
+    assert.match(pitfalls, /Neutral/);
+    assert.match(pitfalls, /Fort_ability_animation_element_span/);
+    assert.match(pitfalls, /AnimationSequence/);
+    assert.match(pitfalls, /play_animation_layer/);
+    assert.match(pitfalls, /fort_ability_status_effect_removal_point/);
+    assert.match(pitfalls, /no Verse context is required/);
+
+    const ui = read('skills/UI/SKILL.md');
+    assert.match(ui, /Fortnite\.com\/Marketplace/);
+    assert.match(ui, /\/UnrealEngine\.com\/Marketplace/);
+    assert.match(ui, /using \{\/UnrealEngine\.com\}/);
+    assert.match(ui, /\/ExampleProject/);
+
+    const inventory = read('skills/uefn-inventory/SKILL.md');
+    const scene = read('skills/uefn-scene-building/SKILL.md');
+    for (const text of [inventory, scene]) {
+      assert.match(text, /OnReceive/);
+      assert.match(text, /ignored and logged/);
+      assert.match(text, /no crash/);
+      assert.match(text, /42\.30/);
+    }
+    assert.match(inventory, /get_skill\('uefn-scene-building'\)/);
+    assert.match(scene, /get_skill\('uefn-inventory'\)/);
+
+    const epic = read('skills/epic-valkyrie-mcp/SKILL.md');
+    assert.match(epic, /Verse event field/);
+    assert.match(epic, /UMG/);
+    assert.match(epic, /no longer stall MCP/);
+
+    const named = /CityOfBrains|Carnival|VehicleSystem|CL7839/i;
+    for (const rel of [
+      'skills/uefn-custom-weapons/SKILL.md',
+      'skills/uefn-verse-pitfalls/SKILL.md',
+      'skills/UI/SKILL.md',
+      'skills/uefn-inventory/SKILL.md',
+      'skills/uefn-scene-building/SKILL.md',
+      'skills/epic-valkyrie-mcp/SKILL.md',
+    ]) {
+      assert.doesNotMatch(read(rel), named, rel);
+    }
+
+    for (const rel of ['src/server.js', 'AGENTS.md', 'scripts/print-mcp-config.mjs']) {
+      const text = read(rel);
+      assert.match(text, /held_item_template/);
+      assert.match(text, /42\.30 ability compile breaks/);
+      assert.match(text, /Fortnite\.com\/Marketplace/);
+      assert.match(text, /\/UnrealEngine\.com\/Marketplace/);
+      assert.match(text, /client Scene Graph OnReceive is ignored and logged/);
+      assert.match(text, /Verse event fields on UMG/);
+    }
+  });
+
   it('LOOKUP ORDER routes MASK/vcol CreativeProp convert to get_skill(uefn-vcol-items)', () => {
     assert.match(serverJs, /get_skill\('uefn-vcol-items'\)/);
     assert.match(serverJs, /Before inventing MASK\/vcol CreativeProp convert/);
