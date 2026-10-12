@@ -167,12 +167,13 @@ If OAuth is not live yet (hosted discovery returns 503 / `OAUTH_KV` missing), ho
 
 Cloud-only (no UEFN, connect the MCP client straight to `https://uefnmcp.com/mcp`) is optional/advanced — you lose compile and editor tools.
 
-**This process does not serve MCP over the network.** `index.js` is stdio only
-(`StdioServerTransport`). Streamable HTTP in this repo is the *client* to
-uefnmcp.com. A Streamable HTTP **server** for compile-farm / multi-agent LAN
-access is the intended design and is **not implemented** — do not silently
-start SSE. Until it exists, SSH-forward the editor loopback ports
-([docs/REMOTE-EDITOR-OVER-SSH.md](docs/REMOTE-EDITOR-OVER-SSH.md)).
+**Desktop MCP is still stdio** (`index.js` → `StdioServerTransport`). Streamable
+HTTP in this repo is (1) the *client* to uefnmcp.com and (2) an authenticated
+**LAN server** on `http://<editor-pc>:8767/mcp` (`src/lan-server.js`) — see
+[LAN mode](#lan-mode-drive-the-editor-from-another-machine). Do not silently
+start SSE. SSH-forward of editor loopback ports
+([docs/REMOTE-EDITOR-OVER-SSH.md](docs/REMOTE-EDITOR-OVER-SSH.md)) remains an
+alternative for non-LAN remotes.
 
 Do **not** import Vectorize into this process.
 
@@ -230,7 +231,7 @@ The stdio server also serves MCP over Streamable HTTP so agents on your LAN can 
 - **Auth:** every request needs `Authorization: Bearer <token>`, where the token is the caller's own **uefnmcp API key** (`uefn_sk_…`, from the uefnmcp.com portal) or the **OAuth access token** it already uses for `https://uefnmcp.com/mcp`. The client checks it with `GET https://uefnmcp.com/mcp/whoami` and allows the caller if it is the account signed in on this client (`HOSTED_MCP_KEY` or the stored OAuth sign-in), or **any member of a uefnmcp studio that account belongs to, viewers included**. Everything else gets `401`. Allowed results are cached for 10 minutes, with a 1-hour grace if uefnmcp.com is unreachable.
 - **Who is calling:** each new session and each denied request is logged to stderr as `[uefn-mcp lan] … <ip> uid=<uid>`. Tokens are never logged.
 - **Ports:** only the authenticated MCP endpoint is on the LAN. The raw Python relays (`:8765`, `:8766`), the Verse Workflow Server (`:1962`) and Epic's MCP (`:8010`) stay on `127.0.0.1`.
-- **Firewall:** `client\setup.ps1` adds an inbound rule for TCP 8767 on the **Private** profile, `RemoteAddress LocalSubnet` (run it elevated, or it prints the command; `-SkipLanFirewall` to skip, `-LanPort` to change). The rule only opens the port on networks Windows classes as **Private**; if a public Wi-Fi network is marked Private, the port is open there too, so check the network profile or set `UEFN_LAN=0` when travelling.
+- **Firewall:** `client\setup.ps1` adds an inbound rule for TCP 8767 on the **Private** profile, `RemoteAddress LocalSubnet,100.64.0.0/10` (LAN plus Tailscale CGNAT peers; run it elevated, or it prints the command; `-SkipLanFirewall` to skip, `-LanPort` to change). The rule only opens the port on networks Windows classes as **Private**; if a public Wi-Fi network is marked Private, the port is open there too, so check the network profile or set `UEFN_LAN=0` when travelling.
 - **Cleartext:** the LAN endpoint is plain HTTP, so bearer tokens (uefnmcp keys / OAuth tokens) travel unencrypted on the LAN. Use it only on networks you trust.
 - **Hosted calls run as the caller:** uefnmcp.com calls made in a LAN session (hosted KB, skills, compile_check, share_screenshot) use the caller's own token, never the editor owner's. Editor tools (Python relay, cu_*, compile) run locally on the editor PC.
 - **DNS-rebinding guard:** requests must use a localhost / private-LAN IP, a dotless machine name or a `.local`/`.lan`/`.home.arpa`/`.internal` Host; a browser Origin must match the same rule (no Origin is fine). Extra names: `UEFN_LAN_ALLOWED_HOSTS=name1,name2`.

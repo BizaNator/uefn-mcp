@@ -329,7 +329,7 @@ The stdio server also serves MCP over Streamable HTTP so agents on your LAN can 
 - **Auth:** every request needs `Authorization: Bearer <token>`, where the token is the caller's own **uefnmcp API key** (`uefn_sk_…`, from the uefnmcp.com portal) or the **OAuth access token** it already uses for `https://uefnmcp.com/mcp`. The client checks it with `GET https://uefnmcp.com/mcp/whoami` and allows the caller if it is the account signed in on this client (`HOSTED_MCP_KEY` or the stored OAuth sign-in), or **any member of a uefnmcp studio that account belongs to, viewers included**. Everything else gets `401`. Allowed results are cached for 10 minutes, with a 1-hour grace if uefnmcp.com is unreachable.
 - **Who is calling:** each new session and each denied request is logged to stderr as `[uefn-mcp lan] … <ip> uid=<uid>`. Tokens are never logged.
 - **Ports:** only the authenticated MCP endpoint is on the LAN. The raw Python relays (`:8765`, `:8766`), the Verse Workflow Server (`:1962`) and Epic's MCP (`:8010`) stay on `127.0.0.1`.
-- **Firewall:** `client\setup.ps1` adds an inbound rule for TCP 8767 on the **Private** profile, `RemoteAddress LocalSubnet` (run it elevated, or it prints the command; `-SkipLanFirewall` to skip, `-LanPort` to change). The rule only opens the port on networks Windows classes as **Private**; if a public Wi-Fi network is marked Private, the port is open there too, so check the network profile or set `UEFN_LAN=0` when travelling.
+- **Firewall:** `client\setup.ps1` adds an inbound rule for TCP 8767 on the **Private** profile, `RemoteAddress LocalSubnet,100.64.0.0/10` (LAN plus Tailscale CGNAT peers; run it elevated, or it prints the command; `-SkipLanFirewall` to skip, `-LanPort` to change). The rule only opens the port on networks Windows classes as **Private**; if a public Wi-Fi network is marked Private, the port is open there too, so check the network profile or set `UEFN_LAN=0` when travelling.
 - **Cleartext:** the LAN endpoint is plain HTTP, so bearer tokens (uefnmcp keys / OAuth tokens) travel unencrypted on the LAN. Use it only on networks you trust.
 - **Hosted calls run as the caller:** uefnmcp.com calls made in a LAN session (hosted KB, skills, compile_check, share_screenshot) use the caller's own token, never the editor owner's. Editor tools (Python relay, cu_*, compile) run locally on the editor PC.
 - **DNS-rebinding guard:** requests must use a localhost / private-LAN IP, a dotless machine name or a `.local`/`.lan`/`.home.arpa`/`.internal` Host; a browser Origin must match the same rule (no Origin is fine). Extra names: `UEFN_LAN_ALLOWED_HOSTS=name1,name2`.
@@ -411,12 +411,13 @@ site one-liner is the recovery path (fresh download).
 Optional daily task (never ONSTART, never default): `install.ps1 -RegisterDailyUpdate`.
 
 ## Notes
-- Remote agents: do **not** silently start an SSE server. This package's MCP listen
-  path is **stdio only** (`index.js` → `StdioServerTransport`). Hosted KB is a
-  Streamable HTTP *client* to `https://uefnmcp.com/mcp`. A Streamable HTTP **server**
-  mode for LAN multi-agent access is the intended design and is **not implemented**
-  — until it exists, SSH-forward the loopback ports
-  (`docs/REMOTE-EDITOR-OVER-SSH.md`) and keep stdio on the agent host.
+- Desktop agents still connect over **stdio** (`index.js` → `StdioServerTransport`).
+  Hosted KB is a Streamable HTTP *client* to `https://uefnmcp.com/mcp`. This same
+  process also serves authenticated Streamable HTTP for **LAN mode** on
+  `http://<editor-pc>:8767/mcp` (`src/lan-server.js` / `src/lan-auth.js`) — see
+  [§7 LAN mode](#7-lan-mode-let-other-machines-agents-drive-this-editor). Do **not**
+  silently start an SSE server. SSH-forward of loopback ports
+  (`docs/REMOTE-EDITOR-OVER-SSH.md`) remains an alternative for non-LAN remotes.
 - Scheduled tasks: default install creates **none**. Opt in with
   `setup.ps1 -RegisterWatchdog`, `provision_worker.cmd /registerstartup`,
   or `install.ps1 -RegisterDailyUpdate` (`UEFN-MCP-Update`, daily, not ONSTART).

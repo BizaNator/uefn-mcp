@@ -131,15 +131,15 @@ HOSTED_MCP_URL  (default https://uefnmcp.com/mcp)
 |------|-----------|--------|
 | Desktop MCP (Cursor / Claude → this repo) | **stdio** (`StdioServerTransport` in `index.js`) | Implemented. Default. Loopback-only editor channels (`:1962` / `:8765` / `:8766`). |
 | This repo → hosted KB | **Streamable HTTP MCP client** (`src/hosted-mcp-client.js`) | Implemented. Accepts JSON or `text/event-stream` *responses*. |
-| This repo as a network MCP server | Streamable HTTP **server** | **Not implemented.** `index.js` has no HTTP/SSE listen path. |
-| Silent SSE server for multi-agent LAN | SSE | **Not implemented and not desired.** |
+| This repo as a network MCP server (LAN) | Streamable HTTP **server** on `:8767` | **Implemented** (`src/lan-server.js` / `src/lan-auth.js`). Bearer = caller's uefnmcp key/OAuth; owner + studio members. Opt out: `UEFN_LAN=0` / `UEFN_MCP_HTTP=0`. |
+| Silent SSE server (unauthenticated) | SSE | **Not implemented and not desired.** |
 
-**Intended design if a compile-farm or other agents need network MCP:** add an
-explicit Streamable HTTP server mode (opt-in, bind/auth documented) — not a
-silent SSE listener, and not scheduled-task auto-start. Until that exists,
-remote editor access is SSH-forward the three loopback ports
-([docs/REMOTE-EDITOR-OVER-SSH.md](docs/REMOTE-EDITOR-OVER-SSH.md)) and keep
-stdio on the agent host.
+LAN mode is the authenticated network MCP path (Private-profile firewall;
+`RemoteAddress LocalSubnet,100.64.0.0/10` for Tailscale peers). SSH-forward of
+the three loopback ports
+([docs/REMOTE-EDITOR-OVER-SSH.md](docs/REMOTE-EDITOR-OVER-SSH.md)) remains an
+alternative for non-LAN remotes. Do not add a silent SSE listener or
+scheduled-task auto-start for MCP.
 
 Do **not** add a second `mcpServers` remote entry for `uefnmcp.com`. Cloud
 grounding rides on this same stdio process. Official Epic/Valkyrie MCP is a
@@ -457,7 +457,7 @@ skills/                  client agent skills only
 - Add a second remote `mcpServers` entry for uefnmcp.com.
 - Implement Vectorize, metering, Discord OpenAuth issuer, or Workers here.
 - Ship hosted/server skills or corpus dumps in this package.
-- Claim this process already serves Streamable HTTP / SSE to the LAN.
+- Claim unauthenticated LAN / silent SSE. Authenticated LAN Streamable HTTP on `:8767` is real — document auth + firewall correctly.
 - Drop imported assets at the island root — only under `Content`.
 - Import assets into `Content\Verse` — that folder is Verse source, not a dump
   for props/UMG/uassets.
