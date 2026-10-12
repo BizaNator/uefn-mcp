@@ -164,6 +164,7 @@ The installer is **idempotent** (safe to re-run). It:
 9. Prints a "what's armed" summary.
 
 ### Useful flags
+
 | Flag | Effect |
 |------|--------|
 | `-PipelineRoot <path>` | Where the watchdog + its log land (default: parent-of-parent of ProjectPath). Runtime scripts no longer depend on this. |
@@ -173,6 +174,7 @@ The installer is **idempotent** (safe to re-run). It:
 | `-EpicMcpUrl` | Epic/Valkyrie HTTP URL written as `uefn-epic` (default `http://127.0.0.1:8010/mcp`). |
 | `-SkipNpm` / `-SkipTask` | Skip node deps / the scheduled task (`-SkipTask` is the default after VISL-440). |
 | `-RegisterWatchdog` / `-RegisterStartupTask` / `-HeadlessWorker` | Opt-in: register `UEFN-Watchdog` (every 3 min). |
+| `-LanPort` / `-SkipLanFirewall` | LAN endpoint port (default `8767`) / skip its Windows firewall rule (Private profile, LocalSubnet). |
 | `-WhatIf` | Dry run — prints every action, changes nothing. |
 
 Default `EditorExe` (standard install):
@@ -345,10 +347,10 @@ fault.
 ## uefn-mcp env vars
 Register uefn-mcp as **one stdio** MCP server (`node <repo>\index.js`) on the **same box as UEFN**.
 The bootstrap default `<repo>` is `%LOCALAPPDATA%\uefn-mcp`.
-This process does **not** listen for Streamable HTTP or SSE — `index.js` is stdio only.
-Hosted KB is a Streamable HTTP *client* to `https://uefnmcp.com/mcp`. A LAN HTTP MCP
-server for other agents is the intended compile-farm design and is **not implemented**;
-until it is, SSH-forward the loopback ports (`docs/REMOTE-EDITOR-OVER-SSH.md`).
+The same process also serves **LAN mode**: Streamable HTTP MCP at `http://<this-pc>:8767/mcp`,
+authenticated with the caller's uefnmcp API key or OAuth token (owner + studio members only; see
+below). Hosted KB is a Streamable HTTP *client* to `https://uefnmcp.com/mcp`. Off-LAN, use SSH
+(`docs/REMOTE-EDITOR-OVER-SSH.md`).
 Cloud grounding is included in this stdio process — do **not** add a second `mcpServers` remote
 entry for uefnmcp.com. Defaults match this setup; override only for non-default ports/paths:
 
@@ -362,6 +364,8 @@ entry for uefnmcp.com. Defaults match this setup; override only for non-default 
 | `VERSE_WORKFLOW_HOST` / `VERSE_WORKFLOW_PORT` | `127.0.0.1` / `1962` | Verse build server |
 | `UEFN_RELAY_HOST` / `UEFN_RELAY_PORT` | `127.0.0.1` / `8765` | in-editor Python relay |
 | `CU_BRIDGE_HOST` / `CU_BRIDGE_PORT` | `127.0.0.1` / `8766` | Computer-Use bridge |
+| `UEFN_LAN` / `UEFN_LAN_PORT` | `1` / `8767` | LAN HTTP MCP endpoint; `UEFN_LAN=0` = `127.0.0.1` only |
+| `UEFN_MCP_HTTP` | `1` | `0` = no HTTP endpoint (stdio only) |
 | `UEFN_LOG_DIR` / `FORTNITE_LOG_DIR` | `%LOCALAPPDATA%\…\Saved\Logs` | log scan roots |
 
 **Sign in once** on the first hosted call — the system browser opens for Discord/OpenAuth.
@@ -377,6 +381,39 @@ Overrides honored by `init_unreal.py` — all optional, the in-project copies ar
 | `UEFN_CU_BRIDGE` | Absolute path to `uefn_cu_bridge.py`. Wins over the in-project copy. |
 | `UEFN_PIPELINE_ROOT` | Directory searched **last** for both scripts (the `-SharedScripts` mirror). Defaults to the legacy `A:\UEFNPipeline`. |
 | `UEFN_CU_PYTHONW` | Force a specific `pythonw.exe` for the bridge. |
+
+### LAN mode: drive the editor from another machine
+
+The stdio server also serves MCP over Streamable HTTP so agents on your LAN can drive the editor without SSH.
+
+- **URL:** `http://<editor-pc>:8767/mcp` (bound to `0.0.0.0`, on by default).
+- **Auth:** every request needs `Authorization: Bearer <token>`, where the token is the caller's own **uefnmcp API key** (`uefn_sk_…`, from the uefnmcp.com portal) or the **OAuth access token** it already uses for `https://uefnmcp.com/mcp`. The client checks it with `GET https://uefnmcp.com/mcp/whoami` and allows the caller if it is the account signed in on this client (`HOSTED_MCP_KEY` or the stored OAuth sign-in), or **any member of a uefnmcp studio that account belongs to, viewers included**. Everything else gets `401`. Allowed results are cached for 10 minutes, with a 1-hour grace if uefnmcp.com is unreachable.
+- **Who is calling:** each new session and each denied request is logged to stderr as `[uefn-mcp lan] … <ip> uid=<uid>`. Tokens are never logged.
+- **Ports:** only the authenticated MCP endpoint is on the LAN. The raw Python relays (`:8765`, `:8766`), the Verse Workflow Server (`:1962`) and Epic's MCP (`:8010`) stay on `127.0.0.1`.
+- **Firewall:** `client\setup.ps1` adds an inbound rule for TCP 8767 on the **Private** profile, `RemoteAddress LocalSubnet` (run it elevated, or it prints the command; `-SkipLanFirewall` to skip, `-LanPort` to change). Public Wi-Fi is not opened.
+- **Opt out:** `UEFN_LAN=0` binds `127.0.0.1` only; `UEFN_MCP_HTTP=0` turns the HTTP endpoint off. `UEFN_LAN_PORT` changes the port. Only one stdio process can own the port; later ones log that the port is in use and stay stdio-only.
+- **Requirement:** the editor PC's client must be signed in to uefnmcp (run any hosted tool once, or set `HOSTED_MCP_KEY`), so it knows whose studio to admit.
+
+Connect from a LAN agent (Claude Code example):
+
+```bash
+claude mcp add --transport http uefn-lan http://<editor-pc>:8767/mcp \
+  --header "Authorization: Bearer $UEFNMCP_KEY"
+```
+
+Generic `.mcp.json` / Cursor entry:
+
+```json
+{
+  "mcpServers": {
+    "uefn-lan": {
+      "type": "http",
+      "url": "http://<editor-pc>:8767/mcp",
+      "headers": { "Authorization": "Bearer ${UEFNMCP_KEY}" }
+    }
+  }
+}
+```
 
 ## Manual fallback (if Python-at-startup is off)
 
