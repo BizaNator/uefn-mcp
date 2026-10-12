@@ -5,10 +5,10 @@
 //  1. Syntax of all JS source files (node --check).
 //  2. All expected tools are registered (in-process via InMemoryTransport).
 //  3. Optionally pings the relay (:8765), CU bridge (:8766), and Verse Workflow
-//     Server (:1962) — skipped gracefully when HYDRA is offline.
+//     Server (:1962) — skipped gracefully when the editor is offline.
 //
 // Usage:
-//   node scripts/smoke.js           # full check (pings skip if HYDRA is offline)
+//   node scripts/smoke.js           # full check (pings skip if the editor is offline)
 //   node scripts/smoke.js --no-ping # syntax + tool registration only
 //   npm test                        # same as `node scripts/smoke.js`
 //
@@ -191,7 +191,7 @@ try {
   fail('tool registration setup', err.message);
 }
 
-// ── 3. Connectivity pings (non-fatal when HYDRA is offline) ──────────────────
+// ── 3. Connectivity pings (non-fatal when the editor is offline) ──────────────────
 console.log('\n[3/3] Connectivity pings');
 
 if (noPing) {
@@ -222,7 +222,7 @@ if (noPing) {
     if (result === 'open') {
       ok(`${label} — reachable`);
     } else {
-      skip(label, `${result} (HYDRA offline — expected in CI/dev)`);
+      skip(label, `${result} (editor offline — expected in CI/dev)`);
     }
   }
 }

@@ -231,7 +231,7 @@ describe('scrub + zip exclusion', () => {
   });
 });
 
-function mockVerifyOk(digestVersion = 'hydra-42.10-test') {
+function mockVerifyOk(digestVersion = 'test-42.10-test') {
   return {
     ok: true,
     remote: true,
@@ -258,7 +258,7 @@ function mockVerifyReject(overrides = {}) {
     remote: true,
     tool: 'verify_verse_calls',
     result: {
-      digest_version: 'hydra-42.10-test',
+      digest_version: 'test-42.10-test',
       results: [{
         path: 'Content/Verse/demo_device.verse',
         status: 'misuse',
@@ -428,7 +428,7 @@ describe('verify_verse_calls hard-gate', () => {
         callHostedMcp: async (tool, args) => {
           assert.equal(tool, 'verify_verse_calls');
           assert.equal(args.uefn_version, '42.10');
-          return mockVerifyOk('hydra-42.10-pass');
+          return mockVerifyOk('test-42.10-pass');
         },
       });
       assert.equal(result.ok, true, result.error);
@@ -436,10 +436,10 @@ describe('verify_verse_calls hard-gate', () => {
       assert.equal(result.hard_gate.skipped, false);
       assert.equal(result.hard_gate.blocked, false);
       assert.equal(result.hard_gate.ok, true);
-      assert.equal(result.hard_gate.digest_version, 'hydra-42.10-pass');
+      assert.equal(result.hard_gate.digest_version, 'test-42.10-pass');
       assert.equal(
         unwrapVerifyVerseCallsPayload(result.hard_gate.remote).digest_version,
-        'hydra-42.10-pass',
+        'test-42.10-pass',
       );
     } finally {
       rmSync(parent, { recursive: true, force: true });

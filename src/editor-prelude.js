@@ -1,4 +1,4 @@
-// Copyright BrainDead Guild.
+// Copyright (c) 2026 Biloxi Studios Inc. Licensed under the MIT License.
 //
 // Shared inlined Python for live-editor relay snippets.
 // uefn_pyrelay compiles each snippet in a fresh namespace, so helpers cannot

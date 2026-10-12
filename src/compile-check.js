@@ -1,4 +1,4 @@
-// Copyright BrainDead Guild.
+// Copyright (c) 2026 Biloxi Studios Inc. Licensed under the MIT License.
 //
 // compile_check (VISL-484) — the hosted compiler front end, usable with NO
 // editor on this machine. The hosted uefnmcp.com server submits the source to

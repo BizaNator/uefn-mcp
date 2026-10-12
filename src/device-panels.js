@@ -1,4 +1,4 @@
-// Copyright BrainDead Guild.
+// Copyright (c) 2026 Biloxi Studios Inc. Licensed under the MIT License.
 //
 // captureDeviceDetailsPanel — screenshot each creative device's DETAILS panel
 // (its user-facing device options/settings UI) for tutorials and the site.

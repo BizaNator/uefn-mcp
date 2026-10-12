@@ -1,4 +1,4 @@
-// Copyright BrainDead Guild.
+// Copyright (c) 2026 Biloxi Studios Inc. Licensed under the MIT License.
 //
 // Asset / prop / property automation toolset (UEFN-246). Companion to
 // editor-tools.js: those tools place *devices* (BlueprintGeneratedClasses under
@@ -7,7 +7,7 @@
 // the UE reflection system. Each exported builder returns a Python source string
 // run inside the live UEFN editor via the relay (see editor-python-client.js).
 //
-// Validated against the live HYDRA editor (UEFN / Unreal 5.8, project
+// Validated against the live editor (UEFN / Unreal 5.8, project
 // "PipelineBuild") on 2026-06-22. Key facts confirmed there:
 //   - The asset registry exposes Fortnite content via ARFilter with
 //     class_names=["StaticMesh"]; e.g. /Game/Environments (13.7k meshes),
@@ -18,7 +18,7 @@
 //     set_editor_property; the readable set is discovered by iterating dir(actor)
 //     and probing get_editor_property (31 scalar props on a FortStaticMeshActor).
 //
-// VALID-CONTENT FINDING (UEFN-257, verified on HYDRA 2026-06-22 via the
+// VALID-CONTENT FINDING (UEFN-257, verified 2026-06-22 via the
 // FortEditorValidatorSubsystem):
 //   - Spawning a raw StaticMesh with spawn_actor_from_object yields a
 //     FortStaticMeshActor that holds a DIRECT reference to the mesh asset. UEFN

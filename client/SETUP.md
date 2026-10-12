@@ -5,7 +5,7 @@ UEFN machine. The **first** command is the workstation bootstrap (no clone-by-ha
 Then `client\setup.ps1` arms the in-editor relay; one UEFN launch brings all three
 channels online. Crash-recovery scheduled tasks are **opt-in** (VISL-440).
 
-The reference box is **HYDRA** (10.15.0.90), the BrainDead Guild Verse build/test host, but the
+The reference setup is a dedicated Windows build/test workstation, but the
 installer is parameterized — nothing is hardcoded to `PipelineBuild`.
 
 ## What you get after setup
@@ -47,7 +47,7 @@ The installer can't do these — they require interactive sign-in, hardware, and
    build host, not a headless VM.
 3. **Auto-login recommended** (`AutoAdminLogon=1`) so the box boots straight into the
    interactive desktop session — the CU bridge must run in that session (session 1) to see and
-   drive the screen. On HYDRA this is already set.
+   drive the screen. On a dedicated build host this is already set.
 4. **Node 18+**, **GitHub access to this private repo**, and a real Python (miniconda or
    python.org) installed. The one-liner script is public on uefnmcp.com; the checkout is
    `BizaNator/uefn-mcp` (private). Prefer GitHub CLI (`winget install GitHub.cli` then
@@ -175,7 +175,7 @@ The installer is **idempotent** (safe to re-run). It:
 | `-RegisterWatchdog` / `-RegisterStartupTask` / `-HeadlessWorker` | Opt-in: register `UEFN-Watchdog` (every 3 min). |
 | `-WhatIf` | Dry run — prints every action, changes nothing. |
 
-Default `EditorExe` (HYDRA / standard install):
+Default `EditorExe` (standard install):
 `C:\Program Files\Epic Games\Fortnite\FortniteGame\Binaries\Win64\UnrealEditorFortnite-Win64-Shipping.exe`
 
 ## Then: launch UEFN once → DONE
@@ -220,7 +220,7 @@ Doctor also reports:
 
 ## Doctor is not enough: `npm run canary`
 **Doctor tests arm-ness, not function.** A stack can pass every check above and still do no
-work. The failure mode that motivated this (islandcrew's compile broker): the editor watches
+work. The failure mode that motivated this (the compile broker): the editor watches
 one gate directory while the worker writes to another. Nothing errors. The port is open, the
 process is alive, the job hangs to timeout with nothing in any log. Every liveness check
 passes, because every component genuinely *is* alive. `editor-open ≠ worker-registered ≠
@@ -241,7 +241,7 @@ powershell -File client\doctor.ps1 -ProjectPath ... -Canary    # doctor + canary
 
 ### How it is built
 The verdict core is **`client/canary_verdict.py`** — Python, because it is **shared with
-islandcrew's compile broker**. `doctor.ps1` and `scripts/canary.mjs` both *call* it; neither
+the compile broker**. `doctor.ps1` and `scripts/canary.mjs` both *call* it; neither
 reimplements it. One implementation, no drift. `canary.mjs` only sequences
 write → save → compile and asks the core for every verdict.
 
@@ -312,7 +312,7 @@ there is no path the installer writes but the hook does not read.
 Three things were learned the hard way on 2026-07-30 and are worth not re-deriving:
 
 **1. `A:` is session-scoped, and here is the mechanism.** From inside the editor,
-`os.path.exists("A:\\BrainDeadPipeline")` returned `True`. From every agent shell — Git Bash
+`os.path.exists("A:\\UEFNPipeline")` returned `True`. From every agent shell — Git Bash
 and PowerShell alike — it was `False`, and `A:` appeared in neither `net use`,
 `HKCU:\Network`, nor the volume list, while `B:`/`H:`/`R:`/`S:`/`V:` all did.
 
@@ -328,7 +328,7 @@ real local or mapped volume; use a real local path or a UNC. `doctor.ps1` report
 IDs and flags the disagreement explicitly.
 
 **2. Arm failure used to be silent.** The installer wrote the relay and bridge to
-`$PipelineRoot` while the hook read the hardcoded `A:\BrainDeadPipeline` — paths that
+`$PipelineRoot` while the hook read the hardcoded `A:\UEFNPipeline` — paths that
 matched only by coincidence on one box. When the path stopped resolving, the in-project
 fallback did not exist either, and the `try/except` printed only on *exception*, never on
 not-found. `:8765` was simply dead with nothing in the editor log to say why. Both scripts
@@ -375,7 +375,7 @@ Overrides honored by `init_unreal.py` — all optional, the in-project copies ar
 |-----|--------|
 | `UEFN_PYRELAY` | Absolute path to `uefn_pyrelay.py`. Wins over the in-project copy. |
 | `UEFN_CU_BRIDGE` | Absolute path to `uefn_cu_bridge.py`. Wins over the in-project copy. |
-| `UEFN_PIPELINE_ROOT` | Directory searched **last** for both scripts (the `-SharedScripts` mirror). Defaults to the legacy `A:\BrainDeadPipeline`. |
+| `UEFN_PIPELINE_ROOT` | Directory searched **last** for both scripts (the `-SharedScripts` mirror). Defaults to the legacy `A:\UEFNPipeline`. |
 | `UEFN_CU_PYTHONW` | Force a specific `pythonw.exe` for the bridge. |
 
 ## Manual fallback (if Python-at-startup is off)

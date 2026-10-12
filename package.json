@@ -1,7 +1,14 @@
 {
   "name": "uefn-mcp",
   "version": "1.0.0",
-  "description": "MCP server for parsing UEFN Verse build logs",
+  "description": "Local (stdio) MCP client for UEFN: Verse compile and build logs, live-editor automation, and a bridge to the hosted uefnmcp.com knowledge base.",
+  "license": "MIT",
+  "author": "Biloxi Studios Inc.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/BizaNator/uefn-mcp.git"
+  },
+  "homepage": "https://uefnmcp.com",
   "main": "index.js",
   "type": "module",
   "scripts": {

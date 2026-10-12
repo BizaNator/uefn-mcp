@@ -1,4 +1,4 @@
-// Copyright BrainDead Guild.
+// Copyright (c) 2026 Biloxi Studios Inc. Licensed under the MIT License.
 //
 // VISL-444 — keep the Windows client checkout on origin/main.
 //

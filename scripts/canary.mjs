@@ -3,7 +3,7 @@
  * Canary ORCHESTRATION — `npm run canary`.
  *
  * Contains NO verdict logic. Every verdict comes from client/canary_verdict.py, which
- * is the single shared implementation (islandcrew's compile broker consumes the same
+ * is the single shared implementation (the compile broker consumes the same
  * core). Two implementations that agree until they don't is the bug class this whole
  * change exists to remove, so this file only sequences the steps:
  *
@@ -76,7 +76,7 @@ if (args.help) {
                   WITHOUT this it is a DRY RUN and touches nothing.
   --json          Machine-readable output.
 
-Verdicts come from client/canary_verdict.py (shared with the islandcrew broker).
+Verdicts come from client/canary_verdict.py (shared with the the broker project broker).
 Exit 0 only on HEALTHY. RUBBER_STAMP and INDETERMINATE both exit 1 —
 INDETERMINATE is not a pass.`);
   process.exit(0);

@@ -1,4 +1,4 @@
-// Copyright BrainDead Guild.
+// Copyright (c) 2026 Biloxi Studios Inc. Licensed under the MIT License.
 //
 // renderDeviceThumbnail — capture UEFN device (and character/outfit) content-
 // drawer ICONS as alpha-preserved PNGs, straight from the live editor.
@@ -30,8 +30,8 @@
 // COMPLEMENTS the pak-extracted character icons (fills gaps / exact drawer art).
 //
 // Output: alpha PNGs named `T-Icon-Device-<Name>.png` (devices) /
-// `T-Icon-Character-<Name>.png` (characters) staged locally on HYDRA then copied
-// OUTBOUND to the verseisland NAS drop zone the BRAINZ ingest normalizes
+// `T-Icon-Character-<Name>.png` (characters) staged locally on the build host then copied
+// OUTBOUND to an optional NAS drop zone that a downstream ingest normalizes
 // (device-icons\ -> data/media/fn-icons/device, character-icons\ -> …/character).
 
 import { spawnSync } from 'child_process';
@@ -51,7 +51,7 @@ const PY_EXE = process.env.ICON_PYTHON ||
 // Palette-category config. `device` uses the icon-texture-name scan; the rest are
 // DEFINITION-driven (walk each placeable definition's dependencies to its icon
 // Texture2D). All share the same 3-pass texture render + host alpha composite.
-// Each: filePrefix (→ T-Icon-<Cat>-<Name>.png so the BRAINZ ingest normalizes),
+// Each: filePrefix (→ T-Icon-<Cat>-<Name>.png so a downstream ingest normalizes),
 // nasDir (assets\raw\<dir>\), and for def categories the def class + name/path
 // scoping. NOTE: BR cosmetic outfits (AthenaCharacterItemDefinition) are a
 // SEPARATE category from the UEFN-spawnable NPC `character` set (FortTandem-

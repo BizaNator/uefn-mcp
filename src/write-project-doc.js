@@ -1,4 +1,4 @@
-// Copyright BrainDead Guild.
+// Copyright (c) 2026 Biloxi Studios Inc. Licensed under the MIT License.
 //
 // VISL-453 — persist a hosted write_design_doc markdown pack under
 // Content/Docs/<slug>/. Hosted MCP never writes the island. This tool

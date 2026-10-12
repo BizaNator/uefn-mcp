@@ -1,4 +1,4 @@
-// Copyright BrainDead Guild.
+// Copyright (c) 2026 Biloxi Studios Inc. Licensed under the MIT License.
 //
 // Computer-Use tools: OS-level desktop screenshot + mouse/keyboard injection
 // against the live UEFN editor host via the standalone CU bridge

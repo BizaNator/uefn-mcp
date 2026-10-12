@@ -3,11 +3,11 @@
  * Regression tests for editor-log INSTANCE IDENTITY.
  *
  * The CANARY verdict logic is deliberately NOT retested here: it lives in
- * client/canary_verdict.py (the single implementation, shared with islandcrew's
+ * client/canary_verdict.py (the single implementation, shared with the
  * compile broker) and is covered by client/test_canary_verdict.py.
  *
  * Every fixture below is a VERBATIM line shape captured from a live UEFN 41.30 box
- * on 2026-07-30, not an invented format. That matters: verse-cortex lost real time
+ * on 2026-07-30, not an invented format. That matters: a sibling project lost real time
  * to a two-number error regex that silently never matched a four-number span, so a
  * fix-loop got zero detail while looking healthy. A regex that never matches is
  * indistinguishable from "nothing was wrong" — which is the exact false-green class
@@ -34,11 +34,11 @@ const L = {
     'finished: No packages found requiring compilation.',
   digestOurs:
     '[2026.07.30-20.15.30:471][327]LogSolaris: Display: Successfully wrote amalgamated ' +
-    'digest: C:/Users/Biza/AppData/Local/UnrealEditorFortnite/Saved/VerseProject/' +
+    'digest: C:/Users/dev/AppData/Local/UnrealEditorFortnite/Saved/VerseProject/' +
     OURS + '/Verse/Verse.digest.verse',
   digestBaseGame:
     '[2026.07.30-19.48.34:269][700]LogSolaris: Display: Successfully wrote amalgamated ' +
-    'digest: C:/Users/Biza/AppData/Local/UnrealEditorFortnite/Saved/VerseProject/' +
+    'digest: C:/Users/dev/AppData/Local/UnrealEditorFortnite/Saved/VerseProject/' +
     'FortniteGame/Verse/Verse.digest.verse',
   verseBuildSuccess: '[2026.07.30-20.15.30:449][327]VerseBuild: SUCCESS -- Build complete.',
 };
@@ -78,7 +78,7 @@ console.log('classifyLogText — which project does this log prove a build of?')
 console.log('\nnot-yet-provable (cold editor) vs wrong-project (real mismatch)');
 {
   // The distinction resolveOwnEditorLog now rests on, and it has been gotten wrong twice:
-  // once in verse-cortex's compile_worker (caught by verse-eros) and once in the first
+  // once in a sibling compile worker (caught in review) and once in the first
   // attempt at this very fix. A cold editor is NOT "nothing seen" — it has already written
   // FortniteGame digests — so the discriminator must be a FOREIGN project, never "any
   // project at all". Verbatim fixtures only: a paraphrased log line passed the wrong model.

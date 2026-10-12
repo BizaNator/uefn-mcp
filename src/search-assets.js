@@ -1,4 +1,4 @@
-// Copyright BrainDead Guild.
+// Copyright (c) 2026 Biloxi Studios Inc. Licensed under the MIT License.
 //
 // search_assets — broader Content Browser search than list_assets
 // (which defaults to BlueprintGeneratedClass under /Game/Creative/Sets).

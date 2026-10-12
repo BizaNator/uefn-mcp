@@ -1,4 +1,4 @@
-// Copyright BrainDead Guild.
+// Copyright (c) 2026 Biloxi Studios Inc. Licensed under the MIT License.
 //
 // NAS drop-zone helper for the device-art capture tools. The asset pipeline
 // ingests PNGs from a scoped SMB share (configured via SMB_SHARE, see below),
@@ -7,7 +7,7 @@
 // credential file (asset-extractor\extract.env: SMB_SHARE / SMB_USER /
 // SMB_PASS / OUT_ROOT) so no secret lives in this repo.
 //
-// Posture (mirrors the extractor): the render rig writes PNGs to a LOCAL HYDRA
+// Posture (mirrors the extractor): the render rig writes PNGs to a LOCAL
 // staging dir, then this module `net use`s the share and copies the finished
 // PNG OUTBOUND to the NAS. `net use` credentials are per-logon-session, and the
 // copy happens in THIS Node process, so it authenticates regardless of the
@@ -21,7 +21,7 @@ import { join } from 'path';
 const DEFAULT_EXTRACT_ENV = join(homedir(), 'asset-extractor', 'extract.env');
 
 /**
- * Optional outbound NAS copy for corpus ingest (Verse Island / BRAINZ).
+ * Optional outbound NAS copy for corpus ingest .
  * This client package writes locally first. NAS is never required — a missing
  * extract.env is a skip, not a tool failure. Hosted ingest lives on Verse Island.
  */

@@ -1,4 +1,4 @@
-// Copyright BrainDead Guild.
+// Copyright (c) 2026 Biloxi Studios Inc. Licensed under the MIT License.
 //
 // Minimal Streamable HTTP client for Epic's in-editor MCP (uefn-epic,
 // default http://127.0.0.1:8010/mcp). Same wire handling as the hosted

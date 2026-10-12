@@ -20,7 +20,7 @@
   entry in init_unreal.py's search order (env override -> in-project -> pipeline root).
   That makes the project SELF-CONTAINED: it carries everything it needs to arm itself, and
   the scripts are visible to agent tooling. Previously the installer wrote the relay and the
-  bridge to $PipelineRoot while the hook read them from a hardcoded A:\BrainDeadPipeline --
+  bridge to $PipelineRoot while the hook read them from a hardcoded A:\UEFNPipeline --
   the two agreed only by coincidence on one box, and disagreed SILENTLY everywhere else.
 
   After this runs, a SINGLE UEFN launch auto-arms :1962 (Verse build), :8765 (relay) and

@@ -1,6 +1,6 @@
 # Native prefab editor authoring limits
 
-These original CLIENT observations come from EROS Fortnite/UEFN 42.30
+These original CLIENT observations come from test-workstation Fortnite/UEFN 42.30
 CL58557680. Verify the exposed contracts on the destination build. They do not
 replace the hosted itemization playbook or claim a new MCP preview-root API.
 
@@ -53,7 +53,7 @@ entity/component query APIs before admitting it to a runtime fixture. Record
 component types, child counts and traversal limits; a compiled prefab symbol
 does not prove the instance contains the expected meshes or behavior.
 
-EROS R39's `Prefab_ToolBox_SG{}` runtime inspection returned exactly two
+Test run R39's `Prefab_ToolBox_SG{}` runtime inspection returned exactly two
 entities: a root and one leaf child, each with only a transform component.
 Neither contained a mesh or the expected interaction/movement behavior. That
 complete two-node readback did not support a wrapper hiding the expected body

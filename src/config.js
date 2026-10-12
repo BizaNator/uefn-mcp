@@ -4,7 +4,7 @@ import { readdirSync, statSync } from 'fs';
 
 const L = (...p) => join(homedir(), 'AppData', 'Local', ...p);
 // Log roots are configurable so uefn-mcp can run on any UEFN machine (e.g. the
-// HYDRA build host) with non-default install paths — not just the original box.
+// build host) with non-default install paths — not just the original box.
 const UEFN_LOGS = process.env.UEFN_LOG_DIR || L('UnrealEditorFortnite', 'Saved', 'Logs');
 const FN_LOGS = process.env.FORTNITE_LOG_DIR || L('FortniteGame', 'Saved', 'Logs');
 
@@ -56,13 +56,13 @@ export const CONFIG = {
   maxScanLines: 50_000,
 
   // The running UEFN editor hosts the Verse Workflow Server (build/push) here.
-  // Override host/port for remote or non-default setups (e.g. the HYDRA host).
+  // Override host/port for remote or non-default setups (e.g. a separate build host).
   verseWorkflow: {
     host: process.env.VERSE_WORKFLOW_HOST || '127.0.0.1',
     port: Number(process.env.VERSE_WORKFLOW_PORT) || 1962,
   },
 
-  // In-editor Python relay (uefn_pyrelay.py). Override for remote HYDRA setups.
+  // In-editor Python relay (uefn_pyrelay.py). Override for remote setups.
   relay: {
     host: process.env.UEFN_RELAY_HOST || '127.0.0.1',
     port: Number(process.env.UEFN_RELAY_PORT) || 8765,

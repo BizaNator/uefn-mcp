@@ -1,5 +1,5 @@
 # UEFN-MCP Python relay (localhost socket). Arm once in the UEFN Python console:
-#     import runpy; runpy.run_path(r'A:\BrainDeadPipeline\uefn_pyrelay.py')
+#     import runpy; runpy.run_path(r'A:\UEFNPipeline\uefn_pyrelay.py')
 # (or drop this project's Content/Python/init_unreal.py to auto-arm on launch.)
 #
 # Listens on 127.0.0.1:8765. One JSON request per connection:

@@ -1,4 +1,4 @@
-// Copyright BrainDead Guild.
+// Copyright (c) 2026 Biloxi Studios Inc. Licensed under the MIT License.
 //
 // rename_asset — rename or move an asset you authored in this project.
 // Cooked Fortnite content under /Game/Creative will typically refuse.

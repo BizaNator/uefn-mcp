@@ -7,7 +7,7 @@
  * an editor that built OUR project". Those are different questions, and reading a
  * verdict out of a stranger's log is a rubber stamp.
  *
- * Observed on EROS 2026-07-30 with three editors up:
+ * Observed on a test workstation 2026-07-30 with three editors up:
  *   UnrealEditorFortnite_2.log  digests under VerseProject/Template_CharacterCamerasAndNPCs
  *                               + "Global Verse compile (incremental, 2 packages
  *                                 compiled in 2911.3 ms) finished: SUCCESS."   <- ours
@@ -16,7 +16,7 @@
  *   UnrealEditorFortnite_3.log  same as above                                  <- NOT ours
  *
  * `get_build_status` reported `success / 0 errors` off an instance that had never
- * compiled the project. verse-cortex traced the same class downstream into
+ * compiled the project. a sibling project traced the same class downstream into
  * `compile_worker.py` (SBAI-5833, their PR #579): if another editor finishes a real
  * build of ITS project inside the read window, that unrelated SUCCESS becomes the
  * verdict for code that may never have compiled.
@@ -34,13 +34,13 @@ import { join, basename } from 'path';
 import { SOURCES, CONFIG } from './config.js';
 
 // [2026.07.30-20.15.30:471][327]LogSolaris: Display: Successfully wrote amalgamated
-//   digest: C:/Users/Biza/AppData/Local/UnrealEditorFortnite/Saved/VerseProject/
+//   digest: C:/Users/dev/AppData/Local/UnrealEditorFortnite/Saved/VerseProject/
 //   Template_CharacterCamerasAndNPCs/Verse/Verse.digest.verse
 const DIGEST_PROJECT_RE = /VerseProject[\/\\]([A-Za-z0-9_.\-]+)[\/\\]/g;
 
 // NOTE: this module answers WHOSE log this is, and nothing else. It deliberately does
 // NOT parse compile verdicts. That regex is pinned production code shared with
-// islandcrew's compile broker and lives in exactly one place, client/canary_verdict.py
+// an earlier compile broker and lives in exactly one place, client/canary_verdict.py
 // (`_VERDICT_RE` / `_NO_PACKAGES`). A second copy here in JS would be a drift risk for
 // no benefit -- nothing in the MCP server needs it, and the canary is the only thing
 // entitled to turn a log into a compile verdict.
@@ -52,7 +52,7 @@ const BASE_GAME_PROJECT = 'FortniteGame';
  * The UEFN project name this process is responsible for.
  *
  * Derived from ONE root wherever possible — two independently-settable paths that
- * must agree is a bug generator (vi-lead). Precedence: explicit name -> project
+ * must agree is a bug generator (the reviewer). Precedence: explicit name -> project
  * root -> the Verse source root we already carry.
  */
 export function deriveProjectName(explicitPath) {
@@ -184,14 +184,14 @@ export function resolveOwnEditorLog({ projectPath, projectName } = {}) {
   }
 
   // TWO DIFFERENT STATES, and collapsing them is a real defect -- this is the exact
-  // mistake verse-eros caught in verse-cortex's code hours before shipping it here:
+  // mistake caught in review of a sibling project hours before shipping it here:
   //
   //   a) a log PROVES a DIFFERENT project  -> genuinely not-ours -> refusing is correct
   //   b) NOTHING proves ours YET           -> healthy startup window -> must be RETRYABLE
   //
   // (b) is not theoretical. A cold editor writes FortniteGame digests before its project
   // digest, so for roughly the first minute after every launch nothing proves the project.
-  // islandcrew's watchdog relaunches editors routinely, so throwing here would hard-fail
+  // an earlier watchdog relaunches editors routinely, so throwing here would hard-fail
   // their compile gate after every relaunch -- and the message would read like a
   // misconfigured box rather than a race. A flapping gate gets switched off, and then
   // there is no gate at all: worse than the bug this identity check was added to fix.

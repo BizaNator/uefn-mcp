@@ -1,4 +1,4 @@
-// Copyright BrainDead Guild.
+// Copyright (c) 2026 Biloxi Studios Inc. Licensed under the MIT License.
 //
 // Run Python INSIDE the live UEFN editor via the localhost socket relay
 // (uefn_pyrelay.py, armed in the editor's Python console). UEFN doesn't expose

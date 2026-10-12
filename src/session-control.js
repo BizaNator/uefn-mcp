@@ -1,4 +1,4 @@
-// Copyright BrainDead Guild.
+// Copyright (c) 2026 Biloxi Studios Inc. Licensed under the MIT License.
 //
 // session_control — drive the UEFN session/playtest lifecycle with EDITOR
 // HOTKEYS via the Computer-Use bridge, instead of coordinate-fragile toolbar

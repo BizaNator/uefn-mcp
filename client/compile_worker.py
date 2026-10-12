@@ -2,7 +2,7 @@
 """Client compile worker — outbound-only (VISL-85 / VISL-6).
 
 This is the Windows compile farm. It polls a broker OVER THE NETWORK
-(the HYDRA build machine initiates every connection; nothing connects INTO the box)
+(the build machine initiates every connection; nothing connects INTO the box)
 and runs compile_project locally via uefn-mcp / the editor's :1962.
 
 It is NOT a hosted tool pack. The broker (and Vectorize / vi-site-worker)
@@ -10,7 +10,7 @@ live in BiloxiStudios/VerseIsland. This file is the canonical client
 worker; do not re-implement it as a Cloudflare Worker.
 
 Env:
-  BROKER_URL      e.g. http://10.15.0.20:8092   (required)
+  BROKER_URL      e.g. http://broker.example.lan:8092   (required)
   BROKER_SECRET   X-Broker-Key                  (required; fail-closed)
   GATE_DIR        scratch .verse drop for incoming jobs
   MCP_ROOT        uefn-mcp checkout (for scripts/compile-once.mjs)

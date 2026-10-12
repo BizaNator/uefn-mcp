@@ -1,4 +1,4 @@
-// Copyright BrainDead Guild.
+// Copyright (c) 2026 Biloxi Studios Inc. Licensed under the MIT License.
 //
 // Talk to the standalone Computer-Use desktop bridge (uefn_cu_bridge.py) over a
 // loopback socket. The in-editor relay (uefn_pyrelay.py, :8765) can only see the

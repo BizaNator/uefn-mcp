@@ -1,4 +1,4 @@
-// Copyright BrainDead Guild.
+// Copyright (c) 2026 Biloxi Studios Inc. Licensed under the MIT License.
 //
 // spawn_actor_class — drop an engine actor (PointLight, CameraActor, …)
 // by class name. Not place_device / place_prop (those take Fortnite content

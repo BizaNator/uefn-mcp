@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Copyright BrainDead Guild.
+// Copyright (c) 2026 Biloxi Studios Inc. Licensed under the MIT License.
 //
 // Apply Epic/Valkyrie in-editor MCP Editor Preferences so they match the
 // island `.mcp.json` `uefn-epic` URL.

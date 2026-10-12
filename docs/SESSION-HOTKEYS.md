@@ -4,7 +4,7 @@
 session/playtest lifecycle. Hotkeys beat toolbar clicks because the session toolbar
 buttons **move and change labels with session state** (Launch Session ↔ Push Changes ↔
 Refresh Session; the stop/pause cluster appears only in-game), which made click
-coordinates unreliable in practice (2026-07-24 CCA session).
+coordinates unreliable in practice (a 2026-07-24 session).
 
 ## One-time editor setup
 
@@ -30,7 +30,7 @@ assign the chord:
 
 `init_unreal.py` (editor Python startup) and the MCP tool `ensure_editor_keybinds` write these into `%LOCALAPPDATA%\UnrealEngine\<Major.Minor>\Saved\Config\WindowsEditor\EditorKeyBindings.ini` (`UnrealEngine\6.0\` for the 42.10 editor) - the **engine** user dir, which is where the editor's Keyboard Shortcuts UI saves and where it reads at start. It is NOT the project dir `%LOCALAPPDATA%\UnrealEditorFortnite\Saved\Config\`; a file written there is never read (that was the bug until 2026-09-12). The version folder is taken from the installed editor's `Engine\Build\Build.version`; override the whole path with `UEFN_KEYBINDINGS_INI` if needed. Idempotent — existing CommandName+BindingContext rows are never overwritten. **The ini is read at editor start**, so bounce UEFN after a first-time write.
 
-**Saved rows are not live-command validation.** In EROS 42.30 R35, the helper's
+**Saved rows are not live-command validation.** In a 42.30 test run (R35), the helper's
 saved MainFrame StartGame/ExitSession chords were ineffective and the native
 Exit Session menu showed no chord. Current DLL labels refer to
 `ValkyrieStartGame` / `ValkyrieStopGame`; their exact binding context was not

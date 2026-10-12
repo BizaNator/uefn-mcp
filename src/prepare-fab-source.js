@@ -1,4 +1,4 @@
-// Copyright BrainDead Guild.
+// Copyright (c) 2026 Biloxi Studios Inc. Licensed under the MIT License.
 //
 // CLIENT Fab UEFN Source prep — scan + scrub + zip. Epic has no in-editor
 // export; listings are a hand-rolled unprotected .zip of one complete island.

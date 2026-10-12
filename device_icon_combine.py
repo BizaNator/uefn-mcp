@@ -1,4 +1,4 @@
-# Copyright BrainDead Guild.
+# Copyright (c) 2026 Biloxi Studios Inc. Licensed under the MIT License.
 #
 # Host-side compositor for the renderDeviceThumbnail texture path. UE's
 # draw_material_to_render_target reliably writes an RT's RGB but NOT its alpha,

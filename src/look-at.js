@@ -1,4 +1,4 @@
-// Copyright BrainDead Guild.
+// Copyright (c) 2026 Biloxi Studios Inc. Licensed under the MIT License.
 //
 // look_at — pick named actors and swing the editor camera onto them.
 // One shot for "show me these", then take_screenshot. Omit identifiers to

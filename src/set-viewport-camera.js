@@ -1,4 +1,4 @@
-// Copyright BrainDead Guild.
+// Copyright (c) 2026 Biloxi Studios Inc. Licensed under the MIT License.
 //
 // set_viewport_camera — park the editor camera for the next screenshot.
 // Camera only; the island is unchanged. Omit location or rotation to keep it.

@@ -1,4 +1,4 @@
-// Copyright BrainDead Guild.
+// Copyright (c) 2026 Biloxi Studios Inc. Licensed under the MIT License.
 //
 // Capture the live UEFN editor viewport as a PNG so an agent can SEE the level
 // it's building. UEFN/UE renders high-res screenshots via

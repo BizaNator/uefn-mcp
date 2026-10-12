@@ -1,4 +1,4 @@
-// Copyright BrainDead Guild.
+// Copyright (c) 2026 Biloxi Studios Inc. Licensed under the MIT License.
 //
 // delete_asset — permanently delete an asset you authored.
 // Destructive. Do not point this at Fortnite library content.

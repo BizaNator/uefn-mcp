@@ -211,7 +211,7 @@ describe('applyEpicEditorMcpSettings', () => {
   });
 
   it('defaultEditorMcpIniPath is the WindowsEditor EditorPerProjectUserSettings.ini', () => {
-    const p = defaultEditorMcpIniPath({ LOCALAPPDATA: 'C:\\Users\\Biza\\AppData\\Local' });
+    const p = defaultEditorMcpIniPath({ LOCALAPPDATA: 'C:\\Users\\dev\\AppData\\Local' });
     assert.match(p.replace(/\\/g, '/'), /UnrealEditorFortnite\/Saved\/Config\/WindowsEditor\/EditorPerProjectUserSettings\.ini$/);
   });
 

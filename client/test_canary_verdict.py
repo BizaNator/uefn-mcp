@@ -3,7 +3,7 @@
 
 Every fixture is a VERBATIM line shape captured from a live UEFN 41.30 box on
 2026-07-30. That is not pedantry: a regex that silently never matches looks exactly
-like "nothing was wrong", and islandcrew lost real time to a two-number error regex
+like "nothing was wrong", and the broker project lost real time to a two-number error regex
 that never matched a four-number span while the fix-loop reported healthy.
 
     python client/test_canary_verdict.py
@@ -28,10 +28,10 @@ COMPILE_FAILED = ("[2026.07.30-20.15.30:209][327]LogSolLoadCompiler: Display: Gl
 NO_PACKAGES = ("[2026.07.30-19.48.34:100][700]LogSolLoadCompiler: Display: Global Verse "
                "compile finished: No packages found requiring compilation.")
 DIGEST_OURS = ("[2026.07.30-20.15.30:471][327]LogSolaris: Display: Successfully wrote "
-               "amalgamated digest: C:/Users/Biza/AppData/Local/UnrealEditorFortnite/Saved/"
+               "amalgamated digest: C:/Users/dev/AppData/Local/UnrealEditorFortnite/Saved/"
                "VerseProject/%s/Verse/Verse.digest.verse" % OURS)
 DIGEST_BASE = ("[2026.07.30-19.48.34:269][700]LogSolaris: Display: Successfully wrote "
-               "amalgamated digest: C:/Users/Biza/AppData/Local/UnrealEditorFortnite/Saved/"
+               "amalgamated digest: C:/Users/dev/AppData/Local/UnrealEditorFortnite/Saved/"
                "VerseProject/FortniteGame/Verse/Verse.digest.verse")
 # Identical in BOTH the compiled and the nothing-ingested case -- the ambiguous signal.
 VERSEBUILD_SUCCESS = "[2026.07.30-20.15.30:449][327]VerseBuild: SUCCESS -- Build complete."

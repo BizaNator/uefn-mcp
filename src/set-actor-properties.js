@@ -1,4 +1,4 @@
-// Copyright BrainDead Guild.
+// Copyright (c) 2026 Biloxi Studios Inc. Licensed under the MIT License.
 //
 // set_actor_properties — tweak several Details-panel settings on one actor
 // in a single relay round-trip. Same Vector/Rotator coercion as

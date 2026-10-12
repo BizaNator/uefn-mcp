@@ -1,4 +1,4 @@
-// Copyright BrainDead Guild.
+// Copyright (c) 2026 Biloxi Studios Inc. Licensed under the MIT License.
 //
 // launch_editor — CLIENT wrapper around client/relaunch_editor.ps1.
 // Opens a UEFN island in the live editor and waits until the Verse

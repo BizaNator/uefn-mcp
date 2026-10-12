@@ -1,4 +1,4 @@
-// Copyright BrainDead Guild.
+// Copyright (c) 2026 Biloxi Studios Inc. Licensed under the MIT License.
 //
 // client_status — pack the setup skill's verification into an MCP tool.
 // Read-only. Reports whether THIS machine can compile / inject / search

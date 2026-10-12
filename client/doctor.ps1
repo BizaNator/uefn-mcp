@@ -439,7 +439,7 @@ if (-not $resolvedLine) {
 # ---------------------------------------------------------------------------
 # 7. pipeline root reachability -- and the session-scoped-drive trap
 #
-# On 2026-07-30 A:\BrainDeadPipeline was True from os.path.exists() inside the
+# On 2026-07-30 A:\UEFNPipeline was True from os.path.exists() inside the
 # editor and False from every agent shell, and appeared in neither `net use`,
 # HKCU:\Network nor Win32_LogicalDisk while B:/H:/R:/S:/V: all did. It is a
 # subst-style mapping owned by the interactive desktop session. Agents therefore
@@ -521,7 +521,7 @@ if (Get-Command schtasks -ErrorAction SilentlyContinue) {
 # CANARY -- the only authoritative check
 #
 # Everything above tests ARM-NESS: a port is open, a PID is right, a file exists.
-# Necessary, not sufficient. vi-lead's gate-directory mismatch survives every one
+# Necessary, not sufficient. a gate-directory mismatch survives every one
 # of those checks because every component genuinely IS alive -- the job simply
 # hangs to timeout with nothing in any log. Only feeding the stack source whose
 # CORRECT answer is a compile FAILURE proves the thing behind the port still does
@@ -531,7 +531,7 @@ if (Get-Command schtasks -ErrorAction SilentlyContinue) {
 # triggers two compiles, and doctor is otherwise strictly read-only. -Canary opts in.
 #
 # Doctor CALLS the canary rather than reimplementing any part of it. The verdict core
-# is client\canary_verdict.py, shared verbatim with islandcrew's compile broker -- one
+# is client\canary_verdict.py, shared verbatim with the compile broker -- one
 # implementation, no drift. scripts\canary.mjs only sequences write -> save -> compile
 # and asks that core for every verdict.
 # ---------------------------------------------------------------------------

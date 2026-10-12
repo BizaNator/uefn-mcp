@@ -3,8 +3,7 @@
 This directory is the **on-machine** UEFN automation + compile worker. It is
 **not** a hosted MCP tool pack and **not** a Cloudflare Worker. The compile
 **broker**, Vectorize, and site live in BiloxiStudios/VerseIsland. This repo is
-canonical for the Windows worker (VISL-85/23). VerseIsland may still have a
-duplicate `hydra/` tree — leave those copies to the other agent.
+canonical for the Windows worker (VISL-85/23).
 
 Everything needed to bring a **fresh Windows UEFN box** online out of the box. Testers
 should start with the repo-root one-liner (`irm https://uefnmcp.com/install.ps1 | iex`)
@@ -27,7 +26,7 @@ the broker).
 | `setup.ps1` | Project arming. Idempotent (`-ProjectPath`, `-PipelineRoot`, `-SharedScripts`, `-EditorExe`, `-RelayPort`, `-CuPort`, `-EpicMcpUrl`, `-SkipNpm`, `-SkipTask`, `-RegisterWatchdog`, `-WhatIf`). Deploys scripts into `Content\Python`, enables Python + Epic toolsets, merge-writes `.mcp.json` + `.cursor/mcp.json`, merges Epic MCP Editor Preferences (`EditorPerProjectUserSettings.ini` ServerPortNumber/ServerUrlPath), `npm install`. Watchdog **task** is opt-in (VISL-440). |
 | `remove_scheduled_tasks.cmd` | VISL-440/444: delete `UEFN-Watchdog` / `UEFN-Compile-Worker` / `UEFN-Compile-Worker-Watchdog` / `UEFN-MCP-Update` if present. |
 | `doctor.ps1` | Read-only health check. Proves the stack is **armed** or names the exact fault; exits non-zero on any fault. Changes nothing. Also checks the editor's Windows session and compares the editor's resolved paths against this shell's. `-Canary` adds the check below. |
-| `canary_verdict.py` | The canary **verdict core** — the single implementation, shared with islandcrew's compile broker (hence Python). Pure function → `{identity_ok, compiled, packages, verdict, evidence_line}`, tri-state `PASS`/`FAIL`/`INDETERMINATE`. `doctor.ps1` and `canary.mjs` call it; neither reimplements it. |
+| `canary_verdict.py` | The canary **verdict core** — the single implementation, shared with the compile broker (hence Python). Pure function → `{identity_ok, compiled, packages, verdict, evidence_line}`, tri-state `PASS`/`FAIL`/`INDETERMINATE`. `doctor.ps1` and `canary.mjs` call it; neither reimplements it. |
 | `test_canary_verdict.py` | Its tests (`npm run test:canary`), pinned to verbatim 41.30 log lines. |
 | `../scripts/canary.mjs` | The **authoritative** check (`npm run canary`). Orchestration only: write known-bad → save → compile → ask the core. A PASS on the bogus half means the stack is rubber-stamping. |
 | `install.cmd` | Thin wrapper that calls `setup.ps1` with `-ExecutionPolicy Bypass`. Forwards all args. |
@@ -81,7 +80,7 @@ env override (UEFN_PYRELAY / UEFN_CU_BRIDGE)  ->  in-project  ->  pipeline root
 
 The installer therefore writes exactly the paths the hook reads. It previously
 wrote the relay and bridge to `$PipelineRoot` while the hook read a hardcoded
-`A:\BrainDeadPipeline`; the two agreed only by coincidence on one box, and
+`A:\UEFNPipeline`; the two agreed only by coincidence on one box, and
 disagreed **silently** everywhere else.
 
 `-PipelineRoot` now hosts only the watchdog and its log. The shared script tier is

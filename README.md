@@ -209,7 +209,7 @@ server to use for which job.
 
 ## `client/` is a local compile farm
 
-`client/` installs and runs **on a Windows UEFN box** (the internal build machine is called HYDRA; that is ops context, not this folder's name):
+`client/` installs and runs **on a Windows UEFN box**:
 
 1. One-shot `setup.ps1` arms `:1962` / `:8765` / `:8766`. Watchdog **task** is opt-in (`-RegisterWatchdog`).
 2. `compile_worker.py` (VISL-85) polls a **broker** outbound (`BROKER_URL` + `BROKER_SECRET`). Nothing connects into the build machine.
@@ -561,3 +561,11 @@ uefn-mcp/
 ## License
 
 Internal tool — not published.
+
+## License
+
+MIT. See [LICENSE](LICENSE). Copyright (c) 2026 Biloxi Studios Inc. The license covers this client code only. The hosted service at uefnmcp.com is covered by its own [terms](https://uefnmcp.com/terms).
+
+## Releases
+
+Pushing a `v*` tag runs `.github/workflows/release.yml`, which attaches `uefn-mcp-client-<tag>.zip` and `SHA256SUMS` to a GitHub Release. The uefnmcp.com installer downloads the latest release and checks its SHA256.

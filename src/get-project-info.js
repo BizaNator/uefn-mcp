@@ -1,4 +1,4 @@
-// Copyright BrainDead Guild.
+// Copyright (c) 2026 Biloxi Studios Inc. Licensed under the MIT License.
 //
 // get_project_info — which island/project is open in the live editor?
 // Read-only name, folder, and current world. Proof UEFN is actually listening.

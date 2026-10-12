@@ -3,7 +3,7 @@
   Kill and relaunch the UEFN editor on a given project, then REVERIFY it actually came up.
 
 .DESCRIPTION
-  Packaged from islandcrew's client/relaunch_editor.cmd (shape supplied by verse-cortex,
+  Packaged from an earlier client/relaunch_editor.cmd (shape supplied by a sibling project,
   AgentComms thread uefn-mcp-installer, 2026-07-30), with their own hardcoded-root trap
   fixed: theirs pins C:\VerseIsland\projects\VIC throughout. Everything here derives from
   -ProjectPath.

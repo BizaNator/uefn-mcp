@@ -1,4 +1,4 @@
-// Copyright BrainDead Guild.
+// Copyright (c) 2026 Biloxi Studios Inc. Licensed under the MIT License.
 //
 // get_level_info — how big is the open level?
 // Read-only world name and live actor count. Use list_level_actors for inventory.

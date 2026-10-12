@@ -1,4 +1,4 @@
-// Copyright BrainDead Guild.
+// Copyright (c) 2026 Biloxi Studios Inc. Licensed under the MIT License.
 //
 // Publish a viewport capture or a local image as a public, expiring link.
 // Bytes go to the hosted shares API (POST/DELETE /mcp-api/shares) with the

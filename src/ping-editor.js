@@ -1,4 +1,4 @@
-// Copyright BrainDead Guild.
+// Copyright (c) 2026 Biloxi Studios Inc. Licensed under the MIT License.
 //
 // ping_editor — is UEFN actually listening on the game thread?
 // Richer than a TCP connect to the relay port. Requires the relay armed.

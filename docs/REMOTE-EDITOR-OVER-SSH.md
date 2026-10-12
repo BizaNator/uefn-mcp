@@ -1,8 +1,8 @@
 # Running uefn-mcp against a REMOTE UEFN editor (SSH tunnel)
 
 **Default is local** (agent + editor on the same box, all channels on `127.0.0.1`). This doc is
-for the other case: the **agent / uefn-mcp node process runs on one host (e.g. BRAINZ) and the
-UEFN editor runs on another (e.g. EROS)**. It works today with no code changes — the three
+for the other case: the **agent / uefn-mcp node process runs on one host (e.g. a Linux agent host) and the
+UEFN editor runs on another (e.g. a Windows workstation)**. It works today with no code changes — the three
 channels are all host-configurable via env vars, and an SSH local-forward defeats UEFN's
 loopback-only Verse Workflow Server.
 
@@ -21,7 +21,7 @@ make it listen on the LAN. An SSH **local-forward** solves this: the forwarded c
 at the editor host *as `127.0.0.1`*, which Epic's server accepts. Forward all three ports the same
 way for a uniform setup.
 
-## Setup (agent host, e.g. BRAINZ → editor host, e.g. EROS)
+## Setup (agent host, e.g. a Linux box → editor host, e.g. a Windows workstation)
 
 ```bash
 # 1. One SSH command forwards all three ports. Local (agent-side) ports -> editor host's loopback.
@@ -29,7 +29,7 @@ ssh -N \
   -L 1962:127.0.0.1:1962 \
   -L 8765:127.0.0.1:8765 \
   -L 8766:127.0.0.1:8766 \
-  <user>@<editor-host>          # e.g. bizanator@eros
+  <user>@<editor-host>          # e.g. dev@workstation
 # add -o ServerAliveInterval=15 -o ServerAliveCountMax=3 so a dropped tunnel is detected fast;
 # wrap in autossh for auto-reconnect if this is long-lived.
 

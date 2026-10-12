@@ -1,4 +1,4 @@
-// Copyright BrainDead Guild.
+// Copyright (c) 2026 Biloxi Studios Inc. Licensed under the MIT License.
 //
 // get_selected_actors — what is picked in the viewport / Outliner right now.
 // Runs inside the live editor via editor-python-client / uefn_pyrelay.

@@ -11,7 +11,7 @@ const BUILD_START_RE = /GatherAllVersePackages\(\) took/;
 // nothing" and cannot distinguish them. This is why get_build_status is ADVISORY and
 // why no health gate may be built on it.
 // The unambiguous discriminator is `(N packages compiled) finished: SUCCESS`, pinned in
-// client/canary_verdict.py (`_VERDICT_RE`) and shared with islandcrew's broker. Use the
+// client/canary_verdict.py (`_VERDICT_RE`) and shared with an earlier broker. Use the
 // canary (npm run canary) when you need to know whether a compile actually happened.
 const BUILD_SUCCESS_RE = /VerseBuild:\s*SUCCESS\s*--\s*Build complete/;
 const BUILD_FAILED_RE = /Global Verse compile.*finished:\s*FAILED/;
@@ -42,7 +42,7 @@ function readTail(path, maxLines = CONFIG.maxScanLines) {
  *
  * NOT simply the newest log. UEFN numbers concurrent instances `.log`/`_2.log`/
  * `_3.log`, and newest-by-mtime answers "written most recently", not "built our
- * project" — on EROS 2026-07-30 those were different files and `get_build_status`
+ * project" — on a test workstation 2026-07-30 those were different files and `get_build_status`
  * returned `success / 0 errors` from an instance that had never compiled this
  * project. resolveOwnEditorLog proves identity via the VerseProject/<name> digest
  * tell and RAISES rather than handing back a stranger's verdict.
@@ -170,7 +170,7 @@ export function getBuildStatus() {
   }
   return {
     status: result.buildStatus,
-    // ADVISORY. errorCount can carry the PREVIOUS build's numbers; verse-cortex saw
+    // ADVISORY. errorCount can carry the PREVIOUS build's numbers; a sibling project saw
     // ok=False on a genuine success (their PR #468). The build LOG is the sole
     // source of truth — do not gate anything on these counts alone, and never build
     // a health check on this tool's reply. Use the canary (scripts/canary.mjs).

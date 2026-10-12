@@ -1,4 +1,4 @@
-// Copyright BrainDead Guild.
+// Copyright (c) 2026 Biloxi Studios Inc. Licensed under the MIT License.
 //
 // get_selected_assets — what is highlighted in the Content Browser right now?
 // Read-only. Empty count means nothing is picked there.

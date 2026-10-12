@@ -1,4 +1,4 @@
-// Copyright BrainDead Guild.
+// Copyright (c) 2026 Biloxi Studios Inc. Licensed under the MIT License.
 //
 // Editor automation toolset — Python snippets that drive the live UEFN editor's
 // `unreal` API through the in-editor relay (see editor-python-client.js).
@@ -9,7 +9,7 @@
 // source string; index.js sends it via runEditorPython and relays the JSON
 // `result`. Snippets always set `RESULT = <value>` and degrade gracefully.
 //
-// Validated against the live HYDRA editor (UEFN / Unreal 5.8, project
+// Validated against the live editor (UEFN / Unreal 5.8, project
 // "PipelineBuild") on 2026-06-22. Key facts confirmed there:
 //   - unreal.get_editor_subsystem(unreal.EditorActorSubsystem) is the entry
 //     point: get_all_level_actors / spawn_actor_from_class / destroy_actor.

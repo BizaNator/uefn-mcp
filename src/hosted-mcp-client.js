@@ -1,4 +1,4 @@
-// Copyright BrainDead Guild.
+// Copyright (c) 2026 Biloxi Studios Inc. Licensed under the MIT License.
 //
 // Thin Streamable HTTP MCP client for the hosted knowledge MCP (VISL-128 / VISL-432).
 //

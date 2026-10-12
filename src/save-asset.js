@@ -1,4 +1,4 @@
-// Copyright BrainDead Guild.
+// Copyright (c) 2026 Biloxi Studios Inc. Licensed under the MIT License.
 //
 // save_asset — save this one dirty asset.
 // To save the whole island silently (no blocking modal) use save_editor.

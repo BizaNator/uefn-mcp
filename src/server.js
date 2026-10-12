@@ -806,7 +806,7 @@ server.tool(
 // Asset / prop / property toolset (UEFN-246) — run_editor_python wrappers.
 // Place Fortnite static-mesh content (galleries, prop sets, environment meshes)
 // and read/write arbitrary actor properties via UE reflection. Companion to the
-// device toolset above. Validated against live HYDRA editor (UE 5.8) 2026-06-22.
+// device toolset above. Validated against live editor (UE 5.8) 2026-06-22.
 // ===========================================================================
 
 // Tool: list_assets (read-only)
@@ -1478,13 +1478,13 @@ server.tool(
 // Fills the gap the pak extractor misses (classic editor-rendered devices whose
 // icons live under a pak path it doesn't scan). Requires the relay armed
 // (project loaded) + the CU bridge running; writes PNGs to the verseisland NAS
-// drop zone the BRAINZ ingest normalizes. See src/device-icons.js / device-panels.js.
+// optional NAS drop zone. See src/device-icons.js / device-panels.js.
 // ===========================================================================
 
 // Tool: render_device_thumbnail (device/character content-drawer icons -> alpha PNG)
 server.tool(
   'render_device_thumbnail',
-  'Capture UEFN device (or character/outfit) content-drawer ICONS as alpha-preserved PNGs, straight from the live editor — the clean path for the classic editor-rendered creative devices (button, trigger, hud_message, score_manager, item_granter, speaker, matchmaking_portal, teleporter, …) whose icon textures the pak extractor misses. PRIMARY path: finds each device\'s content-drawer icon Texture2D and renders it to a render target via the engine Widget3DPassThrough materials, reconstructing true 8-bit alpha with a 3-pass composite (shipped textures have no editor source art, so a plain texture export writes nothing). Writes T-Icon-Device-<Name>.png (or T-Icon-Character-<Name>.png) to the verseisland NAS drop zone (device-icons\\ / character-icons\\) that the BRAINZ ingest normalizes into data/media/fn-icons. Idempotent (skips existing unless force). Requires the editor relay armed (project loaded) and asset-extractor/extract.env with SMB_*/OUT_ROOT. class="character" walks each AthenaCharacterItemDefinition\'s dependencies to its icon texture (complements pak-extracted character icons).',
+  'Capture UEFN device (or character/outfit) content-drawer ICONS as alpha-preserved PNGs, straight from the live editor — the clean path for the classic editor-rendered creative devices (button, trigger, hud_message, score_manager, item_granter, speaker, matchmaking_portal, teleporter, …) whose icon textures the pak extractor misses. PRIMARY path: finds each device\'s content-drawer icon Texture2D and renders it to a render target via the engine Widget3DPassThrough materials, reconstructing true 8-bit alpha with a 3-pass composite (shipped textures have no editor source art, so a plain texture export writes nothing). Writes T-Icon-Device-<Name>.png (or T-Icon-Character-<Name>.png) locally and, when configured, to an optional NAS drop zone (device-icons\\ / character-icons\\). Idempotent (skips existing unless force). Requires the editor relay armed (project loaded) and asset-extractor/extract.env with SMB_*/OUT_ROOT. class="character" walks each AthenaCharacterItemDefinition\'s dependencies to its icon texture (complements pak-extracted character icons).',
   {
     class: z.enum(['device', 'outfit', 'character', 'npc', 'wildlife', 'companion']).optional().describe('Palette category (default "device"). device=creative devices→device-icons; outfit=all BR cosmetic outfits (AthenaCharacterItemDefinition)→outfit-icons; character=UEFN content-drawer CID characters (BR AthenaCharacter set)→character-icons; npc=NPC/character-spawner presets (FortTandemCharacterData)→npc-icons; companion=cosmetic pets (/CosmeticCompanions)→companion-icons; wildlife=guarded no-op (creatures are a Creature-Spawner device enum)'),
     filter: z.string().optional().describe('Case-insensitive substring to limit which devices/characters are captured'),

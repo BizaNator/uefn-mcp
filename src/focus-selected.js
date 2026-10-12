@@ -1,4 +1,4 @@
-// Copyright BrainDead Guild.
+// Copyright (c) 2026 Biloxi Studios Inc. Licensed under the MIT License.
 //
 // focus_selected — frame the editor camera on the current Outliner pick
 // (the F-key shot). Camera only; the level is unchanged.

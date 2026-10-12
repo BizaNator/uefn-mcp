@@ -1,4 +1,4 @@
-// Copyright BrainDead Guild.
+// Copyright (c) 2026 Biloxi Studios Inc. Licensed under the MIT License.
 //
 // MCP OAuth 2.1 (PKCE) for the hosted knowledge MCP (VISL-432).
 //

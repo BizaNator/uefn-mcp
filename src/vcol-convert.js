@@ -1,4 +1,4 @@
-// Copyright BrainDead Guild.
+// Copyright (c) 2026 Biloxi Studios Inc. Licensed under the MIT License.
 //
 // CLIENT convert_mesh_to_vcol — MASK/BAKE vertex-color convert in the live
 // UEFN editor. Injects client/vcol_convert.py via the pyrelay. Optional

@@ -1,11 +1,11 @@
-// Copyright BrainDead Guild.
+// Copyright (c) 2026 Biloxi Studios Inc. Licensed under the MIT License.
 //
 // Node wrapper around client/local_digest_db.py — the local SQLite digest
 // index (VISL-277). Exact lookup against the live UEFN install. No Vectorize,
 // no hosted KB, no packed DB.
 //
 // The Python CLI prints one JSON object. We spawn it so the parser lives in
-// one place (the same contract as verse-cortex/scripts/uefn_diff.py).
+// one place (the same contract as a sibling uefn_diff.py).
 
 import { spawn } from 'child_process';
 import { fileURLToPath } from 'url';

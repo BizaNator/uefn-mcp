@@ -1,4 +1,4 @@
-// Copyright BrainDead Guild.
+// Copyright (c) 2026 Biloxi Studios Inc. Licensed under the MIT License.
 //
 // Native client for the UEFN "Verse Workflow Server" — the TCP service the
 // RUNNING UEFN editor hosts on 127.0.0.1:1962. This is what the VS Code Verse

@@ -72,7 +72,7 @@ describe('print-mcp-config', () => {
 
   it('adds project env when --project is set', () => {
     const project = join('C:', 'GameDev', 'UEFN', 'MyIsland');
-    const localAppData = 'C:/Users/Biza/AppData/Local';
+    const localAppData = 'C:/Users/dev/AppData/Local';
     const config = buildMcpServers({
       indexJs: join(ROOT, 'index.js'),
       projectPath: project,
@@ -87,7 +87,7 @@ describe('print-mcp-config', () => {
     assert.equal(env.UEFN_DIGEST_DIR, defaultDigestDir('MyIsland', localAppData));
     assert.equal(
       env.UEFN_DIGEST_DIR,
-      'C:/Users/Biza/AppData/Local/UnrealEditorFortnite/Saved/VerseProject/MyIsland',
+      'C:/Users/dev/AppData/Local/UnrealEditorFortnite/Saved/VerseProject/MyIsland',
     );
     assert.equal(config.mcpServers[UEFN_EPIC_SERVER].type, 'http');
     assert.equal(config.mcpServers[UEFN_EPIC_SERVER].url, DEFAULT_EPIC_MCP_URL);
@@ -112,12 +112,12 @@ describe('print-mcp-config', () => {
     const env = buildMcpServers({
       indexJs: join(ROOT, 'index.js'),
       projectPath: project,
-      localAppData: 'C:\\Users\\Biza\\AppData\\Local',
+      localAppData: 'C:\\Users\\dev\\AppData\\Local',
     }).mcpServers['uefn-mcp'].env;
     assert.equal(env.UEFN_PROJECT_NAME, 'Template_CharacterCamerasAndNPCs');
     assert.equal(
       env.UEFN_DIGEST_DIR,
-      'C:/Users/Biza/AppData/Local/UnrealEditorFortnite/Saved/VerseProject/Template_CharacterCamerasAndNPCs',
+      'C:/Users/dev/AppData/Local/UnrealEditorFortnite/Saved/VerseProject/Template_CharacterCamerasAndNPCs',
     );
     assert.doesNotMatch(env.UEFN_DIGEST_DIR, /Animations_RinBear_Pack/);
   });
@@ -214,7 +214,7 @@ describe('print-mcp-config', () => {
       indexJs: join(ROOT, 'index.js'),
       repoRoot: ROOT,
       projectPath: project,
-      localAppData: 'C:/Users/Biza/AppData/Local',
+      localAppData: 'C:/Users/dev/AppData/Local',
     });
     const escaped = jsonPath(project).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     assert.match(prompt, new RegExp(escaped));
@@ -359,7 +359,7 @@ describe('print-mcp-config', () => {
       '--project', project,
     ], {
       encoding: 'utf8',
-      env: { ...process.env, LOCALAPPDATA: 'C:\\Users\\Biza\\AppData\\Local' },
+      env: { ...process.env, LOCALAPPDATA: 'C:\\Users\\dev\\AppData\\Local' },
     });
     assert.equal(r.status, 0, r.stderr);
     assert.match(r.stdout, /Read .+CONNECT\.md and configure UEFN-MCP according to those instructions\./);
@@ -412,7 +412,7 @@ describe('merge-write island .mcp.json', () => {
     const incoming = buildMcpServers({
       indexJs: join(ROOT, 'index.js'),
       projectPath: join('C:', 'GameDev', 'UEFN', 'MyIsland'),
-      localAppData: 'C:/Users/Biza/AppData/Local',
+      localAppData: 'C:/Users/dev/AppData/Local',
     });
     const existing = {
       mcpServers: {
@@ -449,7 +449,7 @@ describe('merge-write island .mcp.json', () => {
     const result = writeProjectMcpJson({
       projectPath: project,
       indexJs: join(ROOT, 'index.js'),
-      localAppData: 'C:/Users/Biza/AppData/Local',
+      localAppData: 'C:/Users/dev/AppData/Local',
     });
     assert.equal(result.written.length, 2);
 
@@ -509,7 +509,7 @@ describe('merge-write island .mcp.json', () => {
       '--editor-ini', editorIni,
     ], {
       encoding: 'utf8',
-      env: { ...process.env, LOCALAPPDATA: 'C:\\Users\\Biza\\AppData\\Local' },
+      env: { ...process.env, LOCALAPPDATA: 'C:\\Users\\dev\\AppData\\Local' },
     });
     assert.equal(r.status, 0, r.stderr);
     assert.match(r.stderr, /\.mcp\.json/);

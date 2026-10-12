@@ -1,4 +1,4 @@
-// Copyright BrainDead Guild.
+// Copyright (c) 2026 Biloxi Studios Inc. Licensed under the MIT License.
 //
 // does_asset_exist — cheap yes/no against the live asset registry.
 // Runs inside the live editor via editor-python-client / uefn_pyrelay.

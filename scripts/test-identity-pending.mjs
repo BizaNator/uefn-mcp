@@ -1,4 +1,4 @@
-// Regression test for the pending-vs-mismatch split (vi-lead / verse-cortex blocker 2).
+// Regression test for the pending-vs-mismatch split (review blocker 2).
 import { classifyLogText } from '../src/log-identity.js';
 
 const STARTUP = `LogSolaris: Successfully wrote amalgamated digest: C:/.../Saved/VerseProject/FortniteGame/Verse/Verse.digest.verse`;

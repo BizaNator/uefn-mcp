@@ -1,4 +1,4 @@
-// Copyright BrainDead Guild.
+// Copyright (c) 2026 Biloxi Studios Inc. Licensed under the MIT License.
 //
 // duplicate_asset — copy an asset you authored to a new path.
 // Not duplicate_actor (that copies something already placed in the level).

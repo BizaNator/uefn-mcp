@@ -41,7 +41,7 @@ def _resolve_script(env_var, filename):
     regression this ordering was introduced to fix (see below).
 
     The in-project copy deliberately outranks the pipeline root. The pipeline
-    root has historically been A:\\BrainDeadPipeline, which is a session-scoped
+    root has historically been A:\\UEFNPipeline, which is a session-scoped
     mapping owned by the interactive desktop: os.path.exists() is True inside
     the editor and False from every agent shell. When it vanished on 2026-07-30
     the old order fell through to a fallback that had never been installed, the
@@ -78,7 +78,7 @@ def _editor_session_id():
 
 # --- 0. Resolve BOTH scripts up front, and log what this side resolved --------
 # A path mismatch between the editor and the tooling presents as a silent hang,
-# not an error (verse-cortex: their editor watched one gate dir while the worker
+# not an error (a sibling project: their editor watched one gate dir while the worker
 # wrote to another — nothing errored, the job just timed out with an empty log).
 # So the editor states its resolution explicitly, in ONE machine-parseable line,
 # and client\doctor.ps1 prints its own resolution beside it. The pair is what makes
@@ -216,8 +216,8 @@ def _find_pythonw():
     # a standalone process. Any real Python 3 will do: the bridge uses only the
     # standard library (it used to need pyautogui + pillow in exactly the
     # interpreter picked here, which the installer had no way to guarantee).
-    # NB: the old hardcoded r"C:\Users\Home\miniconda3\pythonw.exe" was stale —
-    # this box's profile is C:\Users\Biza, so that entry never matched and the
+    # NB: the old hardcoded r"C:\Users\<you>\miniconda3\pythonw.exe" was stale —
+    # the box's real profile differed, so that entry never matched and the
     # search fell through to the WindowsApps pythonw (which does work: it
     # resolves to the real PythonSoftwareFoundation 3.12 package, not the Store
     # alias stub). Derived from USERPROFILE now so it works on whichever box

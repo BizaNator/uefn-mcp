@@ -1,4 +1,4 @@
-// Copyright BrainDead Guild.
+// Copyright (c) 2026 Biloxi Studios Inc. Licensed under the MIT License.
 //
 // get_asset_info — what is this asset? Read-only name, class, place-ready
 // load_path. Use does_asset_exist for a cheap yes/no.

@@ -1,4 +1,4 @@
-// Copyright BrainDead Guild.
+// Copyright (c) 2026 Biloxi Studios Inc. Licensed under the MIT License.
 //
 // Actor METADATA tools — outliner folders and gameplay tags, in bulk, with
 // snapshot/restore.

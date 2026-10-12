@@ -1,4 +1,4 @@
-// Copyright BrainDead Guild.
+// Copyright (c) 2026 Biloxi Studios Inc. Licensed under the MIT License.
 //
 // select_actors — pick actors by Outliner name without changing the level.
 // Runs inside the live editor via editor-python-client / uefn_pyrelay.

@@ -1,4 +1,4 @@
-// Copyright BrainDead Guild.
+// Copyright (c) 2026 Biloxi Studios Inc. Licensed under the MIT License.
 //
 // First-run welcome flag. Lives under the user profile (not git) so agents
 // ask once what the user wants to build and then stop nagging.

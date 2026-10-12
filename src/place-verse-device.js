@@ -1,4 +1,4 @@
-// Copyright BrainDead Guild.
+// Copyright (c) 2026 Biloxi Studios Inc. Licensed under the MIT License.
 //
 // list_verse_devices / place_verse_device — drop a compiled Verse
 // creative_device into the open level.

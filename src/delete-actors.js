@@ -1,4 +1,4 @@
-// Copyright BrainDead Guild.
+// Copyright (c) 2026 Biloxi Studios Inc. Licensed under the MIT License.
 //
 // delete_actors — remove several placed actors in one relay round-trip.
 // Companion to delete_actor. MUTATING.

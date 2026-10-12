@@ -5,7 +5,7 @@ Built on the box from the UEFN install's live digest files. Never packed.
 SQL exact lookup, no embeddings / Vectorize.
 
 Reuses the proven parse_digest_text + classify_kind contract from
-verse-cortex/scripts/uefn_diff.py (scope-aware nested module{} →
+a sibling uefn_diff.py (scope-aware nested module{} →
 fully-qualified Module::Sub.Type.member). This copy is the CLIENT-side
 canonical implementation so uefn-mcp does not import the hosted KB.
 

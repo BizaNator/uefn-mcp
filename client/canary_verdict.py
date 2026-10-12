@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Canary verdict core -- the single implementation, shared with islandcrew's broker.
+"""Canary verdict core -- the single implementation, shared with an earlier broker.
 
-Deliberately Python and not PowerShell: `vi-lead`'s compile broker consumes this same
+Deliberately Python and not PowerShell: the compile broker consumes this same
 core, and one implementation with no drift beats two that agree until they don't.
 `doctor.ps1` and `scripts/canary.mjs` both CALL this; neither reimplements it.
 
@@ -40,7 +40,7 @@ import os
 import re
 import sys
 
-# --- Lifted VERBATIM from islandcrew client/compile_worker.py:365-368 -------------
+# --- Lifted VERBATIM from the broker project client/compile_worker.py:365-368 -------------
 # Production code, proven against real logs. Do not "improve" it.
 # A bare `VerseBuild: SUCCESS` never matches this, which is exactly the property
 # needed given that line is identical in the nothing-compiled case.
@@ -71,12 +71,12 @@ def project_name_from_root(project_root):
     # INDETERMINATE.
     #
     # That is not a cosmetic portability nit. This module is Python precisely so
-    # islandcrew can lift it into their broker, and that broker runs on LINUX -- where
+    # the broker project can lift it into their broker, and that broker runs on LINUX -- where
     # the bug would install a gate that is permanently red on a healthy fleet. An
     # always-red gate gets ignored, which is a rubber-stamp by a different route: the
     # exact failure this whole file exists to prevent.
     #
-    # Caught by verse-cortex running the suite on a clean Linux checkout: FAIL, 9
+    # Caught by a sibling project running the suite on a clean Linux checkout: FAIL, 9
     # assertions. Windows-only CI would never have seen it.
     return re.split(r"[\\/]", str(project_root).rstrip("/\\"))[-1]
 
@@ -177,7 +177,7 @@ def gate_known_bad(result):
 
 def combine(known_bad_state, known_good_state):
     """Healthy requires BOTH halves to positively pass. INDETERMINATE never satisfies
-    the gate -- vi-lead asked specifically that this rule not be softened."""
+    the gate -- the reviewer asked specifically that this rule not be softened."""
     if known_bad_state == PASS and known_good_state == PASS:
         return "HEALTHY", True
     if known_bad_state == FAIL:
@@ -186,7 +186,7 @@ def combine(known_bad_state, known_good_state):
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="Canary verdict core (shared with islandcrew broker).")
+    ap = argparse.ArgumentParser(description="Canary verdict core (shared with the broker project broker).")
     ap.add_argument("--project-root", required=True, help="UEFN project root (project name is derived from it)")
     ap.add_argument("--log", required=True, help="editor log path to read the verdict from")
     ap.add_argument("--expect", choices=["good", "bad"], required=True,

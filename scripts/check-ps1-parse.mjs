@@ -3,7 +3,7 @@
 //
 //   node scripts/check-ps1-parse.mjs
 //
-// Always scans for the 5.1 footguns that produced Biza's cascade
+// Always scans for the 5.1 footguns that produced an earlier cascade
 // (missing terminator at Default checkout):
 //   * expandable here-strings (@" ... "@) with embedded ASCII "
 //   * em dash / arrows / smart quotes (UTF-8 no BOM is read as ANSI on 5.1)

@@ -1,4 +1,4 @@
-// Copyright BrainDead Guild.
+// Copyright (c) 2026 Biloxi Studios Inc. Licensed under the MIT License.
 //
 // VISL-454 — read-only local `p4` CLI wrappers. Submit / edit / add / delete
 // stay human-gated. Playbook: get_skill('uefn-p4') via call_hosted_mcp.

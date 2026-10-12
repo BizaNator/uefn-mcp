@@ -1,4 +1,4 @@
-// Copyright BrainDead Guild.
+// Copyright (c) 2026 Biloxi Studios Inc. Licensed under the MIT License.
 //
 // get_log_tail — raw tails of the playtest log trio (UEFN editor, Fortnite
 // client, local dedicated server if any). Diagnostics tools filter to regex

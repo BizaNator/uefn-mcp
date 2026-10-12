@@ -1,4 +1,4 @@
-// Copyright BrainDead Guild.
+// Copyright (c) 2026 Biloxi Studios Inc. Licensed under the MIT License.
 //
 // author_scene_graph_entities — Scene Graph entities (+ optional prefab) from a
 // JSON spec, against a RUNNING UEFN editor. Port of the proven sg_author.py

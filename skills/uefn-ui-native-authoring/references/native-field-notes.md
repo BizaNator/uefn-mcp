@@ -1,6 +1,6 @@
 # Native widget authoring field notes
 
-These original CLIENT notes come from retained City UI work on EROS, with
+These original CLIENT notes come from retained UI work on a test workstation, with
 Fortnite/UEFN **42.30 CL58557680**. They describe observed native contracts and
 bounded diagnostics; discover and verify them again on another engine build.
 They do not copy the hosted UI skill or require the City project's paths.
@@ -58,12 +58,12 @@ binding_id = binding.get_editor_property('binding_id').export_text()
 ```
 
 Read the reflected field through `get_editor_property` before exporting it.
-On EROS R39, direct `binding.binding_id` raised `AttributeError` during a
+On a test workstation R39, direct `binding.binding_id` raised `AttributeError` during a
 read-only preflight; the getter above succeeded. A reflected binding field is
 not evidence that a same-named Python attribute is exposed. Preserve the
 preflight failure and correct the reader before any mutation.
 
-On EROS R33, `str(Guid)` produced an ephemeral wrapper description such as
+On a test workstation R33, `str(Guid)` produced an ephemeral wrapper description such as
 `<Struct 'Guid' (0x...) {}>`. Two different bindings reused the same wrapper
 address in one inspection. The six exported IDs were distinct, and the original
 Wallet/Footer bindings plus four additive bindings were all present. A set
@@ -219,7 +219,7 @@ change one owned variable and keep a receipt/preimage for comparison.
 Before sending an editor hotkey, resolve the command in the **current native
 keybinding configuration**, including its binding context and modifiers. Match
 that command to the intended UI action or a verified purpose-built tool; a
-helper's source comment is not a binding receipt. On EROS during R31, the actual
+helper's source comment is not a binding receipt. On a test workstation during R31, the actual
 `MainFrame.SyncContent` binding was F5 while an old initialization comment called
 F5 `RefreshSession`. That mismatch started content synchronization and a large
 package reload, not a session push. Verify the actual configured command before
@@ -227,7 +227,7 @@ automation and retain the operation it starts instead of retrying the presumed
 shortcut. Hotkeys vary by workstation and must not be generalized from this
 incident.
 
-A saved INI row is still not proof of a **registered live command**. On EROS
+A saved INI row is still not proof of a **registered live command**. On a test workstation
 R35, saved `MainFrame.StartGame` / Ctrl+Alt+F11 and `MainFrame.ExitSession` /
 Ctrl+Alt+F10 did nothing, while the visible Exit Session entry was enabled and
 showed no chord. The current 42.30 Common DLL's Start Game label was adjacent to
@@ -321,7 +321,7 @@ wrapper's `savedActor`. Preserve that independent readback before crediting
 a native binding or changing it.
 
 For a custom Verse device reference, the same call can return the actual
-inner Verse instance on a different placed actor. EROS's retained
+inner Verse instance on a different placed actor. the test workstation's retained
 `r37-catalog-world-devices.json` records `interaction controller.TagController`
 pointing to `Verse-Scripts-TagSystem-tag_controller_0` inside the separately
 listed `tag controller` actor. That custom instance has no `savedActor`.
@@ -330,7 +330,7 @@ properties; a missing native property is not proof that the custom reference
 is broken.
 
 The parent's subsequent exact read-only R37 inspection succeeded in the live
-EROS editor: the resolved class was
+test-workstation editor: the resolved class was
 `/CityOfBrains/_Verse.Verse-Scripts-TagSystem-tag_controller`, its actual outer
 actor was labeled `tag controller`, and that actor was both in the loaded
 actor list and distinct from `interaction controller`. The two-object outer
@@ -357,7 +357,7 @@ custom metadata. The write binder is unchanged and still handles validated
 native wrappers only; this inspector extension does not add a custom binder.
 
 Do not assume `unreal.Class` exposes `get_super_class`. A separate R37 registrar
-recipe failed on that missing method in the EROS editor, matching the existing
+recipe failed on that missing method in the test-workstation editor, matching the existing
 native binder's documented restriction. Report an unavailable class-relationship
 check rather than guessing another traversal getter or silently substituting
 class-path equality for subclass validation. The inspector's generated class
@@ -371,25 +371,25 @@ Original source/readback evidence used to prepare these notes:
   `build_city_verse_native.py`: scoped namespace cleanup and retained build.
 - `inspect_player_card_bindings.py`: native fields/binding export API.
 - `build_voice_card_r27.py`: brush typed mutation and preserved native events.
-- EROS `r21-voice-pins.json`, `r21-voice-action.json`: saved conversion pins,
+- Test-workstation `r21-voice-pins.json`, `r21-voice-action.json`: saved conversion pins,
   native action/class/property readbacks.
-- EROS `r29-reaction-native.json.error.json`: exact native type failure.
-- EROS `r30-world-face-bindings-readonly.json`: valid head/eye brush pins.
-- EROS `r37-catalog-world-devices.json`: a custom Verse editable reference
+- Test-workstation `r29-reaction-native.json.error.json`: exact native type failure.
+- Test-workstation `r30-world-face-bindings-readonly.json`: valid head/eye brush pins.
+- Test-workstation `r37-catalog-world-devices.json`: a custom Verse editable reference
   resolves to an instance on a different existing placed actor.
-- EROS `r37-custom-reference-output.txt`: the parent-executed read-only custom
+- Test-workstation `r37-custom-reference-output.txt`: the parent-executed read-only custom
   reference classification and actual outer-actor traversal succeeded.
 - Root R31 readback `r31-menu-native-build.json`: explicit apply+poll returns
   retained build completion (zero errors, 72 warnings); no duplicate dispatch.
-- EROS `r33-settings-partial.json`, `r33-settings-finished.json` and corrected
+- Test-workstation `r33-settings-partial.json`, `r33-settings-finished.json` and corrected
   `build_settings_debug_content_r33.py`: colliding Guid wrapper descriptions,
   distinct exported identities, durable mutation progress and empty message
   default with explicit runtime title assignment.
 - Crew `CURRENT.md`: separate owner runtime outcomes, recovery and R29 status.
-- EROS `r34-world-controls-readonly.json`, retained partial/error receipts and
+- Test-workstation `r34-world-controls-readonly.json`, retained partial/error receipts and
   `r34-world-controls-layout-resumed.json`: actual StackBoxSlot editor properties,
   scoped auto-save continuation and four exact native compiles/saves.
-- EROS `r33-native-item-api-prep/prefab-root-contract-native.json` and installed
+- Test-workstation `r33-native-item-api-prep/prefab-root-contract-native.json` and installed
   Epic EditorToolset `toolsets/object.py`: exposed Scene Graph contracts and
   generic Blueprint-to-CDO property routing; no proven prefab preview API.
 

@@ -1,4 +1,4 @@
-// Copyright BrainDead Guild.
+// Copyright (c) 2026 Biloxi Studios Inc. Licensed under the MIT License.
 //
 // get_viewport_camera — where is the editor camera right now?
 // Read-only location [x,y,z] and rotation [pitch,yaw,roll].
