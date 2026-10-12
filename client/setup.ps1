@@ -54,6 +54,11 @@
 
 .PARAMETER RelayPort   Default 8765   (in-editor relay)
 .PARAMETER CuPort      Default 8766   (Computer-Use bridge)
+.PARAMETER LanPort     Default 8767   (uefn-mcp LAN endpoint, http://<this-pc>:8767/mcp)
+.PARAMETER SkipLanFirewall
+  Do not add the Windows firewall rule for the LAN endpoint. The rule allows
+  TCP LanPort inbound on the Private profile from LocalSubnet only. Needs an
+  elevated shell; otherwise setup prints the command to run.
 
 .PARAMETER EpicMcpUrl
   Official Epic/Valkyrie in-editor MCP URL written into island .mcp.json as
@@ -91,6 +96,8 @@ param(
 
   [int]$RelayPort = 8765,
   [int]$CuPort    = 8766,
+  [int]$LanPort   = 8767,
+  [switch]$SkipLanFirewall,
 
   [string]$EpicMcpUrl = 'http://127.0.0.1:8010/mcp',
 
@@ -499,6 +506,31 @@ if ($wantTask) {
 }
 
 # ---------------------------------------------------------------------------
+# LAN endpoint firewall rule (uefn-mcp HTTP, bearer = uefnmcp key/token)
+# ---------------------------------------------------------------------------
+Step "LAN endpoint firewall rule (TCP $LanPort, Private profile, LocalSubnet)"
+$fwName = 'uefn-mcp LAN (TCP ' + $LanPort + ')'
+$fwCmd = "New-NetFirewallRule -DisplayName '" + $fwName + "' -Direction Inbound -Protocol TCP -LocalPort " + $LanPort + " -Action Allow -Profile Private -RemoteAddress LocalSubnet"
+if ($SkipLanFirewall) {
+  Info "skipped (-SkipLanFirewall). LAN agents cannot reach :$LanPort until a rule exists."
+} elseif (-not (Get-Command New-NetFirewallRule -ErrorAction SilentlyContinue)) {
+  Warn "NetSecurity module not available; add the rule manually: $fwCmd"
+} else {
+  $existing = Get-NetFirewallRule -DisplayName $fwName -ErrorAction SilentlyContinue
+  $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+  if ($existing) {
+    Ok "firewall rule '$fwName' already present"
+  } elseif (-not $isAdmin) {
+    Warn "not elevated; run once in an admin PowerShell: $fwCmd"
+  } elseif ($PSCmdlet.ShouldProcess($fwName, 'New-NetFirewallRule')) {
+    New-NetFirewallRule -DisplayName $fwName -Direction Inbound -Protocol TCP -LocalPort $LanPort -Action Allow -Profile Private -RemoteAddress LocalSubnet | Out-Null
+    Ok "firewall rule '$fwName' (Private profile, LocalSubnet only)"
+  } else {
+    Info "(WhatIf) would: $fwCmd"
+  }
+}
+
+# ---------------------------------------------------------------------------
 # Summary
 # ---------------------------------------------------------------------------
 Write-Host "`n=== ARMED -- what happens now ===" -ForegroundColor Magenta
@@ -514,6 +546,9 @@ Write-Host ((@(
   '    or client\remove_scheduled_tasks.cmd',
   '',
   '  ONE stdio MCP server (node <repo>\index.js) plus Epic''s HTTP peer (uefn-epic).',
+  ('  LAN mode: the same server also listens on http://<this-pc>:' + $LanPort + '/mcp (UEFN_LAN=0 = localhost only).'),
+  '    LAN agents send Authorization: Bearer <their uefnmcp API key or OAuth token>; you and your studio members only.',
+  '    The raw relays :8765 / :8766 stay on 127.0.0.1.',
   '  Cloud grounding rides on the stdio process -- do NOT add a remote entry for uefnmcp.com.',
   '  Sign in once: the first hosted call opens the system browser (Discord/OpenAuth).',
   '  Loopback redirect is http://127.0.0.1:<ephemeral-port>/callback.',

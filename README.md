@@ -222,6 +222,39 @@ See [client/SETUP.md](client/SETUP.md) and [client/README.md](client/README.md).
 
 ---
 
+## LAN mode: drive the editor from another machine
+
+The stdio server also serves MCP over Streamable HTTP so agents on your LAN can drive the editor without SSH.
+
+- **URL:** `http://<editor-pc>:8767/mcp` (bound to `0.0.0.0`, on by default).
+- **Auth:** every request needs `Authorization: Bearer <token>`, where the token is the caller's own **uefnmcp API key** (`uefn_sk_…`, from the uefnmcp.com portal) or the **OAuth access token** it already uses for `https://uefnmcp.com/mcp`. The client checks it with `GET https://uefnmcp.com/mcp/whoami` and allows the caller if it is the account signed in on this client (`HOSTED_MCP_KEY` or the stored OAuth sign-in), or **any member of a uefnmcp studio that account belongs to, viewers included**. Everything else gets `401`. Allowed results are cached for 10 minutes, with a 1-hour grace if uefnmcp.com is unreachable.
+- **Who is calling:** each new session and each denied request is logged to stderr as `[uefn-mcp lan] … <ip> uid=<uid>`. Tokens are never logged.
+- **Ports:** only the authenticated MCP endpoint is on the LAN. The raw Python relays (`:8765`, `:8766`), the Verse Workflow Server (`:1962`) and Epic's MCP (`:8010`) stay on `127.0.0.1`.
+- **Firewall:** `client\setup.ps1` adds an inbound rule for TCP 8767 on the **Private** profile, `RemoteAddress LocalSubnet` (run it elevated, or it prints the command; `-SkipLanFirewall` to skip, `-LanPort` to change). Public Wi-Fi is not opened.
+- **Opt out:** `UEFN_LAN=0` binds `127.0.0.1` only; `UEFN_MCP_HTTP=0` turns the HTTP endpoint off. `UEFN_LAN_PORT` changes the port. Only one stdio process can own the port; later ones log that the port is in use and stay stdio-only.
+- **Requirement:** the editor PC's client must be signed in to uefnmcp (run any hosted tool once, or set `HOSTED_MCP_KEY`), so it knows whose studio to admit.
+
+Connect from a LAN agent (Claude Code example):
+
+```bash
+claude mcp add --transport http uefn-lan http://<editor-pc>:8767/mcp \
+  --header "Authorization: Bearer $UEFNMCP_KEY"
+```
+
+Generic `.mcp.json` / Cursor entry:
+
+```json
+{
+  "mcpServers": {
+    "uefn-lan": {
+      "type": "http",
+      "url": "http://<editor-pc>:8767/mcp",
+      "headers": { "Authorization": "Bearer ${UEFNMCP_KEY}" }
+    }
+  }
+}
+```
+
 ## Requirements
 
 - **Node.js** v18 or later (ES modules + top-level `await`)
@@ -426,6 +459,9 @@ npm run smoke:offline       # syntax + tool registration only
 | `VERSE_WORKFLOW_HOST` / `PORT` | `127.0.0.1` / `1962` | Verse Workflow Server |
 | `UEFN_RELAY_HOST` / `PORT` | `127.0.0.1` / `8765` | In-editor Python relay |
 | `CU_BRIDGE_HOST` / `PORT` | `127.0.0.1` / `8766` | Computer-Use bridge |
+| `UEFN_LAN` | `1` | LAN mode. `0` binds the HTTP MCP endpoint to `127.0.0.1` only. |
+| `UEFN_LAN_PORT` | `8767` | HTTP MCP endpoint port (`/mcp`, bearer = uefnmcp key/token). |
+| `UEFN_MCP_HTTP` | `1` | `0` disables the HTTP MCP endpoint entirely (stdio only). |
 | `UEFN_SHOTS_DIR` | `%LOCALAPPDATA%/uefn-mcp` related | Screenshot output |
 | `HOSTED_MCP_URL` | `https://uefnmcp.com/mcp` | Hosted knowledge `/mcp`. Empty disables. Override only for a custom endpoint. |
 | `HOSTED_MCP_KEY` | | Optional CI/override Bearer (`uefn_sk_*`). Default is first-run OAuth sign-in. |
@@ -439,7 +475,7 @@ npm run smoke:offline       # syntax + tool registration only
 | `UEFN_MCP_UPDATE_CHECK_MS` | `21600000` (6h) | Debounce for the boot behind-check / fetch. |
 | `UEFN_MCP_UPDATE_STATE` | `%LOCALAPPDATA%/uefn-mcp-state/update-check.json` | Debounce cache. Must stay **outside** the git work tree. |
 
-Remote editor over SSH: **`docs/REMOTE-EDITOR-OVER-SSH.md`**.
+Remote agents on the LAN: see **LAN mode** above. Over the internet or without LAN mode: **`docs/REMOTE-EDITOR-OVER-SSH.md`**.
 
 ---
 
