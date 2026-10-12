@@ -416,6 +416,45 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
     );
   });
 
+  it('known-issue pointers stay short notes on the parent skill stubs', () => {
+    const pitfalls = read('skills/uefn-verse-pitfalls/SKILL.md');
+    assert.match(pitfalls, /fort_template_ability\.Use/);
+    assert.match(pitfalls, /ability_context/);
+    assert.match(pitfalls, /FORT-1143321/);
+    assert.match(pitfalls, /Closed, fixed for 42\.40/);
+    assert.match(pitfalls, /player targets/);
+    assert.match(pitfalls, /works on NPCs/);
+    assert.match(pitfalls, /FORT-1022796/);
+    assert.match(pitfalls, /Backlogged/);
+    assert.match(pitfalls, /SpawnProp/);
+    assert.match(pitfalls, /DamagedEvent/);
+    assert.match(pitfalls, /HarvestingEvent/);
+    assert.match(pitfalls, /1201347/);
+    assert.match(pitfalls, /not the ticket/);
+    assert.match(pitfalls, /DestroyedEvent/);
+    assert.match(pitfalls, /Is Spatially Loaded/);
+    assert.match(pitfalls, /\/ExampleProject/);
+
+    const scene = read('skills/uefn-scene-building/SKILL.md');
+    assert.match(scene, /FORT-1149996/);
+    assert.match(scene, /To Do/);
+    assert.doesNotMatch(scene, /FORT-1112736/);
+    assert.match(scene, /compiled Verse binary/);
+    const cook = scene.split('\n').find((line) => line.includes('candidate_handler_too_many_staged_files'));
+    assert.ok(cook);
+    assert.doesNotMatch(cook, /FORT-/);
+    assert.match(scene, /\/ExampleProject/);
+    assert.match(scene, /42\.30 camera/);
+    assert.match(scene, /FORT-1164690/);
+    assert.match(scene, /Ready for QA as of 2026-10-05/);
+    assert.match(scene, /one frame behind/);
+    assert.match(scene, /42\.20/);
+
+    const named = /CityOfBrains|Carnival|VehicleSystem|CL7839/i;
+    assert.doesNotMatch(pitfalls, named);
+    assert.doesNotMatch(scene, named);
+  });
+
   it('setup skill documents session-0 relaunch without silent ONSTART tasks', () => {
     assert.match(setupSkill, /## 6\. Editor closed/);
     assert.match(setupSkill, /session 0/);
