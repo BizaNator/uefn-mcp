@@ -43,6 +43,8 @@ def linear(rgb):return [v/255/12.92 if v/255<=.04045 else ((v/255+.055)/1.055)**
 def plan(inp):
     assert inp.get('uv_origin')=='ue_top_left', 'expected UE top-left UV convention'
     assert len(inp['slots'])==1 and all(inp['slots'][0].get(k,'wrap')=='wrap' for k in ['address_u','address_v']), 'initial option supports one wrapping slot'
+    budget=inp.get('max_output_triangles',250000)
+    assert isinstance(budget,int) and 1<=budget<=1000000, 'explicit topology budget must be 1..1000000'
     im=Image.open(inp['slots'][0]['png']).convert('RGB');w,h=im.size;rects=None;out=[];report=[]
     for lod in inp['lods']:
         rows=[];maxerr=0;cutfaces=0
@@ -58,8 +60,7 @@ def plan(inp):
                 values={im.getpixel((x%w,y%h)) for y in range(lo[1],hi[1]+1) for x in range(lo[0],hi[0]+1)}
                 if len(values)==1:
                     rgb=next(iter(values));rows.append({'source_triangle':tid,'bary':corners,'color':linear(rgb),'rgb8':rgb,'area':world_area});continue
-            if ta<1e-15:
-                assert max(abs(v[a]-tri[0][a]) for v in tri for a in range(2))<1e-9, 'nonconstant degenerate UV triangle requires a line splitter'
+            if max(abs(v[a]-tri[0][a]) for v in tri for a in range(2))<1e-12:
                 center=[sum(v[a] for v in tri)/3 for a in range(2)];rgb=im.getpixel((int((center[0]%1)*w)%w,int((center[1]%1)*h)%h));rows.append({'source_triangle':tid,'bary':corners,'color':linear(rgb),'rgb8':rgb,'area':world_area});continue
             if rects is None:rects=rectangles(im)
             mn=[min(v[a] for v in tri) for a in range(2)];mx=[max(v[a] for v in tri) for a in range(2)];sub=[];covered=0
@@ -67,21 +68,21 @@ def plan(inp):
              for ty in range(math.floor(mn[1]),math.floor(mx[1])+1):
               for x0,y0,x1,y1,rgb in rects:
                 x0+=tx;x1+=tx;y0+=ty;y1+=ty
-                if x1<=mn[0] or x0>=mx[0] or y1<=mn[1] or y0>=mx[1]:continue
+                if x1<=mn[0] or x0>mx[0] or y1<=mn[1] or y0>mx[1]:continue
                 poly=corners
                 for axis,bound,sign in [(0,x0,1),(0,x1,-1),(1,y0,1),(1,y1,-1)]:
                     poly=clip(poly,tri,axis,bound,sign)
                     if len(poly)<3:break
                 if len(poly)<3:continue
                 for k in range(1,len(poly)-1):
-                    bary=[poly[0],poly[k],poly[k+1]];a=area([uv(b,tri) for b in bary])
+                    bary=[poly[0],poly[k],poly[k+1]];a=2*area([[b[1],b[2]] for b in bary])
                     if a<1e-14:continue
-                    covered+=a;sub.append({'source_triangle':tid,'bary':bary,'color':linear(rgb),'rgb8':rgb,'area':world_area*a/ta})
-            assert len(rows)+len(sub)<=250000, 'flat topology budget exceeded'
-            err=abs(covered-ta)/ta;maxerr=max(maxerr,err);assert err<1e-6,(tid,err,covered,ta)
+                    covered+=a;sub.append({'source_triangle':tid,'bary':bary,'color':linear(rgb),'rgb8':rgb,'area':world_area*a})
+            assert len(rows)+len(sub)<=budget, 'flat topology budget exceeded'
+            err=abs(covered-1.);maxerr=max(maxerr,err);assert err<1e-6,(tid,err,covered,ta)
             assert sub;cutfaces+=len(sub)>1;rows.extend(sub)
         out.append(rows);report.append({'source_triangles':len(lod['tris']),'output_triangles':len(rows),'added_triangles':len(rows)-len(lod['tris']),'split_source_faces':cutfaces,'max_uv_area_relative_error':maxerr,'colour_regions':len({tuple(r['rgb8']) for r in rows})})
-    return {'schema':'vcol_flat_region_extension_r01','upstream_git':'2e9fbba9f1ec6718045c59920c40b9e9e6e9b740','sampling':'exact source sRGB8 texel regions, linear decoded RGB per flat face; nearest discontinuities, not bilinear gradients','lods':out,'report':report,'source_uv0':[{str(tid):[lod['uv0'][vi] for vi in tri[0]] for tid,tri in zip(lod['source_triangle_ids'],lod['tris'])} for lod in inp['lods']]}
+    return {'schema':'vcol_flat_region_extension_r01','upstream_git':'2e9fbba9f1ec6718045c59920c40b9e9e6e9b740','sampling':'exact source sRGB8 texel regions, linear decoded RGB per flat face; nearest discontinuities, not bilinear gradients','lods':out,'report':report,'max_output_triangles':budget,'source_uv0':[{str(tid):[lod['uv0'][vi] for vi in tri[0]] for tid,tri in zip(lod['source_triangle_ids'],lod['tris'])} for lod in inp['lods']]}
 
 if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__)

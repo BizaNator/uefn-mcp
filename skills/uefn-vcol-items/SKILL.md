@@ -44,3 +44,5 @@ renders; source package savings are not cooked/GPU/runtime memory savings.
 Native COB evidence does not prove UEFN/client/runtime acceptance. Use dryRun
 first, preserve source assets, and submit the intended option to review before
 batch adoption.
+
+Planner notes: nonconstant UV lines are split in barycentric space so color boundaries still produce flat faces. Uniform tiny UV boxes are proved exhaustively before skipping cuts. The default face budget stays250000; an explicitly reviewed source job may set `max_output_triangles` up to1000000 in its planner input/plan. This is a build guard, not production performance acceptance; report actual topology cost before receiving.

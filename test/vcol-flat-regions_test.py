@@ -12,7 +12,11 @@ class Regions(unittest.TestCase):
    self.assertEqual({tuple(r['rgb8']) for r in rows},{(255,0,0),(0,0,255)})
    self.assertEqual(plan['source_uv0'][0]['0'],inp['lods'][0]['uv0'])
    inp['lods'][0]['uv0']=[[0,0],[1,0],[.5,0]]
-   with self.assertRaisesRegex(AssertionError,'line splitter'):m.plan(inp)
+   line=m.plan(inp);self.assertEqual(len(line['lods'][0]),2)
+   self.assertAlmostEqual(sum(r['area'] for r in line['lods'][0]),.5)
+   self.assertEqual({tuple(r['rgb8']) for r in line['lods'][0]},{(255,0,0),(0,0,255)})
+   inp['max_output_triangles']=1
+   with self.assertRaisesRegex(AssertionError,'budget'):m.plan(inp)
  def test_tiny_nonconstant_uv_line_proves_uniform_texels(self):
   with tempfile.TemporaryDirectory() as td:
    p=Path(td)/'atlas.png';Image.new('RGB',(16,16),(60,80,100)).save(p)

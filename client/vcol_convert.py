@@ -901,8 +901,9 @@ def apply_flat_region_plan(mesh, dm, plan, lod=0):
     """
     import math
     rows = plan['lods'][lod]
-    if not rows or len(rows) > 250000:
-        raise ValueError('flat region plan must have 1..250000 faces')
+    budget = plan.get('max_output_triangles',250000)
+    if not isinstance(budget,int) or not 1 <= budget <= 1000000 or not rows or len(rows) > budget:
+        raise ValueError('flat region plan exceeds explicit bounded face budget')
     pins = plan['source_uv0'][lod]
     count = dm.get_triangle_count()
     n_uv = unreal.get_editor_subsystem(unreal.StaticMeshEditorSubsystem).get_num_uv_channels(mesh, lod)
