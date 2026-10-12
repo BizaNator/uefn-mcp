@@ -380,12 +380,15 @@ Overrides honored by `init_unreal.py` — all optional, the in-project copies ar
 
 ## Manual fallback (if Python-at-startup is off)
 
-> **Can't find the Python toggle?** The Python Editor Scripting beta switch is in
-> **Project Settings** (Edit → Project Settings), not **Editor Preferences**. The two windows
-> look alike; if you see no Beta Access / Python option, check that you opened Project
-> Settings. If the editor log shows `LogPython: Python disabled via CVar
-> 'Engine.Python.IsEnabledByDefault'`, Python is still off for the project. (Community
-> report on the Epic forums, Oct 11, 2026; not an Epic doc.)
+> **Can't find the Python toggle?** In UEFN, open the **Project** menu (the palm-tree icon in
+> the menu bar) and choose **Project Settings**, then scroll to **Beta Access** at the bottom (or search
+> "Python") and turn on **Python Editor Scripting**, plus **UEFN MCP Toolsets** if you also use Epic's
+> MCP server. It is not in **Editor Preferences**; the two windows look alike. Close and reopen the
+> project afterwards. When Python is live, **Tools → Execute Python Script** appears. If the editor log
+> still shows `LogPython: Python disabled via CVar 'Engine.Python.IsEnabledByDefault'`, Python is off
+> for this project: recheck the toggle and update UEFN. Editing `Engine.ini` does not override it. If
+> the Beta Access section is missing entirely, the build or account may not have the beta yet; ask on
+> the Epic forums. (Community reports on the Epic forums, Jun to Oct 2026; not an Epic doc.)
 
 Arm the relay by hand in the UEFN Python console — the scripts live in the project now:
 
