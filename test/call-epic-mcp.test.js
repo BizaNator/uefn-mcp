@@ -183,8 +183,9 @@ describe('call_epic_mcp against a loopback mock', () => {
     const fix = epicUnreachableMessage('http://127.0.0.1:8010/mcp', 'ECONNREFUSED');
     assert.match(fix, /Cannot reach Epic MCP http:\/\/127\.0\.0\.1:8010\/mcp \(ECONNREFUSED\) — is UEFN open with the in-editor MCP server started\?/);
     assert.match(fix, /UEFN MCP Toolsets/);
-    assert.match(fix, /Python Editor Script Plugin/);
-    assert.match(fix, /Editor Preferences > General > Model Context Protocol > Auto Start Server/);
+    assert.match(fix, /Python Editor Scripting/);
+    assert.match(fix, /Project Settings > Beta Access/);
+    assert.match(fix, /Editor Preferences > Model Context Protocol > Auto Start Server/);
     assert.match(fix, /setup writes this plus port 8010 \/ path \/mcp: bAutoStartServer=True, ServerPortNumber=8010, ServerUrlPath=\/mcp/);
     assert.match(fix, /ModelContextProtocol\.StartServer 8010/);
     assert.match(fix, /client_status compares Editor Preferences with island \.mcp\.json/);
@@ -200,7 +201,7 @@ describe('call_epic_mcp against a loopback mock', () => {
       assert.match(text, /Cannot reach Epic MCP http:\/\/127\.0\.0\.1:1\/mcp/);
       assert.match(text, /is UEFN open with the in-editor MCP server started\?/);
       assert.match(text, /UEFN MCP Toolsets/);
-      assert.match(text, /Python Editor Script Plugin/);
+      assert.match(text, /Python Editor Scripting/);
       assert.match(text, /Auto Start Server/);
       assert.match(text, /bAutoStartServer=True/);
       assert.match(text, /ServerPortNumber=1/);

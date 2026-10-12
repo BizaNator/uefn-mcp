@@ -53,7 +53,10 @@ entities/components, UMG widget trees, `@editable` wiring). Locally it can be
 a second HTTP server in `.mcp.json`. `call_epic_mcp` is loopback-only
 (`127.0.0.1`, `localhost`, or `[::1]`) and runs as part of the authenticated
 LAN session (`http://<editor-pc>:8767/mcp`; no unauthenticated path):
-`action=list`, then `action=call`. Use uefn-mcp for Python, compile,
+`action=list`, then `action=call`. A non-loopback URL (from `epic_url`,
+`UEFN_EPIC_MCP_URL`, or island `.mcp.json`) fails before any request with
+`Epic MCP URL must be loopback`; if Epic's server is off, the error says how to
+turn it on. Use uefn-mcp for Python, compile,
 place/select, playtest and computer use. Playbook: `get_skill('epic-valkyrie-mcp')`.
 
 ## 1. Install the server (ONE stdio server — includes cloud grounding)
