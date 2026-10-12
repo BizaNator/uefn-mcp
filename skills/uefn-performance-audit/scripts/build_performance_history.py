@@ -375,7 +375,7 @@ def normalize_run(
             "scenario": metadata.get("scenario") or "UNKNOWN",
             "captured_utc": metadata.get("captured_utc") or latest_mtime,
             "captured_utc_basis": "operator" if metadata.get("captured_utc") else "latest_evidence_mtime",
-            "source_root": str(source.resolve()),
+            "source_root": portable_root(source.resolve(), output),
             "evidence_set_sha256": evidence_hash,
             "include_patterns": include_patterns or [],
             "exclude_patterns": exclude_patterns or [],
@@ -405,10 +405,26 @@ def normalize_run(
     }
 
 
-def load_run(path: Path) -> dict[str, Any]:
+def portable_root(source: Path, report_dir: Path | None) -> str:
+    """Evidence root relative to the report directory, so no absolute local
+    path (drive letter, user profile) is written into run/history/report
+    files that the upload plan hands to a hosted adapter."""
+    if report_dir is None:
+        return source.name or "."
+    try:
+        return os.path.relpath(source, report_dir.resolve()).replace("\\", "/")
+    except ValueError:  # different Windows drive: keep only the leaf name
+        return source.name or "."
+
+
+def load_run(path: Path, report_dir: Path | None = None) -> dict[str, Any]:
     value = json.loads(path.read_text(encoding="utf-8-sig"))
     if not isinstance(value, dict) or value.get("schema") != RUN_SCHEMA:
         raise ValueError(f"history input is not {RUN_SCHEMA}: {path}")
+    root = value.get("run", {}).get("source_root")
+    if root and report_dir is not None:
+        absolute = Path(root) if Path(root).is_absolute() else (path.parent / root).resolve()
+        value["run"]["source_root"] = portable_root(absolute, report_dir)
     return value
 
 
@@ -460,7 +476,7 @@ def render_html(history: dict[str, Any], report_dir: Path) -> str:
     # its sibling evidence tree. Raw paths are labels, never injected as HTML.
     links: dict[str, dict[str, str]] = {}
     for run in history["runs"]:
-        source = Path(run["run"]["source_root"])
+        source = report_dir / run["run"]["source_root"]
         links[run["run"]["id"]] = {row["path"]: report_link(report_dir, source, row["path"]) for row in run["evidence"]}
     link_payload = json.dumps(links, ensure_ascii=False, sort_keys=True).replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
     return """<!doctype html>
@@ -502,7 +518,7 @@ def build(args: argparse.Namespace) -> dict[str, Any]:
         raise ValueError("output must not equal source")
     metadata = {key: getattr(args, key, None) for key in ("run_id", "project", "module_version", "source_revision", "engine_build", "platform", "scenario", "captured_utc")}
     run = normalize_run(source, output, metadata, args.include, args.exclude)
-    history_inputs = [load_run(path.resolve()) for path in args.history]
+    history_inputs = [load_run(path.resolve(), output) for path in args.history]
     history = build_history(run, history_inputs)
     planned = {"normalized_run": str(output / "normalized_run.json"), "history": str(output / "history.json"), "report": str(output / "report.html"), "upload_plan": str(output / "upload-plan.json")}
     if args.dry_run:

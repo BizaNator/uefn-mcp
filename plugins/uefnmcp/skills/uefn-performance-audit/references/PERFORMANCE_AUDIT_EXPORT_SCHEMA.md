@@ -30,7 +30,8 @@ Top-level keys:
 - `run`: ID, project, private/module version, source revision, engine build,
   platform, scenario, capture time and the hash of the evidence set. Metadata
   that cannot be established remains `UNKNOWN`. A time derived from filesystem
-  metadata is labeled `latest_evidence_mtime`.
+  metadata is labeled `latest_evidence_mtime`. `source_root` is stored relative
+  to the report directory, never as an absolute local path.
 - `availability`: explicit `available`, `partial`, or `missing` state for
   publish memory, Project Size, Timing Insights, Spatial Profiler, Memory
   Snapshot, Primitive Stats, and logs.
@@ -84,14 +85,14 @@ identifiers.
 
 ```json
 {
-  "sourcePath": "D:/Audit/City/v2129",
-  "outputPath": "D:/Audit/City/reports/v2129",
-    "historyPaths": ["D:/Audit/Example/reports/v2126/normalized_run.json"],
-    "project": "ExampleProject",
-  "runId": "v2129",
-  "moduleVersion": "2129",
-    "sourceRevision": "revision-123",
-    "scenario": "bounded actor cohort removed",
+  "sourcePath": "<AUDIT_ROOT>/evidence/run-b",
+  "outputPath": "<AUDIT_ROOT>/reports/run-b",
+  "historyPaths": ["<AUDIT_ROOT>/reports/run-a/normalized_run.json"],
+  "project": "ExampleProject",
+  "runId": "run-b",
+  "moduleVersion": "<MODULE_VERSION>",
+  "sourceRevision": "revision-123",
+  "scenario": "bounded actor cohort removed",
   "dryRun": false
 }
 ```

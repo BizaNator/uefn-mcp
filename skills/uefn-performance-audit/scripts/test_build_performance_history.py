@@ -53,7 +53,7 @@ class PerformanceHistoryTests(unittest.TestCase):
             include=[],
             exclude=[],
             run_id="v2126",
-            project="CityOfBrains",
+            project="ExampleProject",
             module_version=None,
             source_revision="CL11002-before",
             engine_build="42.30",
@@ -89,7 +89,7 @@ class PerformanceHistoryTests(unittest.TestCase):
         report = (self.root / "out" / "report.html").read_text(encoding="utf-8")
         self.assertIn("UEFN performance audit history", report)
         self.assertIn("Raw evidence and hashes", report)
-        self.assertNotIn("C:\\Users\\Biza", report)
+        self.assertNotIn(str(self.root.resolve()), report)
 
     def test_history_computes_same_unit_deltas_only(self):
         before_dir = self.root / "before"

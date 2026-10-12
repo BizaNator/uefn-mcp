@@ -55,7 +55,7 @@ test('performance audit builds normalized history, HTML, and no-network upload p
         dryRun: false,
         timeoutMs: 60_000,
       },
-      { env: { ...process.env, UEFN_MCP_PYTHON: 'python' }, platform: process.platform },
+      { env: { ...process.env, UEFN_MCP_PYTHON: process.env.UEFN_MCP_PYTHON || (process.platform === 'win32' ? 'python' : 'python3') }, platform: process.platform },
     );
     assert.equal(result.ok, true, JSON.stringify(result));
     assert.equal(result.network_performed, false);

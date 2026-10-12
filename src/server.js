@@ -1743,7 +1743,7 @@ server.tool(
     sourcePath: z.string().describe('Directory containing one run evidence bundle. May include nested raw exports and logs.'),
     outputPath: z.string().describe('New or empty report directory. Must differ from sourcePath.'),
     historyPaths: z.array(z.string()).optional().describe('Prior normalized_run.json files, oldest or unordered; timestamps determine report order.'),
-    includePatterns: z.array(z.string()).optional().describe('Optional bundle-relative globs selecting one cohort from a mixed evidence directory, for example ["after_v2129_*", "after_terminal_log.txt"].'),
+    includePatterns: z.array(z.string()).optional().describe('Optional bundle-relative globs selecting one cohort from a mixed evidence directory, for example ["after_*", "after_terminal_log.txt"].'),
     excludePatterns: z.array(z.string()).optional().describe('Optional bundle-relative globs to omit generated caches or unrelated cohorts.'),
     runId: z.string().optional().describe('Pinned run/version ID. Defaults to a deterministic evidence-set hash ID.'),
     project: z.string().optional().describe('Project/island label. UNKNOWN is explicit when omitted.'),
