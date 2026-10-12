@@ -215,7 +215,7 @@ Both files get:
 Setup also merge-writes Epic's Editor Preferences MCP bind so it matches that
 URL, into `%LOCALAPPDATA%\UnrealEditorFortnite\Saved\Config\WindowsEditor\EditorPerProjectUserSettings.ini`
 section `[/Script/ModelContextProtocolEngine.ModelContextProtocolSettings]`:
-`ServerUrlPath=/mcp`, `ServerPortNumber=8010`, `bAutoStartServer=False`,
+`ServerUrlPath=/mcp`, `ServerPortNumber=8010`, `bAutoStartServer=True` (Epic's server starts with the editor),
 `bEnableToolSearch=True`. Other keys in that section stay. First write backs up
 to `*.ini.bak`. `print-mcp-config --write` / `setup.ps1 -ProjectPath` apply on
 configure; `relaunch_editor.ps1` / `launch_editor` apply **after kill, before

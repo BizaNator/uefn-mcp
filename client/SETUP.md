@@ -154,7 +154,7 @@ The installer is **idempotent** (safe to re-run). It:
    `%LOCALAPPDATA%\UnrealEditorFortnite\Saved\Config\WindowsEditor\EditorPerProjectUserSettings.ini`
    so Epic's Editor Preferences MCP bind matches that URL:
    `[/Script/ModelContextProtocolEngine.ModelContextProtocolSettings]`
-   `ServerUrlPath=/mcp`, `ServerPortNumber=<from URL>`, `bAutoStartServer=False`,
+   `ServerUrlPath=/mcp`, `ServerPortNumber=<from URL>`, `bAutoStartServer=True` (Epic's server starts with the editor),
    `bEnableToolSearch=True`. `launch_editor` / `relaunch_editor.ps1` apply the
    same INI **after kill, before start**.
 7. Runs `npm install` in the uefn-mcp repo.
@@ -380,15 +380,22 @@ Overrides honored by `init_unreal.py` — all optional, the in-project copies ar
 
 ## Manual fallback (if Python-at-startup is off)
 
-> **Can't find the Python toggle?** In UEFN, open the **Project** menu (the palm-tree icon in
-> the menu bar) and choose **Project Settings**, then scroll to **Beta Access** at the bottom (or search
-> "Python") and turn on **Python Editor Scripting**, plus **UEFN MCP Toolsets** if you also use Epic's
-> MCP server. It is not in **Editor Preferences**; the two windows look alike. Close and reopen the
-> project afterwards. When Python is live, **Tools → Execute Python Script** appears. If the editor log
-> still shows `LogPython: Python disabled via CVar 'Engine.Python.IsEnabledByDefault'`, Python is off
-> for this project: recheck the toggle and update UEFN. Editing `Engine.ini` does not override it. If
-> the Beta Access section is missing entirely, the build or account may not have the beta yet; ask on
-> the Epic forums. (Community reports on the Epic forums, Jun to Oct 2026; not an Epic doc.)
+> **Can't find the Python toggle?** You normally don't need it: running `client\setup.ps1 -ProjectPath <folder>`
+> (or the agent setup step after install) turns on Python (`pythonExperimental.bEnablePythonForProject`) and
+> Toolsets (`toolsets.bEnableToolsetsForProject`) under `dataSets.experimental` in the `.uefnproject`, and sets
+> Epic's MCP server to auto-start (`bAutoStartServer=True` in `EditorPerProjectUserSettings.ini`). `install.ps1`
+> does not run `setup.ps1` yet, so run it yourself once per project. Then fully close and relaunch the editor;
+> project settings are only read at load.
+>
+> Manual fallback: in UEFN, open the **Project** menu and choose **Project Settings**, then scroll to
+> **Beta Access** at the bottom (or search "Python") and turn on **Python Editor Scripting**, plus **UEFN MCP
+> Toolsets** if you also use Epic's MCP server. It is not in **Editor Preferences**; the two windows look alike.
+> Fully relaunch the editor afterwards. When Python is live, **Tools → Execute Python Script** appears. If the
+> editor log still shows `LogPython: Python disabled via CVar 'Engine.Python.IsEnabledByDefault'`, Python is off
+> for this project: recheck the toggle and update UEFN. Editing `Engine.ini` does not override it. If the Beta
+> Access section is missing entirely, the build or account may not have the beta yet: update UEFN, and if it is
+> still missing, ask on the Epic forums (setup's `.uefnproject` flags may have no effect until it appears).
+> (Menu path from community reports on the Epic forums, Jun to Oct 2026; not an Epic doc.)
 
 Arm the relay by hand in the UEFN Python console — the scripts live in the project now:
 
