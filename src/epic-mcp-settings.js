@@ -10,7 +10,7 @@
 //   [/Script/ModelContextProtocolEngine.ModelContextProtocolSettings]
 //   ServerUrlPath=/mcp
 //   ServerPortNumber=8010
-//   bAutoStartServer=False
+//   bAutoStartServer=True   (we override the export's False so uefn-epic starts with the editor)
 //   bEnableToolSearch=True
 //
 // File (UEFN, measured UTF-8, no BOM):
@@ -111,7 +111,7 @@ export function desiredEpicEditorSettings(epicUrl) {
   return {
     ServerUrlPath: parsed.path,
     ServerPortNumber: String(parsed.port),
-    bAutoStartServer: 'False',
+    bAutoStartServer: 'True',
     bEnableToolSearch: 'True',
   };
 }
