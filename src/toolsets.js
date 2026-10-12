@@ -308,13 +308,13 @@ export const TOOLSETS = Object.freeze([
     id: 'materials',
     title: 'Vertex-color / material convert',
     when_to_use:
-      'MASK/BAKE vcol convert of props: UV+normal split, bake, split-by-color, family MI, CreativeProp wrap, stamp original colors (Details pickers + CPD A=1). enable_toolset(materials) then convert_mesh_to_vcol. How-to: get_skill(uefn-vcol-items).',
+      'MASK/BAKE vcol convert of props: UV+normal split, bake, split-by-color, family MI, CreativeProp wrap, stamp original colors (Details pickers + CPD A=1), optional windOnLeaves (vertex A). enable_toolset(materials) then convert_mesh_to_vcol. How-to: get_skill(uefn-vcol-items). No hosted converter.',
     tools: ['convert_mesh_to_vcol'],
     already_in_core: [],
     hosted_skills: ['uefn-materials', 'uefn-vcol-items'],
     hosted_tools: ['list_skills', 'get_skill'],
     notes:
-      'CLIENT GeometryScript. Never assign the M_ graph to a mesh. Family MI + instance CPD; optional BuildingProp duplicate for 1–2 copies. Playbook: get_skill(uefn-vcol-items). Convert is CLIENT-only.',
+      'CLIENT GeometryScript. Never assign the M_ graph to a mesh. Family MI + instance CPD; optional BuildingProp duplicate for 1–2 copies; optional windOnLeaves paints vertex A. Playbook: get_skill(uefn-vcol-items). Convert is CLIENT-only — no hosted converter.',
     always_on: false,
   },
   {

@@ -250,7 +250,7 @@ inventing Python:
 - Before inventing asset names or Content folder paths → get_skill('uefn-asset-org').
 - Before inventing materials / MI trees / transparency / mobile material audit → get_skill('uefn-materials').
 - Before inventing UEFN audio → get_skill('uefn-audio') and the child pointer (get_skill('uefn-audio-metasound'), get_skill('uefn-audio-attenuation'), get_skill('uefn-audio-mixer'), get_skill('uefn-audio-clips'), get_skill('uefn-audio-patchwork'), get_skill('uefn-audio-sync'), get_skill('uefn-audio-optimize'), get_skill('uefn-audio-midi')). Preset repair in the editor uses skills/uefn-audio/uefn-audio-metasound/scripts/preset_audio.py. Shrink, measure loudness, or transcribe a file with enable_toolset('audio') then optimize_audio / measure_audio_loudness / audio_to_midi.
-- Before inventing MASK/vcol CreativeProp convert → get_skill('uefn-vcol-items') then enable_toolset('materials') / convert_mesh_to_vcol.
+- Before inventing MASK/vcol CreativeProp convert → get_skill('uefn-vcol-items') / local convert_mesh_to_vcol (optional windOnLeaves). No hosted converter.
 - Before inventing Scene Graph custom items (Beta v40.20) → get_skill('uefn-itemization') (playbook only; not MASK/vcol).
 - Before inventing inventory / root/Fort hotbars / OnReceive → get_skill('uefn-inventory') (playbook only).
 - Before inventing custom weapons / v41 Weapon Templates / Armory → get_skill('uefn-custom-weapons') (playbook only).
@@ -1022,7 +1022,7 @@ server.tool(
   + 'and stamps sampled original atlas colors onto Details pickers (BaseColor/Primary/Secondary/Accent) '
   + 'AND CP_* Custom Primitive Data A=1 (Base 0–3, Primary 4–7, Accent 20–23, Secondary 32–35). '
   + 'Never overwrites the source mesh. Never writes those colors onto the shared family MI. '
-  + 'enable_toolset(materials) first. Playbook: get_skill(uefn-vcol-items). '
+  + 'enable_toolset(materials) first. Playbook: get_skill(\'uefn-vcol-items\'). No hosted converter. '
   + 'MUTATING unless dryRun. Returns recipe + dest mesh + optional creative_prop.',
   {
     meshPath: z.string().describe('Source StaticMesh package path (original pack mesh, never a previous *_Vcol)'),
