@@ -149,6 +149,7 @@ const EXPECTED_TOOLS = [
   'epic_update_state',
   'write_project_doc',
   'prepare_fab_source',
+  'build_performance_audit',
   'convert_mesh_to_vcol',
   'optimize_audio',
   'measure_audio_loudness',

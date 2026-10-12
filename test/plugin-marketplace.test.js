@@ -43,6 +43,7 @@ export const COPIED_SKILLS = [
   'uefn-multiplayer-state/SKILL.md',
   'uefn-epic-update-troubleshooting/SKILL.md',
   'uefn-performance-audit/SKILL.md',
+  'uefn-performance-audit/references/PERFORMANCE_AUDIT_EXPORT_SCHEMA.md',
 ];
 
 const PATCHED_COPIES = new Set([

@@ -1,20 +1,23 @@
 ---
 name: uefn-performance-audit
-description: "Audit UEFN memory, download size, and startup performance. Use before inventing a memory or Timing Insights workflow. Playbook is hosted get_skill('uefn-performance-audit'). Local scripts collect evidence, export traces, and review a bundle."
+description: "Audit and visualize UEFN memory, download size, and startup performance. Use before inventing a memory or Timing Insights workflow. Hosted playbook; local scripts collect, normalize, compare, and render evidence."
 ---
 
 # UEFN performance audit
 
-**When to use:** publish memory, download size, Memory Snapshot, Spatial Profiler, or Timing Insights. Example project: `/ExampleProject`.
+**When to use:** publish memory, Project Size, Memory Snapshot, Spatial Profiler, Primitive Stats, or Timing Insights. Example project: `/ExampleProject`.
 
-Call hosted MCP tools `list_skills` / `get_skill('uefn-performance-audit')` first for the full playbook. Do not invent parallel flows.
+Call hosted MCP `list_skills`, then `get_skill('uefn-performance-audit')` through `call_hosted_mcp` for the full playbook. Do not invent parallel flows.
 
-Hosted tools ride on this same stdio process: `call_hosted_mcp` with `tool` `list_skills` or `get_skill` (same OAuth surface as `search_hosted_kb`). Do not add a second `mcpServers` entry for uefnmcp.com.
+Local Python 3.10+ stdlib scripts do not upload, control the editor, or delete content:
 
-Local scripts (Python 3.10+, standard library). Run them from the shell. They do not upload, control the editor, or delete content.
+- `diagnose_memory_calculation.py --json`: read-only current-attempt classification; follow the hosted stuck-calculation procedure before any click.
+- `collect_evidence.py --config CONFIG --output NEW_DIR`: hash/copy configured logs, MemoryTestResults, Primitive Stats, and exports.
+- `export_timing_insights.py TRACE --insights EXE --output NEW_DIR [--execute]`: plan or run a hidden saved-trace export.
+- `audit_capture_bundle.py init|review`: evidence integrity/readiness report.
+- `build_performance_history.py build --source BUNDLE --output NEW_DIR [--history PRIOR_RUN_JSON]`: versioned normalized run/history, interactive HTML, and no-network upload plan. Use `--dry-run` first.
+- `package_skill.py --output NEW.zip`: package this folder outside itself.
 
-- `python skills/uefn-performance-audit/scripts/diagnose_memory_calculation.py --json` — read-only classification of the latest memory-calculation attempt in UnrealEditorFortnite.log (statuses complete/running/stuck_activity_recovery_candidate/normal_game_running/sampler_ready_not_recoverable_yet/waiting_or_unknown). It never clicks the editor. Observed on UEFN 42.30 (community workaround, not documented by Epic). Follow the recovery steps in hosted get_skill('uefn-performance-audit') section 'Stuck memory calculation' before any click.
-- `python skills/uefn-performance-audit/scripts/collect_evidence.py --config skills/uefn-performance-audit/templates/collection_config.template.json --output NEW_DIR` — copy Logs and configured exports into a new hashed bundle.
-- `python skills/uefn-performance-audit/scripts/export_timing_insights.py TRACE.utrace --insights UNREAL_INSIGHTS_EXE --output NEW_DIR` — plan a saved-trace export; add `--execute` to run it.
-- `python skills/uefn-performance-audit/scripts/audit_capture_bundle.py init --output NEW_DIR` — write a starter manifest; `review MANIFEST.json --output NEW_REPORT_DIR` writes `audit.json` and `report.html`.
-- `python skills/uefn-performance-audit/scripts/package_skill.py --output NEW.zip` — zip this folder with a hash manifest. The zip must be new and outside the skill directory.
+MCP: `enable_toolset('performance')`, then `build_performance_audit`; `dryRun` defaults true. It returns local paths/hashes and never contacts a server.
+
+Schema and hosted-adapter boundary: [PERFORMANCE_AUDIT_EXPORT_SCHEMA.md](references/PERFORMANCE_AUDIT_EXPORT_SCHEMA.md). Keep publish units, cooked bytes, profiler/snapshot bytes, Primitive Stats values, and timing durations separate. Missing families stay explicit `missing`; do not infer capture time from mtime without its label.
