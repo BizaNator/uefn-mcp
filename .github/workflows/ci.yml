@@ -1,0 +1,27 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Smoke test (npm test)
+        run: npm test
+      - name: Unit tests
+        # Known Linux-only failures, skipped here:
+        #  - "audio convert tools": needs the Windows/Python audio stack (soundfile, soxr, ffmpeg).
+        #  - "projectRootFrom": asserts Windows drive-letter path handling.
+        run: node --test --test-skip-pattern="audio convert tools|projectRootFrom" test/*.test.js

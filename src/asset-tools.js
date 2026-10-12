@@ -1,0 +1,357 @@
+// Copyright (c) 2026 Biloxi Studios Inc. Licensed under the MIT License.
+//
+// Asset / prop / property automation toolset (UEFN-246). Companion to
+// editor-tools.js: those tools place *devices* (BlueprintGeneratedClasses under
+// /Game/Creative/Devices); these place *static-mesh content* (Fortnite galleries,
+// prop sets, environment meshes) and read/write arbitrary actor properties via
+// the UE reflection system. Each exported builder returns a Python source string
+// run inside the live UEFN editor via the relay (see editor-python-client.js).
+//
+// Validated against the live editor (UEFN / Unreal 5.8, project
+// "PipelineBuild") on 2026-06-22. Key facts confirmed there:
+//   - The asset registry exposes Fortnite content via ARFilter with
+//     class_names=["StaticMesh"]; e.g. /Game/Environments (13.7k meshes),
+//     /Game/Creative/Sets (galleries / prop sets), /Game/Athena (props).
+//   - Gallery / prop-set content lives under /Game/Creative/Sets/<Set>/Meshes
+//     (GrayBox floors+walls+stairs, PropSets/Primitives basic shapes, etc.).
+//   - Actor properties are read/written with get_editor_property /
+//     set_editor_property; the readable set is discovered by iterating dir(actor)
+//     and probing get_editor_property (31 scalar props on a FortStaticMeshActor).
+//
+// VALID-CONTENT FINDING (UEFN-257, verified 2026-06-22 via the
+// FortEditorValidatorSubsystem):
+//   - Spawning a raw StaticMesh with spawn_actor_from_object yields a
+//     FortStaticMeshActor that holds a DIRECT reference to the mesh asset. UEFN
+//     validation (FortValidator_FortExposedAssets + AssetValidator_AssetReference-
+//     Restrictions) marks every such actor INVALID: "references disallowed object
+//     .../S_*.S_* / illegally references ...". All 45 INVALID actors in the corpus
+//     level were exactly these; all 86 VALID actors were creative-prop blueprints
+//     or devices. So spawn_actor_from_object is the WRONG placement for content.
+//   - The CORRECT placeable prop is the creative-prop BlueprintGeneratedClass that
+//     WRAPS the mesh — e.g. /Game/Creative/Sets/Glass/BuildingPieces/CP_Glass_Floor
+//     .CP_Glass_Floor_C, /Game/Creative/Sets/PropSets/Primitives/.../CP_L_Primitive_
+//     *_C. These are placed exactly like devices: unreal.load_class(None, <obj>+"_C")
+//     then spawn_actor_from_class. The spawned actor is the CP_*_C class (components
+//     BaseBuildingStaticMeshComponent + BoundingBoxComponent + ToyOptionsComponent),
+//     and validates VALID — because the level only references the allowed blueprint,
+//     not a disallowed raw mesh. ~1,249 such prop BPs live under /Game/Creative/Sets
+//     (PrincessCastle, ArtDeco_Bank, PropSets, MilitaryBase, Glass, GrayBox, ...).
+//   So: place_prop now spawns the prop BLUEPRINT CLASS, not a raw StaticMesh.
+
+import { withAssetPrelude } from './editor-prelude.js';
+
+// ---------------------------------------------------------------------------
+// 1. list_assets — search the asset registry by path / keyword / class.
+//    Returns name + package path + (for blueprints) a place-ready class load_path.
+//    The default class is BlueprintGeneratedClass: these are the VALID, placeable
+//    creative props (CP_*_C, themed-set BPs) — placing a raw StaticMesh instead
+//    fails UEFN validation (see place_prop). Default path is /Game/Creative/Sets,
+//    where the ~1,249 prop blueprints live. Pass assetClass="StaticMesh" to inspect
+//    raw meshes, or another class ("Material", "SkeletalMesh") to widen.
+// ---------------------------------------------------------------------------
+export function buildListAssets({ path = '/Game/Creative/Sets', keyword = '', assetClass = 'BlueprintGeneratedClass', limit = 50 } = {}) {
+  const p = JSON.stringify(path || '/Game/Creative/Sets');
+  const kw = JSON.stringify(keyword || '');
+  const cls = JSON.stringify(assetClass || 'BlueprintGeneratedClass');
+  const lim = Number.isFinite(limit) ? Math.max(1, Math.floor(limit)) : 50;
+  return withAssetPrelude(`
+_path = ${p}
+_kw = ${kw}.lower()
+_cls = ${cls}
+_filter = unreal.ARFilter(
+    package_paths=[_path], recursive_paths=True,
+    class_names=[_cls] if _cls else [],
+)
+_is_bp = (_cls == "BlueprintGeneratedClass")
+_out = []
+_total = 0
+for _a in _AR.get_assets(_filter):
+    _name = str(_a.asset_name)          # for a BP this is "Foo_C"
+    _pkg = str(_a.package_name)
+    if _kw and _kw not in _name.lower() and _kw not in _pkg.lower():
+        continue
+    # For prop blueprints, place_prop wants the CLASS path: <pkg>.<obj>_C. The
+    # registry already gives "Foo_C"; the object name is "Foo".
+    if _is_bp:
+        _obj = _name[:-2] if _name.endswith("_C") else _name
+        _load = _pkg + "." + _obj + "_C"
+    else:
+        _load = _pkg + "." + _name
+    _total += 1
+    if len(_out) < ${lim}:
+        _out.append({
+            "name": _name,
+            "path": _pkg,
+            "class": str(_a.asset_class_path.asset_name),
+            "load_path": _load,
+        })
+RESULT = {
+    "matched": _total,
+    "returned": len(_out),
+    "assets": _out,
+    "note": ("Place a creative prop with place_prop using its 'load_path' (a CP_*_C "
+             "blueprint class). Useful prop roots: /Game/Creative/Sets/PropSets/"
+             "Primitives (basic shapes), /Game/Creative/Sets/Glass|GrayBox|ArtDeco_"
+             "Bank|PrincessCastle (themed sets)."),
+}
+`);
+}
+
+// ---------------------------------------------------------------------------
+// 2. place_prop — spawn a VALID creative prop (a CP_*_C blueprint class) at a
+//    transform. asset_path is a creative-prop blueprint, given as a class object
+//    path ("/Game/.../CP_Foo.CP_Foo_C") or a plain package path ("/Game/.../CP_Foo",
+//    in which case ".<obj>_C" is appended). Spawned via load_class +
+//    spawn_actor_from_class, exactly like a device — this is what UEFN validation
+//    accepts. (UEFN-257: spawning a raw StaticMesh instead yields a
+//    FortStaticMeshActor that holds a disallowed direct mesh reference and FAILS
+//    validation. place_prop now REFUSES raw StaticMesh paths and tells you so.)
+//    Remove placements with delete_actor.
+// ---------------------------------------------------------------------------
+export function buildPlaceProp({ assetPath, location = [0, 0, 0], rotation = [0, 0, 0], scale, label }) {
+  const ap = JSON.stringify(assetPath);
+  const loc = JSON.stringify(location);
+  const rot = JSON.stringify(rotation);
+  const scl = scale ? JSON.stringify(scale) : 'None';
+  const lbl = label ? JSON.stringify(label) : 'None';
+  return withAssetPrelude(`
+_ap = ${ap}
+# If the path has no "." in its leaf, treat it as a package path and append the
+# blueprint class suffix: /Game/.../CP_Foo -> /Game/.../CP_Foo.CP_Foo_C
+if "." not in _ap.rsplit("/", 1)[-1]:
+    _obj = _ap.rsplit("/", 1)[-1]
+    _ap = _ap + "." + _obj + "_C"
+
+# Guard against the old (invalid) usage: a raw StaticMesh path. Detect it and
+# refuse with guidance rather than spawning a validation-failing FortStaticMeshActor.
+_probe = None
+try:
+    _probe = unreal.load_object(None, _ap)
+except Exception:
+    _probe = None
+if isinstance(_probe, unreal.StaticMesh):
+    RESULT = {"error": (_ap + " is a raw StaticMesh. Placing it would create a "
+                        "FortStaticMeshActor that FAILS UEFN validation (disallowed "
+                        "direct mesh reference). Use a creative-prop blueprint class "
+                        "instead (a CP_*_C under /Game/Creative/Sets) — find one with "
+                        "list_assets.")}
+else:
+    _cls = None
+    try:
+        _cls = unreal.load_class(None, _ap)
+    except Exception:
+        _cls = None
+    if _cls is None:
+        RESULT = {"error": ("Could not load prop class " + _ap + " — check the path "
+                            "(use list_assets to find valid CP_*_C blueprint props).")}
+    else:
+        _l = ${loc}; _r = ${rot}
+        _loc = unreal.Vector(float(_l[0]), float(_l[1]), float(_l[2]))
+        _rot = unreal.Rotator(float(_r[0]), float(_r[1]), float(_r[2]))
+        _actor = _EAS.spawn_actor_from_class(_cls, _loc, _rot)
+        if _actor is None:
+            RESULT = {"error": "spawn_actor_from_class returned None for " + _ap}
+        else:
+            _scl = ${scl}
+            if _scl is not None:
+                _actor.set_actor_scale3d(unreal.Vector(float(_scl[0]), float(_scl[1]), float(_scl[2])))
+            _lbl = ${lbl}
+            if _lbl:
+                _actor.set_actor_label(_lbl)
+            RESULT = {"spawned": _actor_full(_actor)}
+`);
+}
+
+// ---------------------------------------------------------------------------
+// 3. get_actor_properties — reflection-based dump of an actor's editor
+//    properties. Iterates dir(actor) and probes get_editor_property, returning
+//    every property whose value serializes cleanly (scalars, vectors, names,
+//    object refs). Use to discover settable property names for set_actor_property.
+// ---------------------------------------------------------------------------
+export function buildGetActorProperties({ identifier, filter = '' }) {
+  const id = JSON.stringify(identifier);
+  const f = JSON.stringify(filter || '');
+  return withAssetPrelude(`
+_a = _find_actor(${id})
+if _a is None:
+    RESULT = {"error": "No actor matched " + ${id} + " (by label, path, or name)."}
+else:
+    _flt = ${f}.lower()
+    _props = {}
+    for _n in dir(_a):
+        if _n.startswith("_"):
+            continue
+        if _flt and _flt not in _n.lower():
+            continue
+        try:
+            _v = _a.get_editor_property(_n)
+        except Exception:
+            continue
+        _props[_n] = _jsonable(_v)
+    RESULT = {
+        "actor": _actor_brief(_a),
+        "transform": {k: _actor_full(_a)[k] for k in ("location", "rotation", "scale")},
+        "property_count": len(_props),
+        "properties": _props,
+    }
+`);
+}
+
+// ---------------------------------------------------------------------------
+// 4. set_actor_property — reflection-based set of one editor property.
+//    Generalizes set_actor_transform to any property exposed via
+//    get/set_editor_property. The value is coerced from the JSON value: arrays of
+//    length 3 become Vector/Rotator per the property's current type. Returns the
+//    before/after value. Use get_actor_properties to discover property names.
+// ---------------------------------------------------------------------------
+export function buildSetActorProperty({ identifier, property, value }) {
+  const id = JSON.stringify(identifier);
+  const prop = JSON.stringify(property);
+  const val = JSON.stringify(value === undefined ? null : value);
+  return withAssetPrelude(`
+_a = _find_actor(${id})
+if _a is None:
+    RESULT = {"error": "No actor matched " + ${id} + "."}
+else:
+    _prop = ${prop}
+    _val = json.loads(${JSON.stringify(val)})
+    try:
+        _before = _a.get_editor_property(_prop)
+    except Exception as _e:
+        _before = None
+    # Coerce JSON value to the property's current unreal type where sensible.
+    _new = _val
+    if isinstance(_before, unreal.Vector) and isinstance(_val, (list, tuple)) and len(_val) == 3:
+        _new = unreal.Vector(float(_val[0]), float(_val[1]), float(_val[2]))
+    elif isinstance(_before, unreal.Rotator) and isinstance(_val, (list, tuple)) and len(_val) == 3:
+        _new = unreal.Rotator(float(_val[0]), float(_val[1]), float(_val[2]))
+    elif isinstance(_before, unreal.Name) and isinstance(_val, str):
+        _new = unreal.Name(_val)
+    try:
+        _a.set_editor_property(_prop, _new)
+        _after = _a.get_editor_property(_prop)
+        RESULT = {"actor": _actor_brief(_a), "property": _prop,
+                  "before": _jsonable(_before), "after": _jsonable(_after)}
+    except Exception as _e:
+        RESULT = {"error": "Could not set '" + _prop + "': " + str(_e),
+                  "actor": _actor_brief(_a), "before": _jsonable(_before)}
+`);
+}
+
+// ---------------------------------------------------------------------------
+// 5. duplicate_actor — copy an existing actor, optionally offset + relabeled.
+//    Useful for laying out repeated scene elements (rows of props, etc.).
+// ---------------------------------------------------------------------------
+export function buildDuplicateActor({ identifier, offset = [0, 0, 0], label }) {
+  const id = JSON.stringify(identifier);
+  const off = JSON.stringify(offset);
+  const lbl = label ? JSON.stringify(label) : 'None';
+  return withAssetPrelude(`
+_a = _find_actor(${id})
+if _a is None:
+    RESULT = {"error": "No actor matched " + ${id} + "."}
+else:
+    _dup = _EAS.duplicate_actor(_a)
+    if _dup is None:
+        RESULT = {"error": "duplicate_actor returned None for " + ${id}}
+    else:
+        _o = ${off}
+        _t = _dup.get_actor_transform()
+        _newloc = unreal.Vector(_t.translation.x + float(_o[0]),
+                                _t.translation.y + float(_o[1]),
+                                _t.translation.z + float(_o[2]))
+        _dup.set_actor_location(_newloc, False, False)
+        _lbl = ${lbl}
+        if _lbl:
+            _dup.set_actor_label(_lbl)
+        RESULT = {"duplicated": _actor_full(_dup)}
+`);
+}
+
+// ---------------------------------------------------------------------------
+// 7. save_editor — FORCE persist dirty map + content packages, no dialog.
+//    Placing/editing actors dirties packages; compile/push then pops UEFN's
+//    blocking "Select Content to Save" modal and wedges the game thread.
+//    Never use save_*_with_dialog. Enumerate dirty packages, save_packages(
+//    only_dirty=False) so the write actually happens, then verify the dirty
+//    lists are empty. Fallback: save_dirty_packages (also silent). Saving
+//    persists the open LEVEL — do not call during a shared/corpus session
+//    where the level must stay untouched.
+// ---------------------------------------------------------------------------
+export function buildSaveEditor({ saveMapPackages = true, saveContentPackages = true } = {}) {
+  const sm = saveMapPackages ? 'True' : 'False';
+  const sc = saveContentPackages ? 'True' : 'False';
+  return withAssetPrelude(`
+U = unreal.EditorLoadingAndSavingUtils
+_maps = list(U.get_dirty_map_packages() or []) if ${sm} else []
+_content = list(U.get_dirty_content_packages() or []) if ${sc} else []
+_dirty = _maps + _content
+
+def _pkg_names(_pkgs):
+    _out = []
+    for _p in _pkgs[:40]:
+        try:
+            _out.append(_p.get_name())
+        except Exception:
+            _out.append(str(_p))
+    return _out
+
+if not _dirty:
+    RESULT = {
+        "saved": True,
+        "dirty_map": 0,
+        "dirty_content": 0,
+        "remaining_map": 0,
+        "remaining_content": 0,
+        "skipped": "nothing dirty",
+        "save_map_packages": ${sm},
+        "save_content_packages": ${sc},
+    }
+else:
+    _err = None
+    _ok = False
+    try:
+        _ok = bool(U.save_packages(_dirty, False))
+    except Exception as _e:
+        _err = str(_e)
+        try:
+            _ok = bool(U.save_dirty_packages(${sm}, ${sc}))
+            _err = None
+        except Exception as _e2:
+            _err = _err + " / " + str(_e2)
+    _rem_m = list(U.get_dirty_map_packages() or []) if ${sm} else []
+    _rem_c = list(U.get_dirty_content_packages() or []) if ${sc} else []
+    RESULT = {
+        "saved": (_err is None) and (len(_rem_m) + len(_rem_c) == 0),
+        "ok_api": bool(_ok),
+        "dirty_map": len(_maps),
+        "dirty_content": len(_content),
+        "remaining_map": len(_rem_m),
+        "remaining_content": len(_rem_c),
+        "remaining_names": _pkg_names(_rem_m + _rem_c),
+        "error": _err,
+        "save_map_packages": ${sm},
+        "save_content_packages": ${sc},
+    }
+`);
+}
+
+// ---------------------------------------------------------------------------
+// 6. set_actor_folder — place an actor under an outliner folder for grouping.
+//    Folder paths use "/" separators (e.g. "ButtonRoom/Props").
+// ---------------------------------------------------------------------------
+export function buildSetActorFolder({ identifier, folder }) {
+  const id = JSON.stringify(identifier);
+  const fld = JSON.stringify(folder);
+  return withAssetPrelude(`
+_a = _find_actor(${id})
+if _a is None:
+    RESULT = {"error": "No actor matched " + ${id} + "."}
+else:
+    try:
+        _a.set_folder_path(unreal.Name(${fld}))
+        RESULT = {"actor": _actor_brief(_a), "folder": ${fld}}
+    except Exception as _e:
+        RESULT = {"error": "Could not set folder: " + str(_e), "actor": _actor_brief(_a)}
+`);
+}

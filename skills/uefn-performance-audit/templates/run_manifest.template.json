@@ -1,0 +1,27 @@
+{
+  "schema_version": 1,
+  "run": {
+    "id": "",
+    "project": "",
+    "engine_build": "",
+    "module_version": "",
+    "source_revision": "",
+    "platform": "",
+    "client": "",
+    "scenario": "",
+    "cook_method": "",
+    "captured_utc": ""
+  },
+  "artifacts": [],
+  "checks": [
+    {"id": "publish_memory", "label": "Completed publish memory result within the current limit", "status": "unknown", "evidence_ids": [], "notes": "Record peak, limit, units, cells, terminal result and version. Cook completion alone is insufficient."},
+    {"id": "download_budget", "label": "Cooked download within the current limit", "status": "unknown", "evidence_ids": [], "notes": "Record Project Size or publishing panel and version; keep CSV attribution separate when totals differ."},
+    {"id": "validation", "label": "Current project validation passes", "status": "unknown", "evidence_ids": [], "notes": "Retain terminal validation result for this source revision."},
+    {"id": "gameplay", "label": "Required gameplay and controller smoke test passes", "status": "unknown", "evidence_ids": [], "notes": "Record tested actions, platform, expected and actual behavior; compile is not runtime acceptance."},
+    {"id": "spatial_capture_reopen", "label": "Spatial Profiler capture saved and reopened", "status": "unknown", "evidence_ids": [], "notes": "Include the native capture and a retained reopen receipt; keep location, actions and sampled metrics pinned."},
+    {"id": "memory_snapshot_export", "label": "Memory Snapshot complete hierarchy exported", "status": "unknown", "evidence_ids": [], "notes": "Record Detailed or Quick mode, filters, scope and complete hierarchy CSV. CSV export does not prove native snapshot import."},
+    {"id": "timing_capture", "label": "Timing trace preserved with full requested exports", "status": "unknown", "evidence_ids": [], "notes": "Retain raw trace or record explicitly unavailable; thread/timer dictionaries, events and statistics have different scopes."}
+  ],
+  "metrics": [],
+  "conclusions": []
+}

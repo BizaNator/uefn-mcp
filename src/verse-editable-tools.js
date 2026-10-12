@@ -1,0 +1,344 @@
+// Bind a Verse @editable OBJECT REFERENCE (trigger_device, button_device, …) on a
+// placed Verse device, programmatically and verifiably.
+//
+// WHY THIS TOOL EXISTS
+// --------------------
+// A native creative-device @editable reference uses an INSTANCED WRAPPER. So
+// `DeviceToolset.SetDeviceProperty(device, "myTrigger", "<actor path>")` ALWAYS fails
+// with "<path> is not valid trigger_device for property '__verse_0xHASH_MyTrigger'",
+// on both optional (?trigger_device) and ordinary (trigger_device) fields.
+//
+// The only working route is to set `savedActor` on the wrapper subobject:
+//     <device>.<verse_device>_0.__verse_0xHASH_<Prop>.savedActor = <target actor>
+//
+// 🔴 THE TRAP THIS TOOL EXISTS TO PREVENT
+// For those native wrappers, GetDeviceProperties returns THE PROPERTY'S OWN
+// refPath — NOT the bound target. Custom Verse device fields can instead return
+// the actual inner Verse instance on another placed actor; they have no savedActor.
+// Reading a native wrapper refPath back after a set looks like success and
+// is not. A real char-claude incident on 2026-09-08: three pads reported "wired", the
+// echo was the property address, nothing was bound, and it was only caught when a live
+// read showed null. Hence: this tool NEVER reports success from a setter's return
+// value. It re-reads `savedActor` through a different call and compares object identity.
+//
+// Reference implementation: codex-blender's bind_walk_on_triggers.py
+// (B:/Brains/Characters/_animation_rebakes/native_library_20260908/review/).
+// Background: B:/Brains/Skills/Unreal/UEFN-MCP-TOOLING.md section 3.
+
+import { runEditorPython } from './editor-python-client.js';
+
+const VERSE_WRAPPER_PREFIX = '/CreativeCoreDevices/_Verse.';
+
+/**
+ * Resolve a Verse @editable reference without assuming every type has savedActor.
+ * Native-wrapper binding readback is preserved; custom Verse objects are observations.
+ */
+export async function inspectVerseEditableReference({
+  deviceLabel = null,
+  devicePath = null,
+  field,
+  timeoutMs = 30_000,
+} = {}) {
+  const code = buildInspectVerseEditableReference({ deviceLabel, devicePath, field });
+  return unwrap(await runEditorPython(code, { timeoutMs }));
+}
+
+/** Pure snippet builder for offline inspector tests. Never connects to an editor. */
+export function buildInspectVerseEditableReference({ deviceLabel = null, devicePath = null, field } = {}) {
+  if (!field) throw new Error('field is required (camelCase @editable name, e.g. "deviceClipTrigger")');
+  if (!deviceLabel && !devicePath) throw new Error('one of deviceLabel or devicePath is required');
+  return pythonPreamble({ deviceLabel, devicePath, field }, { readSavedActor: false }) + `
+reference_path = wrapper.get_path_name()
+if reference_path != props[FIELD]['refPath']:
+    raise Exception('Resolved editable reference path differs from its reported refPath')
+native_wrapper = wrapper_class.startswith(${JSON.stringify(VERSE_WRAPPER_PREFIX)})
+current = None
+outer_actor = None
+outer_chain = []
+outer_status = 'not_inspected'
+if native_wrapper:
+    reference_kind = 'native_device_wrapper'
+    # A native wrapper read failure must propagate, never fall back to custom metadata.
+    current = wrapper.get_editor_property('savedActor')
+elif 'VERSE_DEAD' in wrapper_class:
+    reference_kind = 'stale_verse_instance'
+elif '/_Verse.Verse-' in wrapper_class:
+    reference_kind = 'custom_verse_instance'
+    # Object.get_outer is documented; no class inheritance walk or guessed getter.
+    cursor = wrapper
+    seen = set()
+    for hop in range(16):
+        if cursor is None:
+            outer_status = 'no_actor_outer'
+            break
+        cursor_path = cursor.get_path_name()
+        if cursor_path in seen:
+            outer_status = 'cycle'
+            break
+        seen.add(cursor_path)
+        outer_chain.append(cursor_path)
+        if isinstance(cursor, unreal.Actor):
+            outer_actor = cursor
+            outer_status = 'actor_found'
+            break
+        getter = getattr(cursor, 'get_outer', None)
+        if not callable(getter):
+            outer_status = 'get_outer_unavailable'
+            break
+        try:
+            cursor = getter()
+        except Exception as exc:
+            outer_status = 'get_outer_failed: %s' % exc
+            break
+    else:
+        outer_status = 'limit_exceeded'
+else:
+    reference_kind = 'unknown_reference_object'
+RESULT = {
+  'device': pad.get_path_name(),
+  'device_label': pad.get_actor_label(),
+  'field': FIELD,
+  'wrapper': wrapper.get_path_name(),
+  'wrapper_class': wrapper_class,
+  'wrapper_class_ok': native_wrapper,
+  'reference_kind': reference_kind,
+  'reference_path': reference_path,
+  'savedActor_applicable': native_wrapper,
+  'savedActor': None if current is None else current.get_path_name(),
+  'savedActor_label': None if current is None else current.get_actor_label(),
+  'bound': (current is not None) if native_wrapper else None,
+  'binding_verified': native_wrapper,
+  'outer_actor': None if outer_actor is None else outer_actor.get_path_name(),
+  'outer_actor_label': None if outer_actor is None else outer_actor.get_actor_label(),
+  'outer_actor_class': None if outer_actor is None else outer_actor.get_class().get_path_name(),
+  'outer_actor_in_loaded_level': None if outer_actor is None else outer_actor in actors,
+  'outer_actor_distinct_from_device': None if outer_actor is None else outer_actor != pad,
+  'outer_chain': outer_chain,
+  'outer_status': outer_status,
+  'scope': ('Native savedActor readback only; runtime behavior not tested.' if native_wrapper else
+            'Resolved object/class and outer metadata only; custom binding and runtime behavior not verified.'),
+}
+`;
+}
+
+/**
+ * Bind (or verify) a Verse @editable object reference.
+ *
+ * Always: discovery → wrapper type validation → existing-assignment check →
+ *         transacted write → INDEPENDENT read-back → optional level save.
+ *
+ * Idempotent: if already bound to the requested target, performs no write.
+ * Refuses to clobber a DIFFERENT existing assignment unless `force` is true.
+ */
+export async function bindVerseEditableReference({
+  deviceLabel = null,
+  devicePath = null,
+  field,
+  targetLabel = null,
+  targetPath = null,
+  expectedWrapperClass = null,   // e.g. '/CreativeCoreDevices/_Verse.trigger_device'
+  expectedTargetClass = null,    // required when the wrapper type has no known mapping
+  save = true,
+  force = false,
+  dryRun = false,
+  timeoutMs = 60_000,
+} = {}) {
+  if (!field) throw new Error('field is required (camelCase @editable name)');
+  if (!deviceLabel && !devicePath) throw new Error('one of deviceLabel or devicePath is required');
+  if (!targetLabel && !targetPath) throw new Error('one of targetLabel or targetPath is required');
+
+  const code = pythonPreamble({ deviceLabel, devicePath, field }) + `
+EXPECTED_CLASS        = ${expectedWrapperClass ? JSON.stringify(expectedWrapperClass) : 'None'}
+EXPECTED_TARGET_CLASS = ${expectedTargetClass ? JSON.stringify(expectedTargetClass) : 'None'}
+TARGET_LABEL   = ${targetLabel ? JSON.stringify(targetLabel) : 'None'}
+TARGET_PATH    = ${targetPath ? JSON.stringify(targetPath) : 'None'}
+SAVE, FORCE, DRY_RUN = ${bool(save)}, ${bool(force)}, ${bool(dryRun)}
+
+# Built-in wrapper -> required target class mapping. Verified live 2026-09-08 by
+# codex-blender against Trigger3 in PID 105920. Wrapper types absent from this table
+# REQUIRE an explicit expectedTargetClass — the tool will not guess.
+KNOWN_TARGET_CLASS = {
+    '/CreativeCoreDevices/_Verse.trigger_device':
+        '/Game/Creative/Devices/Trigger/BP_Creative_Trigger.BP_Creative_Trigger_C',
+}
+
+def is_of_class(obj, class_path):
+    """TRUE subclass-aware membership test.
+
+    DO NOT reintroduce a superclass walk here. unreal.Class has NO get_super_class in
+    this editor build. An earlier version walked the chain inside try/except Exception,
+    which silently swallowed the AttributeError and stopped at the CONCRETE class - so
+    it still passed exact matches and looked correct while subclass support was never
+    actually established. Silent degradation, found by codex-blender live 2026-09-08.
+
+    SystemLibrary.is_object_of_soft_class(object, soft_class) -> bool is the supported
+    test in this build; it accepts a Class and includes child classes and interfaces.
+    RAISES if unavailable rather than falling back to exact-match.
+    """
+    fn = getattr(unreal.SystemLibrary, 'is_object_of_soft_class', None)
+    if fn is None:
+        raise Exception(
+            'No subclass-aware class check available: SystemLibrary.is_object_of_soft_class is '
+            'missing in this editor build and unreal.Class has no get_super_class. Refusing to '
+            'fall back to exact-class matching, which would silently accept or reject the wrong '
+            'targets. Report the editor build so a supported test can be added.')
+    expected_cls = unreal.load_class(None, class_path)
+    if expected_cls is None:
+        raise Exception('Required target class could not be loaded: %s' % class_path)
+    return bool(fn(obj, expected_cls))
+
+# --- 2. wrapper type validation -------------------------------------------------
+if not wrapper_class.startswith(${JSON.stringify(VERSE_WRAPPER_PREFIX)}):
+    raise Exception('Wrapper class %s is not a Verse device wrapper - refusing to write' % wrapper_class)
+if EXPECTED_CLASS and wrapper_class != EXPECTED_CLASS:
+    raise Exception('Wrapper class mismatch: field is %s but caller expected %s' % (wrapper_class, EXPECTED_CLASS))
+
+required_target = EXPECTED_TARGET_CLASS or KNOWN_TARGET_CLASS.get(wrapper_class)
+if required_target is None:
+    raise Exception(
+        'No known target class for wrapper %s. Pass expectedTargetClass explicitly - this tool will not '
+        'bind an unvalidated actor into an unknown Verse reference type.' % wrapper_class)
+
+# --- 3. resolve the target actor, then VALIDATE IT -------------------------------
+if TARGET_PATH:
+    target = unreal.find_object(None, TARGET_PATH)
+    if target is None:
+        raise Exception('Target not found by path: %s' % TARGET_PATH)
+else:
+    matches = [a for a in actors if a.get_actor_label() == TARGET_LABEL]
+    if len(matches) != 1:
+        raise Exception('Target label %r matched %d actors - need exactly 1' % (TARGET_LABEL, len(matches)))
+    target = matches[0]
+
+# 3a. must be an Actor. find_object() will happily return any UObject.
+if not isinstance(target, unreal.Actor):
+    raise Exception('Target %s is a %s, not an Actor - refusing to bind'
+                    % (target.get_path_name(), target.get_class().get_path_name()))
+
+# 3b. must live in the currently loaded editor world, not another package.
+editor_world = unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).get_editor_world()
+target_world = target.get_world()
+if editor_world is None or target_world is None or target_world != editor_world:
+    raise Exception('Target %s is not in the current loaded world (%s) - refusing to bind'
+                    % (target.get_path_name(),
+                       'None' if editor_world is None else editor_world.get_path_name()))
+
+# 3c. SUBCLASS-AWARE class check. Not label text, not string equality, not a chain walk.
+target_class_path = target.get_class().get_path_name()
+if not is_of_class(target, required_target):
+    raise Exception('Target class mismatch for wrapper %s: %s is not a %s'
+                    % (wrapper_class, target_class_path, required_target))
+# Exact vs subclass is recorded so a reviewer can see WHICH held, rather than assuming.
+class_match = 'exact' if target_class_path == required_target else 'subclass'
+
+# --- 4. existing-assignment safety ----------------------------------------------
+already = (current is not None and current == target)
+blocked = (current is not None and current != target and not FORCE)
+if blocked:
+    raise Exception('Field %s already bound to %s - refusing to replace it (pass force=true to override)'
+                    % (FIELD, current.get_actor_label()))
+
+wrote = False
+if DRY_RUN or already:
+    pass
+else:
+    with unreal.ScopedEditorTransaction('Bind Verse @editable ' + FIELD):
+        pad.modify()
+        wrapper.modify()
+        wrapper.set_editor_property('savedActor', target)
+    wrote = True
+
+# --- 5. INDEPENDENT READ-BACK. Not the setter's return value. -------------------
+measured = wrapper.get_editor_property('savedActor')
+verified = (measured is not None and measured == target)
+if wrote and not verified:
+    raise Exception('Read-back FAILED: savedActor is %s after write, expected %s'
+                    % ('None' if measured is None else measured.get_path_name(), target.get_path_name()))
+
+saved = None
+if SAVE and wrote:
+    saved = unreal.get_editor_subsystem(unreal.LevelEditorSubsystem).save_current_level()
+    if not saved:
+        raise Exception('Binding verified but save_current_level() returned False - change is NOT persisted')
+
+# --- 6. truthful scope. Must describe THIS run, not the happy path. --------------
+if DRY_RUN:
+    scope = ('DRY RUN - nothing written. Resolution, wrapper type, target class and world membership '
+             'validated only. Current binding: %s' % ('none' if current is None else current.get_actor_label()))
+elif already:
+    scope = ('No write - field was ALREADY bound to the requested target. Confirmed by read-back. '
+             'Level NOT saved (nothing changed).')
+elif wrote and verified and saved:
+    scope = 'Bound, verified by independent read-back, and level saved. Runtime behaviour NOT tested.'
+elif wrote and verified and not SAVE:
+    scope = ('Bound and verified by independent read-back, but save=false - the change is IN MEMORY ONLY '
+             'and will be lost unless the level is saved.')
+else:
+    scope = 'Indeterminate state - inspect wrote/verified_by_readback/level_saved individually.'
+
+RESULT = {
+  'device': pad.get_path_name(),
+  'field': FIELD,
+  'wrapper': wrapper.get_path_name(),
+  'wrapper_class': wrapper_class,
+  'required_target_class': required_target,
+  'target': target.get_path_name(),
+  'target_label': target.get_actor_label(),
+  'target_class': target_class_path,
+  'class_match': class_match,
+  'savedActor_before': None if current is None else current.get_path_name(),
+  'savedActor_after': None if measured is None else measured.get_path_name(),
+  'already_bound': already,
+  'wrote': wrote,
+  'dry_run': DRY_RUN,
+  'verified_by_readback': verified,
+  'level_saved': saved,
+  'scope': scope,
+}
+`;
+  return unwrap(await runEditorPython(code, { timeoutMs }));
+}
+
+// ---------------------------------------------------------------------------
+
+function bool(v) { return v ? 'True' : 'False'; }
+
+/** Shared discovery: resolve device, get the wrapper subobject, read current binding. */
+function pythonPreamble({ deviceLabel, devicePath, field }, { readSavedActor = true } = {}) {
+  return `
+import json, unreal
+FIELD = ${JSON.stringify(field)}
+DEVICE_LABEL = ${deviceLabel ? JSON.stringify(deviceLabel) : 'None'}
+DEVICE_PATH  = ${devicePath ? JSON.stringify(devicePath) : 'None'}
+
+actors = unreal.get_editor_subsystem(unreal.EditorActorSubsystem).get_all_level_actors()
+
+# --- 1. discovery ---------------------------------------------------------------
+if DEVICE_PATH:
+    pad = unreal.find_object(None, DEVICE_PATH)
+    if pad is None:
+        raise Exception('Device not found by path: %s' % DEVICE_PATH)
+else:
+    hits = [a for a in actors if a.get_actor_label() == DEVICE_LABEL]
+    if len(hits) != 1:
+        raise Exception('Device label %r matched %d actors - need exactly 1' % (DEVICE_LABEL, len(hits)))
+    pad = hits[0]
+
+# Native wrappers return their own refPath; custom Verse instances can point elsewhere.
+tool = unreal.DeviceToolset.get_default_object()
+props = json.loads(tool.call_method('GetDeviceProperties', (pad, [FIELD])))
+if FIELD not in props:
+    raise Exception('No @editable named %r on %s. Use ListDeviceProperties for camelCase names.'
+                    % (FIELD, pad.get_actor_label()))
+wrapper = unreal.find_object(None, props[FIELD]['refPath'])
+if wrapper is None:
+    raise Exception('Could not resolve wrapper subobject for %s' % FIELD)
+wrapper_class = wrapper.get_class().get_path_name()
+${readSavedActor ? "current = wrapper.get_editor_property('savedActor')" : ''}
+`;
+}
+
+function unwrap(res) {
+  if (res && res.ok === false) throw new Error(res.error || 'editor relay reported failure');
+  return res && Object.prototype.hasOwnProperty.call(res, 'result') ? res.result : res;
+}

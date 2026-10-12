@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "uefn-mcp": {
+      "command": "node",
+      "args": ["${user_config.index_js}"],
+      "env": {
+        "HOSTED_MCP_URL": "${user_config.hosted_mcp_url}"
+      }
+    }
+  }
+}

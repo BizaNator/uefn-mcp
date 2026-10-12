@@ -1,0 +1,14 @@
+node_modules/
+nul
+*.log
+.DS_Store
+__pycache__/
+*.pyc
+*.sqlite
+*.sqlite-journal
+client/worker.env
+client/run_worker.cmd
+.digest-db/
+hosted-mcp-oauth.json
+*.oauth.json
+CONNECT.md

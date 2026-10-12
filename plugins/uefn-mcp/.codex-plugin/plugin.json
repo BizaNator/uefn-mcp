@@ -1,0 +1,11 @@
+{
+  "name": "uefn-mcp",
+  "version": "1.0.0",
+  "description": "Local UEFN editor driver. Run install.ps1 first. Replaces the hosted plugin.",
+  "mcpServers": "./.mcp.json",
+  "interface": {
+    "displayName": "UEFN MCP Local",
+    "shortDescription": "Local editor stdio driver",
+    "longDescription": "Run install.ps1 before enabling this plugin. It replaces the hosted uefnmcp plugin because the local client already forwards hosted tools. Do not add a second remote server for uefnmcp.com."
+  }
+}

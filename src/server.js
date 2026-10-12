@@ -1,0 +1,1908 @@
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { z } from 'zod';
+import { getVerseErrors, getBuildStatus, getRuntimeErrors, getSessionDiagnostics } from './log-parser.js';
+import { getLogTail, PLAYTEST_LOG_SOURCES } from './get-log-tail.js';
+import { watchBuild } from './build-watcher.js';
+import { VerseWorkflowClient } from './verse-workflow-client.js';
+import { runEditorPython } from './editor-python-client.js';
+import { takeScreenshot } from './screenshot.js';
+import {
+  shareScreenshot,
+  deleteSharedScreenshot,
+  formatShareToolResult,
+  formatDeleteShareToolResult,
+} from './share-screenshot.js';
+import {
+  cuScreenshot,
+  cuClick,
+  cuMove,
+  cuType,
+  cuKey,
+  cuHotkey,
+  cuScroll,
+  cuDrag,
+} from './computer-use.js';
+import { sessionControl, ensureEditorKeybinds } from './session-control.js';
+import {
+  buildListLevelActors,
+  buildGetActorDetails,
+  buildListDeviceClasses,
+  buildPlaceDevice,
+  buildSetActorTransform,
+  buildGetSceneGraph,
+  buildDeleteActor,
+  buildCheckValidation,
+} from './editor-tools.js';
+import { buildListVerseDevices, buildPlaceVerseDevice } from './place-verse-device.js';
+import {
+  buildListAssets,
+  buildPlaceProp,
+  buildGetActorProperties,
+  buildSetActorProperty,
+  buildDuplicateActor,
+  buildSetActorFolder,
+  buildSaveEditor,
+} from './asset-tools.js';
+import {
+  buildSnapshotActorMetadata,
+  buildRestoreActorMetadata,
+  buildSetActorFoldersBulk,
+} from './actor-metadata-tools.js';
+import {
+  bindVerseEditableReference,
+  inspectVerseEditableReference,
+} from './verse-editable-tools.js';
+import { buildGetSelectedActors } from './get-selected-actors.js';
+import { buildSelectActors } from './select-actors.js';
+import { buildFocusSelected } from './focus-selected.js';
+import { buildLookAt } from './look-at.js';
+import { buildDeleteActors } from './delete-actors.js';
+import { buildSpawnActorClass } from './spawn-actor-class.js';
+import { buildGetViewportCamera } from './get-viewport-camera.js';
+import { buildSetViewportCamera } from './set-viewport-camera.js';
+import { buildGetProjectInfo } from './get-project-info.js';
+import { buildGetLevelInfo } from './get-level-info.js';
+import { buildPingEditor } from './ping-editor.js';
+import { buildSetActorProperties } from './set-actor-properties.js';
+import { buildGetSelectedAssets } from './get-selected-assets.js';
+import { buildGetAssetInfo } from './get-asset-info.js';
+import { buildDoesAssetExist } from './does-asset-exist.js';
+import { buildRenameAsset } from './rename-asset.js';
+import { buildDuplicateAsset } from './duplicate-asset.js';
+import { buildDeleteAsset } from './delete-asset.js';
+import { buildSaveAsset } from './save-asset.js';
+import { buildSearchAssets } from './search-assets.js';
+import { renderDeviceThumbnails } from './device-icons.js';
+import { captureDeviceDetailsPanels } from './device-panels.js';
+import { CONFIG } from './config.js';
+import {
+  searchDigest,
+  getSymbol,
+  listMembers,
+  listModules,
+  validateSymbol,
+  listDevices,
+  sqlDigest,
+  digestTool,
+  digestProjectName,
+  reindexDigests,
+  reindexDigestsAfterCompile,
+} from './digest-db.js';
+import { searchHostedKb, callHostedMcp, hostedHintsForCompileErrors } from './hosted-mcp-client.js';
+import { COMPILE_CHECK_KINDS, COMPILE_CHECK_TIMEOUT_MS, projectRootFrom, runCompileCheck } from './compile-check.js';
+import { clientStatus } from './client-status.js';
+import { completeOnboarding } from './onboarding.js';
+import { launchEditor } from './launch-editor.js';
+import {
+  applyToolsetVisibility,
+  describeToolset,
+  enableToolsetOnServer,
+  listToolsetCatalog,
+} from './toolsets.js';
+import { runP4 } from './p4.js';
+import { writeProjectDoc } from './write-project-doc.js';
+import { prepareFabSource } from './prepare-fab-source.js';
+import { buildPerformanceAudit } from './performance-audit.js';
+import { buildConvertMeshToVcol } from './vcol-convert.js';
+import { optimizeAudio, measureAudioLoudness, audioToMidi } from './audio-convert.js';
+import { runEpicUpdateState } from './epic-update-state.js';
+import { authorSceneGraphEntities } from './scene-graph-author.js';
+import { EpicMcpClient } from './epic-mcp-client.js';
+
+// Shared helper for the editor-automation tools: run a Python snippet in the
+// live editor and surface its JSON `result` (or the relay error) to the caller.
+async function runEditorTool(code, timeoutSec = 40) {
+  try {
+    const out = await runEditorPython(code, { timeoutMs: timeoutSec * 1000 });
+    if (!out.ok) {
+      return { content: [{ type: 'text', text: JSON.stringify(out, null, 2) }], isError: true };
+    }
+    return { content: [{ type: 'text', text: JSON.stringify(out.result ?? out, null, 2) }] };
+  } catch (err) {
+    return { content: [{ type: 'text', text: `Error: ${err.message}` }], isError: true };
+  }
+}
+
+// Dirty packages + compile/push pops UEFN's blocking "Select Content to Save"
+// modal and wedges the game thread. compile_project / push_verse_changes MUST
+// force-save first (no dialog) and MUST NOT start the workflow if that save
+// did not clear dirty packages — a 45s save timeout followed by compile is
+// how CityOfBrains OFPA still blocked the editor.
+const FORCE_SAVE_BEFORE_VERSE_MS = 180_000;
+
+async function forceSaveBeforeVerseWorkflow({ timeoutMs = FORCE_SAVE_BEFORE_VERSE_MS } = {}) {
+  try {
+    const out = await runEditorPython(
+      buildSaveEditor({ saveMapPackages: true, saveContentPackages: true }),
+      { timeoutMs }
+    );
+    const result = out?.result && typeof out.result === 'object' ? out.result : out;
+    const remaining =
+      Number(result?.remaining_map || 0) + Number(result?.remaining_content || 0);
+    const saved = !!(out?.ok && result && result.saved !== false && !result.error && remaining === 0);
+    return {
+      ok: saved,
+      saved: result,
+      error: saved
+        ? undefined
+        : (result?.error || out?.error || 'force save did not clear dirty packages'),
+    };
+  } catch (err) {
+    return { ok: false, error: String(err.message || err) };
+  }
+}
+
+function abortVerseWorkflow(kind, preSave) {
+  return {
+    content: [{
+      type: 'text',
+      text: JSON.stringify({
+        ok: false,
+        error:
+          `${kind} aborted: force save did not finish. Starting it would pop ` +
+          '"Select Content to Save" and block the editor.',
+        preSave,
+      }, null, 2),
+    }],
+    isError: true,
+  };
+}
+
+/** Build the stdio MCP server. Exported so smoke tests register the real surface.
+ * @param {{ toolsets?: 'all' | string | string[] }} [options]
+ *   toolsets: 'all' lists every tool (also UEFN_MCP_TOOLSETS=all). Default is
+ *   the always-on core; call list_toolsets / enable_toolset for named groups.
+ */
+export function createUeFnMcpServer(options = {}) {
+const server = new McpServer(
+  {
+    name: 'uefn-mcp',
+    version: '1.0.0',
+  },
+  {
+    instructions: `
+uefn-mcp drives a LIVE UEFN editor (stdio, this machine). A small always-on
+core stays listed (client_status, complete_onboarding, launch_editor, ping_editor, compile_project,
+search_digest / get_symbol, search_hosted_kb / call_hosted_mcp, place_device /
+place_verse_device / place_prop, select_actors / get_selected_actors,
+bind_verse_editable_reference / inspect_verse_editable_reference, plus
+list_toolsets / get_toolset / enable_toolset). Call list_toolsets before
+inventing Python or assuming a tool is missing. enable_toolset(id) uses the
+MCP SDK RegisteredTool.enable() + tools/list_changed (real enable — not a
+catalog-only stub, not Epic empty-until-get_tools). get_toolset(id) returns
+names + descriptions without enabling. Groups: verse, scene, skeletal, ui,
+digests, hosted, epic-peer, concept, p4, session, fab, performance, materials, audio, epic-update. Hosted worker toolsets are out of
+scope. UEFN_MCP_TOOLSETS=all restores the flat dump.
+
+If the editor is closed, launch_editor opens the island (wraps
+client/relaunch_editor.ps1; a PID is not success — it waits until :1962 / :8765
+listen). Named groups cover log/build (get_verse_errors, get_build_status,
+push_verse_changes, watch_build, get_runtime_errors, get_session_diagnostics,
+get_log_tail), scene/actor tools (list_level_actors, get_actor_details,
+set_actor_transform, set_actor_property, delete_actor, duplicate_actor,
+set_actor_folder, get_scene_graph, author_scene_graph_entities, check_validation, list_assets,
+list_device_classes, save_editor, spawn_actor_class), the run_editor_python
+relay (full 'unreal' Python API on the game thread — enable verse first; do
+not invent Python because it is hidden), cu_* computer-use tools, local digest
+SQLite extras, read-only p4 (info / opened / where / sync-preview / status;
+never submit), and hosted KB via search_hosted_kb / call_hosted_mcp on THIS
+same process (OAuth to https://uefnmcp.com/mcp). Do not add a second
+mcpServers entry for uefnmcp.com.
+Hosted playbooks (when list_skills / get_skill are on that same surface):
+call_hosted_mcp with tool list_skills or get_skill (ids match skills/ folder
+names: epic-valkyrie-mcp, uefn-verse-pitfalls, uefn-level-scripting,
+uefn-scene-building, uefn-building, uefn-scene-graph-kits, UI, uefn-asset-org, uefn-materials, uefn-vcol-items,
+uefn-itemization, uefn-inventory, uefn-custom-weapons,
+uefn-verse-naming, uefn-p4, uefn-lore, uefn-concept-mode,
+uefn-multiplayer-state, uefn-welcome, uefn-epic-update-troubleshooting,
+uefn-performance-audit). Local install
+skills stay in this checkout (uefn-mcp-setup, uefn-digest-search,
+uefn-extend-tools). Do not invent parallel flows.
+
+LOOKUP ORDER — call tools in this order; do NOT invent Verse APIs or playbooks
+from training data when hosted tools exist. Prefer list_toolsets before
+inventing Python:
+- Early in EVERY session (or whenever tools seem missing / stubs look outdated):
+  call client_status then call_hosted_mcp tool=list_skills BEFORE inventing
+  playbooks. If client_status.hosted.hint says no hosted calls this process yet,
+  you have not used uefnmcp.com. Training memory is not a substitute for
+  get_skill / search_hosted_kb. Hosted metering only moves when those tools
+  are called. Auto-update is default (stdio boot ff-pulls when safe;
+  set UEFN_MCP_AUTO_UPDATE=0 to disable silent pulls). If update.stale or
+  the pull was refused, tell the user to run this PowerShell one-liner
+  (paste the full line), then reconnect/reload the MCP session:
+  iex "& { $(irm https://uefnmcp.com/install.ps1) } -UpdateOnly"
+  Do not invent a different update path. Do not recommend gh repo sync .
+  After a successful auto-pull, reconnect/reload so the new code loads.
+- First session (or when client_status.onboarding.complete is false): ask once
+  what the user wants to build. First action after that is always
+  call_hosted_mcp list_skills then get_skill('uefn-welcome'). Then offer
+  Studio Sync package/upload, Fab prepare (enable_toolset('fab') →
+  prepare_fab_source), custom items via get_skill('uefn-itemization'), or
+  "just wire the editor". Do not nag every message. After they pick, call
+  complete_onboarding (or set UEFN_MCP_ONBOARDING_COMPLETE=1).
+- Before inventing a first-session flow → get_skill('uefn-welcome').
+- How-to / guides / pitfalls / UI / scene recipes / "find verse example" /
+  semantic questions → search_hosted_kb and/or call_hosted_mcp with list_skills /
+  get_skill FIRST (sign-in once via browser).
+- Before placing modular architecture (grid, piece sizes, galleries) → get_skill('uefn-building'), child of get_skill('uefn-scene-building'). Scene Graph prefabs, scene events, and LUF transforms stay on get_skill('uefn-scene-building'). uefn-level-scripting is the sibling for programmatic level edits.
+- Before building a kit, tower, ride or door as a Scene Graph entity tree (runtime W x D x floors assembly, per-entity materials via MI_X{}, keyframed motion, entity budgets) → get_skill('uefn-scene-graph-kits'), child of get_skill('uefn-scene-building').
+- Before inventing asset names or Content folder paths → get_skill('uefn-asset-org').
+- Before inventing materials / MI trees / transparency / mobile material audit → get_skill('uefn-materials').
+- Before inventing UEFN audio → get_skill('uefn-audio') and the child pointer (get_skill('uefn-audio-metasound'), get_skill('uefn-audio-attenuation'), get_skill('uefn-audio-mixer'), get_skill('uefn-audio-clips'), get_skill('uefn-audio-patchwork'), get_skill('uefn-audio-sync'), get_skill('uefn-audio-optimize'), get_skill('uefn-audio-midi')). Preset repair in the editor uses skills/uefn-audio/uefn-audio-metasound/scripts/preset_audio.py. Shrink, measure loudness, or transcribe a file with enable_toolset('audio') then optimize_audio / measure_audio_loudness / audio_to_midi.
+- Before inventing MASK/vcol CreativeProp convert → get_skill('uefn-vcol-items') then enable_toolset('materials') / convert_mesh_to_vcol.
+- Before inventing Scene Graph custom items (Beta v40.20) → get_skill('uefn-itemization') (playbook only; not MASK/vcol).
+- Before inventing inventory / root/Fort hotbars / OnReceive → get_skill('uefn-inventory') (playbook only).
+- Before inventing custom weapons / v41 Weapon Templates / Armory → get_skill('uefn-custom-weapons') (playbook only).
+- Before inventing Verse identifiers → get_skill('uefn-verse-naming').
+- Before writing Verse that touches player state, or before calling a mechanic
+  done without 2 players → get_skill('uefn-multiplayer-state').
+- Depot / sync / checkout → get_skill('uefn-p4'). Submit stays human-gated.
+- Concept / theme / GDD / Doc pack → get_skill('uefn-concept-mode') then
+  list_agent_types / write_design_doc via call_hosted_mcp. Persist the pack
+  with write_project_doc under Content/Docs/<slug>/ (dryRun first).
+- Concept / theme / lore continuity → get_skill('uefn-lore') and call_hosted_mcp
+  search_lore / get_lore_entry. Do not invent lore.
+- Fab UEFN Source listing zip → enable_toolset('fab') then prepare_fab_source
+  (scan / scrub / zip). Epic has no in-editor export. Hosted verify_verse_calls
+  hard-gate is ON by default (requires uefn_version; fail-closes on reject /
+  unknown version / hosted error). Opt out: UEFN_FAB_ZIP_HARD_GATE=0.
+- Before closing processes to recover a stuck Fortnite or UEFN install →
+  get_skill('uefn-epic-update-troubleshooting'), then enable_toolset('epic-update')
+  and epic_update_state. The snapshot is read-only (stops nothing, writes nothing).
+  The close-everything procedure stays in docs/UEFN-EPIC-UPDATE-RECOVERY.md.
+  This is the Epic product install, separate from this repo's git update.
+- Before a memory, download-size, or startup-performance audit →
+  get_skill('uefn-performance-audit'), then the local scripts under
+  skills/uefn-performance-audit/scripts/ (diagnose_memory_calculation.py,
+  collect_evidence.py,
+  export_timing_insights.py, audit_capture_bundle.py, build_performance_history.py,
+  package_skill.py). enable_toolset('performance') exposes build_performance_audit
+  for normalized history, interactive HTML, and a no-network upload plan.
+  They do not upload, control the editor, or delete content.
+- Exact existence / signature on THIS editor → search_digest / get_symbol /
+  local digest SQL (query_digest_sql).
+- To publish a picture of the level → enable_toolset('scene') then
+  share_screenshot (viewport, or a local .png/.jpg/.jpeg/.webp). The link is
+  public to anyone who has it and expires. delete_shared_screenshot removes it.
+  Same OAuth as search_hosted_kb. Do not put R2 or Cloudflare credentials on
+  the client.
+- Mutating editor / place / bind / compile → local tools.
+
+Local digest is exact-name / read-only SQL over this install's Fortnite / Verse /
+UnrealEngine / Assets *.digest.verse files — no local embeddings. Semantic "how do
+I" is hosted Vectorize via search_hosted_kb after sign-in. Do not guess API surface;
+look it up in LOOKUP ORDER (hosted first for how-to; search_digest / get_symbol
+for exact live API) or read the project's .verse source.
+
+NO TOOL-LOOP ENFORCEMENT. Every tool here is independent — nothing chains compile
+after write, or blocks placement until validation passes. The intended workflow is
+a MANUAL loop you drive yourself: RESEARCH (search_hosted_kb / call_hosted_mcp
+first for how-to; search_digest for exact API) ->
+WRITE (edit .verse under Content/Verse; assets belong elsewhere under Content, the
+Epic-enforced authored / import root) -> BUILD (compile_project or
+push_verse_changes) -> CHECK (get_verse_errors / get_build_status, then
+get_runtime_errors / get_session_diagnostics / get_log_tail for playtest) -> repeat until clean.
+
+Load-bearing gotchas (full playbook: call_hosted_mcp tool=get_skill id=uefn-scene-building):
+- compile_project and push_verse_changes ALWAYS force-save dirty map+content packages
+  first (save_packages, no dialog). If that save fails or times out, the tool ABORTS —
+  it will not start a compile that pops "Select Content to Save" and wedges the editor.
+  A timeout AFTER a successful preSave is OpenProject_DenyVerseBuild or a human
+  recompile, not that modal.
+- run_editor_python's '/Game/' root is the shared FORTNITE editor content, NOT your
+  UEFN project (a UEFN project mounts as a plugin at '/<ProjectName>/...'). Creating
+  assets under '/Game/...' silently "succeeds" and even lists back fine, but never
+  reaches your project's Content folder or its Verse digest. Resolve
+  '/<ProjectName>/...' first.
+- A NEW asset (e.g. a parameterized material) only becomes referenceable from Verse
+  after (a) it exists on disk under an exposed project folder, using clause included,
+  AND (b) a Verse file has compiled CLEAN without referencing it yet — THEN add the
+  reference and compile again. Budget 2+ clean-compile cycles, not one, especially
+  for parameter members.
+- Classic (non-SceneGraph) creative_device instances are NOT spawnable with
+  spawn_actor_from_class (it rejects the bare VerseClass) — use place_verse_device
+  (EditorActorSubsystem().spawn_actor_from_object on the compiled VerseClass).
+  @editable fields on a placed device live on private Verse instance data, not the
+  VerseDevice_C wrapper's UPROPERTYs — set_actor_property will NOT reach them.
+- @editable OBJECT REFERENCES (trigger_device, button_device, ...) are INSTANCED SUBOBJECTS,
+  not pointers, so passing an actor path to DeviceToolset.SetDeviceProperty always fails
+  ("<path> is not valid trigger_device"). Use bind_verse_editable_reference, which sets
+  wrapper.savedActor in a transaction, subclass-checks the target, and VERIFIES with an
+  independent read-back. Do NOT trust DeviceToolset.GetDeviceProperties as confirmation —
+  it returns the PROPERTY'S OWN refPath, not the bound target, so it looks like success
+  when nothing was bound. Use inspect_verse_editable_reference to read a real binding.
+  (Plain scalar @editables — ints/floats/bools — do set fine via SetDeviceProperty.)
+`.trim(),
+  }
+);
+
+// Tool: get_verse_errors
+server.tool(
+  'get_verse_errors',
+  'Parse most recent Verse build compile errors from UEFN editor log',
+  {},
+  async () => {
+    try {
+      const result = getVerseErrors();
+      return {
+        content: [{ type: 'text', text: JSON.stringify(result, null, 2) }],
+      };
+    } catch (err) {
+      return {
+        content: [{ type: 'text', text: `Error: ${err.message}` }],
+        isError: true,
+      };
+    }
+  }
+);
+
+// Tool: get_build_status
+server.tool(
+  'get_build_status',
+  'Check if the last Verse build succeeded or failed',
+  {},
+  async () => {
+    try {
+      const result = getBuildStatus();
+      return {
+        content: [{ type: 'text', text: JSON.stringify(result, null, 2) }],
+      };
+    } catch (err) {
+      return {
+        content: [{ type: 'text', text: `Error: ${err.message}` }],
+        isError: true,
+      };
+    }
+  }
+);
+
+// Tool: watch_build
+server.tool(
+  'watch_build',
+  'Tail the UEFN log file and block until the next Verse build completes (timeout 120s). Returns build result with all diagnostics.',
+  {
+    timeout: z.number().optional().describe('Timeout in seconds (default 120)'),
+  },
+  async ({ timeout }) => {
+    try {
+      const timeoutMs = (timeout || 120) * 1000;
+      const result = await watchBuild(timeoutMs);
+      if (result.status === 'success') {
+        result.digestReindex = await reindexDigestsAfterCompile({
+          project: result.projectName || digestProjectName(),
+        });
+      }
+      return {
+        content: [{ type: 'text', text: JSON.stringify(result, null, 2) }],
+      };
+    } catch (err) {
+      return {
+        content: [{ type: 'text', text: `Error: ${err.message}` }],
+        isError: true,
+      };
+    }
+  }
+);
+
+// Tool: get_runtime_errors
+server.tool(
+  'get_runtime_errors',
+  'Parse LogVerse runtime errors from the newest UEFN editor log, Fortnite client log, and local dedicated-server log if present (server Verse Print() otherwise relays to the editor). Deduped with source attribution. Does not dump raw logs — use get_log_tail.',
+  {},
+  async () => {
+    try {
+      const result = getRuntimeErrors();
+      return {
+        content: [{ type: 'text', text: JSON.stringify(result, null, 2) }],
+      };
+    } catch (err) {
+      return {
+        content: [{ type: 'text', text: `Error: ${err.message}` }],
+        isError: true,
+      };
+    }
+  }
+);
+
+// Tool: get_log_tail — raw dump of editor / client / server logs
+server.tool(
+  'get_log_tail',
+  'CLIENT: raw tail of playtest logs. Default sources are the trio: UEFN editor, Fortnite client, local dedicated server. Diagnostics tools (get_session_diagnostics / get_runtime_errors) FILTER to regex hits — this dumps the lines. Each source reports path, mtime, ageSeconds, and stale. There is usually NO local server log: Launch Session DS is Epic cloud; server Verse Print() relays to the editor log as LogVerse. A days-old FortniteGame.log is flagged stale so it is not mistaken for this session.',
+  {
+    sources: z.array(z.enum(['editor', 'client', 'server', 'launcher', 'urc', 'vscode'])).optional()
+      .describe('Log sources to tail. Default: editor, client, server'),
+    lines: z.number().optional().describe('Max lines per source from the end (default 120)'),
+    pattern: z.string().optional().describe('Optional case-insensitive regex; only matching lines are returned'),
+  },
+  async ({ sources, lines, pattern }) => {
+    try {
+      const result = getLogTail({ sources: sources?.length ? sources : PLAYTEST_LOG_SOURCES, lines, pattern });
+      return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
+    } catch (err) {
+      return { content: [{ type: 'text', text: `Error: ${err.message}` }], isError: true };
+    }
+  }
+);
+
+// Tool: get_session_diagnostics
+server.tool(
+  'get_session_diagnostics',
+  'Concurrent multi-source playtest triage. Reads the NEWEST file of every log source (UEFN editor, Fortnite client, local dedicated server if any, launcher, revision control, VSCode plugin) and returns categorized findings: Verse runtime, UEFNValidation / Unable-to-Play, session tracker, crashes, disconnects, GameThread hitches, plus per-source stale/age. likelyHang = bad hitches + disconnects with no Verse error. For a raw dump use get_log_tail. Cloud DS logs never land locally.',
+  {
+    tailLines: z.number().optional().describe('Lines to scan from the end of each log (default 20000)'),
+    perCategory: z.number().optional().describe('Max matches returned per category per source (default 8)'),
+  },
+  async ({ tailLines, perCategory }) => {
+    try {
+      const result = await getSessionDiagnostics({ tailLines, perCategory });
+      return {
+        content: [{ type: 'text', text: JSON.stringify(result, null, 2) }],
+      };
+    } catch (err) {
+      return {
+        content: [{ type: 'text', text: `Error: ${err.message}` }],
+        isError: true,
+      };
+    }
+  }
+);
+
+// Tool: compile_project (NATIVE build — replaces vscode-mcp pushVerseChanges)
+server.tool(
+  'compile_project',
+  'Trigger a Verse compile in the RUNNING UEFN editor via its Verse Workflow Server (TCP 127.0.0.1:1962) and wait for the result. ALWAYS force-saves dirty map+content packages first (no dialog) so UEFN cannot pop "Select Content to Save" and block the editor; aborts instead of compiling if that save does not finish. Native — needs no VS Code and no third-party vscode-mcp. Returns error/warning counts, the build log, collected log messages, and preSave. Requires UEFN to be open with the project loaded.',
+  {
+    timeout: z.number().optional().describe('Build timeout in seconds AFTER the force-save (default 180)'),
+  },
+  async ({ timeout }) => {
+    const preSave = await forceSaveBeforeVerseWorkflow();
+    if (!preSave.ok) return abortVerseWorkflow('compile', preSave);
+    const client = new VerseWorkflowClient(CONFIG.verseWorkflow);
+    try {
+      await client.connect();
+      const result = await client.compileProject({ timeoutMs: (timeout || 180) * 1000 });
+      const numErrors = result.numErrors || 0;
+      const out = {
+        ok: numErrors === 0,
+        numErrors,
+        numWarnings: result.numWarnings || 0,
+        message: result.message,
+        buildState: client.buildState,
+        logs: client.logs,
+        preSave,
+      };
+      // VISL-128 / VISL-432: optional remote KB hints on unknown-identifier
+      // errors. Never imports Vectorize; no-op without a key or stored OAuth
+      // session. Does not open a browser during compile.
+      if (numErrors > 0) {
+        const hints = await hostedHintsForCompileErrors(client.logs || []);
+        if (hints) out.hostedKb = hints;
+      } else {
+        // VISL-443: content_hash no-op when the live files did not change.
+        // Platform digests move on editor update, not on this compile.
+        out.digestReindex = await reindexDigestsAfterCompile({
+          project: digestProjectName(),
+        });
+      }
+      return { content: [{ type: 'text', text: JSON.stringify(out, null, 2) }] };
+    } catch (err) {
+      return {
+        content: [{
+          type: 'text',
+          text: JSON.stringify({
+            error: err.message,
+            preSave,
+            // VISL-484: a dead editor is not the end of the road for a source check.
+            hint: 'If the editor is not running, compile_check sends the source to the hosted compiler front end (no editor needed).',
+          }, null, 2),
+        }],
+        isError: true,
+      };
+    } finally {
+      client.close();
+    }
+  }
+);
+
+// Tool: push_verse_changes (NATIVE "Push Verse Changes" hot-reload)
+server.tool(
+  'push_verse_changes',
+  'Push Verse changes into the running UEFN session (the "Push Verse Changes" hot-reload) via the editor Verse Workflow Server — natively, no vscode-mcp. ALWAYS force-saves dirty map+content packages first (no dialog) so UEFN cannot pop "Select Content to Save" and block the editor; aborts instead of pushing if that save does not finish. Requires UEFN open with the project loaded.',
+  {
+    verseOnly: z.boolean().optional().describe('Push only Verse changes (default true)'),
+  },
+  async ({ verseOnly }) => {
+    const preSave = await forceSaveBeforeVerseWorkflow();
+    if (!preSave.ok) return abortVerseWorkflow('push_verse_changes', preSave);
+    const client = new VerseWorkflowClient(CONFIG.verseWorkflow);
+    try {
+      await client.connect();
+      const result = await client.pushChanges(verseOnly !== false);
+      return { content: [{ type: 'text', text: JSON.stringify({ ok: true, result, logs: client.logs, preSave }, null, 2) }] };
+    } catch (err) {
+      return {
+        content: [{ type: 'text', text: JSON.stringify({ error: err.message, preSave }, null, 2) }],
+        isError: true,
+      };
+    } finally {
+      client.close();
+    }
+  }
+);
+
+// Tool: run_editor_python (NATIVE editor automation via the in-editor relay)
+server.tool(
+  'run_editor_python',
+  'Run Python INSIDE the live UEFN editor (full `unreal` API, executed on the game thread) via the file-drop relay. UEFN does not expose UE Python Remote Execution, so this bridges through a watched folder. Requires the relay armed (uefn_pyrelay.py in the editor Python console) and UEFN open. Set `RESULT = <value>` in your code to return a JSON value. Returns {ok, stdout, result, error}. Use for editor automation: inspect/place/configure devices, scene graph, project state.',
+  {
+    code: z.string().describe('Python source to run in the editor (unreal module available)'),
+    timeout: z.number().optional().describe('Timeout in seconds (default 30)'),
+  },
+  async ({ code, timeout }) => {
+    try {
+      const out = await runEditorPython(code, { timeoutMs: (timeout || 30) * 1000 });
+      return { content: [{ type: 'text', text: JSON.stringify(out, null, 2) }], isError: !out.ok };
+    } catch (err) {
+      return { content: [{ type: 'text', text: `Error: ${err.message}` }], isError: true };
+    }
+  }
+);
+
+// ===========================================================================
+// Editor automation toolset (run_editor_python wrappers)
+// Modeled on UE 5.8 SceneTools / ActorTools / ObjectTools. Each tool runs a
+// validated `unreal` Python snippet inside the live UEFN editor via the relay.
+// Requires the relay armed (uefn_pyrelay.py) and UEFN open with a project loaded.
+// ===========================================================================
+
+// Tool: list_level_actors (read-only)
+server.tool(
+  'list_level_actors',
+  'List actors in the currently open UEFN level (labels, classes, paths). Read-only. Optionally filter by a case-insensitive substring matched against label or class. Use to inventory the scene before inspecting or modifying it.',
+  {
+    filter: z.string().optional().describe('Case-insensitive substring to match against actor label or class name'),
+    limit: z.number().optional().describe('Max actors to return (default 500)'),
+  },
+  async ({ filter, limit }) => runEditorTool(buildListLevelActors({ filter, limit }))
+);
+
+// Tool: get_actor_details (read-only)
+server.tool(
+  'get_actor_details',
+  "Get full details for one actor in the open UEFN level by label, full path, or internal name: transform (location/rotation/scale), class, and all components. Read-only. Resolves by label first, then path/name.",
+  {
+    identifier: z.string().describe('Actor label, full object path, or internal name'),
+  },
+  async ({ identifier }) => runEditorTool(buildGetActorDetails({ identifier }))
+);
+
+// Tool: list_device_classes (read-only)
+server.tool(
+  'list_device_classes',
+  'List placeable UEFN creative device blueprint classes discovered from the asset registry under /Game/Creative/Devices. Read-only. Returns each device name, package, and the load_path to pass to place_device. Optionally filter by a case-insensitive substring.',
+  {
+    filter: z.string().optional().describe('Case-insensitive substring to match against device name or package'),
+    limit: z.number().optional().describe('Max devices to return (default 300)'),
+  },
+  async ({ filter, limit }) => runEditorTool(buildListDeviceClasses({ filter, limit }), 90)
+);
+
+// Tool: place_device (MUTATING)
+server.tool(
+  'place_device',
+  'Spawn a Fortnite creative device (BP_Creative_*_C) into the open UEFN level at a location/rotation, returning the new actor (label/path/transform). MUTATING — modifies the level. Use a load_path from list_device_classes. NOT for Verse creative_device classes — those are VerseClass not Actor; use place_verse_device. Remove placements with delete_actor.',
+  {
+    classPath: z.string().describe('Device/actor class path. Object path (".../Foo.Foo_C") or package path (".../Foo").'),
+    location: z.array(z.number()).length(3).optional().describe('World location [x, y, z] (default [0,0,0])'),
+    rotation: z.array(z.number()).length(3).optional().describe('Rotation [pitch, yaw, roll] in degrees (default [0,0,0])'),
+    label: z.string().optional().describe('Optional actor label to assign to the spawned actor'),
+  },
+  async ({ classPath, location, rotation, label }) =>
+    runEditorTool(buildPlaceDevice({ classPath, location, rotation, label }), 60)
+);
+
+// Tool: list_verse_devices (read-only)
+server.tool(
+  'list_verse_devices',
+  'CLIENT: list compiled VerseClass creative_device assets under /<Project>/_Verse. Read-only. Returns name/path/load_path to pass to place_verse_device. Skips task_* inner classes. Filter by substring (e.g. loot_spawner_controller).',
+  {
+    filter: z.string().optional().describe('Case-insensitive substring matched against class name or path'),
+    limit: z.number().optional().describe('Max devices to return (default 200)'),
+    project: z.string().optional().describe('Island plugin name (default: open world\'s /<Project>/ prefix)'),
+  },
+  async ({ filter, limit, project }) =>
+    runEditorTool(buildListVerseDevices({ filter, limit, project }), 90)
+);
+
+// Tool: place_verse_device (MUTATING)
+server.tool(
+  'place_verse_device',
+  'CLIENT: place a compiled Verse creative_device into the open level. MUTATING. Uses spawn_actor_from_object on the VerseClass (NOT spawn_actor_from_class — that rejects VerseClass). Pass a short class name (loot_spawner_controller) or a load_path from list_verse_devices (/CityOfBrains/_Verse.Verse-Scripts-LootSystem-loot_spawner_controller). Mints a VerseDevice_C wrapper. @editable object refs are not settable via set_actor_property on the wrapper — use bind_verse_editable_reference. Remove with delete_actor.',
+  {
+    verseClass: z.string().describe('Short Verse class name or full /<Project>/_Verse.<VerseClass> load_path'),
+    location: z.array(z.number()).length(3).optional().describe('World location [x, y, z] (default [0,0,0])'),
+    rotation: z.array(z.number()).length(3).optional().describe('Rotation [pitch, yaw, roll] in degrees (default [0,0,0])'),
+    label: z.string().optional().describe('Optional actor label (default: the Verse class short name)'),
+  },
+  async ({ verseClass, location, rotation, label }) =>
+    runEditorTool(buildPlaceVerseDevice({ verseClass, location, rotation, label }), 60)
+);
+
+// Tool: set_actor_transform (MUTATING)
+server.tool(
+  'set_actor_transform',
+  'Move, rotate, and/or scale an actor in the open UEFN level by label/path/name. MUTATING. Any of location/rotation/scale may be omitted to leave that component unchanged. Returns the updated actor details.',
+  {
+    identifier: z.string().describe('Actor label, full object path, or internal name'),
+    location: z.array(z.number()).length(3).optional().describe('New world location [x, y, z]'),
+    rotation: z.array(z.number()).length(3).optional().describe('New rotation [pitch, yaw, roll] in degrees'),
+    scale: z.array(z.number()).length(3).optional().describe('New 3D scale [x, y, z]'),
+  },
+  async ({ identifier, location, rotation, scale }) =>
+    runEditorTool(buildSetActorTransform({ identifier, location, rotation, scale }))
+);
+
+// Tool: get_scene_graph (read-only)
+server.tool(
+  'get_scene_graph',
+  'Summarize the open UEFN level as a UE 5.8 scene graph: actors carrying Entity components, prefab/level-instance actors, and a component-class histogram. Read-only. Empty entity/prefab sections mean the level is not using the new entity/prefab authoring.',
+  {
+    limit: z.number().optional().describe('Max entries per section (default 200)'),
+  },
+  async ({ limit }) => runEditorTool(buildGetSceneGraph({ limit }))
+);
+
+// Tool: delete_actor (MUTATING)
+server.tool(
+  'delete_actor',
+  'Delete an actor from the open UEFN level by label/path/name. MUTATING. Companion to place_device for cleaning up spawned actors. Returns whether the deletion succeeded.',
+  {
+    identifier: z.string().describe('Actor label, full object path, or internal name'),
+  },
+  async ({ identifier }) => runEditorTool(buildDeleteActor({ identifier }))
+);
+
+// Tool: delete_actors (MUTATING, batch)
+server.tool(
+  'delete_actors',
+  'Remove several placed actors at once (by Outliner name). MUTATING. Prefer this over looping delete_actor. Returns what was deleted and what was not found.',
+  {
+    identifiers: z.array(z.string()).min(1).describe('Actor labels, paths, or internal names to delete'),
+  },
+  async ({ identifiers }) => runEditorTool(buildDeleteActors({ identifiers }))
+);
+
+// Tool: get_selected_actors (read-only)
+server.tool(
+  'get_selected_actors',
+  'What is selected in the viewport / Outliner right now? Read-only. Empty count means nothing is picked.',
+  {},
+  async () => runEditorTool(buildGetSelectedActors())
+);
+
+// Tool: select_actors (MUTATING — editor selection only, not the level)
+server.tool(
+  'select_actors',
+  'Click these in the Outliner — select actors by name without changing the level. MUTATING (selection only). Set addToSelection=true to add to the current pick.',
+  {
+    identifiers: z.array(z.string()).min(1).describe('Actor labels, paths, or internal names to select'),
+    addToSelection: z.boolean().optional().describe('Add to the current selection instead of replacing it (default false)'),
+  },
+  async ({ identifiers, addToSelection }) =>
+    runEditorTool(buildSelectActors({ identifiers, addToSelection }))
+);
+
+// Tool: focus_selected (MUTATING — viewport camera)
+server.tool(
+  'focus_selected',
+  'Frame the shot on whatever is selected — the editor F key. MUTATING (camera only). Errors if nothing is picked; use look_at to name actors in one step.',
+  {},
+  async () => runEditorTool(buildFocusSelected())
+);
+
+// Tool: look_at (MUTATING — selection + camera)
+server.tool(
+  'look_at',
+  'Show me these — select the named actors and swing the editor camera onto them in one move. MUTATING (selection + camera, not the level). Omit identifiers to frame whatever is already selected (same as focus_selected). Then take_screenshot.',
+  {
+    identifiers: z.array(z.string()).optional().describe('Actor labels, paths, or names to pick and frame. Omit to frame the current selection.'),
+  },
+  async ({ identifiers }) => runEditorTool(buildLookAt({ identifiers }))
+);
+
+// Tool: spawn_actor_class (MUTATING)
+server.tool(
+  'spawn_actor_class',
+  'Drop a light, camera, or other engine actor into the island (PointLight, DirectionalLight, CameraActor, SceneCapture2D, …). MUTATING. This is not place_device / place_prop — those take Fortnite content paths. Do not pass a raw StaticMesh path (fails validation).',
+  {
+    actorClass: z.string().describe('Engine class name, e.g. "PointLight", "CameraActor"'),
+    location: z.array(z.number()).length(3).optional().describe('World location [x, y, z] (default [0,0,0])'),
+    rotation: z.array(z.number()).length(3).optional().describe('Rotation [pitch, yaw, roll] in degrees (default [0,0,0])'),
+    label: z.string().optional().describe('Optional actor label to assign'),
+  },
+  async ({ actorClass, location, rotation, label }) =>
+    runEditorTool(buildSpawnActorClass({ actorClass, location, rotation, label }), 60)
+);
+
+// Tool: get_viewport_camera (read-only)
+server.tool(
+  'get_viewport_camera',
+  'Where is the editor camera right now? Read-only location [x,y,z] and rotation [pitch,yaw,roll]. Pair with set_viewport_camera or look_at before take_screenshot.',
+  {},
+  async () => runEditorTool(buildGetViewportCamera())
+);
+
+// Tool: set_viewport_camera (MUTATING — camera only)
+server.tool(
+  'set_viewport_camera',
+  'Park the editor camera here for the next screenshot. MUTATING (camera only — does not change the island). Omit location or rotation to keep that part.',
+  {
+    location: z.array(z.number()).length(3).optional().describe('World location [x, y, z]'),
+    rotation: z.array(z.number()).length(3).optional().describe('Rotation [pitch, yaw, roll] in degrees'),
+  },
+  async ({ location, rotation }) =>
+    runEditorTool(buildSetViewportCamera({ location, rotation }))
+);
+
+// Tool: get_project_info (read-only)
+server.tool(
+  'get_project_info',
+  'Which island/project is open? Read-only name, folder, and current world from the live editor — proof UEFN is actually listening.',
+  {},
+  async () => runEditorTool(buildGetProjectInfo())
+);
+
+// Tool: get_level_info (read-only)
+server.tool(
+  'get_level_info',
+  'How big is the open level? Read-only world name and live actor count. Use list_level_actors for the full inventory.',
+  {},
+  async () => runEditorTool(buildGetLevelInfo())
+);
+
+// Tool: ping_editor (read-only health)
+server.tool(
+  'ping_editor',
+  'Is UEFN actually listening? Asks the live editor (not just a port) and returns {ok, relay, python, world}. Requires the relay armed.',
+  {},
+  async () => runEditorTool(buildPingEditor())
+);
+
+// Tool: check_validation (read-only)
+server.tool(
+  'check_validation',
+  'Run UEFN data validation over the open level\'s actors and report pass/fail + per-actor messages WITHOUT a GUI build/Play. Read-only. Uses FortEditorValidatorSubsystem.is_object_valid (same validators the GUI runs, incl. asset-reference restrictions) with no message-log side effects. Returns {passed, valid_count, invalid_count, invalid:[{label,class,errors,warnings}]}. The build loop should call this to self-check: passed==true / invalid_count==0 means the level is clean. The usual failure is a FortStaticMeshActor referencing a disallowed raw mesh — re-place that content as a CP_*_C prop via place_prop.',
+  {
+    filter: z.string().optional().describe('Case-insensitive substring to limit which actors are validated (matched on label or class)'),
+    includeValid: z.boolean().optional().describe('Also list the actors that passed (default false; only invalid actors are detailed)'),
+    limit: z.number().optional().describe('Max actors to detail per bucket (default 200)'),
+  },
+  async ({ filter, includeValid, limit }) =>
+    runEditorTool(buildCheckValidation({ filter, includeValid, limit }), 120)
+);
+
+// ===========================================================================
+// Asset / prop / property toolset (UEFN-246) — run_editor_python wrappers.
+// Place Fortnite static-mesh content (galleries, prop sets, environment meshes)
+// and read/write arbitrary actor properties via UE reflection. Companion to the
+// device toolset above. Validated against live editor (UE 5.8) 2026-06-22.
+// ===========================================================================
+
+// Tool: list_assets (read-only)
+server.tool(
+  'list_assets',
+  'Search the UEFN asset registry for placeable creative-prop blueprints by path, keyword, and class. Read-only. Defaults to BlueprintGeneratedClass under /Game/Creative/Sets — these are the VALID props place_prop spawns (CP_*_C, themed-set BPs). Returns name, package path, class, and a place-ready load_path (the CP_*_C class path). Useful prop roots: /Game/Creative/Sets/PropSets/Primitives (basic shapes: cube/cone/cylinder/pyramid/sphere), /Game/Creative/Sets/Glass | GrayBox | ArtDeco_Bank | PrincessCastle | MilitaryBase (themed sets). Pass assetClass="StaticMesh" to inspect raw meshes (NOT directly placeable — they fail validation), or another class ("Material", "SkeletalMesh") to widen.',
+  {
+    path: z.string().optional().describe('Asset registry package path to search under (default "/Game/Creative/Sets")'),
+    keyword: z.string().optional().describe('Case-insensitive substring matched against asset name or path'),
+    assetClass: z.string().optional().describe('Asset class to filter by (default "BlueprintGeneratedClass" = placeable props; e.g. "StaticMesh", "Material", "SkeletalMesh"). Empty string = any class.'),
+    limit: z.number().optional().describe('Max assets to return (default 50)'),
+  },
+  async ({ path, keyword, assetClass, limit }) =>
+    runEditorTool(buildListAssets({ path, keyword, assetClass, limit }), 90)
+);
+
+// Tool: place_prop (MUTATING)
+server.tool(
+  'place_prop',
+  'Spawn a VALID creative prop (a CP_*_C blueprint class) into the open UEFN level at a location/rotation/scale, returning the new actor. MUTATING. Use a load_path from list_assets (a prop blueprint class path like "/Game/Creative/Sets/.../CP_Foo.CP_Foo_C"; a plain package path ".../CP_Foo" is also accepted and ".<obj>_C" is appended). Spawned via spawn_actor_from_class so the placement passes UEFN validation. NOTE: a raw StaticMesh path is REFUSED — placing a bare mesh creates a FortStaticMeshActor that fails validation (disallowed direct mesh reference); pick the CP_*_C prop that wraps the mesh instead. Remove placements with delete_actor; verify with check_validation.',
+  {
+    assetPath: z.string().describe('Creative-prop blueprint class path (object ".../CP_Foo.CP_Foo_C" or package ".../CP_Foo")'),
+    location: z.array(z.number()).length(3).optional().describe('World location [x, y, z] (default [0,0,0])'),
+    rotation: z.array(z.number()).length(3).optional().describe('Rotation [pitch, yaw, roll] in degrees (default [0,0,0])'),
+    scale: z.array(z.number()).length(3).optional().describe('3D scale [x, y, z] (default unchanged)'),
+    label: z.string().optional().describe('Optional actor label to assign'),
+  },
+  async ({ assetPath, location, rotation, scale, label }) =>
+    runEditorTool(buildPlaceProp({ assetPath, location, rotation, scale, label }), 60)
+);
+
+// Tool: get_actor_properties (read-only)
+server.tool(
+  'get_actor_properties',
+  "Reflection-based dump of an actor's editor properties (by label/path/name). Read-only. Probes every property exposed via get_editor_property and returns those that serialize cleanly (scalars, vectors, names, object refs). Use to discover settable property names for set_actor_property. Optionally filter property names by substring.",
+  {
+    identifier: z.string().describe('Actor label, full object path, or internal name'),
+    filter: z.string().optional().describe('Case-insensitive substring to filter property names'),
+  },
+  async ({ identifier, filter }) => runEditorTool(buildGetActorProperties({ identifier, filter }))
+);
+
+// Tool: set_actor_property (MUTATING)
+server.tool(
+  'set_actor_property',
+  'Set one editor property on an actor via UE reflection (by label/path/name). MUTATING. Generalizes set_actor_transform to any property exposed via get/set_editor_property. Arrays of length 3 are coerced to Vector/Rotator to match the property type. Returns before/after values. Discover property names with get_actor_properties.',
+  {
+    identifier: z.string().describe('Actor label, full object path, or internal name'),
+    property: z.string().describe('Property name (snake_case as shown by get_actor_properties, e.g. "hidden")'),
+    value: z.any().describe('New value (scalar, string, bool, or [x,y,z] for Vector/Rotator properties)'),
+  },
+  async ({ identifier, property, value }) =>
+    runEditorTool(buildSetActorProperty({ identifier, property, value }))
+);
+
+// Tool: set_actor_properties (MUTATING, batch)
+server.tool(
+  'set_actor_properties',
+  'Tweak several Details-panel settings on one actor in one go. MUTATING. Same coercion as set_actor_property (length-3 arrays → Vector/Rotator). Each property reports ok/error independently.',
+  {
+    identifier: z.string().describe('Actor label, full object path, or internal name'),
+    properties: z.record(z.string(), z.any()).describe('Property name → value map (e.g. {"hidden": true, "tags": "Foo"})'),
+  },
+  async ({ identifier, properties }) =>
+    runEditorTool(buildSetActorProperties({ identifier, properties }))
+);
+
+// Tool: duplicate_actor (MUTATING)
+server.tool(
+  'duplicate_actor',
+  'Duplicate an existing actor in the open UEFN level (by label/path/name), optionally offset and relabeled. MUTATING. Useful for laying out repeated scene elements. Returns the new actor details.',
+  {
+    identifier: z.string().describe('Actor label, full object path, or internal name to duplicate'),
+    offset: z.array(z.number()).length(3).optional().describe('Location offset [x, y, z] from the original (default [0,0,0])'),
+    label: z.string().optional().describe('Optional label for the duplicate'),
+  },
+  async ({ identifier, offset, label }) =>
+    runEditorTool(buildDuplicateActor({ identifier, offset, label }))
+);
+
+// Tool: set_actor_folder (MUTATING)
+server.tool(
+  'set_actor_folder',
+  'Move an actor into an outliner folder for scene grouping (by label/path/name). MUTATING. Folder paths use "/" separators (e.g. "ButtonRoom/Props"). Returns the actor and folder.',
+  {
+    identifier: z.string().describe('Actor label, full object path, or internal name'),
+    folder: z.string().describe('Outliner folder path (e.g. "ButtonRoom/Props")'),
+  },
+  async ({ identifier, folder }) => runEditorTool(buildSetActorFolder({ identifier, folder }))
+);
+
+// ---------------------------------------------------------------------------
+// Actor metadata: outliner folders + tags, in bulk, with snapshot/restore.
+// ---------------------------------------------------------------------------
+
+// Tool: snapshot_actor_metadata (read-only)
+server.tool(
+  'snapshot_actor_metadata',
+  "Capture every level actor's outliner FOLDER and TAGS to JSON. Read-only. Run this on a HEALTHY level and keep the file: folders can be rebuilt from labels/classes later, but cleared TAGS leave no trace to infer them from, so a snapshot is the only way a tag loss is recoverable. Pass outPath to write the file; otherwise a summary plus sample is returned.",
+  {
+    filter: z.string().optional().describe('Case-insensitive substring matched against actor label or class'),
+    outPath: z.string().optional().describe('Absolute path to write the snapshot JSON (e.g. "B:/backups/level_metadata.json")'),
+  },
+  async ({ filter, outPath }) => runEditorTool(buildSnapshotActorMetadata({ filter, outPath }), 120)
+);
+
+// Tool: restore_actor_metadata (MUTATING — dryRun defaults true)
+server.tool(
+  'restore_actor_metadata',
+  "Re-apply outliner folders and/or tags from a snapshot_actor_metadata file. MUTATING, but dryRun defaults TRUE — call again with dryRun:false to write. Matches actors by object PATH first, then by unique label; ambiguous labels are skipped and reported rather than guessed. Always reports unmatched counts, so an empty change set cannot be mistaken for success.",
+  {
+    snapshotPath: z.string().describe('Path to the JSON written by snapshot_actor_metadata'),
+    restoreFolders: z.boolean().optional().describe('Restore outliner folders (default true)'),
+    restoreTags: z.boolean().optional().describe('Restore actor tags (default true)'),
+    dryRun: z.boolean().optional().describe('Report changes without writing (default TRUE)'),
+  },
+  async ({ snapshotPath, restoreFolders, restoreTags, dryRun }) =>
+    runEditorTool(buildRestoreActorMetadata({ snapshotPath, restoreFolders, restoreTags, dryRun }), 180)
+);
+
+// Tool: set_actor_folders_bulk (MUTATING — dryRun defaults true)
+server.tool(
+  'set_actor_folders_bulk',
+  'Rebuild an outliner folder tree by rule when no snapshot exists. Rules are ordered [{match, matchOn, folder}] regexes and the FIRST match wins; matchOn is "label" (default), "class", or "both". MUTATING, but dryRun defaults TRUE. By default only touches actors that currently have NO folder, so it cannot flatten an already-organised level.',
+  {
+    rules: z.array(z.object({
+      match: z.string().describe('Regex matched case-insensitively'),
+      matchOn: z.enum(['label', 'class', 'both']).optional().describe('What to match against (default label)'),
+      folder: z.string().describe('Destination outliner folder, "/" separated'),
+    })).describe('Ordered rules; first match wins'),
+    onlyUnfoldered: z.boolean().optional().describe('Only move actors with no folder (default true)'),
+    dryRun: z.boolean().optional().describe('Report changes without writing (default TRUE)'),
+  },
+  async ({ rules, onlyUnfoldered, dryRun }) =>
+    runEditorTool(buildSetActorFoldersBulk({ rules, onlyUnfoldered, dryRun }), 180)
+);
+
+// Tool: inspect_verse_editable_reference  (read-only)
+server.tool(
+  'inspect_verse_editable_reference',
+  'CLIENT: inspect a Verse @editable OBJECT REFERENCE on a placed device. Read-only. '
+  + 'Native creative-device wrappers report savedActor binding readback. Custom Verse instances '
+  + 'report resolved object/class and bounded outer-actor evidence without claiming a verified binding. '
+  + 'GetDeviceProperties refPath is type-dependent; it is not by itself native-wrapper binding proof.',
+  {
+    field: z.string().describe('camelCase @editable name, e.g. "deviceClipTrigger"'),
+    deviceLabel: z.string().optional().describe('Actor label of the placed Verse device (or use devicePath)'),
+    devicePath: z.string().optional().describe('Full object path of the placed Verse device'),
+    timeoutMs: z.number().optional().describe('Editor relay timeout (default 30000)'),
+  },
+  async (args) => {
+    try {
+      const result = await inspectVerseEditableReference(args);
+      return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
+    } catch (err) {
+      return { content: [{ type: 'text', text: `Error: ${err.message}` }], isError: true };
+    }
+  }
+);
+
+// Tool: bind_verse_editable_reference
+server.tool(
+  'bind_verse_editable_reference',
+  'Bind a Verse @editable OBJECT REFERENCE (trigger_device, button_device, ...) on a placed device. '
+  + 'SetDeviceProperty CANNOT do this - the @editable is an instanced subobject, not a pointer, so an '
+  + 'actor path is always rejected. This sets wrapper.savedActor inside a ScopedEditorTransaction, then '
+  + 'VERIFIES with an independent read-back (never the setter return value) and saves the level. '
+  + 'Idempotent; refuses to replace a different existing assignment unless force=true.',
+  {
+    field: z.string().describe('camelCase @editable name, e.g. "deviceClipTrigger"'),
+    deviceLabel: z.string().optional().describe('Actor label of the placed Verse device (or use devicePath)'),
+    devicePath: z.string().optional().describe('Full object path of the placed Verse device'),
+    targetLabel: z.string().optional().describe('Actor label of the target, e.g. "Trigger3" (or use targetPath)'),
+    targetPath: z.string().optional().describe('Full object path of the target actor'),
+    expectedWrapperClass: z.string().optional().describe('Assert wrapper class, e.g. "/CreativeCoreDevices/_Verse.trigger_device"'),
+    expectedTargetClass: z.string().optional().describe('Required target actor class (subclass-checked). REQUIRED for wrapper types with no built-in mapping.'),
+    save: z.boolean().optional().describe('Save the level after a verified bind (default true)'),
+    force: z.boolean().optional().describe('Allow replacing a DIFFERENT existing assignment (default false)'),
+    dryRun: z.boolean().optional().describe('Resolve, validate and report without writing'),
+    timeoutMs: z.number().optional().describe('Editor relay timeout (default 60000)'),
+  },
+  async (args) => {
+    try {
+      const result = await bindVerseEditableReference(args);
+      return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
+    } catch (err) {
+      return { content: [{ type: 'text', text: `Error: ${err.message}` }], isError: true };
+    }
+  }
+);
+
+// Tool: save_editor (MUTATING — persists the open level; OPT-IN)
+server.tool(
+  'save_editor',
+  'Force-save dirty map + content packages in the open UEFN editor with no dialog (save_packages, then verify dirty lists are empty). Avoids the blocking "Select Content to Save" modal that freezes the editor/relay. MUTATING — this persists the currently open LEVEL, so do NOT call it during a shared/corpus session where the level must stay untouched. compile_project / push_verse_changes already call this first.',
+  {
+    saveMapPackages: z.boolean().optional().describe('Save dirty map (level) packages (default true)'),
+    saveContentPackages: z.boolean().optional().describe('Save dirty content packages (default true)'),
+  },
+  async ({ saveMapPackages, saveContentPackages }) =>
+    runEditorTool(buildSaveEditor({ saveMapPackages, saveContentPackages }), 180)
+);
+
+// Tool: convert_mesh_to_vcol (MUTATING — GeometryScript duplicate + optional CreativeProp)
+server.tool(
+  'convert_mesh_to_vcol',
+  'CLIENT: convert a StaticMesh to MASK (or BAKE) vertex-color in the live editor. '
+  + 'Splits UV + normal seams, bakes the current albedo, splits by color, writes flat MASK vcol, '
+  + 'assigns a family MI of MM_COB_VcolCPD (UseAlbedoTexture=false, UseChannelMasks=true for MASK). '
+  + 'When makeCreativeProp=true, duplicates templateProp (a BuildingProp), assigns the vcol mesh + family MI, '
+  + 'and stamps sampled original atlas colors onto Details pickers (BaseColor/Primary/Secondary/Accent) '
+  + 'AND CP_* Custom Primitive Data A=1 (Base 0–3, Primary 4–7, Accent 20–23, Secondary 32–35). '
+  + 'Never overwrites the source mesh. Never writes those colors onto the shared family MI. '
+  + 'enable_toolset(materials) first. MUTATING unless dryRun. Returns recipe + dest mesh + optional creative_prop.',
+  {
+    meshPath: z.string().describe('Source StaticMesh package path (original pack mesh, never a previous *_Vcol)'),
+    destDir: z.string().optional().describe('Where to write <MeshName>_Vcol (required unless dryRun)'),
+    mode: z.enum(['MASK', 'BAKE', 'AUTO']).optional().describe('MASK (default, 2–4 recolorable regions), BAKE (paint in verts), AUTO'),
+    familyMi: z.string().optional().describe('Shared family MI (e.g. MI_COB_Vcol_FarmTools). Empty = mint a unique MI in destDir'),
+    master: z.string().optional().describe('Defaults instance MM_COB_VcolCPD (unversioned). Used when minting an MI'),
+    makeCreativeProp: z.boolean().optional().describe('Duplicate templateProp into a BuildingProp wrapping the vcol mesh (default false)'),
+    templateProp: z.string().optional().describe('BuildingProp to duplicate when makeCreativeProp=true (required then)'),
+    creativePropDir: z.string().optional().describe('Folder for the new Prop_* (default destDir)'),
+    creativePropName: z.string().optional().describe('Prop asset name (default Prop_<Mesh>_Vcol)'),
+    decorationsMeshDir: z.string().optional().describe('Optional copy of the vcol SM next to the CreativeProp'),
+    replacePlaced: z.boolean().optional().describe('Remap placed source meshes: SM+CPD, or spawn the CreativeProp when makeCreativeProp (default false)'),
+    stampColors: z.boolean().optional().describe('Stamp sampled original colors onto CP Details pickers + CPD A=1 (default true)'),
+    skipLabels: z.array(z.string()).optional().describe('Actor-label substrings to skip on world replace (default handle, utility)'),
+    dryRun: z.boolean().optional().describe('Cluster + recipe only; do not write assets'),
+    saveLevel: z.boolean().optional().describe('Save the current level after a mutating convert (default true)'),
+    quantize: z.number().optional().describe('K-means bins per channel (default 32; 8 merges similar greys like a toolbox latch)'),
+  },
+  async (args) => {
+    try {
+      return await runEditorTool(buildConvertMeshToVcol(args), args.dryRun ? 60 : 180);
+    } catch (err) {
+      return { content: [{ type: 'text', text: `Error: ${err.message}` }], isError: true };
+    }
+  }
+);
+
+function audioToolResult(result) {
+  return {
+    content: [{ type: 'text', text: JSON.stringify(result, null, 2) }],
+    isError: !result.ok,
+  };
+}
+
+// Tool: optimize_audio (CLIENT file conversion — machine Python, not the editor interpreter)
+server.tool(
+  'optimize_audio',
+  'CLIENT: shrink a local audio file before UEFN import. Downmixes to mono, lowers the sample rate, and lowers bit depth when the written file is smaller. Default output is 16-bit WAV. UEFN converts imports to 16-bit PCM; cooked size follows channel count and sample rate. enable_toolset(audio) first. Runs client/audio_convert.py (soundfile + soxr; pip install -r client/requirements-audio.txt) on the machine Python, not run_editor_python. Import the wav under Content. Example mount: /ExampleProject.',
+  {
+    inputPath: z.string().describe('Source audio file (.wav, .aif, .flac, .ogg, and other libsndfile formats)'),
+    outputPath: z.string().optional().describe('Destination wav. Default: <input>.optimized.wav beside the source. Must not be under Content/Verse'),
+    sampleRate: z.number().int().positive().optional().describe('Target sample rate, only when lower than the source. Default: half, snapped to a standard rate (44100→22050, 48000→24000)'),
+    bitDepth: z.number().int().optional().describe('8, 16, or 24. Applied only when it is lower than the source and the file shrinks. Default: 16 when the source is wider than 16-bit'),
+    mono: z.boolean().optional().describe('Downmix to mono when the source has more than one channel (default true)'),
+  },
+  async ({ inputPath, outputPath, sampleRate, bitDepth, mono }) => {
+    try {
+      const result = await optimizeAudio({ inputPath, outputPath, sampleRate, bitDepth, mono });
+      return audioToolResult(result);
+    } catch (err) {
+      return { content: [{ type: 'text', text: `Error: ${err.message}` }], isError: true };
+    }
+  }
+);
+
+// Tool: measure_audio_loudness (CLIENT measurement — ffmpeg loudnorm, no rewrite)
+server.tool(
+  'measure_audio_loudness',
+  'CLIENT: measure integrated LUFS and true peak of a wav. Returns input_i (LUFS) and input_tp (dBTP) from ffmpeg loudnorm print_format=json, the same measurement family as ebu-scan in https://github.com/chmaha/ebu-norm-tools. Says whether input_i sits within 1 LU of the EBU R128 broadcast anchor of -23 LUFS. Does not rewrite the file. enable_toolset(audio) first. Requires ffmpeg on PATH (UEFN_FFMPEG overrides).',
+  {
+    inputPath: z.string().describe('Wav (or another file ffmpeg can read) to measure. The file is not modified.'),
+  },
+  async ({ inputPath }) => {
+    try {
+      const result = await measureAudioLoudness({ inputPath });
+      return audioToolResult(result);
+    } catch (err) {
+      return { content: [{ type: 'text', text: `Error: ${err.message}` }], isError: true };
+    }
+  }
+);
+
+// Tool: audio_to_midi (CLIENT file conversion — machine Python, not the editor interpreter)
+server.tool(
+  'audio_to_midi',
+  'CLIENT: transcribe a local audio file to a Type 0 MIDI file on channel 1 (one dominant pitch at a time) for Song Sync, a Patchwork player, or a drum device. enable_toolset(audio) first. Runs client/audio_convert.py (soundfile + numpy + mido; pip install -r client/requirements-audio.txt) on the machine Python, not run_editor_python. Import the .mid under Content. Example mount: /ExampleProject.',
+  {
+    inputPath: z.string().describe('Source audio file'),
+    outputPath: z.string().optional().describe('Destination .mid. Default: <input>.mid beside the source. Must not be under Content/Verse'),
+    bpm: z.number().int().optional().describe('Tempo written into the MIDI file (default 120). Timing follows the audio'),
+  },
+  async ({ inputPath, outputPath, bpm }) => {
+    try {
+      const result = await audioToMidi({ inputPath, outputPath, bpm });
+      return audioToolResult(result);
+    } catch (err) {
+      return { content: [{ type: 'text', text: `Error: ${err.message}` }], isError: true };
+    }
+  }
+);
+
+// Tool: author_scene_graph_entities (MUTATING — Epic EntityToolset + relay)
+const sgVec3 = z.array(z.number()).length(3);
+server.tool(
+  'author_scene_graph_entities',
+  'CLIENT: author Scene Graph entities (and optionally one prefab) from a JSON spec in the live UEFN editor. '
+  + 'Per entity: FindEntities duplicate guard (refuses an existing name), CreateEntity, AddComponent per component, '
+  + 'then each property: plain JSON -> EntityToolset SetComponentProperty + GetComponentProperty readback; '
+  + '{"$texture": "/Proj/Path/T_X"} -> creates an Assets_texture wrapper under the component via the python relay and points the field at it; '
+  + '{"$message": "text"} -> NOT settable (Verse_message text is native) — listed in receipt.manual_messages for a Details-panel step or runtime Verse. '
+  + 'A material asset is not a value kind: a plain {refPath} object is forwarded as JSON (untested in a live editor); there is no $material wrapper (Details panel on the instance mesh component, recorded like manual_messages, or runtime Verse). '
+  + 'Optional prefab: create_empty_prefab + create_prefab_from_entities via the relay, refuses to overwrite, saves only that prefab. '
+  + 'Talks to Epic in-editor MCP (uefn-epic, default http://127.0.0.1:8010/mcp, ValkyrieToolset.EntityToolset) AND the relay :8765. '
+  + 'Never saves the level. dry_run=true touches nothing. Returns a receipt JSON. Playbook: skills/scene-graph-author/SKILL.md.',
+  {
+    schema_version: z.literal(1).optional().describe('Spec schema version (1)'),
+    entities: z.array(z.object({
+      name: z.string().describe('Entity name (also the duplicate-guard key)'),
+      class: z.string().optional().describe('Entity class refPath (default /EntityFramework/_Verse/VNI/Entity.entity)'),
+      transform: z.object({
+        location: sgVec3.optional().describe('[x, y, z] cm'),
+        rotation: sgVec3.optional().describe('[pitch, yaw, roll] degrees'),
+        scale: sgVec3.optional().describe('[x, y, z]'),
+      }).optional(),
+      components: z.array(z.object({
+        class: z.string().describe('Component class refPath (EntityToolset ListComponentClasses)'),
+        properties: z.record(z.string(), z.unknown()).optional().describe(
+          'Verse property names -> plain JSON value | {"$texture": assetPath} | {"$message": text}'),
+      })).optional(),
+    })).min(1).describe('Entities to create, in order'),
+    prefab: z.object({
+      name: z.string().describe('Prefab asset name, e.g. PF_ITEM_Foo'),
+      package_path: z.string().describe('Full package path, e.g. /MyIsland/Items/Foo/PF_ITEM_Foo'),
+    }).optional().describe('Group every created entity into one new prefab (skipped if any error)'),
+    dry_run: z.boolean().optional().describe('Report what would be created; no editor calls'),
+    epic_url: z.string().optional().describe('Epic MCP URL override (default: UEFN_EPIC_MCP_URL, island .mcp.json uefn-epic, then http://127.0.0.1:8010/mcp)'),
+  },
+  async ({ epic_url, dry_run, ...spec }) => {
+    try {
+      const epic = new EpicMcpClient({ url: epic_url });
+      const receipt = await authorSceneGraphEntities(spec, { epic, dryRun: dry_run });
+      return { content: [{ type: 'text', text: JSON.stringify(receipt, null, 2) }], isError: !receipt.ok };
+    } catch (err) {
+      return {
+        content: [{ type: 'text', text: JSON.stringify({ ok: false, error: err.message, receipt: err.receipt }, null, 2) }],
+        isError: true,
+      };
+    }
+  }
+);
+
+// Tool: search_assets (read-only — broader than list_assets defaults)
+server.tool(
+  'search_assets',
+  'Search the Fortnite/UEFN library (default /Game, any class). Read-only. Use list_assets when you want placeable creative props (CP_* under /Game/Creative/Sets). Returns name/path/class/load_path.',
+  {
+    directory: z.string().optional().describe('Package path to search under (default "/Game")'),
+    className: z.string().optional().describe('Asset class filter (e.g. "Material", "StaticMesh"). Empty = any class'),
+    keyword: z.string().optional().describe('Case-insensitive substring matched against asset name or path'),
+    recursive: z.boolean().optional().describe('Include subdirectories (default true)'),
+    limit: z.number().optional().describe('Max assets to return (default 50)'),
+  },
+  async ({ directory, className, keyword, recursive, limit }) =>
+    runEditorTool(buildSearchAssets({ directory, className, keyword, recursive, limit }), 90)
+);
+
+// Tool: get_asset_info (read-only)
+server.tool(
+  'get_asset_info',
+  'What is this asset? Read-only name, class, and place-ready load_path. Use does_asset_exist for a cheap yes/no.',
+  {
+    assetPath: z.string().describe('Asset package or object path (e.g. "/Game/Creative/Sets/Glass/BuildingPieces/CP_Glass_Floor")'),
+  },
+  async ({ assetPath }) => runEditorTool(buildGetAssetInfo({ assetPath }))
+);
+
+// Tool: get_selected_assets (read-only)
+server.tool(
+  'get_selected_assets',
+  'What is highlighted in the Content Browser right now? Read-only. Empty count means nothing is picked there.',
+  {},
+  async () => runEditorTool(buildGetSelectedAssets())
+);
+
+// Tool: does_asset_exist (read-only)
+server.tool(
+  'does_asset_exist',
+  'Does this asset exist in the library? Read-only yes/no.',
+  {
+    assetPath: z.string().describe('Asset package or object path to probe'),
+  },
+  async ({ assetPath }) => runEditorTool(buildDoesAssetExist({ assetPath }))
+);
+
+// Tool: rename_asset (MUTATING)
+server.tool(
+  'rename_asset',
+  'Rename or move an asset you authored in this project. MUTATING. Cooked Fortnite content under /Game/Creative will typically refuse — this is not for Epic library assets.',
+  {
+    oldPath: z.string().describe('Current asset path'),
+    newPath: z.string().describe('New asset path'),
+  },
+  async ({ oldPath, newPath }) => runEditorTool(buildRenameAsset({ oldPath, newPath }))
+);
+
+// Tool: duplicate_asset (MUTATING)
+server.tool(
+  'duplicate_asset',
+  'Copy an asset you authored to a new path. MUTATING. Not duplicate_actor (that copies something already placed in the level). Cooked Fortnite content usually cannot be copied.',
+  {
+    sourcePath: z.string().describe('Source asset path'),
+    destPath: z.string().describe('Destination asset path'),
+  },
+  async ({ sourcePath, destPath }) =>
+    runEditorTool(buildDuplicateAsset({ sourcePath, destPath }))
+);
+
+// Tool: delete_asset (MUTATING — destructive)
+server.tool(
+  'delete_asset',
+  'Permanently delete an asset you authored. MUTATING and destructive. Do not point this at Fortnite library content. This is not delete_actor (placed level actors).',
+  {
+    assetPath: z.string().describe('Asset path to delete'),
+  },
+  async ({ assetPath }) => runEditorTool(buildDeleteAsset({ assetPath }))
+);
+
+// Tool: save_asset (MUTATING)
+server.tool(
+  'save_asset',
+  'Save this one dirty asset. MUTATING. To save the whole island silently (no blocking modal) use save_editor.',
+  {
+    assetPath: z.string().describe('Asset path to save'),
+  },
+  async ({ assetPath }) => runEditorTool(buildSaveAsset({ assetPath }))
+);
+
+// Tool: take_screenshot (viewport capture so an agent can SEE the level)
+server.tool(
+  'take_screenshot',
+  'Snap a viewport shot of the island — see placed devices and layout the way the editor camera sees them. Requires UEFN open + the relay armed. Frame first with look_at or set_viewport_camera. Returns the image inline.',
+  {
+    width: z.number().optional().describe('Width px (default 1280)'),
+    height: z.number().optional().describe('Height px (default 720)'),
+    timeout: z.number().optional().describe('Seconds to wait for the render (default 20)'),
+  },
+  async ({ width, height, timeout }) => {
+    try {
+      const s = await takeScreenshot({
+        width: width || 1280,
+        height: height || 720,
+        timeoutMs: (timeout || 20) * 1000,
+      });
+      return {
+        content: [
+          { type: 'text', text: `Viewport screenshot ${s.width}x${s.height} (${s.bytes} bytes): ${s.path}` },
+          { type: 'image', data: s.base64, mimeType: 'image/png' },
+        ],
+      };
+    } catch (err) {
+      return { content: [{ type: 'text', text: `Error: ${err.message}` }], isError: true };
+    }
+  },
+);
+
+// Tool: share_screenshot (publishes a public, expiring link)
+server.tool(
+  'share_screenshot',
+  'CLIENT: upload a viewport capture or a local image and return a link. The link is public to anyone who has it and expires. source=viewport reuses take_screenshot (UEFN open and the :8765 relay armed). source=path reads one existing .png, .jpg, .jpeg, or .webp no larger than 10 MB. POSTs the raw bytes to hosted /mcp-api/shares (origin from HOSTED_MCP_URL) with the same sign-in as search_hosted_kb / call_hosted_mcp (browser OAuth 2.1 + PKCE loopback, or a uefn_sk_* HOSTED_MCP_KEY). Does not return image bytes or base64. This client holds no R2 or Cloudflare credentials. enable_toolset(scene). Remove the link with delete_shared_screenshot.',
+  {
+    source: z.enum(['viewport', 'path']).describe("viewport captures the live editor; path uploads a local image"),
+    path: z.string().optional().describe('Local .png, .jpg, .jpeg, or .webp when source is path. Must exist and be at most 10 MB'),
+    width: z.number().optional().describe('Viewport width px (default 1280). Used only for source=viewport'),
+    height: z.number().optional().describe('Viewport height px (default 720). Used only for source=viewport'),
+    title: z.string().optional().describe('Optional title stored with the public share'),
+  },
+  {
+    readOnlyHint: false,
+    destructiveHint: false,
+    openWorldHint: true,
+  },
+  async ({ source, path, width, height, title }) => {
+    try {
+      const result = await shareScreenshot({ source, path, width, height, title });
+      return formatShareToolResult(result);
+    } catch (err) {
+      return { content: [{ type: 'text', text: `Error: ${err.message}` }], isError: true };
+    }
+  },
+);
+
+// Tool: delete_shared_screenshot (removes a public share)
+server.tool(
+  'delete_shared_screenshot',
+  'CLIENT: delete one public screenshot share by id (DELETE /mcp-api/shares/:id on the hosted origin). Same sign-in as share_screenshot (browser OAuth or uefn_sk_* HOSTED_MCP_KEY). Destructive: the public link stops working. enable_toolset(scene). This client holds no R2 or Cloudflare credentials.',
+  {
+    id: z.string().describe('Share id returned by share_screenshot'),
+  },
+  {
+    readOnlyHint: false,
+    destructiveHint: true,
+    openWorldHint: true,
+  },
+  async ({ id }) => {
+    try {
+      const result = await deleteSharedScreenshot(id);
+      return formatDeleteShareToolResult(result);
+    } catch (err) {
+      return { content: [{ type: 'text', text: `Error: ${err.message}` }], isError: true };
+    }
+  },
+);
+
+// ===========================================================================
+// Computer-Use toolset (UEFN-256/258) — OS-level desktop control.
+// These drive the standalone CU bridge (uefn_cu_bridge.py on :8766), a SEPARATE
+// desktop process from the in-editor relay. The relay can only see the game
+// VIEWPORT and the `unreal` API; it CANNOT screenshot or click the Slate editor
+// chrome (Details panel, menus, dropdowns) — UEFN's Slate UI isn't
+// Win32/UIAutomation-accessible. Use these for the GUI-only steps that have no
+// API path: clicking "Build Verse Code", publishing, and wiring @editable
+// device refs in the Details panel. Take a cu_screenshot first to locate
+// targets. Screenshots are downscaled by default (vision models resize large
+// images, after which image pixels are not desktop pixels), so coordinates read
+// off one go back with the shot id it returned and the bridge maps them.
+// Without a shot id, x/y are absolute desktop pixels as they always were.
+// ===========================================================================
+
+// Tool: cu_screenshot (read-only — captures the full desktop incl. editor chrome)
+server.tool(
+  'cu_screenshot',
+  'Capture the desktop of the UEFN editor host (primary monitor by default, or a region / another monitor) as a PNG via the Computer-Use bridge, so a vision agent can SEE the Slate editor chrome — Details panel, menus, dropdowns, toolbars — that the viewport-only take_screenshot cannot show. Returns the image inline plus a shot id. The image is downscaled to max_edge (default 1568) so what you see is what the coordinates refer to: pass the returned shot id with any x/y you read off the image to cu_click / cu_move / cu_scroll / cu_drag. To read small text, capture a region instead of raising max_edge. Requires uefn_cu_bridge.py running in the interactive desktop session (auto-launched by the project init_unreal.py alongside the relay).',
+  {
+    region: z.array(z.number()).length(4).optional().describe('Optional crop region [x, y, width, height] in absolute desktop pixels; omit for the whole monitor'),
+    monitor: z.union([z.number(), z.literal('all')]).optional().describe('Monitor index to capture, or "all" for every monitor at once (default: the primary monitor)'),
+    max_edge: z.number().optional().describe('Longest image edge in pixels (default 1568). 0 = native resolution — only for images a tool will process, not ones you will read coordinates from'),
+    timeout: z.number().optional().describe('Timeout in seconds (default 30)'),
+  },
+  async ({ region, monitor, max_edge, timeout }) => cuScreenshot({ region, monitor, maxEdge: max_edge, timeoutMs: (timeout || 30) * 1000 })
+);
+
+// Tool: cu_click (MUTATING — OS mouse click)
+server.tool(
+  'cu_click',
+  'Click the mouse on the UEFN editor host via the Computer-Use bridge. MUTATING — injects a real OS click into the live desktop. Use to operate the Slate editor chrome (buttons, menus, Details-panel widgets) that has no API. Locate the target with cu_screenshot first and pass its shot id with the x/y you read off the image. Supports left/right/middle button and multi-click (e.g. clicks=2 for double-click).',
+  {
+    x: z.number().describe('X pixel: in the screenshot named by shot, or an absolute desktop pixel when shot is omitted'),
+    y: z.number().describe('Y pixel: in the screenshot named by shot, or an absolute desktop pixel when shot is omitted'),
+    shot: z.string().optional().describe('Shot id from the cu_screenshot the coordinates were read off. Required whenever that screenshot was downscaled or cropped (it says so); omit for absolute desktop pixels'),
+    button: z.enum(['left', 'right', 'middle']).optional().describe('Mouse button (default left)'),
+    clicks: z.number().optional().describe('Number of clicks (default 1; 2 = double-click)'),
+  },
+  async ({ x, y, shot, button, clicks }) => cuClick({ x, y, shot, button, clicks })
+);
+
+// Tool: cu_move (MUTATING — OS mouse move, e.g. to reveal hover state)
+server.tool(
+  'cu_move',
+  'Move the mouse cursor on the UEFN editor host via the Computer-Use bridge without clicking. MUTATING (moves the real cursor). Useful to reveal hover tooltips/state before a cu_screenshot, or to position before a drag.',
+  {
+    x: z.number().describe('X pixel: in the screenshot named by shot, or an absolute desktop pixel when shot is omitted'),
+    y: z.number().describe('Y pixel: in the screenshot named by shot, or an absolute desktop pixel when shot is omitted'),
+    shot: z.string().optional().describe('Shot id from the cu_screenshot the coordinates were read off. Required whenever that screenshot was downscaled or cropped (it says so); omit for absolute desktop pixels'),
+    duration: z.number().optional().describe('Glide duration in seconds (default 0 = instant)'),
+  },
+  async ({ x, y, shot, duration }) => cuMove({ x, y, shot, duration })
+);
+
+// Tool: cu_type (MUTATING — OS keyboard text)
+server.tool(
+  'cu_type',
+  'Type text into the currently focused field on the UEFN editor host via the Computer-Use bridge (OS keystrokes). MUTATING. Click the target field with cu_click first to focus it. Any Unicode text works; a newline presses Enter and a tab presses Tab. For other non-text keys use cu_key / cu_hotkey.',
+  {
+    text: z.string().describe('Text to type into the focused field'),
+    interval: z.number().optional().describe('Seconds between keystrokes (default 0)'),
+  },
+  async ({ text, interval }) => cuType({ text, interval })
+);
+
+// Tool: cu_key (MUTATING — single key press)
+server.tool(
+  'cu_key',
+  'Press a single named key on the UEFN editor host via the Computer-Use bridge (OS keystroke). MUTATING. Names: "enter", "esc", "tab", "space", "backspace", "delete", "up"/"down"/"left"/"right", "home", "end", "pageup", "pagedown", "f1".."f24", or a single character. An unknown name is an error. For combos use cu_hotkey.',
+  {
+    name: z.string().describe('Key name, e.g. "enter", "esc", "tab", "delete", "f5", or a single character'),
+  },
+  async ({ name }) => cuKey({ name })
+);
+
+// Tool: cu_hotkey (MUTATING — key combo)
+server.tool(
+  'cu_hotkey',
+  'Press a key combination on the UEFN editor host via the Computer-Use bridge (OS keystroke, keys pressed together then released). MUTATING. Pass ordered modifier+key, e.g. ["ctrl","s"] to save or ["alt","f4"] (avoid the latter on the editor!). Modifiers: "ctrl", "alt", "shift", "win"; other names as for cu_key.',
+  {
+    keys: z.array(z.string()).min(1).describe('Ordered keys to chord, e.g. ["ctrl","shift","s"]'),
+  },
+  async ({ keys }) => cuHotkey({ keys })
+);
+
+// Tool: session_control (MUTATING — session/playtest lifecycle via editor hotkeys)
+server.tool(
+  'session_control',
+  'Drive the UEFN session/playtest lifecycle by sending a configured editor HOTKEY via the Computer-Use bridge. MUTATING. refresh_session has NO default chord: F5 can invoke MainFrame.SyncContent and reload all project packages. Verify the actual command binding before setting UEFN_SESSION_HOTKEYS; overrides colliding with configured SyncContent are rejected. Other actions require matching current bindings (docs/SESSION-HOTKEYS.md; init_unreal.py and ensure_editor_keybinds install additional chords). The config check cannot prove loaded bindings or action completion. The editor must have keyboard focus. Structural-change cycle: stop_game → push_changes → start_game; full fresh cook: exit_session → launch_session. Do NOT push Verse mid-game (known session-updater wedge).',
+  {
+    action: z.enum(['refresh_session', 'push_verse_only', 'push_changes', 'teleport_player_to_viewport', 'launch_session', 'exit_session', 'start_game', 'stop_game']).describe('Session lifecycle action to trigger'),
+  },
+  async ({ action }) => sessionControl({ action })
+);
+
+// Tool: teleport_player_to_viewport (MUTATING — playtest teleport to editor camera)
+server.tool(
+  'teleport_player_to_viewport',
+  'Teleport the playtest player to the current editor viewport camera (UEFN command "Teleport Player To Viewport"). MUTATING. Typical loop: park the camera a few meters BACK and ABOVE the target (standing height, clear of floor/device collision), look at the NPC, then this tool. If the camera is inside a mesh, floor, or NPC-spawner collision, the teleport silently does nothing — pull back and retry. Sends Ctrl+Alt+F8 (ensure_editor_keybinds / init_unreal.py). Requires a live session and editor keyboard focus. Bindings load at editor start.',
+  {},
+  async () => sessionControl({ action: 'teleport_player_to_viewport' })
+);
+
+// Tool: ensure_editor_keybinds (writes EditorKeyBindings.ini; bounce editor to apply)
+server.tool(
+  'ensure_editor_keybinds',
+  'Idempotently install the default uefn-mcp editor chords into EditorKeyBindings.ini (session lifecycle + Teleport Player To Viewport = Ctrl+Alt+F8). Does not overwrite existing CommandName+BindingContext entries. Bindings are read at editor START — bounce UEFN after a write. Same table init_unreal.py installs on Python startup.',
+  {},
+  async () => {
+    try {
+      const out = ensureEditorKeybinds();
+      return { content: [{ type: 'text', text: JSON.stringify(out, null, 2) }] };
+    } catch (err) {
+      return { content: [{ type: 'text', text: `Error: ${err.message}` }], isError: true };
+    }
+  }
+);
+
+// Tool: cu_scroll (MUTATING — mouse wheel)
+server.tool(
+  'cu_scroll',
+  'Scroll the mouse wheel on the UEFN editor host via the Computer-Use bridge. MUTATING. Positive amount scrolls up, negative down, in wheel notches (3 is a normal flick). Give a point (x,y) to scroll a specific panel, e.g. the Details panel — the cursor is moved there first, because the wheel goes to whatever is under the cursor. Locate with cu_screenshot first.',
+  {
+    amount: z.number().describe('Wheel notches; positive = up, negative = down. (Values of 60 or more are taken as raw wheel delta, 120 per notch, for callers written against the old behaviour.)'),
+    x: z.number().optional().describe('Optional X pixel to scroll at (default current cursor); in the screenshot named by shot, else absolute'),
+    y: z.number().optional().describe('Optional Y pixel to scroll at (default current cursor); in the screenshot named by shot, else absolute'),
+    shot: z.string().optional().describe('Shot id from the cu_screenshot the coordinates were read off. Required whenever that screenshot was downscaled or cropped (it says so); omit for absolute desktop pixels'),
+  },
+  async ({ amount, x, y, shot }) => cuScroll({ amount, x, y, shot })
+);
+
+// Tool: cu_drag (MUTATING — press-move-release)
+server.tool(
+  'cu_drag',
+  'Drag the mouse from one point to another on the UEFN editor host via the Computer-Use bridge (press at start, travel, release at end). MUTATING. Use for slider widgets, reordering, or drag-and-drop in the Slate UI. Locate endpoints with cu_screenshot first and pass its shot id.',
+  {
+    x1: z.number().describe('Start X pixel (in the screenshot named by shot, else absolute)'),
+    y1: z.number().describe('Start Y pixel (in the screenshot named by shot, else absolute)'),
+    x2: z.number().describe('End X pixel (in the screenshot named by shot, else absolute)'),
+    y2: z.number().describe('End Y pixel (in the screenshot named by shot, else absolute)'),
+    shot: z.string().optional().describe('Shot id from the cu_screenshot the coordinates were read off. Required whenever that screenshot was downscaled or cropped (it says so); omit for absolute desktop pixels'),
+    button: z.enum(['left', 'right', 'middle']).optional().describe('Mouse button (default left)'),
+    duration: z.number().optional().describe('Drag duration in seconds (default 0.25)'),
+  },
+  async ({ x1, y1, x2, y2, shot, button, duration }) => cuDrag({ x1, y1, x2, y2, shot, button, duration })
+);
+
+// ===========================================================================
+// Device-art capture toolset — export UEFN device/character content-drawer
+// ICONS and device DETAILS-panel screenshots straight from the live editor.
+// Fills the gap the pak extractor misses (classic editor-rendered devices whose
+// icons live under a pak path it doesn't scan). Requires the relay armed
+// (project loaded) + the CU bridge running; writes PNGs to the verseisland NAS
+// optional NAS drop zone. See src/device-icons.js / device-panels.js.
+// ===========================================================================
+
+// Tool: render_device_thumbnail (device/character content-drawer icons -> alpha PNG)
+server.tool(
+  'render_device_thumbnail',
+  'Capture UEFN device (or character/outfit) content-drawer ICONS as alpha-preserved PNGs, straight from the live editor — the clean path for the classic editor-rendered creative devices (button, trigger, hud_message, score_manager, item_granter, speaker, matchmaking_portal, teleporter, …) whose icon textures the pak extractor misses. PRIMARY path: finds each device\'s content-drawer icon Texture2D and renders it to a render target via the engine Widget3DPassThrough materials, reconstructing true 8-bit alpha with a 3-pass composite (shipped textures have no editor source art, so a plain texture export writes nothing). Writes T-Icon-Device-<Name>.png (or T-Icon-Character-<Name>.png) locally and, when configured, to an optional NAS drop zone (device-icons\\ / character-icons\\). Idempotent (skips existing unless force). Requires the editor relay armed (project loaded) and asset-extractor/extract.env with SMB_*/OUT_ROOT. class="character" walks each AthenaCharacterItemDefinition\'s dependencies to its icon texture (complements pak-extracted character icons).',
+  {
+    class: z.enum(['device', 'outfit', 'character', 'npc', 'wildlife', 'companion']).optional().describe('Palette category (default "device"). device=creative devices→device-icons; outfit=all BR cosmetic outfits (AthenaCharacterItemDefinition)→outfit-icons; character=UEFN content-drawer CID characters (BR AthenaCharacter set)→character-icons; npc=NPC/character-spawner presets (FortTandemCharacterData)→npc-icons; companion=cosmetic pets (/CosmeticCompanions)→companion-icons; wildlife=guarded no-op (creatures are a Creature-Spawner device enum)'),
+    filter: z.string().optional().describe('Case-insensitive substring to limit which devices/characters are captured'),
+    limit: z.number().optional().describe('Max icons to render this run (default: all matched)'),
+    resolution: z.number().optional().describe('Override output square size in px (default: the texture\'s native size)'),
+    force: z.boolean().optional().describe('Re-render icons that already exist on the NAS (default false = skip existing)'),
+    dryRun: z.boolean().optional().describe('List what would be rendered without rendering or touching the NAS'),
+    timeout: z.number().optional().describe('Per-icon render timeout in seconds (default 60)'),
+  },
+  async ({ class: cls, filter, limit, resolution, force, dryRun, timeout }) => {
+    try {
+      return await renderDeviceThumbnails({ class: cls, filter, limit, resolution, force, dryRun, timeout });
+    } catch (err) {
+      return { content: [{ type: 'text', text: `Error: ${err.message}` }], isError: true };
+    }
+  }
+);
+
+// Tool: capture_device_details_panel (settings-panel screenshots for tutorials/site)
+server.tool(
+  'capture_device_details_panel',
+  'Screenshot each creative device\'s DETAILS panel (its user-facing device options/settings UI) for tutorials and the site. Places the device far out in the level, selects it so the pinned far-right Details panel shows its options, screenshots that region via the Computer-Use bridge, scrolls to capture long panels as multiple numbered images, then deletes the spawned actor. Writes device-panels\\<device-slug>\\NN.png to the verseisland NAS. MUTATING (places + always deletes one actor per device, far from the play area; never saves the level). Requires the editor relay armed, the CU bridge running (uefn_cu_bridge.py :8766), and the Details panel pinned to the far right. Assumes a fixed far-right region — override panelWidth/panelX/topY/bottomMargin if the layout differs.',
+  {
+    filter: z.string().optional().describe('Case-insensitive substring to limit which device classes are captured'),
+    limit: z.number().optional().describe('Max devices to capture this run'),
+    panelWidth: z.number().optional().describe('Width in px of the far-right Details region (default 470)'),
+    panelX: z.number().optional().describe('Left X of the region (default: screen width - panelWidth)'),
+    topY: z.number().optional().describe('Top Y of the region (default 96)'),
+    bottomMargin: z.number().optional().describe('Bottom margin in px (default 48)'),
+    maxImages: z.number().optional().describe('Max scrolled images per device (default 6; stops early when the panel stops changing)'),
+    scrollAmount: z.number().optional().describe('Wheel clicks per scroll step, negative = down (default -8)'),
+    dryRun: z.boolean().optional().describe('List target devices + the capture region without placing or screenshotting'),
+  },
+  async ({ filter, limit, panelWidth, panelX, topY, bottomMargin, maxImages, scrollAmount, dryRun }) => {
+    try {
+      return await captureDeviceDetailsPanels({ filter, limit, panelWidth, panelX, topY, bottomMargin, maxImages, scrollAmount, dryRun });
+    } catch (err) {
+      return { content: [{ type: 'text', text: `Error: ${err.message}` }], isError: true };
+    }
+  }
+);
+
+// ---------------------------------------------------------------------------
+// Local digest SQL (VISL-277) — CLIENT. Built from this machine's UEFN install.
+// ---------------------------------------------------------------------------
+
+server.tool(
+  'reindex_digests',
+  'CLIENT rebuild of the local digest SQLite from this machine\'s live *.digest.verse files (Fortnite / Verse / UnrealEngine / per-project Assets). Prefers VerseProject/<P>/Digests/BuiltIn over the legacy <P>/<Digest> layout. Hash no-op when content is unchanged. A Verse-only compile does not rewrite Assets.digest.verse — if assets.unchanged is true, that is expected. Use after an editor update or when client_status / sources look a release behind. Read tools also lazy-index when a source hash has drifted.',
+  {
+    project: z.string().optional().describe('Project name for Assets.digest.verse scoping'),
+  },
+  async ({ project }) =>
+    digestTool(() => reindexDigests({ project: project || digestProjectName() }))
+);
+
+server.tool(
+  'search_digest',
+  'CLIENT local SQL search across the live UEFN digest files (Fortnite / Verse / UnrealEngine / per-project Assets). Exact text match, no vector DB. Use for "does X exist / what is its signature". Semantic "how do I" questions go to search_hosted_kb (remote Verse Island). Every response includes the canon caveat: digest says what EXISTS, the compiler says how to SPELL it.',
+  {
+    query: z.string().describe('Substring matched against symbol name, FQN, and signature'),
+    digest: z.enum(['Fortnite', 'Verse', 'UnrealEngine', 'Assets']).optional().describe('Limit to one digest (default: all)'),
+    limit: z.number().optional().describe('Max hits (default 10)'),
+    project: z.string().optional().describe('Project name for Assets.digest.verse scoping'),
+  },
+  async ({ query, digest, limit, project }) =>
+    digestTool(() => searchDigest(query, { digest, limit, project: project || digestProjectName() }))
+);
+
+server.tool(
+  'get_symbol',
+  'CLIENT exact-signature lookup in the local digest SQLite (built from this UEFN install). Pass a short name (button_device) or FQN. Authoritative for existence on THIS editor version — the hosted catalogue can lag a lockdown release.',
+  {
+    name: z.string().describe('Symbol name or fully-qualified name'),
+    digest: z.enum(['Fortnite', 'Verse', 'UnrealEngine', 'Assets']).optional(),
+    project: z.string().optional(),
+  },
+  async ({ name, digest, project }) =>
+    digestTool(() => getSymbol(name, { digest, project: project || digestProjectName() }))
+);
+
+server.tool(
+  'list_members',
+  'CLIENT list members of a class or module from the local digest SQLite.',
+  {
+    class_or_module: z.string().describe('Class or module name (e.g. button_device, /Fortnite.com/Devices)'),
+    project: z.string().optional(),
+  },
+  async ({ class_or_module, project }) =>
+    digestTool(() => listMembers(class_or_module, { project: project || digestProjectName() }))
+);
+
+server.tool(
+  'list_modules',
+  'CLIENT top-level namespace listing from the local digest SQLite.',
+  {
+    digest: z.enum(['Fortnite', 'Verse', 'UnrealEngine', 'Assets']).optional(),
+    project: z.string().optional(),
+  },
+  async ({ digest, project }) =>
+    digestTool(() => listModules({ digest, project: project || digestProjectName() }))
+);
+
+server.tool(
+  'validate_symbol',
+  'CLIENT: does this symbol exist in the local digests, and where? A miss is not proof of absence.',
+  {
+    name: z.string(),
+    project: z.string().optional(),
+  },
+  async ({ name, project }) =>
+    digestTool(() => validateSymbol(name, { project: project || digestProjectName() }))
+);
+
+server.tool(
+  'list_devices',
+  'CLIENT device catalogue from Fortnite.digest.verse plus per-project Assets.digest.verse overrides. Local SQL, not the hosted KB.',
+  {
+    project: z.string().optional(),
+  },
+  async ({ project }) =>
+    digestTool(() => listDevices({ project: project || digestProjectName() }))
+);
+
+server.tool(
+  'query_digest_sql',
+  'CLIENT read-only SQL against the same local digest SQLite (Fortnite / Verse / UnrealEngine / Assets). SELECT / WITH / EXPLAIN / limited PRAGMA only. No embeddings — this DB has no vector table. Semantic "how do I" stays on search_hosted_kb.',
+  {
+    sql: z.string().describe('One SELECT / WITH / EXPLAIN / PRAGMA table_info|index_list statement'),
+    limit: z.number().optional().describe('Max rows (default 50, cap 200)'),
+    project: z.string().optional(),
+  },
+  async ({ sql, limit, project }) =>
+    digestTool(() => sqlDigest(sql, { limit, project: project || digestProjectName() }))
+);
+
+// ---------------------------------------------------------------------------
+// Hosted KB — thin HTTP client only (VISL-128). SERVER lives on Verse Island.
+// ---------------------------------------------------------------------------
+
+server.tool(
+  'search_hosted_kb',
+  'DEFAULT first hop for how-to / examples / skills. REMOTE CLIENT for the hosted knowledge MCP (semantic search, guides, pitfalls, UI, scene recipes, verse examples). Pair with call_hosted_mcp using list_skills / get_skill for hosted playbooks. Defaults to https://uefnmcp.com/mcp. First call signs in via the system browser (Discord/OpenAuth); HOSTED_MCP_KEY is a CI/override. Do not add a second mcpServers entry. For exact live-API existence use search_digest / get_symbol.',
+  {
+    query: z.string().describe('Natural-language or keyword query for the hosted KB'),
+  },
+  async ({ query }) => {
+    const result = await searchHostedKb(query);
+    return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }], isError: !result.ok };
+  }
+);
+
+server.tool(
+  'call_hosted_mcp',
+  'DEFAULT first hop for how-to / examples / skills. REMOTE CLIENT: forward one tool call to the hosted /mcp (defaults to https://uefnmcp.com/mcp). Use list_skills / get_skill for hosted playbooks (id matching a skills/ folder name). Concept / theme / GDD: get_skill(\'uefn-concept-mode\') then list_agent_types / write_design_doc (hosted pack only — persist with write_project_doc). Use search_lore / get_lore_entry for lore continuity (do not invent lore). First call signs in via the system browser; HOSTED_MCP_KEY is a CI/override. Use for corpus tools that must not be implemented here. Cloud-only (no local UEFN) is optional/advanced.',
+  {
+    tool: z.string().describe('Hosted tool name'),
+    args: z.record(z.string(), z.unknown()).optional().describe('Arguments for the hosted tool'),
+    timeout_ms: z.number().optional().describe('Client-side wait for the hosted call (default 20000; compile_check defaults to 180000 because the compiler container may be cold)'),
+  },
+  async ({ tool, args, timeout_ms }) => {
+    // VISL-484: the generic path must not give up at 20 s on a compile.
+    const isCompile = String(tool || '').trim() === 'compile_check';
+    const timeoutMs = Number.isFinite(Number(timeout_ms)) && Number(timeout_ms) > 0
+      ? Math.trunc(Number(timeout_ms))
+      : isCompile ? COMPILE_CHECK_TIMEOUT_MS : undefined;
+    const result = await callHostedMcp(tool, args || {}, timeoutMs ? { timeoutMs } : {});
+    return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }], isError: !result.ok };
+  }
+);
+
+server.tool(
+  'compile_check',
+  'CLIENT -> HOSTED: real Verse compiler verdict WITHOUT the editor (VISL-484). Sends source, files[{path,source}], or local .verse files via paths[] (relative to UEFN_PROJECT_PATH or absolute) to the hosted uefnmcp.com compile_check, which runs Epic verse-lsp against the current Fortnite digests in the cloud and answers in about 10 s with passed / numErrors / errors[{code,file,line,col,message}]. Use it on a machine with no UEFN (iPad, claude.ai, plain Claude Code), or before compile_project to catch errors cheaply. Front end only: no asset reflection, no device bindings, no island build and never a full build - compile_project does that. Metered on your uefnmcp account. First hosted call signs in via the system browser.',
+  {
+    source: z.string().optional().describe('One Verse file to check (sent as snippet.verse)'),
+    files: z.array(z.object({ path: z.string(), source: z.string() })).optional().describe('Several files checked together as one package'),
+    paths: z.array(z.string()).optional().describe('Local .verse files to read and send; relative to UEFN_PROJECT_PATH or absolute'),
+    kind: z.enum([...COMPILE_CHECK_KINDS]).optional().describe('snippet | module | lesson | forge | mcp-generation (never a full build)'),
+    timeout: z.number().optional().describe('Seconds the hosted compiler may take (30-120, default 90)'),
+  },
+  async ({ source, files, paths, kind, timeout }) => {
+    try {
+      const result = await runCompileCheck(
+        { source, files, paths, kind, timeout },
+        { projectRoot: projectRootFrom(process.env.UEFN_PROJECT_PATH) },
+      );
+      return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }], isError: !result.ok };
+    } catch (err) {
+      return { content: [{ type: 'text', text: JSON.stringify({ ok: false, error: err.message }, null, 2) }], isError: true };
+    }
+  }
+);
+
+// ---------------------------------------------------------------------------
+// Editor lifecycle (launch_editor) + setup health (client_status).
+// ---------------------------------------------------------------------------
+
+server.tool(
+  'launch_editor',
+  'CLIENT: open a UEFN island in the live editor. Wraps client/relaunch_editor.ps1. If the requested project is already open and :1962/:8765 are armed, returns immediately unless ifAlreadyOpen=relaunch. A PID is not success — waits until Verse workflow :1962 (and Python relay :8765 unless skipRelay) listen. Session 0 auto-uses a one-shot interactive scheduled task so the editor does not rubber-stamp compiles. After kill and before start, merges Editor Preferences MCP (EditorPerProjectUserSettings.ini ServerPortNumber/ServerUrlPath) to match island .mcp.json uefn-epic. Defaults projectPath to UEFN_PROJECT_PATH. MUTATING (kills leftover editor/crash-reporter processes when it actually launches).',
+  {
+    projectPath: z.string().optional().describe('Island folder or .uefnproject path. Default: UEFN_PROJECT_PATH'),
+    timeoutSec: z.number().optional().describe('Seconds to wait for ports after launch (default 300)'),
+    ifAlreadyOpen: z.enum(['skip', 'relaunch']).optional().describe('skip (default) returns if this island is already armed; relaunch kills and reopens'),
+    killOnly: z.boolean().optional().describe('Kill editor + stragglers without relaunching'),
+    noClearVerse: z.boolean().optional().describe('Do not clear Content/Verse/_gate before launch'),
+    skipRelay: z.boolean().optional().describe('Do not wait for Python relay :8765 (Verse :1962 still required)'),
+    useScheduledTask: z.boolean().optional().describe('Force schtasks /IT into the console session (auto when this process is session 0)'),
+    editorExe: z.string().optional().describe('Override UnrealEditorFortnite-Win64-Shipping.exe path'),
+    taskUser: z.string().optional().describe('DOMAIN\\user for -UseScheduledTask (default: console session owner)'),
+  },
+  async (args) => {
+    try {
+      const result = await launchEditor(args);
+      return {
+        content: [{ type: 'text', text: JSON.stringify(result, null, 2) }],
+        isError: !result.ok,
+      };
+    } catch (err) {
+      return { content: [{ type: 'text', text: `Error: ${err.message}` }], isError: true };
+    }
+  }
+);
+
+server.tool(
+  'prepare_fab_source',
+  'CLIENT: scan / scrub / zip a UEFN island for a Fab UEFN Source listing. Epic has no in-editor export — this is the client package path. Scan reports .py, Saved/, Intermediate/, non-alphanumeric-underscore path segments, paths >140 chars (including the top-level folder), and vague names (Assets, NewFolder). Scrub deletes .py (Saved/Intermediate stay on disk). Zip writes one unprotected archive of exactly one complete project (project file + plugin + Content); .py / Saved / Intermediate are excluded. Path issues fail-closed (no silent rename). Hosted verify_verse_calls hard-gate is ON by default: zip calls verify_verse_calls with Verse sources + required uefn_version and fail-closes on reject / unknown version / hosted error. Opt out: UEFN_FAB_ZIP_HARD_GATE=0 / false / off / no. Docs: https://dev.epicgames.com/documentation/fab/en-us/upload-unreal-editor-for-fortnite-source-to-fab. MUTATING when mode=scrub (deletes .py) or mode=zip (writes the zip).',
+  {
+    mode: z.enum(['scan', 'scrub', 'zip']).optional().describe(
+      'scan (default, read-only report), scrub (delete .py), zip (write unprotected .zip after scan; fail-closed on path blockers or verify_verse_calls reject unless UEFN_FAB_ZIP_HARD_GATE=0)',
+    ),
+    projectPath: z.string().optional().describe('Island folder or .uefnproject. Default: UEFN_PROJECT_PATH'),
+    outPath: z.string().optional().describe('Zip destination. Default: sibling <ProjectName>_fab_source.zip (must be outside the island)'),
+    deletePython: z.boolean().optional().describe('mode=scrub only. Default true: delete *.py from the island. Zip always excludes *.py even when false'),
+    dryRun: z.boolean().optional().describe('Report planned deletes / zip without writing'),
+    uefnVersion: z.string().optional().describe('Required by default (hosted verify_verse_calls hard-gate is ON). Selects the digest snapshot. Unknown versions fail-close the zip. Falls back to UEFN_VERSION. Not required when UEFN_FAB_ZIP_HARD_GATE=0.'),
+  },
+  async ({ mode, projectPath, outPath, deletePython, dryRun, uefnVersion }) => {
+    try {
+      const result = await prepareFabSource({ mode, projectPath, outPath, deletePython, dryRun, uefnVersion });
+      return {
+        content: [{ type: 'text', text: JSON.stringify(result, null, 2) }],
+        isError: !result.ok,
+      };
+    } catch (err) {
+      return { content: [{ type: 'text', text: `Error: ${err.message}` }], isError: true };
+    }
+  }
+);
+
+server.tool(
+  'build_performance_audit',
+  'CLIENT local evidence tool: discover and hash an existing UEFN performance evidence directory, normalize MemoryTestResults/Project Size/Timing Insights/Spatial Profiler/Memory Snapshot/PrimitiveStats/log evidence into uefn.performance-audit.run.v1, compare optional prior normalized runs, render a self-contained interactive report.html, and write a deterministic upload-plan.json for a future authenticated hosted adapter. dryRun defaults true. It never controls UEFN, changes island content, sends network requests, or uploads evidence. enable_toolset(performance) first.',
+  {
+    sourcePath: z.string().describe('Directory containing one run evidence bundle. May include nested raw exports and logs.'),
+    outputPath: z.string().describe('New or empty report directory. Must differ from sourcePath.'),
+    historyPaths: z.array(z.string()).optional().describe('Prior normalized_run.json files, oldest or unordered; timestamps determine report order.'),
+    includePatterns: z.array(z.string()).optional().describe('Optional bundle-relative globs selecting one cohort from a mixed evidence directory, for example ["after_*", "after_terminal_log.txt"].'),
+    excludePatterns: z.array(z.string()).optional().describe('Optional bundle-relative globs to omit generated caches or unrelated cohorts.'),
+    runId: z.string().optional().describe('Pinned run/version ID. Defaults to a deterministic evidence-set hash ID.'),
+    project: z.string().optional().describe('Project/island label. UNKNOWN is explicit when omitted.'),
+    moduleVersion: z.string().optional().describe('Pinned private/module version. Log-derived only when omitted and available.'),
+    sourceRevision: z.string().optional().describe('Git SHA, P4 CL, or other pinned source revision.'),
+    engineBuild: z.string().optional().describe('Installed UEFN/Fortnite build label.'),
+    platform: z.string().optional().describe('Measurement platform such as PC.'),
+    scenario: z.string().optional().describe('Controlled scenario/action set for this run.'),
+    capturedUtc: z.string().optional().describe('Pinned ISO-8601 UTC capture time. Otherwise latest evidence mtime is labeled as the basis.'),
+    dryRun: z.boolean().optional().describe('Default true: inspect/classify without writing. Set false to write normalized_run.json, history.json, report.html, upload-plan.json.'),
+    timeoutSec: z.number().int().min(10).max(600).optional().describe('Local Python timeout, default 120 seconds.'),
+  },
+  async (args) => {
+    try {
+      const result = await buildPerformanceAudit({ ...args, timeoutMs: (args.timeoutSec || 120) * 1000 });
+      return {
+        content: [{ type: 'text', text: JSON.stringify(result, null, 2) }],
+        isError: !result.ok,
+      };
+    } catch (err) {
+      return { content: [{ type: 'text', text: `Error: ${err.message}` }], isError: true };
+    }
+  }
+);
+
+server.tool(
+  'write_project_doc',
+  'CLIENT: write a hosted write_design_doc markdown pack under UEFN_CONTENT_ROOT/Docs/<slug>/ (island Content/Docs). Creates dirs. Writes only .md files; rejects path escape. Hosted MCP does not write the island. Prefer dryRun=true first. MUTATING when dryRun is false.',
+  {
+    pack: z.union([z.record(z.string(), z.unknown()), z.string()]).describe(
+      'write_design_doc result (object or JSON). Also accepts a call_hosted_mcp envelope.',
+    ),
+    slug: z.string().optional().describe('Override pack.slug (single Docs folder name)'),
+    dryRun: z.boolean().optional().describe('If true, report planned writes without touching disk (preferred first call)'),
+    contentRoot: z.string().optional().describe('Epic authored root. Default: UEFN_CONTENT_ROOT'),
+    projectPath: z.string().optional().describe('Island folder. Used as <island>/Content when contentRoot is unset'),
+  },
+  async ({ pack, slug, dryRun, contentRoot, projectPath }) => {
+    try {
+      const result = writeProjectDoc({ pack, slug, dryRun, contentRoot, projectPath });
+      return {
+        content: [{ type: 'text', text: JSON.stringify(result, null, 2) }],
+        isError: !result.ok,
+      };
+    } catch (err) {
+      return { content: [{ type: 'text', text: `Error: ${err.message}` }], isError: true };
+    }
+  }
+);
+
+server.tool(
+  'p4',
+  'CLIENT read-only Helix p4. Commands: info, opened, where, sync-preview (always p4 sync -n), status. Never submit / edit / add / delete. Depot / sync / checkout playbook: call_hosted_mcp tool=get_skill id=uefn-p4. Submit stays human-gated.',
+  {
+    command: z.enum(['info', 'opened', 'where', 'sync-preview', 'status']).describe('Read-only p4 verb. sync-preview is p4 sync -n (no transfer).'),
+    paths: z.array(z.string()).optional().describe('Optional depot or local paths (no leading dashes)'),
+    cwd: z.string().optional().describe('Working directory. Default: UEFN_PROJECT_PATH'),
+  },
+  async ({ command, paths, cwd }) => {
+    try {
+      const result = await runP4(command, { paths, cwd });
+      return {
+        content: [{ type: 'text', text: JSON.stringify(result, null, 2) }],
+        isError: !result.ok,
+      };
+    } catch (err) {
+      return { content: [{ type: 'text', text: `Error: ${err.message}` }], isError: true };
+    }
+  }
+);
+
+// Tool: epic_update_state (CLIENT read-only Epic launcher snapshot — stops nothing, writes nothing)
+server.tool(
+  'epic_update_state',
+  'CLIENT read-only snapshot of why a Fortnite / UEFN update is not installing on this Windows machine. Runs skills/uefn-epic-update-troubleshooting/scripts/Get-EpicUpdateState.ps1: processes matched by executable path, launcher self-update, installed and pending records, recent launcher alerts, the newest install-helper verification, and free disk. Stops no process and writes no file. Does not resume an install or run the close-everything recovery. enable_toolset(epic-update) first. Playbook: get_skill(\'uefn-epic-update-troubleshooting\'). This is the Epic product install, separate from client_status.update (this repo\'s git checkout). userProfile is the desktop user when this process is session 0.',
+  {
+    userProfile: z.string().optional().describe('Profile whose launcher logs to read. Default: the current user. Pass the desktop user profile when this process is an SSH / session-0 shell.'),
+    tail: z.number().int().min(1).max(200000).optional().describe('Launcher-log lines to scan from the end. Default 20000. Max 200000.'),
+  },
+  async ({ userProfile, tail }) => {
+    try {
+      const result = await runEpicUpdateState({ userProfile, tail });
+      return {
+        content: [{ type: 'text', text: JSON.stringify(result, null, 2) }],
+        isError: result.ok === false,
+      };
+    } catch (err) {
+      return { content: [{ type: 'text', text: `Error: ${err.message}` }], isError: true };
+    }
+  }
+);
+
+server.tool(
+  'client_status',
+  'CLIENT read-only health of this machine: Verse Workflow / relay / CU ports, Epic/Valkyrie MCP Editor Preferences vs island .mcp.json, local digest discovery, hosted-MCP config, compile-worker env, whether this git checkout is behind origin/main, and first-run onboarding (onboarding.complete / suggested). Read hosted.hint — if it says no hosted calls this process yet, call list_skills / search_hosted_kb before inventing playbooks (training memory is not a substitute; hosted metering only moves when those tools are called). When onboarding.complete is false, ask once what they want to build then list_skills + get_skill(uefn-welcome); do not nag. When update.stale, read update.agentAction / update.howToUpdate.preferred and tell the user to run the site irm UpdateOnly one-liner, then reconnect. Packed from the uefn-mcp-setup skill. Does not start services or pull updates.',
+  {
+    project: z.string().optional().describe('UEFN project root to check Content/Python scripts'),
+    projectName: z.string().optional().describe('Project name for Assets.digest.verse discovery'),
+  },
+  async ({ project, projectName }) => {
+    try {
+      const result = await clientStatus({ project, projectName });
+      return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
+    } catch (err) {
+      return { content: [{ type: 'text', text: `Error: ${err.message}` }], isError: true };
+    }
+  }
+);
+
+server.tool(
+  'complete_onboarding',
+  'CLIENT: mark first-run welcome done so later sessions skip the ask. Writes a flag under the user profile (not git). Env UEFN_MCP_ONBOARDING_COMPLETE=1 also skips. Playbook: call_hosted_mcp get_skill(\'uefn-welcome\'). Does not arm the editor or change the island.',
+  {},
+  async () => {
+    try {
+      const result = completeOnboarding();
+      return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
+    } catch (err) {
+      return { content: [{ type: 'text', text: `Error: ${err.message}` }], isError: true };
+    }
+  }
+);
+
+// VISL-450 — meta toolsets (always-on). Registered last so applyToolsetVisibility
+// can see the full map. SDK RegisteredTool.enable() hides non-core groups.
+server.tool(
+  'list_toolsets',
+  'CLIENT: catalog of named MCP toolsets (id, title, when_to_use, tool count, enabled). Always-on. Call this before inventing Python or assuming a tool is missing. Then enable_toolset(id) or get_toolset(id). Not Epic empty-until-get_tools — core compile/digest/hosted/place/bind stay visible. Hosted worker toolsets out of scope.',
+  {},
+  async () => {
+    const result = listToolsetCatalog(server);
+    return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
+  }
+);
+
+server.tool(
+  'get_toolset',
+  'CLIENT: names + descriptions (+ inputSchema) for one toolset without enabling it. Discovery only. Use enable_toolset to register the group via MCP SDK enable + tools/list_changed. id=all lists every registered tool.',
+  {
+    id: z.string().describe('Toolset id from list_toolsets (verse, scene, skeletal, ui, digests, hosted, epic-peer, concept, p4, session, fab, materials, audio, epic-update, core) or "all"'),
+  },
+  async ({ id }) => {
+    const result = describeToolset(id, server);
+    return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }], isError: !result.ok };
+  }
+);
+
+server.tool(
+  'enable_toolset',
+  'CLIENT: enable one named toolset (or id=all). Uses MCP SDK RegisteredTool.enable() so those tools appear in the next tools/list (list_changed). Returns which tools became available plus descriptions and inputSchema. Core is already on. Empty groups (skeletal, hosted, epic-peer) return hosted pointers. Hosts that ignore list_changed should call list_tools again.',
+  {
+    id: z.string().describe('Toolset id from list_toolsets, or "all" to list every registered tool'),
+  },
+  async ({ id }) => {
+    const result = enableToolsetOnServer(server, id);
+    return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }], isError: !result.ok };
+  }
+);
+
+applyToolsetVisibility(server, options);
+return server;
+}

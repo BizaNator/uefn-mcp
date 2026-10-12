@@ -1,0 +1,577 @@
+﻿<#
+.SYNOPSIS
+  Read-only health check for the uefn-mcp automation stack on a UEFN project.
+
+.DESCRIPTION
+  Proves the stack is actually armed, or names the exact fault. Changes NOTHING --
+  no files written, no processes started or stopped, no editor touched.
+
+  The bar this exists to meet: a broken install must be diagnosable from one
+  `npm run doctor` without reading editor logs.
+
+  Checks, one line each:
+    1. a .uefnproject exists under -ProjectPath
+    2. dataSets.experimental.pythonExperimental.bEnablePythonForProject is true
+    3. all three runtime scripts are in <Project>\Content\Python\
+    4. :8765 is listening AND OWNED BY an UnrealEditorFortnite process
+    5. :8766 is listening AND OWNED BY a pythonw process, AND the bridge behind it
+       answers a ping saying it can drive the desktop (a bound port alone proves nothing)
+    6. the last `init_unreal:` line from the newest editor log, echoed verbatim
+    7. which Windows SESSION the editor is in (session 0 => no GPU => rubber stamp)
+    8. BOTH-SIDES path resolution: what the editor resolved vs what resolves here
+    9. pipeline root reachability, with the session-scoped-drive trap called out
+
+  Checks 4 and 5 verify port OWNERSHIP BY PID, not merely that something answers.
+  A port answering from the wrong process is exactly the class of false-green that
+  had get_build_status reporting success against an editor that had never compiled
+  the project. "Something is listening" is not evidence.
+
+  DOCTOR TESTS ARM-NESS, NOT FUNCTION, and that distinction is the whole point of
+  the -Canary switch. A stack can pass every check here and still do no work: if
+  the editor and the tooling resolve different paths, nothing errors, the port
+  stays open, the process stays alive, and the job hangs to timeout with an empty
+  log. Only the canary -- source whose CORRECT answer is a compile FAILURE --
+  proves the thing behind the port still functions. Only the canary is
+  authoritative.
+
+  Exits 1 if any check FAILs. WARN does not fail the run: a freshly installed
+  project has no init_unreal log line until the next editor bounce, and the
+  pipeline root is no longer load-bearing now that scripts deploy in-project.
+
+.PARAMETER ProjectPath
+  UEFN project ROOT (the folder holding the .uefnproject). Falls back to
+  $env:UEFN_PROJECT_PATH so `npm run doctor` can work with no arguments.
+
+.PARAMETER PipelineRoot
+  Legacy fleet-shared script root. Defaults to $env:UEFN_PIPELINE_ROOT, else the
+  parent-of-parent of ProjectPath -- matching client\setup.ps1.
+
+.PARAMETER RelayPort  Default 8765  (in-editor relay, owned by the editor)
+.PARAMETER CuPort     Default 8766  (Computer-Use bridge, owned by pythonw)
+.PARAMETER VersePort  Default 1962  (Verse Workflow Server, hosted by the editor)
+
+.PARAMETER LogDir
+  Editor log directory. Defaults to $env:UEFN_LOG_DIR, else
+  %LOCALAPPDATA%\UnrealEditorFortnite\Saved\Logs.
+
+.PARAMETER Canary
+  Also run the authoritative canary (scripts/canary.mjs). NOT the default: a canary
+  run writes a .verse module into the project and triggers two compiles, whereas
+  doctor is otherwise strictly read-only. Without it, a green result means ARMED,
+  not FUNCTIONAL, and doctor says so.
+
+.EXAMPLE
+  powershell -ExecutionPolicy Bypass -File client\doctor.ps1 -ProjectPath C:\GameDev\UEFN\MyIsland
+
+.EXAMPLE
+  npm run doctor -- -ProjectPath C:\GameDev\UEFN\MyIsland
+#>
+[CmdletBinding()]
+param(
+  [string]$ProjectPath,
+  [string]$PipelineRoot,
+
+  [int]$RelayPort = 8765,
+  [int]$CuPort    = 8766,
+  [int]$VersePort = 1962,
+
+  [string]$LogDir,
+
+  [switch]$Canary
+)
+
+$ErrorActionPreference = 'Stop'
+
+# ---------------------------------------------------------------------------
+# result accounting -- one line per check
+# ---------------------------------------------------------------------------
+$script:Failures = 0
+$script:Warnings = 0
+
+function Pass([string]$name, [string]$detail) {
+  Write-Host ("[ OK ] {0,-14} {1}" -f $name, $detail) -ForegroundColor Green
+}
+function Fault([string]$name, [string]$detail) {
+  $script:Failures++
+  Write-Host ("[FAIL] {0,-14} {1}" -f $name, $detail) -ForegroundColor Red
+}
+function Caution([string]$name, [string]$detail) {
+  $script:Warnings++
+  Write-Host ("[WARN] {0,-14} {1}" -f $name, $detail) -ForegroundColor Yellow
+}
+function Note([string]$name, [string]$detail) {
+  Write-Host ("[info] {0,-14} {1}" -f $name, $detail) -ForegroundColor Gray
+}
+
+# ---------------------------------------------------------------------------
+# helpers
+# ---------------------------------------------------------------------------
+
+# Who owns a listening TCP port? Returns @{Pid; Name} or $null.
+# Get-NetTCPConnection is the reliable source (it hands back the owning PID
+# directly); netstat -ano is the fallback for boxes without the NetTCPIP module.
+function Get-PortOwner([int]$port) {
+  $ownerPid = $null
+  try {
+    $conn = Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction Stop |
+            Select-Object -First 1
+    if ($conn) { $ownerPid = [int]$conn.OwningProcess }
+  } catch {
+    $line = (netstat -ano | Select-String -Pattern ("[:.]{0}\s" -f $port) |
+             Select-String -Pattern 'LISTENING' | Select-Object -First 1)
+    if ($line) {
+      $parts = ($line.ToString().Trim() -split '\s+')
+      $ownerPid = [int]$parts[-1]
+    }
+  }
+  if (-not $ownerPid) { return $null }
+
+  $name = '<unknown>'
+  try {
+    $proc = Get-Process -Id $ownerPid -ErrorAction Stop
+    $name = $proc.ProcessName
+  } catch { }
+  return [pscustomobject]@{ Pid = $ownerPid; Name = $name }
+}
+
+# Assert a port is listening AND held by the expected process. Anything else is
+# a fault that names the port, the PID and the process actually holding it.
+function Test-PortOwnedBy([string]$check, [int]$port, [string]$pattern, [string]$expected) {
+  $owner = Get-PortOwner $port
+  if (-not $owner) {
+    Fault $check (":{0} is NOT LISTENING - expected {1}. The stack is not armed." -f $port, $expected)
+    return $null
+  }
+  if ($owner.Name -like $pattern) {
+    Pass $check (":{0} listening, owned by {1} (PID {2})" -f $port, $owner.Name, $owner.Pid)
+  } else {
+    Fault $check (":{0} is listening but owned by the WRONG process: {1} (PID {2}); expected {3}. A stale or unrelated listener is squatting the port." -f $port, $owner.Name, $owner.Pid, $expected)
+  }
+  return $owner
+}
+
+# Read a file the running editor still holds open for writing. A plain read
+# fails with a sharing violation while UEFN is up, so share ReadWrite.
+function Read-SharedText([string]$path) {
+  $fs = $null
+  try {
+    $fs = New-Object System.IO.FileStream(
+      $path,
+      [System.IO.FileMode]::Open,
+      [System.IO.FileAccess]::Read,
+      [System.IO.FileShare]::ReadWrite)
+    $sr = New-Object System.IO.StreamReader($fs)
+    return $sr.ReadToEnd()
+  } finally {
+    if ($sr) { $sr.Dispose() }
+    if ($fs) { $fs.Dispose() }
+  }
+}
+
+Write-Host "=== uefn-mcp doctor ===" -ForegroundColor Magenta
+
+# ---------------------------------------------------------------------------
+# 1. project + .uefnproject
+# ---------------------------------------------------------------------------
+if (-not $ProjectPath) { $ProjectPath = $env:UEFN_PROJECT_PATH }
+if (-not $ProjectPath) {
+  Fault 'project' 'no -ProjectPath given and UEFN_PROJECT_PATH is not set. Usage: doctor.ps1 -ProjectPath <UEFN project root>'
+  exit 1
+}
+$ProjectPath = $ProjectPath.TrimEnd('\', '/')
+
+if (-not (Test-Path -LiteralPath $ProjectPath -PathType Container)) {
+  Fault 'project' ("project root does not exist: {0}" -f $ProjectPath)
+  exit 1
+}
+Note 'project' $ProjectPath
+
+$projFile = Get-ChildItem -LiteralPath $ProjectPath -Filter '*.uefnproject' -File -ErrorAction SilentlyContinue |
+            Select-Object -First 1
+if ($projFile) {
+  Pass 'uefnproject' $projFile.Name
+} else {
+  Fault 'uefnproject' ("no *.uefnproject in {0} - this is not a UEFN project root." -f $ProjectPath)
+}
+
+# ---------------------------------------------------------------------------
+# 2. bEnablePythonForProject -- without it UEFN never runs init_unreal.py
+# ---------------------------------------------------------------------------
+if ($projFile) {
+  $flag = $null
+  try {
+    $json = (Get-Content -LiteralPath $projFile.FullName -Raw) | ConvertFrom-Json
+    $flag = $json.dataSets.experimental.pythonExperimental.bEnablePythonForProject
+  } catch {
+    Fault 'python-flag' ("could not parse {0} as JSON: {1}" -f $projFile.Name, $_.Exception.Message)
+  }
+  if ($null -ne $flag) {
+    if ($flag -eq $true) {
+      Pass 'python-flag' 'dataSets.experimental.pythonExperimental.bEnablePythonForProject = true'
+    } else {
+      Fault 'python-flag' ("bEnablePythonForProject = {0} - UEFN will NOT run Content\Python\init_unreal.py at startup, so nothing arms. Re-run client\setup.ps1, or set it in UEFN: Project Settings > Experimental > Python." -f $flag)
+    }
+  } elseif ($json) {
+    Fault 'python-flag' ("bEnablePythonForProject is absent from {0} - UEFN will NOT run init_unreal.py at startup. Re-run client\setup.ps1." -f $projFile.Name)
+  }
+}
+
+# ---------------------------------------------------------------------------
+# 3. the three runtime scripts, in-project
+#
+# This is the check that turns the original silent failure into a named one.
+# init_unreal.py resolves the relay and bridge as env -> in-project -> pipeline
+# root; when nothing resolved, the old hook printed nothing at all and :8765 was
+# simply dead. A missing script here must be impossible to mistake for green.
+# ---------------------------------------------------------------------------
+$pyDir = Join-Path $ProjectPath 'Content\Python'
+if (-not (Test-Path -LiteralPath $pyDir -PathType Container)) {
+  Fault 'scripts-dir' ("missing {0} - no scripts are installed. Run client\setup.ps1 -ProjectPath {1}" -f $pyDir, $ProjectPath)
+} else {
+  Note 'scripts-dir' $pyDir
+}
+
+$expectedScripts = @(
+  @{ Name = 'init_unreal.py';   Check = 'hook-script';   Why = 'UEFN would run nothing at startup' },
+  @{ Name = 'uefn_pyrelay.py';  Check = 'relay-script';  Why = ":$RelayPort would never arm" },
+  @{ Name = 'uefn_cu_bridge.py';Check = 'bridge-script'; Why = ":$CuPort would never arm" }
+)
+foreach ($s in $expectedScripts) {
+  $p = Join-Path $pyDir $s.Name
+  if (Test-Path -LiteralPath $p -PathType Leaf) {
+    $len = (Get-Item -LiteralPath $p).Length
+    Pass $s.Check ("{0} ({1} bytes)" -f $s.Name, $len)
+  } else {
+    Fault $s.Check ("MISSING {0} - {1}. Run client\setup.ps1 -ProjectPath {2}" -f $p, $s.Why, $ProjectPath)
+  }
+}
+
+# ---------------------------------------------------------------------------
+# 4-5. port ownership by PID
+# ---------------------------------------------------------------------------
+$relayOwner = Test-PortOwnedBy 'relay-port'  $RelayPort 'UnrealEditorFortnite*' 'an UnrealEditorFortnite process (the in-editor relay)'
+$bridgeOwner = Test-PortOwnedBy 'bridge-port' $CuPort    'python*'               'a pythonw process (the Computer-Use desktop bridge)'
+$relayOwnerPid = if ($relayOwner) { $relayOwner.Pid } else { $null }
+
+# ---------------------------------------------------------------------------
+# 5b. is the bridge actually ABLE to drive the desktop?
+#
+# Port ownership is not enough. The v1 bridge imported pyautogui defensively and
+# bound :8766 even when the import failed, so "listening, owned by pythonw"
+# passed on a box where every cu_* tool errored (SBAI-11375). So ASK the bridge,
+# and compare its version with the script in this checkout: the running process
+# is only as new as the last setup.ps1 run plus an editor bounce.
+# ---------------------------------------------------------------------------
+function Invoke-BridgePing([int]$port) {
+  $client = New-Object System.Net.Sockets.TcpClient
+  try {
+    $async = $client.BeginConnect('127.0.0.1', $port, $null, $null)
+    if (-not $async.AsyncWaitHandle.WaitOne(1500)) { return $null }
+    $client.EndConnect($async)
+    $stream = $client.GetStream()
+    $stream.ReadTimeout = 4000
+    $bytes = [System.Text.Encoding]::UTF8.GetBytes('{"cmd":"ping"}' + "`n")
+    $stream.Write($bytes, 0, $bytes.Length)
+    $reader = New-Object System.IO.StreamReader($stream, [System.Text.Encoding]::UTF8)
+    $line = $reader.ReadLine()
+    if (-not $line) { return $null }
+    return ($line | ConvertFrom-Json)
+  } catch {
+    return $null
+  } finally {
+    $client.Close()
+  }
+}
+
+$shippedBridgeVersion = $null
+$shippedBridge = Join-Path $PSScriptRoot 'uefn_cu_bridge.py'
+if (Test-Path -LiteralPath $shippedBridge) {
+  $verLine = Select-String -LiteralPath $shippedBridge -Pattern '^BRIDGE_VERSION\s*=\s*(\d+)' | Select-Object -First 1
+  if ($verLine) { $shippedBridgeVersion = [int]$verLine.Matches[0].Groups[1].Value }
+}
+
+if ($bridgeOwner) {
+  $ping = Invoke-BridgePing $CuPort
+  if (-not $ping -or -not $ping.pong) {
+    Fault 'bridge-usable' (":{0} is listening but did not answer a bridge ping - whatever holds the port is not a working Computer-Use bridge." -f $CuPort)
+  } else {
+    $runningVersion = 1
+    if ($ping.PSObject.Properties['version'] -and $ping.version) { $runningVersion = [int]$ping.version }
+    $problem = $null
+    if ($ping.PSObject.Properties['warning'] -and $ping.warning) { $problem = [string]$ping.warning }
+    elseif ($ping.PSObject.Properties['usable'] -and -not $ping.usable) { $problem = [string]$ping.problem }
+    elseif (-not $ping.screen) { $problem = 'it reports no screen' }
+    if ($problem) {
+      Fault 'bridge-usable' ("bridge v{0} is running but CANNOT drive the desktop: {1}. Every cu_* tool and session_control will fail." -f $runningVersion, $problem)
+    } else {
+      Pass 'bridge-usable' ("bridge v{0} answers ping and can drive the desktop (screen {1}x{2})" -f $runningVersion, $ping.screen[0], $ping.screen[1])
+    }
+    if ($shippedBridgeVersion -and $runningVersion -lt $shippedBridgeVersion) {
+      Caution 'bridge-version' ("running bridge is v{0}, this checkout ships v{1}. Re-run client\setup.ps1 -ProjectPath {2} and bounce UEFN - init_unreal.py replaces the old bridge on the next editor start." -f $runningVersion, $shippedBridgeVersion, $ProjectPath)
+    }
+  }
+}
+
+# The Verse Workflow Server is hosted by the editor itself, not by anything this
+# installer deploys -- reported for context, never a fault.
+$verseOwner = Get-PortOwner $VersePort
+if ($verseOwner) {
+  Note 'verse-port' (":{0} listening, owned by {1} (PID {2})" -f $VersePort, $verseOwner.Name, $verseOwner.Pid)
+} else {
+  Note 'verse-port' (":{0} not listening (editor closed, or still starting up)" -f $VersePort)
+}
+
+# ---------------------------------------------------------------------------
+# Which Windows SESSION is the editor in?
+#
+# Session 0 is the non-interactive service session: no GPU, and an editor there
+# returns compile PASS without really compiling -- a rubber stamp. An implausibly
+# clean verdict should always trigger this check.
+#
+# This also explains the drive-letter trap outright. Mapped and subst'd letters
+# live in the logon token of the session that created them, so a path can resolve
+# in one session and not another. Measured on this box: the editor runs in session
+# 1 while an agent shell runs in session 0 -- different tokens, different drives.
+# That is why A:\ was True from inside the editor and "not found" from every shell.
+# ---------------------------------------------------------------------------
+$editorProc = $null
+if ($relayOwnerPid) {
+  $editorProc = Get-Process -Id $relayOwnerPid -ErrorAction SilentlyContinue
+}
+if (-not $editorProc) {
+  $editorProc = Get-Process -Name 'UnrealEditorFortnite*' -ErrorAction SilentlyContinue |
+                Select-Object -First 1
+}
+
+$mySession = (Get-Process -Id $PID).SessionId
+if (-not $editorProc) {
+  Caution 'editor-session' ("no UnrealEditorFortnite process found; cannot check its session (this shell is session {0})" -f $mySession)
+} elseif ($editorProc.SessionId -eq 0) {
+  Fault 'editor-session' ("editor PID {0} is in Windows SESSION 0 (non-interactive service session). There is NO GPU there and Verse compiles can report PASS WITHOUT ACTUALLY COMPILING. Every green verdict from this editor is suspect. Relaunch it in the interactive desktop session." -f $editorProc.Id)
+} else {
+  Pass 'editor-session' ("editor PID {0} in session {1} (interactive); this shell is session {2}{3}" -f $editorProc.Id, $editorProc.SessionId, $mySession, $(if ($mySession -ne $editorProc.SessionId) { ' - DIFFERENT sessions, so drive-letter mappings need not agree between them' } else { '' }))
+}
+
+# ---------------------------------------------------------------------------
+# 6. what init_unreal actually said on the last editor start
+# ---------------------------------------------------------------------------
+if (-not $LogDir) { $LogDir = $env:UEFN_LOG_DIR }
+if (-not $LogDir) { $LogDir = Join-Path $env:LOCALAPPDATA 'UnrealEditorFortnite\Saved\Logs' }
+
+if (-not (Test-Path -LiteralPath $LogDir -PathType Container)) {
+  Caution 'editor-log' ("log dir not found: {0} (set UEFN_LOG_DIR)" -f $LogDir)
+} else {
+  $log = Get-ChildItem -LiteralPath $LogDir -Filter 'UnrealEditorFortnite*.log' -File -ErrorAction SilentlyContinue |
+         Sort-Object LastWriteTime -Descending | Select-Object -First 1
+  if (-not $log) {
+    Caution 'editor-log' ("no UnrealEditorFortnite*.log in {0} - the editor has not run yet" -f $LogDir)
+  } else {
+    Note 'editor-log' ("{0} (modified {1})" -f $log.Name, $log.LastWriteTime)
+    $content = $null
+    try { $content = Read-SharedText $log.FullName }
+    catch { Caution 'init-unreal' ("could not read {0}: {1}" -f $log.Name, $_.Exception.Message) }
+
+    if ($null -ne $content) {
+      $initLines = @($content -split "`r?`n" | Where-Object { $_ -match 'init_unreal:' })
+      if ($initLines.Count -eq 0) {
+        Caution 'init-unreal' ("no 'init_unreal:' line in {0}. Either Python-at-startup is off, or this project's init_unreal.py has not run since it was installed - bounce the editor." -f $log.Name)
+      } else {
+        # Echoed verbatim: the hook's own words are the primary evidence of what
+        # armed from where, and paraphrasing them here would defeat the purpose.
+        foreach ($line in ($initLines | Select-Object -Last 5)) {
+          $trimmed = $line.Trim()
+          if ($trimmed -match 'WARNING|FAILED') {
+            Caution 'init-unreal' $trimmed
+          } else {
+            Note 'init-unreal' $trimmed
+          }
+        }
+        # The editor's own resolution, for the both-sides comparison below.
+        $resolvedLine = @($initLines | Where-Object { $_ -match 'init_unreal: RESOLVED' }) |
+                        Select-Object -Last 1
+      }
+    }
+  }
+}
+
+# ---------------------------------------------------------------------------
+# BOTH-SIDES PATH RESOLUTION
+#
+# The fault is DISAGREEMENT between contexts, not plain absence. A path that
+# resolves for the editor and not for the tooling produces a silent hang, not an
+# error: nothing throws, the port stays open, the job just never completes.
+# Testing one context cannot detect that -- so compare the editor's own resolution
+# (logged by init_unreal as a RESOLVED line) against what resolves from HERE.
+# ---------------------------------------------------------------------------
+function Resolve-Here([string]$path) {
+  if (-not $path -or $path -eq 'NOT-FOUND') { return 'not-resolved-by-editor' }
+  if (Test-Path -LiteralPath $path) { return 'resolves' }
+  return 'MISSING-HERE'
+}
+
+if (-not $resolvedLine) {
+  Caution 'both-sides' ("the editor has not logged an 'init_unreal: RESOLVED ...' line. Bounce the editor to get one; without it, only THIS context can be checked and a cross-context mismatch would stay invisible.")
+} else {
+  # init_unreal: RESOLVED project_python=<p> | session=<n> | relay=<p> [origin] | bridge=<p> [origin] | pipeline_root=<p>
+  $editorRelay  = if ($resolvedLine -match 'relay=(.+?)\s+\[')        { $Matches[1].Trim() } else { $null }
+  $editorBridge = if ($resolvedLine -match 'bridge=(.+?)\s+\[')       { $Matches[1].Trim() } else { $null }
+  $editorRoot   = if ($resolvedLine -match 'pipeline_root=(.+?)\s*$') { $Matches[1].Trim() } else { $null }
+  $editorSess   = if ($resolvedLine -match 'session=([0-9]+|unknown)'){ $Matches[1] }       else { 'unknown' }
+
+  Note 'both-sides' ("editor resolved (session {0}): relay={1} bridge={2} root={3}" -f $editorSess, $editorRelay, $editorBridge, $editorRoot)
+
+  foreach ($pair in @(
+      @{ Name = 'relay';  Editor = $editorRelay;  Mine = (Join-Path $pyDir 'uefn_pyrelay.py') },
+      @{ Name = 'bridge'; Editor = $editorBridge; Mine = (Join-Path $pyDir 'uefn_cu_bridge.py') })) {
+    $hereState = Resolve-Here $pair.Editor
+    if ($pair.Editor -eq 'NOT-FOUND') {
+      Fault 'both-sides' ("{0}: the EDITOR resolved nothing at all. It armed from no file, so that channel is dead regardless of what this shell can see." -f $pair.Name)
+    } elseif ($hereState -eq 'MISSING-HERE') {
+      Fault 'both-sides' ("{0}: DISAGREEMENT - the editor armed from '{1}', which does NOT resolve from this shell (session {2} vs editor session {3}). This is the silent-hang shape: the editor is happy, the tooling reads a different world. Move it off any session-scoped drive letter onto a real local or UNC path." -f $pair.Name, $pair.Editor, $mySession, $editorSess)
+    } elseif ($pair.Editor -ne $pair.Mine) {
+      Caution 'both-sides' ("{0}: both contexts resolve, but to DIFFERENT files - editor '{1}' vs in-project '{2}'. The editor is running code you may not be editing." -f $pair.Name, $pair.Editor, $pair.Mine)
+    } else {
+      Pass 'both-sides' ("{0}: editor and this shell agree on {1}" -f $pair.Name, $pair.Editor)
+    }
+  }
+}
+
+# ---------------------------------------------------------------------------
+# 7. pipeline root reachability -- and the session-scoped-drive trap
+#
+# On 2026-07-30 A:\UEFNPipeline was True from os.path.exists() inside the
+# editor and False from every agent shell, and appeared in neither `net use`,
+# HKCU:\Network nor Win32_LogicalDisk while B:/H:/R:/S:/V: all did. It is a
+# subst-style mapping owned by the interactive desktop session. Agents therefore
+# could not read or edit the scripts driving their own bridge. Scripts now deploy
+# in-project so this is no longer load-bearing -- but it must still be VISIBLE,
+# because "the editor can see it and you cannot" is not something to rediscover.
+# ---------------------------------------------------------------------------
+if (-not $PipelineRoot) { $PipelineRoot = $env:UEFN_PIPELINE_ROOT }
+if (-not $PipelineRoot) {
+  $projectsDir  = Split-Path -Parent $ProjectPath
+  $PipelineRoot = Split-Path -Parent $projectsDir
+  if (-not $PipelineRoot) { $PipelineRoot = $ProjectPath }
+}
+
+if (Test-Path -LiteralPath $PipelineRoot -PathType Container) {
+  Pass 'pipeline-root' ("{0} (reachable from this shell)" -f $PipelineRoot)
+} else {
+  $drive = $null
+  if ($PipelineRoot -match '^([A-Za-z]):') { $drive = $Matches[1].ToUpper() + ':' }
+
+  # [System.IO.DriveInfo] rather than Get-CimInstance -- a plain .NET call with no
+  # module autoload. Same answer on this box: both list B:/C:/D:/E:/F:/G:/H:/J:/K:/
+  # R:/S:/V: and neither lists A:.
+  $sessionScoped = $false
+  if ($drive) {
+    $known = @([System.IO.DriveInfo]::GetDrives() | ForEach-Object { $_.Name.Substring(0, 2) })
+    if ($known -notcontains $drive) { $sessionScoped = $true }
+  }
+
+  # Corroborate from the editor's own log: if the editor logged this path, it can
+  # see what this shell cannot -- that is the trap, stated outright.
+  $editorSeesIt = $false
+  if ($sessionScoped -and $content) {
+    if ($content -match [regex]::Escape($PipelineRoot)) { $editorSeesIt = $true }
+  }
+
+  if ($editorSeesIt) {
+    Caution 'pipeline-root' ("{0} is NOT reachable from this shell, but the editor log references it - drive {1} is a SESSION-SCOPED mapping owned by the interactive desktop (absent from Win32_LogicalDisk). The editor can read it; agents and scripts cannot. Do not put anything load-bearing there; the in-project copies under Content\Python are what actually arm the stack." -f $PipelineRoot, $drive)
+  } elseif ($sessionScoped) {
+    Caution 'pipeline-root' ("{0} not reachable: drive {1} is absent from Win32_LogicalDisk, so it is a session-scoped/subst mapping, not a real or mapped drive. Harmless now that scripts deploy in-project." -f $PipelineRoot, $drive)
+  } else {
+    Caution 'pipeline-root' ("{0} not found. Only the watchdog + its log live here; harmless unless you use -SharedScripts." -f $PipelineRoot)
+  }
+}
+
+# ---------------------------------------------------------------------------
+# scheduled tasks (VISL-440) — informational. Absence is the desktop default.
+# Presence is not a hard fault (compile-farm boxes opt in), but leftover
+# ONSTART / reboot tasks on a workstation should be visible.
+# ---------------------------------------------------------------------------
+$knownTasks = @(
+  'UEFN-Watchdog',
+  'UEFN-Compile-Worker',
+  'UEFN-Compile-Worker-Watchdog',
+  'UEFN-MCP-Update'
+)
+$presentTasks = @()
+if (Get-Command schtasks -ErrorAction SilentlyContinue) {
+  foreach ($tn in $knownTasks) {
+    $prevEAP = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+      & schtasks /Query /TN $tn 2>&1 | Out-Null
+      if ($LASTEXITCODE -eq 0) { $presentTasks += $tn }
+    } finally {
+      $ErrorActionPreference = $prevEAP
+    }
+  }
+  if ($presentTasks.Count -eq 0) {
+    Note 'scheduled-task' 'none of UEFN-Watchdog / UEFN-Compile-Worker / UEFN-Compile-Worker-Watchdog / UEFN-MCP-Update (desktop default)'
+  } else {
+    Caution 'scheduled-task' ("present: {0}. Desktop installs should not have these unless you opted in. Remove: schtasks /Delete /TN `"<name>`" /F   or client\remove_scheduled_tasks.cmd" -f ($presentTasks -join ', '))
+  }
+} else {
+  Note 'scheduled-task' 'schtasks not on PATH — skipped'
+}
+
+# ---------------------------------------------------------------------------
+# CANARY -- the only authoritative check
+#
+# Everything above tests ARM-NESS: a port is open, a PID is right, a file exists.
+# Necessary, not sufficient. a gate-directory mismatch survives every one
+# of those checks because every component genuinely IS alive -- the job simply
+# hangs to timeout with nothing in any log. Only feeding the stack source whose
+# CORRECT answer is a compile FAILURE proves the thing behind the port still does
+# its job.
+#
+# NOT run by default: a real canary run writes a .verse module into the project and
+# triggers two compiles, and doctor is otherwise strictly read-only. -Canary opts in.
+#
+# Doctor CALLS the canary rather than reimplementing any part of it. The verdict core
+# is client\canary_verdict.py, shared verbatim with the compile broker -- one
+# implementation, no drift. scripts\canary.mjs only sequences write -> save -> compile
+# and asks that core for every verdict.
+# ---------------------------------------------------------------------------
+Write-Host ''
+if ($Canary) {
+  $canaryScript = Join-Path (Split-Path -Parent $PSScriptRoot) 'scripts\canary.mjs'
+  if (-not (Test-Path -LiteralPath $canaryScript)) {
+    Fault 'canary' ("canary script not found: {0}" -f $canaryScript)
+  } elseif (-not (Get-Command node -ErrorAction SilentlyContinue)) {
+    Fault 'canary' 'node is not on PATH; cannot run the canary.'
+  } elseif (-not (Get-Command python -ErrorAction SilentlyContinue)) {
+    Fault 'canary' 'python is not on PATH; the canary verdict core (client\canary_verdict.py) cannot run.'
+  } else {
+    Note 'canary' 'running known-bad + known-good pair (this WILL write a .verse module, save, and compile)...'
+    & node $canaryScript --project $ProjectPath --run
+    if ($LASTEXITCODE -eq 0) {
+      Pass 'canary' 'compile path verified: known-bad FAILED and known-good compiled >=1 package and SUCCEEDED, provably on this project.'
+    } else {
+      Fault 'canary' 'canary did NOT return HEALTHY. Either RUBBER_STAMP (reports success without compiling) or INDETERMINATE (could not be proven) - both mean do not trust this stack. See its output above.'
+    }
+  }
+} else {
+  Note 'canary' 'not run. Doctor checked ARM-NESS only, which cannot detect an alive-but-non-functional stack.'
+  Note 'canary' ("for the authoritative check: npm run canary -- --project {0} --run   (or doctor.ps1 -Canary)" -f $ProjectPath)
+}
+
+# ---------------------------------------------------------------------------
+# verdict
+# ---------------------------------------------------------------------------
+Write-Host ''
+if ($script:Failures -gt 0) {
+  Write-Host ("FAULT: {0} check(s) failed, {1} warning(s). The stack is NOT healthy - see [FAIL] above." -f $script:Failures, $script:Warnings) -ForegroundColor Red
+  exit 1
+}
+if ($script:Warnings -gt 0) {
+  Write-Host ("OK with {0} warning(s). All hard checks passed." -f $script:Warnings) -ForegroundColor Yellow
+} else {
+  Write-Host 'ALL GREEN - stack armed and owned by the expected processes.' -ForegroundColor Green
+}
+if (-not $Canary) {
+  Write-Host 'NOTE: "green" here means ARMED, not FUNCTIONAL. Only the canary is authoritative.' -ForegroundColor Yellow
+}
+exit 0

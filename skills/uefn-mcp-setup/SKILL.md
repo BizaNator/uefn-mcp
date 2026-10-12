@@ -1,0 +1,382 @@
+---
+name: uefn-mcp-setup
+description: Install and Connect uefn-mcp on a Windows UEFN box — one stdio MCP server, OAuth to hosted KB, arm the in-editor relay, doctor/canary verify. Use when adding/installing uefn-mcp, wiring mcp.json, diagnosing a broken desktop install, or recovering a frozen/interrupted Fortnite or UEFN update. Does not register ONSTART/watchdog scheduled tasks unless the human opts in.
+---
+
+# uefn-mcp setup
+
+Goal: get uefn-mcp working against the user's own UEFN project with minimal manual steps.
+uefn-mcp gives an agent two live channels into a **running** UEFN editor:
+
+- **`compile_project` / `push_verse_changes`** — native Verse build over the editor's
+  Verse Workflow Server (TCP `127.0.0.1:1962`). No VS Code / vscode-mcp needed.
+- **`run_editor_python`** — runs Python inside the editor (full `unreal` API) via a
+  loopback relay we arm in the editor's Python console.
+- **`cu_screenshot` / `cu_click` / `cu_type` / `cu_key` / `cu_hotkey` / `cu_scroll` /
+  `cu_drag` / `cu_move`** — OS-level Computer-Use over a **standalone desktop bridge**
+  (`uefn_cu_bridge.py`, loopback `127.0.0.1:8766`). The relay above only sees the game
+  VIEWPORT and the `unreal` API; it **cannot** screenshot or click the Slate editor chrome
+  (Details panel, menus, dropdowns), and UEFN's Slate UI is not Win32/UIAutomation-accessible.
+  The bridge is a separate, non-UEFN process running in the interactive desktop session that
+  captures the screen and injects OS mouse/keyboard input — needed for the
+  GUI-only steps with no API path (Build Verse Code, publish/version code).
+  Object-typed `@editable` device refs use `bind_verse_editable_reference` /
+  `inspect_verse_editable_reference` — not CU Details-panel clicking.
+
+Work one step at a time; confirm with the user before changing their project files.
+
+**LOOKUP:** early in every session call `client_status` then `call_hosted_mcp`
+`list_skills` BEFORE inventing playbooks. Training memory is not a substitute
+for `get_skill` / `search_hosted_kb`. Hosted metering only moves when those
+tools are called. Before inventing a first-session flow → `get_skill('uefn-welcome')`.
+On first connect or when `client_status.onboarding.complete` is false, ask once
+what they want to build. First action after that is always `list_skills` then
+`get_skill('uefn-welcome')`. Then offer Studio Sync package/upload, Fab prepare
+via `enable_toolset('fab')` → `prepare_fab_source`, custom items via
+`get_skill('uefn-itemization')`, or just wire the editor. Do not nag every
+message. Then call `complete_onboarding`.
+
+## 1. Install the server (ONE stdio server — includes cloud grounding)
+- Ensure Node 18+ is installed (`node --version`). This repo is **private**; the
+  one-liner script is public on `https://uefnmcp.com/install.ps1`, but the checkout
+  still needs GitHub access. Prefer GitHub CLI: `gh auth login` then re-run. Git
+  credentials are a fallback only when they already work.
+- **Primary path (Windows testers — no clone-by-hand).** Have the user run:
+
+  ```powershell
+  irm https://uefnmcp.com/install.ps1 | iex
+  ```
+
+  Default checkout: `%LOCALAPPDATA%\uefn-mcp`. The script prefers `gh repo clone`
+  `BizaNator/uefn-mcp`, runs `npm install`, writes the self-contained
+  **paste-to-agent** brief to `%LOCALAPPDATA%\uefn-mcp\CONNECT.md` (and
+  `<island>\UEFN-MCP-CONNECT.md` when `-ProjectPath` is set), and prints **one
+  line** to paste: `Read …\CONNECT.md and configure UEFN-MCP according to those
+  instructions.` If the user pastes that line (or the file), **read CONNECT.md
+  and follow it**: ask once for the folder that contains the `.uefnproject`
+  (UEFN island, not an Unreal `.uproject`). If setup already wrote
+  `<island>/.mcp.json`, **verify** it (do not hand-author JSON from scratch);
+  otherwise run `client\setup.ps1 -ProjectPath <island>` so it merge-writes the file.
+  Do not invent `C:\path\to\...` or a parallel seat-onboard flow.
+  With a project: `iex "& { $(irm https://uefnmcp.com/install.ps1) } -ProjectPath <project>"`.
+  If fetch fails, tell them to `gh auth login` and re-run — do not leave or use a
+  partial install dir.
+- **Fallback** if they already have a checkout: `.\install.ps1` or `npm install` in that repo.
+- **Update an existing box** (do not re-arm a project): `npm run update` or
+  `install.ps1 -UpdateOnly`. See [Client updates](#client-updates-visl-444) below.
+- Register **one** stdio server (`uefn-mcp`) plus Epic’s in-editor HTTP peer
+  (`uefn-epic`) with the user's MCP client (Claude Code / Cursor / Claude Desktop)
+  running `node <repo>/index.js` on the **same machine as UEFN**. Prefer the JSON the
+  installer **wrote** into the island (`.mcp.json` + `.cursor/mcp.json`) — verify,
+  do not hand-author. Do not add a remote entry for `uefnmcp.com`.
+- **Do not** add a second `mcpServers` remote/url entry for `https://uefnmcp.com/mcp`.
+  Hosted search rides on this same process (`search_hosted_kb` / `call_hosted_mcp`).
+  `HOSTED_MCP_URL` defaults to `https://uefnmcp.com/mcp`.
+- **Sign in once.** The first hosted call (`search_hosted_kb` / `call_hosted_mcp`) opens
+  the system browser for Discord/OpenAuth (MCP OAuth 2.1 + PKCE). The native client
+  listens on `http://127.0.0.1:<ephemeral-port>/callback` and stores refresh + access
+  tokens under the user profile (not the git repo). Later calls refresh silently.
+- `HOSTED_MCP_KEY` (`uefn_sk_…`) is a **CI/override only**. Do not paste it as the
+  default setup. If they already have a key for automation, they may set it in this
+  same stdio env — do not mint a second server.
+- Cloud-only (no UEFN, connect the client straight to `https://uefnmcp.com/mcp`) is
+  optional/advanced. Most users must not do that.
+
+Example island `.mcp.json` (same JSON at `.cursor/mcp.json`). After `-ProjectPath`
+the installer merge-writes this; `args` is the real checkout (typically
+`%LOCALAPPDATA%\uefn-mcp\index.js`):
+
+```json
+{
+  "mcpServers": {
+    "uefn-mcp": {
+      "command": "node",
+      "args": ["%LOCALAPPDATA%/uefn-mcp/index.js"],
+      "env": {
+        "HOSTED_MCP_URL": "https://uefnmcp.com/mcp",
+        "UEFN_PROJECT_PATH": "C:/GameDev/UEFN/MyIsland",
+        "UEFN_CONTENT_ROOT": "C:/GameDev/UEFN/MyIsland/Content",
+        "UEFN_PROJECT_ROOT": "C:/GameDev/UEFN/MyIsland/Content/Verse",
+        "UEFN_PROJECT_NAME": "MyIsland",
+        "UEFN_DIGEST_DIR": "%LOCALAPPDATA%/UnrealEditorFortnite/Saved/VerseProject/MyIsland"
+      }
+    },
+    "uefn-epic": {
+      "type": "http",
+      "url": "http://127.0.0.1:8010/mcp"
+    }
+  }
+}
+```
+
+**Convention:** `<island>/.mcp.json` is the Claude Code / shared file. Cursor
+project MCP is the same payload at `<island>/.cursor/mcp.json`. Setup writes
+**both** so either client works when the island folder is the workspace.
+User-level `~/.cursor/mcp.json` is not touched. Unrelated `mcpServers` keys are
+merged, not wiped.
+
+`uefn-epic` URL defaults to **`:8010`**, not Epic’s `:8000` (port-trap — see
+[skills/epic-valkyrie-mcp/SKILL.md](../epic-valkyrie-mcp/SKILL.md)). Override with
+`-EpicMcpUrl` / `--epic-url`. Setup merge-writes
+`EditorPerProjectUserSettings.ini` (`ServerPortNumber` + `ServerUrlPath`) so
+Editor Preferences → Plugins → Model Context Protocol matches that URL. Do not
+invent a bind.
+
+## 2. Find the project (ask, then confirm)
+- Ask the user for the folder that contains their `.uefnproject` (UEFN island, not
+  an Unreal `.uproject`). Or search common locations:
+  `%USERPROFILE%\Documents`, their dev drive, Perforce/URC workspaces).
+- Record:
+  - island folder (`UEFN_PROJECT_PATH`)
+  - **`…\Content\` — Epic-enforced authored / import root (`UEFN_CONTENT_ROOT`)**
+  - `…\Content\Verse\` (`UEFN_PROJECT_ROOT`) — **this product’s Verse-source
+    convention, not an Epic requirement.** Plugin islands may use
+    `Plugins\<Plugin>\Content\Verse\` instead.
+- **Never drop imported assets at the island root.** Imports outside `\Content`
+  can show in the editor but fail validation.
+- **Do not import assets into `Content\Verse`.** That folder is Verse source.
+  Props, UMG, and other Content Browser assets belong elsewhere under `Content`.
+  The Python relay already deploys to `Content\Python`.
+
+## 3. Configure env (paths differ per machine — that's why these are env vars)
+Set for the uefn-mcp process (in the **same** MCP client config `env` as step 1).
+When `-ProjectPath` was passed, setup already wrote these into `.mcp.json` —
+verify rather than re-author:
+- `UEFN_PROJECT_PATH` = the island folder; `UEFN_CONTENT_ROOT` = `Content\`
+  (Epic-enforced authored / import root). Never treat Verse as the project root.
+- `UEFN_PROJECT_ROOT` defaults to `Content\Verse\` (forward slashes ok) — a
+  Biloxi/uefn-mcp Verse-source convention, **not** an Epic-mandated layout.
+  Do not import assets into that folder.
+- `UEFN_PROJECT_NAME` = island folder basename; `UEFN_DIGEST_DIR` = `%LOCALAPPDATA%\UnrealEditorFortnite\Saved\VerseProject\<name>` so discovery does not pick the first sibling under `Saved\VerseProject`. Override `UEFN_DIGEST_DIR` if the editor uses a custom LocalAppData.
+- Hosted grounding: **sign in once** (browser) on the first hosted call. Do not paste `uefn_sk_*`
+  as the default. `HOSTED_MCP_KEY` is optional CI/override in this same env — not a second server.
+- `HOSTED_MCP_URL` — leave unset (defaults to `https://uefnmcp.com/mcp`). Set empty to disable.
+- `UEFN_RELAY_HOST` / `UEFN_RELAY_PORT` — default `127.0.0.1` / `8765` (only change on conflict).
+- `VERSE_WORKFLOW_HOST` / `VERSE_WORKFLOW_PORT` — default `127.0.0.1` / `1962`.
+- `UEFN_LOG_DIR` / `FORTNITE_LOG_DIR` — usually leave unset; they default to
+  `%LOCALAPPDATA%\UnrealEditorFortnite|FortniteGame\Saved\Logs`, correct on the editor host.
+
+> One-shot path: the workstation one-liner (`install.ps1`) fetches the repo + `npm install`
+> and writes `CONNECT.md` (paste-to-agent is the one-liner that points at it).
+> Passing `-ProjectPath` (or running `client\setup.ps1` — see
+> `client\SETUP.md`) does steps 4 and 4c — deploy the scripts, install
+> pillow (device-icon capture only), enable Python-at-startup **and Epic toolsets**, and merge-write
+> island `.mcp.json` + `.cursor/mcp.json`. Crash-recovery scheduled tasks are
+> **opt-in** (`-RegisterWatchdog`). The steps below are the manual equivalent.
+
+## Scripts (this skill)
+
+```bash
+node skills/uefn-mcp-setup/scripts/print-connect.mjs
+node skills/uefn-mcp-setup/scripts/print-connect.mjs --project C:/GameDev/UEFN/MyIsland --write
+node skills/uefn-mcp-setup/scripts/doctor.mjs -- -ProjectPath C:/GameDev/UEFN/MyIsland
+```
+
+On the editor box, `npm run doctor -- -ProjectPath <island>` is the supported check.
+Doctor reports leftover `UEFN-Watchdog` / `UEFN-Compile-Worker*` tasks as warnings
+(desktop default is none). Remove: `client\remove_scheduled_tasks.cmd`.
+
+## 4. Install + arm the in-editor relay
+- Copy `uefn_pyrelay.py` (repo `client/`) into a stable folder, e.g. `<project>\uefnmcp\uefn_pyrelay.py`.
+- For auto-arm on every launch: copy `init_unreal.py` (repo `client/`) into the project's
+  `Content\Python\init_unreal.py`, editing its path to point at the relay. (Auto-arm needs
+  Python enabled at editor startup; otherwise use the manual arm below.)
+- **Can't find the Python toggle?** You normally don't need it: running `client\setup.ps1 -ProjectPath <folder>`
+  (or the agent setup step after install) turns on Python (`pythonExperimental.bEnablePythonForProject`) and
+  Toolsets (`toolsets.bEnableToolsetsForProject`) under `dataSets.experimental` in the `.uefnproject`, and sets
+  Epic's MCP server to auto-start (`bAutoStartServer=True` in `EditorPerProjectUserSettings.ini`). `install.ps1`
+  does not run `setup.ps1` yet, so run it yourself once per project. Then fully close and relaunch the editor;
+  project settings are only read at load.
+
+  Manual fallback: in UEFN, open the **Project** menu and choose **Project Settings**, then scroll to
+  **Beta Access** at the bottom (or search "Python") and turn on **Python Editor Scripting**, plus **UEFN MCP
+  Toolsets** if you also use Epic's MCP server. It is not in **Editor Preferences**; the two windows look alike.
+  Fully relaunch the editor afterwards. When Python is live, **Tools → Execute Python Script** appears. If the
+  editor log still shows `LogPython: Python disabled via CVar 'Engine.Python.IsEnabledByDefault'`, Python is off
+  for this project: recheck the toggle and update UEFN. Editing `Engine.ini` does not override it. If the Beta
+  Access section is missing entirely, the build or account may not have the beta yet: update UEFN, and if it is
+  still missing, ask on the Epic forums (setup's `.uefnproject` flags may have no effect until it appears).
+  (Menu path from community reports on the Epic forums, Jun to Oct 2026; not an Epic doc.)
+- Manual arm (always works): in the **UEFN Python console**, run:
+  ```python
+  import runpy; runpy.run_path(r'<path>\uefn_pyrelay.py')
+  ```
+  Expect: `UEFN-MCP socket relay ARMED on 127.0.0.1:8765`.
+- Note: UEFN does **not** expose UE's Python Remote Execution, so this relay is required for
+  `run_editor_python` (the Verse-build channel works without it).
+
+## 4c. Computer-Use desktop bridge (auto-armed with the relay)
+The `init_unreal.py` from step 4 also **auto-launches the Computer-Use bridge** alongside the
+relay — one UEFN launch arms BOTH `:8765` (relay) and `:8766` (CU bridge). Zero manual setup.
+- One-time prereq: a **standalone (non-UEFN) Python 3** — any install; the bridge is
+  standard-library only, so there is nothing to `pip install`. UEFN's embedded Python can't
+  host a desktop process. `init_unreal.py` auto-discovers `pythonw.exe` (override with
+  `UEFN_CU_PYTHONW`); on the build host it's `C:\Users\<you>\miniconda3\pythonw.exe`.
+- Copy `uefn_cu_bridge.py` (repo `client/`) next to `uefn_pyrelay.py` (override path with
+  `UEFN_CU_BRIDGE`). `init_unreal.py` spawns it **detached** (`DETACHED_PROCESS`), idempotent
+  (asks whatever holds `:8766` for its version: an up-to-date bridge is kept, an older one is
+  replaced), and defensive (never breaks editor startup).
+- **A listening `:8766` does not mean the bridge works.** Ask it: `client_status` reports
+  `cuBridge.usable` / `version` / `stale`, and `doctor.ps1` has a `bridge-usable` line. A bridge
+  from before v2 that cannot import pyautogui still binds the port and answers ping.
+- The bridge **must** run in the interactive desktop session (console session 1), not session 0,
+  to see the desktop. A UEFN-spawned child inherits that session. To start it manually outside
+  UEFN, use a scheduled task with `/it` (interactive) or run it from the logged-in desktop —
+  an SSH-spawned process won't see the screen.
+- Client env: `CU_BRIDGE_HOST` / `CU_BRIDGE_PORT` (default `127.0.0.1` / `8766`).
+- Verify: `cu_screenshot` → returns an inline PNG of the FULL editor desktop (you should see
+  the Details panel / Outliner / menus, not just the viewport).
+
+## 4b. Seed a Verse smoke device (auto-configures the compiler)
+A brand-new UEFN project has no Verse, so there's nothing to compile. Seed one:
+- Create `<project>\Content\Verse\scripts\` and copy `verse-scaffold/scripts/hello.verse`
+  (a minimal `creative_device` with `OnBegin … Print("uefn-mcp")`) into it.
+- The Verse compiler auto-discovers `.verse` files under `Content\Verse\` — no manifest needed.
+- This doubles as the compiler smoke test in step 5. Generated/lesson Verse can later be
+  dropped into the same folder and gated by `compile_project`.
+
+## 5. Verify (editor must be open with the project loaded)
+- Call **`client_status`** first (the setup checks packed as a tool): ports, digest
+  discovery, hosted-MCP config, `onboarding.complete`. Then:
+- `compile_project` → expect `{ ok: true, numErrors: 0, ... "SUCCESS -- Build complete." }`
+  (this confirms the Verse compiler is live; a broken file would return `buildState: Errors`
+  with diagnostics naming the file).
+- `run_editor_python` with `import unreal; RESULT = unreal.SystemLibrary.get_engine_version()`
+  → expect the engine version string back.
+- `get_symbol` with a known device (e.g. `button_device`) → local digest SQLite hit
+  (set `UEFN_DIGEST_DIR` / `UEFN_PROJECT_NAME` if discovery misses).
+- If `compile_project` errors "cannot reach :1962" → editor isn't open / project not loaded → **§6**.
+- If `run_editor_python` times out → relay isn't armed (re-run step 4).
+- Hosted KB (`search_hosted_kb`) is included in this same server. Confirm `client_status`
+  shows the default URL. After the first hosted call, `oauthTokenPresent` should be true
+  (or `keyPresent: true` if they set the CI override). This package does not run Vectorize.
+
+## 6. Editor closed, or sitting at the Project Browser — launch it yourself
+
+**Installation gate:** do not relaunch during an Epic Fortnite/UEFN update.
+Both products must finish download, installation and verification first.
+For a confirmed frozen/interrupted installation, follow
+[Fortnite / UEFN update recovery](../../docs/UEFN-EPIC-UPDATE-RECOVERY.md)
+before using `launch_editor` or the relaunch script. That procedure closes
+the complete editor, URC, Verse, Lore and Epic/Fortnite process families,
+restarts the Launcher, and finishes both installations before reopening.
+It is not the response to every MCP timeout.
+
+Do not wait for a human, and do not try to click it open. **The CU bridge that would do the
+clicking is itself started by the project's `Content\Python\init_unreal.py`, which only runs
+once a project is loaded** — you cannot bootstrap the editor with the editor.
+
+**Preferred:** call the `launch_editor` MCP tool (`projectPath` defaults to
+`UEFN_PROJECT_PATH`). If this island is already open and `:1962` / `:8765` are armed it
+returns immediately; pass `ifAlreadyOpen=relaunch` to kill and reopen. A PID is not
+success — the tool waits until the ports listen. Session 0 auto-uses a one-shot
+interactive scheduled task (not an ONSTART watchdog).
+
+CLI equivalent (same script the tool wraps):
+
+```
+npm run relaunch -- -ProjectPath C:\GameDev\UEFN\<Project>          # from the uefn-mcp dir
+pwsh client\relaunch_editor.ps1 -ProjectPath <dir-or-.uefnproject> -WhatIf   # dry run first
+```
+
+It resolves the `.uefnproject` (the island folder — not an Unreal `.uproject`), kills the
+editor **and its stragglers** (a surviving crash reporter makes the next launch fail in
+ways that look like a bad project), clears live `.verse` under `Content\Verse` (a broken
+file blocks autolaunch; that folder is this product's Verse-source convention, not the
+Epic import root), relaunches, and then **probes `:8765` and `:1962` until they answer
+and are owned by the new PID**. Exit 0 means verified usable; exit 6 means the editor is
+up but Python automation is not.
+
+🔴 **The session rule — the whole reason this is a script and not a one-liner:**
+
+- It is **not** the file association, and don't substitute one. The launcher runs
+  `UnrealEditorFortnite-Win64-Shipping.exe "<path>.uefnproject"` directly. Shelling the
+  association goes through UnrealVersionSelector and inherits your shell's session, which
+  defeats the guard below.
+- **A child inherits its parent's logon session.** An agent shell (SSH, service, task runner)
+  is **session 0**, which has no interactive desktop and **no GPU** — and a UEFN editor there
+  reports Verse compiles as **PASS without actually compiling**. It rubber-stamps, and nothing
+  about it looks broken.
+- So from any non-interactive shell you **must** pass `-UseScheduledTask`. That is a
+  **one-shot** launch: `Register-ScheduledTask` with `LogonType Interactive` (the
+  `schtasks /IT` equivalent), `Start-ScheduledTask`, then **`Unregister-ScheduledTask`**.
+  It is **not** `UEFN-Watchdog`, **not** `UEFN-Compile-Worker`, and **not** an ONSTART /
+  reboot task. Default install still creates none of those. It requires a user logged on
+  at the desktop. The script refuses to `Start-Process` from session 0 rather than produce
+  a rubber-stamping editor.
+- **A port check cannot detect this.** Confirm the session explicitly:
+  `Get-Process -Id <pid> | Select Id,SessionId` — **SessionId must not be 0.**
+- Contrast: a compile *worker* should stay session 0 / SYSTEM. Same box, opposite answers —
+  do not generalise one to the other.
+
+If `:8765` never arms, run `npm run doctor -- -ProjectPath <root>` (`client\doctor.ps1`)
+for a named diagnosis (usual causes: `bEnablePythonForProject` false, or
+`Content\Python\init_unreal.py` missing or erroring).
+
+## Epic Fortnite / UEFN updates and frozen-install recovery
+
+**Do not interrupt Epic product updates.** Keep tooling closed until both
+Fortnite and Unreal Editor for Fortnite are fully installed and ready to
+launch. This is a different update plane from the MCP client Git update below.
+
+Use the local [update completion and recovery procedure](../../docs/UEFN-EPIC-UPDATE-RECOVERY.md)
+for the full process-family checklist and post-install verification. Save/checkpoint first where possible; identify
+process ownership before termination. Do not patch project APIs to work around
+a partial installation or automatically terminate processes after a timeout.
+
+Before closing anything, diagnose with hosted
+`get_skill('uefn-epic-update-troubleshooting')`. On this machine,
+`enable_toolset('epic-update')` then `epic_update_state` runs the read-only snapshot
+(`skills/uefn-epic-update-troubleshooting/scripts/Get-EpicUpdateState.ps1`): it stops no
+process and writes no file. The local
+[skill stub](../uefn-epic-update-troubleshooting/SKILL.md) is a pointer to that hosted
+playbook and the tool.
+
+## Client updates (VISL-444)
+
+Hosted vs client update planes are different:
+
+| Plane | Updates how |
+|-------|-------------|
+| Hosted `uefnmcp.com` workers | VerseIsland `main` → Workers Builds (automatic) |
+| This client (`%LOCALAPPDATA%\uefn-mcp`) | Someone pulls git. Workstations drift until they do. |
+
+Preferred (tell the user this, then reconnect/reload the MCP session):
+
+```powershell
+iex "& { $(irm https://uefnmcp.com/install.ps1) } -UpdateOnly"
+```
+
+Alternates: `npm run update` or
+`powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1 -UpdateOnly`.
+Same git work: `git fetch origin` + `git merge --ff-only origin/main`. **Do
+not** run `gh repo sync .` — that destination is invalid (needs `owner/repo`)
+and this repo is not a fork. `client_status.update` reports `stale` / `behind`.
+When stale or the auto-pull was refused, read `update.agentAction` /
+`update.howToUpdate.preferred` and paste the irm line. Auto-update is
+default (stdio boot ff-pulls when safe). After a pull, restart the MCP
+client. Opt out with `UEFN_MCP_AUTO_UPDATE=0` / `false` / `off` / `no`.
+
+**Corrupt / hard-wrapped `install.ps1`:** if the local file fails to parse on
+Windows PowerShell 5.1 (chat/email hard-wrap), do not run it. The preferred
+site one-liner is the recovery path (fresh download).
+
+Optional daily task (never ONSTART, never default): `install.ps1 -RegisterDailyUpdate`.
+
+## Notes
+- Remote agents: do **not** silently start an SSE server. This package's MCP listen
+  path is **stdio only** (`index.js` → `StdioServerTransport`). Hosted KB is a
+  Streamable HTTP *client* to `https://uefnmcp.com/mcp`. A Streamable HTTP **server**
+  mode for LAN multi-agent access is the intended design and is **not implemented**
+  — until it exists, SSH-forward the loopback ports
+  (`docs/REMOTE-EDITOR-OVER-SSH.md`) and keep stdio on the agent host.
+- Scheduled tasks: default install creates **none**. Opt in with
+  `setup.ps1 -RegisterWatchdog`, `provision_worker.cmd /registerstartup`,
+  or `install.ps1 -RegisterDailyUpdate` (`UEFN-MCP-Update`, daily, not ONSTART).
+  Delete: `schtasks /Delete /TN "UEFN-Watchdog" /F` (also
+  `UEFN-Compile-Worker`, `UEFN-Compile-Worker-Watchdog`, `UEFN-MCP-Update`) or
+  `client\remove_scheduled_tasks.cmd`.
+- The relay runs editor Python on the **game thread**; keep individual calls quick.
+- Skills in this package teach public editor tools only. Hosted KB stays on
+  uefnmcp.com via OAuth / `search_hosted_kb` — do not vendor server skills here.
+  See [AGENTS.md](../../AGENTS.md).

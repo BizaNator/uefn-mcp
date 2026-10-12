@@ -1,0 +1,682 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'fs';
+import { execFileSync } from 'child_process';
+import { dirname, join } from 'path';
+import { fileURLToPath } from 'url';
+import { SITE_UPDATE_ONLY } from '../src/client-update.js';
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+
+function read(rel) {
+  return readFileSync(join(ROOT, rel), 'utf8');
+}
+
+describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', () => {
+  const serverJs = read('src/server.js');
+  const sceneSkill = read('skills/uefn-scene-building/SKILL.md');
+  const setupSkill = read('skills/uefn-mcp-setup/SKILL.md');
+
+  it('createUeFnMcpServer passes an instructions field on McpServer', () => {
+    assert.match(serverJs, /new McpServer\(/);
+    assert.match(serverJs, /instructions:\s*`/);
+    assert.doesNotMatch(serverJs, /THIS MCP HAS NO DIGEST/);
+    assert.doesNotMatch(serverJs, /verse-cortex/);
+  });
+
+  it('instructions keep the load-bearing editor gotchas', () => {
+    assert.match(serverJs, /Select Content to Save/);
+    assert.match(serverJs, /\/Game\//);
+    assert.match(serverJs, /\/<ProjectName>\//);
+    assert.match(serverJs, /2\+ clean-compile cycles/);
+    assert.match(serverJs, /spawn_actor_from_object/);
+    assert.match(serverJs, /spawn_actor_from_class/);
+    assert.match(serverJs, /RESEARCH \(search_hosted_kb \/ call_hosted_mcp/);
+    assert.match(serverJs, /WRITE \(edit \.verse under Content\/Verse/);
+    assert.match(serverJs, /BUILD \(compile_project or/);
+    assert.match(serverJs, /CHECK \(get_verse_errors \/ get_build_status/);
+  });
+
+  it('compile_project and push_verse_changes force-save then abort on save failure', () => {
+    assert.match(serverJs, /forceSaveBeforeVerseWorkflow/);
+    assert.match(serverJs, /abortVerseWorkflow\('compile'/);
+    assert.match(serverJs, /abortVerseWorkflow\('push_verse_changes'/);
+    assert.match(serverJs, /ALWAYS force-save dirty map\+content packages/);
+    assert.doesNotMatch(serverJs, /silentSaveBeforeVerseWorkflow/);
+  });
+
+  it('instructions describe current digest + hosted KB, not a second mcpServers entry', () => {
+    assert.match(serverJs, /search_digest/);
+    assert.match(serverJs, /search_hosted_kb/);
+    assert.match(serverJs, /call_hosted_mcp/);
+    assert.match(serverJs, /list_skills/);
+    assert.match(serverJs, /get_skill/);
+    assert.match(serverJs, /Do not add a second mcpServers entry/);
+    assert.match(serverJs, /no local embeddings/);
+  });
+
+  it('LOOKUP hop: first-session welcome via get_skill(uefn-welcome)', () => {
+    assert.match(serverJs, /get_skill\('uefn-welcome'\)/);
+    assert.match(serverJs, /client_status\.onboarding\.complete/);
+    assert.match(serverJs, /ask once/);
+    assert.match(serverJs, /Studio Sync/);
+    assert.match(serverJs, /Do not nag every/);
+    assert.match(serverJs, /complete_onboarding/);
+    assert.match(serverJs, /Before inventing a first-session flow/);
+
+    const agents = read('AGENTS.md');
+    assert.match(agents, /get_skill\('uefn-welcome'\)/);
+    assert.match(agents, /Before inventing a first-session flow/);
+    assert.match(agents, /onboarding\.complete/);
+    assert.match(agents, /Studio Sync/);
+    assert.match(agents, /Do not nag/);
+
+    const connect = read('scripts/print-mcp-config.mjs');
+    assert.match(connect, /get_skill\('uefn-welcome'\)/);
+    assert.match(connect, /onboarding\.complete/);
+    assert.match(connect, /Studio Sync/);
+    assert.match(connect, /Do not nag every message/);
+    assert.match(connect, /complete_onboarding/);
+
+    const stub = read('skills/uefn-welcome/SKILL.md');
+    assert.match(stub, /get_skill\('uefn-welcome'\)/);
+    assert.match(stub, /When to use/);
+    assert.match(stub, /[Aa]sk once/);
+    assert.match(stub, /First action after that is always/);
+    assert.match(stub, /list_skills/);
+    assert.match(stub, /Studio Sync/);
+    assert.match(stub, /prepare_fab_source/);
+    assert.match(stub, /uefn-itemization/);
+    assert.match(stub, /complete_onboarding/);
+    assert.doesNotMatch(stub, /verseisland knowledge cards/);
+  });
+
+  it('LOOKUP hop: every session client_status then hosted list_skills before inventing', () => {
+    assert.match(serverJs, /Early in EVERY session/);
+    assert.match(serverJs, /call_hosted_mcp tool=list_skills BEFORE inventing/);
+    assert.match(serverJs, /Training memory is not a substitute/);
+    assert.match(serverJs, /Hosted metering only moves when those tools/);
+    assert.match(serverJs, /hosted\.hint/);
+    assert.match(serverJs, /no hosted calls this process yet/);
+
+    const agents = read('AGENTS.md');
+    assert.match(agents, /every session/i);
+    assert.match(agents, /call_hosted_mcp` `list_skills`/);
+    assert.match(agents, /before inventing/);
+    assert.match(agents, /Training memory is not a substitute/);
+    assert.match(agents, /Hosted metering only moves when those tools/);
+    assert.match(agents, /hosted\.hint/);
+
+    const connect = read('scripts/print-mcp-config.mjs');
+    assert.match(connect, /EVERY session/);
+    assert.match(connect, /list_skills BEFORE inventing playbooks/);
+    assert.match(connect, /Training memory is not a substitute/);
+    assert.match(connect, /Hosted metering only moves when those tools/);
+    assert.match(connect, /hosted\.hint/);
+  });
+
+  it('LOOKUP hop: client_status then preferred irm UpdateOnly when stale', () => {
+    assert.ok(serverJs.includes(SITE_UPDATE_ONLY), 'instructions must paste the exact preferred command');
+    assert.match(serverJs, /call client_status/);
+    assert.match(serverJs, /update\.stale/);
+    assert.match(serverJs, /Auto-update is default/);
+    assert.match(serverJs, /UEFN_MCP_AUTO_UPDATE=0/);
+    assert.match(serverJs, /Do not invent a different update path/);
+    assert.match(serverJs, /gh repo sync \./);
+    assert.match(serverJs, /reconnect\/reload the MCP session/);
+    assert.match(serverJs, /update\.agentAction \/ update\.howToUpdate\.preferred/);
+
+    const agents = read('AGENTS.md');
+    assert.ok(agents.includes(SITE_UPDATE_ONLY), 'AGENTS.md must paste the exact preferred command');
+    assert.match(agents, /## LOOKUP ORDER/);
+    assert.match(agents, /update\.stale/);
+    assert.match(agents, /Auto-update is default/);
+    assert.match(agents, /UEFN_MCP_AUTO_UPDATE=0/);
+    assert.match(agents, /Do not invent a different update path/);
+    assert.match(agents, /howToUpdate\.preferred/);
+    assert.match(agents, /agentAction/);
+
+    const connect = read('scripts/print-mcp-config.mjs');
+    assert.ok(connect.includes(SITE_UPDATE_ONLY), 'CONNECT brief must paste the exact preferred command');
+    assert.match(connect, /update\.stale/);
+    assert.match(connect, /client_status/);
+    assert.match(connect, /UEFN_MCP_AUTO_UPDATE=0/);
+  });
+
+  it('instructions put hosted KB + skills FIRST (LOOKUP ORDER)', () => {
+    assert.match(serverJs, /LOOKUP ORDER/);
+    assert.match(serverJs, /search_hosted_kb and\/or call_hosted_mcp with list_skills/);
+    assert.match(serverJs, /get_skill FIRST/);
+    assert.match(serverJs, /Exact existence \/ signature on THIS editor/);
+    assert.match(serverJs, /search_digest \/ get_symbol/);
+    assert.match(serverJs, /Mutating editor \/ place \/ bind \/ compile/);
+    assert.match(serverJs, /do NOT invent Verse APIs or playbooks/);
+    assert.match(serverJs, /Prefer list_toolsets before/);
+    assert.match(serverJs, /inventing Python/);
+    assert.match(serverJs, /DEFAULT first hop for how-to \/ examples \/ skills/);
+    assert.match(serverJs, /Use list_skills \/ get_skill for hosted playbooks/);
+
+    const agents = read('AGENTS.md');
+    assert.match(agents, /## LOOKUP ORDER/);
+    assert.match(agents, /list_skills` \/ `get_skill` FIRST/);
+
+    const digestSkill = read('skills/uefn-digest-search/SKILL.md');
+    assert.match(digestSkill, /LOOKUP ORDER/);
+    assert.match(digestSkill, /list_skills` \/ `get_skill`\) FIRST/);
+    assert.match(digestSkill, /DEFAULT first hop for how-to/);
+
+    const connect = read('scripts/print-mcp-config.mjs');
+    assert.match(connect, /LOOKUP ORDER:/);
+    assert.match(connect, /list_skills \/ get_skill\) FIRST/);
+  });
+
+  it('LOOKUP ORDER requires get_skill before inventing asset or Verse names', () => {
+    assert.match(serverJs, /get_skill\('uefn-asset-org'\)/);
+    assert.match(serverJs, /get_skill\('uefn-verse-naming'\)/);
+    assert.match(serverJs, /Before inventing asset names or Content folder paths/);
+    assert.match(serverJs, /Before inventing Verse identifiers/);
+
+    const agents = read('AGENTS.md');
+    assert.match(agents, /get_skill\('uefn-asset-org'\)/);
+    assert.match(agents, /get_skill\('uefn-verse-naming'\)/);
+
+    const connect = read('scripts/print-mcp-config.mjs');
+    assert.match(connect, /get_skill\('uefn-asset-org'\)/);
+    assert.match(connect, /get_skill\('uefn-verse-naming'\)/);
+  });
+
+  it('LOOKUP ORDER routes materials / MI trees / transparency to get_skill(uefn-materials)', () => {
+    assert.match(serverJs, /get_skill\('uefn-materials'\)/);
+    assert.match(serverJs, /Before inventing materials \/ MI trees \/ transparency \/ mobile material audit/);
+
+    const agents = read('AGENTS.md');
+    assert.match(agents, /get_skill\('uefn-materials'\)/);
+    assert.match(agents, /Before inventing materials \/ MI trees \/ transparency \/ mobile material audit/);
+
+    const connect = read('scripts/print-mcp-config.mjs');
+    assert.match(connect, /get_skill\('uefn-materials'\)/);
+    assert.match(connect, /Before inventing materials \/ MI trees \/ transparency \/ mobile material audit/);
+
+    const stub = read('skills/uefn-materials/SKILL.md');
+    assert.match(stub, /get_skill\('uefn-materials'\)/);
+    assert.match(stub, /When to use/);
+    assert.match(stub, /Material Instance|MI trees|mobile material audit/);
+    assert.match(stub, /get_skill\('uefn-vcol-items'\)/);
+    assert.match(stub, /convert_mesh_to_vcol/);
+  });
+
+  it('LOOKUP ORDER routes itemization / inventory / custom-weapons to hosted get_skill (playbook only)', () => {
+    for (const id of ['uefn-itemization', 'uefn-inventory', 'uefn-custom-weapons']) {
+      assert.match(serverJs, new RegExp(`get_skill\\('${id}'\\)`));
+    }
+    assert.match(serverJs, /Before inventing Scene Graph custom items \(Beta v40\.20\)/);
+    assert.match(serverJs, /Before inventing inventory \/ root\/Fort hotbars \/ OnReceive/);
+    assert.match(serverJs, /Before inventing custom weapons \/ v41 Weapon Templates \/ Armory/);
+    assert.match(serverJs, /playbook only/);
+
+    const agents = read('AGENTS.md');
+    for (const id of ['uefn-itemization', 'uefn-inventory', 'uefn-custom-weapons']) {
+      assert.match(agents, new RegExp(`get_skill\\('${id}'\\)`));
+    }
+    assert.match(agents, /Before inventing Scene Graph custom items \(Beta v40\.20\)/);
+    assert.match(agents, /Before inventing inventory \/ root\/Fort hotbars \/ OnReceive/);
+    assert.match(agents, /Before inventing custom weapons \/ v41 Weapon Templates \/ Armory/);
+
+    const connect = read('scripts/print-mcp-config.mjs');
+    for (const id of ['uefn-itemization', 'uefn-inventory', 'uefn-custom-weapons']) {
+      assert.match(connect, new RegExp(`get_skill\\('${id}'\\)`));
+    }
+    assert.match(connect, /Before inventing Scene Graph custom items \(Beta v40\.20\)/);
+    assert.match(connect, /Before inventing inventory \/ root\/Fort hotbars \/ OnReceive/);
+    assert.match(connect, /Before inventing custom weapons \/ v41 Weapon Templates \/ Armory/);
+
+    const itemization = read('skills/uefn-itemization/SKILL.md');
+    assert.match(itemization, /get_skill\('uefn-itemization'\)/);
+    assert.match(itemization, /When to use/);
+    assert.match(itemization, /Beta v40\.20/);
+    assert.match(itemization, /Playbook only/);
+    assert.match(itemization, /uefn-vcol-items/);
+    assert.match(itemization, /get_skill\('uefn-inventory'\)/);
+    assert.match(itemization, /get_skill\('uefn-custom-weapons'\)/);
+    assert.doesNotMatch(itemization, /convert_mesh_to_vcol/);
+
+    const inventory = read('skills/uefn-inventory/SKILL.md');
+    assert.match(inventory, /get_skill\('uefn-inventory'\)/);
+    assert.match(inventory, /When to use/);
+    assert.match(inventory, /OnReceive/);
+    assert.match(inventory, /hotbars/);
+    assert.match(inventory, /Playbook only/);
+    assert.match(inventory, /uefn-vcol-items/);
+    assert.match(inventory, /get_skill\('uefn-itemization'\)/);
+    assert.match(inventory, /get_skill\('uefn-custom-weapons'\)/);
+
+    const weapons = read('skills/uefn-custom-weapons/SKILL.md');
+    assert.match(weapons, /get_skill\('uefn-custom-weapons'\)/);
+    assert.match(weapons, /When to use/);
+    assert.match(weapons, /Weapon Templates/);
+    assert.match(weapons, /Armory/);
+    assert.match(weapons, /Playbook only/);
+    assert.match(weapons, /uefn-vcol-items/);
+    assert.match(weapons, /get_skill\('uefn-itemization'\)/);
+    assert.match(weapons, /get_skill\('uefn-inventory'\)/);
+  });
+
+  it('LOOKUP ORDER routes MASK/vcol CreativeProp convert to get_skill(uefn-vcol-items)', () => {
+    assert.match(serverJs, /get_skill\('uefn-vcol-items'\)/);
+    assert.match(serverJs, /Before inventing MASK\/vcol CreativeProp convert/);
+    assert.match(serverJs, /convert_mesh_to_vcol/);
+
+    const agents = read('AGENTS.md');
+    assert.match(agents, /get_skill\('uefn-vcol-items'\)/);
+    assert.match(agents, /Before inventing MASK\/vcol CreativeProp convert/);
+    assert.match(agents, /convert_mesh_to_vcol/);
+
+    const connect = read('scripts/print-mcp-config.mjs');
+    assert.match(connect, /get_skill\('uefn-vcol-items'\)/);
+    assert.match(connect, /Before inventing MASK\/vcol CreativeProp convert/);
+
+    const stub = read('skills/uefn-vcol-items/SKILL.md');
+    assert.match(stub, /get_skill\('uefn-vcol-items'\)/);
+    assert.match(stub, /When to use/);
+    assert.match(stub, /enable_toolset\("materials"\)/);
+    assert.match(stub, /convert_mesh_to_vcol/);
+    assert.match(stub, /CLIENT/);
+    assert.doesNotMatch(stub, /M_COB_VcolCPD_vNN/);
+    assert.doesNotMatch(stub, /quantize=32/);
+  });
+
+  it('LOOKUP ORDER routes player state / solo vs 2-player to get_skill(uefn-multiplayer-state)', () => {
+    assert.match(serverJs, /get_skill\('uefn-multiplayer-state'\)/);
+    assert.match(serverJs, /Before writing Verse that touches player state/);
+    assert.match(serverJs, /calling a mechanic/);
+    assert.match(serverJs, /without 2 players/);
+
+    const agents = read('AGENTS.md');
+    assert.match(agents, /get_skill\('uefn-multiplayer-state'\)/);
+    assert.match(agents, /Before writing Verse that touches player state/);
+    assert.match(agents, /without 2 players/);
+
+    const connect = read('scripts/print-mcp-config.mjs');
+    assert.match(connect, /get_skill\('uefn-multiplayer-state'\)/);
+    assert.match(connect, /Before writing Verse that touches player state/);
+    assert.match(connect, /without 2 players/);
+
+    const stub = read('skills/uefn-multiplayer-state/SKILL.md');
+    assert.match(stub, /get_skill\('uefn-multiplayer-state'\)/);
+    assert.match(stub, /When to use/);
+    assert.match(stub, /player state/);
+    assert.match(stub, /2 players/);
+    assert.match(stub, /list_skills/);
+    assert.match(stub, /call_hosted_mcp/);
+    assert.doesNotMatch(stub, /A `creative_device` is a single object/);
+    assert.doesNotMatch(stub, /THE SMELL/);
+  });
+
+  it('LOOKUP ORDER routes depot / sync / checkout to get_skill(uefn-p4); submit is human-gated', () => {
+    assert.match(serverJs, /get_skill\('uefn-p4'\)/);
+    assert.match(serverJs, /Depot \/ sync \/ checkout/);
+    assert.match(serverJs, /Submit stays human-gated/);
+    assert.match(serverJs, /uefn-p4/);
+    assert.match(serverJs, /server\.tool\(\s*'p4'/);
+
+    const agents = read('AGENTS.md');
+    assert.match(agents, /get_skill\('uefn-p4'\)/);
+    assert.match(agents, /Depot \/ sync \/ checkout/);
+    assert.match(agents, /Submit stays human-gated/);
+
+    const connect = read('scripts/print-mcp-config.mjs');
+    assert.match(connect, /get_skill\('uefn-p4'\)/);
+    assert.match(connect, /Submit stays human-gated/);
+
+    assert.match(read('scripts/smoke.js'), /'p4'/);
+  });
+
+  it('LOOKUP ORDER routes concept / theme / GDD to get_skill(uefn-concept-mode) then write_design_doc', () => {
+    assert.match(serverJs, /get_skill\('uefn-concept-mode'\)/);
+    assert.match(serverJs, /Concept \/ theme \/ GDD \/ Doc pack/);
+    assert.match(serverJs, /list_agent_types \/ write_design_doc/);
+    assert.match(serverJs, /write_project_doc/);
+    assert.match(serverJs, /server\.tool\(\s*'write_project_doc'/);
+
+    const agents = read('AGENTS.md');
+    assert.match(agents, /get_skill\('uefn-concept-mode'\)/);
+    assert.match(agents, /list_agent_types` \/ `write_design_doc/);
+    assert.match(agents, /write_project_doc/);
+
+    const connect = read('scripts/print-mcp-config.mjs');
+    assert.match(connect, /get_skill\('uefn-concept-mode'\)/);
+    assert.match(connect, /list_agent_types \/ write_design_doc/);
+    assert.match(connect, /write_project_doc/);
+
+    assert.match(read('scripts/smoke.js'), /'write_project_doc'/);
+  });
+
+  it('LOOKUP ORDER routes concept / theme / lore to get_skill(uefn-lore) and hosted search_lore', () => {
+    assert.match(serverJs, /get_skill\('uefn-lore'\)/);
+    assert.match(serverJs, /Concept \/ theme \/ lore continuity/);
+    assert.match(serverJs, /search_lore \/ get_lore_entry/);
+    assert.match(serverJs, /Do not invent lore/);
+
+    const agents = read('AGENTS.md');
+    assert.match(agents, /get_skill\('uefn-lore'\)/);
+    assert.match(agents, /Concept \/ theme \/ lore continuity/);
+    assert.match(agents, /search_lore` \/ `get_lore_entry/);
+    assert.match(agents, /Do not invent lore/);
+
+    const connect = read('scripts/print-mcp-config.mjs');
+    assert.match(connect, /get_skill\('uefn-lore'\)/);
+    assert.match(connect, /search_lore \/ get_lore_entry/);
+    assert.match(connect, /Do not invent lore/);
+
+    const stub = read('skills/uefn-lore/SKILL.md');
+    assert.match(stub, /get_skill\('uefn-lore'\)/);
+    assert.match(stub, /LoreGUI is Biloxi's Lore VCS desktop GUI/);
+    assert.match(stub, /lore-mcp/);
+    assert.match(stub, /public docs \+ verseisland knowledge cards allowlist/);
+    assert.match(stub, /search_lore/);
+    assert.match(stub, /get_lore_entry/);
+    assert.match(stub, /Do not invent lore/);
+  });
+
+  it('building grid is a hosted child of scene-building, not a local playbook', () => {
+    const building = read('skills/uefn-scene-building/uefn-building/SKILL.md');
+    assert.match(building, /get_skill\('uefn-building'\)/);
+    assert.match(building, /get_skill\('uefn-scene-building'\)/);
+    assert.match(building, /\*\*When to use:\*\*/);
+    assert.match(building, /\*\*Not for:\*\*/);
+    assert.match(building, /place_prop/);
+    assert.match(building, /run_editor_python/);
+    assert.match(building, /get_symbol/);
+    assert.match(building, /Editor Cell Snap has no client tool/);
+    assert.doesNotMatch(building, /uefn-build-rules/);
+    assert.doesNotMatch(building, /200 total per island/);
+    assert.doesNotMatch(building, /BizaNator/);
+    assert.ok(building.split('\n').length < 30);
+    assert.match(sceneSkill, /get_skill\('uefn-building'\)/);
+    assert.match(sceneSkill, /scene events/);
+    assert.match(sceneSkill, /LUF transforms/);
+    assert.match(read('src/server.js'), /get_skill\('uefn-building'\)/);
+    assert.match(read('AGENTS.md'), /get_skill\('uefn-building'\)/);
+    assert.match(read('scripts/print-mcp-config.mjs'), /get_skill\('uefn-building'\)/);
+    assert.ok(read('src/toolsets.js').includes("'uefn-building'"));
+    assert.equal(existsSync(join(ROOT, 'skills/uefn-build-rules/SKILL.md')), false);
+  });
+
+  it('scene-building skill is a hosted stub, not a local playbook', () => {
+    assert.match(sceneSkill, /get_skill\('uefn-scene-building'\)/);
+    assert.match(sceneSkill, /list_skills/);
+    assert.match(sceneSkill, /Do not invent parallel flows/);
+    assert.match(sceneSkill, /call_hosted_mcp/);
+    assert.match(sceneSkill, /teleport_player_to_viewport/);
+    assert.match(sceneSkill, /ensure_editor_keybinds/);
+    assert.doesNotMatch(sceneSkill, /PREFERRED relay method/);
+    assert.doesNotMatch(
+      sceneSkill,
+      /not relay-spawnable \(`spawn_actor_from_class` rejects it; the generic/
+    );
+  });
+
+  it('setup skill documents session-0 relaunch without silent ONSTART tasks', () => {
+    assert.match(setupSkill, /## 6\. Editor closed/);
+    assert.match(setupSkill, /session 0/);
+    assert.match(setupSkill, /rubber-stamps/);
+    assert.match(setupSkill, /-UseScheduledTask/);
+    assert.match(setupSkill, /client\\relaunch_editor\.ps1/);
+    assert.match(setupSkill, /one-shot/);
+    assert.match(setupSkill, /Unregister-ScheduledTask/);
+    assert.match(setupSkill, /\*\*not\*\* an ONSTART/);
+    assert.match(setupSkill, /Epic-enforced authored \/ import root/);
+    assert.match(setupSkill, /Verse-source convention/);
+    assert.match(setupSkill, /launch_editor/);
+    assert.doesNotMatch(setupSkill, /hydra\\relaunch_editor\.ps1/);
+  });
+
+  it('registers teleport_player_to_viewport and ensure_editor_keybinds as default tools', () => {
+    assert.match(serverJs, /server\.tool\(\s*'teleport_player_to_viewport'/);
+    assert.match(serverJs, /server\.tool\(\s*'ensure_editor_keybinds'/);
+    assert.match(serverJs, /inside a mesh/);
+    assert.match(serverJs, /teleport_player_to_viewport/);
+    assert.match(read('src/session-control.js'), /ValkyrieTeleportPlayerViewport/);
+    assert.match(read('src/session-control.js'), /ensureEditorKeybinds/);
+    assert.match(read('client/init_unreal.py'), /ValkyrieTeleportPlayerViewport/);
+    assert.match(read('scripts/smoke.js'), /'teleport_player_to_viewport'/);
+    assert.match(read('scripts/smoke.js'), /'ensure_editor_keybinds'/);
+  });
+
+  it('place_verse_device is a registered CLIENT tool', () => {
+    assert.match(serverJs, /server\.tool\(\s*'place_verse_device'/);
+    assert.match(serverJs, /server\.tool\(\s*'list_verse_devices'/);
+    assert.match(read('scripts/smoke.js'), /'place_verse_device'/);
+    assert.match(read('scripts/smoke.js'), /'list_verse_devices'/);
+    assert.match(read('src/place-verse-device.js'), /spawn_actor_from_object/);
+    assert.match(serverJs, /place_verse_device/);
+  });
+
+  it('hosted playbook stubs point at list_skills / get_skill by folder id', () => {
+    const hosted = [
+      ['skills/epic-valkyrie-mcp/SKILL.md', 'epic-valkyrie-mcp'],
+      ['skills/uefn-verse-pitfalls/SKILL.md', 'uefn-verse-pitfalls'],
+      ['skills/uefn-level-scripting/SKILL.md', 'uefn-level-scripting'],
+      ['skills/uefn-scene-building/SKILL.md', 'uefn-scene-building'],
+      ['skills/uefn-scene-building/uefn-building/SKILL.md', 'uefn-building'],
+      ['skills/uefn-scene-building/uefn-scene-graph-kits/SKILL.md', 'uefn-scene-graph-kits'],
+      ['skills/UI/SKILL.md', 'UI'],
+      ['skills/uefn-asset-org/SKILL.md', 'uefn-asset-org'],
+      ['skills/uefn-materials/SKILL.md', 'uefn-materials'],
+      ['skills/uefn-vcol-items/SKILL.md', 'uefn-vcol-items'],
+      ['skills/uefn-itemization/SKILL.md', 'uefn-itemization'],
+      ['skills/uefn-inventory/SKILL.md', 'uefn-inventory'],
+      ['skills/uefn-custom-weapons/SKILL.md', 'uefn-custom-weapons'],
+      ['skills/uefn-verse-naming/SKILL.md', 'uefn-verse-naming'],
+      ['skills/uefn-p4/SKILL.md', 'uefn-p4'],
+      ['skills/uefn-lore/SKILL.md', 'uefn-lore'],
+      ['skills/uefn-concept-mode/SKILL.md', 'uefn-concept-mode'],
+      ['skills/uefn-multiplayer-state/SKILL.md', 'uefn-multiplayer-state'],
+      ['skills/uefn-welcome/SKILL.md', 'uefn-welcome'],
+      ['skills/uefn-epic-update-troubleshooting/SKILL.md', 'uefn-epic-update-troubleshooting'],
+      ['skills/uefn-performance-audit/SKILL.md', 'uefn-performance-audit'],
+      ['skills/uefn-audio/SKILL.md', 'uefn-audio'],
+      ['skills/uefn-audio/uefn-audio-metasound/SKILL.md', 'uefn-audio-metasound'],
+      ['skills/uefn-audio/uefn-audio-attenuation/SKILL.md', 'uefn-audio-attenuation'],
+      ['skills/uefn-audio/uefn-audio-mixer/SKILL.md', 'uefn-audio-mixer'],
+      ['skills/uefn-audio/uefn-audio-clips/SKILL.md', 'uefn-audio-clips'],
+      ['skills/uefn-audio/uefn-audio-patchwork/SKILL.md', 'uefn-audio-patchwork'],
+      ['skills/uefn-audio/uefn-audio-sync/SKILL.md', 'uefn-audio-sync'],
+      ['skills/uefn-audio/uefn-audio-optimize/SKILL.md', 'uefn-audio-optimize'],
+      ['skills/uefn-audio/uefn-audio-midi/SKILL.md', 'uefn-audio-midi'],
+    ];
+    for (const [rel, id] of hosted) {
+      const text = read(rel);
+      assert.match(text, new RegExp(`get_skill\\('${id}'\\)`));
+      assert.match(text, /list_skills/);
+      assert.match(text, /Do not invent parallel flows/);
+      assert.match(text, /call_hosted_mcp/);
+      assert.ok(text.split('\n').length < 30, `${rel} should stay a short stub`);
+    }
+
+    const kits = read('skills/uefn-scene-building/uefn-scene-graph-kits/SKILL.md');
+    assert.match(kits, /compile_check/);
+    assert.match(kits, /search_digest/);
+    assert.match(kits, /author_scene_graph_entities/);
+    assert.match(kits, /Not for:/);
+    assert.doesNotMatch(kits, /SpawnProp cap/);
+    assert.doesNotMatch(kits, /100\/200/);
+
+    const naming = read('skills/uefn-verse-naming/SKILL.md');
+    assert.match(naming, /Epic Verse style/);
+    assert.match(naming, /Categories/);
+    assert.match(naming, /ToolTip/);
+  });
+
+  it('audio skills are hierarchical hosted pointers; preset repair stays an editor script', () => {
+    const pointers = [
+      ['skills/uefn-audio/SKILL.md', 'uefn-audio'],
+      ['skills/uefn-audio/uefn-audio-metasound/SKILL.md', 'uefn-audio-metasound'],
+      ['skills/uefn-audio/uefn-audio-attenuation/SKILL.md', 'uefn-audio-attenuation'],
+      ['skills/uefn-audio/uefn-audio-mixer/SKILL.md', 'uefn-audio-mixer'],
+      ['skills/uefn-audio/uefn-audio-clips/SKILL.md', 'uefn-audio-clips'],
+      ['skills/uefn-audio/uefn-audio-patchwork/SKILL.md', 'uefn-audio-patchwork'],
+      ['skills/uefn-audio/uefn-audio-sync/SKILL.md', 'uefn-audio-sync'],
+      ['skills/uefn-audio/uefn-audio-optimize/SKILL.md', 'uefn-audio-optimize'],
+      ['skills/uefn-audio/uefn-audio-midi/SKILL.md', 'uefn-audio-midi'],
+    ];
+    for (const [rel, id] of pointers) {
+      const text = read(rel);
+      assert.match(text, new RegExp(`^name: ${id}$`, 'm'));
+      assert.match(text, new RegExp(`get_skill\\('${id}'\\)`));
+      assert.doesNotMatch(text, /uefn-metasounds/);
+      assert.doesNotMatch(text, /Carnival|CityOfBrains|VehicleSystem|CL7839/i);
+      assert.ok(text.split('\n').length < 30, `${rel} should stay a short pointer`);
+    }
+    const parent = read('skills/uefn-audio/SKILL.md');
+    for (const id of [
+      'uefn-audio-metasound',
+      'uefn-audio-attenuation',
+      'uefn-audio-mixer',
+      'uefn-audio-clips',
+      'uefn-audio-patchwork',
+      'uefn-audio-sync',
+      'uefn-audio-optimize',
+      'uefn-audio-midi',
+    ]) {
+      assert.match(parent, new RegExp(`get_skill\\('${id}'\\)`));
+    }
+    for (const child of pointers.slice(1)) {
+      assert.match(read(child[0]), /get_skill\('uefn-audio'\)/);
+    }
+    const metasound = read('skills/uefn-audio/uefn-audio-metasound/SKILL.md');
+    assert.match(metasound, /preset_audio\.py/);
+    assert.match(metasound, /\/ExampleProject/);
+    assert.match(metasound, /read-only/i);
+    assert.match(metasound, /MSS Play Random Loop/);
+    assert.match(metasound, /MSS Play Random Oneshot/);
+    assert.match(metasound, /Unreal Editor/);
+    assert.match(metasound, /cannot add your own MetaSound nodes/);
+    assert.doesNotMatch(metasound, /Import MetaSound/);
+    assert.match(read('skills/uefn-audio/uefn-audio-optimize/SKILL.md'), /optimize_audio/);
+    assert.match(read('skills/uefn-audio/uefn-audio-optimize/SKILL.md'), /measure_audio_loudness/);
+    assert.match(read('skills/uefn-audio/uefn-audio-optimize/SKILL.md'), /-23 LUFS/);
+    assert.match(read('skills/uefn-audio/uefn-audio-optimize/SKILL.md'), /\/ExampleProject/);
+    assert.match(read('skills/uefn-audio/uefn-audio-midi/SKILL.md'), /audio_to_midi/);
+    assert.match(read('skills/uefn-audio/uefn-audio-midi/SKILL.md'), /\/ExampleProject/);
+    for (const rel of [
+      'skills/uefn-audio/uefn-audio-attenuation/SKILL.md',
+      'skills/uefn-audio/uefn-audio-mixer/SKILL.md',
+      'skills/uefn-audio/uefn-audio-clips/SKILL.md',
+      'skills/uefn-audio/uefn-audio-patchwork/SKILL.md',
+      'skills/uefn-audio/uefn-audio-sync/SKILL.md',
+    ]) {
+      assert.match(read(rel), /Playbook only/);
+    }
+
+    const script = read('skills/uefn-audio/uefn-audio-metasound/scripts/preset_audio.py');
+    assert.match(script, /def configure_presets/);
+    assert.match(script, /\/ExampleProject/);
+    assert.doesNotMatch(script, /Carnival|CityOfBrains|VehicleSystem|CL7839/i);
+    assert.doesNotMatch(script, /references\/NATIVE_PRESETS|UEFN_632_VALIDATION|VEHICLE_PROVENANCE/);
+    execFileSync('python3', ['-m', 'py_compile', join(ROOT, 'skills/uefn-audio/uefn-audio-metasound/scripts/preset_audio.py')], {
+      stdio: 'pipe',
+    });
+
+    assert.match(serverJs, /get_skill\('uefn-audio-metasound'\)/);
+    assert.match(serverJs, /get_skill\('uefn-audio-clips'\)/);
+    assert.match(serverJs, /get_skill\('uefn-audio-patchwork'\)/);
+    assert.match(serverJs, /get_skill\('uefn-audio-sync'\)/);
+    assert.match(serverJs, /get_skill\('uefn-audio-optimize'\)/);
+    assert.match(serverJs, /get_skill\('uefn-audio-midi'\)/);
+    assert.match(serverJs, /server\.tool\(\s*'optimize_audio'/);
+    assert.match(serverJs, /server\.tool\(\s*'measure_audio_loudness'/);
+    assert.match(serverJs, /server\.tool\(\s*'audio_to_midi'/);
+    assert.doesNotMatch(serverJs, /uefn-metasounds/);
+    assert.match(serverJs, /preset_audio\.py/);
+    const agents = read('AGENTS.md');
+    assert.match(agents, /get_skill\('uefn-audio-metasound'\)/);
+    assert.match(agents, /skills\/uefn-audio\/uefn-audio-metasound\/scripts\/preset_audio\.py/);
+    assert.match(agents, /get_skill\('uefn-audio-optimize'\)/);
+    assert.match(agents, /get_skill\('uefn-audio-midi'\)/);
+    assert.match(agents, /optimize_audio/);
+    assert.match(agents, /measure_audio_loudness/);
+    assert.match(agents, /audio_to_midi/);
+    assert.doesNotMatch(agents, /uefn-metasounds/);
+    const connect = read('scripts/print-mcp-config.mjs');
+    assert.match(connect, /get_skill\('uefn-audio-metasound'\)/);
+    assert.match(connect, /get_skill\('uefn-audio-clips'\)/);
+    assert.match(connect, /get_skill\('uefn-audio-patchwork'\)/);
+    assert.match(connect, /get_skill\('uefn-audio-sync'\)/);
+    assert.match(connect, /get_skill\('uefn-audio-optimize'\)/);
+    assert.match(connect, /get_skill\('uefn-audio-midi'\)/);
+    assert.match(connect, /optimize_audio/);
+    assert.match(connect, /measure_audio_loudness/);
+    assert.match(connect, /audio_to_midi/);
+    assert.doesNotMatch(connect, /uefn-metasounds/);
+    assert.match(connect, /preset_audio\.py/);
+  });
+
+  it('local install skills stay full playbooks in this checkout', () => {
+    for (const rel of [
+      'skills/uefn-mcp-setup/SKILL.md',
+      'skills/uefn-digest-search/SKILL.md',
+      'skills/uefn-extend-tools/SKILL.md',
+    ]) {
+      const text = read(rel);
+      if (rel === 'skills/uefn-mcp-setup/SKILL.md') {
+        assert.match(text, /get_skill\('uefn-welcome'\)/);
+        assert.match(text, /[Bb]efore inventing a first-session flow/);
+      } else {
+        assert.doesNotMatch(text, /get_skill\('/);
+      }
+      assert.ok(text.split('\n').length > 40, `${rel} should remain a local playbook`);
+    }
+  });
+
+  it('uefn-performance-audit is a hosted pointer plus local scripts', () => {
+    const text = read('skills/uefn-performance-audit/SKILL.md');
+    assert.match(text, /^name: uefn-performance-audit$/m);
+    assert.match(text, /get_skill\('uefn-performance-audit'\)/);
+    assert.match(text, /\/ExampleProject/);
+    assert.match(text, /do not upload/i);
+    assert.match(text, /control the editor/i);
+    assert.match(text, /delete content/i);
+    for (const script of [
+      'diagnose_memory_calculation.py',
+      'collect_evidence.py',
+      'export_timing_insights.py',
+      'audit_capture_bundle.py',
+      'build_performance_history.py',
+      'package_skill.py',
+    ]) {
+      assert.match(text, new RegExp(script));
+      assert.equal(existsSync(join(ROOT, 'skills/uefn-performance-audit/scripts', script)), true);
+    }
+    for (const gone of [
+      'skills/uefn-performance-audit/ISLAND_PERFORMANCE_AUDIT_SYSTEM.md',
+      'skills/uefn-performance-audit/PACKAGING.md',
+      'skills/uefn-performance-audit/references/EPIC_MEMORY_OPTIMIZATION_KB.md',
+      'skills/uefn-performance-audit/references/TIMING_INSIGHTS_SYSTEM.md',
+      'skills/uefn-performance-audit/references/DOC_COVERAGE.json',
+      'skills/uefn-performance-audit/references/RESULTS_CONTRACT.md',
+      'skills/island-performance-audit/SKILL.md',
+    ]) {
+      assert.equal(existsSync(join(ROOT, gone)), false, gone);
+    }
+    for (const rel of ['README.md', 'AGENTS.md', 'CLAUDE.md', 'src/server.js', 'scripts/print-mcp-config.mjs']) {
+      const index = read(rel);
+      assert.match(index, /get_skill\('uefn-performance-audit'\)/, rel);
+      assert.doesNotMatch(index, /island-performance-audit/, rel);
+    }
+  });
+
+  it('launch_editor is a registered CLIENT tool wrapping relaunch_editor.ps1', () => {
+    assert.match(serverJs, /server\.tool\(\s*'launch_editor'/);
+    assert.match(serverJs, /client\/relaunch_editor\.ps1/);
+    assert.match(read('scripts/smoke.js'), /'launch_editor'/);
+  });
+
+  it('relaunch_editor applies Epic MCP Editor Preferences after kill', () => {
+    const ps1 = read('client/relaunch_editor.ps1');
+    assert.match(ps1, /epic-mcp-settings\.js/);
+    assert.match(ps1, /EpicMcpUrl/);
+    assert.match(ps1, /after kill, before start/);
+    assert.match(ps1, /EditorPerProjectUserSettings\.ini/);
+  });
+});

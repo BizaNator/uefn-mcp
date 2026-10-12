@@ -1,0 +1,1043 @@
+<#
+.SYNOPSIS
+  Bootstrap uefn-mcp onto a Windows UEFN workstation (clone + npm + CONNECT.md).
+
+.DESCRIPTION
+  One-command installer for testers. Fetches or updates this repo into a stable
+  default path, runs npm install, then:
+
+    * writes the full paste-to-agent brief to <checkout>\CONNECT.md
+      (and <island>\UEFN-MCP-CONNECT.md when -ProjectPath is set)
+    * prints a one-line paste-to-agent that points at that file
+    * when -ProjectPath is set: merge-write <island>/.mcp.json and
+      <island>/.cursor/mcp.json (uefn-mcp stdio + Epic HTTP). The brief
+      says verify those files rather than hand-author. -VerbosePaste
+      dumps the old full brief to the console.
+
+  This file is the script the site should serve as https://uefnmcp.com/install.ps1
+
+    irm https://uefnmcp.com/install.ps1 | iex
+
+  With a project (arms the in-editor relay via client\setup.ps1):
+
+    iex "& { $(irm https://uefnmcp.com/install.ps1) } -ProjectPath C:\GameDev\UEFN\MyIsland"
+
+  When this file is run from an existing checkout, that checkout is used unless
+  -InstallDir is passed. When invoked via irm | iex, the default install dir is
+  %LOCALAPPDATA%\uefn-mcp.
+
+  BizaNator/uefn-mcp is a PRIVATE GitHub repo. This script is public on
+  https://uefnmcp.com/install.ps1, but the checkout still needs GitHub access.
+  Prefer `gh repo clone` for a first checkout. Updates prefer
+  `git fetch origin` + `git merge --ff-only origin/main`. Do NOT run
+  `gh repo sync .` or `gh repo sync <filesystem-path>` -- gh's destination
+  is owner/repo, and BizaNator/uefn-mcp is not a fork (no parent to sync).
+  When git cannot fetch, retry with a `gh auth token` extra header, then
+  `gh repo sync --source owner/repo` from inside the checkout.
+  Otherwise fail with `gh auth login` instructions and do not leave a
+  partial install dir.
+
+  Update an existing box without re-arming a project:
+
+    powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -UpdateOnly
+    npm run update
+
+  Daily scheduled update is OPT-IN only (-RegisterDailyUpdate). Never ONSTART.
+
+  Does not add a second remote mcpServers entry. First hosted call signs in
+  via the system browser (OAuth). HOSTED_MCP_KEY is CI/override only.
+
+.PARAMETER ProjectPath
+  Optional UEFN project root (folder that contains the .uefnproject). When set,
+  client\setup.ps1 is invoked after npm install (existing project-arming path).
+
+.PARAMETER InstallDir
+  Where to clone / update the repo. Default when bootstrapping via irm | iex:
+  %LOCALAPPDATA%\uefn-mcp. Ignored in favor of this script's checkout unless
+  you pass this switch explicitly from a checkout.
+
+.PARAMETER Repo
+  GitHub owner/name for `gh repo clone`. Default: BizaNator/uefn-mcp
+
+.PARAMETER RepoUrl
+  Git remote used only when git credentials already work.
+  Default: https://github.com/BizaNator/uefn-mcp.git
+
+.PARAMETER Branch
+  Branch to check out. Default: main
+
+.PARAMETER HostedMcpUrl
+  Written into the printed mcpServers env. Default: https://uefnmcp.com/mcp
+
+.PARAMETER EpicMcpUrl
+  Official Epic/Valkyrie HTTP MCP URL written as uefn-epic.
+  Default: http://127.0.0.1:8010/mcp (not port 8000). Forwarded to setup.ps1.
+
+.PARAMETER SkipNpm
+  Skip npm install.
+
+.PARAMETER SkipFetch
+  Do not git clone / pull. Use the resolved checkout as-is.
+
+.PARAMETER SkipSetup
+  Do not run client\setup.ps1 even when -ProjectPath is set.
+
+.PARAMETER PipelineRoot
+  Forwarded to client\setup.ps1 when -ProjectPath is set.
+
+.PARAMETER SharedScripts
+  Forwarded to client\setup.ps1 when -ProjectPath is set.
+
+.PARAMETER SharedScriptsRoot
+  Forwarded to client\setup.ps1 when -ProjectPath is set.
+
+.PARAMETER EditorExe
+  Forwarded to client\setup.ps1 when -ProjectPath is set.
+
+.PARAMETER RelayPort
+  Forwarded to client\setup.ps1 when -ProjectPath is set.
+
+.PARAMETER CuPort
+  Forwarded to client\setup.ps1 when -ProjectPath is set.
+
+.PARAMETER SkipTask
+  Forwarded to client\setup.ps1 when -ProjectPath is set. Redundant after VISL-440:
+  setup.ps1 no longer registers UEFN-Watchdog unless you opt in.
+
+.PARAMETER RegisterWatchdog
+  Forwarded to client\setup.ps1. Opt-in crash-recovery scheduled task (every 3 min).
+  Desktop installs should leave this off.
+
+.PARAMETER RegisterStartupTask
+  Same as -RegisterWatchdog (VISL-440 name). Forwarded to client\setup.ps1.
+
+.PARAMETER HeadlessWorker
+  Forwarded to client\setup.ps1 as the watchdog opt-in. Does NOT stamp
+  provision_worker.cmd ONSTART tasks -- those stay /registerstartup on that script.
+
+.PARAMETER UpdateOnly
+  Fast-forward the checkout to origin/<Branch>, npm install only if the lockfile
+  changed, print old/new SHA, then exit. Does not arm a project and does not
+  write CONNECT.md / print the paste-to-agent one-liner unless -ProjectPath
+  is also given.
+
+.PARAMETER RegisterDailyUpdate
+  OPT-IN (VISL-444): create the UEFN-MCP-Update scheduled task (/SC DAILY)
+  that runs this script -UpdateOnly. Desktop default is off. Same bar as
+  VISL-440 -- never created by irm | iex. Never uses the ONSTART trigger.
+
+.PARAMETER VerbosePaste
+  Dump the full mcpServers JSON + paste-to-agent brief to the console
+  (old default). Without this switch, the brief is written to CONNECT.md
+  and stdout is the one-liner that points at that file.
+
+.PARAMETER Agents
+  Which desktop agents to register. Default: claude and cursor, plus codex
+  when codex is on PATH. Pass an explicit list to override, for example
+  -Agents claude,cursor,codex. Codex registration runs
+  codex mcp add uefn-mcp --env HOSTED_MCP_URL=... --env UEFN_PROJECT_PATH=... -- node index.js
+  and, if that command is missing or fails, merge-writes [mcp_servers.uefn-mcp]
+  into ~/.codex/config.toml without removing other entries.
+
+.EXAMPLE
+  irm https://uefnmcp.com/install.ps1 | iex
+
+.EXAMPLE
+  powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -ProjectPath C:\GameDev\UEFN\MyIsland
+#>
+[CmdletBinding(SupportsShouldProcess = $true)]
+param(
+  [string]$ProjectPath,
+  [string]$InstallDir,
+  [string]$Repo = 'BizaNator/uefn-mcp',
+  [string]$RepoUrl = 'https://github.com/BizaNator/uefn-mcp.git',
+  [string]$Branch = 'main',
+  [string]$HostedMcpUrl = 'https://uefnmcp.com/mcp',
+  [string]$EpicMcpUrl = 'http://127.0.0.1:8010/mcp',
+  [switch]$SkipNpm,
+  [switch]$SkipFetch,
+  [switch]$SkipSetup,
+  [string]$PipelineRoot,
+  [switch]$SharedScripts,
+  [string]$SharedScriptsRoot,
+  [string]$EditorExe,
+  [int]$RelayPort,
+  [int]$CuPort,
+  [switch]$SkipTask,
+  [switch]$RegisterWatchdog,
+  [switch]$RegisterStartupTask,
+  [switch]$HeadlessWorker,
+  [switch]$UpdateOnly,
+  [switch]$RegisterDailyUpdate,
+  [switch]$VerbosePaste,
+  [string[]]$Agents
+)
+
+$ErrorActionPreference = 'Stop'
+
+# ---------------------------------------------------------------------------
+# logging
+# ---------------------------------------------------------------------------
+$script:step = 0
+function Step([string]$msg) { $script:step++; Write-Host ("`n[{0}] {1}" -f $script:step, $msg) -ForegroundColor Cyan }
+function Ok([string]$msg)    { Write-Host ("    OK   {0}" -f $msg) -ForegroundColor Green }
+function Info([string]$msg)  { Write-Host ("    ..   {0}" -f $msg) -ForegroundColor Gray }
+function Warn([string]$msg)  { Write-Host ("    WARN {0}" -f $msg) -ForegroundColor Yellow }
+function Fail([string]$msg)  { Write-Host ("    FAIL {0}" -f $msg) -ForegroundColor Red }
+
+function Get-DefaultInstallDir {
+  if ($env:LOCALAPPDATA) { return (Join-Path $env:LOCALAPPDATA 'uefn-mcp') }
+  if ($env:USERPROFILE) {
+    return (Join-Path (Join-Path $env:USERPROFILE 'AppData\Local') 'uefn-mcp')
+  }
+  return (Join-Path (Get-Location) 'uefn-mcp')
+}
+
+# $PSCommandPath is empty under `irm | iex`. Do not read MyInvocation inside a
+# function -- that would be the function, not the script file.
+$script:ScriptPath = $PSCommandPath
+if (-not $script:ScriptPath) { $script:ScriptPath = $MyInvocation.MyCommand.Path }
+
+function Get-RunningCheckout {
+  if (-not $script:ScriptPath) { return $null }
+  $here = Split-Path -Parent $script:ScriptPath
+  $index = Join-Path $here 'index.js'
+  $pkg = Join-Path $here 'package.json'
+  if ((Test-Path -LiteralPath $index) -and (Test-Path -LiteralPath $pkg)) { return $here }
+  return $null
+}
+
+function Test-Node18 {
+  $cmd = Get-Command node -ErrorAction SilentlyContinue
+  if (-not $cmd) { return $false }
+  $raw = & node -p "process.versions.node" 2>$null
+  if (-not $raw) { return $false }
+  $major = 0
+  if ($raw -match '^(\d+)') { $major = [int]$Matches[1] }
+  return ($major -ge 18)
+}
+
+function ConvertTo-JsonPath([string]$p) {
+  return ([System.IO.Path]::GetFullPath($p) -replace '\\', '/')
+}
+
+function Write-FallbackMcpConfig {
+  param(
+    [string]$IndexJs,
+    [string]$RepoRoot,
+    [string]$Project,
+    [string]$HostedUrl,
+    [switch]$VerbosePaste
+  )
+  $indexJson = ConvertTo-JsonPath $IndexJs
+  $repoJson = ConvertTo-JsonPath $RepoRoot
+  $envLines = @(
+    '        "HOSTED_MCP_URL": "' + $HostedUrl + '"'
+  )
+  $projectLine = @(
+    'UEFN project path is not set yet.'
+    'STOP. Ask the human once for the absolute path to the folder that contains the .uefnproject (UEFN island). That is NOT an Unreal .uproject. Do not guess. After they answer, continue the numbered steps.'
+  ) -join "`n"
+  $setupCmd = 'powershell -NoProfile -ExecutionPolicy Bypass -File "' + $repoJson + '/client/setup.ps1" -ProjectPath "<absolute path to the folder that contains the .uefnproject>"'
+  $epicUrl = if ($EpicMcpUrl) { $EpicMcpUrl } else { 'http://127.0.0.1:8010/mcp' }
+  if ($Project) {
+    $projJson = ConvertTo-JsonPath $Project
+    $contentJson = ConvertTo-JsonPath (Join-Path $Project 'Content')
+    $verseJson = ConvertTo-JsonPath (Join-Path $Project 'Content\Verse')
+    $projName = Split-Path -Leaf ($Project.TrimEnd('\', '/'))
+    $envLines += '        "UEFN_PROJECT_PATH": "' + $projJson + '"'
+    $envLines += '        "UEFN_CONTENT_ROOT": "' + $contentJson + '"'
+    $envLines += '        "UEFN_PROJECT_ROOT": "' + $verseJson + '"'
+    $envLines += '        "UEFN_PROJECT_NAME": "' + $projName + '"'
+    $digestHint = '%LOCALAPPDATA%/UnrealEditorFortnite/Saved/VerseProject/' + $projName
+    if ($env:LOCALAPPDATA) {
+      $digestJson = ConvertTo-JsonPath (Join-Path $env:LOCALAPPDATA "UnrealEditorFortnite\Saved\VerseProject\$projName")
+      $envLines += '        "UEFN_DIGEST_DIR": "' + $digestJson + '"'
+      $digestHint = $digestJson
+    }
+    $projectLine = @(
+      'Installer --project path: ' + $projJson
+      'Use that path after the human confirms it is the folder that contains the .uefnproject (UEFN island, NOT an Unreal .uproject).'
+      'Epic-enforced authored / import root is Content, not the island root: UEFN_CONTENT_ROOT=' + $contentJson + '. Imports outside Content can appear in the editor but fail validation.'
+      'Content/Verse is this product''s Verse-source convention (UEFN_PROJECT_ROOT), not an Epic requirement. Do not treat Verse as the project root. Do not import assets into the Verse folder -- props/UMG/uassets belong elsewhere under Content.'
+      'Pin local digest discovery to this island: UEFN_PROJECT_NAME=' + $projName + ' and UEFN_DIGEST_DIR=' + $digestHint + '. Override UEFN_DIGEST_DIR only if this editor''s Saved\VerseProject is not under this machine''s LocalAppData.'
+    ) -join "`n"
+    $setupCmd = 'powershell -NoProfile -ExecutionPolicy Bypass -File "' + $repoJson + '/client/setup.ps1" -ProjectPath "' + $projJson + '"'
+  } else {
+    $projectLine = @(
+      $projectLine
+      'After the island path is known, also set UEFN_CONTENT_ROOT to that folder''s Content (Epic-enforced authored / import root -- never the island root), UEFN_PROJECT_NAME to that folder''s basename, and UEFN_DIGEST_DIR to %LOCALAPPDATA%/UnrealEditorFortnite/Saved/VerseProject/<name>. Override UEFN_DIGEST_DIR only if the editor uses a custom LocalAppData. UEFN_PROJECT_ROOT defaults to Content/Verse -- a Biloxi/uefn-mcp Verse-source convention, not an Epic layout. Do not import assets into Verse.'
+    ) -join "`n"
+  }
+  $codexAdd = 'codex mcp add uefn-mcp --env HOSTED_MCP_URL=' + $HostedUrl
+  if ($Project) {
+    $codexAdd += ' --env UEFN_PROJECT_PATH=' + (ConvertTo-JsonPath $Project)
+  }
+  $codexAdd += ' -- node ' + $indexJson
+  $codexLine = '   - Codex: ' + $codexAdd + '. If that command is missing or fails, merge-write ~/.codex/config.toml [mcp_servers.uefn-mcp] and [mcp_servers.uefn-mcp.env]. Do not remove other entries. Do not add a second remote server for https://uefnmcp.com/mcp.'
+  # Build JSON and the paste brief with single-quoted / concatenated lines.
+  # Expandable here-strings (@") plus embedded ASCII quotes break Windows
+  # PowerShell 5.1 parse (cascade: missing terminator at Default checkout).
+  $json = @(
+    '{',
+    '  "mcpServers": {',
+    '    "uefn-mcp": {',
+    '      "command": "node",',
+    '      "args": ["' + $indexJson + '"],',
+    '      "env": {',
+    ($envLines -join ",`n"),
+    '      }',
+    '    },',
+    '    "uefn-epic": {',
+    '      "type": "http",',
+    '      "url": "' + $epicUrl + '"',
+    '    }',
+    '  }',
+    '}'
+  ) -join "`n"
+  $wroteIsland = $false
+  if ($Project) {
+    $islandMcp = Join-Path $Project '.mcp.json'
+    if (Test-Path -LiteralPath $islandMcp) { $wroteIsland = $true }
+  }
+  $configStep = if ($wroteIsland) {
+    @(
+      '2. Setup already wrote <island>/.mcp.json and <island>/.cursor/mcp.json. VERIFY those files (do not hand-author JSON from scratch):'
+      '   - uefn-mcp stdio with UEFN_PROJECT_PATH, UEFN_CONTENT_ROOT, UEFN_PROJECT_ROOT, UEFN_PROJECT_NAME, UEFN_DIGEST_DIR, HOSTED_MCP_URL.'
+      '   - uefn-epic type http -> ' + $epicUrl + ' (not hosted; not uefnmcp.com).'
+      '   Claude Code: project-root .mcp.json. Cursor: .cursor/mcp.json (same JSON).'
+      $codexLine
+    ) -join "`n"
+  } else {
+    @(
+      '2. Write the mcpServers JSON at the bottom of this brief (fill UEFN_PROJECT_PATH, UEFN_CONTENT_ROOT, UEFN_PROJECT_ROOT, UEFN_PROJECT_NAME, and UEFN_DIGEST_DIR once the island path is known), or re-run setup.ps1 so the installer writes it:'
+      '   - Claude Code: project-root .mcp.json, or ``claude mcp add`` equivalent with the same env.'
+      '   - Cursor: .cursor/mcp.json (same JSON). Setup writes both files when a project is selected.'
+      $codexLine
+    ) -join "`n"
+  }
+  $jsonHeading = if ($wroteIsland) {
+    'already written -- verify; do not look for a separate installer printout'
+  } else {
+    'complete -- write this; do not look for a separate installer printout'
+  }
+  $brief = @(
+    'Finish wiring uefn-mcp on this Windows UEFN workstation. This brief is self-contained -- follow it. Do not invent parallel seat onboard flows, do not load an onboard-uefn-seat skill, and do not guess paths. Stick to uefn-mcp setup / doctor.',
+    '',
+    ('Checkout: ' + $repoJson),
+    ('Stdio entry: ' + $indexJson),
+    $projectLine,
+    '',
+    'Rules:',
+    '- ONE stdio server (uefn-mcp in the JSON below) plus the official Epic HTTP peer (uefn-epic). Do NOT add a second remote server for https://uefnmcp.com/mcp.',
+    '- Codex uses that same stdio server (codex mcp add, or [mcp_servers.uefn-mcp] in ~/.codex/config.toml). Do NOT add a second remote server for https://uefnmcp.com/mcp.',
+    ('- OAuth-first: HOSTED_MCP_URL is ' + $HostedUrl + '. First hosted call opens the system browser (OAuth). Do not set HOSTED_MCP_KEY unless this is CI.'),
+    '- UEFN_PROJECT_PATH = the island folder (contains .uefnproject). UEFN_CONTENT_ROOT = that folder''s Content -- the Epic-enforced authored / import root. Never treat the island root as the place to drop imported assets.',
+    '- UEFN_PROJECT_ROOT defaults to Content/Verse (or Plugins/<Plugin>/Content/Verse). That subfolder is a Biloxi/uefn-mcp Verse-source convention, not an Epic requirement. Do not treat Verse as the project root. Do not import assets into the Verse folder -- props/UMG/uassets belong elsewhere under Content.',
+    '- UEFN_PROJECT_NAME = that folder''s basename. UEFN_DIGEST_DIR = %LOCALAPPDATA%/UnrealEditorFortnite/Saved/VerseProject/<name> so BuiltIn + Assets digests pin to this island, not the first folder under Saved\VerseProject. Override UEFN_DIGEST_DIR if the editor uses a custom LocalAppData.',
+    ('- Epic HTTP URL defaults to ' + $epicUrl + ' (not port 8000 -- that port is a common squat). Setup merge-writes EditorPerProjectUserSettings.ini ServerPortNumber/ServerUrlPath to match. -ModelContextProtocolPort does not work.'),
+    '',
+    'Do this, in order:',
+    '1. Project path: if missing, STOP and ask once for the absolute path to the folder that contains the .uefnproject (UEFN, not Unreal .uproject). If a path is printed above, confirm it, then continue. Do not invent a path.',
+    $configStep,
+    '3. After the project path is known, arm the in-editor Python relay + CU bridge (and let setup merge-write .mcp.json if it has not already):',
+    ('   ' + $setupCmd),
+    '4. Call launch_editor to open that same project in UEFN so Python + relay arm on launch; do not wait for a human.',
+    '5. Verify with the client_status tool, then a hosted search (search_hosted_kb). The first hosted call opens the browser for OAuth -- that is expected. Optional: npm run doctor -- -ProjectPath <project>.',
+    '',
+    ('----- mcpServers JSON (' + $jsonHeading + ') -----'),
+    $json,
+    '----- end mcpServers JSON -----'
+  ) -join "`n"
+  $connectPath = Join-Path $RepoRoot 'CONNECT.md'
+  [System.IO.File]::WriteAllText($connectPath, ($brief + "`n"))
+  if ($wroteIsland) {
+    Write-Host ('Wrote ' + (Join-Path $Project '.mcp.json'))
+    Write-Host ('Wrote ' + (Join-Path $Project '.cursor\mcp.json'))
+  }
+  Write-Host ('Wrote ' + $connectPath)
+  if ($Project -and (Test-Path -LiteralPath $Project)) {
+    $islandConnect = Join-Path $Project 'UEFN-MCP-CONNECT.md'
+    [System.IO.File]::WriteAllText($islandConnect, ($brief + "`n"))
+    Write-Host ('Wrote ' + $islandConnect)
+  }
+  $oneLiner = 'Read ' + $connectPath + ' and configure UEFN-MCP according to those instructions.'
+  Write-Host ''
+  Write-Host $oneLiner -ForegroundColor Magenta
+  if ($VerbosePaste) {
+    Write-Host '======== mcpServers JSON (stdio uefn-mcp + Epic HTTP peer -- paste into Cursor / Claude / Codex) ========' -ForegroundColor Magenta
+    Write-Host $json
+    Write-Host '======== paste-to-agent (copy into Cursor / Claude / Codex) ========' -ForegroundColor Magenta
+    Write-Host $brief
+    Write-Host '======== end ========' -ForegroundColor Magenta
+  }
+}
+
+function Get-DefaultAgentList {
+  # Comma-separated so a one-name result is not unwrapped by the pipeline.
+  $list = 'claude,cursor'
+  if (Get-Command codex -ErrorAction SilentlyContinue) { $list += ',codex' }
+  return $list
+}
+
+function Expand-AgentTokens {
+  param([string[]]$Requested)
+  $known = @('claude', 'cursor', 'codex')
+  $seen = @{}
+  $out = New-Object System.Collections.Generic.List[string]
+  foreach ($raw in $Requested) {
+    foreach ($part in ($raw -split ',')) {
+      $name = $part.Trim().ToLowerInvariant()
+      if (-not $name) { continue }
+      if ($known -notcontains $name) {
+        Warn ('unknown -Agents value ignored: ' + $name)
+        continue
+      }
+      if (-not $seen.ContainsKey($name)) {
+        $seen[$name] = $true
+        $out.Add($name)
+      }
+    }
+  }
+  return ($out -join ',')
+}
+
+function Register-CodexStdioServer {
+  param(
+    [string]$IndexJs,
+    [string]$HostedUrl,
+    [string]$Project,
+    [string]$RepoRoot
+  )
+  if ($WhatIfPreference) {
+    Info '(WhatIf) would register Codex stdio server uefn-mcp'
+    return
+  }
+  $added = $false
+  if (Get-Command codex -ErrorAction SilentlyContinue) {
+    $codexArgs = @('mcp', 'add', 'uefn-mcp', '--env', ('HOSTED_MCP_URL=' + $HostedUrl))
+    if ($Project) {
+      $codexArgs += @('--env', ('UEFN_PROJECT_PATH=' + (ConvertTo-JsonPath $Project)))
+    }
+    $codexArgs += @('--', 'node', (ConvertTo-JsonPath $IndexJs))
+    Info ('codex ' + ($codexArgs -join ' '))
+    $prev = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+      & codex @codexArgs
+      if ($LASTEXITCODE -eq 0) {
+        $added = $true
+        Ok 'registered uefn-mcp with codex mcp add'
+      } else {
+        Warn ('codex mcp add exited ' + $LASTEXITCODE + ' -- merge-writing config.toml')
+      }
+    } finally {
+      $ErrorActionPreference = $prev
+    }
+  } else {
+    Info 'codex not on PATH -- merge-writing ~/.codex/config.toml'
+  }
+  if ($added) { return }
+  $merger = Join-Path $RepoRoot 'scripts\merge-codex-mcp.mjs'
+  if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
+    Warn 'node not on PATH -- could not merge-write Codex config.toml'
+    return
+  }
+  if (-not (Test-Path -LiteralPath $merger)) {
+    Warn ('missing ' + $merger)
+    return
+  }
+  $mergeArgs = @($merger, '--index', $IndexJs, '--hosted-url', $HostedUrl)
+  if ($Project) { $mergeArgs += @('--project', $Project) }
+  $prev = $ErrorActionPreference
+  $ErrorActionPreference = 'Continue'
+  try {
+    & node @mergeArgs
+    if ($LASTEXITCODE -eq 0) { Ok 'merge-wrote [mcp_servers.uefn-mcp] in Codex config.toml' }
+    else { Warn ('merge-codex-mcp.mjs exited ' + $LASTEXITCODE) }
+  } finally {
+    $ErrorActionPreference = $prev
+  }
+}
+
+function Invoke-Git {
+  param([string[]]$GitArgs)
+  $prev = $ErrorActionPreference
+  $ErrorActionPreference = 'Continue'
+  try {
+    & git @GitArgs
+    return $LASTEXITCODE
+  } finally {
+    $ErrorActionPreference = $prev
+  }
+}
+
+function Invoke-Gh {
+  param([string[]]$GhArgs)
+  $prev = $ErrorActionPreference
+  $ErrorActionPreference = 'Continue'
+  try {
+    & gh @GhArgs
+    return $LASTEXITCODE
+  } finally {
+    $ErrorActionPreference = $prev
+  }
+}
+
+function Get-RepoSlug {
+  if ($Repo -and ($Repo -match '^[^/]+/[^/]+$')) { return $Repo }
+  if ($RepoUrl -match 'github\.com[:/]([^/]+)/([^/]+?)(?:\.git)?/?$') {
+    return ($Matches[1] + '/' + ($Matches[2] -replace '\.git$', ''))
+  }
+  return 'BizaNator/uefn-mcp'
+}
+
+function Test-ValidCheckout([string]$Dir) {
+  if (-not $Dir) { return $false }
+  return (Test-Path -LiteralPath (Join-Path $Dir 'index.js')) -and (Test-Path -LiteralPath (Join-Path $Dir 'package.json'))
+}
+
+function Test-GhAuthenticated {
+  if (-not (Get-Command gh -ErrorAction SilentlyContinue)) { return $false }
+  $prev = $ErrorActionPreference
+  $ErrorActionPreference = 'Continue'
+  try {
+    & gh auth status 2>&1 | Out-Null
+    return ($LASTEXITCODE -eq 0)
+  } finally {
+    $ErrorActionPreference = $prev
+  }
+}
+
+function Test-GitCanFetch {
+  param(
+    [string]$Url,
+    [string]$RepoDir
+  )
+  if (-not (Get-Command git -ErrorAction SilentlyContinue)) { return $false }
+  $prev = $ErrorActionPreference
+  $prevPrompt = $env:GIT_TERMINAL_PROMPT
+  $ErrorActionPreference = 'Continue'
+  $env:GIT_TERMINAL_PROMPT = '0'
+  try {
+    if ($RepoDir) {
+      & git -C $RepoDir ls-remote --heads origin 2>&1 | Out-Null
+    } else {
+      & git ls-remote --heads $Url 2>&1 | Out-Null
+    }
+    return ($LASTEXITCODE -eq 0)
+  } finally {
+    $ErrorActionPreference = $prev
+    if ($null -eq $prevPrompt) {
+      Remove-Item Env:GIT_TERMINAL_PROMPT -ErrorAction SilentlyContinue
+    } else {
+      $env:GIT_TERMINAL_PROMPT = $prevPrompt
+    }
+  }
+}
+
+function Get-PrivateRepoAuthError {
+  $slug = Get-RepoSlug
+  return @(
+    "BizaNator/uefn-mcp is a private GitHub repo. https://uefnmcp.com/install.ps1 is public, but this box still needs GitHub access to clone $slug.",
+    '',
+    '  1. Install GitHub CLI (https://cli.github.com/) if needed:  winget install GitHub.cli',
+    '  2. Sign in:  gh auth login',
+    "     GitHub.com -> HTTPS -> login with a browser, using an account that can read $slug",
+    '  3. Re-run:  irm https://uefnmcp.com/install.ps1 | iex',
+    '',
+    'Or configure Git Credential Manager so this already works, then re-run:',
+    "  git ls-remote https://github.com/$slug.git"
+  ) -join "`n"
+}
+
+function Remove-PartialCheckout {
+  param(
+    [string]$Dir,
+    [string]$OAuthBackup
+  )
+  if ($Dir -and (Test-Path -LiteralPath $Dir) -and -not (Test-ValidCheckout $Dir)) {
+    Remove-Item -LiteralPath $Dir -Recurse -Force -ErrorAction SilentlyContinue
+    Info "removed incomplete checkout $Dir"
+  }
+  if ($OAuthBackup -and (Test-Path -LiteralPath $OAuthBackup)) {
+    $oauthDestDir = $Dir
+    if (-not $oauthDestDir) { return }
+    if (-not (Test-Path -LiteralPath $oauthDestDir)) {
+      New-Item -ItemType Directory -Force -Path $oauthDestDir | Out-Null
+    }
+    Copy-Item -LiteralPath $OAuthBackup -Destination (Join-Path $oauthDestDir 'hosted-mcp-oauth.json') -Force
+    Info 'restored hosted-mcp-oauth.json'
+  }
+}
+
+function Move-CloneIntoPlace {
+  param(
+    [string]$TempDir,
+    [string]$DestDir,
+    [string]$OAuthBackup
+  )
+  $destParent = Split-Path -Parent $DestDir
+  if ($destParent -and -not (Test-Path -LiteralPath $destParent)) {
+    New-Item -ItemType Directory -Force -Path $destParent | Out-Null
+  }
+  if (Test-Path -LiteralPath $DestDir) {
+    $leftover = @(Get-ChildItem -LiteralPath $DestDir -Force)
+    if ($leftover.Count -eq 0) {
+      Remove-Item -LiteralPath $DestDir -Force
+    } else {
+      throw "Refusing to overwrite non-empty $DestDir after clone"
+    }
+  }
+  Move-Item -LiteralPath $TempDir -Destination $DestDir
+  if ($OAuthBackup -and (Test-Path -LiteralPath $OAuthBackup)) {
+    Copy-Item -LiteralPath $OAuthBackup -Destination (Join-Path $DestDir 'hosted-mcp-oauth.json') -Force
+    Ok 'restored hosted-mcp-oauth.json'
+  }
+}
+
+function Invoke-ClonePrivateRepo {
+  param(
+    [string]$DestDir,
+    [string]$OAuthBackup
+  )
+  $slug = Get-RepoSlug
+  $tmp = Join-Path $env:TEMP ('uefn-mcp-clone-' + [guid]::NewGuid().ToString())
+  $cloned = $false
+  try {
+    if (Test-GhAuthenticated) {
+      Info "gh repo clone $slug (gh is authenticated)"
+      $code = Invoke-Gh @('repo', 'clone', $slug, $tmp, '--', '--branch', $Branch, '--single-branch')
+      if ($code -eq 0 -and (Test-ValidCheckout $tmp)) {
+        $cloned = $true
+      } else {
+        Warn "gh repo clone exited $code"
+        if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }
+      }
+    } else {
+      Info 'gh not installed or not logged in (gh auth status) -- will try git if credentials already work'
+    }
+
+    if (-not $cloned) {
+      if (Test-GitCanFetch -Url $RepoUrl) {
+        Info "git clone $RepoUrl (credentials already work)"
+        $code = Invoke-Git @('clone', '--branch', $Branch, '--single-branch', $RepoUrl, $tmp)
+        if ($code -eq 0 -and (Test-ValidCheckout $tmp)) {
+          $cloned = $true
+        } else {
+          Warn "git clone exited $code"
+        }
+      } else {
+        Info 'git cannot reach the private repo (no stored credentials)'
+      }
+    }
+
+    if (-not $cloned) {
+      if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }
+      Remove-PartialCheckout -Dir $DestDir -OAuthBackup $OAuthBackup
+      throw (Get-PrivateRepoAuthError)
+    }
+
+    Move-CloneIntoPlace -TempDir $tmp -DestDir $DestDir -OAuthBackup $OAuthBackup
+    Ok "cloned $slug -> $DestDir"
+  } catch {
+    if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }
+    if (-not (Test-ValidCheckout $DestDir)) {
+      Remove-PartialCheckout -Dir $DestDir -OAuthBackup $OAuthBackup
+    }
+    throw
+  }
+}
+
+function Get-HeadSha([string]$Dir) {
+  $prev = $ErrorActionPreference
+  $ErrorActionPreference = 'Continue'
+  try {
+    $sha = & git -C $Dir rev-parse --short HEAD 2>$null
+    if ($LASTEXITCODE -eq 0 -and $sha) { return ([string]$sha).Trim() }
+    return $null
+  } finally {
+    $ErrorActionPreference = $prev
+  }
+}
+
+function Get-LockHash([string]$Dir) {
+  $lock = Join-Path $Dir 'package-lock.json'
+  if (-not (Test-Path -LiteralPath $lock)) { return $null }
+  return (Get-FileHash -LiteralPath $lock -Algorithm SHA256).Hash
+}
+
+function Invoke-GitFetchOrigin {
+  param([string]$Dir)
+  $slug = Get-RepoSlug
+  Info "git fetch origin $Branch"
+  $code = Invoke-Git @('-C', $Dir, 'fetch', 'origin', $Branch)
+  if ($code -eq 0) { return $true }
+
+  if (Test-GhAuthenticated) {
+    Info 'git fetch failed -- retrying with gh auth token (not gh repo sync . / path)'
+    $prev = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    $token = $null
+    try { $token = (& gh auth token 2>$null) } finally { $ErrorActionPreference = $prev }
+    $token = if ($token) { ([string]$token).Trim() } else { $null }
+    if ($token) {
+      $prevPrompt = $env:GIT_TERMINAL_PROMPT
+      $env:GIT_TERMINAL_PROMPT = '0'
+      try {
+        $code = Invoke-Git @('-C', $Dir, '-c', ("http.extraHeader=AUTHORIZATION: bearer " + $token), 'fetch', 'origin', $Branch)
+      } finally {
+        if ($null -eq $prevPrompt) {
+          Remove-Item Env:GIT_TERMINAL_PROMPT -ErrorAction SilentlyContinue
+        } else {
+          $env:GIT_TERMINAL_PROMPT = $prevPrompt
+        }
+      }
+      if ($code -eq 0) { return $true }
+    }
+    Info ("gh repo sync --source {0} --branch {1} (cwd={2}; never pass . or a filesystem path -- destination must be owner/repo)" -f $slug, $Branch, $Dir)
+    Push-Location $Dir
+    try {
+      $code = Invoke-Gh @('repo', 'sync', '--source', $slug, '--branch', $Branch)
+    } finally {
+      Pop-Location
+    }
+    if ($code -eq 0) { return $true }
+    Warn "gh repo sync --source returned $code"
+  }
+
+  Info "neither git nor gh could fetch $slug"
+  return $false
+}
+
+function Invoke-UpdatePrivateRepo {
+  param([string]$Dir)
+  $oldSha = Get-HeadSha $Dir
+  $oldLock = Get-LockHash $Dir
+  $script:UpdatedFromSha = $oldSha
+  if (-not (Invoke-GitFetchOrigin -Dir $Dir)) {
+    return $false
+  }
+  Info "git merge --ff-only origin/$Branch"
+  $code = Invoke-Git @('-C', $Dir, 'merge', '--ff-only', "origin/$Branch")
+  $newSha = Get-HeadSha $Dir
+  $script:UpdatedToSha = $newSha
+  if ($code -eq 0) {
+    Ok ("updated {0} {1} -> {2} ({3})" -f $Dir, $oldSha, $newSha, $Branch)
+    $newLock = Get-LockHash $Dir
+    $script:LockfileChanged = ($oldLock -and $newLock -and ($oldLock -ne $newLock))
+    return $true
+  }
+  Warn "git merge --ff-only returned $code -- leaving the checkout as-is (local commits/changes)"
+  Info 'Do not run  gh repo sync .  -- that destination is invalid (needs owner/repo). Prefer git fetch + ff-only.'
+  return $true
+}
+
+function Register-DailyUpdateTask {
+  param([string]$Dir)
+  $ps1 = Join-Path $Dir 'install.ps1'
+  if (-not (Test-Path -LiteralPath $ps1)) {
+    Warn "cannot register UEFN-MCP-Update -- missing $ps1"
+    return
+  }
+  $tr = 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "' + $ps1 + '" -UpdateOnly'
+  if ($PSCmdlet.ShouldProcess('UEFN-MCP-Update', 'schtasks create /DAILY')) {
+    & schtasks /Create /TN "UEFN-MCP-Update" /TR $tr /SC DAILY /ST 03:00 /RL LIMITED /F
+    if ($LASTEXITCODE -eq 0) { Ok 'scheduled task UEFN-MCP-Update (daily 03:00, -UpdateOnly)' }
+    else { Warn "schtasks returned $LASTEXITCODE -- daily update task not created" }
+  } else {
+    Info '(WhatIf) would create the daily update task (VISL-444 opt-in; never the ONSTART trigger)'
+  }
+}
+
+# irm | iex cannot pass -ProjectPath; honor the same env setup.ps1 / MCP use.
+if (-not $ProjectPath) { $ProjectPath = $env:UEFN_PROJECT_PATH }
+
+$installDirExplicit = $PSBoundParameters.ContainsKey('InstallDir') -and [string]::IsNullOrWhiteSpace($InstallDir) -eq $false
+$checkout = Get-RunningCheckout
+if (-not $InstallDir) { $InstallDir = Get-DefaultInstallDir }
+
+if ($checkout -and -not $installDirExplicit) {
+  $RepoRoot = $checkout
+  $bootstrapping = $false
+} else {
+  $RepoRoot = $InstallDir
+  $bootstrapping = $true
+}
+
+$script:RepoSlug = Get-RepoSlug
+$script:UpdatedFromSha = $null
+$script:UpdatedToSha = $null
+$script:LockfileChanged = $null
+
+if ($UpdateOnly) {
+  Write-Host '=== uefn-mcp client update ===' -ForegroundColor Magenta
+} else {
+  Write-Host '=== uefn-mcp workstation bootstrap ===' -ForegroundColor Magenta
+}
+Info ("install dir : {0}" -f $RepoRoot)
+Info ("repo        : {0} (private GitHub)" -f $script:RepoSlug)
+Info ("branch      : {0}" -f $Branch)
+Info ("hosted url  : {0}" -f $HostedMcpUrl)
+Info ("epic url    : {0}" -f $EpicMcpUrl)
+if ($ProjectPath) { Info ("project     : {0}" -f $ProjectPath) }
+if ($UpdateOnly) { Info 'mode        : UpdateOnly (no project arm unless -ProjectPath)' }
+elseif ($checkout -and -not $installDirExplicit) {
+  Info 'mode        : existing checkout (pass -InstallDir to clone elsewhere)'
+} else {
+  Info 'mode        : fetch/update into the default install path'
+}
+
+# ---------------------------------------------------------------------------
+# prereqs
+# ---------------------------------------------------------------------------
+Step 'Check Node 18+ and GitHub access'
+
+if (-not (Test-Node18)) {
+  Fail 'Node.js 18+ is required (node not on PATH, or version < 18).'
+  throw 'Install Node.js 18 or later, then re-run.'
+}
+Ok ("node {0}" -f (& node -p "process.versions.node"))
+
+$needFetch = -not $SkipFetch
+if ($needFetch) {
+  $ghOk = Test-GhAuthenticated
+  $gitOk = [bool](Get-Command git -ErrorAction SilentlyContinue)
+  if ($ghOk) {
+    Ok 'gh authenticated (clone via gh; updates prefer git fetch + ff-only)'
+  } elseif (Get-Command gh -ErrorAction SilentlyContinue) {
+    Warn 'gh is installed but not logged in (gh auth status failed)'
+  } else {
+    Info 'gh not on PATH -- install GitHub CLI for the smoothest private-repo clone'
+  }
+  if ($gitOk) { Ok 'git on PATH' }
+  if (-not $ghOk -and -not $gitOk) {
+    Fail 'Need GitHub CLI (gh auth login) or Git with credentials for the private repo.'
+    throw (Get-PrivateRepoAuthError)
+  }
+} else {
+  Info 'fetch skipped -- GitHub access not required for this run'
+}
+
+# ---------------------------------------------------------------------------
+# fetch / update
+# ---------------------------------------------------------------------------
+Step 'Fetch or update the uefn-mcp checkout'
+
+if ($SkipFetch) {
+  Info 'skipped (-SkipFetch)'
+} elseif (-not $bootstrapping) {
+  $gitDir = Join-Path $RepoRoot '.git'
+  if (Test-Path -LiteralPath $gitDir) {
+    if ($PSCmdlet.ShouldProcess($RepoRoot, "update $RepoRoot ($script:RepoSlug)")) {
+      if (-not (Invoke-UpdatePrivateRepo -Dir $RepoRoot)) {
+        if (Test-ValidCheckout $RepoRoot) {
+          Warn 'could not reach the private repo to update -- using the files already here'
+          Warn 'run  gh auth login  then re-run this installer to update'
+        } else {
+          throw (Get-PrivateRepoAuthError)
+        }
+      }
+    } else {
+      Info "(WhatIf) would git fetch origin + merge --ff-only in $RepoRoot"
+    }
+  } else {
+    Info "checkout has no .git -- using files in $RepoRoot as-is"
+  }
+} else {
+  $gitDir = Join-Path $RepoRoot '.git'
+  if (Test-Path -LiteralPath $gitDir) {
+    if ($PSCmdlet.ShouldProcess($RepoRoot, "update $RepoRoot ($script:RepoSlug)")) {
+      if (-not (Invoke-UpdatePrivateRepo -Dir $RepoRoot)) {
+        if (Test-ValidCheckout $RepoRoot) {
+          Warn 'could not reach the private repo to update -- using the files already here'
+          Warn 'run  gh auth login  then re-run this installer to update'
+        } else {
+          Remove-PartialCheckout -Dir $RepoRoot
+          throw (Get-PrivateRepoAuthError)
+        }
+      }
+    } else {
+      Info "(WhatIf) would git fetch origin + merge --ff-only in $RepoRoot"
+    }
+  } else {
+    $parent = Split-Path -Parent $RepoRoot
+    if ($parent -and -not (Test-Path -LiteralPath $parent)) {
+      if ($PSCmdlet.ShouldProcess($parent, 'create parent directory')) {
+        New-Item -ItemType Directory -Force -Path $parent | Out-Null
+      }
+    }
+
+    $oauthName = 'hosted-mcp-oauth.json'
+    $oauthPath = Join-Path $RepoRoot $oauthName
+    $oauthBackup = $null
+    $dirExists = Test-Path -LiteralPath $RepoRoot
+    $extraItems = @()
+    if ($dirExists) {
+      $extraItems = @(Get-ChildItem -LiteralPath $RepoRoot -Force | Where-Object { $_.Name -ne $oauthName })
+    }
+
+    if ($dirExists -and $extraItems.Count -gt 0) {
+      if (Test-ValidCheckout $RepoRoot) {
+        Info "using existing unpacked checkout at $RepoRoot (no .git -- skip clone)"
+      } else {
+        Fail "$RepoRoot is not empty and is not a uefn-mcp checkout."
+        throw "Pass -InstallDir to pick an empty folder, or remove leftover files in $RepoRoot"
+      }
+    } elseif ($PSCmdlet.ShouldProcess($RepoRoot, "gh repo clone $script:RepoSlug (fallback: git)")) {
+      if ($dirExists -and (Test-Path -LiteralPath $oauthPath)) {
+        $oauthBackup = Join-Path $env:TEMP ('uefn-mcp-oauth-' + [guid]::NewGuid().ToString() + '.json')
+        Copy-Item -LiteralPath $oauthPath -Destination $oauthBackup -Force
+        Remove-Item -LiteralPath $oauthPath -Force
+        Info 'set aside existing hosted-mcp-oauth.json for the clone'
+      }
+      if ($dirExists) {
+        $still = @(Get-ChildItem -LiteralPath $RepoRoot -Force)
+        if ($still.Count -eq 0) {
+          Remove-Item -LiteralPath $RepoRoot -Force
+        }
+      }
+      Invoke-ClonePrivateRepo -DestDir $RepoRoot -OAuthBackup $oauthBackup
+    } else {
+      Info "(WhatIf) would gh repo clone $script:RepoSlug into $RepoRoot (git only if credentials already work)"
+    }
+  }
+}
+
+$indexJs = Join-Path $RepoRoot 'index.js'
+if (-not $WhatIfPreference -and -not (Test-Path -LiteralPath $indexJs)) {
+  throw "index.js missing after fetch: $indexJs"
+}
+
+# ---------------------------------------------------------------------------
+# npm install
+# ---------------------------------------------------------------------------
+Step 'npm install'
+
+$nodeModules = Join-Path $RepoRoot 'node_modules'
+$skipNpmBecauseLock = $UpdateOnly -and (Test-Path -LiteralPath $nodeModules) -and ($script:LockfileChanged -ne $true)
+
+if ($SkipNpm) {
+  Info 'skipped (-SkipNpm)'
+} elseif ($skipNpmBecauseLock) {
+  Info 'package-lock.json unchanged -- skipped npm install'
+} elseif (-not (Get-Command npm -ErrorAction SilentlyContinue)) {
+  Warn "npm not on PATH -- install Node 18+ then run 'npm install' in $RepoRoot"
+} elseif ($PSCmdlet.ShouldProcess($RepoRoot, 'npm install')) {
+  Push-Location $RepoRoot
+  try {
+    $prev = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try { & npm install } finally { $ErrorActionPreference = $prev }
+    if ($LASTEXITCODE -eq 0) { Ok "node deps installed in $RepoRoot" }
+    else { Warn "npm install returned $LASTEXITCODE" }
+  } finally { Pop-Location }
+} else {
+  Info "(WhatIf) would npm install in $RepoRoot"
+}
+
+# ---------------------------------------------------------------------------
+# optional project arming (existing client\setup.ps1 path)
+# ---------------------------------------------------------------------------
+# UpdateOnly does not arm a project unless -ProjectPath is also given.
+if ($ProjectPath -and -not $SkipSetup) {
+  Step 'Arm the UEFN project (client\setup.ps1)'
+  $setup = Join-Path $RepoRoot 'client\setup.ps1'
+  if (-not (Test-Path -LiteralPath $setup)) {
+    Warn "client\setup.ps1 not found at $setup -- skip project arming"
+  } else {
+    $setupArgs = @{
+      ProjectPath = $ProjectPath
+      SkipNpm     = $true
+    }
+    if ($PipelineRoot) { $setupArgs.PipelineRoot = $PipelineRoot }
+    if ($SharedScripts) { $setupArgs.SharedScripts = $true }
+    if ($SharedScriptsRoot) { $setupArgs.SharedScriptsRoot = $SharedScriptsRoot }
+    if ($EditorExe) { $setupArgs.EditorExe = $EditorExe }
+    if ($PSBoundParameters.ContainsKey('RelayPort')) { $setupArgs.RelayPort = $RelayPort }
+    if ($PSBoundParameters.ContainsKey('CuPort')) { $setupArgs.CuPort = $CuPort }
+    if ($SkipTask) { $setupArgs.SkipTask = $true }
+    if ($RegisterWatchdog) { $setupArgs.RegisterWatchdog = $true }
+    if ($RegisterStartupTask) { $setupArgs.RegisterStartupTask = $true }
+    if ($HeadlessWorker) { $setupArgs.HeadlessWorker = $true }
+    if ($EpicMcpUrl) { $setupArgs.EpicMcpUrl = $EpicMcpUrl }
+    if ($WhatIfPreference) { $setupArgs.WhatIf = $true }
+    Info "client\setup.ps1 -ProjectPath $ProjectPath"
+    & $setup @setupArgs
+  }
+} elseif ($ProjectPath -and $SkipSetup) {
+  Step 'Arm the UEFN project (client\setup.ps1)'
+  Info 'skipped (-SkipSetup)'
+}
+
+# ---------------------------------------------------------------------------
+# CONNECT.md + paste-to-agent one-liner (skipped on UpdateOnly unless -ProjectPath)
+# ---------------------------------------------------------------------------
+if ($RegisterDailyUpdate) {
+  Step 'Register daily update task (opt-in VISL-444)'
+  Register-DailyUpdateTask -Dir $RepoRoot
+}
+
+$fromSha = $script:UpdatedFromSha
+$toSha = $script:UpdatedToSha
+if (-not $toSha) { $toSha = Get-HeadSha $RepoRoot }
+if (-not $fromSha) { $fromSha = $toSha }
+Write-Host ''
+Write-Host ("HEAD: {0} -> {1}" -f $fromSha, $toSha) -ForegroundColor Green
+Info 'Do not use: gh repo sync .   (needs owner/repo; this repo is not a fork)'
+Info 'Prefer:     git fetch origin && git merge --ff-only origin/main'
+Info 'Or:         npm run update   /   install.ps1 -UpdateOnly'
+
+if ($UpdateOnly -and -not $ProjectPath) {
+  Write-Host 'UpdateOnly: skipped mcpServers printer and project arming.' -ForegroundColor Gray
+  Write-Host 'Done.' -ForegroundColor Green
+  return
+}
+
+Step 'Write CONNECT.md + paste-to-agent one-liner'
+
+$agentList = ''
+if ($PSBoundParameters.ContainsKey('Agents')) {
+  $agentList = [string](Expand-AgentTokens $Agents)
+  if (-not $agentList) { throw '-Agents resolved to an empty list. Use claude, cursor, and/or codex.' }
+} else {
+  $agentList = [string](Get-DefaultAgentList)
+}
+Info ('Agents: ' + $agentList)
+
+$printer = Join-Path $RepoRoot 'scripts\print-mcp-config.mjs'
+$printed = $false
+if ((Test-Path -LiteralPath $printer) -and (Get-Command node -ErrorAction SilentlyContinue) -and -not $WhatIfPreference) {
+  $printArgs = @($printer, '--index', $indexJs, '--hosted-url', $HostedMcpUrl, '--repo', $RepoRoot, '--epic-url', $EpicMcpUrl, '--agents', $agentList)
+  if ($ProjectPath) { $printArgs += @('--project', $ProjectPath, '--write') }
+  if ($VerbosePaste) { $printArgs += '--verbose' }
+  $prev = $ErrorActionPreference
+  $ErrorActionPreference = 'Continue'
+  try {
+    & node @printArgs
+    if ($LASTEXITCODE -eq 0) { $printed = $true; Ok 'wrote CONNECT.md from scripts/print-mcp-config.mjs' }
+    else { Warn "print-mcp-config.mjs exited $LASTEXITCODE -- using built-in printer" }
+  } finally {
+    $ErrorActionPreference = $prev
+  }
+}
+
+if (-not $printed) {
+  if ($WhatIfPreference -and -not (Test-Path -LiteralPath $indexJs)) {
+    Info "(WhatIf) would write CONNECT.md for $indexJs"
+  } else {
+    Write-FallbackMcpConfig -IndexJs $indexJs -RepoRoot $RepoRoot -Project $ProjectPath -HostedUrl $HostedMcpUrl -VerbosePaste:$VerbosePaste
+  }
+}
+
+if (($agentList -split ',') -contains 'codex') {
+  Step 'Register Codex stdio server'
+  Register-CodexStdioServer -IndexJs $indexJs -HostedUrl $HostedMcpUrl -Project $ProjectPath -RepoRoot $RepoRoot
+}
+
+Write-Host ''
+Write-Host 'ONE stdio server (uefn-mcp) plus Epic HTTP (uefn-epic). Do not add a second mcpServers remote entry for uefnmcp.com.' -ForegroundColor Gray
+Write-Host 'Sign in once: the first hosted call opens the system browser (Discord/OpenAuth).' -ForegroundColor Gray
+Write-Host 'HOSTED_MCP_KEY is a CI/override only -- do not paste it for normal setup.' -ForegroundColor Gray
+Write-Host "Default checkout: $(Get-DefaultInstallDir)" -ForegroundColor Gray
+Write-Host 'Done.' -ForegroundColor Green

@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-plugin-manifest.json",
+  "name": "uefn-mcp",
+  "displayName": "UEFN MCP Local",
+  "version": "1.0.0",
+  "description": "Local UEFN editor driver. Requires install.ps1. Replaces the hosted plugin because the local client already forwards hosted tools.",
+  "author": {
+    "name": "uefn-mcp",
+    "url": "https://uefnmcp.com"
+  },
+  "homepage": "https://uefnmcp.com",
+  "keywords": ["uefn", "fortnite", "verse"],
+  "userConfig": {
+    "index_js": {
+      "type": "string",
+      "title": "index.js path",
+      "description": "Path to the local uefn-mcp stdio entry. Default is the install.ps1 checkout under LocalAppData.",
+      "default": "%LOCALAPPDATA%\\uefn-mcp\\index.js"
+    },
+    "hosted_mcp_url": {
+      "type": "string",
+      "title": "Hosted MCP URL",
+      "description": "Hosted knowledge endpoint the local client forwards to.",
+      "default": "https://uefnmcp.com/mcp"
+    }
+  }
+}

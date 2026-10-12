@@ -1,0 +1,13 @@
+{
+  "name": "uefn-performance-audit",
+  "version": "1.1.0",
+  "manifest_schema_version": 1,
+  "python_minimum": "3.10",
+  "dependencies": "Python standard library; compatible UnrealInsights only for native trace export",
+  "distribution": "self-contained skill folder",
+  "normalized_run_schema": "uefn.performance-audit.run.v1",
+  "history_schema": "uefn.performance-audit.history.v1",
+  "upload_plan_schema": "uefn.performance-audit.upload-plan.v1",
+  "automatic_upload": false,
+  "live_editor_control": false
+}

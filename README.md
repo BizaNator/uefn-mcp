@@ -1,0 +1,571 @@
+# uefn-mcp
+
+**Client-side** [Model Context Protocol](https://modelcontextprotocol.io/) package for Unreal Editor for Fortnite. It runs **on the user's machine** (stdio MCP): Verse compile, editor inject, log triage, local digest SQLite verify, and a local compile worker that polls a broker **outbound**.
+
+Agent onboard: **[AGENTS.md](AGENTS.md)** (Claude: [CLAUDE.md](CLAUDE.md)). Hosted split: BiloxiStudios/VerseIsland `docs/UEFNMCP-SPLIT.md`.
+
+This repo is **not** a Cloudflare Worker and does **not** host Vectorize, metering, or the Verse Island corpus. Those live in **BiloxiStudios/VerseIsland** (`mcp-server`, `uefnmcp-connector`, `vi-site-worker`).
+
+| This repo (UEFN MCP) | Verse Island (hosted) |
+|---|---|
+| On-machine **build / compile / editor** tool | **Knowledge / corpus** product |
+| stdio MCP next to UEFN | Hosted `/mcp` (HTTP) |
+| Local `*.digest.verse` → SQLite (exact existence) | Vectorize + workflows (semantic “how do I”) |
+| `client/` = **local compile farm** (Windows worker) | Broker + site + connector |
+| Outbound only (worker polls, digest upload POSTs) | Accepts jobs / digests / KB queries |
+
+Works with any MCP-compatible client: Claude Code, Claude Desktop, Cursor, etc.
+
+---
+
+## Client vs server map
+
+Every MCP tool, skill, and `client/` script is classified here. **CLIENT** stays in this package. **SERVER** must not be implemented here — this repo ships a thin stub or HTTP client that calls the hosted `/mcp`.
+
+### MCP tools
+
+| Tool | Side | Notes |
+|------|------|--------|
+| `get_verse_errors` | CLIENT | Newest editor-log Verse compile errors |
+| `get_build_status` | CLIENT | Pass/fail + counts |
+| `watch_build` | CLIENT | Tail until next compile finishes |
+| `get_runtime_errors` | CLIENT | LogVerse from editor + Fortnite client |
+| `get_session_diagnostics` | CLIENT | Multi-source playtest triage (Verse, UEFNValidation, session tracker, crashes, disconnects, hitches + stale/age per source) |
+| `get_log_tail` | CLIENT | Raw tail of editor + Fortnite client + local dedicated-server logs. Flags stale files. Cloud DS logs do not land locally. |
+| `compile_project` | CLIENT | Native Verse Workflow Server `:1962` |
+| `compile_check` | CLIENT -> HOSTED | **VISL-484** real compiler verdict with no editor: hosted uefnmcp.com runs Epic verse-lsp in the cloud. `source`, `files[]`, or local `.verse` via `paths[]`. Front end only (no island build). Metered on the uefnmcp account. |
+| `push_verse_changes` | CLIENT | Hot-reload via `:1962` |
+| `run_editor_python` | CLIENT | In-editor `unreal` API via relay |
+| `list_level_actors` `get_actor_details` `get_scene_graph` | CLIENT | Scene inspect |
+| `inspect_verse_editable_reference` | CLIENT | Read-only native `savedActor` binding readback, or custom Verse instance/class/outer-actor evidence. Custom observations do not claim verified binding or runtime behavior. |
+| `author_scene_graph_entities` | CLIENT | **scene** toolset. Scene Graph entities (+ optional prefab) from a JSON spec in the live editor: FindEntities duplicate guard, CreateEntity, AddComponent, SetComponentProperty with GetComponentProperty readback (Epic in-editor MCP `uefn-epic`, `ValkyrieToolset.EntityToolset`). `{"$texture": path}` builds an `Assets_texture` wrapper via the relay; `{"$message": text}` is not settable and lands in `manual_messages`. A material asset is not a value kind (plain `{refPath}` is forwarded as JSON and is untested in a live editor; no `$material` wrapper — Details panel on the instance mesh component, or runtime Verse). Prefab via `SceneGraphScriptSubsystem` (never overwrites; saves only the prefab). `dry_run` touches nothing. Skill: `skills/scene-graph-author`. |
+| `get_selected_actors` `select_actors` `focus_selected` `look_at` | CLIENT | What's picked / frame the shot |
+| `list_device_classes` `place_device` `list_verse_devices` `place_verse_device` `spawn_actor_class` `delete_actor` `delete_actors` | CLIENT | Place Fortnite devices, Verse creative_device (VerseDevice_C via spawn_actor_from_object), lights, cameras; remove |
+| `set_actor_transform` `get_actor_properties` `set_actor_property` `set_actor_properties` | CLIENT | Move and tweak placed actors |
+| `get_viewport_camera` `set_viewport_camera` | CLIENT | Park the editor camera |
+| `get_project_info` `get_level_info` `ping_editor` | CLIENT | Is the editor listening / which island |
+| `check_validation` `save_editor` | CLIENT | Is the island valid / save it |
+| `list_assets` `search_assets` `place_prop` `duplicate_actor` `set_actor_folder` | CLIENT | Browse and place Fortnite props |
+| `get_asset_info` `get_selected_assets` `does_asset_exist` `rename_asset` `duplicate_asset` `delete_asset` `save_asset` | CLIENT | Content Browser library ops |
+| `take_screenshot` | CLIENT | Snap a viewport shot |
+| `share_screenshot` `delete_shared_screenshot` | CLIENT | **scene** toolset. Publish a viewport shot or a local `.png` / `.jpg` / `.jpeg` / `.webp` (at most 10 MB) as a public link (`POST /mcp-api/shares` on the hosted origin). The link is public to anyone who has it and expires. Same OAuth / `uefn_sk_*` `HOSTED_MCP_KEY` as `search_hosted_kb`. No R2 or Cloudflare credentials on the client. `delete_shared_screenshot` removes one share (`DELETE /mcp-api/shares/:id`). Does not return image bytes. |
+| `cu_screenshot` `cu_click` `cu_move` `cu_type` `cu_key` `cu_hotkey` `cu_scroll` `cu_drag` | CLIENT | Desktop CU bridge `:8766` (`uefn_cu_bridge.py`). Stdlib-only (ctypes); no pyautogui. Port listening ≠ usable — check `client_status.cuBridge.usable` / `version` / `stale`. `cu_screenshot` returns a **shot** id and downscales (default `max_edge` 1568); pass `shot` with click/move/scroll/drag coords read from that image. After UpdateOnly, re-run `setup.ps1` and relaunch UEFN so `init_unreal` replaces a stale v1 bridge. Never a hosted skill. |
+| `session_control` | CLIENT | Start / stop / refresh a playtest; includes `teleport_player_to_viewport` |
+| `teleport_player_to_viewport` | CLIENT | Playtest pawn → editor camera (`ValkyrieTeleportPlayerViewport`, Ctrl+Alt+F8) |
+| `ensure_editor_keybinds` | CLIENT | Idempotent write of default session + teleport chords into `EditorKeyBindings.ini` |
+| `launch_editor` | CLIENT | Open the island if UEFN is closed. Wraps `client/relaunch_editor.ps1`. Skips if this project is already armed. A PID is not success — waits for `:1962` / `:8765`. Session 0 uses a one-shot interactive scheduled task. |
+| `epic_update_state` | CLIENT | **epic-update** toolset. Read-only snapshot of why a Fortnite/UEFN update is not installing: processes by executable path, launcher self-update, install records, recent alerts, newest install-helper verification, free disk. Runs `skills/uefn-epic-update-troubleshooting/scripts/Get-EpicUpdateState.ps1`. Stops no process and writes no file. This is the Epic product install, separate from `client_status.update` (this repo's git checkout). Playbook: `get_skill('uefn-epic-update-troubleshooting')`. |
+| `render_device_thumbnail` `capture_device_details_panel` | CLIENT | Capture locally; NAS copy is optional outbound, not required |
+| `search_digest` `get_symbol` `list_members` `list_modules` `validate_symbol` `list_devices` `query_digest_sql` `reindex_digests` | CLIENT | **VISL-277 / VISL-443** local SQLite from this install’s digests. SQL exact / read-only SELECT. `reindex_digests` rebuilds the DB (hash no-op when unchanged). No local embeddings. |
+| `p4` | CLIENT | **VISL-454** read-only Helix `p4` (`info`, `opened`, `where`, `sync-preview` = `p4 sync -n`, `status`). Never submit. Playbook: `get_skill('uefn-p4')`. |
+| `write_project_doc` | CLIENT | **VISL-453** persist a hosted `write_design_doc` markdown pack under `UEFN_CONTENT_ROOT/Docs/<slug>/`. Creates dirs, writes only `.md`, no path escape. Prefer `dryRun`. |
+| `prepare_fab_source` | CLIENT | Fab UEFN Source package path (Epic has no in-editor export). `mode=scan` (default) / `scrub` / `zip`: report `.py`, `Saved/`, `Intermediate/`, non-alphanumeric-underscore segments, paths over 140 chars (including the top-level folder), vague names (`Assets`, `NewFolder`). Zip is one unprotected archive of one complete island (project + plugin + Content); `.py` / `Saved` / `Intermediate` are excluded. Path issues fail-closed (no silent rename). Hosted `verify_verse_calls` hard-gate is **ON by default** (`FAB_ZIP_HARD_GATE.wired`): Verse sources + required `uefn_version`, returns `digest_version`, fail-closes the zip on reject / unknown version / hosted error. Opt out: `UEFN_FAB_ZIP_HARD_GATE=0` / `false` / `off` / `no`. [Epic Fab Source requirements](https://dev.epicgames.com/documentation/fab/en-us/upload-unreal-editor-for-fortnite-source-to-fab). Toolset: `fab`. |
+| `build_performance_audit` | CLIENT | **performance** toolset. Hash and normalize an existing UEFN evidence bundle into `uefn.performance-audit.run.v1`, compare prior normalized runs, render one self-contained interactive HTML report, and emit a deterministic no-network upload plan. Handles publish MemoryTestResults, Project Size, Timing Insights, Spatial Profiler, Memory Snapshot, Primitive Stats, and logs. `dryRun` defaults true. Never captures, uploads, controls UEFN, or changes island content. Playbook: `get_skill('uefn-performance-audit')`. |
+| `client_status` | CLIENT | Setup-skill verification packed as a tool. Includes `update` (behind `origin/main`, VISL-444), `onboarding` (first-run welcome flag under the user profile), `hosted` (in-process call counts + hint — not Cloudflare analytics), and `cuBridge.usable` / `version` / `stale` (a listening `:8766` is not enough). |
+| `complete_onboarding` | CLIENT | Mark first-run welcome done (profile file, not git). Env `UEFN_MCP_ONBOARDING_COMPLETE=1` also skips. Playbook: `get_skill('uefn-welcome')`. |
+| `search_hosted_kb` `call_hosted_mcp` | SERVER client | **VISL-128 / VISL-432** HTTP client. `HOSTED_MCP_URL` defaults to `https://uefnmcp.com/mcp`. Sign in once via the system browser; `HOSTED_MCP_KEY` is a CI/override. |
+| `convert_mesh_to_vcol` | CLIENT | **materials** toolset. MASK/BAKE vcol convert in the live editor (UV+normal split, bake, split-by-color, family MI). Optional CreativeProp wrap: duplicate a BuildingProp, assign vcol mesh + family MI, stamp original atlas colors onto Details pickers AND CP_* A=1. Playbook: `get_skill('uefn-vcol-items')`. |
+| `optimize_audio` | CLIENT | **audio** toolset. Shrink a file before import: stereo to mono, lower sample rate, lower bit depth when the file gets smaller. 16-bit WAV out. `client/audio_convert.py` (soundfile + soxr). `pip install -r client/requirements-audio.txt`. Machine Python, not `run_editor_python`. Playbook: `get_skill('uefn-audio-optimize')`. |
+| `measure_audio_loudness` | CLIENT | **audio** toolset. Integrated LUFS (`input_i`) and true peak (`input_tp`) via ffmpeg `loudnorm` (same measurement family as [ebu-scan](https://github.com/chmaha/ebu-norm-tools)). Reports whether `input_i` sits within 1 LU of the EBU R128 broadcast anchor of -23 LUFS. Does not rewrite the file. Requires ffmpeg (`UEFN_FFMPEG`). Playbook: `get_skill('uefn-audio-optimize')`. |
+| `audio_to_midi` | CLIENT | **audio** toolset. Dominant-pitch transcription to a Type 0 MIDI file on channel 1 for Song Sync, a Patchwork player, or a drum device. `client/audio_convert.py` (soundfile + numpy + mido). Playbook: `get_skill('uefn-audio-midi')`. |
+| `list_toolsets` `get_toolset` `enable_toolset` | CLIENT | **VISL-450** always-on core + named groups (`verse`, `scene`, `skeletal`, `ui`, `digests`, `hosted`, `epic-peer`, `concept`, `p4`, `session`, `fab`, `performance`, `materials`, `audio`, `epic-update`). `enable_toolset` uses MCP SDK `RegisteredTool.enable()` + `tools/list_changed` (real enable, not Epic empty-until-get_tools). `write_project_doc` lives in `concept`. `prepare_fab_source` lives in `fab`. `build_performance_audit` lives in `performance`. `share_screenshot` and `delete_shared_screenshot` live in `scene`. `convert_mesh_to_vcol` lives in `materials`. `optimize_audio`, `measure_audio_loudness`, and `audio_to_midi` live in `audio`. `epic_update_state` lives in `epic-update`. `UEFN_MCP_TOOLSETS=all` restores the flat dump. Hosted worker toolsets out of scope. |
+
+Computer-Use (`cu_*`) stays **CLIENT-only** — hosted MCP cannot drive a Windows desktop, so do not invent a hosted Worker / remote-desktop path. The bridge is stdlib-only (ctypes; no pyautogui). A listening `:8766` is not enough: `client_status.cuBridge.usable` (and doctor `bridge-usable`) is the real check; `version` / `stale` say whether setup has replaced an old v1 process. `cu_screenshot` downscales (default `max_edge` 1568) and returns a **shot** id — pass that `shot` with any click/move/scroll/drag coords you read off the image. After `install.ps1 -UpdateOnly`, re-run `client\setup.ps1 -ProjectPath <island>` and relaunch UEFN so `init_unreal` swaps a live stale bridge.
+
+### Skills
+
+**Local** — full playbook in this checkout (offline / install):
+
+| Skill | Side | Notes |
+|-------|------|--------|
+| `skills/uefn-mcp-setup` | CLIENT (local) | Install / Connect / doctor; [Fortnite / UEFN update recovery](docs/UEFN-EPIC-UPDATE-RECOVERY.md). Scripts under `skills/uefn-mcp-setup/scripts/`. |
+| `skills/uefn-digest-search` | CLIENT (local) | Local Fortnite/Verse/UnrealEngine/Assets SQLite + SQL. Hosted vector via `search_hosted_kb`. |
+| `skills/uefn-extend-tools` | CLIENT (local) | How to add a CLIENT `server.tool` without shipping hosted skills. |
+| `skills/uefn-ui-native-authoring` | CLIENT (local) | Native WBP saved-contract checks and offline conversion-pin receipt audit. Original client field notes; hosted `UI` remains the broader playbook. |
+| `skills/scene-graph-author` | CLIENT (local) | Scene Graph entity + prefab authoring from a spec (`author_scene_graph_entities`): schema, texture wrappers, the message-field limit, per-instance material overrides (plain JSON only; no material-asset serializer), failure modes. Hosted pointers: `get_skill('uefn-scene-building')`, `get_skill('uefn-materials')`, `get_skill('uefn-vcol-items')`. |
+
+**Hosted** — stub only. Full playbook via `call_hosted_mcp` `list_skills` / `get_skill('<id>')` (ids match folder names). Same OAuth surface as `search_hosted_kb`.
+
+| Skill | Side | Hosted id |
+|-------|------|-----------|
+| `skills/epic-valkyrie-mcp` | HOSTED stub | `epic-valkyrie-mcp` |
+| `skills/uefn-verse-pitfalls` | HOSTED stub | `uefn-verse-pitfalls` |
+| `skills/uefn-level-scripting` | HOSTED stub | `uefn-level-scripting` |
+| `skills/uefn-scene-building` | HOSTED stub | `uefn-scene-building` (Scene Graph parent; children `uefn-building`, `uefn-scene-graph-kits`) |
+| `skills/uefn-scene-building/uefn-scene-graph-kits` | HOSTED stub | `uefn-scene-graph-kits` (kits as entity trees, per-entity materials, keyframed motion, runtime assembly; playbook only) |
+| `skills/uefn-scene-building/uefn-building` | HOSTED stub | `uefn-building` (grid, piece sizes, galleries; playbook only) |
+| `skills/UI` | HOSTED stub | `UI` |
+| `skills/uefn-asset-org` | HOSTED stub | `uefn-asset-org` |
+| `skills/uefn-materials` | HOSTED stub | `uefn-materials` |
+| `skills/uefn-vcol-items` | HOSTED stub | `uefn-vcol-items` (CLIENT tool: `convert_mesh_to_vcol`) |
+| `skills/uefn-itemization` | HOSTED stub | `uefn-itemization` (playbook only) |
+| `skills/uefn-inventory` | HOSTED stub | `uefn-inventory` (playbook only) |
+| `skills/uefn-custom-weapons` | HOSTED stub | `uefn-custom-weapons` (playbook only) |
+| `skills/uefn-verse-naming` | HOSTED stub | `uefn-verse-naming` |
+| `skills/uefn-p4` | HOSTED stub | `uefn-p4` |
+| `skills/uefn-lore` | HOSTED stub | `uefn-lore` |
+| `skills/uefn-concept-mode` | HOSTED stub | `uefn-concept-mode` |
+| `skills/uefn-multiplayer-state` | HOSTED stub | `uefn-multiplayer-state` |
+| `skills/uefn-welcome` | HOSTED stub | `uefn-welcome` (first-run ask-once welcome) |
+| `skills/uefn-epic-update-troubleshooting` | HOSTED stub | `uefn-epic-update-troubleshooting` (CLIENT tool: `epic_update_state`; script `Get-EpicUpdateState.ps1`) |
+| `skills/uefn-performance-audit` | HOSTED stub | `uefn-performance-audit` (playbook hosted; local scripts diagnose, collect, export, audit, normalize/history/HTML and package; CLIENT tool `build_performance_audit`; no upload, no editor control, no content deletion) |
+| `skills/uefn-audio` | HOSTED stub | `uefn-audio` (parent; children nested here) |
+| `skills/uefn-audio/uefn-audio-metasound` | HOSTED stub | `uefn-audio-metasound` (Unreal graph stays in Unreal; UEFN presets are read-only; CLIENT editor script: `preset_audio.py`) |
+| `skills/uefn-audio/uefn-audio-attenuation` | HOSTED stub | `uefn-audio-attenuation` (playbook only) |
+| `skills/uefn-audio/uefn-audio-mixer` | HOSTED stub | `uefn-audio-mixer` (playbook only) |
+| `skills/uefn-audio/uefn-audio-clips` | HOSTED stub | `uefn-audio-clips` (playbook only) |
+| `skills/uefn-audio/uefn-audio-patchwork` | HOSTED stub | `uefn-audio-patchwork` (playbook only) |
+| `skills/uefn-audio/uefn-audio-sync` | HOSTED stub | `uefn-audio-sync` (playbook only) |
+| `skills/uefn-audio/uefn-audio-optimize` | HOSTED stub | `uefn-audio-optimize` (CLIENT tools: `optimize_audio`, `measure_audio_loudness`) |
+| `skills/uefn-audio/uefn-audio-midi` | HOSTED stub | `uefn-audio-midi` (CLIENT tool: `audio_to_midi`) |
+
+Do not vendor VerseIsland skill packs here. Stubs stay accurate if the worker
+`list_skills` / `get_skill` tools are not live yet.
+
+### `client/` scripts (local compile farm — not a hosted tool pack)
+
+| Script | Side | Notes |
+|--------|------|--------|
+| `setup.ps1` `install.cmd` `doctor.ps1` `new-project.ps1` | CLIENT | Provision / health this Windows UEFN box |
+| `init_unreal.py` `uefn_pyrelay.py` `uefn_cu_bridge.py` `uefn-watchdog.cmd` `relaunch_editor.ps1` | CLIENT | Arm relay + CU + crash recovery |
+| `canary_verdict.py` `test_canary_verdict.py` | CLIENT | Honest-compile canary (shared verdict core) |
+| `local_digest_db.py` | CLIENT | **VISL-277** digest parse + SQLite (build on the box, never pack) |
+| `audio_convert.py` | CLIENT | `optimize_audio` / `measure_audio_loudness` / `audio_to_midi`. Deps: `requirements-audio.txt` (soundfile, soxr, mido, numpy). Loudness also needs ffmpeg. |
+| `compile_worker.py` `compile_worker.cmd` | CLIENT | **VISL-85** outbound poll `GET /work`, local compile, `POST` result |
+| `provision_worker.cmd` | CLIENT | **VISL-23** stamp a new build VM as a worker (not the broker). **VISL-440:** ONSTART tasks only with `/registerstartup` or `/headless`. |
+| `remove_scheduled_tasks.cmd` | CLIENT | Delete `UEFN-Watchdog` / `UEFN-Compile-Worker` / `UEFN-Compile-Worker-Watchdog` / `UEFN-MCP-Update` |
+| Digest `POST /digests` from the worker | CLIENT outbound | **VISL-6** — worker uploads; broker is Verse Island |
+| Compile **broker**, Vectorize, `vi-site-worker`, metering | SERVER | Verse Island. Not shipped here. Duplicate `client/` copies on Verse Island are out of scope for this PR. |
+
+---
+
+## How this repo talks to the hosted MCP
+
+```
+  MCP client (Cursor / Claude)
+           │  stdio  — ONE server: node index.js
+           ▼
+     uefn-mcp (this repo, on the UEFN machine)
+        │  compile / editor / logs / local digest SQL
+        │
+        │  HTTP  POST { tool, arguments }
+        ▼
+     HOSTED_MCP_URL  (default https://uefnmcp.com/mcp)
+        Authorization: Bearer <MCP access token>
+           │                 (or HOSTED_MCP_KEY if set — CI/override)
+           ▼
+     hosted knowledge MCP  — docs / API search / corpus
+```
+
+**One install.** Register a single stdio server (`node index.js`) with project env, plus Epic’s HTTP peer (`uefn-epic`) when an island is selected. Cloud grounding (`search_hosted_kb` / `call_hosted_mcp`) is included — do **not** add a remote `mcpServers` entry for uefnmcp.com. **Sign in once:** the first hosted call opens the system browser for Discord/OpenAuth (MCP OAuth 2.1 + PKCE). The native client listens on `http://127.0.0.1:<ephemeral-port>/callback` and stores refresh + access tokens under the user profile (not this repo). Later calls refresh silently. `HOSTED_MCP_KEY` (`uefn_sk_*`) remains a CI/override. Override `HOSTED_MCP_URL` only for a custom endpoint, or set it empty to disable.
+
+If OAuth is not live yet (hosted discovery returns 503 / `OAUTH_KV` missing), hosted tools fail with a clear hint — they do **not** POST an empty Bearer key.
+
+**Local digest tools work offline** and are the authority for “does this symbol exist on *this* editor.”
+
+`compile_project` may attach `hostedKb` hints on unknown-identifier errors when a key or a stored OAuth session exists. Failure of the remote call never fails the compile. Compile never opens a browser.
+
+Cloud-only (no UEFN, connect the MCP client straight to `https://uefnmcp.com/mcp`) is optional/advanced — you lose compile and editor tools.
+
+**This process does not serve MCP over the network.** `index.js` is stdio only
+(`StdioServerTransport`). Streamable HTTP in this repo is the *client* to
+uefnmcp.com. A Streamable HTTP **server** for compile-farm / multi-agent LAN
+access is the intended design and is **not implemented** — do not silently
+start SSE. Until it exists, SSH-forward the editor loopback ports
+([docs/REMOTE-EDITOR-OVER-SSH.md](docs/REMOTE-EDITOR-OVER-SSH.md)).
+
+Do **not** import Vectorize into this process.
+
+### Scheduled tasks (opt-in)
+
+Default `install.ps1` / `client/setup.ps1` / `provision_worker.cmd` create **no**
+ONSTART, reboot, or minute-watchdog tasks. Opt in with `-RegisterWatchdog` /
+`/registerstartup`. Remove leftovers:
+
+```bat
+schtasks /Delete /TN "UEFN-Watchdog" /F
+schtasks /Delete /TN "UEFN-Compile-Worker" /F
+schtasks /Delete /TN "UEFN-Compile-Worker-Watchdog" /F
+schtasks /Delete /TN "UEFN-MCP-Update" /F
+client\remove_scheduled_tasks.cmd
+```
+
+---
+
+## Epic's built-in UEFN MCP (complementary)
+
+Fortnite Ecosystem v42.00 (2026-08-20) ships an MCP server **inside UEFN** — the Valkyrie
+toolsets. It is complementary to uefn-mcp, not a replacement: it has no execute-Python tool,
+so it cannot replace the relay, but it DOES provide things uefn-mcp cannot —
+**wiring Verse `@editable` references**, **UMG widget-tree editing**, and
+**starting/stopping playtests**.
+
+See [skills/epic-valkyrie-mcp/SKILL.md](skills/epic-valkyrie-mcp/SKILL.md) (hosted stub —
+`get_skill('epic-valkyrie-mcp')`) for connecting it, including the port trap that
+makes it return 500s while the editor log looks healthy, and a table of which
+server to use for which job.
+
+---
+
+## `client/` is a local compile farm
+
+`client/` installs and runs **on a Windows UEFN box**:
+
+1. One-shot `setup.ps1` arms `:1962` / `:8765` / `:8766`. Watchdog **task** is opt-in (`-RegisterWatchdog`).
+2. `compile_worker.py` (VISL-85) polls a **broker** outbound (`BROKER_URL` + `BROKER_SECRET`). Nothing connects into the build machine.
+3. On a job it writes scratch Verse and runs `scripts/compile-once.mjs` against the **local** editor.
+4. Optional `DIGEST_DIR_WIN` → outbound `POST /digests` (VISL-6).
+
+The **broker service** (queue, auth, `/healthz`) is hosted with Verse Island. `provision_worker.cmd` only provisions **this** client worker. This is not a hosted MCP tool pack.
+
+See [client/SETUP.md](client/SETUP.md) and [client/README.md](client/README.md).
+
+---
+
+## Requirements
+
+- **Node.js** v18 or later (ES modules + top-level `await`)
+- **GitHub access to this private repo.** The one-liner script is public; the checkout is not. Prefer [GitHub CLI](https://cli.github.com/) (`gh auth login`) so `gh repo clone BizaNator/uefn-mcp` works. Git for Windows is enough only if credentials already work.
+- **Python 3** (local digest SQLite + compile worker / canary)
+- **UEFN** installed and run at least once (log file + digest files)
+- For editor automation: the `client/` relay stack — [client/SETUP.md](client/SETUP.md)
+
+---
+
+## Installation
+
+On a **Windows** box with **Node 18+**, GitHub access to this **private** repo, and UEFN. One command — no clone-by-hand:
+
+```powershell
+irm https://uefnmcp.com/install.ps1 | iex
+```
+
+**The installer script is public** (`https://uefnmcp.com/install.ps1`). **The git checkout is not** — `BizaNator/uefn-mcp` is private. `install.ps1` prefers `gh repo clone` for a first checkout. Updates prefer `git fetch origin` + `git merge --ff-only origin/main` (`npm run update` / `install.ps1 -UpdateOnly`). Do **not** run `gh repo sync .` — gh's destination must be `owner/repo`, and this repo is not a fork. If neither git nor `gh` can fetch, it exits with `gh auth login` instructions and does not leave a partial `%LOCALAPPDATA%\uefn-mcp`.
+
+```powershell
+winget install GitHub.cli
+gh auth login
+irm https://uefnmcp.com/install.ps1 | iex
+```
+
+That script (this repo's [`install.ps1`](install.ps1), mirrored on the site) will:
+
+1. Fetch or update the checkout at **`%LOCALAPPDATA%\uefn-mcp`**
+2. Run `npm install`
+3. Write the full paste-to-agent brief to `%LOCALAPPDATA%\uefn-mcp\CONNECT.md` and print **one line** to paste: `Read …\CONNECT.md and configure UEFN-MCP according to those instructions.` (`-VerbosePaste` / `npm run print-mcp-config -- --verbose` dumps the old full brief)
+4. With `-ProjectPath`: merge-write `<island>/.mcp.json` and `<island>/.cursor/mcp.json` (`uefn-mcp` stdio + `uefn-epic` HTTP), enable Epic toolsets in the `.uefnproject`, merge-write `EditorPerProjectUserSettings.ini` (`ServerPortNumber` / `ServerUrlPath`) so Editor Preferences MCP matches `uefn-epic`, copy the brief to `<island>\UEFN-MCP-CONNECT.md`, and tell the agent to **verify** those files (do not hand-author JSON from scratch)
+
+To also arm the in-editor relay for a project:
+
+```powershell
+iex "& { $(irm https://uefnmcp.com/install.ps1) } -ProjectPath C:\GameDev\UEFN\MyIsland"
+```
+
+From an existing checkout: `.\install.ps1` or `install.cmd` (same printer). Project-only arming is still `client\setup.ps1` / `client\install.cmd` — see [client/SETUP.md](client/SETUP.md).
+
+`-Agents` chooses which desktop clients get a config write. The default is `claude` and `cursor`, plus `codex` when `codex` is on PATH. Example: `-Agents claude,cursor,codex`.
+
+### Claude Code
+
+Add this repo's marketplace, then install one plugin:
+
+```text
+/plugin marketplace add BizaNator/uefn-mcp
+```
+
+- `uefnmcp` is the hosted HTTP MCP (`https://uefnmcp.com/mcp`) for a machine without the editor.
+- `uefn-mcp` is the local stdio driver. Run `install.ps1` first so `%LOCALAPPDATA%\uefn-mcp\index.js` exists. Enable this plugin in place of `uefnmcp`: the local client already forwards hosted tools, and CONNECT.md says to keep a single remote off `https://uefnmcp.com/mcp`.
+
+### Codex
+
+Add the same marketplace (Codex reads `.claude-plugin/marketplace.json`):
+
+```bash
+codex plugin marketplace add BizaNator/uefn-mcp
+```
+
+Hosted-only, on a machine without the editor:
+
+```bash
+codex mcp add uefnmcp --url https://uefnmcp.com/mcp
+codex mcp login uefnmcp
+```
+
+On an editor machine, `install.ps1` registers the local stdio server when `codex` is selected:
+
+```bash
+codex mcp add uefn-mcp --env HOSTED_MCP_URL=https://uefnmcp.com/mcp --env UEFN_PROJECT_PATH=<island> -- node "%LOCALAPPDATA%/uefn-mcp/index.js"
+```
+
+If `codex mcp add` is missing or exits non-zero, the installer merge-writes `[mcp_servers.uefn-mcp]` and `[mcp_servers.uefn-mcp.env]` in `~/.codex/config.toml` and leaves every other table in place. The local server already forwards hosted tools, so leave the remote `uefnmcp` entry out.
+
+### Cursor
+
+With `-ProjectPath`, the installer merge-writes `<island>/.cursor/mcp.json` (same JSON as the project `.mcp.json` Claude Code reads). User-level `~/.cursor/mcp.json` is left untouched. The block below is that stdio server plus Epic's HTTP peer.
+
+### Client updates (VISL-444) — hosted vs client planes
+
+Hosted `uefnmcp.com` workers auto-deploy from VerseIsland `main` (Workers Builds).
+The Windows client at `%LOCALAPPDATA%\uefn-mcp` does **not** — it stays on the
+SHA last pulled. Preferred (tell the user this, then reconnect/reload MCP):
+
+```powershell
+iex "& { $(irm https://uefnmcp.com/install.ps1) } -UpdateOnly"
+```
+
+Alternates: `npm run update` or
+`powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1 -UpdateOnly`.
+
+That `git fetch` + fast-forwards to `origin/main`, runs `npm install` only if
+the lockfile changed, and prints old/new SHA. It does **not** arm a project
+unless you also pass `-ProjectPath`.
+
+Do **not** run `gh repo sync .` (invalid destination; needs `owner/repo`) and
+do not pass a filesystem path to `gh repo sync`. Prefer the site one-liner.
+`client_status` includes an `update` field (`behind` / `stale` /
+`howToUpdate.preferred` / `agentAction`). Auto-update is default: stdio boot
+ff-pulls when safe (clean `main`, behind, not ahead). After a pull, reconnect
+the MCP client so the new code loads. If still stale or the pull was refused,
+tell the user the preferred irm line. Opt out with `UEFN_MCP_AUTO_UPDATE=0`
+/ `false` / `off` / `no`.
+
+If local `install.ps1` is corrupt or hard-wrapped (PowerShell 5.1 parse
+cascade), do not run that file — the preferred site one-liner is a fresh
+download.
+
+Optional daily task (never ONSTART, never default):
+`install.ps1 -RegisterDailyUpdate` → `UEFN-MCP-Update`.
+
+Register as **one stdio** server (`uefn-mcp`) plus Epic’s HTTP peer (`uefn-epic`) on the **same machine as UEFN**. Cloud grounding rides on the stdio process — do not add a remote `mcpServers` entry for uefnmcp.com.
+
+**Island convention:** `<island>/.mcp.json` is the Claude Code / shared file. Cursor project MCP is the same JSON at `<island>/.cursor/mcp.json`. `-ProjectPath` writes both (merge, do not wipe unrelated servers). User-level `~/.cursor/mcp.json` is not touched.
+
+**`Content` is the Epic-enforced authored / import root.** `UEFN_PROJECT_PATH` is the folder that contains the `.uefnproject`. Imports belong under `<island>\Content` (`UEFN_CONTENT_ROOT`). Never drop imported assets at the island root — files outside Content can show in the editor but fail validation.
+
+**`Content\Verse` is this product’s Verse-source convention, not an Epic requirement.** `UEFN_PROJECT_ROOT` defaults there because it is safe (under Content). Do not treat Verse as the project root. Do not import assets into `Content\Verse` (props, UMG, uassets belong elsewhere under `Content`). The Python relay already deploys to `Content\Python`.
+
+The installer prints the block with your real path; it looks like this (paths filled in on the box):
+
+```json
+{
+  "mcpServers": {
+    "uefn-mcp": {
+      "command": "node",
+      "args": ["%LOCALAPPDATA%/uefn-mcp/index.js"],
+      "env": {
+        "HOSTED_MCP_URL": "https://uefnmcp.com/mcp",
+        "UEFN_PROJECT_PATH": "C:/GameDev/UEFN/MyIsland",
+        "UEFN_CONTENT_ROOT": "C:/GameDev/UEFN/MyIsland/Content",
+        "UEFN_PROJECT_ROOT": "C:/GameDev/UEFN/MyIsland/Content/Verse",
+        "UEFN_PROJECT_NAME": "MyIsland",
+        "UEFN_DIGEST_DIR": "%LOCALAPPDATA%/UnrealEditorFortnite/Saved/VerseProject/MyIsland"
+      }
+    },
+    "uefn-epic": {
+      "type": "http",
+      "url": "http://127.0.0.1:8010/mcp"
+    }
+  }
+}
+```
+
+`uefn-epic` defaults to `http://127.0.0.1:8010/mcp` (not port 8000 — that port is a common squat; the editor log can look healthy while every request 500s). Override with `-EpicMcpUrl`. Setup and `launch_editor` write `%LOCALAPPDATA%\UnrealEditorFortnite\Saved\Config\WindowsEditor\EditorPerProjectUserSettings.ini` (`ServerPortNumber` + `ServerUrlPath`) so **Editor Preferences → Plugins → Model Context Protocol** matches. `-ModelContextProtocolPort` does not override that INI. Full playbook: `get_skill('epic-valkyrie-mcp')` via `call_hosted_mcp`.
+
+`HOSTED_MCP_URL` defaults to `https://uefnmcp.com/mcp`. **Sign in once** on the first `search_hosted_kb` / `call_hosted_mcp` — the system browser opens for Discord/OpenAuth. Loopback redirect is `http://127.0.0.1:<ephemeral-port>/callback`. Optional: set `HOSTED_MCP_KEY` (`uefn_sk_*`) as a CI/override instead of OAuth. Do not paste a key for normal setup.
+
+```bash
+claude mcp add uefn-mcp -- node "%LOCALAPPDATA%/uefn-mcp/index.js"
+```
+
+---
+
+## Local digest search (VISL-277)
+
+Built on first use from the live install — **never packed** (a packed DB reintroduces 41.20-vs-41.30 staleness).
+
+| Digest | Clock | Path |
+|--------|--------|------|
+| `Fortnite.digest.verse` `Verse.digest.verse` `UnrealEngine.digest.verse` | UEFN update (cold) | Prefer `%LOCALAPPDATA%\UnrealEditorFortnite\Saved\VerseProject\<P>\Digests\BuiltIn\<Name>\<Name>.digest.verse`. Legacy `<P>\<Name>\<Name>.digest.verse` is a fallback (can lag a release). |
+| `Assets.digest.verse` | asset import / Scene Graph (hot, **per project**) | `%LOCALAPPDATA%\UnrealEditorFortnite\Saved\VerseProject\<P>\<P>-Assets\Assets.digest.verse` |
+
+`reindex_digests` (and a successful `compile_project` / `watch_build`) rebuild SQLite via content_hash — no-op when the live files did not change. Read tools also lazy-index on hash drift. A Verse-only compile does **not** rewrite `Assets.digest.verse`; `assets.unchanged` after compile is expected.
+
+**Never** read `<P>-Published-Assets` (permanent 316-byte blank). Hash-settle (blake2b, two samples) before parsing — Assets is written in-place.
+
+Read-only SQL against the same DB: MCP `query_digest_sql`, or
+`python client/local_digest_db.py sql "SELECT …"`. There is **no** local
+embedding / vector index on this SQLite — semantic search is hosted
+(`search_hosted_kb`). See [skills/uefn-digest-search](skills/uefn-digest-search/SKILL.md).
+
+Canon in every response: *the digest says what EXISTS; the compiler says how to SPELL it.* A miss is not proof of absence.
+
+Env: `UEFN_DIGEST_DIR`, `UEFN_VERSE_PROJECT_DIR`, `UEFN_PROJECT_NAME`, `UEFN_DIGEST_DB`, `UEFN_DIGEST_PYTHON`.
+
+---
+
+## Smoke Test
+
+```bash
+npm test                    # syntax + real tool registration + optional pings
+npm run test:unit           # digest / hosted-client / worker / screenshot tests
+npm run smoke:offline       # syntax + tool registration only
+```
+
+---
+
+## Environment Variables
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `UEFN_LOG_DIR` | `%LOCALAPPDATA%\UnrealEditorFortnite\Saved\Logs` | UEFN editor log directory |
+| `FORTNITE_LOG_DIR` | `%LOCALAPPDATA%\FortniteGame\Saved\Logs` | Fortnite client log directory |
+| `UEFN_PROJECT_ROOT` | `<island>/Content/Verse` | This product’s Verse-source convention (not an Epic-required layout). Do not treat as the island or dump assets here. |
+| `UEFN_PROJECT_PATH` | | Island folder that contains the `.uefnproject` |
+| `UEFN_CONTENT_ROOT` | `<island>/Content` | Epic-enforced authored / import root — never the island root |
+| `UEFN_PROJECT_NAME` | | Assets digest project key (island folder basename) |
+| `VERSE_WORKFLOW_HOST` / `PORT` | `127.0.0.1` / `1962` | Verse Workflow Server |
+| `UEFN_RELAY_HOST` / `PORT` | `127.0.0.1` / `8765` | In-editor Python relay |
+| `CU_BRIDGE_HOST` / `PORT` | `127.0.0.1` / `8766` | Computer-Use bridge |
+| `UEFN_SHOTS_DIR` | `%LOCALAPPDATA%/uefn-mcp` related | Screenshot output |
+| `HOSTED_MCP_URL` | `https://uefnmcp.com/mcp` | Hosted knowledge `/mcp`. Empty disables. Override only for a custom endpoint. |
+| `HOSTED_MCP_KEY` | | Optional CI/override Bearer (`uefn_sk_*`). Default is first-run OAuth sign-in. |
+| `HOSTED_MCP_OAUTH_STORE` | user profile (`%LOCALAPPDATA%/uefn-mcp/hosted-mcp-oauth.json` on Windows) | Where refresh + access tokens are stored. Not the git repo. |
+| `BROKER_URL` / `BROKER_SECRET` | | Client compile worker outbound poll |
+| `DIGEST_DIR_WIN` | | Worker digest upload root |
+| `UEFN_DIGEST_DIR` | | Local digest discovery root (`%LOCALAPPDATA%\\UnrealEditorFortnite\\Saved\\VerseProject\\<name>` when the island is known). Override if the editor uses a custom LocalAppData. |
+| `UEFN_MCP_AUTO_UPDATE` | unset (default ON) | Stdio boot ff-pulls a clean `main` checkout when behind `origin/main`. Opt out: `0` / `false` / `off` / `no`. Restart the MCP client after a pull. |
+| `UEFN_FAB_ZIP_HARD_GATE` | unset (default ON) | Hosted `verify_verse_calls` zip hard-gate. Opt out: `0` / `false` / `off` / `no`. When on (default), `UEFN_VERSION` (or `uefnVersion`) is required. |
+| `UEFN_VERSION` | | Digest snapshot stamp for `verify_verse_calls` when the Fab zip hard-gate is enabled. Unknown versions fail-close the zip. |
+| `UEFN_MCP_UPDATE_CHECK_MS` | `21600000` (6h) | Debounce for the boot behind-check / fetch. |
+| `UEFN_MCP_UPDATE_STATE` | `%LOCALAPPDATA%/uefn-mcp-state/update-check.json` | Debounce cache. Must stay **outside** the git work tree. |
+
+Remote editor over SSH: **`docs/REMOTE-EDITOR-OVER-SSH.md`**.
+
+---
+
+## Build-Fix-Rebuild Workflow
+
+1. **Exact API check (offline)** — `get_symbol` / `search_digest` against this install.
+2. **Semantic help** — `search_hosted_kb` (included; sign in once, or set `HOSTED_MCP_KEY` for CI).
+3. **Write** Verse.
+4. **`compile_project`** (or `Ctrl+Shift+B`).
+5. **`watch_build` / `get_verse_errors` / `get_build_status`**.
+6. Repeat until `"status": "success"`. Playtest: `get_log_tail` (raw editor/client/server) then `get_runtime_errors` / `get_session_diagnostics`.
+
+---
+
+## Troubleshooting
+
+**If `compile_project` works but `run_editor_python` gives ECONNREFUSED**, the editor is
+alive and the relay simply never armed — those are two different channels (Verse Workflow
+Server `:1962` vs relay `:8765`). That split is the fastest triage signal there is.
+
+The usual cause since Fortnite v42.00: enabling **Project Settings → Beta Access → UEFN MCP
+Toolset** makes Python initialise LATE. The log shows:
+
+```
+LogPython: Python disabled via CVar 'Engine.Python.IsEnabledByDefault'
+LogPython: Warning: Python enabled via IPythonScriptPlugin::ForceEnablePythonAtRuntime
+```
+
+Python is disabled at startup and force-enabled afterwards by the Toolsets plugin, and that
+late path runs only Epic's own plugin scripts — the project's `Content/Python/init_unreal.py`
+is never executed. Arm the relay by hand, once per launch, in the editor's Output Log with
+the `Cmd:` dropdown switched to **Python**:
+
+```python
+import runpy; runpy.run_path(r'<Project>\Content\Python\uefn_pyrelay.py')
+```
+
+### A push "succeeded" but nothing changed in game
+Two causes, both silent:
+
+1. **Unsaved packages.** A shallow save can miss dirty packages, and Push Changes then cooks
+   and reports success while uploading nothing new. `compile_project` / `push_verse_changes`
+   force-save via `save_packages(..., only_dirty=False)` and abort if
+   `get_dirty_content_packages()` / `get_dirty_map_packages()` are still non-empty. Do not
+   compile past a failed `preSave`.
+2. **A server-side COOK FAILURE.** A green Verse compile and green actor validation do NOT
+   mean pushable — Epic cooks the module afterwards, and a failure there blocks EVERY
+   subsequent push until the offending asset or code is removed. Check the editor log:
+
+```
+grep -a -E "cook_failure|PlatformCook: Error|Uninitialized property" <editor log>
+```
+
+### Bulk mesh/asset operations look unsaved afterwards
+Operations like `set_lods` start an **async build**. Saving inside the loop is not enough:
+the builds finish AFTER those saves and re-dirty the packages, so an immediate dirty check is
+a false all-clear and the editor prompts to save everything on exit. Verify by `.uasset`
+mtimes on disk rather than by the dirty flag.
+
+---
+
+## Project Structure
+
+```
+uefn-mcp/
+  AGENTS.md / CLAUDE.md       # Agent onboard (client vs VerseIsland)
+  install.ps1                 # Workstation bootstrap (site one-liner: irm …/install.ps1 | iex)
+  install.cmd                 # Thin wrapper for install.ps1
+  index.js                    # stdio entry — createUeFnMcpServer()
+  src/server.js               # All MCP tool registration
+  src/toolsets.js             # VISL-450 named groups + always-on core
+  src/digest-db.js            # Node wrapper → client/local_digest_db.py
+  src/audio-convert.js        # Node wrapper → client/audio_convert.py
+  src/epic-update-state.js    # epic_update_state → Get-EpicUpdateState.ps1 (read-only)
+  src/hosted-mcp-client.js    # Thin Streamable HTTP *client* to hosted /mcp
+  src/hosted-mcp-oauth.js     # VISL-432 first-run OAuth 2.1 + PKCE + token store
+  src/client-status.js         # Setup verification tool (includes update/stale)
+  src/client-update.js         # VISL-444 behind-detect + ff-only update
+  src/get-selected-actors.js   # One file per editor/library tool (plus siblings)
+  client/
+    local_digest_db.py        # VISL-277 SQLite index (client canonical)
+    audio_convert.py          # stereo/rate/bit-depth + audio to MIDI
+    requirements-audio.txt    # soundfile, soxr, mido, numpy
+    compile_worker.py         # VISL-85 outbound compile farm
+    provision_worker.cmd      # VISL-23 worker-only provision (ONSTART opt-in)
+    remove_scheduled_tasks.cmd
+    SETUP.md
+  scripts/
+    print-mcp-config.mjs      # write CONNECT.md + merge-write island .mcp.json + one-line paste-to-agent
+    update-client.mjs         # npm run update (git fetch + ff-only)
+  skills/
+    uefn-mcp-setup/           # local — install / Connect / doctor
+    uefn-digest-search/       # local — SQL; hosted vector
+    uefn-extend-tools/        # local — add a CLIENT tool
+    scene-graph-author/       # local — author_scene_graph_entities spec / message limit / material override gap
+    epic-valkyrie-mcp/        # hosted stub — get_skill('epic-valkyrie-mcp')
+    uefn-verse-pitfalls/      # hosted stub
+    uefn-level-scripting/     # hosted stub
+    uefn-scene-building/      # hosted stub — get_skill('uefn-scene-building'); children uefn-building, uefn-scene-graph-kits
+    UI/                       # hosted stub — get_skill('UI')
+    uefn-asset-org/           # hosted stub — get_skill('uefn-asset-org')
+    uefn-materials/           # hosted stub — get_skill('uefn-materials')
+    uefn-vcol-items/          # hosted stub — get_skill('uefn-vcol-items'); CLIENT convert_mesh_to_vcol
+    uefn-itemization/         # hosted stub — get_skill('uefn-itemization'); playbook only
+    uefn-inventory/           # hosted stub — get_skill('uefn-inventory'); playbook only
+    uefn-custom-weapons/      # hosted stub — get_skill('uefn-custom-weapons'); playbook only
+    uefn-verse-naming/        # hosted stub — get_skill('uefn-verse-naming')
+    uefn-p4/                  # hosted stub — get_skill('uefn-p4')
+    uefn-lore/                # hosted stub — get_skill('uefn-lore')
+    uefn-concept-mode/        # hosted stub — get_skill('uefn-concept-mode')
+    uefn-multiplayer-state/   # hosted stub — get_skill('uefn-multiplayer-state')
+    uefn-welcome/             # hosted stub — get_skill('uefn-welcome')
+    uefn-epic-update-troubleshooting/  # hosted stub — get_skill('uefn-epic-update-troubleshooting'); CLIENT epic_update_state
+    uefn-performance-audit/   # hosted stub — get_skill('uefn-performance-audit'); local evidence scripts + build_performance_history.py; CLIENT build_performance_audit
+```
+
+---
+
+## License
+
+Internal tool — not published.
+
+## License
+
+MIT. See [LICENSE](LICENSE). Copyright (c) 2026 Biloxi Studios Inc. The license covers this client code only. The hosted service at uefnmcp.com is covered by its own [terms](https://uefnmcp.com/terms).
+
+## Releases
+
+Pushing a `v*` tag runs `.github/workflows/release.yml`, which attaches `uefn-mcp-client-<tag>.zip` and `SHA256SUMS` to a GitHub Release. The uefnmcp.com installer downloads the latest release and checks its SHA256.
