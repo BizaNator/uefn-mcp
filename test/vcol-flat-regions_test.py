@@ -13,6 +13,12 @@ class Regions(unittest.TestCase):
    self.assertEqual(plan['source_uv0'][0]['0'],inp['lods'][0]['uv0'])
    inp['lods'][0]['uv0']=[[0,0],[1,0],[.5,0]]
    with self.assertRaisesRegex(AssertionError,'line splitter'):m.plan(inp)
+ def test_tiny_nonconstant_uv_line_proves_uniform_texels(self):
+  with tempfile.TemporaryDirectory() as td:
+   p=Path(td)/'atlas.png';Image.new('RGB',(16,16),(60,80,100)).save(p)
+   d={'uv_origin':'ue_top_left','slots':[{'png':str(p)}],'lods':[{'uv0':[[.1,.2],[.1,.200002],[.1,.200003]],'tris':[[[0,1,2],0,2]],'source_triangle_ids':[7]}]}
+   plan=m.plan(d);self.assertEqual(len(plan['lods'][0]),1);self.assertEqual(plan['lods'][0][0]['source_triangle'],7)
+   self.assertEqual(plan['source_uv0'][0]['7'],d['lods'][0]['uv0'])
  def test_constant_uv_needs_no_new_faces(self):
   with tempfile.TemporaryDirectory() as td:
    p=Path(td)/'one.png';Image.new('RGB',(1,1),(64,128,255)).save(p)

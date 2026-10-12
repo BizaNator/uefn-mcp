@@ -49,6 +49,15 @@ def plan(inp):
         for j,(vis,slot,world_area) in enumerate(lod['tris']):
             assert slot==0, 'only slot zero is supported'
             tid=lod['source_triangle_ids'][j];tri=[lod['uv0'][v] for v in vis];ta=area(tri);corners=[[1.,0,0],[0,1.,0],[0,0,1.]]
+            # Imported palette faces can have tiny nonconstant UV lines. Prove every
+            # covered texel has the same RGB before taking the no-cut route.
+            # This is exhaustive for the small box, never a corner-only sample.
+            lo=[math.floor(min(v[a] for v in tri)*[w,h][a]) for a in range(2)]
+            hi=[math.floor(max(v[a] for v in tri)*[w,h][a]) for a in range(2)]
+            if all(hi[a]-lo[a]<=4 for a in range(2)):
+                values={im.getpixel((x%w,y%h)) for y in range(lo[1],hi[1]+1) for x in range(lo[0],hi[0]+1)}
+                if len(values)==1:
+                    rgb=next(iter(values));rows.append({'source_triangle':tid,'bary':corners,'color':linear(rgb),'rgb8':rgb,'area':world_area});continue
             if ta<1e-15:
                 assert max(abs(v[a]-tri[0][a]) for v in tri for a in range(2))<1e-9, 'nonconstant degenerate UV triangle requires a line splitter'
                 center=[sum(v[a] for v in tri)/3 for a in range(2)];rgb=im.getpixel((int((center[0]%1)*w)%w,int((center[1]%1)*h)%h));rows.append({'source_triangle':tid,'bary':corners,'color':linear(rgb),'rgb8':rgb,'area':world_area});continue
