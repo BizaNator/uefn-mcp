@@ -292,6 +292,19 @@ export const TOOLSETS = Object.freeze([
     always_on: false,
   },
   {
+    id: 'performance',
+    title: 'Memory / performance evidence and reports',
+    when_to_use:
+      "Publish memory, Project Size, Memory Snapshot, Spatial Profiler, Timing Insights, Primitive Stats, or A/B history. get_skill('uefn-performance-audit') first, then enable_toolset(performance) and build_performance_audit. dryRun defaults true.",
+    tools: ['build_performance_audit'],
+    already_in_core: [],
+    hosted_skills: ['uefn-performance-audit'],
+    hosted_tools: ['list_skills', 'get_skill'],
+    notes:
+      'CLIENT local evidence only. Normalizes to a versioned schema, renders offline HTML, and writes a no-network upload plan. It does not capture, upload, control UEFN, or delete content.',
+    always_on: false,
+  },
+  {
     id: 'materials',
     title: 'Vertex-color / material convert',
     when_to_use:

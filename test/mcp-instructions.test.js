@@ -642,6 +642,7 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
       'collect_evidence.py',
       'export_timing_insights.py',
       'audit_capture_bundle.py',
+      'build_performance_history.py',
       'package_skill.py',
     ]) {
       assert.match(text, new RegExp(script));

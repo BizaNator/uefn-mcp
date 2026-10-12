@@ -102,6 +102,7 @@ import {
 import { runP4 } from './p4.js';
 import { writeProjectDoc } from './write-project-doc.js';
 import { prepareFabSource } from './prepare-fab-source.js';
+import { buildPerformanceAudit } from './performance-audit.js';
 import { buildConvertMeshToVcol } from './vcol-convert.js';
 import { optimizeAudio, measureAudioLoudness, audioToMidi } from './audio-convert.js';
 import { runEpicUpdateState } from './epic-update-state.js';
@@ -190,7 +191,7 @@ inventing Python or assuming a tool is missing. enable_toolset(id) uses the
 MCP SDK RegisteredTool.enable() + tools/list_changed (real enable — not a
 catalog-only stub, not Epic empty-until-get_tools). get_toolset(id) returns
 names + descriptions without enabling. Groups: verse, scene, skeletal, ui,
-digests, hosted, epic-peer, concept, p4, session, fab, materials, audio, epic-update. Hosted worker toolsets are out of
+digests, hosted, epic-peer, concept, p4, session, fab, performance, materials, audio, epic-update. Hosted worker toolsets are out of
 scope. UEFN_MCP_TOOLSETS=all restores the flat dump.
 
 If the editor is closed, launch_editor opens the island (wraps
@@ -275,7 +276,9 @@ inventing Python:
   get_skill('uefn-performance-audit'), then the local scripts under
   skills/uefn-performance-audit/scripts/ (diagnose_memory_calculation.py,
   collect_evidence.py,
-  export_timing_insights.py, audit_capture_bundle.py, package_skill.py).
+  export_timing_insights.py, audit_capture_bundle.py, build_performance_history.py,
+  package_skill.py). enable_toolset('performance') exposes build_performance_audit
+  for normalized history, interactive HTML, and a no-network upload plan.
   They do not upload, control the editor, or delete content.
 - Exact existence / signature on THIS editor → search_digest / get_symbol /
   local digest SQL (query_digest_sql).
@@ -1723,6 +1726,39 @@ server.tool(
   async ({ mode, projectPath, outPath, deletePython, dryRun, uefnVersion }) => {
     try {
       const result = await prepareFabSource({ mode, projectPath, outPath, deletePython, dryRun, uefnVersion });
+      return {
+        content: [{ type: 'text', text: JSON.stringify(result, null, 2) }],
+        isError: !result.ok,
+      };
+    } catch (err) {
+      return { content: [{ type: 'text', text: `Error: ${err.message}` }], isError: true };
+    }
+  }
+);
+
+server.tool(
+  'build_performance_audit',
+  'CLIENT local evidence tool: discover and hash an existing UEFN performance evidence directory, normalize MemoryTestResults/Project Size/Timing Insights/Spatial Profiler/Memory Snapshot/PrimitiveStats/log evidence into uefn.performance-audit.run.v1, compare optional prior normalized runs, render a self-contained interactive report.html, and write a deterministic upload-plan.json for a future authenticated hosted adapter. dryRun defaults true. It never controls UEFN, changes island content, sends network requests, or uploads evidence. enable_toolset(performance) first.',
+  {
+    sourcePath: z.string().describe('Directory containing one run evidence bundle. May include nested raw exports and logs.'),
+    outputPath: z.string().describe('New or empty report directory. Must differ from sourcePath.'),
+    historyPaths: z.array(z.string()).optional().describe('Prior normalized_run.json files, oldest or unordered; timestamps determine report order.'),
+    includePatterns: z.array(z.string()).optional().describe('Optional bundle-relative globs selecting one cohort from a mixed evidence directory, for example ["after_*", "after_terminal_log.txt"].'),
+    excludePatterns: z.array(z.string()).optional().describe('Optional bundle-relative globs to omit generated caches or unrelated cohorts.'),
+    runId: z.string().optional().describe('Pinned run/version ID. Defaults to a deterministic evidence-set hash ID.'),
+    project: z.string().optional().describe('Project/island label. UNKNOWN is explicit when omitted.'),
+    moduleVersion: z.string().optional().describe('Pinned private/module version. Log-derived only when omitted and available.'),
+    sourceRevision: z.string().optional().describe('Git SHA, P4 CL, or other pinned source revision.'),
+    engineBuild: z.string().optional().describe('Installed UEFN/Fortnite build label.'),
+    platform: z.string().optional().describe('Measurement platform such as PC.'),
+    scenario: z.string().optional().describe('Controlled scenario/action set for this run.'),
+    capturedUtc: z.string().optional().describe('Pinned ISO-8601 UTC capture time. Otherwise latest evidence mtime is labeled as the basis.'),
+    dryRun: z.boolean().optional().describe('Default true: inspect/classify without writing. Set false to write normalized_run.json, history.json, report.html, upload-plan.json.'),
+    timeoutSec: z.number().int().min(10).max(600).optional().describe('Local Python timeout, default 120 seconds.'),
+  },
+  async (args) => {
+    try {
+      const result = await buildPerformanceAudit({ ...args, timeoutMs: (args.timeoutSec || 120) * 1000 });
       return {
         content: [{ type: 'text', text: JSON.stringify(result, null, 2) }],
         isError: !result.ok,
