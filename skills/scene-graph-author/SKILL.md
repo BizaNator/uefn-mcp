@@ -1,6 +1,6 @@
 ---
 name: scene-graph-author
-description: Author UEFN Scene Graph entities (and turn them into a prefab) from a JSON spec in the live editor with author_scene_graph_entities. Use when creating entities with components and property values (items, interactables, props), setting a Verse texture field on a component, choosing a per-instance material override (including when this tool cannot serialize a material asset), or building a prefab from entities without clicking. Explains the spec schema, the Assets_texture wrapper, why message (text) fields cannot be set from tools, and the failure modes.
+description: Author UEFN Scene Graph entities (and turn them into a prefab) from a JSON spec in the live editor with author_scene_graph_entities. Use when creating entities with components and property values (items, interactables, props), setting a Verse texture field on a component, choosing a per-instance material override (including when this tool cannot serialize a material asset), or building a prefab from entities without clicking. Before inventing a camera projection, call get_skill('uefn-scene-building'). Explains the spec schema, the Assets_texture wrapper, why message (text) fields cannot be set from tools, and the failure modes.
 ---
 
 # Scene Graph entity + prefab authoring
@@ -87,6 +87,14 @@ through the relay. Do not add a `$material` key until that path exists and has t
    on the receipt — the same readback plain JSON and `$texture` already use.
 4. Unit-test the Python payload the way `buildTextureWrapperPython` is tested.
    A live editor run is still required before calling the wrapper proven.
+
+## Camera projection
+
+**When to use:** before inventing a camera projection (`camera_projection_mode`).
+
+Call hosted MCP tools `list_skills` / `get_skill('uefn-scene-building')` for the full playbook. Do not invent parallel flows.
+
+Hosted tools ride on this same stdio process: `call_hosted_mcp` with `tool` `list_skills` or `get_skill` (same OAuth surface as `search_hosted_kb`). Do not add a second `mcpServers` entry for uefnmcp.com.
 
 ## Before you call it
 
@@ -205,3 +213,4 @@ routes until a UEFN release exposes message text.
 * `get_scene_graph` (scene group) to inspect entities and prefab instances afterwards.
 * `skills/epic-valkyrie-mcp` for Epic toolsets and port setup.
 * Hosted playbooks: `call_hosted_mcp` `get_skill('uefn-itemization')` for Scene Graph custom items.
+* Before inventing a camera projection → `call_hosted_mcp` `get_skill('uefn-scene-building')`. Do not invent parallel flows.
