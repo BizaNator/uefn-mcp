@@ -559,6 +559,27 @@ if ($Canary) {
 }
 
 # ---------------------------------------------------------------------------
+# LAN mode (uefn-mcp Streamable HTTP endpoint, default :8767)
+# ---------------------------------------------------------------------------
+$lanPort = 8767
+if ($env:UEFN_LAN_PORT) { [int]::TryParse($env:UEFN_LAN_PORT, [ref]$lanPort) | Out-Null }
+$lanFlag = if ($env:UEFN_LAN) { $env:UEFN_LAN.ToLower() } else { '1' }
+$lanOn = -not (@('0','false','off','no') -contains $lanFlag)
+$lanListen = if ($lanOn) { "0.0.0.0:$lanPort" } else { "127.0.0.1:$lanPort" }
+try {
+  $ls = Invoke-RestMethod -Uri ("http://127.0.0.1:{0}/lan-status" -f $lanPort) -TimeoutSec 3 -ErrorAction Stop
+  $who = if ($ls.owner -and $ls.owner.verified) { "owner verified as $($ls.owner.uid)" } elseif ($ls.owner -and $ls.owner.lastError) { "owner NOT verified ($($ls.owner.lastError))" } else { 'owner not verified yet (first LAN request checks it)' }
+  Pass 'lan' ("listening on {0}:{1} ({2}); {3}; active sessions: {4}" -f $ls.host, $ls.port, $(if ($ls.lan) { 'LAN' } else { 'localhost only' }), $who, $ls.sessions)
+} catch {
+  Note 'lan' ("no LAN endpoint answering on 127.0.0.1:{0} (expected listen {1}). It starts with the MCP client; UEFN_MCP_HTTP=0 disables it." -f $lanPort, $lanListen)
+}
+$storePath = if ($env:HOSTED_MCP_OAUTH_STORE) { $env:HOSTED_MCP_OAUTH_STORE } else { Join-Path $env:LOCALAPPDATA 'uefn-mcp\hosted-mcp-oauth.json' }
+$signedIn = [bool]($env:HOSTED_MCP_KEY) -or (Test-Path -LiteralPath $storePath)
+if ($signedIn) { Pass 'lan-owner' 'this client has a uefnmcp sign-in (HOSTED_MCP_KEY or stored OAuth); LAN callers can be verified.' }
+else { Caution 'lan-owner' 'this client is not signed in to uefnmcp; LAN callers will be refused until it is (run any hosted tool once).' }
+Note 'lan' 'plain HTTP: bearer tokens travel in cleartext on the LAN. Firewall rule limits :8767 to Private networks; UEFN_LAN=0 = localhost only.'
+
+# ---------------------------------------------------------------------------
 # verdict
 # ---------------------------------------------------------------------------
 Write-Host ''

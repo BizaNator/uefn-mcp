@@ -16,6 +16,7 @@
 // search_hosted_kb / legacy `search` map to the hosted tool search_verse_kb.
 // call_hosted_mcp passes a hosted tool name through (aliases still remap).
 
+import { currentCaller } from './request-context.js';
 import {
   hostedMcpOauthHint,
   oauthTokenPresent,
@@ -172,6 +173,14 @@ async function obtainBearer(key, {
   fetchImpl,
   oauth = {},
 } = {}) {
+  // LAN request: act as the caller only. Never fall back to the owner's
+  // HOSTED_MCP_KEY or stored OAuth sign-in (a studio member must not act as
+  // the editor owner on hosted data).
+  const caller = currentCaller();
+  if (caller) {
+    if (caller.token) return { ok: true, token: caller.token, source: 'lan-caller' };
+    return { ok: false, remote: true, error: 'LAN request carried no bearer; hosted calls need the caller\'s own uefnmcp token.' };
+  }
   const resolvedKey = resolveHostedMcpKey(key);
   if (hostedMcpKeyPresent(resolvedKey)) {
     return { ok: true, token: resolvedKey, source: 'key' };
