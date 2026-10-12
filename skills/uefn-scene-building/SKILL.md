@@ -25,6 +25,4 @@ Before inventing SG custom items (Beta v40.20) → `get_skill('uefn-itemization'
 
 **Known issue:** Cooking `/ExampleProject` fails when many `.verse` files are staged (`candidate_handler_too_many_staged_files`).
 
-**42.30 camera (FORT-1164690, Ready for QA as of 2026-10-05):** A camera on a keyframed entity renders about one frame behind the mesh. Regression from 42.20.
-
-**42.30:** Scene Graph OnReceive on the client is ignored and logged (no crash). Rework any setup that depended on that client invocation. Inventory hop: `get_skill('uefn-inventory')`.
+**42.30 camera (FORT-1164690, Ready for QA as of 2026-10-05):** A camera on a keyframed entity renders about one frame behind the mesh. Regression from 42.20. **42.30 OnReceive:** Scene Graph OnReceive on the client is ignored and logged (no crash). Rework any setup that depended on that client invocation. Inventory hop: `get_skill('uefn-inventory')`.

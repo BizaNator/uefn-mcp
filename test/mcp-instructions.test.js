@@ -271,7 +271,7 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
     assert.match(pitfalls, /fort_template_ability/);
     assert.match(pitfalls, /\[\]fort_target_affiliation/);
     assert.match(pitfalls, /Neutral/);
-    assert.match(pitfalls, /Fort_ability_animation_element_span/);
+    assert.match(pitfalls, /fort_ability_animation_element_span/);
     assert.match(pitfalls, /AnimationSequence/);
     assert.match(pitfalls, /play_animation_layer/);
     assert.match(pitfalls, /fort_ability_status_effect_removal_point/);
