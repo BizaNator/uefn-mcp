@@ -1,11 +1,14 @@
 // Copyright (c) 2026 Biloxi Studios Inc. Licensed under the MIT License.
 //
-// Minimal Streamable HTTP client for Epic's in-editor MCP (uefn-epic,
-// default http://127.0.0.1:8010/mcp). Same wire handling as the hosted
-// client (src/hosted-mcp-client.js): JSON or SSE bodies, mcp-session-id
-// carried after initialize. Loopback only, no auth.
+// Minimal Streamable HTTP client for Epic's in-editor MCP (uefn-epic).
+// Epic's documented default is http://127.0.0.1:8000/mcp; uefn-mcp setup
+// configures the server to auto-start on http://127.0.0.1:8010/mcp.
+// Same wire handling as the hosted client (src/hosted-mcp-client.js): JSON
+// or SSE bodies, mcp-session-id carried after initialize. Loopback only
+// (127.0.0.0/8, localhost, or [::1]), http(s) only, no auth, no redirects.
 //
-// Epic exposes its Valkyrie toolsets through one MCP tool, `call_tool`, with
+// Valkyrie is the internal name for Epic's UEFN MCP toolsets (Toolset Registry).
+// Epic exposes those toolsets through one MCP tool, `call_tool`, with
 // arguments {toolset_name, tool_name, arguments}. The reply content is JSON
 // text whose `returnValue` is the toolset result. callToolset() unwraps it.
 
@@ -20,12 +23,73 @@ import {
 import {
   DEFAULT_EPIC_MCP_URL,
   epicUrlFromMcpJson,
+  parseEpicMcpUrl,
   resolveEpicMcpUrl,
 } from './epic-mcp-settings.js';
 
 /**
+ * Host the URL parser will actually connect to. Node keeps brackets on IPv6
+ * (`[::1]`) and normalizes alternate IPv4 spellings (hex, octal, 127.1) to
+ * dotted decimal before this runs, so the check is the connection target.
+ */
+export function isLoopbackEpicHost(hostname) {
+  const host = String(hostname || '').trim().toLowerCase();
+  if (host === 'localhost') return true;
+  if (host === '::1' || host === '[::1]') return true;
+  const m = /^127\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  if (!m) return false;
+  return m.slice(1).every((oct) => {
+    const n = Number(oct);
+    return n >= 0 && n <= 255;
+  });
+}
+
+/** Throw unless `raw` is an http(s) URL on 127.0.0.0/8, localhost, or [::1]. */
+export function assertLoopbackEpicMcpUrl(raw) {
+  const url = String(raw ?? '').trim();
+  let parsed;
+  try {
+    parsed = new URL(url);
+  } catch {
+    throw new Error(`Epic MCP URL must be loopback (127.0.0.1/localhost/::1); got ${url || '(empty)'}`);
+  }
+  const host = parsed.hostname || url;
+  if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || !isLoopbackEpicHost(host)) {
+    throw new Error(`Epic MCP URL must be loopback (127.0.0.1/localhost/::1); got ${host}`);
+  }
+  return url;
+}
+
+/**
+ * Resolve explicit > UEFN_EPIC_MCP_URL > island .mcp.json > default, then
+ * refuse any non-loopback host. Used by every EpicMcpClient, so call_epic_mcp
+ * and the other epic_url tools share one guard.
+ */
+export function resolveEpicClientUrl(explicit, env = process.env) {
+  return assertLoopbackEpicMcpUrl(defaultEpicMcpUrl(explicit, env));
+}
+
+/** Connection failure: keep the reachability sentence and say how to turn Epic's server on. */
+export function epicUnreachableMessage(url, why) {
+  let port = '8010';
+  let path = '/mcp';
+  try {
+    const parsed = parseEpicMcpUrl(url);
+    port = String(parsed.port);
+    path = parsed.path || '/mcp';
+  } catch { /* keep the setup defaults */ }
+  return `Cannot reach Epic MCP ${url} (${why}) — is UEFN open with the in-editor MCP server started? `
+    + 'Enable "Python Editor Scripting" and "UEFN MCP Toolsets" (Project Settings > Beta Access), '
+    + 'then Editor Preferences > Model Context Protocol > Auto Start Server (search "Model Context Protocol") '
+    + `(setup writes this plus port ${port} / path ${path}: bAutoStartServer=True, ServerPortNumber=${port}, ServerUrlPath=${path}; relaunch UEFN after a change), `
+    + `or run the console command \`ModelContextProtocol.StartServer ${port}\`. `
+    + 'client_status compares Editor Preferences with island .mcp.json.';
+}
+
+/**
  * Which Epic MCP URL to talk to: explicit > UEFN_EPIC_MCP_URL > island
  * .mcp.json uefn-epic.url (UEFN_PROJECT_PATH) > http://127.0.0.1:8010/mcp.
+ * Does not check loopback; EpicMcpClient does that after this resolves.
  */
 export function defaultEpicMcpUrl(explicit, env = process.env) {
   if (explicit && String(explicit).trim()) return resolveEpicMcpUrl(explicit);
@@ -44,10 +108,11 @@ export function defaultEpicMcpUrl(explicit, env = process.env) {
 
 export class EpicMcpClient {
   /**
-   * @param {{url?: string, timeoutMs?: number, fetchImpl?: Function}} [opts]
+   * @param {{url?: string, timeoutMs?: number, fetchImpl?: Function, env?: NodeJS.ProcessEnv}} [opts]
    */
-  constructor({ url, timeoutMs = 120_000, fetchImpl = globalThis.fetch } = {}) {
-    this.url = defaultEpicMcpUrl(url);
+  constructor({ url, timeoutMs = 120_000, fetchImpl = globalThis.fetch, env } = {}) {
+    // Loopback check covers the call arg, UEFN_EPIC_MCP_URL, and island .mcp.json.
+    this.url = resolveEpicClientUrl(url, env);
     this.timeoutMs = timeoutMs;
     this.fetchImpl = fetchImpl;
     this.sessionId = undefined;
@@ -69,11 +134,12 @@ export class EpicMcpClient {
         headers,
         body: JSON.stringify(message),
         signal: ac.signal,
+        redirect: 'error',
       });
       text = await res.text();
     } catch (err) {
       const why = err?.name === 'AbortError' ? `timed out after ${this.timeoutMs}ms` : (err?.cause?.code || err?.message || String(err));
-      throw new Error(`Cannot reach Epic MCP ${this.url} (${why}) — is UEFN open with the in-editor MCP server started?`);
+      throw new Error(epicUnreachableMessage(this.url, why));
     } finally {
       clearTimeout(timer);
     }

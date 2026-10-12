@@ -62,10 +62,11 @@
   elevated shell; otherwise setup prints the command to run.
 
 .PARAMETER EpicMcpUrl
-  Official Epic/Valkyrie in-editor MCP URL written into island .mcp.json as
-  uefn-epic (type http). Default http://127.0.0.1:8010/mcp -- not port 8000
-  (that port is a common squat; see skills/epic-valkyrie-mcp). Configurable;
-  we do not invent a bind.
+  Loopback Epic in-editor MCP URL written into island .mcp.json as uefn-epic
+  (type http). Valkyrie is the internal name for Epic's UEFN MCP toolsets
+  (Toolset Registry). Setup default http://127.0.0.1:8010/mcp (Epic's
+  documented default is http://127.0.0.1:8000/mcp; that port is a common squat).
+  Configurable; we do not invent a bind.
 
 .PARAMETER SkipNpm     Skip the npm install step.
 .PARAMETER SkipTask    Do not register the UEFN-Watchdog scheduled task (this is the default).

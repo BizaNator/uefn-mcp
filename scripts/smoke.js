@@ -79,6 +79,7 @@ const EXPECTED_TOOLS = [
   'compile_check',
   'push_verse_changes',
   'run_editor_python',
+  'call_epic_mcp',
   'list_level_actors',
   'get_actor_details',
   'list_device_classes',

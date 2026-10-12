@@ -254,7 +254,7 @@ export const TOOLSETS = Object.freeze([
     hosted_skills: ['epic-valkyrie-mcp'],
     hosted_tools: ['list_skills', 'get_skill'],
     notes:
-      'call_epic_mcp (core) relays to Epic in-editor MCP: action=list lists its toolsets/tools, action=call runs one. LAN agents use it because 8010 is loopback-only. Local agents may also add uefn-epic as a second HTTP server. Wire uefn-epic to http://127.0.0.1:8010/mcp (not 8000). client_status compares Editor Preferences vs island .mcp.json.',
+      'call_epic_mcp (core) is a loopback-only relay to Epic\'s in-editor MCP and runs as part of the authenticated LAN session (no unauthenticated path): action=list lists its toolsets/tools, action=call runs one (Valkyrie toolsets use name=\'call_tool\' with {toolset_name, tool_name, arguments}). Valkyrie is the internal name for Epic\'s UEFN MCP toolsets (Toolset Registry). Setup configures Epic\'s server to auto-start on 127.0.0.1:8010/mcp (Epic\'s documented default is http://127.0.0.1:8000/mcp). Local agents may also add uefn-epic as a second HTTP server. client_status compares Editor Preferences vs island .mcp.json.',
     always_on: false,
   },
   {

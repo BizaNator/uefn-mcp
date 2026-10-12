@@ -162,6 +162,35 @@ test('HTTP endpoint rejects rebinding Host/Origin before auth; /lan-status is lo
   }
 });
 
+test('unauthenticated tools/call call_epic_mcp is 401 and never reaches the tool', async () => {
+  const { createUeFnMcpServer } = await import('../src/server.js');
+  const server = await startLanServer({
+    createServer: () => createUeFnMcpServer({ toolsets: 'core' }),
+    config: { enabled: true, lan: false, host: '127.0.0.1', port: 0 },
+    authorizer: authz({ fetchImpl: fakeFetch() }),
+    logger: () => {},
+  });
+  const { port } = server.address();
+  const headers = { 'content-type': 'application/json', accept: 'application/json, text/event-stream' };
+  const body = {
+    jsonrpc: '2.0',
+    id: 1,
+    method: 'tools/call',
+    params: { name: 'call_epic_mcp', arguments: { action: 'list' } },
+  };
+  try {
+    const r = await fetch(`http://127.0.0.1:${port}/mcp`, { method: 'POST', headers, body: JSON.stringify(body) });
+    assert.equal(r.status, 401);
+    const text = await r.text();
+    assert.match(text, /unauthorized/);
+    assert.doesNotMatch(text, /Cannot reach Epic MCP/);
+    assert.doesNotMatch(text, /call_tool/);
+  } finally {
+    server.close();
+    server.closeAllConnections?.();
+  }
+});
+
 test('hosted bearer resolves to the LAN caller inside a LAN request, owner key outside', async () => {
   const { runWithCaller } = await import('../src/request-context.js');
   const { resolveHostedAccessToken } = await import('../src/hosted-mcp-client.js');
