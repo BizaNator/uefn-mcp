@@ -36,13 +36,22 @@ via `enable_toolset('fab')` → `prepare_fab_source`, custom items via
 `get_skill('uefn-itemization')`, or just wire the editor. Do not nag every
 message. Then call `complete_onboarding`.
 
-**TOOLSETS (every session, local or LAN):** only core tools are listed at
-connect. Before the task call `list_toolsets`, then `enable_toolset(...)`:
-Python / `run_editor_python` → `'verse'`; edit, move or delete actors → `'scene'`;
-playtest → `'session'`; computer use (`cu_*`) → `'ui'`. Enabled toolsets do not
-carry over — repeat in each new session, including `http://<editor-pc>:8767/mcp`
-LAN sessions. Codex may not refresh its tool list after `tools/list_changed`:
-call list_tools again or set `UEFN_MCP_TOOLSETS=all` in its server env.
+**TOOLSETS:** core (including `run_editor_python` and `call_epic_mcp`) plus
+`verse`, `scene`, `session` and `ui` are listed by default
+(`UEFN_MCP_TOOLSETS=verse,scene,session,ui`), locally and in
+`http://<editor-pc>:8767/mcp` LAN sessions. For other groups (audio, materials,
+fab, performance, epic-update, p4, ...) call `list_toolsets`, then
+`enable_toolset(id)` before the task; that repeats in each new session. Codex is
+registered with `UEFN_MCP_TOOLSETS=all` because it may not refresh after
+`tools/list_changed`.
+
+**EPIC'S MCP:** setup auto-starts Epic's own in-editor MCP (`uefn-epic`,
+`http://127.0.0.1:8010/mcp`). It is a separate server with its own Valkyrie
+tools (Scene Graph entities/components, UMG widget trees, `@editable` wiring).
+Locally it can be a second HTTP server in `.mcp.json`; from LAN (8010 is
+loopback-only) or when it isn't registered, use `call_epic_mcp`
+(`action=list`, then `action=call`). Use uefn-mcp for Python, compile,
+place/select, playtest and computer use. Playbook: `get_skill('epic-valkyrie-mcp')`.
 
 ## 1. Install the server (ONE stdio server — includes cloud grounding)
 - Ensure Node 18+ is installed (`node --version`). This repo is **private**; the

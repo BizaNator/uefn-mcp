@@ -69,8 +69,11 @@ describe('VISL-450 toolset catalog', () => {
     for (const name of ['list_toolsets', 'enable_toolset', 'get_toolset', 'compile_project', 'search_digest', 'search_hosted_kb']) {
       assert.ok(CORE_TOOLS.includes(name), name);
     }
-    assert.ok(!CORE_TOOLS.includes('run_editor_python'));
-    assert.ok(TOOLSETS.find((t) => t.id === 'verse').tools.includes('run_editor_python'));
+    assert.ok(CORE_TOOLS.includes('run_editor_python'));
+    assert.ok(CORE_TOOLS.includes('call_epic_mcp'));
+    assert.ok(!TOOLSETS.find((t) => t.id === 'verse').tools.includes('run_editor_python'));
+    assert.deepEqual(parseToolsetBoot({}, {}).enabledIds, ['core', 'verse', 'scene', 'session', 'ui']);
+    assert.deepEqual(parseToolsetBoot({}, { UEFN_MCP_TOOLSETS: 'core' }).enabledIds, ['core']);
     assert.ok(TOOLSETS.find((t) => t.id === 'p4').tools.includes('p4'));
     assert.ok(TOOLSETS.find((t) => t.id === 'concept').tools.includes('write_project_doc'));
     assert.ok(!CORE_TOOLS.includes('write_project_doc'));
@@ -121,7 +124,7 @@ describe('VISL-450 toolset catalog', () => {
     assert.match(bad.error, /unknown toolset/);
     const verse = describeToolset('verse');
     assert.equal(verse.ok, true);
-    assert.ok(verse.tools.some((t) => t.name === 'run_editor_python'));
+    assert.ok(verse.tools.some((t) => t.name === 'get_verse_errors'));
     assert.ok(verse.hosted_skills.includes('uefn-verse-pitfalls'));
   });
 
@@ -137,20 +140,30 @@ describe('VISL-450 toolset catalog', () => {
 });
 
 describe('VISL-450 MCP enable (SDK RegisteredTool)', () => {
-  it('default list_tools is the always-on core, not 80+ tools', async () => {
+  it('default list_tools is core plus verse/scene/session/ui, not the flat dump', async () => {
     const { client } = await connectServer();
     try {
-      const { tools } = await client.listTools();
-      const names = tools.map((t) => t.name).sort();
-      for (const name of CORE_TOOLS) {
-        assert.ok(names.includes(name), `core missing ${name}`);
-      }
-      assert.ok(!names.includes('run_editor_python'));
-      assert.ok(!names.includes('list_level_actors'));
-      assert.ok(!names.includes('cu_click'));
+      const names = (await client.listTools()).tools.map((t) => t.name);
+      for (const name of CORE_TOOLS) assert.ok(names.includes(name), `core missing ${name}`);
+      assert.ok(names.includes('run_editor_python'));
+      assert.ok(names.includes('call_epic_mcp'));
+      assert.ok(names.includes('list_level_actors'));
+      assert.ok(names.includes('cu_click'));
       assert.ok(!names.includes('p4'));
       assert.ok(!names.includes('write_project_doc'));
       assert.ok(!names.includes('prepare_fab_source'));
+    } finally {
+      await client.close();
+    }
+  });
+
+  it('UEFN_MCP_TOOLSETS=core lists only the always-on core', async () => {
+    const { client } = await connectServer({ toolsets: 'core' });
+    try {
+      const names = (await client.listTools()).tools.map((t) => t.name);
+      for (const name of CORE_TOOLS) assert.ok(names.includes(name), `core missing ${name}`);
+      assert.ok(!names.includes('list_level_actors'));
+      assert.ok(!names.includes('cu_click'));
       assert.ok(names.length < 30, `core leaked extras: ${names.join(',')}`);
     } finally {
       await client.close();
@@ -158,7 +171,7 @@ describe('VISL-450 MCP enable (SDK RegisteredTool)', () => {
   });
 
   it('list_toolsets / get_toolset / enable_toolset work over MCP', async () => {
-    const { client } = await connectServer();
+    const { client } = await connectServer({ toolsets: 'core' });
     try {
       const listed = parseText(await client.callTool({ name: 'list_toolsets', arguments: {} }));
       assert.equal(listed.ok, true);
@@ -182,7 +195,7 @@ describe('VISL-450 MCP enable (SDK RegisteredTool)', () => {
       const after = (await client.listTools()).tools.map((t) => t.name);
       assert.ok(after.includes('list_level_actors'));
       assert.ok(after.includes('compile_project'));
-      assert.ok(!after.includes('run_editor_python'));
+      assert.ok(!after.includes('get_verse_errors'));
 
       const catalog2 = parseText(await client.callTool({ name: 'list_toolsets', arguments: {} }));
       assert.equal(catalog2.toolsets.find((t) => t.id === 'scene').enabled, true);
@@ -195,20 +208,20 @@ describe('VISL-450 MCP enable (SDK RegisteredTool)', () => {
   });
 
   it('disabled tools cannot be called until enable_toolset', async () => {
-    const { client } = await connectServer();
+    const { client } = await connectServer({ toolsets: 'core' });
     try {
       let blocked = false;
       try {
-        const denied = await client.callTool({ name: 'run_editor_python', arguments: { code: 'RESULT = 1' } });
+        const denied = await client.callTool({ name: 'get_verse_errors', arguments: {} });
         const text = denied.content?.map((c) => c.text || '').join('\n') || '';
         blocked = Boolean(denied.isError) || /disabled|not found/i.test(text);
       } catch (err) {
         blocked = /disabled|not found/i.test(String(err.message || err));
       }
-      assert.equal(blocked, true, 'disabled run_editor_python should not execute');
+      assert.equal(blocked, true, 'disabled get_verse_errors should not execute');
 
       const en = parseText(await client.callTool({ name: 'enable_toolset', arguments: { id: 'verse' } }));
-      assert.ok(en.newly_enabled.includes('run_editor_python'));
+      assert.ok(en.newly_enabled.includes('get_verse_errors'));
       // Tool is callable (editor may be offline — we only care it is not "disabled").
       const result = await client.callTool({ name: 'get_verse_errors', arguments: {} });
       assert.ok(result.content?.[0]?.text);

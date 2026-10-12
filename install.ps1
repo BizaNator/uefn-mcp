@@ -135,7 +135,7 @@
   Which desktop agents to register. Default: claude and cursor, plus codex
   when codex is on PATH. Pass an explicit list to override, for example
   -Agents claude,cursor,codex. Codex registration runs
-  codex mcp add uefn-mcp --env HOSTED_MCP_URL=... --env UEFN_PROJECT_PATH=... -- node index.js
+  codex mcp add uefn-mcp --env UEFN_MCP_TOOLSETS=all --env HOSTED_MCP_URL=... --env UEFN_PROJECT_PATH=... -- node index.js
   and, if that command is missing or fails, merge-writes [mcp_servers.uefn-mcp]
   into ~/.codex/config.toml without removing other entries.
 
@@ -269,7 +269,7 @@ function Write-FallbackMcpConfig {
       'After the island path is known, also set UEFN_CONTENT_ROOT to that folder''s Content (Epic-enforced authored / import root -- never the island root), UEFN_PROJECT_NAME to that folder''s basename, and UEFN_DIGEST_DIR to %LOCALAPPDATA%/UnrealEditorFortnite/Saved/VerseProject/<name>. Override UEFN_DIGEST_DIR only if the editor uses a custom LocalAppData. UEFN_PROJECT_ROOT defaults to Content/Verse -- a Biloxi/uefn-mcp Verse-source convention, not an Epic layout. Do not import assets into Verse.'
     ) -join "`n"
   }
-  $codexAdd = 'codex mcp add uefn-mcp --env HOSTED_MCP_URL=' + $HostedUrl
+  $codexAdd = 'codex mcp add uefn-mcp --env UEFN_MCP_TOOLSETS=all --env HOSTED_MCP_URL=' + $HostedUrl
   if ($Project) {
     $codexAdd += ' --env UEFN_PROJECT_PATH=' + (ConvertTo-JsonPath $Project)
   }
@@ -344,7 +344,7 @@ function Write-FallbackMcpConfig {
     ('   ' + $setupCmd),
     '4. Call launch_editor to open that same project in UEFN so Python + relay arm on launch; do not wait for a human.',
     '5. Verify with the client_status tool, then a hosted search (search_hosted_kb). The first hosted call opens the browser for OAuth -- that is expected. Optional: npm run doctor -- -ProjectPath <project>.',
-    '6. Toolsets: only core tools are listed at first. In EVERY new session (local or LAN), call list_toolsets then enable_toolset(...) before the task: Python = verse, edit/delete actors = scene, playtest = session, computer use (cu_*) = ui. Codex may not refresh after list_changed -- call list_tools again or set UEFN_MCP_TOOLSETS=all.',
+    '6. Toolsets: core (incl. run_editor_python and call_epic_mcp) plus verse, scene, session and ui are listed by default (UEFN_MCP_TOOLSETS=verse,scene,session,ui), locally and over LAN. For other groups (audio, materials, fab, performance, epic-update, ...) call list_toolsets then enable_toolset(...) before the task, in every new session. Codex is registered with UEFN_MCP_TOOLSETS=all. Epic''s own MCP (uefn-epic, auto-started at http://127.0.0.1:8010/mcp) is a separate server with Valkyrie tools (Scene Graph entities, UMG widget trees, @editable wiring): use it as the second uefn-epic server locally, or through call_epic_mcp (always from LAN, since 8010 is loopback-only). Prefer uefn-mcp for Python, compile, place/select, playtest and computer use.',
     '',
     ('----- mcpServers JSON (' + $jsonHeading + ') -----'),
     $json,
@@ -416,7 +416,7 @@ function Register-CodexStdioServer {
   }
   $added = $false
   if (Get-Command codex -ErrorAction SilentlyContinue) {
-    $codexArgs = @('mcp', 'add', 'uefn-mcp', '--env', ('HOSTED_MCP_URL=' + $HostedUrl))
+    $codexArgs = @('mcp', 'add', 'uefn-mcp', '--env', 'UEFN_MCP_TOOLSETS=all', '--env', ('HOSTED_MCP_URL=' + $HostedUrl))
     if ($Project) {
       $codexArgs += @('--env', ('UEFN_PROJECT_PATH=' + (ConvertTo-JsonPath $Project)))
     }

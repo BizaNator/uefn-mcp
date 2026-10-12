@@ -48,7 +48,12 @@ export const CORE_TOOLS = Object.freeze([
   'get_selected_actors',
   'compile_project',
   'compile_check',
+  'run_editor_python',
+  'call_epic_mcp',
 ]);
+
+/** Default named toolsets when UEFN_MCP_TOOLSETS is unset (stdio and LAN). */
+export const DEFAULT_TOOLSETS = Object.freeze(['verse', 'scene', 'session', 'ui']);
 
 /**
  * Named groups. `tools` are exclusive (not also in CORE or another group).
@@ -77,7 +82,6 @@ export const TOOLSETS = Object.freeze([
       'get_build_status',
       'watch_build',
       'push_verse_changes',
-      'run_editor_python',
       'list_verse_devices',
     ],
     already_in_core: ['compile_project', 'bind_verse_editable_reference', 'inspect_verse_editable_reference', 'place_verse_device'],
@@ -250,7 +254,7 @@ export const TOOLSETS = Object.freeze([
     hosted_skills: ['epic-valkyrie-mcp'],
     hosted_tools: ['list_skills', 'get_skill'],
     notes:
-      'No extra local tools. Wire uefn-epic to http://127.0.0.1:8010/mcp (not 8000). client_status compares Editor Preferences vs island .mcp.json.',
+      'call_epic_mcp (core) relays to Epic in-editor MCP: action=list lists its toolsets/tools, action=call runs one. LAN agents use it because 8010 is loopback-only. Local agents may also add uefn-epic as a second HTTP server. Wire uefn-epic to http://127.0.0.1:8010/mcp (not 8000). client_status compares Editor Preferences vs island .mcp.json.',
     always_on: false,
   },
   {
@@ -411,8 +415,11 @@ export function duplicateExclusiveTools() {
 
 export function parseToolsetBoot(options = {}, env = process.env) {
   const raw = options.toolsets !== undefined ? options.toolsets : env.UEFN_MCP_TOOLSETS;
-  if (raw == null || String(raw).trim() === '' || String(raw).trim() === 'core') {
+  if (String(raw ?? '').trim() === 'core') {
     return { mode: 'filter', enabledIds: ['core'], unknown: [] };
+  }
+  if (raw == null || String(raw).trim() === '') {
+    return { mode: 'filter', enabledIds: ['core', ...DEFAULT_TOOLSETS], unknown: [] };
   }
   const list = Array.isArray(raw)
     ? raw.map((s) => String(s).trim()).filter(Boolean)

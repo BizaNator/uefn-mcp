@@ -167,7 +167,7 @@ export function buildMcpServers({
   if (!indexJs || !String(indexJs).trim()) {
     throw new Error('index.js path is required');
   }
-  const env = { HOSTED_MCP_URL: hostedUrl || DEFAULT_HOSTED_MCP_URL };
+  const env = { HOSTED_MCP_URL: hostedUrl || DEFAULT_HOSTED_MCP_URL, UEFN_MCP_TOOLSETS: 'verse,scene,session,ui' };
   if (projectPath && String(projectPath).trim()) {
     env.UEFN_PROJECT_PATH = jsonPath(projectPath);
     env.UEFN_CONTENT_ROOT = jsonPath(defaultContentRoot(projectPath));
@@ -450,7 +450,7 @@ export function buildPasteToAgent({
         '2. Write the mcpServers JSON at the bottom of this brief (fill UEFN_PROJECT_PATH, UEFN_CONTENT_ROOT, UEFN_PROJECT_ROOT, UEFN_PROJECT_NAME, and UEFN_DIGEST_DIR once the island path is known), or re-run setup.ps1 / print-mcp-config --write so the installer writes it:',
         '   - Claude Code: project-root .mcp.json, or `claude mcp add` equivalent with the same env.',
         '   - Cursor: .cursor/mcp.json (same JSON). Setup writes both files when a project is selected.',
-        '   - Codex: `codex mcp add uefn-mcp --env HOSTED_MCP_URL=' + hosted + (hasProject ? ' --env UEFN_PROJECT_PATH=' + projectAbs : '') + ' -- node ' + index + '`. If the flags do not fit, merge-write ~/.codex/config.toml [mcp_servers.uefn-mcp] (command node, args the index.js path) and [mcp_servers.uefn-mcp.env] HOSTED_MCP_URL' + (hasProject ? ' and UEFN_PROJECT_PATH' : '') + '. Do not remove other mcp_servers entries. Do not add a second remote server for https://uefnmcp.com/mcp.',
+        '   - Codex: `codex mcp add uefn-mcp --env HOSTED_MCP_URL=' + hosted + (hasProject ? ' --env UEFN_PROJECT_PATH=' + projectAbs : '') + ' -- node ' + index + '`. If the flags do not fit, merge-write ~/.codex/config.toml [mcp_servers.uefn-mcp] (command node, args the index.js path) and [mcp_servers.uefn-mcp.env] UEFN_MCP_TOOLSETS="all", HOSTED_MCP_URL' + (hasProject ? ' and UEFN_PROJECT_PATH' : '') + '. Do not remove other mcp_servers entries. Do not add a second remote server for https://uefnmcp.com/mcp.',
       ].join('\n');
 
   const portNote = epicUrlUsesPort8000(epic)
@@ -482,7 +482,7 @@ export function buildPasteToAgent({
     '   A listening :8766 is not enough — doctor reports bridge-usable and client_status.cuBridge.usable. cu_screenshot returns a shot id (downscaled, default max_edge 1568); pass that shot with click/move/scroll/drag coords read from the image. UpdateOnly alone does not replace a live old bridge — re-run setup.ps1 and relaunch UEFN so init_unreal swaps it.',
     '4. Call launch_editor to open that same project in UEFN so Python + relay arm on launch; do not wait for a human. Epic toolsets also need a relaunch after .uefnproject is edited.',
     '5. Verify with the client_status tool, then call_hosted_mcp list_skills (and a hosted search via search_hosted_kb). If hosted.hint says no hosted calls this process yet, you have not used uefnmcp.com — training memory is not a substitute; hosted metering only moves when those tools are called. The first hosted call opens the browser for OAuth — that is expected. Optional: npm run doctor -- -ProjectPath <project>.',
-    'Toolsets (every session): only core tools are listed at first. In EVERY new session (local or LAN), call list_toolsets then enable_toolset(...) before the task: Python = verse, edit/delete actors = scene, playtest = session, computer use (cu_*) = ui. Codex may not refresh after list_changed — call list_tools again or set UEFN_MCP_TOOLSETS=all.',
+    'Toolsets: core (incl. run_editor_python and call_epic_mcp) plus verse, scene, session and ui are listed by default (UEFN_MCP_TOOLSETS=verse,scene,session,ui), locally and over LAN. For other groups (audio, materials, fab, performance, epic-update, ...) call list_toolsets then enable_toolset(...) before the task, in every new session. Codex is registered with UEFN_MCP_TOOLSETS=all. Epic’s own MCP (uefn-epic, auto-started at http://127.0.0.1:8010/mcp) is a separate server with Valkyrie tools (Scene Graph entities, UMG widget trees, @editable wiring): use it as the second uefn-epic server locally, or through call_epic_mcp (always from LAN, since 8010 is loopback-only). Prefer uefn-mcp for Python, compile, place/select, playtest and computer use.',
     '6. First session: if client_status.onboarding.complete is false, ask once what they want to build. First action after that is always list_skills then get_skill(\'uefn-welcome\'). Then offer Studio Sync package/upload, Fab prepare via enable_toolset(\'fab\') → prepare_fab_source, custom items via get_skill(\'uefn-itemization\'), or just wire the editor. Do not nag every message. Then call complete_onboarding.',
     '',
     wroteMcpJson

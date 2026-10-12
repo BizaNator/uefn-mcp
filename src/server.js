@@ -194,15 +194,23 @@ names + descriptions without enabling. Groups: verse, scene, skeletal, ui,
 digests, hosted, epic-peer, concept, p4, session, fab, performance, materials, audio, epic-update. Hosted worker toolsets are out of
 scope. UEFN_MCP_TOOLSETS=all restores the flat dump.
 
-TOOLSETS ARE PER SESSION: at the start of every new session (local stdio or a
-LAN http://<editor-pc>:8767/mcp session) call list_toolsets, then
-enable_toolset(...) for the task BEFORE starting it. Triggers:
-- Python / run_editor_python / Verse compile+push -> enable_toolset('verse')
-- editing, moving, or deleting actors, assets, screenshots -> enable_toolset('scene')
-- playtest / start or end session -> enable_toolset('session')
-- computer use (cu_* tools, clicking editor UI) -> enable_toolset('ui')
-Codex may not refresh its tool list after tools/list_changed: call list_tools
-again, or set UEFN_MCP_TOOLSETS=all in the Codex server env.
+TOOLSETS: by default core (now including run_editor_python and call_epic_mcp)
+plus verse, scene, session and ui are listed, locally and on LAN
+(http://<editor-pc>:8767/mcp) sessions. Python -> core run_editor_python /
+verse; edit or delete actors -> scene; playtest -> session; computer use
+(cu_*) -> ui. For any other group (audio, materials, fab, performance,
+epic-update, p4, ...) call list_toolsets then enable_toolset(id) BEFORE the
+task; enabled groups do not carry over to a new session. Codex is configured
+with UEFN_MCP_TOOLSETS=all because it may not refresh after list_changed.
+
+EPIC'S MCP: setup auto-starts Epic's own in-editor MCP (uefn-epic) at
+http://127.0.0.1:8010/mcp. It is a separate server with its own Valkyrie tools
+(Scene Graph entities/components, UMG widget trees, @editable wiring). Local
+agents may have it registered as a second HTTP server (uefn-epic in .mcp.json);
+otherwise, and always from LAN (8010 is loopback-only), reach it through
+call_epic_mcp (action=list, then action=call). Use uefn-mcp for Python,
+compile, place/select, playtest and computer use; use Epic for what only it
+exposes. Playbook: get_skill('epic-valkyrie-mcp').
 
 If the editor is closed, launch_editor opens the island (wraps
 client/relaunch_editor.ps1; a PID is not success — it waits until :1962 / :8765
@@ -794,7 +802,7 @@ server.tool(
 // Tool: ping_editor (read-only health)
 server.tool(
   'ping_editor',
-  'Is UEFN actually listening? Asks the live editor (not just a port) and returns {ok, relay, python, world}. Requires the relay armed. Before the task: list_toolsets then enable_toolset — Python=verse, edit/delete actors=scene, playtest=session, computer use (cu_*)=ui; repeat each new session (LAN too). Codex: re-list tools or set UEFN_MCP_TOOLSETS=all.',
+  'Is UEFN actually listening? Asks the live editor (not just a port) and returns {ok, relay, python, world}. Requires the relay armed. Toolsets: verse/scene/session/ui are on by default (run_editor_python is core); for other groups call list_toolsets then enable_toolset before the task, every new session (LAN too). Epic own MCP (:8010) is reachable via call_epic_mcp.',
   {},
   async () => runEditorTool(buildPingEditor())
 );
@@ -1116,6 +1124,38 @@ server.tool(
     try {
       const result = await audioToMidi({ inputPath, outputPath, bpm });
       return audioToolResult(result);
+    } catch (err) {
+      return { content: [{ type: 'text', text: `Error: ${err.message}` }], isError: true };
+    }
+  }
+);
+
+// Tool: call_epic_mcp (relay to Epic's in-editor MCP; core so LAN agents reach it)
+server.tool(
+  'call_epic_mcp',
+  "Relay to Epic's own in-editor UEFN MCP (uefn-epic, auto-started by setup at http://127.0.0.1:8010/mcp, loopback only). "
+  + "Epic's server has its own Valkyrie toolsets (entities/Scene Graph components, UMG widget trees, Verse @editable wiring, push/playtest helpers). "
+  + "action=list returns Epic's tools (tools/list). action=call runs one Epic tool by name with arguments; for Valkyrie toolsets use name='call_tool' "
+  + "and arguments {toolset_name, tool_name, arguments}. Use this from LAN sessions (8010 is not reachable off the editor PC) or when uefn-epic is not "
+  + "registered as a separate server. Prefer uefn-mcp tools for Python, compile, place/select and computer use; use Epic for things only it exposes. "
+  + "Playbook: get_skill('epic-valkyrie-mcp'). Requires UEFN open with the MCP server started.",
+  {
+    action: z.enum(['list', 'call']).describe('list = Epic tools/list; call = Epic tools/call'),
+    name: z.string().optional().describe("Epic tool name for action=call (usually 'call_tool')"),
+    arguments: z.record(z.string(), z.unknown()).optional().describe('Arguments for the Epic tool'),
+    epic_url: z.string().optional().describe('Epic MCP URL override (default: UEFN_EPIC_MCP_URL, island .mcp.json uefn-epic, then http://127.0.0.1:8010/mcp)'),
+  },
+  async ({ action, name, arguments: args, epic_url }) => {
+    try {
+      const epic = new EpicMcpClient({ url: epic_url });
+      if (action === 'call' && !name) throw new Error("name is required for action=call");
+      const result = action === 'list'
+        ? await epic.request('tools/list', {})
+        : await epic.request('tools/call', { name, arguments: args || {} });
+      if (action === 'call' && result && Array.isArray(result.content)) {
+        return { content: result.content, isError: Boolean(result.isError) };
+      }
+      return { content: [{ type: 'text', text: JSON.stringify(result ?? null, null, 2) }] };
     } catch (err) {
       return { content: [{ type: 'text', text: `Error: ${err.message}` }], isError: true };
     }
@@ -1848,7 +1888,7 @@ server.tool(
 
 server.tool(
   'client_status',
-  'CLIENT read-only health of this machine: Verse Workflow / relay / CU ports, Epic/Valkyrie MCP Editor Preferences vs island .mcp.json, local digest discovery, hosted-MCP config, compile-worker env, whether this git checkout is behind origin/main, and first-run onboarding (onboarding.complete / suggested). Read hosted.hint — if it says no hosted calls this process yet, call list_skills / search_hosted_kb before inventing playbooks (training memory is not a substitute; hosted metering only moves when those tools are called). When onboarding.complete is false, ask once what they want to build then list_skills + get_skill(uefn-welcome); do not nag. When update.stale, read update.agentAction / update.howToUpdate.preferred and tell the user to run the site irm UpdateOnly one-liner, then reconnect. Packed from the uefn-mcp-setup skill. Does not start services or pull updates. Before the task: list_toolsets then enable_toolset — Python=verse, edit/delete actors=scene, playtest=session, computer use (cu_*)=ui; repeat each new session (LAN too). Codex: re-list tools or set UEFN_MCP_TOOLSETS=all.',
+  'CLIENT read-only health of this machine: Verse Workflow / relay / CU ports, Epic/Valkyrie MCP Editor Preferences vs island .mcp.json, local digest discovery, hosted-MCP config, compile-worker env, whether this git checkout is behind origin/main, and first-run onboarding (onboarding.complete / suggested). Read hosted.hint — if it says no hosted calls this process yet, call list_skills / search_hosted_kb before inventing playbooks (training memory is not a substitute; hosted metering only moves when those tools are called). When onboarding.complete is false, ask once what they want to build then list_skills + get_skill(uefn-welcome); do not nag. When update.stale, read update.agentAction / update.howToUpdate.preferred and tell the user to run the site irm UpdateOnly one-liner, then reconnect. Packed from the uefn-mcp-setup skill. Does not start services or pull updates. Toolsets: verse/scene/session/ui are on by default (run_editor_python is core); for other groups call list_toolsets then enable_toolset before the task, every new session (LAN too). Epic own MCP (:8010) is reachable via call_epic_mcp.',
   {
     project: z.string().optional().describe('UEFN project root to check Content/Python scripts'),
     projectName: z.string().optional().describe('Project name for Assets.digest.verse discovery'),
