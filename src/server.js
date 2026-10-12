@@ -194,6 +194,16 @@ names + descriptions without enabling. Groups: verse, scene, skeletal, ui,
 digests, hosted, epic-peer, concept, p4, session, fab, performance, materials, audio, epic-update. Hosted worker toolsets are out of
 scope. UEFN_MCP_TOOLSETS=all restores the flat dump.
 
+TOOLSETS ARE PER SESSION: at the start of every new session (local stdio or a
+LAN http://<editor-pc>:8767/mcp session) call list_toolsets, then
+enable_toolset(...) for the task BEFORE starting it. Triggers:
+- Python / run_editor_python / Verse compile+push -> enable_toolset('verse')
+- editing, moving, or deleting actors, assets, screenshots -> enable_toolset('scene')
+- playtest / start or end session -> enable_toolset('session')
+- computer use (cu_* tools, clicking editor UI) -> enable_toolset('ui')
+Codex may not refresh its tool list after tools/list_changed: call list_tools
+again, or set UEFN_MCP_TOOLSETS=all in the Codex server env.
+
 If the editor is closed, launch_editor opens the island (wraps
 client/relaunch_editor.ps1; a PID is not success — it waits until :1962 / :8765
 listen). Named groups cover log/build (get_verse_errors, get_build_status,
@@ -784,7 +794,7 @@ server.tool(
 // Tool: ping_editor (read-only health)
 server.tool(
   'ping_editor',
-  'Is UEFN actually listening? Asks the live editor (not just a port) and returns {ok, relay, python, world}. Requires the relay armed.',
+  'Is UEFN actually listening? Asks the live editor (not just a port) and returns {ok, relay, python, world}. Requires the relay armed. Before the task: list_toolsets then enable_toolset — Python=verse, edit/delete actors=scene, playtest=session, computer use (cu_*)=ui; repeat each new session (LAN too). Codex: re-list tools or set UEFN_MCP_TOOLSETS=all.',
   {},
   async () => runEditorTool(buildPingEditor())
 );
@@ -1838,7 +1848,7 @@ server.tool(
 
 server.tool(
   'client_status',
-  'CLIENT read-only health of this machine: Verse Workflow / relay / CU ports, Epic/Valkyrie MCP Editor Preferences vs island .mcp.json, local digest discovery, hosted-MCP config, compile-worker env, whether this git checkout is behind origin/main, and first-run onboarding (onboarding.complete / suggested). Read hosted.hint — if it says no hosted calls this process yet, call list_skills / search_hosted_kb before inventing playbooks (training memory is not a substitute; hosted metering only moves when those tools are called). When onboarding.complete is false, ask once what they want to build then list_skills + get_skill(uefn-welcome); do not nag. When update.stale, read update.agentAction / update.howToUpdate.preferred and tell the user to run the site irm UpdateOnly one-liner, then reconnect. Packed from the uefn-mcp-setup skill. Does not start services or pull updates.',
+  'CLIENT read-only health of this machine: Verse Workflow / relay / CU ports, Epic/Valkyrie MCP Editor Preferences vs island .mcp.json, local digest discovery, hosted-MCP config, compile-worker env, whether this git checkout is behind origin/main, and first-run onboarding (onboarding.complete / suggested). Read hosted.hint — if it says no hosted calls this process yet, call list_skills / search_hosted_kb before inventing playbooks (training memory is not a substitute; hosted metering only moves when those tools are called). When onboarding.complete is false, ask once what they want to build then list_skills + get_skill(uefn-welcome); do not nag. When update.stale, read update.agentAction / update.howToUpdate.preferred and tell the user to run the site irm UpdateOnly one-liner, then reconnect. Packed from the uefn-mcp-setup skill. Does not start services or pull updates. Before the task: list_toolsets then enable_toolset — Python=verse, edit/delete actors=scene, playtest=session, computer use (cu_*)=ui; repeat each new session (LAN too). Codex: re-list tools or set UEFN_MCP_TOOLSETS=all.',
   {
     project: z.string().optional().describe('UEFN project root to check Content/Python scripts'),
     projectName: z.string().optional().describe('Project name for Assets.digest.verse discovery'),

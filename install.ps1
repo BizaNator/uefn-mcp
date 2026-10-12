@@ -344,6 +344,7 @@ function Write-FallbackMcpConfig {
     ('   ' + $setupCmd),
     '4. Call launch_editor to open that same project in UEFN so Python + relay arm on launch; do not wait for a human.',
     '5. Verify with the client_status tool, then a hosted search (search_hosted_kb). The first hosted call opens the browser for OAuth -- that is expected. Optional: npm run doctor -- -ProjectPath <project>.',
+    '6. Toolsets: only core tools are listed at first. In EVERY new session (local or LAN), call list_toolsets then enable_toolset(...) before the task: Python = verse, edit/delete actors = scene, playtest = session, computer use (cu_*) = ui. Codex may not refresh after list_changed -- call list_tools again or set UEFN_MCP_TOOLSETS=all.',
     '',
     ('----- mcpServers JSON (' + $jsonHeading + ') -----'),
     $json,

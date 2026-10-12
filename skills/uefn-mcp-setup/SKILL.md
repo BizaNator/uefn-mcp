@@ -36,6 +36,14 @@ via `enable_toolset('fab')` → `prepare_fab_source`, custom items via
 `get_skill('uefn-itemization')`, or just wire the editor. Do not nag every
 message. Then call `complete_onboarding`.
 
+**TOOLSETS (every session, local or LAN):** only core tools are listed at
+connect. Before the task call `list_toolsets`, then `enable_toolset(...)`:
+Python / `run_editor_python` → `'verse'`; edit, move or delete actors → `'scene'`;
+playtest → `'session'`; computer use (`cu_*`) → `'ui'`. Enabled toolsets do not
+carry over — repeat in each new session, including `http://<editor-pc>:8767/mcp`
+LAN sessions. Codex may not refresh its tool list after `tools/list_changed`:
+call list_tools again or set `UEFN_MCP_TOOLSETS=all` in its server env.
+
 ## 1. Install the server (ONE stdio server — includes cloud grounding)
 - Ensure Node 18+ is installed (`node --version`). This repo is **private**; the
   one-liner script is public on `https://uefnmcp.com/install.ps1`, but the checkout
