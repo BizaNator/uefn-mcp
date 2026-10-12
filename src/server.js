@@ -1050,6 +1050,7 @@ server.tool(
     familyMi: z.string().optional().describe('Shared family Material Instance for this island. Empty = mint a unique MI in destDir'),
     master: z.string().optional().describe('Unversioned defaults Material Instance. Used when minting an MI. Do not pass the Material graph'),
     windOnLeaves: z.boolean().optional().describe('Paint vertex A as 0–1 wind weight (plant per connected island). Default false. RGB MASK is unchanged'),
+    windPainter: z.enum(['plant', 'reed', 'auto']).optional().describe('With windOnLeaves: plant (default; trees, bushes, fruit), reed (blades rigid, stalk ramps by height, top cluster sways), or auto (reed when there is no canopy and no fruit)'),
     makeCreativeProp: z.boolean().optional().describe('Duplicate templateProp into a BuildingProp wrapping the vcol mesh (default false)'),
     templateProp: z.string().optional().describe('BuildingProp to duplicate when makeCreativeProp=true (required then)'),
     creativePropDir: z.string().optional().describe('Folder for the new Prop_* (default destDir)'),
@@ -1061,6 +1062,8 @@ server.tool(
     dryRun: z.boolean().optional().describe('Cluster + recipe only; do not write assets'),
     saveLevel: z.boolean().optional().describe('Save the current level after a mutating convert (default true)'),
     quantize: z.number().optional().describe('K-means bins per channel (default 32; 8 merges similar greys like a toolbox latch)'),
+    flatRegionPlan: z.record(z.string(), z.any()).optional().describe('Optional pinned texel-boundary subdivision plan for flat BAKE/MASK; one LOD, complete slot zero, source_uv0 pins. See uefn-vcol-items.'),
+    exportFlatRegionInput: z.string().optional().describe('Export-only (no asset writes): absolute folder on the editor machine. Writes <mesh>_flat_input.json (uv0, tris, source_triangle_ids, slot-zero only) + <mesh>_albedo.png for scripts/vcol-flat-regions.py. Implies dryRun. get_skill(uefn-vcol-items).'),
   },
   async (args) => {
     try {
