@@ -270,6 +270,12 @@ def copy_dynamic(mesh):
     dm = unreal.DynamicMesh()
     opts = unreal.GeometryScriptCopyMeshFromAssetOptions()
     lod = unreal.GeometryScriptMeshReadLOD()
+    if FLAT_REGION_PLAN is not None:
+        # Plans are pinned to source triangle/UV order, never render-data order.
+        opts.apply_build_settings = False
+        opts.use_build_scale = False
+        lod.lod_type = unreal.GeometryScriptLODType.SOURCE_MODEL
+        lod.lod_index = 0
     dm, outcome = unreal.GeometryScript_AssetUtils.copy_mesh_from_static_mesh(mesh, dm, opts, lod)
     dm, uvsel = _unpack_mesh_sel(
         unreal.GeometryScript_MeshSelection.select_mesh_uv_seam_edges(dm, 0)
