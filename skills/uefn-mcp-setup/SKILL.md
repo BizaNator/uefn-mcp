@@ -36,13 +36,22 @@ via `enable_toolset('fab')` → `prepare_fab_source`, custom items via
 `get_skill('uefn-itemization')`, or just wire the editor. Do not nag every
 message. Then call `complete_onboarding`.
 
-**TOOLSETS (every session, local or LAN):** only core tools are listed at
-connect. Before the task call `list_toolsets`, then `enable_toolset(...)`:
-Python / `run_editor_python` → `'verse'`; edit, move or delete actors → `'scene'`;
-playtest → `'session'`; computer use (`cu_*`) → `'ui'`. Enabled toolsets do not
-carry over — repeat in each new session, including `http://<editor-pc>:8767/mcp`
-LAN sessions. Codex may not refresh its tool list after `tools/list_changed`:
-call list_tools again or set `UEFN_MCP_TOOLSETS=all` in its server env.
+**TOOLSETS:** core (including `run_editor_python` and `call_epic_mcp`) plus
+`verse`, `scene`, `session` and `ui` are listed by default
+(`UEFN_MCP_TOOLSETS=verse,scene,session,ui`), locally and in
+`http://<editor-pc>:8767/mcp` LAN sessions. For other groups (audio, materials,
+fab, performance, epic-update, p4, ...) call `list_toolsets`, then
+`enable_toolset(id)` before the task; that repeats in each new session. Codex is
+registered with `UEFN_MCP_TOOLSETS=all` because it may not refresh after
+`tools/list_changed`.
+
+**EPIC'S MCP:** setup auto-starts Epic's own in-editor MCP (`uefn-epic`,
+`http://127.0.0.1:8010/mcp`). It is a separate server with its own Valkyrie
+tools (Scene Graph entities/components, UMG widget trees, `@editable` wiring).
+Locally it can be a second HTTP server in `.mcp.json`; from LAN (8010 is
+loopback-only) or when it isn't registered, use `call_epic_mcp`
+(`action=list`, then `action=call`). Use uefn-mcp for Python, compile,
+place/select, playtest and computer use. Playbook: `get_skill('epic-valkyrie-mcp')`.
 
 ## 1. Install the server (ONE stdio server — includes cloud grounding)
 - Ensure Node 18+ is installed (`node --version`). This repo is **private**; the
@@ -332,7 +341,7 @@ The stdio server also serves MCP over Streamable HTTP so agents on your LAN can 
 - **Firewall:** `client\setup.ps1` adds an inbound rule for TCP 8767 on the **Private** profile, `RemoteAddress LocalSubnet,100.64.0.0/10` (LAN plus Tailscale CGNAT peers; run it elevated, or it prints the command; `-SkipLanFirewall` to skip, `-LanPort` to change). The rule only opens the port on networks Windows classes as **Private**; if a public Wi-Fi network is marked Private, the port is open there too, so check the network profile or set `UEFN_LAN=0` when travelling.
 - **Cleartext:** the LAN endpoint is plain HTTP, so bearer tokens (uefnmcp keys / OAuth tokens) travel unencrypted on the LAN. Use it only on networks you trust.
 - **Hosted calls run as the caller:** uefnmcp.com calls made in a LAN session (hosted KB, skills, compile_check, share_screenshot) use the caller's own token, never the editor owner's. Editor tools (Python relay, cu_*, compile) run locally on the editor PC.
-- **DNS-rebinding guard:** requests must use a localhost / private-LAN IP, a dotless machine name or a `.local`/`.lan`/`.home.arpa`/`.internal` Host; a browser Origin must match the same rule (no Origin is fine). Extra names: `UEFN_LAN_ALLOWED_HOSTS=name1,name2`.
+- **DNS-rebinding guard:** requests must use a localhost / private-LAN IP, a dotless machine name or a `.local`/`.lan`/`.home.arpa`/`.internal`/`.ts.net` (Tailscale MagicDNS) Host; a browser Origin must match the same rule (no Origin is fine). Extra names: `UEFN_LAN_ALLOWED_HOSTS=name1,name2`.
 - **Status:** `client_status.lanMode` and `npm run doctor` report the listen address, owner sign-in and active LAN sessions.
 - **Opt out:** `UEFN_LAN=0` binds `127.0.0.1` only; `UEFN_MCP_HTTP=0` turns the HTTP endpoint off. `UEFN_LAN_PORT` changes the port. Only one stdio process can own the port; later ones log that the port is in use and stay stdio-only.
 - **Requirement:** the editor PC's client must be signed in to uefnmcp (run any hosted tool once, or set `HOSTED_MCP_KEY`), so it knows whose studio to admit.

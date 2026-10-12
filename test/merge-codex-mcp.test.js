@@ -18,6 +18,7 @@ describe('codex mcp add argv', () => {
     });
     assert.deepEqual(args, [
       'mcp', 'add', 'uefn-mcp',
+      '--env', 'UEFN_MCP_TOOLSETS=all',
       '--env', 'HOSTED_MCP_URL=https://uefnmcp.com/mcp',
       '--env', 'UEFN_PROJECT_PATH=C:/GameDev/UEFN/Sample',
       '--', 'node', 'C:/Users/dev/AppData/Local/uefn-mcp/index.js',
@@ -31,6 +32,7 @@ describe('codex mcp add argv', () => {
     });
     assert.deepEqual(args, [
       'mcp', 'add', 'uefn-mcp',
+      '--env', 'UEFN_MCP_TOOLSETS=all',
       '--env', 'HOSTED_MCP_URL=https://uefnmcp.com/mcp',
       '--', 'node', '/opt/uefn-mcp/index.js',
     ]);

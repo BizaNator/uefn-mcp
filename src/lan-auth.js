@@ -173,7 +173,7 @@ export function createLanAuthorizer({
 // DNS-rebinding protection (Origin / Host). A browser page on a public site
 // can resolve its own hostname to this PC; it then sends that public Host and
 // Origin. We only accept loopback / private-LAN IP literals, dotless machine
-// names, and *.local / *.lan / *.home.arpa / *.internal names, plus any extra
+// names, and *.local / *.lan / *.home.arpa / *.internal / *.ts.net (Tailscale MagicDNS) names, plus any extra
 // names in UEFN_LAN_ALLOWED_HOSTS (comma-separated). Requests with no Origin
 // (CLI agents, curl, SDK clients) pass the Origin check.
 
@@ -214,7 +214,7 @@ export function isAllowedLanHostname(hostname, env = process.env) {
   if (v6 !== null) return v6;
   if (!/^[a-z0-9.-]+$/.test(h)) return false;
   if (!h.includes('.')) return true; // NetBIOS / mDNS-less machine name, e.g. EDITOR-PC
-  return /\.(local|lan|home\.arpa|internal)$/.test(h);
+  return /\.(local|lan|home\.arpa|internal|ts\.net)$/.test(h); // *.ts.net = Tailscale MagicDNS
 }
 
 /** @returns {{ ok: true } | { ok: false, reason: string }} */

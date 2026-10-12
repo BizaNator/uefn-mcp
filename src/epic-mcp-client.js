@@ -137,4 +137,15 @@ export class EpicMcpClient {
     // Same contract as the proven Python client: json.loads(text).get('returnValue').
     return json && typeof json === 'object' && !Array.isArray(json) ? json.returnValue : undefined;
   }
+
+  /** Raw MCP request to Epic (tools/list or tools/call). Returns the JSON-RPC result. */
+  async request(method, params = {}) {
+    await this.connect();
+    const id = this.nextId++;
+    const out = await this._post({ jsonrpc: '2.0', id, method, params });
+    const rpc = pickJsonRpcResponse(out.parsed, id);
+    if (!out.res.ok && !rpc) throw new Error(`${method}: Epic MCP HTTP ${out.res.status}`);
+    if (rpc?.error) throw new Error(`${method}: ${rpc.error.message || JSON.stringify(rpc.error)}`);
+    return rpc?.result;
+  }
 }
