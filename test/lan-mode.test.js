@@ -113,7 +113,7 @@ test('HTTP endpoint: 401 without/with foreign token, MCP initialize works for a 
 
 test('DNS-rebinding guard: private/loopback hosts and absent Origin pass; public ones fail', async () => {
   const { checkHostOrigin, isAllowedLanHostname } = await import('../src/lan-auth.js');
-  for (const h of ['127.0.0.1:8767', 'localhost:8767', '192.168.1.20:8767', '10.0.0.5', '172.20.1.1:8767', 'EDITOR-PC:8767', 'editor.local', '[::1]:8767', '[fd00::1]:8767']) {
+  for (const h of ['127.0.0.1:8767', 'localhost:8767', '192.168.1.20:8767', '10.0.0.5', '172.20.1.1:8767', 'EDITOR-PC:8767', 'editor.local', '[::1]:8767', '[fd00::1]:8767', 'editor-pc.tail1234.ts.net:8767', '100.101.102.103:8767']) {
     assert.equal(isAllowedLanHostname(h, {}), true, h);
   }
   for (const h of ['evil.com', 'evil.com:8767', '8.8.8.8:8767', '172.32.0.1', '', 'a.b.example.net']) {

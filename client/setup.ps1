@@ -520,8 +520,19 @@ if ($SkipLanFirewall) {
   $existing = Get-NetFirewallRule -DisplayName $fwName -ErrorAction SilentlyContinue
   $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
   if ($existing) {
-    # Older installs may still be LocalSubnet-only; print the refresh command.
-    Ok "firewall rule '$fwName' already present (expected RemoteAddress LocalSubnet,100.64.0.0/10; refresh with: $fwCmd)"
+    # Older installs may still be LocalSubnet-only; widen to the Tailscale range when elevated.
+    $addrs = @(($existing | Get-NetFirewallAddressFilter -ErrorAction SilentlyContinue).RemoteAddress)
+    $hasTs = [bool]($addrs | Where-Object { $_ -match '^100\.64\.0\.0/(10|255\.192\.0\.0)$' })
+    if ($hasTs) {
+      Ok "firewall rule '$fwName' already present (LocalSubnet + Tailscale)"
+    } elseif (-not $isAdmin) {
+      Warn "firewall rule '$fwName' is LocalSubnet-only; from an admin PowerShell run: Set-NetFirewallRule -DisplayName '$fwName' -Profile Private -RemoteAddress LocalSubnet,100.64.0.0/10"
+    } elseif ($PSCmdlet.ShouldProcess($fwName, 'Set-NetFirewallRule (add Tailscale 100.64.0.0/10)')) {
+      Set-NetFirewallRule -DisplayName $fwName -Profile Private -RemoteAddress LocalSubnet,100.64.0.0/10 | Out-Null
+      Ok "firewall rule '$fwName' refreshed (Private, LocalSubnet + Tailscale 100.64.0.0/10)"
+    } else {
+      Info "(WhatIf) would refresh '$fwName' to RemoteAddress LocalSubnet,100.64.0.0/10"
+    }
   } elseif (-not $isAdmin) {
     Warn "not elevated; run once in an admin PowerShell: $fwCmd"
   } elseif ($PSCmdlet.ShouldProcess($fwName, 'New-NetFirewallRule')) {
