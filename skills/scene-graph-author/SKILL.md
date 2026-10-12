@@ -1,14 +1,15 @@
 ---
 name: scene-graph-author
-description: Author UEFN Scene Graph entities (and turn them into a prefab) from a JSON spec in the live editor with author_scene_graph_entities. Use when creating entities with components and property values (items, interactables, props), setting a Verse texture field on a component, choosing a per-instance material override (including when this tool cannot serialize a material asset), or building a prefab from entities without clicking. Before inventing a camera projection, call get_skill('uefn-scene-building'). Explains the spec schema, the Assets_texture wrapper, why message (text) fields cannot be set from tools, and the failure modes.
+description: Author UEFN Scene Graph entities (and turn them into a prefab) from a JSON spec in the live editor with author_scene_graph_entities. Use when creating entities with components and property values (items, interactables, props), setting a Verse texture field on a component, choosing a per-instance material override (including when this tool cannot serialize a material asset), or building a prefab from entities without clicking. Before inventing a camera projection, call get_skill('uefn-scene-building'). This tool does not set a camera projection property. Explains the spec schema, the Assets_texture wrapper, why message (text) fields cannot be set from tools, and the failure modes.
 ---
 
 # Scene Graph entity + prefab authoring
 
 `author_scene_graph_entities` creates Scene Graph entities, adds components, sets component properties (with a
 readback of every write) and optionally groups the result into a new prefab, all against a **running UEFN
-editor**. It cannot set typed message text (see "Message fields") or build a material-asset
-wrapper (see "Material variation on instances").
+editor**. It cannot set typed message text (see "Message fields"), build a material-asset
+wrapper (see "Material variation on instances"), or set a camera projection
+(see "Camera projection").
 
 Proven 2026-10-03 on UEFN 42.30 against an item-kit project. Nothing in it is item-specific.
 That run covers entity creation, plain JSON properties, the texture wrapper, the message-field
@@ -92,9 +93,17 @@ through the relay. Do not add a `$material` key until that path exists and has t
 
 **When to use:** before inventing a camera projection (`camera_projection_mode`).
 
-Call hosted MCP tools `list_skills` / `get_skill('uefn-scene-building')` for the full playbook. Do not invent parallel flows.
+Call `call_hosted_mcp` with tool `get_skill` and id `uefn-scene-building` (`list_skills` lists that id). That hosted playbook is the projection guidance. Leave it there; do not copy it into this file, and do not invent a parallel flow. Same OAuth as `search_hosted_kb`.
 
-Hosted tools ride on this same stdio process: `call_hosted_mcp` with `tool` `list_skills` or `get_skill` (same OAuth surface as `search_hosted_kb`). Do not add a second `mcpServers` entry for uefnmcp.com.
+`author_scene_graph_entities` does not set a camera projection. `src/scene-graph-author.js` writes a component property in one of three ways, and `test/scene-graph-author.test.js` covers only those:
+
+* plain JSON (number, bool, string, or object) — `JSON.stringify` into Epic `SetComponentProperty`, then `GetComponentProperty`
+* `{"$texture": "<asset path>"}` — an `Assets_texture` wrapper, then `{"refPath": <wrapper>}`
+* `{"$message": "text"}` — recorded in `manual_messages`, not written
+
+The spec schema has no camera component and no projection property. A string or object under `properties` still takes the plain-JSON path. That path has no camera coverage, so it is not a projection write. Do not add a `$projection` key; the only special keys are `$texture` and `$message`.
+
+Set the projection in Verse at runtime. Before writing the call, confirm the symbol on this editor with `search_digest` or `get_symbol`, and on the hosted API with `call_hosted_mcp` tool `search_verse_api`.
 
 ## Before you call it
 
@@ -213,4 +222,4 @@ routes until a UEFN release exposes message text.
 * `get_scene_graph` (scene group) to inspect entities and prefab instances afterwards.
 * `skills/epic-valkyrie-mcp` for Epic toolsets and port setup.
 * Hosted playbooks: `call_hosted_mcp` `get_skill('uefn-itemization')` for Scene Graph custom items.
-* Before inventing a camera projection → `call_hosted_mcp` `get_skill('uefn-scene-building')`. Do not invent parallel flows.
+* See also: Camera projection, above.
