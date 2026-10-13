@@ -14,3 +14,5 @@ Hosted tools ride on this same stdio process: `call_hosted_mcp` with `tool` `lis
 Before inventing inventory / hotbars / OnReceive → `get_skill('uefn-inventory')`. Custom weapons → `get_skill('uefn-custom-weapons')`. SG custom items → `get_skill('uefn-itemization')`.
 
 **42.30 Marketplace:** `Fortnite.com/Marketplace` moved to `/UnrealEngine.com/Marketplace`. Aliases keep existing calls working. `using {/UnrealEngine.com}` plus a local `Marketplace` symbol (module placeholder `/ExampleProject`) conflicts — remove that using, or rename or qualify the local symbol.
+
+**Known issue (42.30, no FORT yet):** UMG View Binding *Make Image Brush from Texture* loses its link to a Verse `texture` field after compile. Set the brush from Verse at runtime instead. Details: `get_skill('UI')` → Known issues.
