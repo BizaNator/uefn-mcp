@@ -83,9 +83,11 @@ Same git work: `git fetch origin` + `git merge --ff-only origin/main`.
 `gh repo sync .` is **invalid** — gh's destination must be `owner/repo`, and
 this repo is not a fork (no parent to sync from). `gh repo sync <path>` is
 the same mistake. Clone still uses `gh repo clone BizaNator/uefn-mcp`. When
-git cannot fetch the private remote, use `gh auth token` as a git extra
-header, or `gh repo sync --source BizaNator/uefn-mcp` **from inside** the
-checkout.
+git cannot fetch a GitHub remote, the updater retries over HTTPS with
+`gh auth token` as an extra header. This fallback only fetches; it never
+syncs a local branch. Updates refuse non-target/detached branches, tracked
+changes, and local commits, preserving HEAD and files. A failed/refused
+update exits nonzero with the Git or safety diagnosis (VISL-491).
 
 `client_status.update` reports `behind` / `stale`. **Auto-update is default**
 (VISL-458): stdio boot ff-pulls when `isSafeToFastForward` (clean `main`,

@@ -89,8 +89,9 @@ place/select, playtest and computer use. Playbook: `get_skill('epic-valkyrie-mcp
   otherwise run `client\setup.ps1 -ProjectPath <island>` so it merge-writes the file.
   Do not invent `C:\path\to\...` or a parallel seat-onboard flow.
   With a project: `iex "& { $(irm https://uefnmcp.com/install.ps1) } -ProjectPath <project>"`.
-  If fetch fails, tell them to `gh auth login` and re-run — do not leave or use a
-  partial install dir.
+  If fetch fails, inspect its Git diagnosis; authenticate only for an access
+  failure. Branch divergence, tracked changes, and a missing branch require
+  their own resolution. Do not leave or use a partial install dir.
 - **Fallback** if they already have a checkout: `.\install.ps1` or `npm install` in that repo.
 - **Update an existing box** (do not re-arm a project): `npm run update` or
   `install.ps1 -UpdateOnly`. See [Client updates](#client-updates-visl-444) below.
@@ -423,6 +424,10 @@ Alternates: `npm run update` or
 Same git work: `git fetch origin` + `git merge --ff-only origin/main`. **Do
 not** run `gh repo sync .` — that destination is invalid (needs `owner/repo`)
 and this repo is not a fork. `client_status.update` reports `stale` / `behind`.
+The updater fetches the explicit target branch, independently of the current
+branch's upstream. Its GitHub credential fallback only fetches over HTTPS.
+It refuses non-target/detached branches, tracked changes, local commits, and
+failed merges with a nonzero exit and preserves HEAD/files (VISL-491).
 When stale or the auto-pull was refused, read `update.agentAction` /
 `update.howToUpdate.preferred` and paste the irm line. Auto-update is
 default (stdio boot ff-pulls when safe). After a pull, restart the MCP

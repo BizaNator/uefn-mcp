@@ -217,6 +217,12 @@ export function inspectCheckout(dir, opts = {}) {
 
   const dirty = git(['status', '--porcelain=v1', '--untracked-files=no'], repoRoot);
   base.dirtyTracked = dirty.ok && dirty.stdout.length > 0;
+  if (!head.ok || !abb.ok || !dirty.ok) {
+    base.ok = false;
+    base.fetchError = 'Could not inspect HEAD, branch, or tracked changes; checkout was not updated.';
+    base.note = base.fetchError;
+    return base;
+  }
 
   if (opts.fetch) {
     const fetched = fetchOrigin(repoRoot, { run, remote, branch, slug: opts.slug || DEFAULT_REPO_SLUG });
@@ -235,7 +241,7 @@ export function inspectCheckout(dir, opts = {}) {
       base.behind = parsed.behind;
     }
   } else if (!base.fetchError) {
-    base.fetchError = base.fetched ? null : `no ${upstream} ref (fetch to compare)`;
+    base.fetchError = `no ${upstream} ref (fetch to compare)`;
   }
 
   base.safeToFastForward = isSafeToFastForward(base);
@@ -248,32 +254,35 @@ export function fetchOrigin(dir, opts = {}) {
   const git = createGitRunner(run);
   const remote = opts.remote || DEFAULT_REMOTE;
   const branch = opts.branch || DEFAULT_BRANCH;
-  const slug = opts.slug || DEFAULT_REPO_SLUG;
-
-  const first = git(['fetch', remote, branch], dir);
+  const refspec = `refs/heads/${branch}:refs/remotes/${remote}/${branch}`;
+  const first = git(['fetch', remote, refspec], dir);
   if (first.ok) return { ok: true, method: 'git' };
 
-  const token = opts.ghToken != null ? opts.ghToken : readGhAuthToken(run);
+  // VISL-491: a GitHub token cannot authenticate an SSH URL. Retry over HTTPS without
+  // changing the configured remote or syncing a branch before safety checks.
+  const url = git(['remote', 'get-url', remote], dir);
+  const github = url.ok && url.stdout.match(
+    /^(?:https:\/\/github\.com\/|ssh:\/\/git@github\.com\/|git@github\.com:)([^/]+\/[^/]+?)(?:\.git)?\/?$/i,
+  );
+  const token = github ? (opts.ghToken != null ? opts.ghToken : readGhAuthToken(run)) : null;
+  let fallback = null;
   if (token) {
-    const withTok = git(['fetch', remote, branch], dir, {
+    fallback = git(['fetch', `https://github.com/${github[1]}.git`, refspec], dir, {
       env: {
         GIT_CONFIG_COUNT: '1',
         GIT_CONFIG_KEY_0: 'http.extraHeader',
         GIT_CONFIG_VALUE_0: `AUTHORIZATION: bearer ${token}`,
       },
     });
-    if (withTok.ok) return { ok: true, method: 'git+gh-token' };
+    if (fallback.ok) return { ok: true, method: 'git+gh-token' };
   }
 
-  // Last resort: sync FROM the GitHub slug into the current checkout.
-  // Never pass "." or a filesystem path as the destination.
-  const gh = run('gh', ['repo', 'sync', '--source', slug, '--branch', branch], { cwd: dir });
-  if (gh.ok) return { ok: true, method: 'gh-source' };
-
+  let error = String(fallback?.stderr || first.stderr || 'git fetch failed');
+  if (token) error = error.split(token).join('[redacted]');
   return {
     ok: false,
     method: null,
-    error: first.stderr || gh.stderr || 'git fetch failed (and gh fallback did not help)',
+    error,
   };
 }
 
@@ -326,23 +335,30 @@ export function applyUpdate(dir, opts = {}) {
     result.error = inspect.note;
     return result;
   }
-  if (inspect.fetchError && inspect.behind == null) {
+  if (inspect.fetchError) {
     result.error = inspect.fetchError;
     result.note = inspect.fetchError;
     return result;
   }
-  if (!(inspect.behind > 0)) {
-    result.ok = true;
-    result.note = inspect.note || `Already on ${remote}/${branch} (${inspect.head}).`;
+  if (inspect.detached || inspect.branch !== branch || inspect.dirtyTracked || inspect.ahead > 0) {
+    result.error = inspect.detached
+      ? 'Checkout is detached; leaving HEAD and files unchanged.'
+      : inspect.branch !== branch
+        ? `Checkout is on ${inspect.branch}; update requires ${branch}. Leaving HEAD and files unchanged.`
+        : inspect.dirtyTracked
+          ? 'Working tree has tracked changes; leaving the checkout as-is.'
+          : 'Checkout has local commits; refusing a non-ff update.';
+    result.note = result.error;
     return result;
   }
-  if (!isSafeToFastForward(inspect)) {
-    result.error = inspect.dirtyTracked
-      ? 'Working tree has tracked changes; leaving the checkout as-is.'
-      : inspect.ahead > 0
-        ? 'Checkout has local commits; refusing a non-ff update.'
-        : `Not safe to fast-forward (branch=${inspect.branch}, detached=${inspect.detached}).`;
+  if (!inspect.head || !inspect.origin || inspect.ahead == null || inspect.behind == null) {
+    result.error = `Could not compare HEAD to ${remote}/${branch}; leaving the checkout as-is.`;
     result.note = result.error;
+    return result;
+  }
+  if (inspect.behind === 0) {
+    result.ok = true;
+    result.note = inspect.note || `Already on ${remote}/${branch} (${inspect.head}).`;
     return result;
   }
 
