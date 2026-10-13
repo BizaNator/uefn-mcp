@@ -50,6 +50,7 @@ export const CORE_TOOLS = Object.freeze([
   'compile_check',
   'run_editor_python',
   'call_epic_mcp',
+  'call_unreal_mcp',
 ]);
 
 /** Default named toolsets when UEFN_MCP_TOOLSETS is unset (stdio and LAN). */
@@ -251,10 +252,10 @@ export const TOOLSETS = Object.freeze([
       'Official Epic HTTP MCP (uefn-epic), toolsets, Editor Preferences port. Complementary to this stdio process — not a second uefnmcp.com entry.',
     tools: [],
     already_in_core: ['client_status', 'launch_editor', 'ping_editor'],
-    hosted_skills: ['epic-valkyrie-mcp'],
+    hosted_skills: ['epic-valkyrie-mcp', 'epic-unreal-mcp'],
     hosted_tools: ['list_skills', 'get_skill'],
     notes:
-      'call_epic_mcp (core) is a loopback-only relay to Epic\'s in-editor MCP and runs as part of the authenticated LAN session (no unauthenticated path): action=list lists its toolsets/tools, action=call runs one (Valkyrie toolsets use name=\'call_tool\' with {toolset_name, tool_name, arguments}). Valkyrie is the internal name for Epic\'s UEFN MCP toolsets (Toolset Registry). Setup configures Epic\'s server to auto-start on 127.0.0.1:8010/mcp (Epic\'s documented default is http://127.0.0.1:8000/mcp). Local agents may also add uefn-epic as a second HTTP server. client_status compares Editor Preferences vs island .mcp.json.',
+      'call_epic_mcp (core) is a loopback-only relay to Epic\'s in-editor MCP and runs as part of the authenticated LAN session (no unauthenticated path): action=list lists its toolsets/tools, action=call runs one (Valkyrie toolsets use name=\'call_tool\' with {toolset_name, tool_name, arguments}). Valkyrie is the internal name for Epic\'s UEFN MCP toolsets (Toolset Registry). Setup configures Epic\'s server to auto-start on 127.0.0.1:8010/mcp (Epic\'s documented default is http://127.0.0.1:8000/mcp). Local agents may also add uefn-epic as a second HTTP server. client_status compares Editor Preferences vs island .mcp.json. call_unreal_mcp (core) is the same loopback-only relay for Epic\'s Unreal Engine 5.8+ editor MCP (Unreal MCP plugin) on 127.0.0.1:8011/mcp by default (UEFN_UNREAL_MCP_URL or UEFN_UNREAL_PROJECT_PATH); playbook get_skill(\'epic-unreal-mcp\').',
     always_on: false,
   },
   {

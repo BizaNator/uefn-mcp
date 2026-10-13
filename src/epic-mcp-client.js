@@ -112,12 +112,21 @@ export class EpicMcpClient {
    */
   constructor({ url, timeoutMs = 120_000, fetchImpl = globalThis.fetch, env } = {}) {
     // Loopback check covers the call arg, UEFN_EPIC_MCP_URL, and island .mcp.json.
-    this.url = resolveEpicClientUrl(url, env);
+    this.url = this.resolveUrl(url, env);
     this.timeoutMs = timeoutMs;
     this.fetchImpl = fetchImpl;
     this.sessionId = undefined;
     this.nextId = 1;
     this.connected = false;
+  }
+
+  /** Subclasses (UnrealMcpClient) swap the URL source; the loopback guard stays. */
+  resolveUrl(explicit, env) {
+    return resolveEpicClientUrl(explicit, env);
+  }
+
+  unreachableMessage(url, why) {
+    return epicUnreachableMessage(url, why);
   }
 
   async _post(message) {
@@ -139,7 +148,7 @@ export class EpicMcpClient {
       text = await res.text();
     } catch (err) {
       const why = err?.name === 'AbortError' ? `timed out after ${this.timeoutMs}ms` : (err?.cause?.code || err?.message || String(err));
-      throw new Error(epicUnreachableMessage(this.url, why));
+      throw new Error(this.unreachableMessage(this.url, why));
     } finally {
       clearTimeout(timer);
     }
