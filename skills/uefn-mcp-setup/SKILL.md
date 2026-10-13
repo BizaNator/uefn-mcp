@@ -25,6 +25,13 @@ uefn-mcp gives an agent two live channels into a **running** UEFN editor:
 
 Work one step at a time; confirm with the user before changing their project files.
 
+**NOT CONNECTING?** Load hosted `get_skill('uefn-mcp-connectivity')` FIRST
+(via `call_hosted_mcp`). It explains the three layers (this client, the
+uefnmcp.com cloud, Epic's UEFN MCP behind `call_epic_mcp`) and walks a
+symptom → check → fix tree. Children: `uefn-mcp-install`,
+`uefn-mcp-clients` (Claude, Codex, panels), `uefn-mcp-network` (LAN,
+Tailscale). Pointer: [uefn-mcp-connectivity](../uefn-mcp-connectivity/SKILL.md).
+
 **LOOKUP:** early in every session call `client_status` then `call_hosted_mcp`
 `list_skills` BEFORE inventing playbooks. Training memory is not a substitute
 for `get_skill` / `search_hosted_kb`. Hosted metering only moves when those
