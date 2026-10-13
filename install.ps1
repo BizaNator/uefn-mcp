@@ -993,6 +993,7 @@ Info 'Or:         npm run update   /   install.ps1 -UpdateOnly'
 
 if ($UpdateOnly -and -not $ProjectPath) {
   Write-Host 'UpdateOnly: skipped mcpServers printer and project arming.' -ForegroundColor Gray
+  Write-Host "Restart your MCP client. Not connecting? Have your agent load get_skill('uefn-mcp-connectivity') first." -ForegroundColor Gray
   Write-Host 'Done.' -ForegroundColor Green
   return
 }
@@ -1042,5 +1043,6 @@ Write-Host ''
 Write-Host 'ONE stdio server (uefn-mcp) plus Epic HTTP (uefn-epic). Do not add a second mcpServers remote entry for uefnmcp.com.' -ForegroundColor Gray
 Write-Host 'Sign in once: the first hosted call opens the system browser (Discord/OpenAuth).' -ForegroundColor Gray
 Write-Host 'HOSTED_MCP_KEY is a CI/override only -- do not paste it for normal setup.' -ForegroundColor Gray
+Write-Host "Not connecting? Have your agent load get_skill('uefn-mcp-connectivity') first (install, Claude/Codex, LAN/Tailscale, Epic MCP, panels)." -ForegroundColor Gray
 Write-Host "Default checkout: $(Get-DefaultInstallDir)" -ForegroundColor Gray
 Write-Host 'Done.' -ForegroundColor Green

@@ -586,6 +586,9 @@ Write-Host ((@(
   ('  Scripts deployed to: ' + $pyDir),
   '    uefn_pyrelay.py / uefn_cu_bridge.py / init_unreal.py  (in-project = self-contained)',
   '',
+  '  Not connecting? Tell the agent to load hosted get_skill(''uefn-mcp-connectivity'') FIRST: it maps the three',
+  '    layers (this client, uefnmcp.com, Epic''s UEFN MCP) and walks a fix for each (client_status, doctor, /lan-status).',
+  '',
   '  Verify -- this is the supported check, it proves port OWNERSHIP, not just something listens:',
   ('    npm run doctor -- -ProjectPath ' + $ProjectPath),
   ('    (or: powershell -ExecutionPolicy Bypass -File "' + $ClientDir + '\doctor.ps1" -ProjectPath "' + $ProjectPath + '")')

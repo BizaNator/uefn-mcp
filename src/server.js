@@ -236,7 +236,7 @@ uefn-scene-building, uefn-building, uefn-scene-graph-kits, UI, uefn-asset-org, u
 uefn-itemization, uefn-inventory, uefn-custom-weapons,
 uefn-verse-naming, uefn-p4, uefn-lore, uefn-concept-mode,
 uefn-multiplayer-state, uefn-welcome, uefn-epic-update-troubleshooting,
-uefn-performance-audit). Local install
+uefn-performance-audit, uefn-mcp-connectivity). Local install
 skills stay in this checkout (uefn-mcp-setup, uefn-digest-search,
 uefn-extend-tools). Do not invent parallel flows.
 
@@ -289,6 +289,10 @@ inventing Python:
   (scan / scrub / zip). Epic has no in-editor export. Hosted verify_verse_calls
   hard-gate is ON by default (requires uefn_version; fail-closes on reject /
   unknown version / hosted error). Opt out: UEFN_FAB_ZIP_HARD_GATE=0.
+- When anything is not connecting (install, setup, update, the Python relay
+  or computer-use bridge, a LAN or Tailscale caller, Epic's MCP, a client
+  sign-in, or panels) → get_skill('uefn-mcp-connectivity') FIRST. It maps the
+  three layers (this client, uefnmcp.com, Epic's UEFN MCP) and walks a fix.
 - Before closing processes to recover a stuck Fortnite or UEFN install →
   get_skill('uefn-epic-update-troubleshooting'), then enable_toolset('epic-update')
   and epic_update_state. The snapshot is read-only (stops nothing, writes nothing).

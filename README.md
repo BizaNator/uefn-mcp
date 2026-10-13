@@ -110,6 +110,7 @@ Computer-Use (`cu_*`) stays **CLIENT-only** — hosted MCP cannot drive a Window
 | `skills/uefn-welcome` | HOSTED stub | `uefn-welcome` (first-run ask-once welcome) |
 | `skills/uefn-epic-update-troubleshooting` | HOSTED stub | `uefn-epic-update-troubleshooting` (CLIENT tool: `epic_update_state`; script `Get-EpicUpdateState.ps1`) |
 | `skills/uefn-performance-audit` | HOSTED stub | `uefn-performance-audit` (playbook hosted; local scripts diagnose, collect, export, audit, normalize/history/HTML and package; CLIENT tool `build_performance_audit`; no upload, no editor control, no content deletion) |
+| `skills/uefn-mcp-connectivity` | HOSTED stub | `uefn-mcp-connectivity` (load first when anything is not connecting; children `uefn-mcp-install`, `uefn-mcp-clients`, `uefn-mcp-network`) |
 | `skills/uefn-audio` | HOSTED stub | `uefn-audio` (parent; children nested here) |
 | `skills/uefn-audio/uefn-audio-metasound` | HOSTED stub | `uefn-audio-metasound` (Unreal graph stays in Unreal; UEFN presets are read-only; CLIENT editor script: `preset_audio.py`) |
 | `skills/uefn-audio/uefn-audio-attenuation` | HOSTED stub | `uefn-audio-attenuation` (playbook only) |
@@ -596,6 +597,7 @@ uefn-mcp/
     uefn-welcome/             # hosted stub — get_skill('uefn-welcome')
     uefn-epic-update-troubleshooting/  # hosted stub — get_skill('uefn-epic-update-troubleshooting'); CLIENT epic_update_state
     uefn-performance-audit/   # hosted stub — get_skill('uefn-performance-audit'); local evidence scripts + build_performance_history.py; CLIENT build_performance_audit
+    uefn-mcp-connectivity/    # hosted stub — get_skill('uefn-mcp-connectivity'); connectivity + troubleshooting tree
 ```
 
 ---
