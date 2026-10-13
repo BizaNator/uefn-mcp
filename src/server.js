@@ -108,6 +108,7 @@ import { optimizeAudio, measureAudioLoudness, audioToMidi } from './audio-conver
 import { runEpicUpdateState } from './epic-update-state.js';
 import { authorSceneGraphEntities } from './scene-graph-author.js';
 import { EpicMcpClient } from './epic-mcp-client.js';
+import { UnrealMcpClient } from './unreal-mcp-client.js';
 
 // Shared helper for the editor-automation tools: run a Python snippet in the
 // live editor and surface its JSON `result` (or the relay error) to the caller.
@@ -194,7 +195,7 @@ names + descriptions without enabling. Groups: verse, scene, skeletal, ui,
 digests, hosted, epic-peer, concept, p4, session, fab, performance, materials, audio, epic-update. Hosted worker toolsets are out of
 scope. UEFN_MCP_TOOLSETS=all restores the flat dump.
 
-TOOLSETS: by default core (now including run_editor_python and call_epic_mcp)
+TOOLSETS: by default core (now including run_editor_python, call_epic_mcp and call_unreal_mcp)
 plus verse, scene, session and ui are listed, locally and on LAN
 (http://<editor-pc>:8767/mcp) sessions. Python -> core run_editor_python /
 verse; edit or delete actors -> scene; playtest -> session; computer use
@@ -214,6 +215,11 @@ part of the authenticated LAN session (no unauthenticated path): action=list,
 then action=call. Use uefn-mcp for Python, compile, place/select, playtest
 and computer use; use Epic for what only it exposes. Playbook:
 get_skill('epic-valkyrie-mcp').
+UNREAL ENGINE: if Unreal Editor 5.8+ runs on the same PC with the Unreal MCP
+plugin, call_unreal_mcp relays to it the same way (loopback only, same LAN
+auth; default http://127.0.0.1:8011/mcp, Epic's default 8000; set
+UEFN_UNREAL_MCP_URL or UEFN_UNREAL_PROJECT_PATH). Playbook:
+get_skill('epic-unreal-mcp').
 
 If the editor is closed, launch_editor opens the island (wraps
 client/relaunch_editor.ps1; a PID is not success — it waits until :1962 / :8765
@@ -806,7 +812,7 @@ server.tool(
 // Tool: ping_editor (read-only health)
 server.tool(
   'ping_editor',
-  'Is UEFN actually listening? Asks the live editor (not just a port) and returns {ok, relay, python, world}. Requires the relay armed. Toolsets: verse/scene/session/ui are on by default (run_editor_python is core); for other groups call list_toolsets then enable_toolset before the task, every new session (LAN too). Epic\'s MCP is reachable via call_epic_mcp (loopback only; setup auto-starts 127.0.0.1:8010/mcp, Epic\'s default is 8000).',
+  'Is UEFN actually listening? Asks the live editor (not just a port) and returns {ok, relay, python, world}. Requires the relay armed. Toolsets: verse/scene/session/ui are on by default (run_editor_python is core); for other groups call list_toolsets then enable_toolset before the task, every new session (LAN too). Epic\'s MCP is reachable via call_epic_mcp (loopback only; setup auto-starts 127.0.0.1:8010/mcp, Epic\'s default is 8000); Unreal Engine 5.8+ editor MCP via call_unreal_mcp (default 127.0.0.1:8011/mcp).',
   {},
   async () => runEditorTool(buildPingEditor())
 );
@@ -1164,6 +1170,37 @@ server.tool(
       const result = action === 'list'
         ? await epic.request('tools/list', {})
         : await epic.request('tools/call', { name, arguments: args || {} });
+      if (action === 'call' && result && Array.isArray(result.content)) {
+        return { content: result.content, isError: Boolean(result.isError) };
+      }
+      return { content: [{ type: 'text', text: JSON.stringify(result ?? null, null, 2) }] };
+    } catch (err) {
+      return { content: [{ type: 'text', text: `Error: ${err.message}` }], isError: true };
+    }
+  }
+);
+
+// Tool: call_unreal_mcp (relay to Epic's Unreal Engine editor MCP; core so LAN agents reach it)
+server.tool(
+  'call_unreal_mcp',
+  "Loopback-only relay to Epic's Unreal Engine editor MCP (Unreal MCP plugin, UE 5.8+, server name unreal-mcp) on this PC. "
+  + "Separate from call_epic_mcp (UEFN). Default http://127.0.0.1:8011/mcp (Epic's default is 8000; 8010 is UEFN's). "
+  + "action=list returns Unreal's tools (with Tool Search on: list_toolsets, describe_toolset, call_tool). action=call runs one by name; "
+  + "for toolsets use name='call_tool' with arguments {toolset_name, tool_name, arguments}. Calls run serially on Unreal's game thread, so do not overlap them. "
+  + "Runs as part of the authenticated LAN session (no unauthenticated path). Playbook: get_skill('epic-unreal-mcp'). Requires Unreal Editor open with the MCP server started.",
+  {
+    action: z.enum(['list', 'call']).describe('list = Unreal tools/list; call = Unreal tools/call'),
+    name: z.string().optional().describe("Unreal tool name for action=call (usually 'call_tool')"),
+    arguments: z.record(z.string(), z.unknown()).optional().describe('Arguments for the Unreal tool'),
+    unreal_url: z.string().optional().describe('Loopback-only Unreal MCP URL (http://127.0.0.1, localhost, or [::1]). Default: UEFN_UNREAL_MCP_URL, then UEFN_UNREAL_PROJECT_PATH (.mcp.json unreal-mcp, then Editor Preferences INI), then http://127.0.0.1:8011/mcp. Any other host is rejected.'),
+  },
+  async ({ action, name, arguments: args, unreal_url }) => {
+    try {
+      const ue = new UnrealMcpClient({ url: unreal_url });
+      if (action === 'call' && !name) throw new Error('name is required for action=call');
+      const result = action === 'list'
+        ? await ue.request('tools/list', {})
+        : await ue.request('tools/call', { name, arguments: args || {} });
       if (action === 'call' && result && Array.isArray(result.content)) {
         return { content: result.content, isError: Boolean(result.isError) };
       }
@@ -1900,7 +1937,7 @@ server.tool(
 
 server.tool(
   'client_status',
-  'CLIENT read-only health of this machine: Verse Workflow / relay / CU ports, Epic/Valkyrie MCP Editor Preferences vs island .mcp.json, local digest discovery, hosted-MCP config, compile-worker env, whether this git checkout is behind origin/main, and first-run onboarding (onboarding.complete / suggested). Read hosted.hint — if it says no hosted calls this process yet, call list_skills / search_hosted_kb before inventing playbooks (training memory is not a substitute; hosted metering only moves when those tools are called). When onboarding.complete is false, ask once what they want to build then list_skills + get_skill(uefn-welcome); do not nag. When update.stale, read update.agentAction / update.howToUpdate.preferred and tell the user to run the site irm UpdateOnly one-liner, then reconnect. Packed from the uefn-mcp-setup skill. Does not start services or pull updates. Toolsets: verse/scene/session/ui are on by default (run_editor_python is core); for other groups call list_toolsets then enable_toolset before the task, every new session (LAN too). Epic\'s MCP is reachable via call_epic_mcp (loopback only; setup auto-starts 127.0.0.1:8010/mcp, Epic\'s default is 8000).',
+  'CLIENT read-only health of this machine: Verse Workflow / relay / CU ports, Epic/Valkyrie MCP Editor Preferences vs island .mcp.json, local digest discovery, hosted-MCP config, compile-worker env, whether this git checkout is behind origin/main, and first-run onboarding (onboarding.complete / suggested). Read hosted.hint — if it says no hosted calls this process yet, call list_skills / search_hosted_kb before inventing playbooks (training memory is not a substitute; hosted metering only moves when those tools are called). When onboarding.complete is false, ask once what they want to build then list_skills + get_skill(uefn-welcome); do not nag. When update.stale, read update.agentAction / update.howToUpdate.preferred and tell the user to run the site irm UpdateOnly one-liner, then reconnect. Packed from the uefn-mcp-setup skill. Does not start services or pull updates. Toolsets: verse/scene/session/ui are on by default (run_editor_python is core); for other groups call list_toolsets then enable_toolset before the task, every new session (LAN too). Epic\'s MCP is reachable via call_epic_mcp (loopback only; setup auto-starts 127.0.0.1:8010/mcp, Epic\'s default is 8000); Unreal Engine 5.8+ editor MCP via call_unreal_mcp (default 127.0.0.1:8011/mcp).',
   {
     project: z.string().optional().describe('UEFN project root to check Content/Python scripts'),
     projectName: z.string().optional().describe('Project name for Assets.digest.verse discovery'),

@@ -68,6 +68,17 @@
   documented default is http://127.0.0.1:8000/mcp; that port is a common squat).
   Configurable; we do not invent a bind.
 
+.PARAMETER UnrealProjectPath
+  Optional. An Unreal Engine 5.8+ project folder (or .uproject) to configure for
+  call_unreal_mcp: merges <project>\.mcp.json "unreal-mcp" and
+  Saved\Config\WindowsEditor\EditorPerProjectUserSettings.ini (Auto Start
+  Server, port, path), and sets user env UEFN_UNREAL_MCP_URL. Skipped unless
+  passed; setup never looks for UE projects on its own. Close Unreal Editor first.
+
+.PARAMETER UnrealMcpUrl
+  Loopback URL for Epic's Unreal MCP. Default http://127.0.0.1:8011/mcp (Epic's
+  default is 8000; 8010 is UEFN's).
+
 .PARAMETER SkipNpm     Skip the npm install step.
 .PARAMETER SkipTask    Do not register the UEFN-Watchdog scheduled task (this is the default).
 .PARAMETER RegisterWatchdog
@@ -102,6 +113,9 @@ param(
   [switch]$SkipLanFirewall,
 
   [string]$EpicMcpUrl = 'http://127.0.0.1:8010/mcp',
+
+  [string]$UnrealProjectPath,
+  [string]$UnrealMcpUrl = 'http://127.0.0.1:8011/mcp',
 
   [switch]$SharedScripts,
   [string]$SharedScriptsRoot,
@@ -410,6 +424,35 @@ if ($PSCmdlet.ShouldProcess($mcpJson, "merge-write .mcp.json + .cursor/mcp.json"
   }
 } else {
   Info "(WhatIf) would merge-write $mcpJson and $cursorMcp (uefn-mcp + uefn-epic)"
+}
+
+# ---------------------------------------------------------------------------
+# Optional: Unreal Engine project for call_unreal_mcp (only when passed)
+# ---------------------------------------------------------------------------
+if ($UnrealProjectPath) {
+  Step "Configure Unreal Engine project for call_unreal_mcp"
+  $ueScript = Join-Path $RepoRoot 'scripts\configure-unreal-mcp.mjs'
+  if ($PSCmdlet.ShouldProcess($UnrealProjectPath, "write unreal-mcp ($UnrealMcpUrl) to .mcp.json + Editor Preferences")) {
+    if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
+      Warn "node not on PATH -- skip Unreal project config"
+    } else {
+      $prev = $ErrorActionPreference
+      $ErrorActionPreference = 'Continue'
+      try {
+        & node $ueScript --project $UnrealProjectPath --url $UnrealMcpUrl | Out-Host
+        if ($LASTEXITCODE -eq 0) {
+          [Environment]::SetEnvironmentVariable('UEFN_UNREAL_MCP_URL', $UnrealMcpUrl, 'User')
+          Ok "Unreal project configured; UEFN_UNREAL_MCP_URL=$UnrealMcpUrl (user env). Enable the Unreal MCP + All Toolsets plugins, then restart Unreal Editor."
+        } else {
+          Warn "configure-unreal-mcp exited $LASTEXITCODE"
+        }
+      } finally {
+        $ErrorActionPreference = $prev
+      }
+    }
+  } else {
+    Info "(WhatIf) would configure $UnrealProjectPath for unreal-mcp at $UnrealMcpUrl"
+  }
 }
 
 # ---------------------------------------------------------------------------
