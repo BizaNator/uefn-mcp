@@ -32,10 +32,9 @@
   `git fetch origin` + `git merge --ff-only origin/main`. Do NOT run
   `gh repo sync .` or `gh repo sync <filesystem-path>` -- gh's destination
   is owner/repo, and BizaNator/uefn-mcp is not a fork (no parent to sync).
-  When git cannot fetch, retry with a `gh auth token` extra header, then
-  `gh repo sync --source owner/repo` from inside the checkout.
-  Otherwise fail with `gh auth login` instructions and do not leave a
-  partial install dir.
+  When git cannot fetch a GitHub remote, retry over HTTPS with a `gh auth token`
+  extra header. Fetch never syncs a branch. Refuse detached/non-target branches,
+  tracked changes, local commits, and failed merges without discarding work.
 
   Update an existing box without re-arming a project:
 
@@ -670,47 +669,65 @@ function Get-LockHash([string]$Dir) {
   return (Get-FileHash -LiteralPath $lock -Algorithm SHA256).Hash
 }
 
+# VISL-491: capture stdout separately so native output cannot become an exit-code array.
+function Invoke-UpdateGit {
+  param([string[]]$GitArgs, [string]$Secret)
+  $prev = $ErrorActionPreference
+  $prevPrompt = $env:GIT_TERMINAL_PROMPT
+  $ErrorActionPreference = 'Continue'
+  $env:GIT_TERMINAL_PROMPT = '0'
+  try {
+    $lines = @(& git @GitArgs 2>&1)
+    $code = $LASTEXITCODE
+  } finally {
+    $ErrorActionPreference = $prev
+    if ($null -eq $prevPrompt) {
+      Remove-Item Env:GIT_TERMINAL_PROMPT -ErrorAction SilentlyContinue
+    } else {
+      $env:GIT_TERMINAL_PROMPT = $prevPrompt
+    }
+  }
+  $output = ($lines | ForEach-Object { $_.ToString() }) -join "`n"
+  if ($Secret) { $output = $output.Replace($Secret, '[redacted]') }
+  return @{ Ok = ($code -eq 0); ExitCode = $code; Output = $output.Trim() }
+}
+
 function Invoke-GitFetchOrigin {
   param([string]$Dir)
-  $slug = Get-RepoSlug
+  $refspec = "refs/heads/${Branch}:refs/remotes/origin/${Branch}"
   Info "git fetch origin $Branch"
-  $code = Invoke-Git @('-C', $Dir, 'fetch', 'origin', $Branch)
-  if ($code -eq 0) { return $true }
+  $fetched = Invoke-UpdateGit -GitArgs @('-C', $Dir, 'fetch', 'origin', $refspec)
+  if ($fetched.Ok) { return $true }
 
-  if (Test-GhAuthenticated) {
-    Info 'git fetch failed -- retrying with gh auth token (not gh repo sync . / path)'
+  $remote = Invoke-UpdateGit -GitArgs @('-C', $Dir, 'remote', 'get-url', 'origin')
+  $githubSlug = $null
+  if ($remote.Ok -and $remote.Output -match '^(?:https://github\.com/|ssh://git@github\.com/|git@github\.com:)([^/]+/[^/]+?)(?:\.git)?/?$') {
+    $githubSlug = $Matches[1]
+  }
+  if ($githubSlug -and (Test-GhAuthenticated)) {
+    Info 'git fetch failed -- retrying over HTTPS with gh credentials'
     $prev = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
     $token = $null
     try { $token = (& gh auth token 2>$null) } finally { $ErrorActionPreference = $prev }
     $token = if ($token) { ([string]$token).Trim() } else { $null }
     if ($token) {
-      $prevPrompt = $env:GIT_TERMINAL_PROMPT
-      $env:GIT_TERMINAL_PROMPT = '0'
+      # Keep credentials out of argv and restore every process env value.
+      $keys = @('GIT_CONFIG_COUNT', 'GIT_CONFIG_KEY_0', 'GIT_CONFIG_VALUE_0')
+      $saved = @{}
+      foreach ($key in $keys) { $saved[$key] = [Environment]::GetEnvironmentVariable($key, 'Process') }
       try {
-        $code = Invoke-Git @('-C', $Dir, '-c', ("http.extraHeader=AUTHORIZATION: bearer " + $token), 'fetch', 'origin', $Branch)
+        $env:GIT_CONFIG_COUNT = '1'
+        $env:GIT_CONFIG_KEY_0 = 'http.extraHeader'
+        $env:GIT_CONFIG_VALUE_0 = 'AUTHORIZATION: bearer ' + $token
+        $fetched = Invoke-UpdateGit -GitArgs @('-C', $Dir, 'fetch', "https://github.com/$githubSlug.git", $refspec) -Secret $token
       } finally {
-        if ($null -eq $prevPrompt) {
-          Remove-Item Env:GIT_TERMINAL_PROMPT -ErrorAction SilentlyContinue
-        } else {
-          $env:GIT_TERMINAL_PROMPT = $prevPrompt
-        }
+        foreach ($key in $keys) { [Environment]::SetEnvironmentVariable($key, $saved[$key], 'Process') }
       }
-      if ($code -eq 0) { return $true }
+      if ($fetched.Ok) { return $true }
     }
-    Info ("gh repo sync --source {0} --branch {1} (cwd={2}; never pass . or a filesystem path -- destination must be owner/repo)" -f $slug, $Branch, $Dir)
-    Push-Location $Dir
-    try {
-      $code = Invoke-Gh @('repo', 'sync', '--source', $slug, '--branch', $Branch)
-    } finally {
-      Pop-Location
-    }
-    if ($code -eq 0) { return $true }
-    Warn "gh repo sync --source returned $code"
   }
-
-  Info "neither git nor gh could fetch $slug"
-  return $false
+  throw ("git fetch origin/$Branch failed (exit {0}); checkout was not updated. {1}" -f $fetched.ExitCode, $fetched.Output)
 }
 
 function Invoke-UpdatePrivateRepo {
@@ -718,21 +735,32 @@ function Invoke-UpdatePrivateRepo {
   $oldSha = Get-HeadSha $Dir
   $oldLock = Get-LockHash $Dir
   $script:UpdatedFromSha = $oldSha
-  if (-not (Invoke-GitFetchOrigin -Dir $Dir)) {
-    return $false
+  $current = Invoke-UpdateGit -GitArgs @('-C', $Dir, 'symbolic-ref', '--short', '-q', 'HEAD')
+  if (-not $current.Ok) { throw 'Checkout is detached or HEAD is unavailable; leaving HEAD and files unchanged.' }
+  if ($current.Output -ne $Branch) {
+    throw "Checkout is on $($current.Output); update requires $Branch. Leaving HEAD and files unchanged."
+  }
+  $dirty = Invoke-UpdateGit -GitArgs @('-C', $Dir, 'status', '--porcelain=v1', '--untracked-files=no')
+  if (-not $dirty.Ok) { throw "Could not inspect tracked changes; checkout was not updated. $($dirty.Output)" }
+  if ($dirty.Output) { throw 'Working tree has tracked changes; leaving HEAD and files unchanged.' }
+  Invoke-GitFetchOrigin -Dir $Dir | Out-Null
+  $counts = Invoke-UpdateGit -GitArgs @('-C', $Dir, 'rev-list', '--left-right', '--count', "HEAD...origin/$Branch")
+  if (-not $counts.Ok -or $counts.Output -notmatch '^\s*(\d+)\s+(\d+)\s*$') {
+    throw "Could not compare HEAD to origin/$Branch; checkout was not updated. $($counts.Output)"
+  }
+  if ([int]$Matches[1] -gt 0) {
+    throw "Checkout has $($Matches[1]) local commit(s) and is $($Matches[2]) behind origin/$Branch; refusing a non-ff update. HEAD and files unchanged."
   }
   Info "git merge --ff-only origin/$Branch"
-  $code = Invoke-Git @('-C', $Dir, 'merge', '--ff-only', "origin/$Branch")
+  $merged = Invoke-UpdateGit -GitArgs @('-C', $Dir, 'merge', '--ff-only', "origin/$Branch")
+  if (-not $merged.Ok) {
+    throw ("git merge --ff-only origin/$Branch failed (exit {0}); checkout was not updated. {1}" -f $merged.ExitCode, $merged.Output)
+  }
   $newSha = Get-HeadSha $Dir
   $script:UpdatedToSha = $newSha
-  if ($code -eq 0) {
-    Ok ("updated {0} {1} -> {2} ({3})" -f $Dir, $oldSha, $newSha, $Branch)
-    $newLock = Get-LockHash $Dir
-    $script:LockfileChanged = ($oldLock -and $newLock -and ($oldLock -ne $newLock))
-    return $true
-  }
-  Warn "git merge --ff-only returned $code -- leaving the checkout as-is (local commits/changes)"
-  Info 'Do not run  gh repo sync .  -- that destination is invalid (needs owner/repo). Prefer git fetch + ff-only.'
+  Ok ("updated {0} {1} -> {2} ({3})" -f $Dir, $oldSha, $newSha, $Branch)
+  $newLock = Get-LockHash $Dir
+  $script:LockfileChanged = ($oldLock -and $newLock -and ($oldLock -ne $newLock))
   return $true
 }
 
@@ -833,14 +861,7 @@ if ($SkipFetch) {
   $gitDir = Join-Path $RepoRoot '.git'
   if (Test-Path -LiteralPath $gitDir) {
     if ($PSCmdlet.ShouldProcess($RepoRoot, "update $RepoRoot ($script:RepoSlug)")) {
-      if (-not (Invoke-UpdatePrivateRepo -Dir $RepoRoot)) {
-        if (Test-ValidCheckout $RepoRoot) {
-          Warn 'could not reach the private repo to update -- using the files already here'
-          Warn 'run  gh auth login  then re-run this installer to update'
-        } else {
-          throw (Get-PrivateRepoAuthError)
-        }
-      }
+      Invoke-UpdatePrivateRepo -Dir $RepoRoot | Out-Null
     } else {
       Info "(WhatIf) would git fetch origin + merge --ff-only in $RepoRoot"
     }
@@ -851,15 +872,7 @@ if ($SkipFetch) {
   $gitDir = Join-Path $RepoRoot '.git'
   if (Test-Path -LiteralPath $gitDir) {
     if ($PSCmdlet.ShouldProcess($RepoRoot, "update $RepoRoot ($script:RepoSlug)")) {
-      if (-not (Invoke-UpdatePrivateRepo -Dir $RepoRoot)) {
-        if (Test-ValidCheckout $RepoRoot) {
-          Warn 'could not reach the private repo to update -- using the files already here'
-          Warn 'run  gh auth login  then re-run this installer to update'
-        } else {
-          Remove-PartialCheckout -Dir $RepoRoot
-          throw (Get-PrivateRepoAuthError)
-        }
-      }
+      Invoke-UpdatePrivateRepo -Dir $RepoRoot | Out-Null
     } else {
       Info "(WhatIf) would git fetch origin + merge --ff-only in $RepoRoot"
     }

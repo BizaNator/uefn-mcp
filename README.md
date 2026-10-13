@@ -281,7 +281,7 @@ On a **Windows** box with **Node 18+**, GitHub access to this **private** repo, 
 irm https://uefnmcp.com/install.ps1 | iex
 ```
 
-**The installer script is public** (`https://uefnmcp.com/install.ps1`). **The git checkout is not** — `BizaNator/uefn-mcp` is private. `install.ps1` prefers `gh repo clone` for a first checkout. Updates prefer `git fetch origin` + `git merge --ff-only origin/main` (`npm run update` / `install.ps1 -UpdateOnly`). Do **not** run `gh repo sync .` — gh's destination must be `owner/repo`, and this repo is not a fork. If neither git nor `gh` can fetch, it exits with `gh auth login` instructions and does not leave a partial `%LOCALAPPDATA%\uefn-mcp`.
+**The installer script is public** (`https://uefnmcp.com/install.ps1`). `install.ps1` prefers `gh repo clone` for a first checkout. Updates use an explicit fetch of `origin/main` followed by `git merge --ff-only origin/main` (`npm run update` / `install.ps1 -UpdateOnly`). Do **not** run `gh repo sync .` — gh's destination must be `owner/repo`, and this repo is not a fork. A GitHub fetch can retry over HTTPS with `gh` credentials; the fallback never syncs a branch. Updates refuse non-target/detached branches, tracked changes, and local commits, preserving HEAD and files. Failed/refused updates exit nonzero with the Git or safety diagnosis (VISL-491).
 
 ```powershell
 winget install GitHub.cli
