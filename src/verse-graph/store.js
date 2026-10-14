@@ -213,7 +213,7 @@ export async function loadGraph({ root, env = process.env } = {}) {
 export async function readSymbolSource(graph, node, { context = 40 } = {}) {
   if (!node?.file) return null;
   const full = resolve(graph.root, node.file);
-  if (!full.startsWith(graph.root)) return null; // no traversal outside the indexed root
+  if (full !== graph.root && !full.startsWith(graph.root.endsWith(sep) ? graph.root : graph.root + sep)) return null; // stay inside the indexed root
   const text = await fs.readFile(full, 'utf8').catch(() => null);
   if (text == null) return null;
   const lines = text.split(/\r?\n/);

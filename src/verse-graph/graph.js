@@ -96,7 +96,13 @@ export function buildGraph(parsed) {
     perFile.push({ f, local, fileNode });
   }
 
-  const membersOf = (classNode) => nodes.filter((n) => n.parent === classNode.id);
+  const children = new Map();
+  for (const n of nodes) {
+    if (!n.parent) continue;
+    if (!children.has(n.parent)) children.set(n.parent, []);
+    children.get(n.parent).push(n);
+  }
+  const membersOf = (classNode) => children.get(classNode.id) || [];
   const typeNodes = (name) => (byName.get(name) || []).filter((n) => isTypeKind(n.kind));
 
   // Resolve bases first so member lookup can walk them.
