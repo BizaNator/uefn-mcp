@@ -43,7 +43,7 @@ async function connectServer(options) {
 
 describe('VISL-450 toolset catalog', () => {
   it('lists the suggested groups plus core / p4 / session', () => {
-    for (const id of ['core', 'verse', 'scene', 'skeletal', 'ui', 'digests', 'hosted', 'epic-peer', 'concept', 'p4', 'session', 'fab', 'materials', 'audio', 'epic-update']) {
+    for (const id of ['core', 'verse', 'scene', 'skeletal', 'ui', 'digests', 'hosted', 'epic-peer', 'concept', 'p4', 'session', 'fab', 'materials', 'audio', 'epic-update', 'graph']) {
       assert.ok(TOOLSET_IDS.includes(id), `missing toolset ${id}`);
     }
     const catalog = listToolsetCatalog();

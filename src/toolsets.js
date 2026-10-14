@@ -362,6 +362,28 @@ export const TOOLSETS = Object.freeze([
     always_on: false,
   },
   {
+    id: 'graph',
+    title: 'Verse dependency graph (local)',
+    when_to_use:
+      'Who calls / uses / subscribes to a Verse symbol, why A depends on B, what a change would affect, cycles and layer-rule violations, or a first-session "learn the map" brief (verse_graph_bootstrap). Parses this project\'s .verse files on this PC into local SQLite; uploads nothing. Every edge is labelled resolved / guessed / ambiguous / unknown and none is compiler-verified. verse_graph_open_panel shows the Graph / Dependency audit panel.',
+    tools: [
+      'verse_graph_index',
+      'verse_graph_search',
+      'verse_graph_symbol',
+      'verse_graph_traverse',
+      'verse_graph_explain',
+      'verse_graph_impact',
+      'verse_graph_audit',
+      'verse_graph_bootstrap',
+      'verse_graph_open_panel',
+    ],
+    already_in_core: ['search_digest', 'get_symbol', 'compile_check'],
+    hosted_skills: ['verse-dependency-audit'],
+    hosted_tools: ['get_skill'],
+    notes: 'Off by default. Project code only: Epic / Verse API symbols show as unknown; check them with search_digest / get_symbol. "Unreachable under policy" is never "unused".',
+    always_on: false,
+  },
+  {
     id: 'epic-update',
     title: 'Epic Fortnite / UEFN update snapshot',
     when_to_use:
