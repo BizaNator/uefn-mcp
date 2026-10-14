@@ -15,4 +15,6 @@ Hosted tools ride on this same stdio process: `call_hosted_mcp` with `tool` `lis
 
 **If hosted is unreachable:** run `client_status`, then `npm run doctor` in the client checkout. Fix each `[FAIL]` line. The full local install notes are in [uefn-mcp-setup](../uefn-mcp-setup/SKILL.md).
 
+**`:8765` dead but `:1962` alive on UEFN 42.x with UEFN MCP Toolsets on:** Epic FORT-1143572 skips the project's `init_unreal.py` (fix targeted for 43.00). doctor says `toolsets-startup`; the per-launch workaround is in [uefn-mcp-setup](../uefn-mcp-setup/SKILL.md) section 6.
+
 **Which tool for which job:** `get_skill('uefn-tool-contracts')`.
