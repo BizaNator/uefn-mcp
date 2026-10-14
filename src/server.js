@@ -109,6 +109,7 @@ import { runEpicUpdateState } from './epic-update-state.js';
 import { authorSceneGraphEntities } from './scene-graph-author.js';
 import { EpicMcpClient } from './epic-mcp-client.js';
 import { UnrealMcpClient } from './unreal-mcp-client.js';
+import { registerVerseGraphTools } from './verse-graph/tools.js';
 
 // Shared helper for the editor-automation tools: run a Python snippet in the
 // live editor and surface its JSON `result` (or the relay error) to the caller.
@@ -192,7 +193,7 @@ inventing Python or assuming a tool is missing. enable_toolset(id) uses the
 MCP SDK RegisteredTool.enable() + tools/list_changed (real enable — not a
 catalog-only stub, not Epic empty-until-get_tools). get_toolset(id) returns
 names + descriptions without enabling. Groups: verse, scene, skeletal, ui,
-digests, hosted, epic-peer, concept, p4, session, fab, performance, materials, audio, epic-update. Hosted worker toolsets are out of
+digests, hosted, epic-peer, concept, p4, session, fab, performance, materials, audio, epic-update, graph. Hosted worker toolsets are out of
 scope. UEFN_MCP_TOOLSETS=all restores the flat dump.
 
 TOOLSETS: by default core (now including run_editor_python, call_epic_mcp and call_unreal_mcp)
@@ -243,7 +244,7 @@ uefn-itemization, uefn-inventory, uefn-custom-weapons,
 uefn-verse-naming, uefn-p4, uefn-lore, uefn-concept-mode,
 uefn-multiplayer-state, uefn-welcome, uefn-epic-update-troubleshooting,
 uefn-performance-audit, uefn-mcp-connectivity, uefn-tool-contracts,
-verse-change-workflow). Local install
+verse-change-workflow, verse-dependency-audit). Local install
 skills stay in this checkout (uefn-mcp-setup, uefn-digest-search,
 uefn-extend-tools). Do not invent parallel flows.
 
@@ -319,6 +320,11 @@ inventing Python:
   They do not upload, control the editor, or delete content.
 - Exact existence / signature on THIS editor → search_digest / get_symbol /
   local digest SQL (query_digest_sql).
+- Project Verse dependencies (who calls / uses / subscribes, cycles, impact
+  of a change, "learn the map" brief) → enable_toolset('graph') then
+  verse_graph_bootstrap / verse_graph_* (local parse, nothing uploaded; edges
+  are labelled resolved / guessed / ambiguous / unknown and are not
+  compiler-verified). Playbook: get_skill('verse-dependency-audit').
 - To publish a picture of the level → enable_toolset('scene') then
   share_screenshot (viewport, or a local .png/.jpg/.jpeg/.webp). The link is
   public to anyone who has it and expires. delete_shared_screenshot removes it.
@@ -1975,6 +1981,11 @@ server.tool(
   }
 );
 
+// Verse graph (graph toolset, off by default). Local parser + SQLite; no upload.
+registerVerseGraphTools(server, {
+  runEditor: (code) => runEditorPython(code, { timeoutMs: 60_000 }),
+});
+
 // VISL-450 — meta toolsets (always-on). Registered last so applyToolsetVisibility
 // can see the full map. SDK RegisteredTool.enable() hides non-core groups.
 server.tool(
@@ -1991,7 +2002,7 @@ server.tool(
   'get_toolset',
   'CLIENT: names + descriptions (+ inputSchema) for one toolset without enabling it. Discovery only. Use enable_toolset to register the group via MCP SDK enable + tools/list_changed. id=all lists every registered tool.',
   {
-    id: z.string().describe('Toolset id from list_toolsets (verse, scene, skeletal, ui, digests, hosted, epic-peer, concept, p4, session, fab, materials, audio, epic-update, core) or "all"'),
+    id: z.string().describe('Toolset id from list_toolsets (verse, scene, skeletal, ui, digests, hosted, epic-peer, concept, p4, session, fab, materials, audio, epic-update, graph, core) or "all"'),
   },
   async ({ id }) => {
     const result = describeToolset(id, server);
