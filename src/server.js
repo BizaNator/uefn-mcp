@@ -243,7 +243,8 @@ uefn-scene-building, uefn-building, uefn-scene-graph-kits, UI, uefn-asset-org, u
 uefn-itemization, uefn-inventory, uefn-custom-weapons,
 uefn-verse-naming, uefn-p4, uefn-lore, uefn-concept-mode,
 uefn-multiplayer-state, uefn-welcome, uefn-epic-update-troubleshooting,
-uefn-performance-audit, uefn-mcp-connectivity, verse-dependency-audit). Local install
+uefn-performance-audit, uefn-mcp-connectivity, uefn-tool-contracts,
+verse-change-workflow, verse-dependency-audit). Local install
 skills stay in this checkout (uefn-mcp-setup, uefn-digest-search,
 uefn-extend-tools). Do not invent parallel flows.
 
@@ -300,6 +301,10 @@ inventing Python:
   or computer-use bridge, a LAN or Tailscale caller, Epic's MCP, a client
   sign-in, or panels) → get_skill('uefn-mcp-connectivity') FIRST. It maps the
   three layers (this client, uefnmcp.com, Epic's UEFN MCP) and walks a fix.
+- Before picking a tool for a job → get_skill('uefn-tool-contracts') (intent →
+  exact tool, including call_epic_mcp and call_unreal_mcp). Before writing or
+  changing Verse for a request → get_skill('verse-change-workflow') (intent
+  gate, plan, compile_check, two-part review).
 - Before closing processes to recover a stuck Fortnite or UEFN install →
   get_skill('uefn-epic-update-troubleshooting'), then enable_toolset('epic-update')
   and epic_update_state. The snapshot is read-only (stops nothing, writes nothing).

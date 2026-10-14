@@ -1,0 +1,14 @@
+---
+name: verse-change-workflow
+description: Workflow for any request that ends in Verse or device wiring — intent gate (CLEAR or AMBIGUOUS), short plan, verify_verse_calls + compile_check (+ compile_project), then a two-part review (did it do what was asked, does it follow the rules). Playbook is hosted get_skill('verse-change-workflow').
+---
+
+# Verse change workflow
+
+**When to use:** before writing or changing Verse or level wiring for a request, and before telling the user it is done.
+
+**What it covers:** turning a request into checkable acceptance criteria, when to ask instead of guessing, the verify/compile order, and the separate intent and rules reviews.
+
+Call hosted MCP tools `list_skills` / `get_skill('verse-change-workflow')` for the full playbook. Do not invent parallel flows.
+
+Hosted tools ride on this same stdio process: `call_hosted_mcp` with `tool` `list_skills` or `get_skill`. Tool choice per step: `get_skill('uefn-tool-contracts')`.
