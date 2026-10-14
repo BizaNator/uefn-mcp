@@ -332,6 +332,7 @@ Before closing processes to recover a stuck Fortnite or UEFN install → `get_sk
 Before a memory, download-size, or startup-performance audit → `get_skill('uefn-performance-audit')`, then the local scripts under `skills/uefn-performance-audit/scripts/` (`diagnose_memory_calculation.py`, `collect_evidence.py`, `export_timing_insights.py`, `audit_capture_bundle.py`, `build_performance_history.py`, `package_skill.py`). For normalized history and the interactive report, `enable_toolset('performance')` then `build_performance_audit` (`dryRun` first). They do not upload, control the editor, or delete content.
 
 When anything is not connecting (install, setup, update, relay or bridge, LAN or Tailscale, Epic's MCP, client sign-in, panels) → `get_skill('uefn-mcp-connectivity')` first.
+Before picking a tool → `get_skill('uefn-tool-contracts')`. Before writing or changing Verse for a request → `get_skill('verse-change-workflow')`.
 
 ---
 
@@ -401,6 +402,8 @@ nested under `skills/uefn-audio/`; the building child is nested under
 | [skills/uefn-epic-update-troubleshooting](skills/uefn-epic-update-troubleshooting/SKILL.md) | `uefn-epic-update-troubleshooting` | Why a Fortnite/UEFN update will not install (`enable_toolset('epic-update')` then `epic_update_state`) |
 | [skills/uefn-performance-audit](skills/uefn-performance-audit/SKILL.md) | `uefn-performance-audit` | Memory, download size, and startup performance. Local collection/normalization/history scripts plus CLIENT `build_performance_audit` (no upload, no editor control, no content deletion) |
 | [skills/uefn-mcp-connectivity](skills/uefn-mcp-connectivity/SKILL.md) | `uefn-mcp-connectivity` | Connectivity and troubleshooting across this client, uefnmcp.com, and Epic's UEFN MCP. Children: `uefn-mcp-install`, `uefn-mcp-clients`, `uefn-mcp-network`. Hosted stub. |
+| [skills/uefn-tool-contracts](skills/uefn-tool-contracts/SKILL.md) | `uefn-tool-contracts` | Tool cheat sheet: intent → exact tool (client, hosted, `call_epic_mcp`, `call_unreal_mcp`) |
+| [skills/verse-change-workflow](skills/verse-change-workflow/SKILL.md) | `verse-change-workflow` | Intent gate → plan → verify/compile_check → two-part review (intent, rules) |
 | [skills/uefn-audio](skills/uefn-audio/SKILL.md) | `uefn-audio` | Audio parent pointer (MetaSounds, attenuation, mixer) |
 | [skills/uefn-audio/uefn-audio-metasound](skills/uefn-audio/uefn-audio-metasound/SKILL.md) | `uefn-audio-metasound` | Unreal MetaSound graph + UEFN read-only presets (`preset_audio.py`) |
 | [skills/uefn-audio/uefn-audio-attenuation](skills/uefn-audio/uefn-audio-attenuation/SKILL.md) | `uefn-audio-attenuation` | Distance attenuation (playbook only) |

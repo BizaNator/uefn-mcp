@@ -14,3 +14,5 @@ Call hosted MCP tools `list_skills` / `get_skill('uefn-mcp-connectivity')` for t
 Hosted tools ride on this same stdio process: `call_hosted_mcp` with `tool` `list_skills` or `get_skill`. Do not add a second `mcpServers` entry for uefnmcp.com.
 
 **If hosted is unreachable:** run `client_status`, then `npm run doctor` in the client checkout. Fix each `[FAIL]` line. The full local install notes are in [uefn-mcp-setup](../uefn-mcp-setup/SKILL.md).
+
+**Which tool for which job:** `get_skill('uefn-tool-contracts')`.
