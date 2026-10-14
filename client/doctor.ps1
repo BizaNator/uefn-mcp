@@ -374,7 +374,16 @@ if (-not (Test-Path -LiteralPath $LogDir -PathType Container)) {
     if ($null -ne $content) {
       $initLines = @($content -split "`r?`n" | Where-Object { $_ -match 'init_unreal:' })
       if ($initLines.Count -eq 0) {
-        Caution 'init-unreal' ("no 'init_unreal:' line in {0}. Either Python-at-startup is off, or this project's init_unreal.py has not run since it was installed - bounce the editor." -f $log.Name)
+        # FORT-1143572 (UEFN 42.x, fix targeted for 43.00): with UEFN MCP Toolsets on,
+        # Python is force-enabled before the project mounts, only Epic's Toolset
+        # start-up scripts run, and the project's init_unreal.py is skipped silently.
+        $toolsetsLate = ($content -match 'Toolsets?[\\/][^\r\n]*init_unreal\.py') -or
+                        ($content -match 'ForceEnablePythonAtRuntime' -and $content -notmatch 'Running start-up script [^\r\n]*Content[\\/]Python[\\/]init_unreal\.py')
+        if ($toolsetsLate) {
+          Fault 'toolsets-startup' ("UEFN MCP Toolsets started Python before the project mounted (Epic FORT-1143572, fix targeted for 43.00), so {0}'s Content\Python\init_unreal.py was skipped and :8765 / :8766 are not armed. Once per editor launch, in the Output Log with Cmd set to Python, run: import runpy; runpy.run_path(r'<Project>\Content\Python\init_unreal.py') - or turn UEFN MCP Toolsets off if you do not need Epic's MCP." -f $log.Name)
+        } else {
+          Caution 'init-unreal' ("no 'init_unreal:' line in {0}. Either Python-at-startup is off, or this project's init_unreal.py has not run since it was installed - bounce the editor." -f $log.Name)
+        }
       } else {
         # Echoed verbatim: the hook's own words are the primary evidence of what
         # armed from where, and paraphrasing them here would defeat the purpose.

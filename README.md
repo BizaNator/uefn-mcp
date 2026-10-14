@@ -518,12 +518,17 @@ LogPython: Warning: Python enabled via IPythonScriptPlugin::ForceEnablePythonAtR
 
 Python is disabled at startup and force-enabled afterwards by the Toolsets plugin, and that
 late path runs only Epic's own plugin scripts — the project's `Content/Python/init_unreal.py`
-is never executed. Arm the relay by hand, once per launch, in the editor's Output Log with
-the `Cmd:` dropdown switched to **Python**:
+is never executed. Epic tracks this as **FORT-1143572** and targets a fix for **43.00**.
+`npm run doctor` reports it as `toolsets-startup`. Until then, arm the stack by hand, once
+per launch, in the editor's Output Log with the `Cmd:` dropdown switched to **Python**
+(this arms the relay `:8765` and the computer-use bridge `:8766`):
 
 ```python
-import runpy; runpy.run_path(r'<Project>\Content\Python\uefn_pyrelay.py')
+import runpy; runpy.run_path(r'<Project>\Content\Python\init_unreal.py')
 ```
+
+Relay only: `runpy.run_path(r'<Project>\Content\Python\uefn_pyrelay.py')`. If you do not
+need Epic's MCP, turning **UEFN MCP Toolsets** off restores the normal start-up order.
 
 ### A push "succeeded" but nothing changed in game
 Two causes, both silent:
