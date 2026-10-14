@@ -13,6 +13,8 @@ const PLUGIN_SKILLS = join(ROOT, 'plugins', 'uefnmcp', 'skills');
 
 /** Generic hosted-pointer skills copied into plugins/uefnmcp. Local install/editor skills stay in skills/. */
 export const COPIED_SKILLS = [
+  'uefn-tool-contracts/SKILL.md',
+  'verse-change-workflow/SKILL.md',
   'uefn-welcome/SKILL.md',
   'uefn-verse-pitfalls/SKILL.md',
   'uefn-verse-naming/SKILL.md',
