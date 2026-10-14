@@ -345,6 +345,11 @@ up but Python automation is not.
 If `:8765` never arms, run `npm run doctor -- -ProjectPath <root>` (`client\doctor.ps1`)
 for a named diagnosis (usual causes: `bEnablePythonForProject` false, or
 `Content\Python\init_unreal.py` missing or erroring).
+On UEFN 42.x with **UEFN MCP Toolsets** on (setup turns it on), Epic bug **FORT-1143572**
+skips the project's `init_unreal.py` with no log line (fix targeted for 43.00). doctor
+reports `toolsets-startup`. Workaround, once per launch, Output Log with `Cmd: Python`:
+`import runpy; runpy.run_path(r'<Project>\Content\Python\init_unreal.py')`. Hosted detail:
+`get_skill('uefn-mcp-connectivity')`.
 
 ## 7. LAN mode: let other machines' agents drive this editor
 

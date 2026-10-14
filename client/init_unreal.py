@@ -10,7 +10,12 @@
 #      running bridge older than the deployed script is replaced here.
 #
 # Defensive throughout: a failure here must NEVER break editor startup.
-# Manual fallback (relay only) if Python isn't enabled at startup:
+# Manual fallback if this file did not run at startup (Python off at startup, or
+# Epic FORT-1143572: with UEFN MCP Toolsets on, UEFN 42.x skips the project's
+# init_unreal.py; fix targeted for 43.00). Run once per launch from the Output Log
+# with Cmd set to Python. This arms the relay AND the computer-use bridge:
+#   import runpy; runpy.run_path(r'<Project>\Content\Python\init_unreal.py')
+# Relay only:
 #   import runpy; runpy.run_path(r'<Project>\Content\Python\uefn_pyrelay.py')
 import os
 import runpy
