@@ -63,6 +63,7 @@ Local (full playbook in this checkout):
 - [skills/uefn-digest-search/SKILL.md](skills/uefn-digest-search/SKILL.md) — local SQL + hosted vector
 - [skills/uefn-extend-tools/SKILL.md](skills/uefn-extend-tools/SKILL.md) — add a CLIENT tool
 - [skills/scene-graph-author/SKILL.md](skills/scene-graph-author/SKILL.md) — Scene Graph entities + prefab from a spec (`author_scene_graph_entities`); per-instance material overrides are plain JSON only (no material-asset serializer)
+- [skills/uefn-editor-settings/SKILL.md](skills/uefn-editor-settings/SKILL.md) — typed editor preferences (`editor-settings` toolset): engine default vs live vs persisted; preview, apply, restore; INI patch only with the editor closed
 
 Hosted stubs (`call_hosted_mcp` `list_skills` / `get_skill('<folder>')`):
 

@@ -384,6 +384,25 @@ export const TOOLSETS = Object.freeze([
     always_on: false,
   },
   {
+    id: 'editor-settings',
+    title: 'UEFN editor preferences (typed, registry-gated)',
+    when_to_use:
+      "Read or change an editor preference such as periodic autosave, save on launch, or automatically launching the client when testing, instead of hand-editing the INI or writing Python. enable_toolset(editor-settings) then editor_settings_list / editor_settings_get; change with editor_settings_preview then editor_settings_apply; undo with editor_settings_restore. Local skill: skills/uefn-editor-settings.",
+    tools: [
+      'editor_settings_list',
+      'editor_settings_get',
+      'editor_settings_preview',
+      'editor_settings_apply',
+      'editor_settings_restore',
+    ],
+    already_in_core: ['run_editor_python'],
+    hosted_skills: [],
+    hosted_tools: [],
+    notes:
+      'Off by default. Only registered settings are writable; reflected discovery is read-only. Every row keeps engine_default, effective_live and persisted apart. mode=ini patches only the selected keys with a sha256 preimage, receipt, backup and readback, and is refused while an editor runs (it may overwrite the INI on exit). mode=live sets the running editor only, is not persisted, and is experimental where the setter is unverified. Never saves assets; never starts or closes an editor.',
+    always_on: false,
+  },
+  {
     id: 'epic-update',
     title: 'Epic Fortnite / UEFN update snapshot',
     when_to_use:

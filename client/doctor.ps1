@@ -568,6 +568,34 @@ if ($Canary) {
 }
 
 # ---------------------------------------------------------------------------
+# editor settings (editor-settings toolset) -- informational, read-only.
+# Reports only the registered keys; nothing else from the INI is printed.
+# ---------------------------------------------------------------------------
+$esIni = if ($env:UEFN_EDITOR_SETTINGS_INI) { $env:UEFN_EDITOR_SETTINGS_INI } elseif ($env:UEFN_EDITOR_MCP_INI) { $env:UEFN_EDITOR_MCP_INI } else { Join-Path $env:LOCALAPPDATA 'UnrealEditorFortnite\Saved\Config\WindowsEditor\EditorPerProjectUserSettings.ini' }
+if (-not (Test-Path -LiteralPath $esIni)) {
+  Note 'editor-settings' ("no user INI at {0} yet (the editor writes it on first exit). editor_settings_* will report persisted=no_ini." -f $esIni)
+} else {
+  $esKeys = @(
+    @{ Section = '/Script/UnrealEd.EditorLoadingSavingSettings'; Key = 'bAutoSaveEnable' },
+    @{ Section = '/Script/ValkyrieEditor.ValkyrieEditorConfig'; Key = 'bAutoSaveOnLaunch' },
+    @{ Section = '/Script/ValkyrieEditor.ValkyrieEditorConfig'; Key = 'bAutomaticallyLaunchClientWhenTesting' }
+  )
+  $esLines = @(Get-Content -LiteralPath $esIni -ErrorAction SilentlyContinue)
+  $esParts = @()
+  foreach ($k in $esKeys) {
+    $inSection = $false
+    $val = 'not set'
+    foreach ($line in $esLines) {
+      $t = $line.Trim()
+      if ($t -match '^\[(.+)\]$') { $inSection = ($Matches[1] -eq $k.Section); continue }
+      if ($inSection -and $t -match ('^' + [regex]::Escape($k.Key) + '\s*=(.*)$')) { $val = $Matches[1].Trim() }
+    }
+    $esParts += ("{0}={1}" -f $k.Key, $val)
+  }
+  Note 'editor-settings' ("persisted: {0}. Change with enable_toolset('editor-settings') -> editor_settings_preview / editor_settings_apply (editor closed for INI patches)." -f ($esParts -join ', '))
+}
+
+# ---------------------------------------------------------------------------
 # LAN mode (uefn-mcp Streamable HTTP endpoint, default :8767)
 # ---------------------------------------------------------------------------
 $lanPort = 8767
