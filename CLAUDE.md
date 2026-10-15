@@ -42,7 +42,9 @@ Windows first-run: `irm https://uefnmcp.com/install.ps1 | iex` then one stdio
   stubs. Playbooks stay on uefnmcp.com via `search_hosted_kb` /
   `call_hosted_mcp` (`list_skills` / `get_skill`). Do not vendor server skills here.
 - Local digests → SQLite (`search_digest` / `query_digest_sql` / `reindex_digests`). No local
-  embeddings. Semantic search is hosted.
+  embeddings. Semantic search is hosted. Platform digests refresh in the background
+  from `GET /digest/latest` (`UEFN_DIGEST_SYNC=0` opts out). Startup is not blocked;
+  a failed download keeps the previous digest. `client_status.digestSync` reports it.
 - Computer-Use (`cu_*`) is CLIENT-only (never a hosted skill). Before trusting
   it, check `client_status.cuBridge.usable` — a listening `:8766` is not enough.
   `cu_screenshot` returns a shot id (downscaled, default max_edge 1568); pass

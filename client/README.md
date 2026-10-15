@@ -37,6 +37,8 @@ the broker).
 | `uefn-watchdog.cmd` | Crash-recovery template (`@@...@@` tokens rewritten by the installer with this box's project/exe/log paths). Relaunches UEFN if it's gone or `:1962` stops listening. |
 | `local_digest_db.py` | Local digest → SQLite (VISL-277). Built on the box; never packed. |
 | `compile_worker.py` / `compile_worker.cmd` | Outbound broker poll + local compile (VISL-85). |
+| `digest_publish.py` / `digest_publish.cmd` | HYDRA platform-digest publish. `poll` claims `GET /digest/refresh` outbound (no inbound port). `publish` runs once. Token: `DIGEST_PUBLISH_TOKEN` in `worker.env`. |
+| `register_digest_refresh_task.cmd` | Opt-in `UEFN-Digest-Refresh` weekly Thursday. `/register` only. Never ONSTART. |
 | `provision_worker.cmd` | Stamp worker.env + `run_worker.cmd` on a new build VM (VISL-23). ONSTART tasks only with `/registerstartup` or `/headless` (VISL-440). |
 
 ## Quick start

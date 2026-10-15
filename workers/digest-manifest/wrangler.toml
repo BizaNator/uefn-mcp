@@ -1,0 +1,27 @@
+# Digest manifest route worker. Not the hosted knowledge worker.
+# Do not deploy from CI. See the README FAQ for the commands and the secret name.
+name = "uefn-digest-manifest"
+main = "src/index.js"
+compatibility_date = "2026-10-15"
+
+# Leave the route commented until it is attached on purpose. A more specific
+# uefnmcp.com/digest/* route wins over a site-worker catch-all.
+# routes = [
+#   { pattern = "uefnmcp.com/digest/*", zone_name = "uefnmcp.com" }
+# ]
+
+[vars]
+# Public origin written into download URLs. Override per environment.
+DIGEST_PUBLIC_BASE = "https://uefnmcp.com"
+
+# Optional. Bytes. Stay under the Workers request-body limit.
+# DIGEST_MAX_BYTES = "83886080"
+# DIGEST_REFRESH_CLAIM_MS = "1800000"
+# DIGEST_REFRESH_MAX_ATTEMPTS = "8"
+
+[[r2_buckets]]
+binding = "DIGEST_BUCKET"
+bucket_name = "uefn-digest"
+
+# Secret, set with wrangler (value is not stored in this file):
+#   npx wrangler secret put DIGEST_PUBLISH_TOKEN

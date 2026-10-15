@@ -8,6 +8,8 @@
 // one place (the same contract as a sibling uefn_diff.py).
 
 import { spawn } from 'child_process';
+import { existsSync } from 'fs';
+import { homedir } from 'os';
 import { fileURLToPath } from 'url';
 import { dirname, join } from 'path';
 import { deriveProjectName } from './log-identity.js';
@@ -22,12 +24,31 @@ function pythonExe() {
     || (process.platform === 'win32' ? 'python' : 'python3');
 }
 
+/** Directory that holds state.json plus versions/ after a verified manifest swap. */
+export function defaultDigestCacheDir(env = process.env, platform = process.platform) {
+  if (env.UEFN_DIGEST_CACHE && String(env.UEFN_DIGEST_CACHE).trim()) {
+    return String(env.UEFN_DIGEST_CACHE).trim();
+  }
+  if (env.LOCALAPPDATA) return join(env.LOCALAPPDATA, 'uefn-mcp', 'digests');
+  if (platform === 'win32') return join(homedir(), 'AppData', 'Local', 'uefn-mcp', 'digests');
+  return join(homedir(), '.local', 'share', 'uefn-mcp', 'digests');
+}
+
+function resolveDigestCacheArg(opts) {
+  if (opts.digestCache === '' || opts.digestCache === false) return '';
+  if (opts.digestCache) return String(opts.digestCache);
+  const dir = defaultDigestCacheDir();
+  return existsSync(join(dir, 'state.json')) ? dir : '';
+}
+
 function extraArgs(opts = {}) {
   const args = [];
   if (opts.db) args.push('--db', opts.db);
   if (opts.project) args.push('--project', opts.project);
   if (opts.digestDir) args.push('--digest-dir', opts.digestDir);
   if (opts.verseProjectDir) args.push('--verse-project-dir', opts.verseProjectDir);
+  const cache = resolveDigestCacheArg(opts);
+  if (cache) args.push('--platform-cache', cache);
   if (opts.noSettle) args.push('--no-settle');
   return args;
 }

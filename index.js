@@ -1,6 +1,7 @@
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { createUeFnMcpServer } from './src/server.js';
 import { runBootUpdateCheck } from './src/client-update.js';
+import { startDigestSync } from './src/digest-sync.js';
 import { startLanServer } from './src/lan-server.js';
 
 const server = createUeFnMcpServer();
@@ -20,3 +21,9 @@ void startLanServer({ createServer: () => createUeFnMcpServer() }).catch((err) =
 void runBootUpdateCheck().catch((err) => {
   try { process.stderr.write(`[uefn-mcp update] check failed: ${err.message}\n`); } catch { /* ignore */ }
 });
+
+// Platform digest manifest. Compares GET /digest/latest in the background and,
+// when this machine is behind, downloads, checks sha256, swaps, and reindexes.
+// Never blocks stdio startup. A failure keeps the previous digest. Opt out:
+// UEFN_DIGEST_SYNC=0. stderr only.
+void startDigestSync();

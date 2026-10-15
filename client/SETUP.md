@@ -34,6 +34,7 @@ schtasks /Delete /TN "UEFN-Watchdog" /F
 schtasks /Delete /TN "UEFN-Compile-Worker" /F
 schtasks /Delete /TN "UEFN-Compile-Worker-Watchdog" /F
 schtasks /Delete /TN "UEFN-MCP-Update" /F
+schtasks /Delete /TN "UEFN-Digest-Refresh" /F
 client\remove_scheduled_tasks.cmd
 ```
 

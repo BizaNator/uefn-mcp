@@ -15,6 +15,7 @@ const KNOWN_TASKS = [
   'UEFN-Compile-Worker-Watchdog',
   'UEFN-Watchdog',
   'UEFN-MCP-Update',
+  'UEFN-Digest-Refresh',
 ];
 
 describe('VISL-440 scheduled tasks are opt-in', () => {

@@ -13,6 +13,7 @@ import { fileURLToPath } from 'url';
 import { CONFIG } from './config.js';
 import { bridgeHealth } from './computer-use.js';
 import { discoverDigests, digestProjectName } from './digest-db.js';
+import { readDigestSyncReport } from './digest-sync.js';
 import {
   hostedMcpConfigured,
   hostedMcpKeyPresent,
@@ -149,6 +150,11 @@ export async function clientStatus(opts = {}) {
       pythonScripts,
     },
     digest: digests,
+    digestSync: readDigestSyncReport({
+      cacheDir: opts.digestCacheDir,
+      env: opts.env || process.env,
+      platform: opts.platform,
+    }),
     hostedMcp: {
       configured: hostedMcpConfigured(hostedUrl),
       url: hostedUrl || null,

@@ -372,13 +372,16 @@ def _walk_digest_files(root: Path) -> list[Path]:
 
 
 def digest_layout_kind(path: str | Path) -> str:
-    """'builtin' for …/Digests/BuiltIn/<Name>/<Name>.digest.verse, else 'legacy'.
+    """'synced' for a verified manifest swap, 'builtin' for Digests/BuiltIn, else 'legacy'.
 
     VISL-443: 42.10 writes the live platform digests under Digests/BuiltIn.
     The older <Project>/<Name>/<Name>.digest.verse sibling can linger a
     release behind. First-found os.walk order is not a preference.
+    A synced tree is versions/Release-XX.YY-CL-N-<sha>/ under the digest cache.
     """
     segs = [s.lower() for s in _path_segments(str(path))]
+    if "versions" in segs and any(s.startswith("release-") for s in segs):
+        return "synced"
     try:
         i = segs.index("digests")
     except ValueError:
@@ -430,8 +433,44 @@ def _prefer_project_roots(roots: list[Path], project: str) -> list[Path]:
     return ordered
 
 
+def synced_platform_paths(cache_dir: str | Path | None) -> dict[str, Path]:
+    """Platform files named by digests/state.json. Empty unless all three exist.
+
+    The Node sync writes this file only after sha256 verification and a
+    successful reindex. A missing or partial state falls through to the
+    editor's own digest files.
+    """
+    if not cache_dir:
+        return {}
+    state_path = Path(cache_dir) / "state.json"
+    if not state_path.is_file():
+        return {}
+    try:
+        state = json.loads(state_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError, UnicodeError):
+        return {}
+    if not isinstance(state, dict) or state.get("active") is False:
+        return {}
+    files = state.get("files")
+    if not isinstance(files, dict):
+        return {}
+    found: dict[str, Path] = {}
+    for name in PLATFORM_DIGESTS:
+        meta = files.get(f"{name}.digest.verse")
+        if not isinstance(meta, dict) or not meta.get("path"):
+            return {}
+        path = Path(str(meta["path"]))
+        try:
+            if not path.is_file() or is_internal_digest(path) or PUBLISHED_ASSETS_MARK in str(path):
+                return {}
+        except OSError:
+            return {}
+        found[name] = path
+    return found
+
+
 def discover_platform_digests(
-    roots: list[Path], prefer_project: str | None = None
+    roots: list[Path], prefer_project: str | None = None, cache_dir: str | Path | None = None
 ) -> dict[str, Path]:
     """Find Fortnite/Verse/UnrealEngine.digest.verse. Skip *Internal.
 
@@ -439,12 +478,16 @@ def discover_platform_digests(
     prefer that project's VerseProject folder over the first sibling under Saved\\VerseProject.
 
     Inside a project tree, prefer Digests/BuiltIn/<Name>/<Name>.digest.verse
-    over the legacy <Name>/<Name>.digest.verse sibling (VISL-443). discover
-    and index share this function so client_status cannot report a stale path.
+    over the legacy <Name>/<Name>.digest.verse sibling (VISL-443). A verified
+    manifest cache (cache_dir/state.json) outranks both. discover and index
+    share this function so client_status cannot report a stale path.
     """
     prefer = (prefer_project if prefer_project is not None else derive_project_name()).strip()
     found: dict[str, Path] = {}
     ranks: dict[str, int] = {}
+    synced = synced_platform_paths(cache_dir)
+    if len(synced) == len(PLATFORM_DIGESTS):
+        return synced
     for root in _prefer_project_roots(roots, prefer):
         if not root:
             continue
@@ -652,9 +695,12 @@ def ensure_index(
     roots: list[Path] | None = None,
     verse_project_dir: Path | None = None,
     settle: bool = True,
+    cache_dir: str | Path | None = None,
 ) -> dict:
     report = {"platform": {}, "assets": None}
-    found = discover_platform_digests(roots or discover_roots(), prefer_project=project or None)
+    found = discover_platform_digests(
+        roots or discover_roots(), prefer_project=project or None, cache_dir=cache_dir
+    )
     for name in PLATFORM_DIGESTS:
         p = found.get(name)
         if not p:
@@ -867,6 +913,7 @@ def _cmd_index(args: argparse.Namespace) -> dict:
             roots=roots,
             verse_project_dir=vpd,
             settle=not args.no_settle,
+            cache_dir=Path(args.digest_cache) if args.digest_cache else None,
         )
         layouts = {
             name: digest_layout_kind(info["source_path"])
@@ -893,6 +940,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--db", default=str(default_db_path()))
     p.add_argument("--project", default=derive_project_name())
     p.add_argument("--digest-dir", default=os.environ.get("UEFN_DIGEST_DIR", ""))
+    p.add_argument("--platform-cache", dest="digest_cache", default=os.environ.get("UEFN_DIGEST_CACHE", ""))
     p.add_argument("--verse-project-dir", default=os.environ.get("UEFN_VERSE_PROJECT_DIR", ""))
     p.add_argument("--no-settle", action="store_true")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -922,7 +970,11 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "discover":
         project = args.project or derive_project_name()
         roots = [Path(args.digest_dir)] if args.digest_dir else discover_roots()
-        plat = {k: str(v) for k, v in discover_platform_digests(roots, prefer_project=project).items()}
+        cache = Path(args.digest_cache) if args.digest_cache else None
+        plat = {
+            k: str(v)
+            for k, v in discover_platform_digests(roots, prefer_project=project, cache_dir=cache).items()
+        }
         assets = None
         if project:
             ap = discover_assets_digest(project, Path(args.verse_project_dir) if args.verse_project_dir else None)
@@ -955,6 +1007,7 @@ def main(argv: list[str] | None = None) -> int:
             roots=[Path(args.digest_dir)] if args.digest_dir else None,
             verse_project_dir=Path(args.verse_project_dir) if args.verse_project_dir else None,
             settle=not args.no_settle,
+            cache_dir=Path(args.digest_cache) if args.digest_cache else None,
         )
         if args.cmd == "search":
             out = search_digest(conn, args.query, args.digest, args.project or "", args.limit)

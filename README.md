@@ -136,13 +136,16 @@ Do not vendor VerseIsland skill packs here. Stubs stay accurate if the worker
 | `setup.ps1` `install.cmd` `doctor.ps1` `new-project.ps1` | CLIENT | Provision / health this Windows UEFN box |
 | `init_unreal.py` `uefn_pyrelay.py` `uefn_cu_bridge.py` `uefn-watchdog.cmd` `relaunch_editor.ps1` | CLIENT | Arm relay + CU + crash recovery |
 | `canary_verdict.py` `test_canary_verdict.py` | CLIENT | Honest-compile canary (shared verdict core) |
-| `local_digest_db.py` | CLIENT | **VISL-277** digest parse + SQLite (build on the box, never pack) |
+| `local_digest_db.py` | CLIENT | **VISL-277** digest parse + SQLite (build on the box, never pack). Prefers a verified manifest cache when `state.json` is present. |
 | `audio_convert.py` | CLIENT | `optimize_audio` / `measure_audio_loudness` / `audio_to_midi`. Deps: `requirements-audio.txt` (soundfile, soxr, mido, numpy). Loudness also needs ffmpeg. |
 | `compile_worker.py` `compile_worker.cmd` | CLIENT | **VISL-85** outbound poll `GET /work`, local compile, `POST` result |
+| `digest_publish.py` `digest_publish.cmd` | CLIENT | HYDRA: read the installed Fortnite/Verse/UnrealEngine digests, `PUT` them, `POST /digest/publish`. `poll` claims `GET /digest/refresh` outbound. No inbound port. |
 | `provision_worker.cmd` | CLIENT | **VISL-23** stamp a new build VM as a worker (not the broker). **VISL-440:** ONSTART tasks only with `/registerstartup` or `/headless`. |
-| `remove_scheduled_tasks.cmd` | CLIENT | Delete `UEFN-Watchdog` / `UEFN-Compile-Worker` / `UEFN-Compile-Worker-Watchdog` / `UEFN-MCP-Update` |
+| `remove_scheduled_tasks.cmd` | CLIENT | Delete `UEFN-Watchdog` / `UEFN-Compile-Worker` / `UEFN-Compile-Worker-Watchdog` / `UEFN-MCP-Update` / `UEFN-Digest-Refresh` |
+| `register_digest_refresh_task.cmd` | CLIENT | Opt-in weekly Thursday publish on HYDRA. `/register` only. Never ONSTART. |
 | Digest `POST /digests` from the worker | CLIENT outbound | **VISL-6** — worker uploads; broker is Verse Island |
 | Compile **broker**, Vectorize, `vi-site-worker`, metering | SERVER | Verse Island. Not shipped here. Duplicate `client/` copies on Verse Island are out of scope for this PR. |
+| `workers/digest-manifest` | SERVER route | `GET /digest/latest`, authenticated publish, outbound refresh queue. R2 binding `DIGEST_BUCKET`. Secret `DIGEST_PUBLISH_TOKEN`. Not the knowledge-base worker. This repo does not deploy it. |
 
 ---
 
@@ -444,7 +447,76 @@ embedding / vector index on this SQLite — semantic search is hosted
 
 Canon in every response: *the digest says what EXISTS; the compiler says how to SPELL it.* A miss is not proof of absence.
 
-Env: `UEFN_DIGEST_DIR`, `UEFN_VERSE_PROJECT_DIR`, `UEFN_PROJECT_NAME`, `UEFN_DIGEST_DB`, `UEFN_DIGEST_PYTHON`.
+Env: `UEFN_DIGEST_DIR`, `UEFN_VERSE_PROJECT_DIR`, `UEFN_PROJECT_NAME`, `UEFN_DIGEST_DB`, `UEFN_DIGEST_PYTHON`, `UEFN_DIGEST_CACHE`, `UEFN_DIGEST_SYNC`, `UEFN_DIGEST_MANIFEST_URL`.
+
+### Platform digest sync
+
+Fortnite, Verse, and UnrealEngine digests follow the published manifest. On stdio startup, and again every six hours, the client calls `GET /digest/latest` in the background. When the published `Release-XX.YY-CL-N` is newer, or the same release has a different sha256, it downloads each file, checks the sha256 and size, writes them under `%LOCALAPPDATA%\uefn-mcp\digests\versions\`, rebuilds `digest.sqlite`, and only then swaps `state.json`. The stdio handshake does not wait. If the machine is offline, the hash does not match, or reindex fails, `state.json` stays on the previous digest.
+
+A newer digest already on this editor is left in place. `Assets.digest.verse` is per project and is not in the manifest.
+
+`client_status` reports this as `digestSync.health_check` and `digestSync.get_snapshot` (version, per-file sha256, size, `published_at`). Opt out with `UEFN_DIGEST_SYNC=0` / `false` / `off` / `no`.
+
+---
+
+## FAQ
+
+### Does someone have to copy a new digest onto each machine?
+
+No. Clients compare the local version and sha256 with `GET /digest/latest` and swap in the background. The digest pinned at `Release-41.30-CL-56430492` goes stale only when nothing publishes a newer manifest.
+
+### What if the computer is offline?
+
+Startup still finishes. Search keeps using the previous `digest.sqlite` and the previous digest files. The next check retries. `digestSync.health_check.offline` is true until a check succeeds.
+
+### What runs on HYDRA?
+
+HYDRA is the Windows compile farm. It already polls the compile broker outbound. For digests it also runs:
+
+```bat
+client\digest_publish.cmd poll
+```
+
+That process claims `GET /digest/refresh` (nothing connects inbound) and, about every six hours, publishes when the installed editor’s digests are newer than the manifest. By hand:
+
+```bat
+client\digest_publish.cmd publish
+```
+
+`publish` reads the installed Fortnite, Verse, and UnrealEngine `*.digest.verse` files (BuiltIn preferred). If those files are behind the Epic install record, it exits 3 and does not upload. Launch UEFN on HYDRA so the editor rewrites the amalgamated digests, then publish again. Optional weekly task, not created by install:
+
+```bat
+client\register_digest_refresh_task.cmd /register
+```
+
+`UEFN-Digest-Refresh` is Thursday 06:00. It is not an ONSTART task. Put `DIGEST_PUBLISH_TOKEN` and `DIGEST_PUBLISH_URL` in `client\worker.env` (gitignored). The token value is the Worker secret `DIGEST_PUBLISH_TOKEN`.
+
+The release-update watcher enqueues work with:
+
+```http
+POST /digest/refresh
+Authorization: Bearer <DIGEST_PUBLISH_TOKEN>
+Content-Type: application/json
+
+{"reason":"epic-release","source":"release-update"}
+```
+
+HYDRA’s next poll claims that job, regenerates nothing beyond the files the editor has written, and uploads them.
+
+### How is the manifest deployed?
+
+Do not deploy from this PR. From a checkout, after review:
+
+```bash
+cd workers/digest-manifest
+npx wrangler r2 bucket create uefn-digest
+npx wrangler secret put DIGEST_PUBLISH_TOKEN
+npx wrangler deploy
+```
+
+Then attach the route `uefnmcp.com/digest/*` (more specific than a site-worker catch-all). The secret name is `DIGEST_PUBLISH_TOKEN`. The R2 binding is `DIGEST_BUCKET` (`uefn-digest`). `DIGEST_PUBLIC_BASE` defaults to `https://uefnmcp.com` and is what gets written into download URLs. No R2 credentials go on the client.
+
+`GET /digest/latest` is public. Publish and the refresh queue require the bearer token. An older `Release-` version is rejected unless the publish body sets `"force": true`.
 
 ---
 
@@ -481,6 +553,12 @@ npm run smoke:offline       # syntax + tool registration only
 | `BROKER_URL` / `BROKER_SECRET` | | Client compile worker outbound poll |
 | `DIGEST_DIR_WIN` | | Worker digest upload root |
 | `UEFN_DIGEST_DIR` | | Local digest discovery root (`%LOCALAPPDATA%\\UnrealEditorFortnite\\Saved\\VerseProject\\<name>` when the island is known). Override if the editor uses a custom LocalAppData. |
+| `UEFN_DIGEST_SYNC` | unset (default ON) | Background manifest check. Opt out: `0` / `false` / `off` / `no`. |
+| `UEFN_DIGEST_SYNC_MS` | `21600000` (6h) | Minimum 60s. Interval for the running check. |
+| `UEFN_DIGEST_MANIFEST_URL` | origin of `HOSTED_MCP_URL` + `/digest/latest` | Override the manifest URL. Empty disables the check. |
+| `UEFN_DIGEST_CACHE` | `%LOCALAPPDATA%\\uefn-mcp\\digests` | Verified platform digests and `state.json`. |
+| `DIGEST_PUBLISH_URL` | `https://uefnmcp.com` | HYDRA publish / poll origin. |
+| `DIGEST_PUBLISH_TOKEN` | | HYDRA bearer. Same value as the Worker secret `DIGEST_PUBLISH_TOKEN`. |
 | `UEFN_MCP_AUTO_UPDATE` | unset (default ON) | Stdio boot ff-pulls a clean `main` checkout when behind `origin/main`. Opt out: `0` / `false` / `off` / `no`. Restart the MCP client after a pull. |
 | `UEFN_FAB_ZIP_HARD_GATE` | unset (default ON) | Hosted `verify_verse_calls` zip hard-gate. Opt out: `0` / `false` / `off` / `no`. When on (default), `UEFN_VERSION` (or `uefnVersion`) is required. |
 | `UEFN_VERSION` | | Digest snapshot stamp for `verify_verse_calls` when the Fab zip hard-gate is enabled. Unknown versions fail-close the zip. |
@@ -565,6 +643,9 @@ uefn-mcp/
   src/server.js               # All MCP tool registration
   src/toolsets.js             # VISL-450 named groups + always-on core
   src/digest-db.js            # Node wrapper → client/local_digest_db.py
+  src/digest-sync.js          # background manifest check, sha256 swap, reindex
+  src/digest-release.js       # Release-XX.YY-CL-N compare
+  workers/digest-manifest/    # route worker (not deployed by this repo)
   src/audio-convert.js        # Node wrapper → client/audio_convert.py
   src/epic-update-state.js    # epic_update_state → Get-EpicUpdateState.ps1 (read-only)
   src/hosted-mcp-client.js    # Thin Streamable HTTP *client* to hosted /mcp
@@ -574,6 +655,7 @@ uefn-mcp/
   src/get-selected-actors.js   # One file per editor/library tool (plus siblings)
   client/
     local_digest_db.py        # VISL-277 SQLite index (client canonical)
+    digest_publish.py         # HYDRA publish + outbound refresh poll
     audio_convert.py          # stereo/rate/bit-depth + audio to MIDI
     requirements-audio.txt    # soundfile, soxr, mido, numpy
     compile_worker.py         # VISL-85 outbound compile farm

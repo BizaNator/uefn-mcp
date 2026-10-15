@@ -43,6 +43,8 @@ same four digests — not a second corpus and not a packed model.
 
 Never read `<P>-Published-Assets` (permanent blank). Hash-settle before parse.
 
+Fortnite / Verse / UnrealEngine also refresh from `GET /digest/latest` in the background. The check does not block startup. A bad download keeps the previous files. `client_status.digestSync.health_check` and `digestSync.get_snapshot` report the applied version, sha256, size, and `published_at`. Assets stay on this machine. Opt out: `UEFN_DIGEST_SYNC=0`.
+
 A Verse-only `compile_project` does **not** regenerate `Assets.digest.verse`. `reindex_digests` re-ingests whatever file is on disk; `assets.unchanged` after compile is expected.
 
 Env: `UEFN_DIGEST_DIR`, `UEFN_PROJECT_NAME`, `UEFN_DIGEST_DB` (default

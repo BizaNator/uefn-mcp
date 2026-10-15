@@ -160,6 +160,7 @@ create ONSTART, reboot, or minute-watchdog tasks.
 | `UEFN-Compile-Worker` (ONSTART) | `client\provision_worker.cmd` | `/registerstartup` or `/headless` |
 | `UEFN-Compile-Worker-Watchdog` (every 5 min) | same | same flags |
 | `UEFN-MCP-Update` (daily) | `install.ps1` | `-RegisterDailyUpdate` only (VISL-444). Never ONSTART. |
+| `UEFN-Digest-Refresh` (weekly Thursday) | `client\register_digest_refresh_task.cmd /register` | HYDRA only. Publishes platform digests. Never ONSTART. |
 
 Remove leftover tasks from older stamps:
 
@@ -168,6 +169,7 @@ schtasks /Delete /TN "UEFN-Watchdog" /F
 schtasks /Delete /TN "UEFN-Compile-Worker" /F
 schtasks /Delete /TN "UEFN-Compile-Worker-Watchdog" /F
 schtasks /Delete /TN "UEFN-MCP-Update" /F
+schtasks /Delete /TN "UEFN-Digest-Refresh" /F
 client\remove_scheduled_tasks.cmd
 ```
 
@@ -341,6 +343,14 @@ Before picking a tool → `get_skill('uefn-tool-contracts')`. Before writing or 
 Unified index of this install’s **Fortnite / Verse / UnrealEngine / Assets**
 `*.digest.verse` files. Built on first use. **Never packed.**
 
+Platform digests (Fortnite / Verse / UnrealEngine) also refresh in the
+background from `GET /digest/latest`. Startup is not blocked. A failed
+download keeps the previous files and the previous `digest.sqlite`.
+`client_status.digestSync.health_check` and `digestSync.get_snapshot` report
+the applied version. Assets stay local. Opt out: `UEFN_DIGEST_SYNC=0`.
+HYDRA publishes with `client/digest_publish.py` (outbound poll of
+`GET /digest/refresh`, no inbound port).
+
 - CLI: `python client/local_digest_db.py search button_device`
 - Read-only SQL: `python client/local_digest_db.py sql "SELECT name, kind FROM members WHERE name LIKE '%button%' LIMIT 10"`
 - MCP: `search_digest`, `get_symbol`, `list_members`, `list_modules`,
@@ -444,6 +454,9 @@ src/server.js            tool registration
 src/toolsets.js          VISL-450 named groups + always-on core
 src/prepare-fab-source.js  Fab UEFN Source scan / scrub / zip (verify_verse_calls hard-gate ON by default)
 src/digest-db.js         Node wrapper → client/local_digest_db.py
+src/digest-sync.js       background GET /digest/latest, sha256 swap, reindex
+src/digest-release.js    Release-XX.YY-CL-N compare (shared with the route worker)
+workers/digest-manifest  route worker: manifest, publish, outbound refresh queue
 src/audio-convert.js     Node wrapper → client/audio_convert.py
 src/epic-update-state.js Node wrapper → Get-EpicUpdateState.ps1 (read-only)
 src/hosted-mcp-client.js Streamable HTTP *client* to uefnmcp.com
@@ -454,6 +467,7 @@ scripts/update-client.mjs npm run update / install.ps1 -UpdateOnly
 client/setup.ps1         project arming (watchdog opt-in)
 client/provision_worker.cmd  compile-farm stamp (ONSTART opt-in)
 client/local_digest_db.py    digest → SQLite
+client/digest_publish.py      HYDRA publish + outbound GET /digest/refresh
 client/audio_convert.py       stereo/rate/bit-depth + audio to MIDI
 skills/                  client agent skills only
 ```
@@ -464,7 +478,7 @@ skills/                  client agent skills only
 
 - Create ONSTART / reboot / watchdog / daily-update tasks on a default desktop install.
 - Add a second remote `mcpServers` entry for uefnmcp.com.
-- Implement Vectorize, metering, Discord OpenAuth issuer, or Workers here.
+- Implement Vectorize, metering, or the Discord OpenAuth issuer here. The only Worker in this repo is `workers/digest-manifest` (manifest, publish, refresh queue). It is not the knowledge-base worker.
 - Ship hosted/server skills or corpus dumps in this package.
 - Claim unauthenticated LAN / silent SSE. Authenticated LAN Streamable HTTP on `:8767` is real — document auth + firewall correctly.
 - Drop imported assets at the island root — only under `Content`.
