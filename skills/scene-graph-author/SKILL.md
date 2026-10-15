@@ -119,6 +119,18 @@ Set the projection in Verse at runtime. Before writing the call, confirm the sym
    `epic_url` argument, then `UEFN_EPIC_MCP_URL`, then the island `.mcp.json` `uefn-epic.url`
    (`UEFN_PROJECT_PATH`), then the default. Epic toolsets need
    `bEnableToolsetsForProject = true` in the `.uefnproject` (see `skills/epic-valkyrie-mcp`).
+   **If `ValkyrieToolset.EntityToolset` is missing from `list_toolsets` on the Epic endpoint** (seen on the laptop editor
+   2026-10-14, while HYDRA on engine 42.30 listed it): the engine's Python-backed toolsets only load AFTER
+   `ValkyriePythonToolset` has enabled Python. Enable `ValkyriePythonToolset` first (core `enable_toolset` / the
+   Python-enable step), call `list_toolsets` again, then `describe_toolset ValkyrieToolset.EntityToolset`. Also check
+   `bEnableToolsetsForProject = true` in the `.uefnproject` and compare the engine version string against 42.30. Do not
+   assume a version mismatch before trying this. Verified call shapes on HYDRA:
+   `call_tool(toolset_name="ValkyrieToolset.EntityToolset", tool_name=CreateEntity|AddComponent|SetComponentProperty|SetEntityTransform|GetComponents|ListComponentProperties|GetEntityTransform)`.
+   Prefab route through the python relay (HYDRA-verified, in the retained N20 `convert_corrected.py`):
+   `u.get_editor_subsystem(u.SceneGraphScriptSubsystem)` with `can_create_prefab_from_entities`, `create_empty_prefab`,
+   `create_prefab_from_entities`, plus `EntityScriptHandle.set_object_reference` for object references. Where a field is
+   still unavailable, build that part VISIBLY with computer use in the Prefab Editor / Details panel and prove it with
+   save + reload (owner rule: he must be able to watch it work).
 3. Call it with `dry_run: true` first. A dry run makes no editor calls and returns `would_create` / `would_add`
    per entity.
 
