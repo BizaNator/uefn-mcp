@@ -120,13 +120,16 @@ Set the projection in Verse at runtime. Before writing the call, confirm the sym
    (`UEFN_PROJECT_PATH`), then the default. Epic toolsets need
    `bEnableToolsetsForProject = true` in the `.uefnproject` (see `skills/epic-valkyrie-mcp`).
    **If `ValkyrieToolset.EntityToolset` is missing from `list_toolsets` on the Epic endpoint** (seen on the laptop editor
-   2026-10-14, while HYDRA on engine 42.30 listed it): the engine's Python-backed toolsets only load AFTER
-   `ValkyriePythonToolset` has enabled Python. Enable `ValkyriePythonToolset` first (core `enable_toolset` / the
-   Python-enable step), call `list_toolsets` again, then `describe_toolset ValkyrieToolset.EntityToolset`. Also check
-   `bEnableToolsetsForProject = true` in the `.uefnproject` and compare the engine version string against 42.30. Do not
-   assume a version mismatch before trying this. Verified call shapes on HYDRA:
+   2026-10-14: same engine 6.0.0-58813929 Release-42.30 as HYDRA, which lists it): **UNPROVEN, HYDRA-only observation.**
+   Two hypotheses are NOT confirmed: (1) the engine's Python-backed toolsets load only after `ValkyriePythonToolset`
+   enables Python (this did NOT reproduce on the laptop: `ValkyrieToolset.ValkyriePythonToolset` describe returns not
+   found and no enable method is exposed); (2) a version mismatch (ruled out: engine versions match). The actual setting
+   that makes the toolset appear on HYDRA is still being identified by a read-only config diff (.uefnproject keys,
+   editor per-project user settings, `.mcp.json`, editor launch arguments); update this section with the confirmed step
+   before relying on it. Check `bEnableToolsetsForProject = true` in the `.uefnproject` first. Call shapes that work on
+   an editor that DOES list the toolset (HYDRA):
    `call_tool(toolset_name="ValkyrieToolset.EntityToolset", tool_name=CreateEntity|AddComponent|SetComponentProperty|SetEntityTransform|GetComponents|ListComponentProperties|GetEntityTransform)`.
-   Prefab route through the python relay (HYDRA-verified, in the retained N20 `convert_corrected.py`):
+   Prefab route through the python relay (HYDRA-verified in the retained N20 `convert_corrected.py`):
    `u.get_editor_subsystem(u.SceneGraphScriptSubsystem)` with `can_create_prefab_from_entities`, `create_empty_prefab`,
    `create_prefab_from_entities`, plus `EntityScriptHandle.set_object_reference` for object references. Where a field is
    still unavailable, build that part VISIBLY with computer use in the Prefab Editor / Details panel and prove it with
