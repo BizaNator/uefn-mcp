@@ -15,11 +15,4 @@ Object-typed `@editable` writes stay on this client: `bind_verse_editable_refere
 
 **42.30:** Epic MCP can bind a Verse event field to a UMG widget. Dialog popups no longer stall MCP waiting for user input.
 
-## Entity/Python toolset missing from `list_toolsets` (UNPROVEN, under investigation)
-
-2026-10-14: a laptop editor on the SAME engine as HYDRA (6.0.0-58813929 Release-42.30) advertised neither
-`ValkyrieToolset.EntityToolset` nor `ValkyriePythonToolset`, while HYDRA lists the entity toolset. "Enable
-ValkyriePythonToolset first" was tried as a hypothesis and did NOT reproduce (describe returns not found, no enable
-method exposed); a version mismatch is ruled out. The differing setting is still being identified (read-only config
-diff of `.uefnproject`, editor per-project user settings, `.mcp.json`, launch arguments). Check
-`bEnableToolsetsForProject = true` first; see `skills/scene-graph-author` for call shapes on an editor that lists it.
+If Epic's `list_toolsets` omits `ValkyrieToolset.EntityToolset`, fetch the hosted checks first: `call_hosted_mcp` with `get_skill('epic-valkyrie-mcp')` and `get_skill('uefn-mcp-connectivity')`. uefn-mcp `enable_toolset` only toggles this client's tool groups. When `ValkyrieToolset.ValkyriePythonToolset` is also absent, `describe_toolset` returns not found and enabling Python is unconfirmed.
