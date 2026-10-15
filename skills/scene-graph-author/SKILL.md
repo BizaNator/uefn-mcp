@@ -119,6 +119,26 @@ Set the projection in Verse at runtime. Before writing the call, confirm the sym
    `epic_url` argument, then `UEFN_EPIC_MCP_URL`, then the island `.mcp.json` `uefn-epic.url`
    (`UEFN_PROJECT_PATH`), then the default. Epic toolsets need
    `bEnableToolsetsForProject = true` in the `.uefnproject` (see `skills/epic-valkyrie-mcp`).
+   **If `ValkyrieToolset.EntityToolset` is missing from Epic's `list_toolsets`:** check `bEnableToolsetsForProject = true`
+   in the `.uefnproject` and the engine version string. On one pair of editors, both on engine `6.0.0-58813929`
+   (Release-42.30), one listed EntityToolset and the other listed neither EntityToolset nor
+   `ValkyrieToolset.ValkyriePythonToolset`. `describe_toolset` on the Python toolset returned not found, so no enable
+   method was exposed. Treat "enable Python, then EntityToolset appears" as unconfirmed. A matching engine version was
+   already observed, so the version string alone does not explain that pair. The setting that makes the toolset appear
+   is still unidentified: compare `.uefnproject`, editor per-project user settings, `.mcp.json`, and launch arguments.
+   When `ValkyrieToolset.ValkyriePythonToolset` is listed, the creator-exposed enable tool on the recorded UEFN v42
+   schema is `EnablePythonInUEFN` (read companion `IsPythonEnabledInUEFN`). Confirm with `describe_toolset` via
+   `call_epic_mcp` (`toolset_name` `ValkyrieToolset.ValkyriePythonToolset`) and call it with `action=call`,
+   `name=call_tool`, and arguments `{toolset_name, tool_name, arguments}`. Then `list_toolsets` again and
+   `describe_toolset` `ValkyrieToolset.EntityToolset`. uefn-mcp `enable_toolset` toggles this client's groups (step 1
+   is `scene`). The longer symptom tree is hosted: `get_skill('epic-valkyrie-mcp')` and
+   `get_skill('uefn-mcp-connectivity')`.
+   This client calls EntityToolset `FindEntities`, `CreateEntity`, `AddComponent`, `SetComponentProperty`, and
+   `GetComponentProperty` (`src/scene-graph-author.js`). Prefab creation on the python relay uses
+   `unreal.get_editor_subsystem(unreal.SceneGraphScriptSubsystem)`, then `find_entity`,
+   `can_create_prefab_from_entities`, `create_empty_prefab`, and `create_prefab_from_entities`. When a field still
+   cannot be set by those calls, build it visibly with computer use in the Prefab Editor or the Details panel and
+   prove it with save and reload. Label that field gap as observed on one editor build.
 3. Call it with `dry_run: true` first. A dry run makes no editor calls and returns `would_create` / `would_add`
    per entity.
 

@@ -14,3 +14,5 @@ Hosted tools ride on this same stdio process: `call_hosted_mcp` with `tool` `lis
 Object-typed `@editable` writes stay on this client: `bind_verse_editable_reference` / `inspect_verse_editable_reference`.
 
 **42.30:** Epic MCP can bind a Verse event field to a UMG widget. Dialog popups no longer stall MCP waiting for user input.
+
+If Epic's `list_toolsets` omits `ValkyrieToolset.EntityToolset`, fetch the hosted checks first: `call_hosted_mcp` with `get_skill('epic-valkyrie-mcp')` and `get_skill('uefn-mcp-connectivity')`. uefn-mcp `enable_toolset` only toggles this client's tool groups. When `ValkyrieToolset.ValkyriePythonToolset` is also absent, `describe_toolset` returns not found and enabling Python is unconfirmed.
