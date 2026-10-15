@@ -1,11 +1,11 @@
 ---
 name: uefn-verse-pitfalls
-description: Verse compiler and API traps that cost real debugging time — failure expressions vs booleans, missing ToString overloads, map lookups that are not options, generated-code newline corruption, why the API catalogue disagrees with the editor, and version-scoped known issues for fort_template_ability.Use and prop-manipulator events, and 42.30 ability-template compile breaks. Use when writing or generating Verse, and when a compile error's message does not match what the code looks like it is doing.
+description: Verse compiler and API traps that cost real debugging time — failure expressions vs booleans, missing ToString overloads, map lookups that are not options, generated-code newline corruption, why the API catalogue disagrees with the editor, and version-scoped known issues for fort_template_ability.Use and prop-manipulator events, 42.30 ability-template compile breaks, the 42.40 ability migration, and VerseVM session testing. Use when writing or generating Verse, and when a compile error's message does not match what the code looks like it is doing.
 ---
 
 # Verse pitfalls
 
-**When to use:** writing or generating Verse, when a compile error's message does not match what the code looks like it is doing, or when `fort_template_ability.Use` or a prop-manipulator damage event misbehaves, or a 42.30 ability template fails to compile.
+**When to use:** writing or generating Verse, when a compile error's message does not match what the code looks like it is doing, or when `fort_template_ability.Use` or a prop-manipulator damage event misbehaves, or a 42.30 or 42.40 ability template fails to compile, or a session runs on the 42.40 VerseVM toggle.
 
 Call hosted MCP tools `list_skills` / `get_skill('uefn-verse-pitfalls')` for the full playbook. Do not invent parallel flows.
 
@@ -16,3 +16,7 @@ Hosted tools ride on this same stdio process: `call_hosted_mcp` with `tool` `lis
 **Known issue (FORT-1022796, Backlogged):** The ticket covers `DamagedEvent` on `SpawnProp` (also `HarvestingEvent`). Community workarounds from thread 1201347, not the ticket: `DestroyedEvent`, pre-place a hidden prop under `/ExampleProject` and teleport it, or turn off Is Spatially Loaded.
 
 **42.30 ability templates:** no Verse context is required. `fort_template_ability` is no longer parametric (`class(fort_template_ability)`). Targeting is `[]fort_target_affiliation` (`Neutral` replaces Any); its module path is unverified, so call get_verse_symbol before adding a `using`. Animation span (`fort_ability_animation_element_span`) uses `AnimationSequence` and `play_animation_layer`. `fort_ability_status_effect_removal_point` removes the selected status effects from the ability target.
+
+**42.40 abilities (out of Experimental):** abilities use entities instead of agents; `fort_ability_attach_socket` and `fort_target_query_affiliation` are enums; `fort_wedge_ability_target_query.CentralAngle` is now `Angle`, in radians. Ground each name with `get_verse_symbol` on 42.40. Details: `get_skill('uefn-verse-pitfalls')`.
+
+**42.40 VerseVM toggle (Session menu):** Verse Reload is off and Live Edit does not send Verse properties while it is On. Retest on BPVM before filing a bug.

@@ -17,4 +17,6 @@ Hosted tools ride on this same stdio process: `call_hosted_mcp` with `tool` `lis
 
 Siblings: `get_skill('uefn-itemization')` (SG custom items Beta v40.20), `get_skill('uefn-inventory')` (root/Fort hotbars / OnReceive). Scene / UI / player-state hops: `get_skill('uefn-scene-building')`, `get_skill('UI')`, `get_skill('uefn-multiplayer-state')`.
 
+**Known issue (FORT-1173017, Unconfirmed):** template weapon prefabs (assault rifle, pistol, shotgun) ghost or trail during ADS in published islands but look fine in edit sessions. No workaround known; test ADS in a published private version. Details: `get_skill('uefn-custom-weapons')`.
+
 Not `uefn-vcol-items` — that is MASK vertex-color CreativeProp convert.
