@@ -268,7 +268,7 @@ Skill: [skills/uefn-mcp-setup/SKILL.md](skills/uefn-mcp-setup/SKILL.md).
 
 Prefer `list_toolsets` / `enable_toolset` before inventing Python. Always-on
 core stays listed; named groups (`verse`, `scene`, `skeletal`, `ui`, `digests`,
-`hosted`, `epic-peer`, `concept`, `p4`, `session`, `fab`, `materials`, `audio`, `epic-update`) are opt-in. How-to is still
+`hosted`, `epic-peer`, `concept`, `p4`, `session`, `fab`, `materials`, `audio`, `epic-update`, `graph`, `editor-settings`) are opt-in. How-to is still
 hosted-first.
 
 Early in every session (or whenever tools seem missing / stubs look outdated):
@@ -331,6 +331,8 @@ Fab UEFN Source listing zip → `enable_toolset('fab')` then `prepare_fab_source
 Before closing processes to recover a stuck Fortnite or UEFN install → `get_skill('uefn-epic-update-troubleshooting')`, then `enable_toolset('epic-update')` and `epic_update_state`. The snapshot is read-only (stops nothing, writes nothing). The close-everything procedure stays in [docs/UEFN-EPIC-UPDATE-RECOVERY.md](docs/UEFN-EPIC-UPDATE-RECOVERY.md). This is the Epic product install, separate from this repo's git update.
 Before a memory, download-size, or startup-performance audit → `get_skill('uefn-performance-audit')`, then the local scripts under `skills/uefn-performance-audit/scripts/` (`diagnose_memory_calculation.py`, `collect_evidence.py`, `export_timing_insights.py`, `audit_capture_bundle.py`, `build_performance_history.py`, `package_skill.py`). For normalized history and the interactive report, `enable_toolset('performance')` then `build_performance_audit` (`dryRun` first). They do not upload, control the editor, or delete content.
 
+Editor preferences (periodic autosave, save on launch, auto-launch client when testing) → `enable_toolset('editor-settings')`, then `editor_settings_get` and `editor_settings_preview` before `editor_settings_apply`. Do not hand-edit the INI or invent Python for these. Local skill: [skills/uefn-editor-settings](skills/uefn-editor-settings/SKILL.md).
+
 When anything is not connecting (install, setup, update, relay or bridge, LAN or Tailscale, Epic's MCP, client sign-in, panels) → `get_skill('uefn-mcp-connectivity')` first.
 Before picking a tool → `get_skill('uefn-tool-contracts')`. Before writing or changing Verse for a request → `get_skill('verse-change-workflow')`.
 
@@ -375,6 +377,7 @@ nested under `skills/uefn-audio/`; the building child is nested under
 | [skills/uefn-digest-search](skills/uefn-digest-search/SKILL.md) | Local SQLite + SQL; hosted vector via OAuth |
 | [skills/uefn-extend-tools](skills/uefn-extend-tools/SKILL.md) | Add a CLIENT MCP tool |
 | [skills/scene-graph-author](skills/scene-graph-author/SKILL.md) | Scene Graph entities + prefab from a spec (`author_scene_graph_entities`, scene toolset). Per-instance material overrides: plain JSON only; no material-asset serializer. |
+| [skills/uefn-editor-settings](skills/uefn-editor-settings/SKILL.md) | Typed editor preferences (`editor-settings` toolset): engine default vs live vs persisted, preview / apply / restore, closed-editor INI patch, live apply not persisted |
 
 **Hosted** (stub only — `call_hosted_mcp` `list_skills` / `get_skill('<id>')`):
 

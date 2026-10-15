@@ -110,6 +110,7 @@ import { authorSceneGraphEntities } from './scene-graph-author.js';
 import { EpicMcpClient } from './epic-mcp-client.js';
 import { UnrealMcpClient } from './unreal-mcp-client.js';
 import { registerVerseGraphTools } from './verse-graph/tools.js';
+import { registerEditorSettingsTools } from './editor-settings/tools.js';
 
 // Shared helper for the editor-automation tools: run a Python snippet in the
 // live editor and surface its JSON `result` (or the relay error) to the caller.
@@ -325,6 +326,12 @@ inventing Python:
   verse_graph_bootstrap / verse_graph_* (local parse, nothing uploaded; edges
   are labelled resolved / guessed / ambiguous / unknown and are not
   compiler-verified). Playbook: get_skill('verse-dependency-audit').
+- Editor preferences (periodic autosave, save on launch, auto-launch client
+  when testing) → enable_toolset('editor-settings') then editor_settings_list /
+  editor_settings_get, and editor_settings_preview before editor_settings_apply.
+  Do not hand-edit the INI or invent Python for these. INI patches need the
+  editor closed; live apply is not persisted; nothing saves assets. Local
+  skill: skills/uefn-editor-settings.
 - To publish a picture of the level → enable_toolset('scene') then
   share_screenshot (viewport, or a local .png/.jpg/.jpeg/.webp). The link is
   public to anyone who has it and expires. delete_shared_screenshot removes it.
@@ -1986,6 +1993,12 @@ registerVerseGraphTools(server, {
   runEditor: (code) => runEditorPython(code, { timeoutMs: 60_000 }),
 });
 
+// Editor settings (editor-settings toolset, off by default). Registry-gated
+// typed preferences; INI patch only with the editor closed; never saves assets.
+registerEditorSettingsTools(server, {
+  runEditor: (code) => runEditorPython(code, { timeoutMs: 10_000 }),
+});
+
 // VISL-450 — meta toolsets (always-on). Registered last so applyToolsetVisibility
 // can see the full map. SDK RegisteredTool.enable() hides non-core groups.
 server.tool(
@@ -2002,7 +2015,7 @@ server.tool(
   'get_toolset',
   'CLIENT: names + descriptions (+ inputSchema) for one toolset without enabling it. Discovery only. Use enable_toolset to register the group via MCP SDK enable + tools/list_changed. id=all lists every registered tool.',
   {
-    id: z.string().describe('Toolset id from list_toolsets (verse, scene, skeletal, ui, digests, hosted, epic-peer, concept, p4, session, fab, materials, audio, epic-update, graph, core) or "all"'),
+    id: z.string().describe('Toolset id from list_toolsets (verse, scene, skeletal, ui, digests, hosted, epic-peer, concept, p4, session, fab, materials, audio, epic-update, graph, editor-settings, core) or "all"'),
   },
   async ({ id }) => {
     const result = describeToolset(id, server);
