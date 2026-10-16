@@ -20,3 +20,5 @@ Hosted tools ride on this same stdio process: `call_hosted_mcp` with `tool` `lis
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File skills\uefn-epic-update-troubleshooting\scripts\Get-EpicUpdateState.ps1
 ```
+
+**42.40 session launch or publish fails:** a session launch stuck at the versioning stage, or redirector validation errors on publish, have an Epic workaround: close UEFN, delete `%LOCALAPPDATA%\UnrealEditorFortnite\Intermediate\ValkyrieUploadTemp`, restart UEFN. Fix planned for v43.00 (publish case). Details: `get_skill('uefn-epic-update-troubleshooting')`.

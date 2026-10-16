@@ -18,3 +18,5 @@ Hosted tools ride on this same stdio process: `call_hosted_mcp` with `tool` `lis
 **`:8765` dead but `:1962` alive on UEFN 42.x with UEFN MCP Toolsets on:** Epic FORT-1143572 skips the project's `init_unreal.py` (fix targeted for 43.00). doctor says `toolsets-startup`; the per-launch workaround is in [uefn-mcp-setup](../uefn-mcp-setup/SKILL.md) section 6.
 
 **Which tool for which job:** `get_skill('uefn-tool-contracts')`.
+
+**UEFN crashes ~1 s after a SUCCESS `BuildAll` sent through Epic's MCP:** Epic FORT-1174293 (Unconfirmed), not a compile or connection failure. Details: `get_skill('epic-valkyrie-mcp')`.
