@@ -20,3 +20,5 @@ Before inventing inventory / hotbars / OnReceive → `get_skill('uefn-inventory'
 **42.40 text chat:** `text_channel` in `/Verse.org/Chat` (AddChatChannel / RemoveChatChannel, Enable / Disable / IsEnabled, GetTextChannels, CanSend, text_message_style, SystemMessageColor), up to 100 participants. Details: `get_skill('UI')`.
 
 **42.40 mobile HUD:** Touch Control Layout Override has Apply Canvas Transform; leave it unchecked for icon-only overrides so players' own layouts stay. Details: `get_skill('UI')`.
+
+**Known issue (FORT-1174190, Unconfirmed):** since 42.40 an Override Touch Widget may not apply custom positions or icons at all, whatever Apply Canvas Transform is set to. Report it as a regression; do not keep reworking the widget. Details: `get_skill('UI')`.
