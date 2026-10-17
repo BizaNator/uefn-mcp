@@ -64,7 +64,6 @@ Local (full playbook in this checkout):
 - [skills/uefn-extend-tools/SKILL.md](skills/uefn-extend-tools/SKILL.md) — add a CLIENT tool
 - [skills/scene-graph-author/SKILL.md](skills/scene-graph-author/SKILL.md) — Scene Graph entities + prefab from a spec (`author_scene_graph_entities`); per-instance material overrides are plain JSON only (no material-asset serializer)
 - [skills/uefn-editor-settings/SKILL.md](skills/uefn-editor-settings/SKILL.md) — typed editor preferences (`editor-settings` toolset): engine default vs live vs persisted; preview, apply, restore; INI patch only with the editor closed
-- [skills/uefn-memory-zone-spawners/SKILL.md](skills/uefn-memory-zone-spawners/SKILL.md) — memory calculation: which placed actors charge the Verse `Assets` / `_Verse` packages (`memcalc_charge_audit.py`), HISM bake and zone spawners for placed Scene Graph (`sg_bake.py`), lazy asset @editables, `parse_memcalc_summary.py`; Verse templates
 
 Hosted stubs (`call_hosted_mcp` `list_skills` / `get_skill('<folder>')`):
 
@@ -89,6 +88,7 @@ Hosted stubs (`call_hosted_mcp` `list_skills` / `get_skill('<folder>')`):
 - [skills/uefn-welcome](skills/uefn-welcome/SKILL.md) — first-run ask-once welcome (`get_skill('uefn-welcome')`)
 - [skills/uefn-epic-update-troubleshooting](skills/uefn-epic-update-troubleshooting/SKILL.md) — why a Fortnite/UEFN update will not install (`get_skill('uefn-epic-update-troubleshooting')`; `epic_update_state`)
 - [skills/uefn-performance-audit](skills/uefn-performance-audit/SKILL.md) — memory, download size, and startup performance (`get_skill('uefn-performance-audit')`; local `diagnose_memory_calculation.py`, `collect_evidence.py`, `export_timing_insights.py`, `audit_capture_bundle.py`, `package_skill.py`)
+- [skills/uefn-performance-audit/uefn-memory-zone-spawners](skills/uefn-performance-audit/uefn-memory-zone-spawners/SKILL.md) — child of performance-audit (`get_skill('uefn-memory-zone-spawners')`): which placed actors charge `Assets` / `_Verse` (`memcalc_charge_audit.py`), HISM bake and zone spawners (`sg_bake.py`, dry-run until `confirm=True`). Editor scripts unverified until a live relay run; Verse templates unchecked
 - [skills/uefn-mcp-connectivity](skills/uefn-mcp-connectivity/SKILL.md) — load first when anything is not connecting (`get_skill('uefn-mcp-connectivity')`; children install, clients/panels, LAN/Tailscale).
 - [skills/uefn-tool-contracts](skills/uefn-tool-contracts/SKILL.md) — which tool to use for each job (`get_skill('uefn-tool-contracts')`).
 - [skills/verse-change-workflow](skills/verse-change-workflow/SKILL.md) — before writing or changing Verse for a request (`get_skill('verse-change-workflow')`).

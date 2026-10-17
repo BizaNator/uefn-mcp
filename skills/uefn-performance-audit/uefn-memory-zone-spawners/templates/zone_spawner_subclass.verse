@@ -1,4 +1,5 @@
 # zone_spawner_subclass.verse (template)
+# UNCHECKED: not passed through compile_check and not compiled in an editor. Placeholder names only.
 # A placed SG entity whose Verse component builds its own content at runtime (a store kit, a station) has no master
 # prefab to spawn. Subclass sg_zone_spawner, move the per-spot settings onto the device as @editables, and build the
 # entity in MakeSpawn. sg_bake.py convert_to_subclass_spawner copies the component fields onto the new device

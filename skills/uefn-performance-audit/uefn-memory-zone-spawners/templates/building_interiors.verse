@@ -1,10 +1,11 @@
 # building_interiors.verse (template)
+# UNCHECKED: not passed through compile_check and not compiled in an editor. Placeholder names only.
 # A building's exterior is an always-loaded HISM shell plus Creative Prop doors (sg_bake.py convert_house); its
 # interior is a Scene Graph prefab spawned only while a player is inside the building volume. Placed SG cannot sit on a
 # data layer and is charged by the memory calculation; spawned prefabs are not.
 # One building_interior_device per building, placed at the master prefab root (its transform is the spawn origin).
 # The interior prefab (PF_<Kit>_<Type>_Interior) is a duplicate of the unchanged SG master with the shell and yard
-# groups deleted (prefab editor; see references/WORKFLOW_DETAILS.md).
+# groups deleted in the prefab editor (see references/SCRIPT_USAGE.md).
 # State that must survive a despawn lives in the session registry, keyed by InteriorId.
 # Adapt: replace the example kind and prefab, add enum members at the end only, add the prefab folder's module line to
 # Content/permissions.verse.

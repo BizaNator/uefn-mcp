@@ -9,7 +9,6 @@ import sg_bake
 HERE = Path(__file__).resolve().parent
 SKILL = HERE.parent
 TEMPLATE = SKILL / "templates" / "sg_bake_config.template.json"
-EXAMPLE = SKILL / "references" / "cityofbrains_sg_bake_config.json"
 
 
 class SgBakeHelperTests(unittest.TestCase):
@@ -42,16 +41,29 @@ class SgBakeHelperTests(unittest.TestCase):
             p = Path(tmp) / "cfg.json"
             p.write_text(json.dumps(data), encoding="utf-8")
             d = sg_bake.configure_from_file(p)
-        self.assertEqual(d["mount"], data["mount"])
+        self.assertEqual(d["mount"], "/ExampleProject")
         self.assertEqual(sg_bake.CONFIG["zone_order"], data["zone_order"])
-
-    def test_example_config_loads(self):
-        d = sg_bake.configure_from_file(EXAMPLE)
-        self.assertEqual(d["level_root"],
-                         "/CityOfBrains/CityOfBrains.CityOfBrains:PersistentLevel.LevelEntity.LevelEntity.")
-        self.assertEqual(len(sg_bake.CONFIG["spawn_kinds"]), 63)
-        self.assertEqual(sg_bake.part_of("TV2_House_Body"), "shell")
+        self.assertNotIn("confirm", data)
+        self.assertFalse(sg_bake.removal_allowed())
+        self.assertEqual(sg_bake.part_of("House_Body"), "shell")
         self.assertEqual(sg_bake.part_of("Kitchen"), "interior")
+
+    def test_removal_defaults_to_dry_run(self):
+        self.assertFalse(sg_bake.removal_allowed())
+        self.assertFalse(sg_bake.removal_allowed(False))
+        self.assertFalse(sg_bake.removal_allowed("true"))
+        self.assertTrue(sg_bake.removal_allowed(True))
+        sg_bake.configure(mount="/ExampleProject", map="/ExampleProject/ExampleProject")
+        plan = sg_bake.remove_placed("PF_Shop_Bakery_uid")
+        self.assertEqual(plan["dry_run"], True)
+        self.assertEqual(plan["removed"], False)
+        self.assertTrue(plan["path"].endswith("PF_Shop_Bakery_uid"))
+        self.assertNotIn("CityOfBrains", plan["path"])
+        sg_bake.configure(confirm=True)
+        self.assertTrue(sg_bake.removal_allowed())
+        self.assertFalse(sg_bake.removal_allowed(False))
+        with self.assertRaises(RuntimeError):
+            sg_bake.remove_placed("PF_Shop_Bakery_uid", confirm=True)
 
     def test_pack_manifest_lists_existing_files(self):
         pack = json.loads((SKILL / "pack.json").read_text(encoding="utf-8"))
@@ -102,6 +114,17 @@ class SgBakeHelperTests(unittest.TestCase):
         self.assertFalse(sg_bake.visible_piece({"xf": None, "flags": {}}))
         self.assertFalse(sg_bake.visible_piece({"xf": xf, "flags": {"Visible": False}}))
         self.assertFalse(sg_bake.visible_piece({"xf": xf, "flags": {"HiddenInGame": True}}))
+
+    def test_skill_tree_has_no_project_names(self):
+        banned = ("CityOfBrains", "RisingDough", "BrainDead", "aweshucks", "Users/creator", "14348", "14391")
+        for path in SKILL.rglob("*"):
+            if not path.is_file():
+                continue
+            if path.name.startswith("test_"):
+                continue
+            text = path.read_text(encoding="utf-8", errors="replace")
+            for word in banned:
+                self.assertNotIn(word, text, "%s in %s" % (word, path.relative_to(SKILL)))
 
     def test_same_value(self):
         self.assertTrue(sg_bake.same_value("false", False))

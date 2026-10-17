@@ -303,10 +303,10 @@ export const TOOLSETS = Object.freeze([
       "Publish memory, Project Size, Memory Snapshot, Spatial Profiler, Timing Insights, Primitive Stats, or A/B history. get_skill('uefn-performance-audit') first, then enable_toolset(performance) and build_performance_audit. dryRun defaults true.",
     tools: ['build_performance_audit'],
     already_in_core: [],
-    hosted_skills: ['uefn-performance-audit'],
+    hosted_skills: ['uefn-performance-audit', 'uefn-memory-zone-spawners'],
     hosted_tools: ['list_skills', 'get_skill'],
     notes:
-      'CLIENT local evidence only. Normalizes to a versioned schema, renders offline HTML, and writes a no-network upload plan. It does not capture, upload, control UEFN, or delete content.',
+      'CLIENT local evidence only. Normalizes to a versioned schema, renders offline HTML, and writes a no-network upload plan. It does not capture, upload, control UEFN, or delete content. Child uefn-memory-zone-spawners is the placed-Scene-Graph reduction (editor scripts, dry-run until confirm=True); it is not part of build_performance_audit.',
     always_on: false,
   },
   {

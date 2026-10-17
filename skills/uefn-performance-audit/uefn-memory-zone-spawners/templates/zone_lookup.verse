@@ -1,4 +1,5 @@
 # zone_lookup.verse (template)
+# UNCHECKED: not passed through compile_check and not compiled in an editor. Placeholder names only.
 # Session registry of zones by name. The zone controller calls RegisterZone for each data layer in its OnBegin (most
 # specific zones first); spawners ask ZoneLayerByName and never need a reference to the placed controller.
 using { /Verse.org/Simulation }

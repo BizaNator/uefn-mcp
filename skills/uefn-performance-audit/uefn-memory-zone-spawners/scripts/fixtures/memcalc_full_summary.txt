@@ -1,3 +1,4 @@
+# Anonymized example log for the parser. Island-specific resource labels were replaced with equal-width placeholders.
 [2026.10.17-18.13.38:185][459]MemoryTestResults: -------------------------------------------- Memory Calculation Results Summary ---------------------------------------------
 [2026.10.17-18.13.38:185][459]MemoryTestResults: Result: FAILED
 [2026.10.17-18.13.38:185][459]MemoryTestResults: Duration: 44s
@@ -11,7 +12,7 @@
 [2026.10.17-18.13.38:185][459]MemoryTestResults:                                           Assets                    Verse               2               1     76,451    Browse to Actor
 [2026.10.17-18.13.38:185][459]MemoryTestResults:                                           _Verse                    Verse             691               1     41,472    Browse to Actor
 [2026.10.17-18.13.38:185][459]MemoryTestResults:                                   Fortnite Asset                    Verse               1               1      3,708    Browse to Actor
-[2026.10.17-18.13.38:185][459]MemoryTestResults:                                     CityOfBrains                    Level               0               1      2,305    Browse to Asset
+[2026.10.17-18.13.38:185][459]MemoryTestResults:                                     ExampleLevel                    Level               0               1      2,305    Browse to Asset
 [2026.10.17-18.13.38:185][459]MemoryTestResults:                        1OYMOI21ZJOS44P0N1F47ZHQO                  Unknown               0               1      1,208   
 [2026.10.17-18.13.38:185][459]MemoryTestResults:                        6KKZLX2RXFVP140L5TGIKS7ZZ                  Unknown               0               1        998   
 [2026.10.17-18.13.38:185][459]MemoryTestResults:                   SM_Veh_Truck_Delivery_Cargo_01              Static Mesh               5               3        616    Browse to Actor Browse to Asset
@@ -24,7 +25,7 @@
 [2026.10.17-18.13.38:185][459]MemoryTestResults:                                   Fortnite Asset                  Texture               2               2        372    Browse to Actor
 [2026.10.17-18.13.38:185][459]MemoryTestResults:                        390023HVGE2GTC9ZFROKOZRMC                  Unknown               0               1        360   
 [2026.10.17-18.13.38:185][459]MemoryTestResults:             SM_RIDEKIT_Ferris_Wheel_01_Lights_01              Static Mesh               2               2        344    Browse to Actor Browse to Asset
-[2026.10.17-18.13.38:185][459]MemoryTestResults:              PF_Shop_SHOP_Town_RisingDoughBakery            Entity Prefab               1               1        267    Browse to Actor Browse to Asset
+[2026.10.17-18.13.38:185][459]MemoryTestResults:              PF_Example_Shop_Bakery_XXXXXXXXXXXX            Entity Prefab               1               1        267    Browse to Actor Browse to Asset
 [2026.10.17-18.13.38:185][459]MemoryTestResults:                                   Fortnite Asset                    Verse              36               1        244    Browse to Actor
 [2026.10.17-18.13.38:185][459]MemoryTestResults:                                   Fortnite Asset              Static Mesh               1               1        227    Browse to Actor
 [2026.10.17-18.13.38:185][459]MemoryTestResults:                                   Fortnite Asset                    Verse               1               1        218    Browse to Actor
@@ -32,7 +33,7 @@
 [2026.10.17-18.13.38:185][459]MemoryTestResults:                                   Fortnite Asset               Sound Wave               3               1        204    Browse to Actor
 [2026.10.17-18.13.38:185][459]MemoryTestResults:                                   Fortnite Asset            Skeletal Mesh              29               1        203    Browse to Actor
 [2026.10.17-18.13.38:185][459]MemoryTestResults:                                   Fortnite Asset            Skeletal Mesh               4               1        184    Browse to Actor
-[2026.10.17-18.13.38:185][459]MemoryTestResults:                       PopoSM_entryframe_DB3A4D10              Static Mesh               3               1        181    Browse to Actor Browse to Asset
+[2026.10.17-18.13.38:185][459]MemoryTestResults:                       SM_Example_Frame_XXXXXXXXX              Static Mesh               3               1        181    Browse to Actor Browse to Asset
 [2026.10.17-18.13.38:185][459]MemoryTestResults:                            TextureLightProfile02    Texture Light Profile              12               1        175    Browse to Actor Browse to Asset
 [2026.10.17-18.13.38:185][459]MemoryTestResults:                                   Fortnite Asset              Static Mesh              85               1        173    Browse to Actor
 [2026.10.17-18.13.38:185][459]MemoryTestResults:                                   Fortnite Asset              Static Mesh               2               2        168    Browse to Actor
@@ -50,15 +51,15 @@
 [2026.10.17-18.13.38:185][459]MemoryTestResults:                                   Fortnite Asset    Composite Curve Table               1               1        127    Browse to Actor
 [2026.10.17-18.13.38:185][459]MemoryTestResults:                                   Fortnite Asset    Composite Curve Table             377              10        120    Browse to Actor
 [2026.10.17-18.13.38:185][459]MemoryTestResults:                                   Fortnite Asset                    Verse               1               1        118    Browse to Actor
-[2026.10.17-18.13.38:185][459]MemoryTestResults:       PF_Shop_SHOP_NorthSide_BrainDeadTVShowroom            Entity Prefab               1               1        115    Browse to Actor Browse to Asset
+[2026.10.17-18.13.38:185][459]MemoryTestResults:       PF_Example_Shop_North_XXXXXXXXXXXXXXXXXXXX            Entity Prefab               1               1        115    Browse to Actor Browse to Asset
 [2026.10.17-18.13.38:185][459]MemoryTestResults:                                   Fortnite Asset                     Font              12               1        112    Browse to Actor
 [2026.10.17-18.13.38:185][459]MemoryTestResults:                                   Fortnite Asset            Skeletal Mesh               1               1        110    Browse to Actor
 [2026.10.17-18.13.38:185][459]MemoryTestResults:                                 PF_House_Compact            Entity Prefab               1               1        110    Browse to Actor Browse to Asset
 [2026.10.17-18.13.38:185][459]MemoryTestResults:                                   Fortnite Asset              Static Mesh               1               1        109    Browse to Actor
 [2026.10.17-18.13.38:185][459]MemoryTestResults:                                   Fortnite Asset              Static Mesh               2               1        105    Browse to Actor
-[2026.10.17-18.13.38:185][459]MemoryTestResults:               PF_Shop_SHOP_Town_LanesEndHardware            Entity Prefab               1               1        105    Browse to Actor Browse to Asset
+[2026.10.17-18.13.38:185][459]MemoryTestResults:               PF_Example_Shop_Town_HardwareXXXXX            Entity Prefab               1               1        105    Browse to Actor Browse to Asset
 [2026.10.17-18.13.38:185][459]MemoryTestResults:                             SM_Env_Tree_Large_03              Static Mesh               1               1        105    Browse to Actor Browse to Asset
-[2026.10.17-18.13.38:185][459]MemoryTestResults:                 PF_Shop_SHOP_Town_PTABakeSaleHut            Entity Prefab               1               1        103    Browse to Actor Browse to Asset
+[2026.10.17-18.13.38:185][459]MemoryTestResults:                 PF_Example_Shop_Town_BakeXXXXXXX            Entity Prefab               1               1        103    Browse to Actor Browse to Asset
 [2026.10.17-18.13.38:185][459]MemoryTestResults:                                   Fortnite Asset               Sound Wave               4               1        102    Browse to Actor
 [2026.10.17-18.13.38:185][459]MemoryTestResults:                                   Fortnite Asset              Static Mesh               1               1        100    Browse to Actor
 [2026.10.17-18.13.38:185][459]MemoryTestResults:                                    ArmoryRuntime                    Verse               1               1         99    Browse to Actor Browse to Asset
@@ -88,7 +89,7 @@
 [2026.10.17-18.13.38:185][459]MemoryTestResults:                                   Fortnite Asset              Static Mesh              14               1         82    Browse to Actor
 [2026.10.17-18.13.38:185][459]MemoryTestResults:                  SM_Env_Sidewalk_Construction_01              Static Mesh               2               2         81    Browse to Actor Browse to Asset
 [2026.10.17-18.13.38:185][459]MemoryTestResults:      SM_RIDEKIT_Teacup_Ride_01_PlatformLights_01              Static Mesh               5               1         80    Browse to Actor Browse to Asset
-[2026.10.17-18.13.38:185][459]MemoryTestResults:             PF_Shop_SHOP_Town_ChemicoCreditUnion            Entity Prefab               1               1         80    Browse to Actor Browse to Asset
+[2026.10.17-18.13.38:185][459]MemoryTestResults:             PF_Example_Shop_Town_CreditXXXXXXXXX            Entity Prefab               1               1         80    Browse to Actor Browse to Asset
 [2026.10.17-18.13.38:185][459]MemoryTestResults:                                   Fortnite Asset            Skeletal Mesh              89               1         79    Browse to Actor
 [2026.10.17-18.13.38:185][459]MemoryTestResults:                 SM_Prop_High_Striker_02_Light_01              Static Mesh               2               1         78    Browse to Actor Browse to Asset
 [2026.10.17-18.13.38:185][459]MemoryTestResults:                          PF_House_Large_Interior            Entity Prefab               1               1         77    Browse to Actor Browse to Asset
@@ -131,5 +132,5 @@
 [2026.10.17-18.13.38:186][459]MemoryTestResults:                  Static Vector Field          1         72
 [2026.10.17-18.13.38:186][459]MemoryTestResults: 
 [2026.10.17-18.13.38:186][459]MemoryTestResults: CSV file(s) generated:
-[2026.10.17-18.13.38:186][459]MemoryTestResults: C:/Users/creator/AppData/Local/UnrealEditorFortnite/Saved/MemoryTestResults/MemoryTestResults-TopResourcesBySize-2026.10.17-18.11.16.csv
-[2026.10.17-18.13.38:186][459]MemoryTestResults: C:/Users/creator/AppData/Local/UnrealEditorFortnite/Saved/MemoryTestResults/MemoryTestResults-TopResourcesBreakdownByType-2026.10.17-18.11.16.csv
+[2026.10.17-18.13.38:186][459]MemoryTestResults: C:/Users/Example/AppData/Local/UnrealEditorFortnite/Saved/MemoryTestResults/MemoryTestResults-TopResourcesBySize-2026.10.17-18.11.16.csv
+[2026.10.17-18.13.38:186][459]MemoryTestResults: C:/Users/Example/AppData/Local/UnrealEditorFortnite/Saved/MemoryTestResults/MemoryTestResults-TopResourcesBreakdownByType-2026.10.17-18.11.16.csv

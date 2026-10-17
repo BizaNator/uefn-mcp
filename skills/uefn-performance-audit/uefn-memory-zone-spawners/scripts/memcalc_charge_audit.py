@@ -1,6 +1,8 @@
 """Which placed actors charge the project's Verse `Assets` and `_Verse` packages in the memory calculation.
 
-Runs INSIDE the UEFN editor (python relay / run_editor_python). Read-only: loads nothing, saves nothing.
+Runs INSIDE the UEFN editor (python relay / run_editor_python). Read-only: loads nothing, saves nothing, deletes nothing.
+
+UNVERIFIED: this file has not had a live editor relay run. It is the first step, before any sg_bake convert.
 
 The memory calculation charges `/<Mount>/_Verse/Assets` whole as soon as one loaded actor's saved data references an
 object in it (a placed Scene Graph kit piece, a device @editable holding a project asset, or an @editable whose
@@ -13,7 +15,7 @@ package) with their property paths. It also records whether `_Verse` itself depe
 Relay usage (keep it in a namespace; nothing runs on exec):
     ns = {}
     exec(open(r'<skill>/scripts/memcalc_charge_audit.py').read(), ns)
-    report = ns['run']('/MyIsland', '/MyIsland/MyIsland', out_path=r'C:/temp/charge_audit.json')
+    report = ns['run']('/ExampleProject', '/ExampleProject/ExampleProject', out_path=r'C:/temp/charge_audit.json')
     print(json.dumps(report['summary'], indent=1))
 
 The pure helpers (path filtering, grouping, report assembly) import without `unreal`; see test_memcalc_charge_audit.py.
@@ -35,10 +37,10 @@ ASSET_INSTANCE_CLASS_PREFIXES = ("Assets_", "VerseMaterialInstance")
 # Pure helpers (no unreal)
 # --------------------------------------------------------------------------------------------------------------------
 def normalize_mount(mount: str) -> str:
-    """'MyIsland', '/MyIsland/' -> '/MyIsland'."""
+    """'ExampleProject', '/ExampleProject/' -> '/ExampleProject'."""
     m = (mount or "").strip().strip("/")
     if not m or "/" in m:
-        raise ValueError("mount must be one path segment such as /MyIsland, got %r" % mount)
+        raise ValueError("mount must be one path segment such as /ExampleProject, got %r" % mount)
     return "/" + m
 
 

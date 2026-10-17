@@ -1,4 +1,5 @@
 # sg_zone_spawner.verse (template)
+# UNCHECKED: not passed through compile_check and not compiled in an editor. Placeholder names only.
 # A placed sg_zone_spawner replaces one placed Scene Graph prefab. It spawns the unchanged master prefab at its own
 # transform while its zone is loaded and removes it when the zone unloads. Placed SG cannot sit on a data layer and is
 # charged by the memory calculation (with the project _Verse / Assets closure); a spawned prefab is not.

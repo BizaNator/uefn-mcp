@@ -89,6 +89,8 @@ describe('VISL-450 toolset catalog', () => {
     assert.ok(!CORE_TOOLS.includes('audio_to_midi'));
     assert.ok(TOOLSETS.find((t) => t.id === 'epic-update').tools.includes('epic_update_state'));
     assert.ok(TOOLSETS.find((t) => t.id === 'epic-update').hosted_skills.includes('uefn-epic-update-troubleshooting'));
+    assert.ok(TOOLSETS.find((t) => t.id === 'performance').hosted_skills.includes('uefn-performance-audit'));
+    assert.ok(TOOLSETS.find((t) => t.id === 'performance').hosted_skills.includes('uefn-memory-zone-spawners'));
     assert.ok(!CORE_TOOLS.includes('epic_update_state'));
     const hosted = TOOLSETS.find((t) => t.id === 'hosted');
     for (const id of ['uefn-itemization', 'uefn-inventory', 'uefn-custom-weapons', 'uefn-welcome']) {

@@ -1,4 +1,5 @@
 # datalayer_state_event.verse (snippet template)
+# UNCHECKED: not passed through compile_check and not compiled in an editor. Placeholder names only.
 # Add this to the class that represents one loadable zone (here `datalayer`, the class your zone controller holds per
 # data layer). Spawn points (sg_zone_spawner) then follow the zone by awaiting StateChangedEvent instead of being
 # wired into the controller, so adding a spawner never touches the controller or its @editables.

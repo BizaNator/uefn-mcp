@@ -1,0 +1,28 @@
+{
+  "name": "uefn-memory-zone-spawners",
+  "version": "1.1.0",
+  "manifest_schema_version": 1,
+  "python_minimum": "3.10",
+  "dependencies": "Python standard library; sg_bake.py and memcalc_charge_audit.py run inside the UEFN editor (unreal module, python relay)",
+  "distribution": "child of uefn-performance-audit; hosted playbook id uefn-memory-zone-spawners",
+  "parent_skill": "uefn-performance-audit",
+  "hosted_skill": "uefn-memory-zone-spawners",
+  "editor_scripts": ["scripts/sg_bake.py", "scripts/memcalc_charge_audit.py"],
+  "editor_scripts_status": "unverified until the first live editor relay run of each script",
+  "offline_scripts": ["scripts/parse_memcalc_summary.py"],
+  "tests": ["scripts/test_sg_bake.py", "scripts/test_memcalc_charge_audit.py", "scripts/test_parse_memcalc_summary.py"],
+  "templates": [
+    "templates/sg_zone_spawner.verse",
+    "templates/datalayer_state_event.verse",
+    "templates/zone_lookup.verse",
+    "templates/zone_spawner_subclass.verse",
+    "templates/building_interiors.verse",
+    "templates/lazy_editable_assets.verse",
+    "templates/sg_bake_config.template.json"
+  ],
+  "verse_templates_status": "unchecked adaptations; compile_check was not run and they have not been compiled in an editor",
+  "automatic_upload": false,
+  "live_editor_control": true,
+  "removes_placed_content": "sg_bake.py convert_* and remove_placed delete placed Scene Graph only when confirm=True (per call, or configure confirm=True). Default is a dry run that places and deletes nothing.",
+  "saves_packages": "body_mi_for saves one material instance, and only when convert_house runs with confirm=True. Save your own packages with EditorLoadingAndSavingUtils.save_packages. Do not use save_editor for that; it saves every dirty package."
+}

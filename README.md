@@ -90,7 +90,7 @@ Computer-Use (`cu_*`) stays **CLIENT-only** — hosted MCP cannot drive a Window
 | `skills/uefn-ui-native-authoring` | CLIENT (local) | Native WBP saved-contract checks and offline conversion-pin receipt audit. Original client field notes; hosted `UI` remains the broader playbook. |
 | `skills/scene-graph-author` | CLIENT (local) | Scene Graph entity + prefab authoring from a spec (`author_scene_graph_entities`): schema, texture wrappers, the message-field limit, per-instance material overrides (plain JSON only; no material-asset serializer), failure modes. Hosted pointers: `get_skill('uefn-scene-building')`, `get_skill('uefn-materials')`, `get_skill('uefn-vcol-items')`. |
 | `skills/uefn-editor-settings` | CLIENT (local) | Typed editor preferences (`editor_settings_*`): three values (engine default, live, persisted), preview / apply / restore, closed-editor INI patch, live apply not persisted, caveats for autosave and save on launch. |
-| `skills/uefn-memory-zone-spawners` | CLIENT (local) | Memory calculation reduction: asset-registry audit of placed actors charging the Verse `Assets` / `_Verse` packages (`memcalc_charge_audit.py`), HISM bake / zone spawners / building interiors for placed Scene Graph (`sg_bake.py`, editor relay), lazy asset @editables, `parse_memcalc_summary.py` (log -> JSON), Verse templates. Removes placed Scene Graph only in its convert calls; never uploads. |
+| `skills/uefn-performance-audit/uefn-memory-zone-spawners` | HOSTED stub + editor scripts | `uefn-memory-zone-spawners`, child of `uefn-performance-audit`. Read-only `memcalc_charge_audit.py`, then `sg_bake.py` (HISM bake / zone spawners) via `run_editor_python`. `convert_*` and `remove_placed` delete placed Scene Graph only with `confirm=True` (default dry run). Editor scripts unverified until a live relay run. Verse templates unchecked. `parse_memcalc_summary.py` is offline. |
 
 **Hosted** — stub only. Full playbook via `call_hosted_mcp` `list_skills` / `get_skill('<id>')` (ids match folder names). Same OAuth surface as `search_hosted_kb`.
 
@@ -117,7 +117,7 @@ Computer-Use (`cu_*`) stays **CLIENT-only** — hosted MCP cannot drive a Window
 | `skills/uefn-welcome` | HOSTED stub | `uefn-welcome` (first-run ask-once welcome) |
 | `skills/uefn-epic-update-troubleshooting` | HOSTED stub | `uefn-epic-update-troubleshooting` (CLIENT tool: `epic_update_state`; script `Get-EpicUpdateState.ps1`) |
 | `skills/verse-dependency-audit` | HOSTED stub | `verse-dependency-audit` (CLIENT `graph` toolset: `verse_graph_*`; local parse, nothing uploaded) |
-| `skills/uefn-performance-audit` | HOSTED stub | `uefn-performance-audit` (playbook hosted; local scripts diagnose, collect, export, audit, normalize/history/HTML and package; CLIENT tool `build_performance_audit`; no upload, no editor control, no content deletion) |
+| `skills/uefn-performance-audit` | HOSTED stub | `uefn-performance-audit` (playbook hosted; local scripts diagnose, collect, export, audit, normalize/history/HTML and package; CLIENT tool `build_performance_audit`; no upload, no editor control, no content deletion). Child: `uefn-memory-zone-spawners` |
 | `skills/uefn-mcp-connectivity` | HOSTED stub | `uefn-mcp-connectivity` (load first when anything is not connecting; children `uefn-mcp-install`, `uefn-mcp-clients`, `uefn-mcp-network`) |
 | `skills/uefn-audio` | HOSTED stub | `uefn-audio` (parent; children nested here) |
 | `skills/uefn-audio/uefn-audio-metasound` | HOSTED stub | `uefn-audio-metasound` (Unreal graph stays in Unreal; UEFN presets are read-only; CLIENT editor script: `preset_audio.py`) |
@@ -593,7 +593,6 @@ uefn-mcp/
     uefn-extend-tools/        # local — add a CLIENT tool
     scene-graph-author/       # local — author_scene_graph_entities spec / message limit / material override gap
     uefn-editor-settings/     # local — editor_settings_* (registry, preview/apply/restore, INI patch rules)
-    uefn-memory-zone-spawners/ # local — memcalc charge audit, SG -> HISM / zone spawners, memcalc summary parser, Verse templates
     epic-valkyrie-mcp/        # hosted stub — get_skill('epic-valkyrie-mcp'); 42.30 Verse event fields to UMG
     uefn-verse-pitfalls/      # hosted stub — 42.30 ability compile breaks
     uefn-level-scripting/     # hosted stub
@@ -613,6 +612,7 @@ uefn-mcp/
     uefn-welcome/             # hosted stub — get_skill('uefn-welcome')
     uefn-epic-update-troubleshooting/  # hosted stub — get_skill('uefn-epic-update-troubleshooting'); CLIENT epic_update_state
     uefn-performance-audit/   # hosted stub — get_skill('uefn-performance-audit'); local evidence scripts + build_performance_history.py; CLIENT build_performance_audit
+      uefn-memory-zone-spawners/ # child — get_skill('uefn-memory-zone-spawners'); memcalc charge audit + SG bake (dry-run until confirm=True)
     uefn-mcp-connectivity/    # hosted stub — get_skill('uefn-mcp-connectivity'); connectivity + troubleshooting tree
 ```
 

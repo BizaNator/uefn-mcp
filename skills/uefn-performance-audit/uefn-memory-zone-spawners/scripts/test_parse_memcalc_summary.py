@@ -36,7 +36,7 @@ class ParseMemcalcSummaryTests(unittest.TestCase):
         self.assertEqual(rows[1]["actor_refs"], 691)
         self.assertEqual(rows[1]["size"], 41472)
         prefab = [r for r in rows if r["type"] == "Entity Prefab"]
-        self.assertEqual(prefab[0]["resource"], "PF_Shop_SHOP_Town_RisingDoughBakery")
+        self.assertEqual(prefab[0]["resource"], "PF_Example_Shop_Bakery_XXXXXXXXXXXX")
         self.assertEqual(prefab[0]["links"], ["Browse to Actor", "Browse to Asset"])
         light = [r for r in rows if r["type"] == "Texture Light Profile"]
         self.assertEqual(light[0]["resource"], "TextureLightProfile02")

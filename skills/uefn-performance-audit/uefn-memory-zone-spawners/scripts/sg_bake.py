@@ -1,22 +1,27 @@
-"""Placed Scene Graph -> HISM bake / zone spawner conversion. Runs INSIDE the UEFN editor via the python relay.
+"""Placed Scene Graph -> HISM bake / zone spawner conversion. Runs INSIDE the UEFN editor via run_editor_python.
 
-Modes (see SKILL.md):
-  extract        manifest of every mesh piece under a placed top-level SG entity (exact per-slot MIs, flags)
-  build          HISM actor of a manifest part (static look, no Verse)
-  convert_static static SG with no project Verse components -> one HISM actor, placed SG removed
-  convert_house  building -> HISM shell + Creative Prop door + interior volume (+ spawn pad), placed SG removed
-  convert_to_spawner            SG prefab with Verse/interaction -> sg_zone_spawner + editor-only marker, SG removed
-  convert_to_subclass_spawner   same with a sg_zone_spawner subclass that copies component fields to the device
+UNVERIFIED: this file has not had a live editor relay run. Treat the first run as a dry run.
 
-Configure first (nothing runs on exec; everything project-specific lives in CONFIG):
+Modes (see references/SCRIPT_USAGE.md):
+  extract        read-only manifest of every mesh piece under a placed top-level SG entity
+  build          places an HISM actor (does not delete). Not a dry run.
+  convert_*      places the replacement AND removes the placed SG, only when confirm=True
+  remove_placed  destroys one placed SG entity, only when confirm=True
+
+Default is a dry run. convert_* and remove_placed return {'dry_run': True, 'removed': False, ...}
+unless confirm=True is passed or configure(confirm=True) was set. confirm=False on the call always
+stays a dry run.
+
+Configure first (nothing runs on exec; paths live in CONFIG):
     ns = {}
     exec(open(r'<skill>/scripts/sg_bake.py').read(), ns)
     ns['configure_from_file'](r'<my>/sg_bake_config.json')     # templates/sg_bake_config.template.json
-    m = ns['extract']('<TopEntityObjectName>')
-    B = ns['zone_boxes']()
-    r = ns['convert_to_spawner']('<TopEntityObjectName>', 'SGZ_<Name>', 'SG_Spawners/<Folder>', boxes=B)
-Removal is part of the convert_* calls; run extract/build first and gate before converting.
-Save only your own packages (EditorLoadingAndSavingUtils.save_packages); save_editor saves every dirty package.
+    plan = ns['convert_to_spawner']('<TopEntityObjectName>', 'SGZ_<Name>', 'SG_Spawners/<Folder>')
+    # after the plan looks right:
+    ns['convert_to_spawner']('<TopEntityObjectName>', 'SGZ_<Name>', 'SG_Spawners/<Folder>', confirm=True)
+Do not call build and then convert_static on the same entity: convert_static builds its own HISM.
+Save only your own packages (EditorLoadingAndSavingUtils.save_packages); the save_editor MCP tool
+saves every dirty package.
 """
 import json
 import math
@@ -29,13 +34,13 @@ except ImportError:  # unit tests / plain python
     unreal = None
 
 CONFIG = {
-    'mount': None,                # '/MyIsland'
-    'map': None,                  # map package path, '/MyIsland/MyIsland'
+    'mount': None,                # '/ExampleProject'
+    'map': None,                  # map package path, '/ExampleProject/ExampleProject'
     'out_dir': None,              # manifest folder (outside the project)
     'group_parts': [],            # [[regex on prefab group name, 'shell'|'interior'], ...]; first match wins
     'default_part': 'interior',
     'body_colour': None,          # optional runtime body tint, see templates/sg_bake_config.template.json
-    'spawner_class': None,        # '/MyIsland/_Verse.Verse-<Folder>-sg_zone_spawner'
+    'spawner_class': None,        # '/ExampleProject/_Verse.Verse-<Folder>-sg_zone_spawner'
     'spawn_kinds': {},            # master prefab class ('PF_X_C') -> sg_spawn_kind member
     'controller': None,           # placed datalayer controller actor path (zone_boxes)
     'controller_subobject': None, # its Verse object name, e.g. 'Verse-<Folder>-datalayer_controller_0'
@@ -47,6 +52,7 @@ CONFIG = {
     'volume_exclude_regex': r'(Backyard|YardSet|MailSet|CurbSet)',
     'floor_group_token': '_Floor',
     'interior_device': None,      # {'subobject', 'volume_field', 'spawn_pads_field', 'pad_class'}
+    'confirm': False,             # True opts the session into convert_* / remove_placed deletion
 }
 MAT_WRAPPER = '/VerseEngine/_Verse/VNI/VerseAssets.Assets_material'
 
@@ -84,6 +90,19 @@ def configure_from_file(path):
         data = json.load(f)
     data.pop('_comment', None)
     return configure(data)
+
+
+def removal_allowed(confirm=None):
+    """Placed Scene Graph is deleted only with an explicit boolean True.
+
+    Per-call confirm=True or confirm=False wins over CONFIG['confirm'] (default False).
+    Any other value, including a string, stays a dry run.
+    """
+    if confirm is True:
+        return True
+    if confirm is False:
+        return False
+    return CONFIG.get('confirm') is True
 
 
 def part_of(group, group_parts=None, default=None):
@@ -341,11 +360,15 @@ def build(manifest, part, label, folder, body_mi=None, exclude_meshes=()):
     return {'actor': _path(actor), 'components': len(groups), 'instances': n, 'skipped': skipped}
 
 
-def remove_placed(name):
+def remove_placed(name, confirm=None):
     """Destroy the placed top-level SG entity `name` (object name). SceneGraphScriptSubsystem.find_entity matches the
     display label, which drops the uid suffix and is ambiguous between copies, so the handle is built from the entity
-    object itself."""
+    object itself. Default is a dry run: nothing is destroyed until confirm=True."""
     hp = derived()['level_root'] + name
+    if not removal_allowed(confirm):
+        return {'dry_run': True, 'removed': False, 'would_remove': name, 'path': hp}
+    if unreal is None:
+        raise RuntimeError('remove_placed needs the UEFN editor (run_editor_python) once confirm=True')
     ent = unreal.find_object(None, hp)
     if not ent:
         raise RuntimeError('no placed entity ' + hp)
@@ -358,20 +381,25 @@ def remove_placed(name):
     s.destroy_entity(h)
     if unreal.find_object(None, hp):
         raise RuntimeError('still placed after destroy: ' + hp)
+    return {'dry_run': False, 'removed': True, 'name': name, 'path': hp}
 
 
-def convert_static(name, label, folder):
+def convert_static(name, label, folder, confirm=None):
     """Static SG entity (no project Verse components, no interaction): every mesh into one HISM actor with exact
-    per-slot MIs and flags, then the placed SG entity is removed. Refuses entities with Verse components."""
+    per-slot MIs and flags, then the placed SG entity is removed. Refuses entities with Verse components.
+    Without confirm=True this only reads the entity and returns a plan."""
     m = extract(name)
     if m['verse_components']:
         raise RuntimeError('%s has Verse components %s; not static' % (name, [v['cls'] for v in m['verse_components']]))
+    if not removal_allowed(confirm):
+        return {'dry_run': True, 'removed': False, 'name': name, 'would_remove': name,
+                'label': label, 'folder': folder, 'pieces': len(m['pieces'])}
     for p in m['pieces']:
         p['part'] = 'shell'
     shell = build(m, 'shell', label, folder)
-    remove_placed(name)
-    return {'name': name, 'instances': shell['instances'], 'components': shell['components'],
-            'skipped': len(shell['skipped'])}
+    remove_placed(name, confirm=True)
+    return {'dry_run': False, 'removed': True, 'name': name, 'instances': shell['instances'],
+            'components': shell['components'], 'skipped': len(shell['skipped'])}
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -459,13 +487,17 @@ def place_pad(m, pad_actor):
     return {'xyz': [round(best[1]), round(best[2]), round(best[3], 1)], 'yaw': round(yaw), 'clear_cm': round(best[0])}
 
 
-def convert_house(name, label_prefix, folder, pad_actor=None, margin=300.0):
+def convert_house(name, label_prefix, folder, pad_actor=None, margin=300.0, confirm=None):
     """Whole building: manifest, HISM shell (door pieces excluded), Creative Prop front door, interior volume (building
     without yard sets + margin), optional spawn pad inside; then the placed SG building is removed. Returns what the
-    building_interior_device step needs (origin, kind, volume path). Places nothing for the interior itself."""
+    building_interior_device step needs (origin, kind, volume path). Places nothing for the interior itself.
+    Without confirm=True this only reads the entity and returns a plan (no MI is created or saved)."""
     m = extract(name)
     cls = m['prefab'].rsplit('.', 1)[1]
     variant, kind = CONFIG['house_types'][cls]
+    if not removal_allowed(confirm):
+        return {'dry_run': True, 'removed': False, 'name': name, 'would_remove': name,
+                'kind': kind, 'label_prefix': label_prefix, 'folder': folder}
     body = body_mi_for(m['body_colour'], variant) if m['body_colour'] and CONFIG.get('body_colour') else None
     door = CONFIG['door']
     shell = build(m, 'shell', label_prefix + '_Shell', folder, body_mi=body,
@@ -483,11 +515,11 @@ def convert_house(name, label_prefix, folder, pad_actor=None, margin=300.0):
     o, e = vol.get_actor_bounds(False)
     vol.set_actor_scale3d(unreal.Vector(ext[0] / e.x, ext[1] / e.y, ext[2] / e.z))
     pad = place_pad(m, pad_actor) if pad_actor else None
-    remove_placed(name)
+    remove_placed(name, confirm=True)
     rx = m['root_xf']
-    return {'name': name, 'kind': kind, 'origin': rx[:3], 'yaw': rx[5], 'shell': shell['instances'],
-            'shell_components': shell['components'], 'door_leaf_error_cm': dr['leaf_error_cm'],
-            'volume': _path(vol), 'pad': pad}
+    return {'dry_run': False, 'removed': True, 'name': name, 'kind': kind, 'origin': rx[:3], 'yaw': rx[5],
+            'shell': shell['instances'], 'shell_components': shell['components'],
+            'door_leaf_error_cm': dr['leaf_error_cm'], 'volume': _path(vol), 'pad': pad}
 
 
 def wire_interior_device(device_path, volume_path, pad_actor, label, folder):
@@ -631,9 +663,10 @@ def _finish_spawner(dev, label, folder, marker_manifest):
     return marker
 
 
-def convert_to_spawner(name, label, folder, boxes=None, zone=None, despawn_with_zone=True):
+def convert_to_spawner(name, label, folder, boxes=None, zone=None, despawn_with_zone=True, confirm=None):
     """Placed SG prefab -> sg_zone_spawner at the prefab root (kind from spawn_kinds, zone from the loader zones) with
-    an editor-only HISM marker; then the placed SG is removed. Returns a receipt row."""
+    an editor-only HISM marker; then the placed SG is removed. Returns a receipt row.
+    Without confirm=True this reads the entity and returns the plan. It does not place or delete."""
     m = extract(name)
     cls = m['prefab'].rsplit('.', 1)[1]
     kind = CONFIG['spawn_kinds'].get(cls)
@@ -646,16 +679,20 @@ def convert_to_spawner(name, label, folder, boxes=None, zone=None, despawn_with_
     props = {'kind': kind, 'zone': zone}
     if not despawn_with_zone:
         props['despawnWithZone'] = False
+    if not removal_allowed(confirm):
+        return {'dry_run': True, 'removed': False, 'name': name, 'would_remove': name,
+                'kind': kind, 'zone': zone, 'props': props, 'label': label, 'folder': folder}
     dev = place_spawner(CONFIG['spawner_class'], rx, props)
     marker = _finish_spawner(dev, label, folder, m)
-    remove_placed(name)
-    return {'name': name, 'kind': kind, 'zone': zone, 'device': dev.get_path_name(),
-            'origin': [round(v) for v in rx[:3]], 'yaw': round(rx[5], 1),
-            'marker': marker['actor'], 'marker_instances': marker['instances'], 'marker_components': marker['components']}
+    remove_placed(name, confirm=True)
+    return {'dry_run': False, 'removed': True, 'name': name, 'kind': kind, 'zone': zone,
+            'device': dev.get_path_name(), 'origin': [round(v) for v in rx[:3]], 'yaw': round(rx[5], 1),
+            'marker': marker['actor'], 'marker_instances': marker['instances'],
+            'marker_components': marker['components']}
 
 
 def convert_to_subclass_spawner(name, spawner_class, label, folder, copy_fields=None, extra_props=None,
-                                marker_entity=None, also_remove=(), boxes=None):
+                                marker_entity=None, also_remove=(), boxes=None, confirm=None):
     """Loose SG entity whose runtime Verse component builds the content (e.g. a store kit) -> a sg_zone_spawner
     subclass whose MakeSpawn rebuilds it. copy_fields = {component class suffix: {component field: device property}}
     copies per-spot settings onto the device. marker_entity: a separate placed mesh prefab whose pieces become the
@@ -671,11 +708,16 @@ def convert_to_subclass_spawner(name, spawner_class, label, folder, copy_fields=
             props[prop] = _comp_prop(co, field)
     rx = m['root_xf']
     props.setdefault('zone', zone_of(rx[0], rx[1], boxes if boxes is not None else zone_boxes()))
+    extras = ([marker_entity] if marker_entity else []) + list(also_remove)
+    if not removal_allowed(confirm):
+        return {'dry_run': True, 'removed': False, 'name': name, 'would_remove': name,
+                'also_would_remove': extras, 'props': props, 'label': label, 'folder': folder}
     marker_m = extract(marker_entity) if marker_entity else m
     dev = place_spawner(spawner_class, rx, props)
     marker = _finish_spawner(dev, label, folder, marker_m)
-    for extra in ([marker_entity] if marker_entity else []) + list(also_remove):
-        remove_placed(extra)
-    remove_placed(name)
-    return {'name': name, 'props': props, 'device': dev.get_path_name(), 'origin': [round(v) for v in rx[:3]],
-            'yaw': round(rx[5], 1), 'marker': marker['actor'], 'marker_instances': marker['instances']}
+    for extra in extras:
+        remove_placed(extra, confirm=True)
+    remove_placed(name, confirm=True)
+    return {'dry_run': False, 'removed': True, 'name': name, 'props': props, 'device': dev.get_path_name(),
+            'origin': [round(v) for v in rx[:3]], 'yaw': round(rx[5], 1),
+            'marker': marker['actor'], 'marker_instances': marker['instances']}

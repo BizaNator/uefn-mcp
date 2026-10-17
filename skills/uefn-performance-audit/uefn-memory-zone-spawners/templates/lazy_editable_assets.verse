@@ -1,7 +1,8 @@
 # lazy_editable_assets.verse (pattern template)
+# UNCHECKED: not passed through compile_check and not compiled in an editor. Placeholder names only.
 # Why: the Verse `Assets` package is charged whole by PLACED data that references one of its objects. An @editable
 # whose DEFAULT constructs a project asset is instanced onto every placed device and saved with it, so one device
-# charges the package (City example: 76,451 units from 2 actor refs). Verse code that builds `UW_X{}`, `MI_X{}` or
+# can charge the package. Verse code that builds `UW_X{}`, `MI_X{}` or
 # `PF_X{}` at runtime does not charge it by itself. An unset optional (`?texture = false`) or an empty array saves
 # nothing and is free.
 #
@@ -11,7 +12,7 @@
 #                                                           # the nested object and its MIs are saved on the device
 #
 # After changing the class: compile, re-save each placed device. If an old nested object still reports
-# "Uninitialized array entry" in AssetCheck, replace it with a fresh object (references/WORKFLOW_DETAILS.md).
+# "Uninitialized array entry" in AssetCheck, replace it with a fresh object (references/SCRIPT_USAGE.md).
 # Do not name a method after an asset module (a method `Materials` clashed with module Materials: error 3532).
 # UW_Inspect / MI_FlashA / MI_FlashB are placeholders for your digest names.
 using { /Fortnite.com/Devices }

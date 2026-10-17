@@ -244,7 +244,7 @@ uefn-scene-building, uefn-building, uefn-scene-graph-kits, UI, uefn-asset-org, u
 uefn-itemization, uefn-inventory, uefn-custom-weapons,
 uefn-verse-naming, uefn-p4, uefn-lore, uefn-concept-mode,
 uefn-multiplayer-state, uefn-welcome, uefn-epic-update-troubleshooting,
-uefn-performance-audit, uefn-mcp-connectivity, uefn-tool-contracts,
+uefn-performance-audit, uefn-memory-zone-spawners, uefn-mcp-connectivity, uefn-tool-contracts,
 verse-change-workflow, verse-dependency-audit). Local install
 skills stay in this checkout (uefn-mcp-setup, uefn-digest-search,
 uefn-extend-tools). Do not invent parallel flows.
@@ -319,6 +319,12 @@ inventing Python:
   package_skill.py). enable_toolset('performance') exposes build_performance_audit
   for normalized history, interactive HTML, and a no-network upload plan.
   They do not upload, control the editor, or delete content.
+  Placed Scene Graph that charges the project Assets or _Verse packages →
+  get_skill('uefn-memory-zone-spawners'), child of get_skill('uefn-performance-audit')
+  (skills/uefn-performance-audit/uefn-memory-zone-spawners/). Read-only
+  memcalc_charge_audit.py via run_editor_python is the first step; sg_bake.py
+  convert_* and remove_placed delete placed Scene Graph only with confirm=True
+  (default dry run). Both editor scripts are unverified until a first live relay run.
 - Exact existence / signature on THIS editor → search_digest / get_symbol /
   local digest SQL (query_digest_sql).
 - Project Verse dependencies (who calls / uses / subscribes, cycles, impact
