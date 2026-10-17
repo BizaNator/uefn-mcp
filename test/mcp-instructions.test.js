@@ -775,6 +775,35 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
     }
   });
 
+  it('uefn-memory-zone-spawners is a local playbook with editor scripts, templates and tests', () => {
+    const base = 'skills/uefn-memory-zone-spawners';
+    const text = read(`${base}/SKILL.md`);
+    assert.match(text, /^name: uefn-memory-zone-spawners$/m);
+    assert.ok(text.split('\n').length <= 150, 'SKILL.md stays short; details live in references/');
+    for (const script of ['sg_bake.py', 'memcalc_charge_audit.py', 'parse_memcalc_summary.py']) {
+      assert.match(text, new RegExp(script.replace('.', '\\.')), script);
+    }
+    for (const rel of [
+      'pack.json',
+      'scripts/sg_bake.py',
+      'scripts/memcalc_charge_audit.py',
+      'scripts/parse_memcalc_summary.py',
+      'scripts/test_sg_bake.py',
+      'scripts/test_memcalc_charge_audit.py',
+      'scripts/test_parse_memcalc_summary.py',
+      'scripts/fixtures/memcalc_log_excerpt.txt',
+      'templates/sg_zone_spawner.verse',
+      'templates/lazy_editable_assets.verse',
+      'templates/sg_bake_config.template.json',
+      'references/HOSTED_PLAYBOOK_NOTE.md',
+    ]) {
+      assert.equal(existsSync(join(ROOT, base, rel)), true, rel);
+    }
+    for (const rel of ['AGENTS.md', 'CLAUDE.md', 'README.md']) {
+      assert.match(read(rel), /skills\/uefn-memory-zone-spawners/, rel);
+    }
+  });
+
   it('launch_editor is a registered CLIENT tool wrapping relaunch_editor.ps1', () => {
     assert.match(serverJs, /server\.tool\(\s*'launch_editor'/);
     assert.match(serverJs, /client\/relaunch_editor\.ps1/);

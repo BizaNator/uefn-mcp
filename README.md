@@ -90,6 +90,7 @@ Computer-Use (`cu_*`) stays **CLIENT-only** — hosted MCP cannot drive a Window
 | `skills/uefn-ui-native-authoring` | CLIENT (local) | Native WBP saved-contract checks and offline conversion-pin receipt audit. Original client field notes; hosted `UI` remains the broader playbook. |
 | `skills/scene-graph-author` | CLIENT (local) | Scene Graph entity + prefab authoring from a spec (`author_scene_graph_entities`): schema, texture wrappers, the message-field limit, per-instance material overrides (plain JSON only; no material-asset serializer), failure modes. Hosted pointers: `get_skill('uefn-scene-building')`, `get_skill('uefn-materials')`, `get_skill('uefn-vcol-items')`. |
 | `skills/uefn-editor-settings` | CLIENT (local) | Typed editor preferences (`editor_settings_*`): three values (engine default, live, persisted), preview / apply / restore, closed-editor INI patch, live apply not persisted, caveats for autosave and save on launch. |
+| `skills/uefn-memory-zone-spawners` | CLIENT (local) | Memory calculation reduction: asset-registry audit of placed actors charging the Verse `Assets` / `_Verse` packages (`memcalc_charge_audit.py`), HISM bake / zone spawners / building interiors for placed Scene Graph (`sg_bake.py`, editor relay), lazy asset @editables, `parse_memcalc_summary.py` (log -> JSON), Verse templates. Removes placed Scene Graph only in its convert calls; never uploads. |
 
 **Hosted** — stub only. Full playbook via `call_hosted_mcp` `list_skills` / `get_skill('<id>')` (ids match folder names). Same OAuth surface as `search_hosted_kb`.
 
@@ -592,6 +593,7 @@ uefn-mcp/
     uefn-extend-tools/        # local — add a CLIENT tool
     scene-graph-author/       # local — author_scene_graph_entities spec / message limit / material override gap
     uefn-editor-settings/     # local — editor_settings_* (registry, preview/apply/restore, INI patch rules)
+    uefn-memory-zone-spawners/ # local — memcalc charge audit, SG -> HISM / zone spawners, memcalc summary parser, Verse templates
     epic-valkyrie-mcp/        # hosted stub — get_skill('epic-valkyrie-mcp'); 42.30 Verse event fields to UMG
     uefn-verse-pitfalls/      # hosted stub — 42.30 ability compile breaks
     uefn-level-scripting/     # hosted stub

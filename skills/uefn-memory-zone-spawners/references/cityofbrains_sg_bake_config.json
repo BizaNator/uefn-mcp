@@ -1,0 +1,202 @@
+{
+ "_comment": "CityOfBrains values (2026-10-17) for sg_bake.py configure_from_file. Example only; out_dir is a placeholder. Subclass spawner: /CityOfBrains/_Verse.Verse-Scripts-StoreSystem-aweshucks_zone_spawner with copy_fields {aweshucks_station_component: {StoreId: storeId}}.",
+ "mount": "/CityOfBrains",
+ "map": "/CityOfBrains/CityOfBrains",
+ "out_dir": "C:/temp/sg_bake/manifests",
+ "group_parts": [
+  [
+   "_Body$",
+   "shell"
+  ],
+  [
+   "_Roof",
+   "shell"
+  ],
+  [
+   "_Floor",
+   "shell"
+  ],
+  [
+   "^BuildingKit_Exterior$",
+   "shell"
+  ],
+  [
+   "_FrontDetails$",
+   "shell"
+  ],
+  [
+   "^Dormer",
+   "shell"
+  ],
+  [
+   "^GableRoof",
+   "shell"
+  ],
+  [
+   "^BuildingKit_Dressing$",
+   "shell"
+  ],
+  [
+   "^LAPH_",
+   "shell"
+  ],
+  [
+   "^YardSet",
+   "shell"
+  ],
+  [
+   "^MailSet",
+   "shell"
+  ],
+  [
+   "^CurbSet",
+   "shell"
+  ],
+  [
+   "^Backyard$",
+   "shell"
+  ]
+ ],
+ "default_part": "interior",
+ "body_colour": {
+  "component": "house_body_colour_component",
+  "field": "BodyColour",
+  "mi_parent": "/CityOfBrains/CityKits/Buildings/HouseKit/Materials/MI_House_Body_CT01",
+  "mi_folder": "/CityOfBrains/CityKits/Buildings/HouseKit/Materials",
+  "mi_prefix": "MI_House_Body_",
+  "param": "BaseColor_Tint",
+  "tile_mesh": "SM_COB_WallTile_1x1_v04",
+  "tile_group_suffix": "_Body"
+ },
+ "spawner_class": "/CityOfBrains/_Verse.Verse-Scripts-DatalayerSystem-sg_zone_spawner",
+ "spawn_kinds": {
+  "PF_Shop_SHOP_Town_RisingDoughBakery_C": "ShopRisingDoughBakery",
+  "PF_Shop_SHOP_Town_LanesEndHardware_C": "ShopLanesEndHardware",
+  "PF_Shop_SHOP_Town_PTABakeSaleHut_C": "ShopPTABakeSaleHut",
+  "PF_Shop_SHOP_Town_ChemicoCreditUnion_C": "ShopChemicoCreditUnion",
+  "PF_Shop_SHOP_Town_SunnyDaysToyChest_C": "ShopSunnyDaysToyChest",
+  "PF_Shop_SHOP_NorthSide_BrainDeadTVShowroom_C": "ShopBrainDeadTVShowroom",
+  "PF_Shop_SHOP_NorthSide_RewiredVaultFab_C": "ShopRewiredVaultFab",
+  "PF_Shop_SHOP_NorthSide_BearsDenSporting_C": "ShopBearsDenSporting",
+  "PF_Shop_SHOP_NorthSide_PagerParadise_C": "ShopPagerParadise",
+  "PF_Shop_SHOP_NorthSide_FloppyDiskExchange_C": "ShopFloppyDiskExchange",
+  "PF_House_Family_C": "HouseFamily",
+  "PF_House_Compact_C": "HouseCompact",
+  "PF_SecGate_TunnelWalk_C": "SecGateTunnelWalk",
+  "PF_SecGate_TunnelRoad_C": "SecGateTunnelRoad",
+  "PF_W1_TrashCan_S_C": "W1TrashCanS",
+  "PF_W1_TrashCan_L_C": "W1TrashCanL",
+  "PF_W1_Dumpster_C": "W1Dumpster",
+  "PF_W1_Grill_Kettle_C": "W1GrillKettle",
+  "PF_W1_Smoker_Offset_C": "W1SmokerOffset",
+  "PF_COB_IO_WasherFront_SG_R01_C": "WasherFront",
+  "PF_BOLTerm_C": "BOLTerm",
+  "PF_TV_C": "TV",
+  "PF_TV_Wall_C": "TVWall",
+  "PF_TV_Rolling_C": "TVRolling",
+  "PF_ATM_C": "ATM",
+  "PF_GaryVan_Corridor_Greybox_R01_C": "GaryVanCorridor",
+  "PF_SL_City_C": "StreetLightCity",
+  "PF_AWS_Station_C": "AwsStation",
+  "PF_SIGN_street_3_C": "SignStreet3",
+  "PF_FLAGS_northside_C": "FlagsNorthside",
+  "PF_FLAGS_westside_2_C": "FlagsWestside2",
+  "PF_FLAGS_westside_C": "FlagsWestside",
+  "PF_SIGN_gantry_d0_south_C": "SignGantryD0South",
+  "PF_SIGN_gantry_d1_loop_C": "SignGantryD1Loop",
+  "PF_SIGN_gantry_d1_south_C": "SignGantryD1South",
+  "PF_SIGN_mig_ground_pair_C": "SignMigGroundPair",
+  "PF_SIGN_mig_roof_C": "SignMigRoof",
+  "PF_SIGN_mig_rooftop_pole_C": "SignMigRooftopPole",
+  "PF_SIGN_mig_rusty_pole_C": "SignMigRustyPole",
+  "PF_SIGN_sign_d0_south_C": "SignD0South",
+  "PF_SIGN_sign_d1_south_C": "SignD1South",
+  "PF_ITEM_Corndog_C": "ItemCorndog",
+  "PF_ITEM_ChopyCrowbar_C": "ItemChopyCrowbar",
+  "PF_ITEM_BrainfreeezeSlush_C": "ItemBrainfreeezeSlush",
+  "PF_ITEM_SixPack_C": "ItemSixPack",
+  "PF_ITEM_NeuroSixShooter_C": "ItemNeuroSixShooter",
+  "PF_ITEM_NeuroFlashlight_C": "ItemNeuroFlashlight",
+  "PF_ITEM_Megaphone_C": "ItemMegaphone",
+  "PF_ITEM_FireExtinguisher_C": "ItemFireExtinguisher",
+  "PF_ITEM_CampingLantern_C": "ItemCampingLantern",
+  "PF_ITEM_BusPass_C": "ItemBusPass",
+  "PF_ITEM_BunLance_C": "ItemBunLance",
+  "PF_ITEM_RoadFlare_C": "ItemRoadFlare",
+  "PF_ITEM_BrainfreeezeBlaster_C": "ItemBrainfreeezeBlaster",
+  "PF_ITEM_BrainFloss_C": "ItemBrainFloss",
+  "PF_ITEM_AntennaKit_C": "ItemAntennaKit",
+  "PF_BusStop_central_east_C": "BusStopCentralEast",
+  "PF_BusStop_central_west_C": "BusStopCentralWest",
+  "PF_BusStop_south_market_C": "BusStopSouthMarket",
+  "PF_BusStop_town_center_C": "BusStopTownCenter",
+  "PF_BusStop_town_west_C": "BusStopTownWest",
+  "PF_Shop_SHOP_Town_PicketFenceFlorist_C": "ShopPicketFenceFlorist",
+  "PF_Shop_SHOP_Town_MemoryLanePharmacy_C": "ShopMemoryLanePharmacy"
+ },
+ "controller": "/CityOfBrains/CityOfBrains.CityOfBrains:PersistentLevel.VerseDevice_C_UAID_107C614F0F2E90BC02_2118361286",
+ "controller_subobject": "Verse-Scripts-DatalayerSystem-datalayer_controller_0",
+ "zone_order": [
+  [
+   "Town_Main",
+   "ZoneTown"
+  ],
+  [
+   "City_Central",
+   "ZoneCentral"
+  ],
+  [
+   "City_NorthSide",
+   "ZoneNorthSide"
+  ],
+  [
+   "City_WestSide",
+   "ZoneWestSide"
+  ],
+  [
+   "City_SouthSide",
+   "ZoneSouthSide"
+  ],
+  [
+   "City_EastSide",
+   "ZoneEastSide"
+  ],
+  [
+   "City_Main",
+   "ZoneCity"
+  ]
+ ],
+ "zone_fallback": "Always",
+ "house_types": {
+  "PF_House_Compact_C": [
+   "Compact",
+   "HouseCompact"
+  ],
+  "PF_House_Family_C": [
+   "Family",
+   "HouseFamily"
+  ],
+  "PF_House_Large_C": [
+   "Large",
+   "HouseLarge"
+  ],
+  "PF_House_ApartmentOneBed_C": [
+   "ApartmentOneBed",
+   "HouseApartmentOneBed"
+  ]
+ },
+ "door": {
+  "bp": "/CityOfBrains/CityKits/Buildings/HouseKit/Props/CP_HouseKit_FrontDoor_HalfGlass",
+  "wall_mesh": "SM_BK_Wall_Door_512",
+  "leaf_mesh": "SM_BK4_Door_HalfGlass"
+ },
+ "volume_class": "/CRD_Volume/Device_Volume.Device_Volume_C",
+ "volume_exclude_regex": "(Backyard|YardSet|MailSet|CurbSet)",
+ "floor_group_token": "_Floor",
+ "interior_device": {
+  "subobject": "Verse-Scripts-DatalayerSystem-building_interior_device_0",
+  "volume_field": "__verse_0x34874C7C_Volume",
+  "spawn_pads_field": "__verse_0x28810B22_SpawnPads",
+  "pad_class": "/CRD_PlayerSpawn/_Verse.player_spawner_device"
+ }
+}
