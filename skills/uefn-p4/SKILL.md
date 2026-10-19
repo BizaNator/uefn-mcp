@@ -12,3 +12,5 @@ Call hosted MCP tools `list_skills` / `get_skill('uefn-p4')` for the full playbo
 Hosted tools ride on this same stdio process: `call_hosted_mcp` with `tool` `list_skills` or `get_skill` (same OAuth surface as `search_hosted_kb`). Do not add a second `mcpServers` entry for uefnmcp.com.
 
 Read-only local wrappers: `p4` (`info`, `opened`, `where`, `sync-preview` = `p4 sync -n`, `status`). Submit stays human-gated.
+
+**Unreal Revision Control check-in fails with "rehashing commit: The system cannot find the file specified"** (missing `__ExternalActors__` files; unconfirmed community fix): close UEFN, back up the project, **move** the `.lore` (or `.urc`) folder out of the project as a backup (never delete it), reopen and retry. Details: `get_skill('uefn-p4')`.

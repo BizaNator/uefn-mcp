@@ -19,4 +19,4 @@ Hosted tools ride on this same stdio process: `call_hosted_mcp` with `tool` `lis
 
 **Which tool for which job:** `get_skill('uefn-tool-contracts')`.
 
-**UEFN crashes ~1 s after a SUCCESS `BuildAll` sent through Epic's MCP:** Epic FORT-1174293 (Unconfirmed), not a compile or connection failure. Details: `get_skill('epic-valkyrie-mcp')`.
+**UEFN crashes ~1 s after a SUCCESS `BuildAll` sent through Epic's MCP:** Epic FORT-1174293 (Needs Triage), not a compile or connection failure. Details: `get_skill('epic-valkyrie-mcp')`.
