@@ -22,3 +22,5 @@ powershell -NoProfile -ExecutionPolicy Bypass -File skills\uefn-epic-update-trou
 ```
 
 **42.40 session launch or publish fails:** a session launch stuck at the versioning stage, or redirector validation errors on publish, have an Epic workaround: close UEFN, delete `%LOCALAPPDATA%\UnrealEditorFortnite\Intermediate\ValkyrieUploadTemp`, restart UEFN. Fix planned for v43.00 (publish case). Details: `get_skill('uefn-epic-update-troubleshooting')`.
+
+**Pak error after the new Epic Games Launcher (FORT-1175043, Unconfirmed):** session launch shows a pak error, or UEFN crashes with `Corrupt pak index … pakChunkEarly-WindowsClient.pak`. Community workarounds: start Fortnite first, then launch the session; or uninstall the new launcher, use the old one and Verify. Never edit pak files. Details: `get_skill('uefn-epic-update-troubleshooting')`.

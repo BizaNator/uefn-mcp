@@ -21,4 +21,6 @@ Hosted tools ride on this same stdio process: `call_hosted_mcp` with `tool` `lis
 
 **42.40 VerseVM toggle (Session menu):** Verse Reload is off and Live Edit does not send Verse properties while it is On. Retest on BPVM before filing a bug.
 
-**Known issue (FORT-1174293, Unconfirmed):** a UEFN crash right after a SUCCESS `BuildAll` sent through Epic's MCP is not a Verse error. Do not rewrite code that compiled. Details: `get_skill('epic-valkyrie-mcp')`.
+**Known issue (FORT-1174293, Needs Triage):** a UEFN crash right after a SUCCESS `BuildAll` sent through Epic's MCP is not a Verse error. Do not rewrite code that compiled. Details: `get_skill('epic-valkyrie-mcp')`.
+
+**Known issue (no ticket yet):** a `collision_box` passed to `FindSweepHits` may sweep as a plane. Details: `get_skill('uefn-scene-building')`.

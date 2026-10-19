@@ -20,3 +20,7 @@ Siblings: `get_skill('uefn-itemization')` (SG custom items Beta v40.20), `get_sk
 **Known issue (FORT-1173017, Unconfirmed):** template weapon prefabs (assault rifle, pistol, shotgun) ghost or trail during ADS in published islands but look fine in edit sessions. No workaround known; test ADS in a published private version. Details: `get_skill('uefn-custom-weapons')`.
 
 Not `uefn-vcol-items` — that is MASK vertex-color CreativeProp convert.
+
+**Known issue (FORT-1175064, Unconfirmed):** a `fort_projectile_component` subclass's `OnImpactEvent` fires for static meshes, landscape and water but not for Scene Graph entities. Reporter's workaround: alive-after-impact time 0 and impact logic in `OnRemovingFromScene`. Details: `get_skill('uefn-custom-weapons')`.
+
+**Known issue (no ticket yet):** a `fort_item_ability_component` cooldown faked with an element's time resets when the player swaps off the item and back. Per-player Verse tracking is an untested idea. Details: `get_skill('uefn-held-items')`.
