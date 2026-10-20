@@ -23,4 +23,6 @@ Not `uefn-vcol-items` — that is MASK vertex-color CreativeProp convert.
 
 **Known issue (FORT-1175064, Unconfirmed):** a `fort_projectile_component` subclass's `OnImpactEvent` fires for static meshes, landscape and water but not for Scene Graph entities. Reporter's workaround: alive-after-impact time 0 and impact logic in `OnRemovingFromScene`. Details: `get_skill('uefn-custom-weapons')`.
 
-**Known issue (no ticket yet):** a `fort_item_ability_component` cooldown faked with an element's time resets when the player swaps off the item and back. Per-player Verse tracking is an untested idea. Details: `get_skill('uefn-held-items')`.
+**Known issue (no ticket yet):** a `fort_item_ability_component` cooldown faked with an element's time resets when the player swaps off the item and back. Per-player Verse tracking is an untested idea. Also (no ticket yet): two Scene Graph custom item prefabs on the base `item_component` merge into one inventory slot. Details: `get_skill('uefn-held-items')`.
+
+**Known issue (FORT-1175985, Needs Triage):** with the unarmed item equipped, the First Person Camera can end up behind the head, more in public versions than edit sessions. Details: `get_skill('uefn-custom-weapons')`.
