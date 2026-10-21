@@ -107,3 +107,5 @@ and world UI separately, including approach/leave, camera angle/distance,
 selection/confirmation, remapped keyboard/controller input, and actual Persona
 record/reply or FaceUI animation when relevant. Native pin validity, a build
 with zero errors, and a preview screenshot do not prove those runtime outcomes.
+
+**Known issue (FORT-1175586, Ready for QA):** renaming a Verse field in a UMG widget always fails with "name is already in use", even when the name is free. Pick final field names at creation. Details and an untested delete-and-re-add workaround: `get_skill('uefn-ui')`.
