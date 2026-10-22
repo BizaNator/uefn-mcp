@@ -14,3 +14,5 @@ Hosted tools ride on this same stdio process: `call_hosted_mcp` with `tool` `lis
 Object-typed `@editable` writes stay on this client: `bind_verse_editable_reference` / `inspect_verse_editable_reference`.
 
 **Known issue (FORT-1176314, Unconfirmed):** Guard Spawner guards with chrome weapons or the Unstable Bow lose the weapon on switch or upgrade. Details: `get_skill('uefn-level-scripting')`.
+
+**Known issues (42.40):** rubberbanding when a Movement Modulator activates after Player Movement Settings (FORT-1177511, Needs Triage; reporter's untested workaround: activate the modulator first), and a `health_powerup_device` ghost powerup that `Despawn()` cannot clear (FORT-1178096, Unconfirmed). Details: `get_skill('uefn-level-scripting')`.
