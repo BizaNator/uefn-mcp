@@ -309,7 +309,11 @@ To publish a picture of the level → `enable_toolset('scene')` then
 `share_screenshot` (viewport, or a local `.png` / `.jpg` / `.jpeg` / `.webp`
 up to 10 MB). The link is public to anyone who has it and expires.
 `delete_shared_screenshot` removes it. Same OAuth as `search_hosted_kb`.
-Do not put R2 or Cloudflare credentials on the client.
+Do not put R2 or Cloudflare credentials on the client. Always set `title`,
+`description`, and `tags`, and file the share (`project_id` = canonical
+project id, `gallery` = area/subject, `studio_gallery` for shared Studio
+projects). Organize with `list_shared_screenshots`, `update_shared_screenshot`,
+and `manage_screenshot_galleries` so the user does not have to.
 
 Before placing modular architecture (grid, piece sizes, galleries) → `get_skill('uefn-building')`, child of `get_skill('uefn-scene-building')`. Kits as Scene Graph entity trees (runtime assembly, per-entity materials, keyframed motion) → `get_skill('uefn-scene-graph-kits')`, also a child of `get_skill('uefn-scene-building')`. Scene Graph prefabs, scene events, and LUF transforms stay on `get_skill('uefn-scene-building')`. `uefn-level-scripting` is the sibling for programmatic level edits.
 Before inventing asset names or Content folder paths → `get_skill('uefn-asset-org')`.
