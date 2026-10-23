@@ -208,6 +208,26 @@ propose. Owners manage projects and skills at uefnmcp.com/portal/studio.
 This is not a submission to uefnmcp: generic fixes for every creator go
 through the public skill intake, and studio-private names or paths never do.
 
+How they show up natively:
+- **Skills.** At client start, when you're already signed in, the client writes
+  your studio and project skills into `~/.claude/skills` and `~/.codex/skills`
+  as `uefnmcp-studio-<studio>-<key>` / `uefnmcp-project-<project>-<key>`. Each
+  is labeled `[Studio: …]` or `[Project: …]`. It removes folders for skills
+  that were deleted or studios you left, and only touches folders it created.
+  The new skills load on the next agent session. Run `sync_studio_skills`
+  (or `npm run sync:studio-skills`) by hand. Settings:
+  `UEFNMCP_STUDIO_SKILL_TARGETS=claude,codex,<path>|none` and
+  `UEFNMCP_STUDIO_SKILL_SYNC=0`. Hosted-only clients get the same skills as MCP
+  prompts (`studio-<key>`) and resources.
+- **Editor panel.** Hosted `render_studio_skills` opens a browse, diff,
+  propose/publish, approve and rollback panel where MCP Apps render.
+- **Studio tools.** `studio_skill_upsert kind=tool` with a JSON body defines a
+  simple tool. It maps typed params onto an allowlisted read-only hosted tool, a
+  studio skill, or a local inspect tool, and never runs code. Members whose
+  role meets `min_role` see it as `studio__<name>`, or can run it with
+  `studio_tool_run`. A `run_locally` reply means you call that local tool
+  yourself.
+
 > One-shot path: the workstation one-liner (`install.ps1`) fetches the repo + `npm install`
 > and writes `CONNECT.md` (paste-to-agent is the one-liner that points at it).
 > Passing `-ProjectPath` (or running `client\setup.ps1` — see

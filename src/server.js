@@ -94,6 +94,7 @@ import {
   reindexDigestsAfterCompile,
 } from './digest-db.js';
 import { searchHostedKb, callHostedMcp, hostedHintsForCompileErrors } from './hosted-mcp-client.js';
+import { syncStudioSkills } from './studio-skill-sync.js';
 import { COMPILE_CHECK_KINDS, COMPILE_CHECK_TIMEOUT_MS, projectRootFrom, runCompileCheck } from './compile-check.js';
 import { clientStatus } from './client-status.js';
 import { completeOnboarding } from './onboarding.js';
@@ -1870,6 +1871,23 @@ server.tool(
       ? Math.trunc(Number(timeout_ms))
       : isCompile ? COMPILE_CHECK_TIMEOUT_MS : undefined;
     const result = await callHostedMcp(tool, args || {}, timeoutMs ? { timeoutMs } : {});
+    return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }], isError: !result.ok };
+  }
+);
+
+server.tool(
+  'sync_studio_skills',
+  'CLIENT <- HOSTED: write your studio and project skills (studio_skill_sync) into the Claude Code (~/.claude/skills) and Codex (~/.codex/skills) skill folders as native skills named uefnmcp-studio-* / uefnmcp-project-*, labeled [Studio: ...] / [Project: ...]. Removes folders for skills that were deleted or studios you left. Only touches folders it created. Runs automatically at client start when signed in (UEFNMCP_STUDIO_SKILL_SYNC=0 disables). New skills load on the next agent session.',
+  {
+    dry_run: z.boolean().optional().describe('Report what would change without writing'),
+    org_id: z.string().optional().describe('Studio org id; default is the studio that owns the open project'),
+  },
+  async ({ dry_run, org_id }) => {
+    const result = await syncStudioSkills({
+      callHosted: (tool, args) => callHostedMcp(tool, args, { timeoutMs: 30_000 }),
+      dryRun: Boolean(dry_run),
+      orgId: org_id,
+    });
     return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }], isError: !result.ok };
   }
 );
