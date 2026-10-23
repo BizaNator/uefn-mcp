@@ -184,6 +184,20 @@ const server = new McpServer(
   },
   {
     instructions: `
+PRODUCTION DEFAULTS: For authorized island work, load the hosted
+get_skill('uefn-production-workflow') once per work session; for environment
+placement/polish load get_skill('uefn-environment-dressing'). Build dense,
+themed, readable spaces with ground cover, surface detail, furnishings,
+lighting and player activity appropriate to the area. Batch changes: editor
+observation first; playtest only on request or at a milestone for a specific
+runtime-only behavior. Memory calculations belong to requested runs, major
+milestones or substantial Verse/Scene Graph/tag/DataLayer/reference changes,
+not every edit. Use share_screenshot for actual result images and the existing
+Thought/canvas publisher for visible updates. Continue useful authorized work
+through blockers without duplicate operations; ongoing goals permit further
+in-domain improvements, never overriding explicit pauses or foreign ownership.
+These are guidance, not runtime enforcement or a new scheduler.
+
 uefn-mcp drives a LIVE UEFN editor (stdio, this machine). A small always-on
 core stays listed (client_status, complete_onboarding, launch_editor, ping_editor, compile_project,
 search_digest / get_symbol, search_hosted_kb / call_hosted_mcp, place_device /

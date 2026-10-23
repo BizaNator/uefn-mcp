@@ -113,6 +113,8 @@ Computer-Use (`cu_*`) stays **CLIENT-only** — hosted MCP cannot drive a Window
 | `skills/uefn-lore` | HOSTED stub | `uefn-lore` |
 | `skills/uefn-concept-mode` | HOSTED stub | `uefn-concept-mode` |
 | `skills/uefn-multiplayer-state` | HOSTED stub | `uefn-multiplayer-state` |
+| `skills/uefn-production-workflow` | HOSTED stub | Continuous authorized production, milestone testing, blocker recovery and actual screenshot/Thought delivery. Loaded from MCP startup guidance. |
+| `skills/uefn-environment-dressing` | HOSTED stub | Detailed themed environment checklist: ground, floors, walls, furnishings, streets, foliage, lighting, sound and gameplay. Contextual density, not clutter. |
 | `skills/uefn-welcome` | HOSTED stub | `uefn-welcome` (first-run ask-once welcome) |
 | `skills/uefn-epic-update-troubleshooting` | HOSTED stub | `uefn-epic-update-troubleshooting` (CLIENT tool: `epic_update_state`; script `Get-EpicUpdateState.ps1`) |
 | `skills/verse-dependency-audit` | HOSTED stub | `verse-dependency-audit` (CLIENT `graph` toolset: `verse_graph_*`; local parse, nothing uploaded) |
