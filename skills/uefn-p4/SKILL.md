@@ -13,4 +13,4 @@ Hosted tools ride on this same stdio process: `call_hosted_mcp` with `tool` `lis
 
 Read-only local wrappers: `p4` (`info`, `opened`, `where`, `sync-preview` = `p4 sync -n`, `status`). Submit stays human-gated.
 
-**Unreal Revision Control check-in fails with "rehashing commit: The system cannot find the file specified"** (missing `__ExternalActors__` files; unconfirmed community fix): close UEFN, back up the project, **move** the `.lore` (or `.urc`) folder out of the project as a backup (never delete it), reopen and retry. Details: `get_skill('uefn-p4')`.
+**Unreal Revision Control check-in fails with "rehashing commit: The system cannot find the file specified"** (missing `__ExternalActors__` files; unconfirmed community fix): close UEFN, back up the project, **move** the `.lore` (or `.urc`) folder out of the project as a backup (never delete it), reopen and retry. Also reported with "Multiple nodes have identical name" folders; the fix is unconfirmed there too. Details: `get_skill('uefn-p4')`.

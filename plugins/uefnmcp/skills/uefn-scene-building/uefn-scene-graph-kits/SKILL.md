@@ -16,3 +16,5 @@ Call hosted MCP tools `list_skills` / `get_skill('uefn-scene-graph-kits')` for t
 Hosted tools ride on this same stdio process: `call_hosted_mcp` with `tool` `list_skills` or `get_skill` (same OAuth surface as `search_hosted_kb`). Do not add a second `mcpServers` entry for uefnmcp.com.
 
 Client tools: confirm generated slot and parameter names with `search_digest` / `get_symbol` (project Assets digest) before writing Verse; author entities and prefabs from a spec with `author_scene_graph_entities` (local skill `skills/scene-graph-author`; it has no material serializer); check snippets with `compile_check` before `compile_project`.
+
+**Known issue (no ticket yet):** a far `mesh_component` reached by vehicle can stay disabled (no mesh, no collision) and `Enable()` does not restore it. Details: `get_skill('uefn-scene-graph-kits')`.
