@@ -477,3 +477,12 @@ skills/                  client agent skills only
 - Run `p4 submit` from the agent — submit stays human-gated. Read-only local
   wrappers (`info`, `opened`, `where`, `sync -n`, `status`) are fine; playbook
   is `get_skill('uefn-p4')`.
+
+## Production guidance
+
+For authorized island production, load hosted `uefn-production-workflow` once
+per work session and `uefn-environment-dressing` for environment placement.
+The first covers continuous in-domain follow-through, milestone-based testing
+and actual screenshot delivery; the second supplies a detailed dressing menu.
+Use existing owner goals and pauses. These are guidance, not a timer or an
+automatic goal-resume mechanism. See the matching stubs under `skills/`.

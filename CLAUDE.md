@@ -100,3 +100,12 @@ Hosted stubs (`call_hosted_mcp` `list_skills` / `get_skill('<folder>')`):
 - [skills/uefn-audio/uefn-audio-sync](skills/uefn-audio/uefn-audio-sync/SKILL.md) — audio sync (`get_skill('uefn-audio-sync')`; playbook only)
 - [skills/uefn-audio/uefn-audio-optimize](skills/uefn-audio/uefn-audio-optimize/SKILL.md) — shrink imported audio and measure LUFS (`get_skill('uefn-audio-optimize')`; `optimize_audio`, `measure_audio_loudness`)
 - [skills/uefn-audio/uefn-audio-midi](skills/uefn-audio/uefn-audio-midi/SKILL.md) — audio to MIDI (`get_skill('uefn-audio-midi')`; `audio_to_midi`)
+
+## Production guidance
+
+For authorized island production, load hosted `uefn-production-workflow` once
+per work session and `uefn-environment-dressing` for environment placement.
+The first covers continuous in-domain follow-through, milestone-based testing
+and actual screenshot delivery; the second supplies a detailed dressing menu.
+Use existing owner goals and pauses. These are guidance, not a timer or an
+automatic goal-resume mechanism. See the matching stubs under `skills/`.
