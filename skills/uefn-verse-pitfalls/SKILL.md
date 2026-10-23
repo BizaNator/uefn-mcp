@@ -26,3 +26,5 @@ Hosted tools ride on this same stdio process: `call_hosted_mcp` with `tool` `lis
 **Known issue (no ticket yet):** a `collision_box` passed to `FindSweepHits` may sweep as a plane. Details: `get_skill('uefn-scene-building')`.
 
 **Known issue (no ticket yet):** setting a device on an `@editable` optional device field (e.g. `?movement_modulator_device = false`) can crash UEFN about 1 in 10 times. Prefer a non-optional field with a default instance (reporter's workaround, untested). Details: `get_skill('uefn-verse-pitfalls')`.
+
+**Known issue (no ticket yet, frequent):** after a compile that changes a placed device's class or base class, UEFN can show a "missing Verse classes" dialog. The placed instances are stale, not gone. Never save; reload the `__ExternalActors__` packages with `reload_packages(..., ASSUME_POSITIVE)` and confirm nothing is dirty. Details: `get_skill('uefn-verse-pitfalls')`.
