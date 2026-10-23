@@ -18,6 +18,7 @@ import { homedir } from 'os';
 import { join, resolve, sep } from 'path';
 
 export const MARKER = '.uefnmcp-studio.json';
+export const DESCRIPTION_MAX = 500; // Codex 500, Claude Code 1024
 export const DIR_RE = /^uefnmcp-(studio|project)-[a-z0-9-]{1,56}$/;
 
 /** Default skill roots. UEFNMCP_STUDIO_SKILL_TARGETS=claude,codex,<abs path> overrides. */
@@ -47,7 +48,7 @@ export function renderSkillMd(entry, manifest) {
   return [
     '---',
     `name: ${entry.dir}`,
-    `description: ${yamlString(entry.description || `[${entry.label}] ${entry.title || entry.key}`)}`,
+    `description: ${yamlString(String(entry.description || `[${entry.label}] ${entry.title || entry.key}`).replace(/[\r\n]+/g, ' ').trim().slice(0, DESCRIPTION_MAX))}`,
     '---',
     '',
     `> ${preamble}`,
@@ -82,6 +83,7 @@ export function planSync(manifest, existing) {
   for (const s of manifest.skills || []) if (DIR_RE.test(String(s.dir || ''))) wanted.set(s.dir, s);
   const revoked = new Set(manifest.revoked_orgs || []);
   const write = [], keep = [], conflicts = [], remove = [];
+  const dropped = (manifest.skills || []).filter((s) => !DIR_RE.test(String(s.dir || ''))).map((s) => ({ key: s.key, scope: s.scope, dir: s.dir, reason: 'unsafe folder name' }));
   for (const [dir, s] of wanted) {
     const have = byDir.get(dir);
     if (have && !have.marker) { conflicts.push(dir); continue; }
@@ -93,7 +95,7 @@ export function planSync(manifest, existing) {
     if (!e.marker || wanted.has(e.dir)) continue;
     if (e.marker.org_id === manifest.org_id || revoked.has(e.marker.org_id)) remove.push(e.dir);
   }
-  return { write, keep, remove, conflicts };
+  return { write, keep, remove, conflicts, dropped };
 }
 
 function safeChild(root, dir) {
@@ -136,20 +138,33 @@ export async function syncStudioSkills({ callHosted, targets = resolveTargets(),
   if (!targets.length) return { ok: true, skipped: 'no targets (UEFNMCP_STUDIO_SKILL_TARGETS=none)' };
   const known = new Set();
   for (const t of targets) for (const e of scanRoot(t.root)) if (e.marker?.org_id) known.add(e.marker.org_id);
-  const hosted = await callHosted('studio_skill_sync', { known_orgs: [...known], ...(orgId ? { org_id: orgId } : {}) });
-  const { manifest, error, hint } = manifestFromHosted(hosted);
-  if (!manifest) return { ok: false, error, hint };
-  const report = [];
-  for (const t of targets) {
-    const plan = planSync(manifest, scanRoot(t.root));
-    applyPlan(t.root, plan, manifest, { dryRun });
-    report.push({ client: t.client, root: t.root, written: plan.write.map((s) => s.dir), unchanged: plan.keep.length, removed: plan.remove, conflicts: plan.conflicts });
+  const first = manifestFromHosted(await callHosted('studio_skill_sync', { known_orgs: [...known], ...(orgId ? { org_id: orgId } : {}) }));
+  if (!first.manifest) return { ok: false, error: first.error, hint: first.hint };
+  // Every studio the user belongs to, not only the default one (unless one was asked for).
+  const manifests = [first.manifest];
+  const errors = [];
+  if (!orgId) {
+    for (const o of first.manifest.member_orgs || []) {
+      if (!o?.org_id || o.org_id === first.manifest.org_id) continue;
+      const r = manifestFromHosted(await callHosted('studio_skill_sync', { org_id: o.org_id, known_orgs: [...known] }));
+      if (r.manifest) manifests.push(r.manifest); else errors.push({ org_id: o.org_id, error: r.error });
+    }
+  }
+  const studios = [];
+  for (const manifest of manifests) {
+    const report = [];
+    for (const t of targets) {
+      const plan = planSync(manifest, scanRoot(t.root));
+      applyPlan(t.root, plan, manifest, { dryRun });
+      report.push({ client: t.client, root: t.root, written: plan.write.map((s) => s.dir), unchanged: plan.keep.length, removed: plan.remove, conflicts: plan.conflicts, dropped: plan.dropped });
+    }
+    studios.push({ studio: manifest.studio, org_id: manifest.org_id, role: manifest.role,
+      project: manifest.project?.display_name || null, skills: manifest.skills.length,
+      studio_tools: (manifest.tools || []).map((x) => x.name), targets: report });
   }
   return {
-    ok: true, dry_run: dryRun, studio: manifest.studio, org_id: manifest.org_id, role: manifest.role,
-    project: manifest.project?.display_name || null, skills: manifest.skills.length,
-    studio_tools: (manifest.tools || []).map((x) => x.name), targets: report,
-    note: 'Claude Code and Codex pick up new skill folders on the next session (or /skills reload). Studio tools come from the hosted MCP tools/list as studio__<name>.',
+    ok: true, dry_run: dryRun, ...studios[0], studios, errors,
+    note: 'Claude Code and Codex pick up new skill folders on the next session (or /skills reload). Studio tools come from the hosted MCP tools/list as studio__<name>. Only published versions sync; proposals never do.',
   };
 }
 
@@ -163,8 +178,10 @@ export async function startupStudioSkillSync({ env = process.env, signedIn, call
   try {
     const r = await syncStudioSkills({ callHosted });
     if (r.ok && r.targets) {
-      const n = r.targets.reduce((a, t) => a + t.written.length + t.removed.length, 0);
-      if (n) log(`uefn-mcp: studio skills synced (${r.studio}): ${r.targets.map((t) => `${t.client} +${t.written.length} -${t.removed.length}`).join(', ')}`);
+      for (const st of r.studios || []) {
+        const n = st.targets.reduce((a, t) => a + t.written.length + t.removed.length + t.dropped.length, 0);
+        if (n) log(`uefn-mcp: studio skills synced (${st.studio}): ${st.targets.map((t) => `${t.client} +${t.written.length} -${t.removed.length}${t.dropped.length ? ` dropped ${t.dropped.length}` : ''}`).join(', ')}`);
+      }
     }
     return r;
   } catch (err) {

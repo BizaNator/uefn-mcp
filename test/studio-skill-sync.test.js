@@ -50,7 +50,11 @@ describe('studio skill sync', () => {
 
   it('rejects unsafe folder names from the server', () => {
     const m = manifest({ skills: [{ ...manifest().skills[0], dir: '../../evil' }] });
-    assert.equal(planSync(m, []).write.length, 0);
+    const plan = planSync(m, []);
+    assert.equal(plan.write.length, 0);
+    assert.deepEqual(plan.dropped, [{ key: 'naming', scope: 'studio', dir: '../../evil', reason: 'unsafe folder name' }]);
+    const md = renderSkillMd({ ...m.skills[0], description: 'd'.repeat(900) }, m);
+    assert.ok(md.split('\n')[2].length <= 'description: '.length + 502);
   });
 
   it('end to end: writes both targets, then removes on revoke, keeping user folders', async () => {
@@ -76,6 +80,19 @@ describe('studio skill sync', () => {
     const r3 = await syncStudioSkills({ callHosted, targets });
     assert.equal(r3.targets[0].removed.length, 2);
     assert.deepEqual(scanRoot(targets[0].root).map((e) => e.dir), ['uefnmcp-handmade']);
+  });
+
+  it('syncs every studio the user belongs to', async () => {
+    const base = mkdtempSync(join(tmpdir(), 'ss-'));
+    const targets = [{ client: 'claude', root: join(base, 'c') }];
+    const second = { ...manifest(), org_id: 'org_dddddddddddddddd', studio: 'Second', skills: [{ ...manifest().skills[0], dir: 'uefnmcp-studio-second-naming' }] };
+    const first = manifest({ member_orgs: [{ org_id: 'org_aaaaaaaaaaaaaaaa' }, { org_id: second.org_id }] });
+    const seen = [];
+    const r = await syncStudioSkills({ targets, callHosted: async (_t, a) => { seen.push(a.org_id); return hostedOk(a.org_id === second.org_id ? second : first); } });
+    assert.deepEqual(seen, [undefined, second.org_id]);
+    assert.equal(r.studios.length, 2);
+    assert.ok(existsSync(join(base, 'c', 'uefnmcp-studio-second-naming', 'SKILL.md')));
+    assert.ok(existsSync(join(base, 'c', 'uefnmcp-studio-example-studio-naming', 'SKILL.md')));
   });
 
   it('dry run writes nothing; hosted errors surface', async () => {
