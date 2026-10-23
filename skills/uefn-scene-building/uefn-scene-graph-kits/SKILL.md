@@ -18,3 +18,5 @@ Hosted tools ride on this same stdio process: `call_hosted_mcp` with `tool` `lis
 Client tools: confirm generated slot and parameter names with `search_digest` / `get_symbol` (project Assets digest) before writing Verse; author entities and prefabs from a spec with `author_scene_graph_entities` (local skill `skills/scene-graph-author`; it has no material serializer); check snippets with `compile_check` before `compile_project`.
 
 **Known issue (no ticket yet):** a far `mesh_component` reached by vehicle can stay disabled (no mesh, no collision) and `Enable()` does not restore it. Details: `get_skill('uefn-scene-graph-kits')`.
+
+**Large runtime spawns:** never add a whole tree with one `AddEntities` call. Build it detached, then attach it through one session-wide budget: static pieces first in batches, logic entities whole and last. A one-frame spawn of ~115-entity interiors crashed an Xbox One S. Pattern and module: `get_skill('uefn-scene-graph-kits')`, "Large runtime spawns".
