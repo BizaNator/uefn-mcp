@@ -12,3 +12,5 @@ description: Tool cheat sheet — "what I want to do" mapped to the exact tool a
 Call hosted MCP tools `list_skills` / `get_skill('uefn-tool-contracts')` for the full table. Do not invent parallel flows.
 
 Hosted tools ride on this same stdio process: `call_hosted_mcp` with `tool` `list_skills` or `get_skill`. A missing tool means its toolset is off (`enable_toolset`) or its layer is not connected (`get_skill('uefn-mcp-connectivity')`).
+
+Project identity comes from the open `.uefnproject` (see `get_project_info.project_identity`); never type a project name. Studio/project skills: `studio_skill_*` / `studio_rules_*` via `call_hosted_mcp`.

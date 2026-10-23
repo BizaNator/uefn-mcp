@@ -189,6 +189,25 @@ verify rather than re-author:
 - `UEFN_LOG_DIR` / `FORTNITE_LOG_DIR` — usually leave unset; they default to
   `%LOCALAPPDATA%\UnrealEditorFortnite|FortniteGame\Saved\Logs`, correct on the editor host.
 
+- Project identity (no action needed): the client reads the `.uefnproject` under
+  `UEFN_PROJECT_PATH` and sends its id and name to hosted tools, so usage and
+  studio/project skills land on the right project. Optional, set by the person:
+  `UEFN_ISLAND_CODE` (the Creator Portal island code) and
+  `UEFN_PROJECT_DISPLAY_NAME` (the Creator Portal name). Agents never set or
+  invent these; `get_project_info` shows what was detected.
+
+## 3b. Studio and project skills (no PR to uefnmcp)
+Studios customise uefnmcp for their own pipelines with private, cloud-synced
+skills and rules. Through `call_hosted_mcp`: `studio_skill_list`,
+`studio_skill_get`, `studio_skill_upsert` (always `dry_run=true` first and show
+the diff), `studio_skill_delete`, `studio_skill_history`,
+`studio_skill_rollback`, `studio_rules_get`, `studio_rules_set`.
+`scope=studio` covers the whole studio, `scope=project` the open project. Every
+member's agents get them automatically. Owners and editors publish; viewers
+propose. Owners manage projects and skills at uefnmcp.com/portal/studio.
+This is not a submission to uefnmcp: generic fixes for every creator go
+through the public skill intake, and studio-private names or paths never do.
+
 > One-shot path: the workstation one-liner (`install.ps1`) fetches the repo + `npm install`
 > and writes `CONNECT.md` (paste-to-agent is the one-liner that points at it).
 > Passing `-ProjectPath` (or running `client\setup.ps1` — see

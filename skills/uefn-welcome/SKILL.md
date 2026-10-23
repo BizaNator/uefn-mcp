@@ -12,3 +12,5 @@ Call hosted MCP tools `list_skills` / `get_skill('uefn-welcome')` for the full p
 Hosted tools ride on this same stdio process: `call_hosted_mcp` with `tool` `list_skills` or `get_skill` (same OAuth surface as `search_hosted_kb`). Do not add a second `mcpServers` entry for uefnmcp.com.
 
 Ask once what they want to build. First action after that is always `call_hosted_mcp` `list_skills` then `get_skill('uefn-welcome')`. Then offer Studio Sync package/upload, Fab prepare (`enable_toolset('fab')` → `prepare_fab_source`), custom items via `get_skill('uefn-itemization')`, or just wire the editor. Then call `complete_onboarding`.
+
+Studio/project skills and rules: hosted `get_skill('uefn-welcome')` merges them in, labeled. Add or update them with `studio_skill_upsert` (dry_run first); they stay private to the studio and are not uefnmcp submissions.
