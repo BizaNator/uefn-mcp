@@ -16,6 +16,7 @@
 // search_hosted_kb / legacy `search` map to the hosted tool search_verse_kb.
 // call_hosted_mcp passes a hosted tool name through (aliases still remap).
 
+import { PROJECT_HEADER, projectHeaderValue } from './project-identity.js';
 import { currentCaller } from './request-context.js';
 import {
   hostedMcpOauthHint,
@@ -308,6 +309,9 @@ function mcpHeaders({ token, sessionId, protocolVersion, url } = {}) {
   if (token) headers.Authorization = `Bearer ${token}`;
   if (sessionId) headers['mcp-session-id'] = sessionId;
   if (protocolVersion) headers['mcp-protocol-version'] = protocolVersion;
+  // Canonical project from the open .uefnproject. Never an agent-typed name.
+  const project = projectHeaderValue();
+  if (project) headers[PROJECT_HEADER] = project;
   // Deliberately no Origin header. This is a native stdio client, not a
   // browser, so it has no origin to declare, and the hosted worker's
   // DNS-rebinding guard rejects one: sending Origin: https://uefnmcp.com

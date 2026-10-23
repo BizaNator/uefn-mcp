@@ -61,6 +61,7 @@ import { buildSpawnActorClass } from './spawn-actor-class.js';
 import { buildGetViewportCamera } from './get-viewport-camera.js';
 import { buildSetViewportCamera } from './set-viewport-camera.js';
 import { buildGetProjectInfo } from './get-project-info.js';
+import { currentProjectIdentity, noteEditorProjectInfo } from './project-identity.js';
 import { buildGetLevelInfo } from './get-level-info.js';
 import { buildPingEditor } from './ping-editor.js';
 import { buildSetActorProperties } from './set-actor-properties.js';
@@ -248,6 +249,12 @@ uefn-performance-audit, uefn-mcp-connectivity, uefn-tool-contracts,
 verse-change-workflow, verse-dependency-audit). Local install
 skills stay in this checkout (uefn-mcp-setup, uefn-digest-search,
 uefn-extend-tools). Do not invent parallel flows.
+Project name: never type one and never use your client name (uefn-mcp, a chat
+app, smoke) as one. This client reads the open .uefnproject and sends it to
+hosted tools; get_project_info shows project_identity. Studio/project skills
+and rules (studio_skill_* / studio_rules_* via call_hosted_mcp, dry_run first)
+are the studio's own private content, not uefnmcp submissions; a generic fix for
+every creator goes through the public skill intake instead.
 
 LOOKUP ORDER — call tools in this order; do NOT invent Verse APIs or playbooks
 from training data when hosted tools exist. Prefer list_toolsets before
@@ -818,9 +825,19 @@ server.tool(
 // Tool: get_project_info (read-only)
 server.tool(
   'get_project_info',
-  'Which island/project is open? Read-only name, folder, and current world from the live editor — proof UEFN is actually listening.',
+  'Which island/project is open? Read-only name, folder, and current world from the live editor — proof UEFN is actually listening. Also returns project_identity: the canonical project (from the .uefnproject) this client sends to hosted tools. Never invent or retype a project name.',
   {},
-  async () => runEditorTool(buildGetProjectInfo())
+  async () => {
+    try {
+      const out = await runEditorPython(buildGetProjectInfo(), { timeoutMs: 40_000 });
+      if (out.ok && out.result && typeof out.result === 'object') noteEditorProjectInfo(out.result);
+      const identity = currentProjectIdentity();
+      const body = out.ok ? { ...(out.result ?? out), project_identity: identity } : { ...out, project_identity: identity };
+      return { content: [{ type: 'text', text: JSON.stringify(body, null, 2) }], ...(out.ok ? {} : { isError: true }) };
+    } catch (err) {
+      return { content: [{ type: 'text', text: `Error: ${err.message}` }], isError: true };
+    }
+  }
 );
 
 // Tool: get_level_info (read-only)
