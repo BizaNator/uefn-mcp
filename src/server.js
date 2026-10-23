@@ -10,6 +10,10 @@ import {
   shareScreenshot,
   deleteSharedScreenshot,
   formatShareToolResult,
+  formatJsonToolResult,
+  listSharedScreenshots,
+  updateSharedScreenshot,
+  manageScreenshotGalleries,
   formatDeleteShareToolResult,
 } from './share-screenshot.js';
 import {
@@ -333,7 +337,13 @@ inventing Python:
   editor closed; live apply is not persisted; nothing saves assets. Local
   skill: skills/uefn-editor-settings.
 - To publish a picture of the level → enable_toolset('scene') then
-  share_screenshot (viewport, or a local .png/.jpg/.jpeg/.webp). The link is
+  share_screenshot (viewport, or a local .png/.jpg/.jpeg/.webp), or
+  take_screenshot share=true. Always set title, a one-line description, and
+  a few tags. File it: pass project_id (this island's canonical project id)
+  and/or gallery (area or subject; reuse a name from list_shared_screenshots,
+  create only when none fits). For a shared Studio project also set
+  studio_gallery. Organize later with update_shared_screenshot and
+  manage_screenshot_galleries instead of asking the user. The link is
   public to anyone who has it and expires. delete_shared_screenshot removes it.
   Same OAuth as search_hosted_kb. Do not put R2 or Cloudflare credentials on
   the client.
@@ -1372,25 +1382,38 @@ server.tool(
 // Tool: take_screenshot (viewport capture so an agent can SEE the level)
 server.tool(
   'take_screenshot',
-  'Snap a viewport shot of the island — see placed devices and layout the way the editor camera sees them. Requires UEFN open + the relay armed. Frame first with look_at or set_viewport_camera. Returns the image inline.',
+  'Snap a viewport shot of the island — see placed devices and layout the way the editor camera sees them. Requires UEFN open + the relay armed. Frame first with look_at or set_viewport_camera. Returns the image inline. share=true also publishes it (same as share_screenshot source=path on the capture) with title / description / tags / gallery; set those by default when sharing.',
   {
     width: z.number().optional().describe('Width px (default 1280)'),
     height: z.number().optional().describe('Height px (default 720)'),
     timeout: z.number().optional().describe('Seconds to wait for the render (default 20)'),
+    share: z.boolean().optional().describe('Also publish a public expiring link (hosted sign-in). Default false'),
+    title: z.string().optional().describe('Title for the share (share=true)'),
+    description: z.string().optional().describe('One or two sentences: what the shot shows and why. Set this by default'),
+    tags: z.array(z.string()).optional().describe('Up to 10 short lowercase tags (subject, area, feature, e.g. lighting, spawn, ui). Set these by default'),
+    gallery: z.string().optional().describe('Gallery to file into (area or subject). Created when missing. Prefer an existing name from list_shared_screenshots'),
+    project_id: z.string().optional().describe('Canonical project id of this island (same id Studio uses). Files into the project gallery when gallery is not set'),
+    project_name: z.string().optional().describe('Display name used if the project gallery has to be created'),
+    org_id: z.string().optional().describe('Studio org id for studio_gallery (omit = your personal studio)'),
+    studio_gallery: z.string().optional().describe('Also add to this studio-shared gallery for org_id/project_id (editor role or higher)'),
   },
-  async ({ width, height, timeout }) => {
+  async ({ width, height, timeout, share, ...meta }) => {
     try {
       const s = await takeScreenshot({
         width: width || 1280,
         height: height || 720,
         timeoutMs: (timeout || 20) * 1000,
       });
-      return {
-        content: [
-          { type: 'text', text: `Viewport screenshot ${s.width}x${s.height} (${s.bytes} bytes): ${s.path}` },
-          { type: 'image', data: s.base64, mimeType: 'image/png' },
-        ],
-      };
+      const content = [
+        { type: 'text', text: `Viewport screenshot ${s.width}x${s.height} (${s.bytes} bytes): ${s.path}` },
+        { type: 'image', data: s.base64, mimeType: 'image/png' },
+      ];
+      if (share === true) {
+        const shared = await shareScreenshot({ source: 'path', path: s.path, ...meta });
+        const formatted = formatShareToolResult(shared);
+        content.push(...formatted.content);
+      }
+      return { content };
     } catch (err) {
       return { content: [{ type: 'text', text: `Error: ${err.message}` }], isError: true };
     }
@@ -1406,21 +1429,78 @@ server.tool(
     path: z.string().optional().describe('Local .png, .jpg, .jpeg, or .webp when source is path. Must exist and be at most 10 MB'),
     width: z.number().optional().describe('Viewport width px (default 1280). Used only for source=viewport'),
     height: z.number().optional().describe('Viewport height px (default 720). Used only for source=viewport'),
-    title: z.string().optional().describe('Optional title stored with the public share'),
+    title: z.string().optional().describe('Short title stored with the public share. Set this by default'),
+    description: z.string().optional().describe('One or two sentences: what the shot shows and why. Set this by default'),
+    tags: z.array(z.string()).optional().describe('Up to 10 short lowercase tags (subject, area, feature, e.g. lighting, spawn, ui). Set these by default'),
+    gallery: z.string().optional().describe('Gallery to file into (area or subject). Created when missing. Prefer an existing name from list_shared_screenshots'),
+    project_id: z.string().optional().describe('Canonical project id of this island (same id Studio uses). Files into the project gallery when gallery is not set'),
+    project_name: z.string().optional().describe('Display name used if the project gallery has to be created'),
+    org_id: z.string().optional().describe('Studio org id for studio_gallery (omit = your personal studio)'),
+    studio_gallery: z.string().optional().describe('Also add to this studio-shared gallery for org_id/project_id (editor role or higher)'),
   },
   {
     readOnlyHint: false,
     destructiveHint: false,
     openWorldHint: true,
   },
-  async ({ source, path, width, height, title }) => {
+  async (args) => {
     try {
-      const result = await shareScreenshot({ source, path, width, height, title });
+      const result = await shareScreenshot(args);
       return formatShareToolResult(result);
     } catch (err) {
       return { content: [{ type: 'text', text: `Error: ${err.message}` }], isError: true };
     }
   },
+);
+
+// Tool: list_shared_screenshots (your shares, galleries, tags)
+server.tool(
+  'list_shared_screenshots',
+  'CLIENT: list your published screenshots (id, url, page_url, title, description, tags, gallery, expiry) plus your galleries and tag counts (GET /mcp-api/shares/mine on the hosted origin). Optional tag / gallery filter. Read-only, owner-scoped. Use it before filing a new share so you reuse an existing gallery name. enable_toolset(scene).',
+  {
+    tag: z.string().optional(),
+    gallery: z.string().optional().describe('Gallery name'),
+    gallery_id: z.string().optional(),
+    limit: z.number().optional().describe('Default 50, max 100'),
+  },
+  { readOnlyHint: true, destructiveHint: false, openWorldHint: true },
+  async (args) => formatJsonToolResult(await listSharedScreenshots(args), 'Your shared screenshots'),
+);
+
+// Tool: update_shared_screenshot (metadata on an existing share)
+server.tool(
+  'update_shared_screenshot',
+  'CLIENT: set title, description, tags, gallery, or project_id on one of your shares (PATCH /mcp-api/shares/:id). gallery is a name (created when missing); gallery="" takes it out of its gallery. tags replaces the list. Owner only. enable_toolset(scene).',
+  {
+    id: z.string().describe('Share id'),
+    title: z.string().optional(),
+    description: z.string().optional(),
+    tags: z.array(z.string()).optional(),
+    gallery: z.string().optional(),
+    gallery_id: z.string().optional(),
+    project_id: z.string().optional(),
+  },
+  { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+  async (args) => formatJsonToolResult(await updateSharedScreenshot(args), `Updated share ${args.id}`),
+);
+
+// Tool: manage_screenshot_galleries (personal or studio-shared)
+server.tool(
+  'manage_screenshot_galleries',
+  'CLIENT: manage screenshot galleries so the user does not have to. action=list|items|create|rename|delete|share|unshare|add|remove. add/remove take ids (max 50); moving = add to the new gallery; add with name (or project_id) creates the gallery when missing; delete keeps the images; share returns a public gallery link. scope=studio with org_id + project_id (canonical project id) works on galleries shared with Studio members: viewers read only, editors create/rename/add their own shares/remove what they added, owners delete and toggle the link. Personal scope is owner only. enable_toolset(scene).',
+  {
+    action: z.enum(['list', 'items', 'create', 'rename', 'delete', 'share', 'unshare', 'add', 'remove']),
+    scope: z.enum(['personal', 'studio']).optional(),
+    gallery_id: z.string().optional(),
+    name: z.string().optional(),
+    kind: z.enum(['project', 'area', 'subject', 'other']).optional(),
+    ids: z.array(z.string()).optional(),
+    org_id: z.string().optional(),
+    project_id: z.string().optional(),
+    project_name: z.string().optional(),
+  },
+  { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
+  async (args) => formatJsonToolResult(await manageScreenshotGalleries(args), `Galleries: ${args.action}`),
 );
 
 // Tool: delete_shared_screenshot (removes a public share)

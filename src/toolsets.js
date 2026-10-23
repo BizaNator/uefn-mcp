@@ -140,6 +140,9 @@ export const TOOLSETS = Object.freeze([
       'save_asset',
       'take_screenshot',
       'share_screenshot',
+      'list_shared_screenshots',
+      'update_shared_screenshot',
+      'manage_screenshot_galleries',
       'delete_shared_screenshot',
     ],
     already_in_core: ['place_device', 'place_verse_device', 'place_prop', 'select_actors', 'get_selected_actors'],
@@ -155,7 +158,7 @@ export const TOOLSETS = Object.freeze([
       'uefn-custom-weapons',
     ],
     hosted_tools: ['list_skills', 'get_skill'],
-    notes: 'Hosted playbook: get_skill(uefn-scene-building) for Scene Graph prefabs, scene events, and LUF transforms; child get_skill(uefn-building) for the building grid, piece sizes, and galleries; child get_skill(uefn-scene-graph-kits) for kits as entity trees (runtime W x D x floors assembly, per-entity materials via MI_X{}, keyframed motion, entity budgets). Materials get_skill(uefn-materials); VCOL masks get_skill(uefn-vcol-items). author_scene_graph_entities (Scene Graph entities/prefab from a spec) also needs the Epic in-editor MCP; local skill skills/scene-graph-author. A material asset ref is not a serializer (plain JSON refPath is forwarded, untested live). share_screenshot / delete_shared_screenshot publish or remove a public expiring image link (hosted /mcp-api/shares, same OAuth as search_hosted_kb; no R2 credentials on the client).',
+    notes: 'Hosted playbook: get_skill(uefn-scene-building) for Scene Graph prefabs, scene events, and LUF transforms; child get_skill(uefn-building) for the building grid, piece sizes, and galleries; child get_skill(uefn-scene-graph-kits) for kits as entity trees (runtime W x D x floors assembly, per-entity materials via MI_X{}, keyframed motion, entity budgets). Materials get_skill(uefn-materials); VCOL masks get_skill(uefn-vcol-items). author_scene_graph_entities (Scene Graph entities/prefab from a spec) also needs the Epic in-editor MCP; local skill skills/scene-graph-author. A material asset ref is not a serializer (plain JSON refPath is forwarded, untested live). share_screenshot / delete_shared_screenshot publish or remove a public expiring image link (set title, description, tags; file by project_id / gallery); list_shared_screenshots, update_shared_screenshot, manage_screenshot_galleries organize shares and galleries (personal or scope=studio) (hosted /mcp-api/shares, same OAuth as search_hosted_kb; no R2 credentials on the client).',
     always_on: false,
   },
   {

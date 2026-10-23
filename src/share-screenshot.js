@@ -29,7 +29,7 @@ export function contentTypeForImagePath(filePath) {
 }
 
 /** Origin of HOSTED_MCP_URL (default https://uefnmcp.com/mcp) plus /mcp-api/shares. */
-export function sharesCollectionUrl(hostedUrl, { title, source } = {}) {
+export function sharesCollectionUrl(hostedUrl, { title, source, description, tags, gallery, project_id, project_name, org_id, studio_gallery } = {}) {
   const resolved = resolveHostedMcpUrl(hostedUrl);
   if (!hostedMcpConfigured(resolved)) return null;
   let origin;
@@ -43,7 +43,31 @@ export function sharesCollectionUrl(hostedUrl, { title, source } = {}) {
   const trimmed = title == null ? '' : String(title).trim();
   if (trimmed) url.searchParams.set('title', trimmed);
   if (source) url.searchParams.set('source', source);
+  const setText = (key, value) => {
+    const v = value == null ? '' : String(value).trim();
+    if (v) url.searchParams.set(key, v);
+  };
+  setText('description', description);
+  setText('gallery', gallery);
+  setText('project_id', project_id);
+  setText('project_name', project_name);
+  setText('org_id', org_id);
+  setText('studio_gallery', studio_gallery);
+  for (const tag of normalizeTagList(tags)) url.searchParams.append('tag', tag);
   return url.toString();
+}
+
+/** Array or comma string -> trimmed, non-empty strings (server lowercases and validates). */
+export function normalizeTagList(tags) {
+  if (tags == null || tags === '') return [];
+  const list = Array.isArray(tags) ? tags : String(tags).split(',');
+  return list.map((t) => String(t).trim()).filter(Boolean).slice(0, 10);
+}
+
+function sharesSubUrl(hostedUrl, sub) {
+  const collection = sharesCollectionUrl(hostedUrl);
+  if (!collection) return null;
+  return `${collection.split('?')[0]}/${sub}`;
 }
 
 export function shareResourceUrl(hostedUrl, id) {
@@ -233,6 +257,14 @@ function pickShare(body, fallback) {
     width: finiteNumber(body.width) ?? fallback.width,
     height: finiteNumber(body.height) ?? fallback.height,
     local_path: fallback.local_path,
+    page_url: body.page_url ? String(body.page_url) : null,
+    thumb_url: body.thumb_url ? String(body.thumb_url) : null,
+    title: body.title ?? null,
+    description: body.description ?? null,
+    tags: Array.isArray(body.tags) ? body.tags.map(String) : [],
+    gallery_id: body.gallery_id ?? null,
+    studio: body.studio ?? null,
+    studio_error: body.studio_error ?? null,
   };
 }
 
@@ -253,7 +285,17 @@ export async function shareScreenshot(input = {}, opts = {}) {
     : await loadPathImage(input.path);
   if (!image.ok) return image;
 
-  const endpoint = sharesCollectionUrl(opts.url, { title: input.title, source });
+  const endpoint = sharesCollectionUrl(opts.url, {
+    title: input.title,
+    source,
+    description: input.description,
+    tags: input.tags,
+    gallery: input.gallery,
+    project_id: input.project_id,
+    project_name: input.project_name,
+    org_id: input.org_id,
+    studio_gallery: input.studio_gallery,
+  });
   if (!endpoint) {
     return localError('hosted_disabled', 'Hosted MCP URL is not configured (HOSTED_MCP_URL).');
   }
@@ -307,6 +349,72 @@ export async function deleteSharedScreenshot(id, opts = {}) {
   return { ok: true, id: clean, status: res.status, body };
 }
 
+async function hostedJson(method, endpoint, payload, opts) {
+  if (!endpoint) return localError('hosted_disabled', 'Hosted MCP URL is not configured (HOSTED_MCP_URL).');
+  const auth = await hostedAuth(opts);
+  if (!auth.ok) return auth;
+  const posted = await hostedFetch(endpoint, {
+    method,
+    token: auth.token,
+    body: payload == null ? undefined : JSON.stringify(payload),
+    contentType: payload == null ? undefined : 'application/json',
+    fetchImpl: opts.fetchImpl,
+    timeoutMs: opts.timeoutMs,
+  });
+  if (!posted.ok) return posted;
+  const { res, body } = posted;
+  if (res.status < 200 || res.status >= 300) {
+    return { ok: false, status: res.status, error: parseErrorBody(res.status, body) };
+  }
+  return { ok: true, status: res.status, body };
+}
+
+/** GET /mcp-api/shares/mine — your shares (plus galleries and tag counts). Optional tag / gallery filter. */
+export async function listSharedScreenshots(input = {}, opts = {}) {
+  const base = sharesSubUrl(opts.url, 'mine');
+  if (!base) return hostedJson('GET', null, null, opts);
+  const url = new URL(base);
+  for (const key of ['tag', 'gallery', 'gallery_id', 'limit']) {
+    if (input[key] != null && String(input[key]).trim()) url.searchParams.set(key, String(input[key]).trim());
+  }
+  return hostedJson('GET', url.toString(), null, opts);
+}
+
+/** PATCH /mcp-api/shares/:id — title / description / tags / gallery / project_id on one of your shares. */
+export async function updateSharedScreenshot(input = {}, opts = {}) {
+  const id = normalizeShareId(input.id);
+  if (!id) return localError('bad_id', 'share id is required');
+  const patch = {};
+  for (const key of ['title', 'description', 'gallery', 'gallery_id', 'project_id']) {
+    if (input[key] !== undefined) patch[key] = input[key];
+  }
+  if (input.tags !== undefined) patch.tags = normalizeTagList(input.tags);
+  return hostedJson('PATCH', shareResourceUrl(opts.url, id), patch, opts);
+}
+
+export const GALLERY_TOOL_ACTIONS = Object.freeze(['list', 'items', 'create', 'rename', 'delete', 'share', 'unshare', 'add', 'remove']);
+
+/** POST /mcp-api/shares/galleries — personal or studio-scoped gallery management. */
+export async function manageScreenshotGalleries(input = {}, opts = {}) {
+  const action = String(input.action || 'list');
+  if (!GALLERY_TOOL_ACTIONS.includes(action)) {
+    return localError('bad_action', `action must be one of ${GALLERY_TOOL_ACTIONS.join(', ')}`);
+  }
+  const body = { action };
+  for (const key of ['scope', 'gallery_id', 'name', 'kind', 'org_id', 'project_id', 'project_name']) {
+    if (input[key] != null && input[key] !== '') body[key] = input[key];
+  }
+  if (Array.isArray(input.ids)) body.ids = input.ids.map(String);
+  return hostedJson('POST', sharesSubUrl(opts.url, 'galleries'), body, opts);
+}
+
+export function formatJsonToolResult(result, label) {
+  if (!result?.ok) {
+    return { content: [{ type: 'text', text: errorText(result) }], isError: true };
+  }
+  return { content: [{ type: 'text', text: `${label}\n${JSON.stringify(result.body ?? {})}` }] };
+}
+
 /** Tool content: one line with the public link, then the result object. No image bytes. */
 export function formatShareToolResult(result) {
   if (!result?.ok) {
@@ -320,7 +428,14 @@ export function formatShareToolResult(result) {
     height: result.height,
     local_path: result.local_path,
   };
-  const line = `Public link (anyone with this link can view it; it expires): ${result.url}`;
+  for (const key of ['page_url', 'title', 'description', 'gallery_id']) {
+    if (result[key] != null && result[key] !== '') payload[key] = result[key];
+  }
+  if (Array.isArray(result.tags) && result.tags.length) payload.tags = result.tags;
+  if (result.studio) payload.studio = result.studio;
+  if (result.studio_error) payload.studio_error = result.studio_error;
+  const shareLine = result.page_url ? `\nShare page (preview card for Discord / X / Reddit): ${result.page_url}` : '';
+  const line = `Public link (anyone with this link can view it; it expires): ${result.url}${shareLine}`;
   return { content: [{ type: 'text', text: `${line}\n${JSON.stringify(payload)}` }] };
 }
 
