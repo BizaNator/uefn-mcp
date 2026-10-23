@@ -21,3 +21,5 @@ Local Python 3.10+ stdlib scripts do not upload, control the editor, or delete c
 MCP: `enable_toolset('performance')`, then `build_performance_audit`; `dryRun` defaults true. It returns local paths/hashes and never contacts a server.
 
 Schema and hosted-adapter boundary: [PERFORMANCE_AUDIT_EXPORT_SCHEMA.md](references/PERFORMANCE_AUDIT_EXPORT_SCHEMA.md). Keep publish units, cooked bytes, profiler/snapshot bytes, Primitive Stats values, and timing durations separate. Missing families stay explicit `missing`; do not infer capture time from mtime without its label.
+
+**Known issue (no ticket yet):** UEFN's download size can read far below the Creator Portal's for the same private version; the Portal number is the publish gate. Details: `get_skill('uefn-performance-audit')`.

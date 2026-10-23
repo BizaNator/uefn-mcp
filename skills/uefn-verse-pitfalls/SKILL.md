@@ -19,7 +19,7 @@ Hosted tools ride on this same stdio process: `call_hosted_mcp` with `tool` `lis
 
 **42.40 abilities (out of Experimental):** abilities use entities instead of agents; `fort_ability_attach_socket` and `fort_target_query_affiliation` are enums; `fort_wedge_ability_target_query.CentralAngle` is now `Angle`, in radians. Ground each name with `get_verse_symbol` on 42.40. Details: `get_skill('uefn-verse-pitfalls')`.
 
-**42.40 VerseVM toggle (Session menu):** Verse Reload is off and Live Edit does not send Verse properties while it is On. Retest on BPVM before filing a bug.
+**42.40 VerseVM toggle (three-dot menu next to Launch Session → Use Verse VM):** Verse Reload is off and Live Edit does not send Verse properties while it is On. Retest on BPVM before filing a bug.
 
 **Known issue (FORT-1174293, Closed as Fixed Oct 21, 2026):** a UEFN crash right after a SUCCESS `BuildAll` sent through Epic's MCP is not a Verse error. Update UEFN; on an older build, do not rewrite code that compiled. Details: `get_skill('epic-valkyrie-mcp')`.
 
