@@ -53,7 +53,10 @@ Windows first-run: `irm https://uefnmcp.com/install.ps1 | iex` then one stdio
   `.png` / `.jpg` / `.jpeg` / `.webp` as a public link that anyone with it can
   open, and that expires. `delete_shared_screenshot` removes it. Auth is the
   same hosted OAuth / `uefn_sk_*` key as `search_hosted_kb`. Do not put R2 or
-  Cloudflare credentials on the client.
+  Cloudflare credentials on the client. Set `title` / `description` / `tags`
+  and file by `project_id` / `gallery` (`studio_gallery` on Studio projects);
+  `list_shared_screenshots`, `update_shared_screenshot`, and
+  `manage_screenshot_galleries` organize shares and galleries.
 
 ## Skills
 
