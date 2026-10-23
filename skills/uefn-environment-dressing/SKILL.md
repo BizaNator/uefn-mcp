@@ -6,7 +6,8 @@ description: Dress and finish themed UEFN interiors, terrain, streets and gamepl
 # UEFN environment dressing
 
 Call `call_hosted_mcp` with `tool=get_skill` and `arguments={"id":"uefn-environment-dressing"}`
-for the full maintained playbook. Discover it through `list_skills` on that same
+(hosted `get_skill('uefn-environment-dressing')`) for the full maintained playbook.
+Do not invent parallel flows. Discover it through `list_skills` on that same
 hosted connection. Do not add a second MCP server or copy the hosted playbook here.
 
 Read the relevant guidance once per work session; refresh it when instructions

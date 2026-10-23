@@ -7,7 +7,7 @@ description: "Audit and visualize UEFN memory, download size, and startup perfor
 
 **When to use:** publish memory, Project Size, Memory Snapshot, Spatial Profiler, Primitive Stats, or Timing Insights. Example project: `/ExampleProject`.
 
-Call hosted MCP `list_skills`, then `get_skill('uefn-performance-audit')` through `call_hosted_mcp` for the full playbook. Do not invent parallel flows.
+Production cadence: `get_skill('uefn-production-workflow')`; detailed dressing: `get_skill('uefn-environment-dressing')`. Call hosted MCP `list_skills`, then `get_skill('uefn-performance-audit')` through `call_hosted_mcp` for the full playbook. Do not invent parallel flows.
 
 Local Python 3.10+ stdlib scripts do not upload, control the editor, or delete content:
 
@@ -21,8 +21,3 @@ Local Python 3.10+ stdlib scripts do not upload, control the editor, or delete c
 MCP: `enable_toolset('performance')`, then `build_performance_audit`; `dryRun` defaults true. It returns local paths/hashes and never contacts a server.
 
 Schema and hosted-adapter boundary: [PERFORMANCE_AUDIT_EXPORT_SCHEMA.md](references/PERFORMANCE_AUDIT_EXPORT_SCHEMA.md). Keep publish units, cooked bytes, profiler/snapshot bytes, Primitive Stats values, and timing durations separate. Missing families stay explicit `missing`; do not infer capture time from mtime without its label.
-
-Production cadence and continuous follow-through: `get_skill('uefn-production-workflow')`.
-For themed interiors, ground cover, decals, foliage, lighting and player-facing
-detail: `get_skill('uefn-environment-dressing')`. Read relevant guidance once;
-use milestone tests rather than a playtest or memory run after every edit.

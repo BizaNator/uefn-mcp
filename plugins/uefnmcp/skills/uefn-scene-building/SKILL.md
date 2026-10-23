@@ -9,7 +9,7 @@ description: Build a UEFN lesson/tutorial scene in the live editor (place Fortni
 
 **Not for:** Fortnite building-grid metrics, piece sizes, and galleries (`get_skill('uefn-building')`). Programmatic level edits are the sibling `get_skill('uefn-level-scripting')`.
 
-Call hosted MCP tools `list_skills` / `get_skill('uefn-scene-building')` for the full playbook. Do not invent parallel flows.
+Production cadence: `get_skill('uefn-production-workflow')`; detailed dressing: `get_skill('uefn-environment-dressing')`. Call hosted MCP tools `list_skills` / `get_skill('uefn-scene-building')` for the full playbook. Do not invent parallel flows.
 
 Hosted tools ride on this same stdio process: `call_hosted_mcp` with `tool` `list_skills` or `get_skill` (same OAuth surface as `search_hosted_kb`). Do not add a second `mcpServers` entry for uefnmcp.com.
 
@@ -26,8 +26,3 @@ Before inventing SG custom items (Beta v40.20) → `get_skill('uefn-itemization'
 **Known issue:** Cooking `/ExampleProject` fails when many `.verse` files are staged (`candidate_handler_too_many_staged_files`). **Known issue (no ticket yet):** `FindSweepHits` with a `collision_box` volume has been reported to sweep a flat plane (Extents {25,25,25} along Up acts as if Left were 0); check it in the Chaos Visual Debugger with Draw Sweep Queries on.
 
 **42.30 camera (FORT-1164690, Ready for QA as of 2026-10-05):** A camera on a keyframed entity renders about one frame behind the mesh. Regression from 42.20. **42.30 OnReceive:** Scene Graph OnReceive on the client is ignored and logged (no crash). Rework any setup that depended on that client invocation. Inventory hop: `get_skill('uefn-inventory')`.
-
-Production cadence and continuous follow-through: `get_skill('uefn-production-workflow')`.
-For themed interiors, ground cover, decals, foliage, lighting and player-facing
-detail: `get_skill('uefn-environment-dressing')`. Read relevant guidance once;
-use milestone tests rather than a playtest or memory run after every edit.
