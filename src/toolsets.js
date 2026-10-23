@@ -221,7 +221,7 @@ export const TOOLSETS = Object.freeze([
     title: 'Hosted KB / playbooks',
     when_to_use:
       'How-to, skills, lore, corpus. search_hosted_kb / call_hosted_mcp are already in core. LOOKUP ORDER is still hosted-first for how-to.',
-    tools: [],
+    tools: ['sync_studio_skills'],
     already_in_core: ['search_hosted_kb', 'call_hosted_mcp'],
     hosted_skills: [
       'epic-valkyrie-mcp',

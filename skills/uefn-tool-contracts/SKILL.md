@@ -13,4 +13,4 @@ Call hosted MCP tools `list_skills` / `get_skill('uefn-tool-contracts')` for the
 
 Hosted tools ride on this same stdio process: `call_hosted_mcp` with `tool` `list_skills` or `get_skill`. A missing tool means its toolset is off (`enable_toolset`) or its layer is not connected (`get_skill('uefn-mcp-connectivity')`).
 
-Project identity comes from the open `.uefnproject` (see `get_project_info.project_identity`); never type a project name. Studio/project skills: `studio_skill_*` / `studio_rules_*` via `call_hosted_mcp`.
+Project identity comes from the open `.uefnproject` (see `get_project_info.project_identity`); never type a project name. Studio/project skills: `studio_skill_*` / `studio_rules_*` via `call_hosted_mcp`; they also load as native `uefnmcp-studio-*` / `uefnmcp-project-*` skills (`sync_studio_skills`) and studio tools appear as `studio__<name>`.

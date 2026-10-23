@@ -27,7 +27,8 @@
     "test:canary": "python client/test_canary_verdict.py",
     "test:bridge": "python client/test_cu_bridge.py",
     "relaunch": "powershell -NoProfile -ExecutionPolicy Bypass -File client/relaunch_editor.ps1",
-    "test:identity-pending": "node scripts/test-identity-pending.mjs"
+    "test:identity-pending": "node scripts/test-identity-pending.mjs",
+    "sync:studio-skills": "node scripts/sync-studio-skills.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.12.1"
