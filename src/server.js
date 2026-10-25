@@ -2,6 +2,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { getVerseErrors, getBuildStatus, getRuntimeErrors, getSessionDiagnostics } from './log-parser.js';
 import { getLogTail, PLAYTEST_LOG_SOURCES } from './get-log-tail.js';
+import { checkVerseFileBudget, DEFAULT_VERSE_FILE_BUDGET } from './verse-file-budget.js';
 import { watchBuild } from './build-watcher.js';
 import { VerseWorkflowClient } from './verse-workflow-client.js';
 import { runEditorPython } from './editor-python-client.js';
@@ -515,7 +516,7 @@ server.tool(
 // Tool: get_session_diagnostics
 server.tool(
   'get_session_diagnostics',
-  'Concurrent multi-source playtest triage. Reads the NEWEST file of every log source (UEFN editor, Fortnite client, local dedicated server if any, launcher, revision control, VSCode plugin) and returns categorized findings: Verse runtime, UEFNValidation / Unable-to-Play, session tracker, crashes, disconnects, GameThread hitches, plus per-source stale/age. likelyHang = bad hitches + disconnects with no Verse error. For a raw dump use get_log_tail. Cloud DS logs never land locally.',
+  'Concurrent multi-source playtest triage. Reads the NEWEST file of every log source (UEFN editor, Fortnite client, local dedicated server if any, launcher, revision control, VSCode plugin) and returns categorized findings: Verse runtime, UEFNValidation / Unable-to-Play, session tracker, crashes, disconnects, GameThread hitches, plus per-source stale/age. likelyHang = bad hitches + disconnects with no Verse error. A Launch Session candidate_handler_too_many_staged_files rejection is reported as launchFailure with its cause (too many staged .verse files) and the current check_verse_file_budget count. For a raw dump use get_log_tail. Cloud DS logs never land locally.',
   {
     tailLines: z.number().optional().describe('Lines to scan from the end of each log (default 20000)'),
     perCategory: z.number().optional().describe('Max matches returned per category per source (default 8)'),
@@ -531,6 +532,26 @@ server.tool(
         content: [{ type: 'text', text: `Error: ${err.message}` }],
         isError: true,
       };
+    }
+  }
+);
+
+// Tool: check_verse_file_budget (session toolset)
+server.tool(
+  'check_verse_file_budget',
+  `CLIENT: count the .verse files Launch Session will stage against the too-many-staged-files cap. Launch Session rejects a module with FlowStep_ResolveSessionCandidates(): ... failed validation with error: [candidate_handler_too_many_staged_files] when it stages too many .verse files (measured: 958 and 968 passed, 1,005 and 1,016 failed; cap between 969 and 987; Epic bug A2RV2O). It is not total files or assets. Counts *.verse under <island>/Content and <island>/Plugins/*/Content (excludes *.digest.verse, *.v, *.verse.old, Saved/, Intermediate/) and, when present, the staged copy in %LOCALAPPDATA%/UnrealEditorFortnite/Intermediate/ValkyrieUploadTemp/<module>/Content. Returns count, budget (default ${DEFAULT_VERSE_FILE_BUDGET}), status ok/warn/over, headroom and the 10 largest folders by .verse count. Read-only.`,
+  {
+    projectPath: z.string().optional().describe('Island folder or .uefnproject (default UEFN_PROJECT_PATH)'),
+    budget: z.number().int().min(1).optional().describe(`Budget in .verse files (default ${DEFAULT_VERSE_FILE_BUDGET}, a margin under the lowest observed failure)`),
+    module: z.string().optional().describe('Staged module id (the GUID in the Launch Session error / ValkyrieUploadTemp folder). Default: the module whose .uplugin FriendlyName matches the project'),
+    includeStaged: z.boolean().optional().describe('Also count the ValkyrieUploadTemp staged copy (default true)'),
+  },
+  async ({ projectPath, budget, module, includeStaged }) => {
+    try {
+      const result = await checkVerseFileBudget({ projectPath, budget, module, includeStaged: includeStaged !== false });
+      return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }], ...(result.ok === false ? { isError: true } : {}) };
+    } catch (err) {
+      return { content: [{ type: 'text', text: `Error: ${err.message}` }], isError: true };
     }
   }
 );

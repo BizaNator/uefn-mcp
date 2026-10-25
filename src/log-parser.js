@@ -3,6 +3,7 @@ import { CONFIG, SOURCES, resolveNewest, resolveNewestMeta, editorLogPath } from
 import { describeLogMeta } from './get-log-tail.js';
 import { parseVerseBuildLine, parseRuntimeErrorLine, deduplicateErrors } from './error-parser.js';
 import { resolveOwnEditorLog } from './log-identity.js';
+import { checkVerseFileBudget, findTooManyStagedFiles, TOO_MANY_STAGED_FILES, TOO_MANY_STAGED_EXPLANATION } from './verse-file-budget.js';
 
 const BUILD_START_RE = /GatherAllVersePackages\(\) took/;
 // HAZARD (pre-existing, unchanged here): `VerseBuild: SUCCESS -- Build complete.` is
@@ -24,7 +25,7 @@ const RUNTIME_ERROR_LINE_RE = /LogVerse:\s*(Error|Warning):/;
 // hitches/hangs (a server hang shows as the latter with no Verse error).
 const SIGNATURES = {
   verse: /LogVerse:\s*(Error|Warning):/,
-  validation: /UEFNValidation:\s*(Error|Warning):|Unable to [Pp]lay|Validation failed|FlowStep_RunLocalValidation\(\): Failed/,
+  validation: /UEFNValidation:\s*(Error|Warning):|Unable to [Pp]lay|Validation failed|FlowStep_RunLocalValidation\(\): Failed|FlowStep_ResolveSessionCandidates\(\):.*failed validation/,
   crash: /(Fatal error|Assertion failed|=== Critical error|Unhandled Exception|appError|EXCEPTION_ACCESS_VIOLATION|GPU Crash)/i,
   disconnect: /(Connection TIMED OUT|NetworkFailure|Failed to connect to beacon|LoadingNewContent - Initial failure|ServerConnectionLost|TravelFailure|PendingConnectionLost)/i,
   hitch: /(HITCHHUNTER: Hitch in GameThread of ([0-9.]+) ms|Hitch detected on gamethread \(frame hasn't finished for\s*([0-9.]+)ms)/i,
@@ -224,7 +225,7 @@ export function getRuntimeErrors() {
  * playtest fail to load." Hitches are summarized (they flood); everything else
  * returns the last few matches per source with attribution.
  */
-export async function getSessionDiagnostics({ tailLines = 20000, perCategory = 8 } = {}) {
+export async function getSessionDiagnostics({ tailLines = 20000, perCategory = 8, verseFileBudget = checkVerseFileBudget } = {}) {
   const keys = Object.keys(SOURCES);
   const results = await Promise.all(
     keys.map(async (key) => {
@@ -244,6 +245,7 @@ export async function getSessionDiagnostics({ tailLines = 20000, perCategory = 8
         return { key, path: meta.path, error: e.message, ...freshness };
       }
       const found = { verse: [], validation: [], crash: [], disconnect: [], session: [] };
+      const stagedFiles = findTooManyStagedFiles(lines);
       let hitchCount = 0;
       let worstHitchMs = 0;
       for (const line of lines) {
@@ -271,6 +273,7 @@ export async function getSessionDiagnostics({ tailLines = 20000, perCategory = 8
         crashes: lastN(found.crash),
         disconnects: lastN(found.disconnect),
         hitches: { count: hitchCount, worstMs: worstHitchMs },
+        ...(stagedFiles.length ? { tooManyStagedFiles: stagedFiles.slice(-perCategory) } : {}),
       };
     })
   );
@@ -290,6 +293,8 @@ export async function getSessionDiagnostics({ tailLines = 20000, perCategory = 8
     if (r.hitches && r.hitches.worstMs > worstHitch) worstHitch = r.hitches.worstMs;
   }
 
+  const launchFailure = await describeTooManyStagedFiles(results, verseFileBudget);
+
   return {
     summary: {
       verseErrorLines: anyVerse,
@@ -300,7 +305,38 @@ export async function getSessionDiagnostics({ tailLines = 20000, perCategory = 8
       // A server-side Verse hang shows as bad hitches + disconnects with NO verse
       // error line; a clean Verse runtime error shows verseErrorLines > 0.
       likelyHang: anyVerse === 0 && (worstHitch > 250 || anyDisconnect > 0),
+      ...(launchFailure ? { launchFailure: TOO_MANY_STAGED_FILES } : {}),
     },
+    ...(launchFailure ? { launchFailure } : {}),
     sources,
+  };
+}
+
+/**
+ * Launch Session `candidate_handler_too_many_staged_files`: name the cause and
+ * attach the current .verse count instead of leaving a generic validation line.
+ */
+async function describeTooManyStagedFiles(results, verseFileBudget) {
+  const hits = results.flatMap((r) => (r.tooManyStagedFiles || []).map((h) => ({ ...h, source: r.key })));
+  if (!hits.length) return null;
+  const latest = hits.reduce((a, b) => ((b.at || '') >= (a.at || '') ? b : a));
+  let budget = null;
+  try {
+    budget = await verseFileBudget({ module: latest.module || undefined });
+    // A module id from the log that is no longer staged: fall back to the project match.
+    if (latest.module && budget?.staged?.found === false) budget = await verseFileBudget({});
+  } catch (err) {
+    budget = { ok: false, error: err.message };
+  }
+  return {
+    error: TOO_MANY_STAGED_FILES,
+    explanation: TOO_MANY_STAGED_EXPLANATION,
+    module: latest.module,
+    at: latest.at,
+    source: latest.source,
+    line: latest.line,
+    occurrences: hits.length,
+    verseFileBudget: budget,
+    next: 'check_verse_file_budget (session toolset) after each merge/delete; relaunch the session when status is ok.',
   };
 }

@@ -349,7 +349,7 @@ export const TOOLSETS = Object.freeze([
     id: 'session',
     title: 'Playtest session + logs',
     when_to_use:
-      'Start/stop/refresh playtest, teleport pawn to viewport, session diagnostics, raw log tails, runtime Verse errors.',
+      'Start/stop/refresh playtest, teleport pawn to viewport, session diagnostics, raw log tails, runtime Verse errors, Launch Session .verse file-count budget (candidate_handler_too_many_staged_files).',
     tools: [
       'session_control',
       'teleport_player_to_viewport',
@@ -357,6 +357,7 @@ export const TOOLSETS = Object.freeze([
       'get_session_diagnostics',
       'get_log_tail',
       'get_runtime_errors',
+      'check_verse_file_budget',
     ],
     already_in_core: [],
     hosted_skills: ['uefn-scene-building'],
