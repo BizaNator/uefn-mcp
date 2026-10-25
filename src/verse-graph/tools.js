@@ -44,6 +44,24 @@ async function policyFor(g, policy, policyPath) {
   try { return JSON.parse(await fs.readFile(p, 'utf8')); } catch { return {}; }
 }
 
+export const RESPONSE_DEVICE_ROWS = 100;
+
+/** Keep the MCP response small on big maps; the saved brief keeps every row. */
+export function capDeviceRows(brief, max = RESPONSE_DEVICE_ROWS) {
+  const rows = brief?.editor?.verse_devices;
+  const limit = Number.isInteger(max) ? max : RESPONSE_DEVICE_ROWS;
+  if (!Array.isArray(rows) || rows.length <= limit) return brief;
+  return {
+    ...brief,
+    editor: {
+      ...brief.editor,
+      verse_devices: rows.slice(0, limit),
+      verse_devices_in_response: limit,
+      verse_devices_note: `${rows.length - limit} more placed device row(s) are in ${brief.saved?.json || 'the saved .brief.json'}; raise max_device_rows to return them.`,
+    },
+  };
+}
+
 function wrap(fn) {
   return async (args) => {
     try { return await fn(args || {}); } catch (err) { return fail(err.message); }
@@ -126,18 +144,21 @@ export function registerVerseGraphTools(server, { runEditor } = {}) {
   }));
 
   server.registerTool('verse_graph_bootstrap', {
-    description: 'CLIENT (graph toolset): learn-the-map brief for a new session. Indexes the Verse source, then summarises modules, Verse devices (creative_device subclasses) with their @editable fields and subscriptions, and the audit headline. When the editor relay (:8765) answers, adds the open level: placed Verse devices with @editable values read back, and counts of other actor classes. Epic device-to-device wiring is not readable and is marked as such. Saves <graph>.brief.md / .brief.json locally; refresh=false returns the cached brief when the index is unchanged.',
-    inputSchema: { root: rootArg, refresh: z.boolean().optional(), include_editor: z.boolean().optional().describe('Default true: ask the editor relay for placed devices') },
+    description: 'CLIENT (graph toolset): learn-the-map brief for a new session. Indexes the Verse source, then summarises modules, Verse devices (creative_device subclasses) with their @editable fields and subscriptions, and the audit headline. When the editor relay (:8765) answers, adds the open level: every placed Verse device (VerseDevice_C wrapper resolved to its Verse class through its script instance) with @editable values read back (device references resolved to the bound actor), per-class counts, actors on unloaded data layers counted from World Partition descriptors (not enumerable until loaded), and counts of other actor classes. Epic device-to-device wiring is not readable and is marked as such. Saves <graph>.brief.md / .brief.json locally (the JSON holds every device row; the response caps rows at max_device_rows); refresh=false returns the cached brief when the index is unchanged.',
+    inputSchema: {
+      root: rootArg, refresh: z.boolean().optional(), include_editor: z.boolean().optional().describe('Default true: ask the editor relay for placed devices'),
+      max_device_rows: z.number().int().min(0).max(5000).optional().describe(`Placed device rows in the response (default ${RESPONSE_DEVICE_ROWS}); counts and the saved .brief.json are always complete`),
+    },
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
-  }, wrap(async ({ root, refresh, include_editor }) => {
+  }, wrap(async ({ root, refresh, include_editor, max_device_rows }) => {
     const r = root || defaultRoot();
     const idx = await indexProject({ root: r });
     if (!refresh && idx.reparsed === 0 && idx.removed === 0) {
       const cached = await readCachedBrief(idx.root);
-      if (cached) return ok({ ok: true, ...cached });
+      if (cached) return ok({ ok: true, ...capDeviceRows(cached, max_device_rows) });
     }
     const g = await loadGraph({ root: idx.root });
-    return ok({ ok: true, ...(await bootstrapBrief(g, { runEditor, includeEditor: include_editor !== false })) });
+    return ok({ ok: true, ...capDeviceRows(await bootstrapBrief(g, { runEditor, includeEditor: include_editor !== false }), max_device_rows) });
   }));
 
   server.registerTool('verse_graph_open_panel', {

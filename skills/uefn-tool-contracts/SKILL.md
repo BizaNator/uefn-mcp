@@ -13,4 +13,6 @@ Call hosted MCP tools `list_skills` / `get_skill('uefn-tool-contracts')` for the
 
 Hosted tools ride on this same stdio process: `call_hosted_mcp` with `tool` `list_skills` or `get_skill`. A missing tool means its toolset is off (`enable_toolset`) or its layer is not connected (`get_skill('uefn-mcp-connectivity')`).
 
+Launch Session rejected with `candidate_handler_too_many_staged_files` → `check_verse_file_budget` (session toolset; counts staged `.verse` files, not assets), not a guess from `get_build_status`.
+
 Project identity comes from the open `.uefnproject` (see `get_project_info.project_identity`); never type a project name. Studio/project skills: `studio_skill_*` / `studio_rules_*` via `call_hosted_mcp`.
