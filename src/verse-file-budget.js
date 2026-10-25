@@ -5,10 +5,14 @@
 // Launch Session rejects a module that stages too many .verse files:
 //   LogValkyrie: Error: FlowStep_ResolveSessionCandidates(): Candidate module
 //   [<guid>] failed validation with error: [candidate_handler_too_many_staged_files][]
-// Measured on one large island (42.40): 958 and 968 staged .verse files passed,
-// 1,005 and 1,016 failed, so the cap sits between 969 and 987. It is not the
-// total file count and not assets. Epic bug ref A2RV2O. The default budget (950)
-// keeps a margin under the lowest observed failure.
+// Measured on 42.40: 958 and 968 staged .verse files passed, 1,005 and 1,016
+// failed, so the cap sits between 969 and 987 (community-measured; no Epic
+// ticket or doc). It is not the total file count and not assets. A2RV2O is the
+// forum reporter's internal bug-database reference on an Epic Developer
+// Community thread, not an Epic ticket; Epic has not ticketed this cap and
+// Epic docs do not document it. FORT-1149996 on that thread is the separate
+// memory issue. The default budget (950) keeps a margin under the lowest
+// observed failure.
 //
 // Read-only: walks the project's Content folders and, when present, the staged
 // upload copy under %LOCALAPPDATA%/UnrealEditorFortnite/Intermediate/
@@ -23,12 +27,13 @@ export const OBSERVED_CAP = Object.freeze({
   last_pass: 968,
   first_fail: 1005,
   cap_range: '969-987',
-  epic_bug: 'A2RV2O',
+  report_ref: 'A2RV2O',
+  source: 'community-measured; Epic forum report, no Epic ticket; Epic docs silent',
 });
 export const TOO_MANY_STAGED_EXPLANATION =
   'Launch Session rejected the module because it stages too many .verse files (candidate_handler_too_many_staged_files). ' +
   'It is a .verse file-count cap, not total files or assets: measured passes at 958 and 968 staged .verse files, failures at 1,005 and 1,016 ' +
-  '(cap between 969 and 987; Epic bug A2RV2O). Merge or delete .verse files (digests do not count) until check_verse_file_budget is under budget, then launch again.';
+  '(measured cap between 969 and 987 (community-measured; no Epic ticket or doc)). Merge or delete .verse files (digests do not count) until check_verse_file_budget is under budget, then launch again.';
 
 // Directory names never walked: build output, OFPA actor/object packages (no
 // .verse, tens of thousands of files), VCS and tool folders.

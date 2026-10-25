@@ -104,6 +104,9 @@ describe('check_verse_file_budget', () => {
     assert.deepEqual(r.project.top_folders[0], { folder: 'Plugins/SampleIsland/Content/Verse/Big', files: 12 });
     assert.ok(!r.project.top_folders.some((f) => f.folder.startsWith('Docs')));
     assert.equal(r.observed_cap.cap_range, '969-987');
+    assert.equal(r.observed_cap.report_ref, 'A2RV2O');
+    assert.equal(r.observed_cap.epic_bug, undefined);
+    assert.equal(r.observed_cap.source, 'community-measured; Epic forum report, no Epic ticket; Epic docs silent');
   });
 
   it('warn and over against a configurable budget', async () => {
@@ -167,7 +170,9 @@ describe('Launch Session too_many_staged_files diagnostics', () => {
     assert.equal(d.launchFailure.error, TOO_MANY_STAGED_FILES);
     assert.equal(d.launchFailure.module, GUID);
     assert.match(d.launchFailure.explanation, /\.verse file-count cap/);
-    assert.match(d.launchFailure.explanation, /A2RV2O/);
+    assert.match(d.launchFailure.explanation, /measured cap between 969 and 987 \(community-measured; no Epic ticket or doc\)/);
+    assert.doesNotMatch(d.launchFailure.explanation, /Epic bug/);
+    assert.doesNotMatch(d.launchFailure.explanation, /A2RV2O/);
     assert.equal(d.launchFailure.verseFileBudget.count, 30);
     assert.equal(d.launchFailure.verseFileBudget.staged.module, GUID);
     assert.deepEqual(seen[0], { module: GUID });
