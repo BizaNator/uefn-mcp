@@ -1,25 +1,31 @@
 // Copyright (c) 2026 Biloxi Studios Inc. Licensed under the MIT License.
 //
 // CLIENT extract_pak_icons. The Fortnite install and the CUE4Parse icon
-// extractor live on this machine. PNGs go outbound to the hosted origin
-// (POST /mcp-api/pak-extract, same bearer as share_screenshot). Object keys
-// are pak-extract/<class>/<slug>.png in the verseisland-media bucket.
-// This process does not hold R2 or Cloudflare credentials and does not listen.
-// The hosted worker must not register this tool: the isolate cannot read paks.
+// extractor live on this machine. The default result is local PNG files.
+// POST /mcp-api/pak-extract (same bearer as share_screenshot, keys
+// pak-extract/<class>/<slug>.png) runs only when the caller sets upload
+// and hosted sign-in already exists. A missing route or sign-in skips
+// upload and does not fail the local extract. This process does not hold
+// R2 or Cloudflare credentials and does not listen. The hosted worker must
+// not register this tool: the isolate cannot read paks.
+// Icons only. Skeletons, character meshes, and materials are future
+// extractor scope and are not selected here.
 
 import { spawn } from 'child_process';
-import { randomBytes } from 'crypto';
 import { existsSync, statSync } from 'fs';
-import { mkdtemp, mkdir, readFile, rm } from 'fs/promises';
+import { mkdir, readFile, readdir } from 'fs/promises';
 import { tmpdir } from 'os';
-import { dirname, isAbsolute, join, relative, resolve } from 'path';
-import { hostedMcpConfigured, resolveHostedAccessToken, resolveHostedMcpUrl } from './hosted-mcp-client.js';
+import { dirname, extname, isAbsolute, join, relative, resolve } from 'path';
+import { hostedMcpConfigured, hostedMcpKeyPresent, resolveHostedAccessToken, resolveHostedMcpKey, resolveHostedMcpUrl } from './hosted-mcp-client.js';
+import { oauthTokenPresent } from './hosted-mcp-oauth.js';
+import { currentCaller } from './request-context.js';
 
 export const PAK_ICON_CLASSES = Object.freeze(['device', 'character', 'item', 'prop']);
 export const PAK_SLUG_RE = /^[a-z0-9][a-z0-9-]{0,80}$/;
 export const PAK_EXTRACT_API_PATH = '/mcp-api/pak-extract';
 export const MAX_PAK_EXTRACT_LIMIT = 500;
 export const MAX_PREFIX_LENGTH = 180;
+export const MAX_OUT_LENGTH = 1024;
 export const MAX_PNG_BYTES = 10 * 1024 * 1024;
 export const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
@@ -42,7 +48,7 @@ const DEFAULT_UPLOAD_TIMEOUT_MS = 60_000;
 /**
  * Request rules shared with the hosted pak-extract contract
  * (validatePakExtractRequest).
- * @returns {{ ok: true, value: { class: string, limit?: number, prefix?: string, dry_run: boolean } } | { ok: false, error: string }}
+ * @returns {{ ok: true, value: { class: string, limit?: number, prefix?: string, dry_run: boolean, upload: boolean, out?: string } } | { ok: false, error: string }}
  */
 export function validatePakExtractRequest(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) {
@@ -70,13 +76,26 @@ export function validatePakExtractRequest(input) {
   if (body.dry_run != null && typeof body.dry_run !== 'boolean') {
     return { ok: false, error: 'dry_run must be a boolean' };
   }
+  if (body.upload != null && typeof body.upload !== 'boolean') {
+    return { ok: false, error: 'upload must be a boolean' };
+  }
+  let out;
+  if (body.out != null && body.out !== '') {
+    if (typeof body.out !== 'string' || body.out.length > MAX_OUT_LENGTH || body.out.includes('\0')) {
+      return { ok: false, error: 'out must be a path of at most 1024 characters' };
+    }
+    out = body.out.trim();
+    if (!out) out = undefined;
+  }
   return {
     ok: true,
     value: {
       class: iconClass,
       ...(limit != null ? { limit } : {}),
       ...(prefix != null ? { prefix } : {}),
+      ...(out != null ? { out } : {}),
       dry_run: body.dry_run === true,
+      upload: body.upload === true,
     },
   };
 }
@@ -263,6 +282,33 @@ export function resolveFortnitePaks(env = process.env) {
   return join(install, 'FortniteGame', 'Content', 'Paks');
 }
 
+/** Island folder, or the directory that contains a .uefnproject path. */
+export function projectDirFrom(projectPath) {
+  const p = String(projectPath || '').trim();
+  if (!p) return '';
+  return extname(p).toLowerCase() === '.uefnproject' ? dirname(p) : p;
+}
+
+/**
+ * Local PNG directory. Explicit `out`, then UEFNMCP_PAK_OUT, then
+ * <island>/.uefn-mcp/pak-extract/<class>, then a kept temp directory.
+ */
+export function resolvePakOutDir({ out, env = process.env, iconClass = 'device', tmp = tmpdir() } = {}) {
+  const explicit = String(out || '').trim();
+  if (explicit) return resolve(explicit);
+  const fromEnv = String(env.UEFNMCP_PAK_OUT || '').trim();
+  if (fromEnv) return resolve(fromEnv);
+  const project = projectDirFrom(env.UEFN_PROJECT_PATH);
+  if (project) return resolve(project, '.uefn-mcp', 'pak-extract', iconClass);
+  return resolve(tmp, 'uefn-mcp-pak-extract', iconClass);
+}
+
+function resolveIconFile(icon, outDir) {
+  const raw = icon && icon.png ? String(icon.png).trim() : '';
+  if (!raw) return join(outDir, `${icon.slug}.png`);
+  return isAbsolute(raw) ? raw : join(outDir, raw);
+}
+
 export function pathInside(root, target) {
   const rel = relative(resolve(root), resolve(target));
   if (!rel || isAbsolute(rel)) return false;
@@ -287,16 +333,21 @@ export function pakExtractUploadUrl(hostedUrl, iconClass, slug) {
 }
 
 function baseResult(fields) {
-  return {
-    ok: false,
+  const result = {
+    ok: fields.ok === true,
     class: fields.class ?? null,
     dry_run: fields.dry_run === true,
+    upload: fields.upload === true,
+    out: fields.out ?? null,
+    extracted: fields.extracted || [],
+    paths: fields.paths || [],
     uploaded: fields.uploaded || [],
     skipped: fields.skipped || [],
     errors: fields.errors || [],
-    ...(fields.listing ? { listing: fields.listing } : {}),
-    ...fields,
   };
+  if (fields.listing) result.listing = fields.listing;
+  if (fields.upload_skipped) result.upload_skipped = fields.upload_skipped;
+  return result;
 }
 
 function clip(text) {
@@ -451,16 +502,98 @@ async function uploadPakPng({ endpoint, token, bytes, fetchImpl, timeoutMs, obje
   }
 }
 
-function listingOf(chosen) {
+function listingOf(chosen, outDir) {
   return chosen.map((icon) => ({
     slug: icon.slug,
     key: icon.key,
     source: icon.source || '',
+    path: join(outDir, `${icon.slug}.png`),
   }));
 }
 
+/** Key, LAN caller token, or a stored OAuth session. Does not open a browser. */
+export function pakUploadCredentialsPresent(deps = {}) {
+  const caller = currentCaller();
+  if (caller && String(caller.token || '').trim()) return true;
+  if (hostedMcpKeyPresent(resolveHostedMcpKey(deps.key))) return true;
+  try {
+    if (oauthTokenPresent(deps.oauth?.storePath)) return true;
+  } catch {
+    return false;
+  }
+  return false;
+}
+
+async function preparePakUpload(deps, iconClass) {
+  const endpointReady = pakExtractUploadUrl(deps.url, iconClass, 'a');
+  if (!endpointReady) {
+    return {
+      skip: {
+        code: 'hosted_disabled',
+        message: 'Hosted MCP URL is not configured. Local PNGs were kept.',
+      },
+    };
+  }
+  if (!pakUploadCredentialsPresent(deps)) {
+    return {
+      skip: {
+        code: 'no_credentials',
+        message: 'Hosted sign-in is not present. Local PNGs were kept. upload posts only when a uefn_sk_* key or an existing OAuth session is already available.',
+      },
+    };
+  }
+  const auth = await resolveHostedAccessToken({
+    url: deps.url,
+    key: deps.key,
+    fetchImpl: deps.fetchImpl,
+    oauth: { ...(deps.oauth || {}), interactive: false },
+  });
+  if (!auth?.ok || !auth.token) {
+    return {
+      skip: {
+        code: 'unauthorized',
+        message: authMessage(auth),
+      },
+    };
+  }
+  return { auth };
+}
+
+async function readPakPng(icon, outDir, readImpl) {
+  const pngPath = resolveIconFile(icon, outDir);
+  const fail = (code, message) => ({
+    ok: false,
+    error: { code, message, slug: icon.slug, key: icon.key },
+  });
+  if (!pathInside(outDir, pngPath)) {
+    return fail('outside_out', 'extractor PNG path is outside the output directory');
+  }
+  let buf;
+  try {
+    buf = await readImpl(pngPath);
+  } catch (err) {
+    return fail('missing_png', err?.message || 'cannot read png');
+  }
+  if (!Buffer.isBuffer(buf)) buf = Buffer.from(buf);
+  if (buf.length === 0) return fail('empty', 'png is empty');
+  if (buf.length > MAX_PNG_BYTES) {
+    return fail('too_large', `png is ${buf.length} bytes; limit is ${MAX_PNG_BYTES}`);
+  }
+  if (!isPng(buf)) return fail('not_png', 'file is not a png');
+  return { ok: true, path: pngPath, bytes: buf };
+}
+
+async function namesIn(dir, readdirImpl) {
+  try {
+    return (await readdirImpl(dir)).slice().sort();
+  } catch {
+    return null;
+  }
+}
+
 /**
- * Extract one icon class and either list (dry_run) or upload.
+ * Extract one icon class to a local directory.
+ * upload:true also POSTs PNGs when hosted sign-in already exists.
  * deps.spawnImpl / fetchImpl / extractorPath / paksDir keep tests off a live pak.
  */
 export async function extractPakIcons(input, deps = {}) {
@@ -483,6 +616,7 @@ export async function extractPakIcons(input, deps = {}) {
       ok: false,
       class: req.class,
       dry_run: req.dry_run,
+      upload: req.upload,
       errors: [{ code: extractor.code, message: extractor.message }],
     });
   }
@@ -493,6 +627,7 @@ export async function extractPakIcons(input, deps = {}) {
       ok: false,
       class: req.class,
       dry_run: req.dry_run,
+      upload: req.upload,
       errors: [{
         code: 'paks_missing',
         message: `Fortnite pak directory not found (${paks || 'unset'}). Set UEFNMCP_FORTNITE_PAKS to the install's FortniteGame/Content/Paks directory, or UEFN_EDITOR_EXE / UEFNMCP_FORTNITE_DIR.`,
@@ -500,202 +635,175 @@ export async function extractPakIcons(input, deps = {}) {
     });
   }
 
-  const existsImpl = exists;
-  let outDir = deps.outDir || join(tmpdir(), `pak-extract-plan-${randomBytes(8).toString('hex')}`);
-  let created = null;
-  const mkdtempImpl = deps.mkdtemp || mkdtemp;
+  const outDir = resolve(deps.outDir || resolvePakOutDir({
+    out: req.out,
+    env,
+    iconClass: req.class,
+    tmp: deps.tmpDir || tmpdir(),
+  }));
   const mkdirImpl = deps.mkdir || mkdir;
-  const rmImpl = deps.rm || rm;
-  try {
-    if (!req.dry_run) {
-      if (deps.outDir) {
-        await mkdirImpl(deps.outDir, { recursive: true });
-        outDir = deps.outDir;
-      } else {
-        created = await mkdtempImpl(join(tmpdir(), 'pak-extract-'));
-        outDir = created;
-      }
-    }
-    const args = extractorArgs({
+  const readdirImpl = deps.readdir || readdir;
+  const existedBefore = exists(outDir);
+  const beforeNames = req.dry_run && existedBefore ? await namesIn(outDir, readdirImpl) : null;
+  if (!req.dry_run) {
+    await mkdirImpl(outDir, { recursive: true });
+  }
+  const args = extractorArgs({
+    iconClass: req.class,
+    paks,
+    outDir,
+    limit: req.limit,
+    prefix: req.prefix,
+    dryRun: req.dry_run,
+  });
+  const timeoutMs = deps.timeoutMs
+    ?? (Number(env.UEFNMCP_PAK_EXTRACT_TIMEOUT_MS) || DEFAULT_EXTRACT_TIMEOUT_MS);
+  const spec = {
+    ...extractorSpawnSpec(extractor.path, args, env),
+    outDir,
+    cwd: dirname(extractor.path),
+    env: childEnv(env, {
       iconClass: req.class,
       paks,
       outDir,
-      limit: req.limit,
-      prefix: req.prefix,
       dryRun: req.dry_run,
-    });
-    const timeoutMs = deps.timeoutMs
-      ?? (Number(env.UEFNMCP_PAK_EXTRACT_TIMEOUT_MS) || DEFAULT_EXTRACT_TIMEOUT_MS);
-    const spec = {
-      ...extractorSpawnSpec(extractor.path, args, env),
-      outDir,
-      cwd: dirname(extractor.path),
-      env: childEnv(env, {
-        iconClass: req.class,
-        paks,
-        outDir,
-        dryRun: req.dry_run,
-        limit: req.limit,
-        prefix: req.prefix,
-      }),
-      timeoutMs,
-    };
-    const spawnImpl = deps.spawnImpl || spawnCaptured;
-    const ran = await spawnImpl(spec);
-    if (!ran || ran.status !== 0) {
-      return baseResult({
-        ok: false,
-        class: req.class,
-        dry_run: req.dry_run,
-        errors: [{ code: 'extractor_failed', message: clip(ran?.stderr || ran?.stdout || 'extractor failed') }],
-      });
-    }
-    const parsed = parseExtractorStdout(ran.stdout);
-    if (!parsed.ok) {
-      return baseResult({
-        ok: false,
-        class: req.class,
-        dry_run: req.dry_run,
-        errors: [{ code: 'bad_listing', message: parsed.error }],
-      });
-    }
-    const { chosen, skipped } = selectPakIcons(parsed.icons, {
-      iconClass: req.class,
-      prefix: req.prefix,
       limit: req.limit,
+      prefix: req.prefix,
+    }),
+    timeoutMs,
+  };
+  const spawnImpl = deps.spawnImpl || spawnCaptured;
+  const ran = await spawnImpl(spec);
+  if (!ran || ran.status !== 0) {
+    return baseResult({
+      ok: false,
+      class: req.class,
+      dry_run: req.dry_run,
+      upload: req.upload && !req.dry_run,
+      out: outDir,
+      errors: [{ code: 'extractor_failed', message: clip(ran?.stderr || ran?.stdout || 'extractor failed') }],
     });
-    if (req.dry_run) {
-      if (!deps.outDir && existsImpl(outDir)) {
-        return baseResult({
-          ok: false,
-          class: req.class,
-          dry_run: true,
-          listing: [],
-          skipped,
-          errors: [{ code: 'dry_run_wrote', message: 'dry_run must not create output; extractor wrote a directory' }],
-        });
-      }
+  }
+  const parsed = parseExtractorStdout(ran.stdout);
+  if (!parsed.ok) {
+    return baseResult({
+      ok: false,
+      class: req.class,
+      dry_run: req.dry_run,
+      upload: req.upload && !req.dry_run,
+      out: outDir,
+      errors: [{ code: 'bad_listing', message: parsed.error }],
+    });
+  }
+  const { chosen, skipped } = selectPakIcons(parsed.icons, {
+    iconClass: req.class,
+    prefix: req.prefix,
+    limit: req.limit,
+  });
+  if (req.dry_run) {
+    const createdDir = !existedBefore && exists(outDir);
+    let changed = false;
+    if (existedBefore) {
+      const after = await namesIn(outDir, readdirImpl);
+      changed = !beforeNames || !after || after.join('\n') !== beforeNames.join('\n');
+    }
+    if (createdDir || changed) {
       return baseResult({
-        ok: true,
+        ok: false,
         class: req.class,
         dry_run: true,
-        listing: listingOf(chosen),
-        uploaded: [],
+        upload: false,
+        out: outDir,
+        listing: [],
         skipped,
-        errors: [],
+        errors: [{ code: 'dry_run_wrote', message: 'dry_run must not write output' }],
       });
     }
-
-    const endpointReady = pakExtractUploadUrl(deps.url, req.class, 'placeholder');
-    if (!endpointReady) {
-      return baseResult({
-        ok: false,
-        class: req.class,
-        dry_run: false,
-        skipped,
-        errors: [{ code: 'hosted_disabled', message: 'Hosted MCP URL is not configured (HOSTED_MCP_URL).' }],
-      });
-    }
-    const auth = await resolveHostedAccessToken({
-      url: deps.url,
-      key: deps.key,
-      fetchImpl: deps.fetchImpl,
-      oauth: deps.oauth,
-    });
-    if (!auth?.ok || !auth.token) {
-      return baseResult({
-        ok: false,
-        class: req.class,
-        dry_run: false,
-        skipped,
-        errors: [{ code: 'unauthorized', message: authMessage(auth) }],
-      });
-    }
-
-    const readImpl = deps.readFile || readFile;
-    const uploadTimeoutMs = deps.uploadTimeoutMs ?? DEFAULT_UPLOAD_TIMEOUT_MS;
-    const uploaded = [];
-    const errors = [];
-    for (const icon of chosen) {
-      const pngPath = icon.png || join(outDir, `${icon.slug}.png`);
-      if (!pathInside(outDir, pngPath)) {
-        errors.push({
-          code: 'outside_out',
-          message: 'extractor PNG path is outside the output directory',
-          slug: icon.slug,
-          key: icon.key,
-        });
-        continue;
-      }
-      let buf;
-      try {
-        buf = await readImpl(pngPath);
-      } catch (err) {
-        errors.push({
-          code: 'missing_png',
-          message: err?.message || 'cannot read png',
-          slug: icon.slug,
-          key: icon.key,
-        });
-        continue;
-      }
-      if (!Buffer.isBuffer(buf)) buf = Buffer.from(buf);
-      if (buf.length === 0) {
-        errors.push({ code: 'empty', message: 'png is empty', slug: icon.slug, key: icon.key });
-        continue;
-      }
-      if (buf.length > MAX_PNG_BYTES) {
-        errors.push({
-          code: 'too_large',
-          message: `png is ${buf.length} bytes; limit is ${MAX_PNG_BYTES}`,
-          slug: icon.slug,
-          key: icon.key,
-        });
-        continue;
-      }
-      if (!isPng(buf)) {
-        errors.push({ code: 'not_png', message: 'file is not a png', slug: icon.slug, key: icon.key });
-        continue;
-      }
-      const endpoint = pakExtractUploadUrl(auth.url || deps.url, req.class, icon.slug);
-      const up = await uploadPakPng({
-        endpoint,
-        token: auth.token,
-        bytes: buf,
-        fetchImpl: deps.fetchImpl,
-        timeoutMs: uploadTimeoutMs,
-        objectKey: icon.key,
-      });
-      if (up.status === 'uploaded') uploaded.push({ slug: icon.slug, key: icon.key });
-      else if (up.status === 'skipped') skipped.push({ slug: icon.slug, key: icon.key, reason: up.reason || 'exists' });
-      else errors.push({ code: up.code || 'upload_failed', message: up.message || 'upload failed', slug: icon.slug, key: icon.key });
-    }
+    const listing = listingOf(chosen, outDir);
     return baseResult({
-      ok: errors.length === 0 || uploaded.length > 0,
+      ok: true,
       class: req.class,
-      dry_run: false,
-      uploaded,
+      dry_run: true,
+      upload: false,
+      out: outDir,
+      listing,
+      paths: listing.map((row) => row.path),
+      extracted: [],
+      uploaded: [],
       skipped,
-      errors,
+      errors: [],
     });
-  } finally {
-    if (created) {
-      try {
-        await rmImpl(created, { recursive: true, force: true });
-      } catch {
-        /* staging dir is best-effort */
-      }
+  }
+
+  let uploadSkipped = null;
+  let auth = null;
+  if (req.upload) {
+    const prepared = await preparePakUpload(deps, req.class);
+    if (prepared.skip) uploadSkipped = prepared.skip;
+    else auth = prepared.auth;
+  }
+
+  const readImpl = deps.readFile || readFile;
+  const uploadTimeoutMs = deps.uploadTimeoutMs ?? DEFAULT_UPLOAD_TIMEOUT_MS;
+  const extracted = [];
+  const uploaded = [];
+  const localErrors = [];
+  const uploadErrors = [];
+  for (const icon of chosen) {
+    const read = await readPakPng(icon, outDir, readImpl);
+    if (!read.ok) {
+      localErrors.push(read.error);
+      continue;
+    }
+    extracted.push({ slug: icon.slug, key: icon.key, path: read.path });
+    if (!auth) continue;
+    const endpoint = pakExtractUploadUrl(auth.url || deps.url, req.class, icon.slug);
+    const up = await uploadPakPng({
+      endpoint,
+      token: auth.token,
+      bytes: read.bytes,
+      fetchImpl: deps.fetchImpl,
+      timeoutMs: uploadTimeoutMs,
+      objectKey: icon.key,
+    });
+    if (up.status === 'uploaded') uploaded.push({ slug: icon.slug, key: icon.key });
+    else if (up.status === 'skipped') skipped.push({ slug: icon.slug, key: icon.key, reason: up.reason || 'exists' });
+    else {
+      uploadErrors.push({
+        code: up.code || 'upload_failed',
+        message: up.message || 'upload failed',
+        slug: icon.slug,
+        key: icon.key,
+      });
     }
   }
+  return baseResult({
+    ok: localErrors.length === 0 || extracted.length > 0,
+    class: req.class,
+    dry_run: false,
+    upload: req.upload,
+    out: outDir,
+    extracted,
+    paths: extracted.map((row) => row.path),
+    uploaded,
+    skipped,
+    errors: [...localErrors, ...uploadErrors],
+    ...(uploadSkipped ? { upload_skipped: uploadSkipped } : {}),
+  });
 }
 
 export function formatPakExtractToolResult(result) {
   const payload = {
+    extracted: result?.extracted || [],
+    paths: result?.paths || [],
     uploaded: result?.uploaded || [],
     skipped: result?.skipped || [],
     errors: result?.errors || [],
   };
   if (result?.class) payload.class = result.class;
+  if (result?.out) payload.out = result.out;
+  if (result?.upload) payload.upload = true;
+  if (result?.upload_skipped) payload.upload_skipped = result.upload_skipped;
   if (result?.dry_run) {
     payload.dry_run = true;
     payload.listing = result.listing || [];

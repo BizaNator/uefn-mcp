@@ -58,9 +58,12 @@ Windows first-run: `irm https://uefnmcp.com/install.ps1 | iex` then one stdio
   `list_shared_screenshots`, `update_shared_screenshot`, and
   `manage_screenshot_galleries` organize shares and galleries.
 - `extract_pak_icons` (scene toolset) reads Fortnite pak icons on this machine
-  and uploads PNGs with the same hosted sign-in (`POST /mcp-api/pak-extract`,
-  keys `pak-extract/<class>/<slug>.png`). `dry_run` lists keys and writes
-  nothing. Set `UEFNMCP_PAK_EXTRACTOR`. No inbound port and no R2 credentials.
+  and writes local PNGs (`out`, `UEFNMCP_PAK_OUT`, or
+  `<island>/.uefn-mcp/pak-extract/<class>`). `upload=true` also POSTs to
+  `/mcp-api/pak-extract` when sign-in already exists; a missing route or
+  sign-in skips upload. `dry_run` lists planned paths and
+  `pak-extract/<class>/<slug>.png` keys and writes nothing. Set
+  `UEFNMCP_PAK_EXTRACTOR`. No inbound port and no R2 credentials.
 
 ## Skills
 

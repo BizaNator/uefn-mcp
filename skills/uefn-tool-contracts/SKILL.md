@@ -15,4 +15,6 @@ Hosted tools ride on this same stdio process: `call_hosted_mcp` with `tool` `lis
 
 Launch Session rejected with `candidate_handler_too_many_staged_files` → `check_verse_file_budget` (session toolset; counts staged `.verse` files, not assets), not a guess from `get_build_status`.
 
+Fortnite pak icons → `enable_toolset('scene')` then `extract_pak_icons`. It writes PNGs locally (`out`, `UEFNMCP_PAK_OUT`, or `<island>/.uefn-mcp/pak-extract/<class>`). `dry_run` lists planned paths and writes nothing. `upload=true` is optional and is not required for a local extract.
+
 Project identity comes from the open `.uefnproject` (see `get_project_info.project_identity`); never type a project name. Studio/project skills: `studio_skill_*` / `studio_rules_*` via `call_hosted_mcp`.
