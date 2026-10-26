@@ -102,7 +102,7 @@ export const TOOLSETS = Object.freeze([
     id: 'scene',
     title: 'Scene, actors, assets',
     when_to_use:
-      'Inventory/transform/delete actors, camera, props, Content Browser library ops, validation, screenshots. share_screenshot publishes a public expiring link. Place/select basics are already in core.',
+      'Inventory/transform/delete actors, camera, props, Content Browser library ops, validation, screenshots. share_screenshot publishes a public expiring link. extract_pak_icons reads local Fortnite paks and writes icon PNGs; upload is optional. Place/select basics are already in core.',
     tools: [
       'list_level_actors',
       'get_actor_details',
@@ -144,6 +144,7 @@ export const TOOLSETS = Object.freeze([
       'update_shared_screenshot',
       'manage_screenshot_galleries',
       'delete_shared_screenshot',
+      'extract_pak_icons',
     ],
     already_in_core: ['place_device', 'place_verse_device', 'place_prop', 'select_actors', 'get_selected_actors'],
     hosted_skills: [
@@ -158,7 +159,7 @@ export const TOOLSETS = Object.freeze([
       'uefn-custom-weapons',
     ],
     hosted_tools: ['list_skills', 'get_skill'],
-    notes: 'Hosted playbook: get_skill(uefn-scene-building) for Scene Graph prefabs, scene events, and LUF transforms; child get_skill(uefn-building) for the building grid, piece sizes, and galleries; child get_skill(uefn-scene-graph-kits) for kits as entity trees (runtime W x D x floors assembly, per-entity materials via MI_X{}, keyframed motion, entity budgets). Materials get_skill(uefn-materials); VCOL masks get_skill(uefn-vcol-items). author_scene_graph_entities (Scene Graph entities/prefab from a spec) also needs the Epic in-editor MCP; local skill skills/scene-graph-author. A material asset ref is not a serializer (plain JSON refPath is forwarded, untested live). share_screenshot / delete_shared_screenshot publish or remove a public expiring image link (set title, description, tags; file by project_id / gallery); list_shared_screenshots, update_shared_screenshot, manage_screenshot_galleries organize shares and galleries (personal or scope=studio) (hosted /mcp-api/shares, same OAuth as search_hosted_kb; no R2 credentials on the client).',
+    notes: 'Hosted playbook: get_skill(uefn-scene-building) for Scene Graph prefabs, scene events, and LUF transforms; child get_skill(uefn-building) for the building grid, piece sizes, and galleries; child get_skill(uefn-scene-graph-kits) for kits as entity trees (runtime W x D x floors assembly, per-entity materials via MI_X{}, keyframed motion, entity budgets). Materials get_skill(uefn-materials); VCOL masks get_skill(uefn-vcol-items). author_scene_graph_entities (Scene Graph entities/prefab from a spec) also needs the Epic in-editor MCP; local skill skills/scene-graph-author. A material asset ref is not a serializer (plain JSON refPath is forwarded, untested live). share_screenshot / delete_shared_screenshot publish or remove a public expiring image link (set title, description, tags; file by project_id / gallery); list_shared_screenshots, update_shared_screenshot, manage_screenshot_galleries organize shares and galleries (personal or scope=studio) (hosted /mcp-api/shares, same OAuth as search_hosted_kb; no R2 credentials on the client). extract_pak_icons writes local icon PNGs (out, UEFNMCP_PAK_OUT, or <island>/.uefn-mcp/pak-extract/<class>). dry_run and local extract need UEFNMCP_PAK_EXTRACTOR (build from the AssetExtractor project; docs/PAK-EXTRACTOR.md; client/extract_assets.sh fails with obtain steps when the binary is missing). upload=true optionally POSTs at most 4 MB to /mcp-api/pak-extract/<class>/<slug> when hosted sign-in already exists; a missing route or sign-in skips upload. dry_run lists planned paths and keys and writes nothing. No inbound port. Icons only; skeletons, character meshes, and materials are later scope.',
     always_on: false,
   },
   {

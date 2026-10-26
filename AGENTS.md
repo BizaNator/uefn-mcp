@@ -315,6 +315,21 @@ project id, `gallery` = area/subject, `studio_gallery` for shared Studio
 projects). Organize with `list_shared_screenshots`, `update_shared_screenshot`,
 and `manage_screenshot_galleries` so the user does not have to.
 
+Fortnite pak icons → `enable_toolset('scene')` then `extract_pak_icons`
+(`class` `device`, `character`, `item`, or `prop`). Default is local PNGs
+(`out`, or `UEFNMCP_PAK_OUT`, or `<island>/.uefn-mcp/pak-extract/<class>`).
+`dry_run` lists planned paths and `pak-extract/<class>/<slug>.png` keys and
+writes nothing. `dry_run` and a local extract both need the CUE4Parse
+AssetExtractor on the machine that has the Fortnite install
+(`UEFNMCP_PAK_EXTRACTOR`; paks from `UEFNMCP_FORTNITE_PAKS` or the editor
+install). This client does not ship the binary. Build it from the
+AssetExtractor project ([docs/PAK-EXTRACTOR.md](docs/PAK-EXTRACTOR.md)).
+`upload=true` also POSTs each PNG of at most 4 MB when hosted sign-in
+already exists (`POST /mcp-api/pak-extract/<class>/<slug>`); a missing route
+or sign-in skips upload and the local extract still succeeds. Icons only;
+skeletons, character meshes, and materials are later scope. No inbound port
+and no R2 credentials on the client.
+
 Before placing modular architecture (grid, piece sizes, galleries) → `get_skill('uefn-building')`, child of `get_skill('uefn-scene-building')`. Kits as Scene Graph entity trees (runtime assembly, per-entity materials, keyframed motion) → `get_skill('uefn-scene-graph-kits')`, also a child of `get_skill('uefn-scene-building')`. Scene Graph prefabs, scene events, and LUF transforms stay on `get_skill('uefn-scene-building')`. `uefn-level-scripting` is the sibling for programmatic level edits.
 Before inventing asset names or Content folder paths → `get_skill('uefn-asset-org')`.
 Before inventing materials / MI trees / transparency / mobile material audit → `get_skill('uefn-materials')`.
@@ -390,7 +405,7 @@ nested under `skills/uefn-audio/`; the building child is nested under
 | [skills/epic-valkyrie-mcp](skills/epic-valkyrie-mcp/SKILL.md) | `epic-valkyrie-mcp` | Epic’s in-editor MCP (42.30 Verse event fields to UMG; dialogs no longer stall) |
 | [skills/uefn-verse-pitfalls](skills/uefn-verse-pitfalls/SKILL.md) | `uefn-verse-pitfalls` | Verse compiler / API traps (42.30 ability compile breaks) |
 | [skills/uefn-level-scripting](skills/uefn-level-scripting/SKILL.md) | `uefn-level-scripting` | Programmatic level edits |
-| [skills/uefn-scene-building](skills/uefn-scene-building/SKILL.md) | `uefn-scene-building` | Live editor scene loop, Scene Graph prefabs / scene events / LUF transforms (42.30 client OnReceive ignored and logged). Client tools on the scene toolset: `share_screenshot`, `delete_shared_screenshot` (public expiring link). Child: `uefn-building` |
+| [skills/uefn-scene-building](skills/uefn-scene-building/SKILL.md) | `uefn-scene-building` | Live editor scene loop, Scene Graph prefabs / scene events / LUF transforms (42.30 client OnReceive ignored and logged). Client tools on the scene toolset: `share_screenshot`, `delete_shared_screenshot` (public expiring link), `extract_pak_icons` (local pak icons; upload optional). Child: `uefn-building` |
 | [skills/uefn-scene-building/uefn-scene-graph-kits](skills/uefn-scene-building/uefn-scene-graph-kits/SKILL.md) | `uefn-scene-graph-kits` | Kits as Scene Graph entity trees: runtime W x D x floors assembly, per-entity materials via generated slot fields + `MI_X{}` (no CPD / MI per variant), keyframed motion, scene events, entity budgets (playbook only) |
 | [skills/uefn-scene-building/uefn-building](skills/uefn-scene-building/uefn-building/SKILL.md) | `uefn-building` | Fortnite building grid, piece sizes, galleries (playbook only; scene tools `place_prop`, `run_editor_python`) |
 | [skills/UI](skills/UI/SKILL.md) | `UI` | Verse UI patterns (42.30 Marketplace moved to `/UnrealEngine.com/Marketplace`) |
@@ -456,6 +471,8 @@ src/epic-update-state.js Node wrapper → Get-EpicUpdateState.ps1 (read-only)
 src/hosted-mcp-client.js Streamable HTTP *client* to uefnmcp.com
 src/hosted-mcp-oauth.js  first-run OAuth 2.1 + PKCE
 src/share-screenshot.js  POST/DELETE hosted /mcp-api/shares (same OAuth bearer; no R2 keys)
+src/pak-extract.js       local pak icons; optional POST /mcp-api/pak-extract/<class>/<slug> (4 MB; no inbound port)
+client/extract_assets.sh launcher; obtain steps when AssetExtractor is missing (docs/PAK-EXTRACTOR.md)
 src/client-update.js     VISL-444 behind-detect + ff-only update
 scripts/update-client.mjs npm run update / install.ps1 -UpdateOnly
 client/setup.ps1         project arming (watchdog opt-in)

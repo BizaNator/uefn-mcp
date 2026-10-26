@@ -2,7 +2,7 @@
 //
 // A LAN request runs inside runWithCaller({ token, uid }), so hosted
 // uefnmcp.com calls made while serving it (call_hosted_mcp, search_hosted_kb,
-// compile_check, share_screenshot, ...) authenticate as the CALLER, never as
+// compile_check, share_screenshot, extract_pak_icons, ...) authenticate as the CALLER, never as
 // the editor owner. Local editor tools ignore this and run locally.
 import { AsyncLocalStorage } from 'node:async_hooks';
 

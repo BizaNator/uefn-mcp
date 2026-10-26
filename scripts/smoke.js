@@ -54,6 +54,7 @@ const filesToCheck = [
   'scripts/smoke.js',
   'scripts/compile-once.mjs',
   'scripts/update-client.mjs',
+  'client/extract_assets.mjs',
 ];
 for (const rel of filesToCheck) {
   const abs = join(ROOT, rel);
@@ -124,6 +125,7 @@ const EXPECTED_TOOLS = [
   'take_screenshot',
   'share_screenshot',
   'delete_shared_screenshot',
+  'extract_pak_icons',
   'cu_screenshot',
   'cu_click',
   'cu_move',
