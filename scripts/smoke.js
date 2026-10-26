@@ -124,6 +124,7 @@ const EXPECTED_TOOLS = [
   'take_screenshot',
   'share_screenshot',
   'delete_shared_screenshot',
+  'extract_pak_icons',
   'cu_screenshot',
   'cu_click',
   'cu_move',

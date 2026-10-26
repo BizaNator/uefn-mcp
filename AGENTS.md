@@ -315,6 +315,15 @@ project id, `gallery` = area/subject, `studio_gallery` for shared Studio
 projects). Organize with `list_shared_screenshots`, `update_shared_screenshot`,
 and `manage_screenshot_galleries` so the user does not have to.
 
+Fortnite pak icons → `enable_toolset('scene')` then `extract_pak_icons`
+(`class` `device` | `character` | `item` | `prop`). `dry_run` lists paths and
+writes nothing. The CUE4Parse extractor is `UEFNMCP_PAK_EXTRACTOR` on the
+machine with the Fortnite install (`UEFNMCP_PAK_DIR` or
+`<install>/FortniteGame/Content/Paks`). Uploads use the same hosted sign-in
+as `share_screenshot`. Keys are `pak-extract/<class>/<slug>.png` in
+`verseisland-media`. No inbound port and no R2 credentials. The hosted
+worker does not register this tool.
+
 Before placing modular architecture (grid, piece sizes, galleries) → `get_skill('uefn-building')`, child of `get_skill('uefn-scene-building')`. Kits as Scene Graph entity trees (runtime assembly, per-entity materials, keyframed motion) → `get_skill('uefn-scene-graph-kits')`, also a child of `get_skill('uefn-scene-building')`. Scene Graph prefabs, scene events, and LUF transforms stay on `get_skill('uefn-scene-building')`. `uefn-level-scripting` is the sibling for programmatic level edits.
 Before inventing asset names or Content folder paths → `get_skill('uefn-asset-org')`.
 Before inventing materials / MI trees / transparency / mobile material audit → `get_skill('uefn-materials')`.
@@ -390,7 +399,7 @@ nested under `skills/uefn-audio/`; the building child is nested under
 | [skills/epic-valkyrie-mcp](skills/epic-valkyrie-mcp/SKILL.md) | `epic-valkyrie-mcp` | Epic’s in-editor MCP (42.30 Verse event fields to UMG; dialogs no longer stall) |
 | [skills/uefn-verse-pitfalls](skills/uefn-verse-pitfalls/SKILL.md) | `uefn-verse-pitfalls` | Verse compiler / API traps (42.30 ability compile breaks) |
 | [skills/uefn-level-scripting](skills/uefn-level-scripting/SKILL.md) | `uefn-level-scripting` | Programmatic level edits |
-| [skills/uefn-scene-building](skills/uefn-scene-building/SKILL.md) | `uefn-scene-building` | Live editor scene loop, Scene Graph prefabs / scene events / LUF transforms (42.30 client OnReceive ignored and logged). Client tools on the scene toolset: `share_screenshot`, `delete_shared_screenshot` (public expiring link). Child: `uefn-building` |
+| [skills/uefn-scene-building](skills/uefn-scene-building/SKILL.md) | `uefn-scene-building` | Live editor scene loop, Scene Graph prefabs / scene events / LUF transforms (42.30 client OnReceive ignored and logged). Client tools on the scene toolset: `share_screenshot`, `delete_shared_screenshot` (public expiring link), `extract_pak_icons` (local pak icons, outbound PNG upload). Child: `uefn-building` |
 | [skills/uefn-scene-building/uefn-scene-graph-kits](skills/uefn-scene-building/uefn-scene-graph-kits/SKILL.md) | `uefn-scene-graph-kits` | Kits as Scene Graph entity trees: runtime W x D x floors assembly, per-entity materials via generated slot fields + `MI_X{}` (no CPD / MI per variant), keyframed motion, scene events, entity budgets (playbook only) |
 | [skills/uefn-scene-building/uefn-building](skills/uefn-scene-building/uefn-building/SKILL.md) | `uefn-building` | Fortnite building grid, piece sizes, galleries (playbook only; scene tools `place_prop`, `run_editor_python`) |
 | [skills/UI](skills/UI/SKILL.md) | `UI` | Verse UI patterns (42.30 Marketplace moved to `/UnrealEngine.com/Marketplace`) |
@@ -456,6 +465,7 @@ src/epic-update-state.js Node wrapper → Get-EpicUpdateState.ps1 (read-only)
 src/hosted-mcp-client.js Streamable HTTP *client* to uefnmcp.com
 src/hosted-mcp-oauth.js  first-run OAuth 2.1 + PKCE
 src/share-screenshot.js  POST/DELETE hosted /mcp-api/shares (same OAuth bearer; no R2 keys)
+src/pak-extract.js       extract_pak_icons — local CUE4Parse extract, POST /mcp-api/pak-extract (no R2 keys)
 src/client-update.js     VISL-444 behind-detect + ff-only update
 scripts/update-client.mjs npm run update / install.ps1 -UpdateOnly
 client/setup.ps1         project arming (watchdog opt-in)

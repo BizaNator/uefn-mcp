@@ -17,6 +17,7 @@ import {
   manageScreenshotGalleries,
   formatDeleteShareToolResult,
 } from './share-screenshot.js';
+import { extractPakIcons, formatPakExtractResult } from './pak-extract.js';
 import {
   cuScreenshot,
   cuClick,
@@ -355,6 +356,13 @@ inventing Python:
   public to anyone who has it and expires. delete_shared_screenshot removes it.
   Same OAuth as search_hosted_kb. Do not put R2 or Cloudflare credentials on
   the client.
+- Fortnite pak icons → enable_toolset('scene') then extract_pak_icons
+  (class device, character, item, or prop). dry_run lists paths and writes
+  nothing. A real run uses the local CUE4Parse extractor
+  (UEFNMCP_PAK_EXTRACTOR; paks from the Fortnite install or UEFNMCP_PAK_DIR)
+  and uploads each PNG with the same hosted sign-in as share_screenshot.
+  Keys are pak-extract/<class>/<slug>.png. No inbound port and no R2
+  credentials on this client. The hosted worker does not register this tool.
 - Mutating editor / place / bind / compile → local tools.
 
 Local digest is exact-name / read-only SQL over this install's Fortnite / Verse /
@@ -1557,6 +1565,30 @@ server.tool(
     try {
       const result = await deleteSharedScreenshot(id);
       return formatDeleteShareToolResult(result);
+    } catch (err) {
+      return { content: [{ type: 'text', text: `Error: ${err.message}` }], isError: true };
+    }
+  },
+);
+
+// Tool: extract_pak_icons (local pak read + outbound PNG upload)
+server.tool(
+  'extract_pak_icons',
+  'CLIENT: extract Fortnite pak icons on this machine and upload PNGs. class is device, character, item, or prop. limit is an optional integer from 1 to 500 (default 100). prefix is an optional path or filename prefix up to 180 characters and must not contain "..". dry_run lists asset paths and object keys and writes nothing. A real run shells out to the local CUE4Parse extractor (UEFNMCP_PAK_EXTRACTOR: extract_assets.cmd or AssetExtractor, or a directory containing one; a relative path resolves against UEFNMCP_FORTNITE_ROOT or the install from UEFN_EDITOR_EXE). Pak files come from UEFNMCP_PAK_DIR or <Fortnite>/FortniteGame/Content/Paks. Each PNG is POSTed to hosted /mcp-api/pak-extract/<class>/<slug> with the same sign-in as share_screenshot (browser OAuth or uefn_sk_* HOSTED_MCP_KEY). Object keys are pak-extract/<class>/<slug>.png in the verseisland-media bucket. Slug matches ^[a-z0-9][a-z0-9-]{0,80}$. Returns uploaded, skipped, and errors. This client holds no R2 or Cloudflare credentials and opens no inbound port. The hosted worker does not register this tool. enable_toolset(scene).',
+  {
+    class: z.enum(['device', 'character', 'item', 'prop']).describe('Icon class: device, character, item, or prop'),
+    limit: z.number().int().min(1).max(500).optional().describe('Max icons this run (1–500). Default 100'),
+    prefix: z.string().max(180).optional().describe('Path or filename prefix. Must not contain ..'),
+    dry_run: z.boolean().optional().describe('List paths and keys. Write and upload nothing'),
+  },
+  {
+    readOnlyHint: false,
+    destructiveHint: false,
+    openWorldHint: true,
+  },
+  async (args) => {
+    try {
+      return formatPakExtractResult(await extractPakIcons(args));
     } catch (err) {
       return { content: [{ type: 'text', text: `Error: ${err.message}` }], isError: true };
     }
