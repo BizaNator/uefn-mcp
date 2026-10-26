@@ -1,11 +1,11 @@
 ---
 name: uefn-verse-pitfalls
-description: Verse compiler and API traps that cost real debugging time — failure expressions vs booleans, missing ToString overloads, map lookups that are not options, generated-code newline corruption, why the API catalogue disagrees with the editor, and version-scoped known issues for fort_template_ability.Use and prop-manipulator events, 42.30 ability-template compile breaks, the 42.40 ability migration, and VerseVM session testing (map-key breaks, cancellable race + defer + Sleep(Inf) breaks, and FORT-1179855 sidekick laser freeze). Use when writing or generating Verse, when a compile error's message does not match what the code looks like it is doing, or when a sidekick laser freezes.
+description: Verse compiler and API traps that cost real debugging time — failure expressions vs booleans, missing ToString overloads, map lookups that are not options, generated-code newline corruption, why the API catalogue disagrees with the editor, and version-scoped known issues for fort_template_ability.Use and prop-manipulator events, 42.30 ability-template compile breaks, the 42.40 ability migration, and VerseVM session testing (empty ?int map keys false vs option{0 > 10}, a branch + defer + Sleep(Inf) cancel workaround, and FORT-1179855 Fancy Ragdoll sidekick laser-pointer emote server freeze, Unconfirmed, not a Verse issue). Use when writing or generating Verse, when a compile error's message does not match what the code looks like it is doing, or when that emote freezes a server.
 ---
 
 # Verse pitfalls
 
-**When to use:** writing or generating Verse, when a compile error's message does not match what the code looks like it is doing, or when `fort_template_ability.Use` or a prop-manipulator damage event misbehaves, or a 42.30 or 42.40 ability template fails to compile, or a session runs on the 42.40 VerseVM toggle, or Verse VM breaks on a map key or on a cancellable `race` with `defer` and `Sleep(Inf)`, or a sidekick laser freezes (FORT-1179855).
+**When to use:** writing or generating Verse, when a compile error's message does not match what the code looks like it is doing, or when `fort_template_ability.Use` or a prop-manipulator damage event misbehaves, or a 42.30 or 42.40 ability template fails to compile, or a session runs on the 42.40 VerseVM toggle, or Verse VM breaks on empty `?int` map keys (`false` vs `option{0 > 10}`) or on a `branch` + `defer` + `Sleep(Inf)` cancel workaround beside a `race` inside a cancellable function, or a Fancy Ragdoll sidekick laser-pointer emote freezes a server (FORT-1179855, Unconfirmed, not a Verse issue).
 
 Call hosted MCP tools `list_skills` / `get_skill('uefn-verse-pitfalls')` for the full playbook. Do not invent parallel flows.
 
@@ -19,7 +19,7 @@ Hosted tools ride on this same stdio process: `call_hosted_mcp` with `tool` `lis
 
 **42.40 abilities (out of Experimental):** abilities use entities instead of agents; `fort_ability_attach_socket` and `fort_target_query_affiliation` are enums; `fort_wedge_ability_target_query.CentralAngle` is now `Angle`, in radians. Ground each name with `get_verse_symbol` on 42.40. Details: `get_skill('uefn-verse-pitfalls')`.
 
-**42.40 VerseVM toggle (three-dot menu next to Launch Session → Use Verse VM):** Verse Reload is off and Live Edit does not send Verse properties while it is On. On Verse VM, map-key use breaks, and a cancellable `race` with `defer` and `Sleep(Inf)` breaks. Run `compile_check`, then retest on BPVM before filing a bug. **FORT-1179855:** sidekick laser freeze. Details: `get_skill('uefn-verse-pitfalls')`.
+**42.40 VerseVM toggle (three-dot menu next to Launch Session → Use Verse VM):** Verse Reload is off and Live Edit does not send Verse properties while it is On. On Verse VM, empty `?int` map keys (`false` vs `option{0 > 10}`) and a `branch` + `defer` + `Sleep(Inf)` cancel workaround beside a `race` inside a cancellable function are runtime differences. `compile_check` does not catch them. Retest with Use Verse VM on and off. **FORT-1179855 (Unconfirmed):** Fancy Ragdoll sidekick laser-pointer emote server freeze; not a Verse issue. Details: `get_skill('uefn-verse-pitfalls')`.
 
 **Known issues:**
 - **FORT-1174293, Closed as Fixed Oct 21, 2026:** a UEFN crash right after a SUCCESS `BuildAll` sent through Epic's MCP is not a Verse error. Update UEFN; on an older build, do not rewrite code that compiled. Details: `get_skill('epic-valkyrie-mcp')`.
