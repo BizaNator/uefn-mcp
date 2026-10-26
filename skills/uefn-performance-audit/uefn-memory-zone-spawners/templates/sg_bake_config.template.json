@@ -1,0 +1,48 @@
+{
+ "_comment": "sg_bake.py settings. Copy, fill, then configure_from_file(path) in the relay. Paths are placeholders for an island mounted at /ExampleProject whose map is /ExampleProject/ExampleProject. Do not set confirm here; pass confirm=True on the convert call after a dry run. Verse class paths: <mount>/_Verse.<Module-Path-With-Dashes>-<class>; read one from a placed device's class in the editor. Hashed field names (__verse_0x...) come from the placed device's Verse object (ObjectTools / DeviceToolset ListDeviceProperties).",
+ "mount": "/ExampleProject",
+ "map": "/ExampleProject/ExampleProject",
+ "out_dir": "C:/temp/sg_bake/manifests",
+ "group_parts": [
+  ["_Body$", "shell"], ["_Roof", "shell"], ["_Floor", "shell"], ["_FrontDetails$", "shell"],
+  ["^YardSet", "shell"], ["^Backyard$", "shell"]
+ ],
+ "default_part": "interior",
+ "body_colour": {
+  "component": "house_body_colour_component",
+  "field": "BodyColour",
+  "mi_parent": "/ExampleProject/Kits/HouseKit/Materials/MI_House_Body",
+  "mi_folder": "/ExampleProject/Kits/HouseKit/Materials",
+  "mi_prefix": "MI_House_Body_",
+  "param": "BaseColor_Tint",
+  "tile_mesh": "SM_WallTile_1x1",
+  "tile_group_suffix": "_Body"
+ },
+ "spawner_class": "/ExampleProject/_Verse.Verse-Scripts-Zones-sg_zone_spawner",
+ "spawn_kinds": {
+  "PF_Shop_Bakery_C": "ShopBakery",
+  "PF_House_Family_C": "HouseFamily",
+  "PF_StreetLight_C": "StreetLight"
+ },
+ "controller": "/ExampleProject/ExampleProject.ExampleProject:PersistentLevel.VerseDevice_C_UAID_0000000000000000_0000000000",
+ "controller_subobject": "Verse-Scripts-Zones-datalayer_controller_0",
+ "zone_order": [["Town_Main", "ZoneTown"], ["City_Main", "ZoneCity"]],
+ "zone_fallback": "Always",
+ "house_types": {
+  "PF_House_Family_C": ["Family", "HouseFamily"]
+ },
+ "door": {
+  "bp": "/ExampleProject/Kits/HouseKit/Props/CP_FrontDoor",
+  "wall_mesh": "SM_Wall_Door_512",
+  "leaf_mesh": "SM_Door_Leaf"
+ },
+ "volume_class": "/CRD_Volume/Device_Volume.Device_Volume_C",
+ "volume_exclude_regex": "(Backyard|YardSet|MailSet|CurbSet)",
+ "floor_group_token": "_Floor",
+ "interior_device": {
+  "subobject": "Verse-Scripts-Zones-building_interior_device_0",
+  "volume_field": "__verse_0x00000000_Volume",
+  "spawn_pads_field": "__verse_0x00000000_SpawnPads",
+  "pad_class": "/CRD_PlayerSpawn/_Verse.player_spawner_device"
+ }
+}

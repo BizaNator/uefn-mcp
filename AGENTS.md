@@ -349,6 +349,7 @@ Concept / theme / lore continuity → `get_skill('uefn-lore')` and `call_hosted_
 Fab UEFN Source listing zip → `enable_toolset('fab')` then `prepare_fab_source` (`scan` / `scrub` / `zip`). Epic has no in-editor export. Hosted `verify_verse_calls` hard-gate is ON by default (`FAB_ZIP_HARD_GATE.wired`); requires `uefn_version` and fail-closes the zip on reject / unknown version / hosted error. Opt out: `UEFN_FAB_ZIP_HARD_GATE=0`.
 Before closing processes to recover a stuck Fortnite or UEFN install → `get_skill('uefn-epic-update-troubleshooting')`, then `enable_toolset('epic-update')` and `epic_update_state`. The snapshot is read-only (stops nothing, writes nothing). The close-everything procedure stays in [docs/UEFN-EPIC-UPDATE-RECOVERY.md](docs/UEFN-EPIC-UPDATE-RECOVERY.md). This is the Epic product install, separate from this repo's git update.
 Before a memory, download-size, or startup-performance audit → `get_skill('uefn-performance-audit')`, then the local scripts under `skills/uefn-performance-audit/scripts/` (`diagnose_memory_calculation.py`, `collect_evidence.py`, `export_timing_insights.py`, `audit_capture_bundle.py`, `build_performance_history.py`, `package_skill.py`). For normalized history and the interactive report, `enable_toolset('performance')` then `build_performance_audit` (`dryRun` first). They do not upload, control the editor, or delete content.
+Placed Scene Graph that charges the project `Assets` / `_Verse` packages → `get_skill('uefn-memory-zone-spawners')`, child of `get_skill('uefn-performance-audit')`, under [skills/uefn-performance-audit/uefn-memory-zone-spawners](skills/uefn-performance-audit/uefn-memory-zone-spawners/SKILL.md). First step is read-only `memcalc_charge_audit.py` via `run_editor_python`. `sg_bake.py` `convert_*` and `remove_placed` delete placed Scene Graph only with `confirm=True` (default dry run). Both editor scripts are unverified until a first live relay run. Verse templates are unchecked.
 
 Editor preferences (periodic autosave, save on launch, auto-launch client when testing) → `enable_toolset('editor-settings')`, then `editor_settings_get` and `editor_settings_preview` before `editor_settings_apply`. Do not hand-edit the INI or invent Python for these. Local skill: [skills/uefn-editor-settings](skills/uefn-editor-settings/SKILL.md).
 
@@ -386,7 +387,8 @@ VerseIsland playbook bodies in this package. Hosted KB / playbooks stay on
 `uefnmcp.com` behind OAuth; agents use `search_hosted_kb` / `call_hosted_mcp`
 after sign-in. Playbook ids match `skills/` folder names. Audio children are
 nested under `skills/uefn-audio/`; the building child is nested under
-`skills/uefn-scene-building/`. The hosted id is the leaf folder name.
+`skills/uefn-scene-building/`; the memory-zone child is nested under
+`skills/uefn-performance-audit/`. The hosted id is the leaf folder name.
 
 **Local** (full playbook in this checkout):
 
@@ -422,7 +424,8 @@ nested under `skills/uefn-audio/`; the building child is nested under
 | [skills/uefn-multiplayer-state](skills/uefn-multiplayer-state/SKILL.md) | `uefn-multiplayer-state` | Player state / solo vs 2-player (`creative_device` is one object) |
 | [skills/uefn-welcome](skills/uefn-welcome/SKILL.md) | `uefn-welcome` | First-run ask-once welcome (Studio Sync / Fab / items / wire editor) |
 | [skills/uefn-epic-update-troubleshooting](skills/uefn-epic-update-troubleshooting/SKILL.md) | `uefn-epic-update-troubleshooting` | Why a Fortnite/UEFN update will not install (`enable_toolset('epic-update')` then `epic_update_state`) |
-| [skills/uefn-performance-audit](skills/uefn-performance-audit/SKILL.md) | `uefn-performance-audit` | Memory, download size, and startup performance. Local collection/normalization/history scripts plus CLIENT `build_performance_audit` (no upload, no editor control, no content deletion) |
+| [skills/uefn-performance-audit](skills/uefn-performance-audit/SKILL.md) | `uefn-performance-audit` | Memory, download size, and startup performance. Local collection/normalization/history scripts plus CLIENT `build_performance_audit` (no upload, no editor control, no content deletion). Child: `uefn-memory-zone-spawners` |
+| [skills/uefn-performance-audit/uefn-memory-zone-spawners](skills/uefn-performance-audit/uefn-memory-zone-spawners/SKILL.md) | `uefn-memory-zone-spawners` | Placed Scene Graph that charges `Assets` / `_Verse`: read-only `memcalc_charge_audit.py`, then `sg_bake.py` (HISM bake / zone spawners). `convert_*` and `remove_placed` delete only with `confirm=True`. Editor scripts unverified until a live relay run; Verse templates unchecked |
 | [skills/uefn-mcp-connectivity](skills/uefn-mcp-connectivity/SKILL.md) | `uefn-mcp-connectivity` | Connectivity and troubleshooting across this client, uefnmcp.com, and Epic's UEFN MCP. Children: `uefn-mcp-install`, `uefn-mcp-clients`, `uefn-mcp-network`. Hosted stub. |
 | [skills/uefn-tool-contracts](skills/uefn-tool-contracts/SKILL.md) | `uefn-tool-contracts` | Tool cheat sheet: intent → exact tool (client, hosted, `call_epic_mcp`, `call_unreal_mcp`) |
 | [skills/verse-change-workflow](skills/verse-change-workflow/SKILL.md) | `verse-change-workflow` | Intent gate → plan → verify/compile_check → two-part review (intent, rules) |

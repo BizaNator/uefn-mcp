@@ -681,6 +681,7 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
       ['skills/uefn-welcome/SKILL.md', 'uefn-welcome'],
       ['skills/uefn-epic-update-troubleshooting/SKILL.md', 'uefn-epic-update-troubleshooting'],
       ['skills/uefn-performance-audit/SKILL.md', 'uefn-performance-audit'],
+      ['skills/uefn-performance-audit/uefn-memory-zone-spawners/SKILL.md', 'uefn-memory-zone-spawners'],
       ['skills/uefn-mcp-connectivity/SKILL.md', 'uefn-mcp-connectivity'],
       ['skills/uefn-tool-contracts/SKILL.md', 'uefn-tool-contracts'],
       ['skills/verse-change-workflow/SKILL.md', 'verse-change-workflow'],
@@ -873,6 +874,54 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
       assert.match(index, /get_skill\('uefn-performance-audit'\)/, rel);
       assert.doesNotMatch(index, /island-performance-audit/, rel);
     }
+  });
+
+  it('uefn-memory-zone-spawners is a hosted pointer nested under performance-audit', () => {
+    const base = 'skills/uefn-performance-audit/uefn-memory-zone-spawners';
+    const text = read(`${base}/SKILL.md`);
+    assert.match(text, /^name: uefn-memory-zone-spawners$/m);
+    assert.match(text, /get_skill\('uefn-performance-audit'\)/);
+    assert.match(text, /confirm=True/);
+    assert.match(text, /unverified/i);
+    assert.match(text, /unchecked/i);
+    assert.match(text, /\/ExampleProject/);
+    assert.doesNotMatch(text, /CityOfBrains|RisingDough|14348|14391|<pending>/);
+    for (const script of ['sg_bake.py', 'memcalc_charge_audit.py', 'parse_memcalc_summary.py']) {
+      assert.match(text, new RegExp(script.replace('.', '\\.')), script);
+      assert.equal(existsSync(join(ROOT, base, 'scripts', script)), true, script);
+    }
+    assert.match(read(`${base}/scripts/sg_bake.py`), /def removal_allowed/);
+    assert.match(read(`${base}/scripts/sg_bake.py`), /'confirm': False/);
+    assert.match(read(`${base}/scripts/memcalc_charge_audit.py`), /UNVERIFIED/);
+    assert.match(read(`${base}/pack.json`), /unverified until the first live editor relay run/);
+    assert.match(read(`${base}/pack.json`), /verse_templates_status/);
+    const usage = read(`${base}/references/SCRIPT_USAGE.md`);
+    for (const name of [
+      'run_editor_python',
+      'take_screenshot',
+      'EditorLoadingAndSavingUtils.save_packages',
+      'create_prefab_from_entities',
+      'DeviceToolset',
+      'compile_check',
+    ]) {
+      assert.match(usage, new RegExp(name.replace('.', '\\.')));
+    }
+    assert.equal(existsSync(join(ROOT, base, 'references/CITYOFBRAINS_EXAMPLE.md')), false);
+    assert.equal(existsSync(join(ROOT, base, 'references/cityofbrains_sg_bake_config.json')), false);
+    assert.equal(existsSync(join(ROOT, 'skills/uefn-memory-zone-spawners')), false);
+    assert.match(read('skills/uefn-performance-audit/SKILL.md'), /get_skill\('uefn-memory-zone-spawners'\)/);
+    for (const rel of ['AGENTS.md', 'CLAUDE.md', 'README.md', 'src/server.js', 'scripts/print-mcp-config.mjs']) {
+      const index = read(rel);
+      assert.match(index, /get_skill\('uefn-memory-zone-spawners'\)/, rel);
+      assert.match(index, /skills\/uefn-performance-audit\/uefn-memory-zone-spawners/, rel);
+      assert.doesNotMatch(index, /skills\/uefn-memory-zone-spawners\//, rel);
+    }
+    execFileSync('python3', ['-m', 'unittest', 'discover', '-s', join(ROOT, base, 'scripts'), '-p', 'test_*.py'], {
+      stdio: 'pipe',
+    });
+    execFileSync('python3', ['-m', 'unittest', 'discover', '-s', join(ROOT, 'skills/uefn-performance-audit/scripts'), '-p', 'test_package_skill.py'], {
+      stdio: 'pipe',
+    });
   });
 
   it('launch_editor is a registered CLIENT tool wrapping relaunch_editor.ps1', () => {
