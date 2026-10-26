@@ -1,0 +1,460 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { createServer } from 'http';
+import { chmodSync, existsSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'fs';
+import { tmpdir } from 'os';
+import { dirname, join } from 'path';
+import { fileURLToPath } from 'url';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import { createUeFnMcpServer } from '../src/server.js';
+import { CORE_TOOLS, TOOLSETS } from '../src/toolsets.js';
+import {
+  PAK_SLUG_RE,
+  extractPakIcons,
+  extractorArgs,
+  formatPakExtractToolResult,
+  pakExtractUploadUrl,
+  pakResultKey,
+  parseExtractorStdout,
+  pathInside,
+  resolveFortnitePaks,
+  resolvePakExtractor,
+  selectPakIcons,
+  slugFromIconName,
+  validatePakExtractRequest,
+} from '../src/pak-extract.js';
+
+const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00]);
+const KEY = 'uefn_sk_test';
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+
+function withServer(handler) {
+  const requests = [];
+  const server = createServer(async (req, res) => {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const body = Buffer.concat(chunks);
+    const url = new URL(req.url, 'http://127.0.0.1');
+    requests.push({
+      method: req.method,
+      pathname: url.pathname,
+      params: url.searchParams,
+      headers: req.headers,
+      body,
+    });
+    await handler(req, { url, body, requests }, res);
+  });
+  return new Promise((resolve) => {
+    server.listen(0, '127.0.0.1', () => {
+      const port = server.address().port;
+      resolve({
+        port,
+        requests,
+        close: () => new Promise((done) => server.close(done)),
+      });
+    });
+  });
+}
+
+function json(res, status, payload) {
+  res.writeHead(status, { 'Content-Type': 'application/json' });
+  res.end(JSON.stringify(payload));
+}
+
+const listing = (icons) => ({
+  status: 0,
+  stdout: JSON.stringify({ icons }),
+  stderr: '',
+});
+
+describe('validatePakExtractRequest', () => {
+  it('accepts a minimal class and optional fields', () => {
+    const ok = validatePakExtractRequest({
+      class: 'item',
+      limit: 500,
+      prefix: 'FortniteGame/Content/UI',
+      dry_run: false,
+    });
+    assert.equal(ok.ok, true);
+    assert.deepEqual(ok.value, {
+      class: 'item',
+      limit: 500,
+      prefix: 'FortniteGame/Content/UI',
+      dry_run: false,
+    });
+    assert.equal(validatePakExtractRequest({ class: 'prop' }).value.dry_run, false);
+    assert.equal(validatePakExtractRequest({ class: 'device', prefix: '' }).value.prefix, undefined);
+  });
+
+  it('rejects a missing or unknown class before any extractor work', async () => {
+    for (const input of [{}, { class: 'wildlife' }, { class: 'Device' }, { class: '' }, { class: null }, { limit: 1 }]) {
+      let spawned = false;
+      const result = await extractPakIcons(input, {
+        spawnImpl: async () => {
+          spawned = true;
+          return listing([]);
+        },
+        fetchImpl: () => {
+          throw new Error('fetch');
+        },
+      });
+      assert.equal(spawned, false, JSON.stringify(input));
+      assert.equal(result.ok, false);
+      assert.equal(result.errors[0].code, 'bad_request');
+      assert.match(result.errors[0].message, /class must be one of/);
+      assert.deepEqual(result.uploaded, []);
+      assert.deepEqual(result.skipped, []);
+    }
+    assert.equal(validatePakExtractRequest(null).ok, false);
+    assert.match(validatePakExtractRequest([]).error, /object/);
+  });
+
+  it('rejects a bad limit, prefix, or dry_run', () => {
+    for (const limit of [0, -1, 501, 1.5, Number.NaN, '1', true]) {
+      const result = validatePakExtractRequest({ class: 'device', limit });
+      assert.equal(result.ok, false, String(limit));
+      assert.match(result.error, /limit/);
+    }
+    assert.equal(validatePakExtractRequest({ class: 'device', limit: 1 }).ok, true);
+    const dot = validatePakExtractRequest({ class: 'device', prefix: 'UI/../Icons' });
+    assert.equal(dot.ok, false);
+    assert.match(dot.error, /prefix/);
+    const long = validatePakExtractRequest({ class: 'device', prefix: 'a'.repeat(181) });
+    assert.equal(long.ok, false);
+    assert.equal(validatePakExtractRequest({ class: 'device', prefix: 'a'.repeat(180) }).ok, true);
+    assert.match(validatePakExtractRequest({ class: 'device', prefix: 12 }).error, /prefix/);
+    assert.match(validatePakExtractRequest({ class: 'device', dry_run: 'true' }).error, /dry_run/);
+    assert.match(validatePakExtractRequest({ class: 'device', dry_run: 1 }).error, /dry_run/);
+  });
+});
+
+describe('pakResultKey and slugs', () => {
+  it('builds verseisland-media object keys and rejects a bad slug', () => {
+    assert.equal(pakResultKey('device', 'button'), 'pak-extract/device/button.png');
+    assert.equal(pakResultKey('character', 'a'), 'pak-extract/character/a.png');
+    assert.equal(pakResultKey('item', 'a'.repeat(81)), `pak-extract/item/${'a'.repeat(81)}.png`);
+    assert.equal(PAK_SLUG_RE.test('a'.repeat(81)), true);
+    assert.equal(PAK_SLUG_RE.test('a'.repeat(82)), false);
+    for (const slug of ['Button', '../x', 'a_b', '-ab', '', 'a'.repeat(82), 'has space']) {
+      assert.throws(() => pakResultKey('prop', slug), /slug/);
+    }
+    assert.throws(() => pakResultKey('outfit', 'button'), /class/);
+    assert.equal(slugFromIconName('T_Icon_Button_Device.png'), 't-icon-button-device');
+    assert.equal(slugFromIconName('___'), null);
+    const url = pakExtractUploadUrl('https://uefnmcp.com/mcp', 'device', 'button');
+    assert.equal(url, 'https://uefnmcp.com/mcp-api/pak-extract?class=device&slug=button');
+  });
+
+  it('filters by prefix, drops a bad slug, and honors limit', () => {
+    const { chosen, skipped } = selectPakIcons([
+      { slug: '!!!', source: 'UI/' },
+      { source: 'UI/Icons/Button.png' },
+      { slug: 'button', source: 'UI/Icons/Button2.png' },
+      { slug: 'door', source: 'World/Door.png' },
+      { slug: 'chest', source: 'UI/Icons/Chest.png' },
+    ], { iconClass: 'device', prefix: 'UI/', limit: 1 });
+    assert.equal(chosen.length, 1);
+    assert.equal(chosen[0].slug, 'button');
+    assert.equal(chosen[0].key, 'pak-extract/device/button.png');
+    assert.ok(skipped.some((row) => row.reason === 'bad_slug'));
+    assert.deepEqual(extractorArgs({
+      iconClass: 'item',
+      paks: '/paks',
+      outDir: '/out',
+      limit: 2,
+      prefix: 'Athena/',
+      dryRun: true,
+    }), ['--class', 'item', '--paks', '/paks', '--out', '/out', '--limit', '2', '--prefix', 'Athena/', '--dry-run']);
+  });
+
+  it('parses a JSON manifest after log lines and rejects a non-listing', () => {
+    const parsed = parseExtractorStdout('scanning\n{"icons":[{"slug":"door","source":"World/Door"}]}');
+    assert.equal(parsed.ok, true);
+    assert.equal(parsed.icons[0].slug, 'door');
+    assert.equal(parseExtractorStdout('').ok, true);
+    assert.equal(parseExtractorStdout('not json').ok, false);
+    assert.equal(parseExtractorStdout('{"files":[]}').ok, false);
+  });
+
+  it('refuses a png path that escapes the output directory', () => {
+    const root = '/tmp/pak-out';
+    assert.equal(pathInside(root, '/tmp/pak-out/button.png'), true);
+    assert.equal(pathInside(root, '/tmp/pak-out-evil/button.png'), false);
+    assert.equal(pathInside(root, '/etc/passwd'), false);
+    assert.equal(pathInside(root, root), false);
+  });
+});
+
+describe('extract_pak_icons dry_run', () => {
+  it('lists keys and does not write, upload, or create an output directory', async () => {
+    let fetched = false;
+    let made = 0;
+    const result = await extractPakIcons({ class: 'character', dry_run: true, limit: 2, prefix: 'Athena/' }, {
+      extractorPath: '/opt/extractor/AssetExtractor',
+      paksDir: '/opt/paks',
+      spawnImpl: async (spec) => {
+        assert.equal(spec.command, '/opt/extractor/AssetExtractor');
+        assert.ok(spec.args.includes('--dry-run'));
+        assert.ok(spec.args.includes('--class'));
+        assert.equal(spec.args[spec.args.indexOf('--class') + 1], 'character');
+        assert.equal(spec.env.UEFNMCP_PAK_DRY_RUN, '1');
+        assert.equal(spec.env.UEFNMCP_PAK_PREFIX, 'Athena/');
+        assert.equal(existsSync(spec.outDir), false);
+        return listing([
+          { slug: 'ranger', source: 'Athena/Ranger' },
+          { slug: 'ninja', source: 'Athena/Ninja' },
+          { slug: 'other', source: 'World/Other' },
+        ]);
+      },
+      fetchImpl: () => {
+        fetched = true;
+        throw new Error('fetch');
+      },
+      mkdtemp: async () => {
+        made += 1;
+        return '/should-not-run';
+      },
+      mkdir: async () => {
+        made += 1;
+      },
+    });
+    assert.equal(fetched, false);
+    assert.equal(made, 0);
+    assert.equal(result.ok, true);
+    assert.equal(result.dry_run, true);
+    assert.deepEqual(result.uploaded, []);
+    assert.deepEqual(result.errors, []);
+    assert.deepEqual(result.listing, [
+      { slug: 'ranger', key: 'pak-extract/character/ranger.png', source: 'Athena/Ranger' },
+      { slug: 'ninja', key: 'pak-extract/character/ninja.png', source: 'Athena/Ninja' },
+    ]);
+    const tool = formatPakExtractToolResult(result);
+    assert.equal(tool.isError, false);
+    const payload = JSON.parse(tool.content[0].text);
+    assert.equal(payload.dry_run, true);
+    assert.equal(payload.listing.length, 2);
+    assert.equal(JSON.stringify(payload).includes('base64'), false);
+  });
+
+  it('fails a bad class and a missing extractor without writing', async () => {
+    const missing = await extractPakIcons({ class: 'device', dry_run: true }, {
+      env: { UEFNMCP_PAK_EXTRACTOR: '/no/such/extractor' },
+      existsSync: () => false,
+      spawnImpl: async () => {
+        throw new Error('spawned');
+      },
+      mkdtemp: async () => {
+        throw new Error('mkdir');
+      },
+    });
+    assert.equal(missing.ok, false);
+    assert.equal(missing.errors[0].code, 'extractor_missing');
+    assert.equal(missing.dry_run, true);
+    const unset = resolvePakExtractor({});
+    assert.equal(unset.ok, false);
+    assert.equal(unset.code, 'extractor_unset');
+  });
+});
+
+describe('extract_pak_icons upload', () => {
+  it('posts each png and records uploaded, skipped, and errors', async () => {
+    const srv = await withServer((_req, ctx, res) => {
+      const slug = ctx.url.searchParams.get('slug');
+      if (slug === 'door') return json(res, 200, { key: 'pak-extract/prop/door.png', skipped: true });
+      if (slug === 'bad') return json(res, 500, { error: { code: 'store_failed', message: 'nope' } });
+      return json(res, 201, { key: `pak-extract/prop/${slug}.png` });
+    });
+    const dir = mkdtempSync(join(tmpdir(), 'pak-up-'));
+    try {
+      const result = await extractPakIcons({ class: 'prop', limit: 10 }, {
+        extractorPath: '/opt/extractor/AssetExtractor',
+        paksDir: '/opt/paks',
+        url: `http://127.0.0.1:${srv.port}/mcp`,
+        key: KEY,
+        outDir: dir,
+        spawnImpl: async (spec) => {
+          assert.equal(spec.args.includes('--dry-run'), false);
+          writeFileSync(join(spec.outDir, 'chest.png'), PNG);
+          writeFileSync(join(spec.outDir, 'door.png'), PNG);
+          writeFileSync(join(spec.outDir, 'bad.png'), PNG);
+          writeFileSync(join(spec.outDir, 'note.txt'), Buffer.from('not a png'));
+          return listing([
+            { slug: 'chest', source: 'Props/Chest', png: join(spec.outDir, 'chest.png') },
+            { slug: 'door', source: 'Props/Door', png: join(spec.outDir, 'door.png') },
+            { slug: 'bad', source: 'Props/Bad', png: join(spec.outDir, 'bad.png') },
+            { slug: 'note', source: 'Props/Note', png: join(spec.outDir, 'note.txt') },
+            { png: join(spec.outDir, '..', 'escape.png'), source: 'Props/Escape' },
+          ]);
+        },
+      });
+      assert.equal(srv.requests.length, 3);
+      const chest = srv.requests.find((req) => req.params.get('slug') === 'chest');
+      assert.equal(chest.method, 'POST');
+      assert.equal(chest.pathname, '/mcp-api/pak-extract');
+      assert.equal(chest.params.get('class'), 'prop');
+      assert.equal(chest.headers.authorization, `Bearer ${KEY}`);
+      assert.equal(chest.headers['content-type'], 'image/png');
+      assert.deepEqual(chest.body, PNG);
+      assert.deepEqual(result.uploaded, [{ slug: 'chest', key: 'pak-extract/prop/chest.png' }]);
+      assert.ok(result.skipped.some((row) => row.slug === 'door' && row.reason === 'exists'));
+      assert.ok(result.errors.some((row) => row.slug === 'bad' && row.code === 'store_failed'));
+      assert.ok(result.errors.some((row) => row.slug === 'note' && row.code === 'not_png'));
+      assert.ok(result.errors.some((row) => row.code === 'outside_out'));
+      assert.equal(JSON.stringify(result).includes(PNG.toString('base64')), false);
+    } finally {
+      await srv.close();
+    }
+  });
+
+  it('removes the staging directory after upload', async () => {
+    let created = '';
+    const result = await extractPakIcons({ class: 'item', dry_run: false }, {
+      extractorPath: '/opt/extractor/AssetExtractor',
+      paksDir: '/opt/paks',
+      url: 'http://127.0.0.1:9/mcp',
+      key: KEY,
+      fetchImpl: async () => ({
+        status: 200,
+        async text() {
+          return JSON.stringify({ key: 'pak-extract/item/gem.png' });
+        },
+      }),
+      mkdtemp: async (prefix) => {
+        created = mkdtempSync(prefix);
+        return created;
+      },
+      spawnImpl: async (spec) => {
+        writeFileSync(join(spec.outDir, 'gem.png'), PNG);
+        return listing([{ slug: 'gem', source: 'Items/Gem', png: join(spec.outDir, 'gem.png') }]);
+      },
+    });
+    assert.equal(result.ok, true);
+    assert.equal(result.uploaded[0].key, 'pak-extract/item/gem.png');
+    assert.equal(existsSync(created), false);
+  });
+});
+
+describe('extractor discovery without a live pak', () => {
+  it('resolves a directory entrypoint and a pak path from the editor install', () => {
+    const root = mkdtempSync(join(tmpdir(), 'pak-ex-'));
+    writeFileSync(join(root, 'extract_assets.sh'), '#!/bin/sh\n');
+    const found = resolvePakExtractor({ UEFNMCP_PAK_EXTRACTOR: root });
+    assert.equal(found.ok, true);
+    assert.equal(found.path, join(root, 'extract_assets.sh'));
+    const install = mkdtempSync(join(tmpdir(), 'fn-install-'));
+    mkdirSync(join(install, 'FortniteGame', 'Binaries', 'Win64'), { recursive: true });
+    const exe = join(install, 'FortniteGame', 'Binaries', 'Win64', 'UnrealEditorFortnite-Win64-Shipping.exe');
+    writeFileSync(exe, '');
+    const paks = resolveFortnitePaks({ UEFN_EDITOR_EXE: exe });
+    assert.equal(paks, join(install, 'FortniteGame', 'Content', 'Paks'));
+    assert.equal(
+      resolveFortnitePaks({ UEFNMCP_FORTNITE_PAKS: '/custom/Paks' }),
+      '/custom/Paks',
+    );
+  });
+
+  it('runs a local extractor script for dry_run and uploads one png', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'pak-script-'));
+    const paks = join(root, 'Paks');
+    mkdirSync(paks);
+    const script = join(root, 'extract_assets.cjs');
+    writeFileSync(script, `#!/usr/bin/env node
+const { writeFileSync } = require('fs');
+const { join } = require('path');
+const args = process.argv.slice(2);
+const flag = (name) => args[args.indexOf(name) + 1];
+const dry = args.includes('--dry-run');
+const out = flag('--out');
+if (dry) {
+  process.stdout.write(JSON.stringify({ icons: [{ slug: 'button', source: 'Devices/Button' }] }));
+} else {
+  const png = join(out, 'button.png');
+  writeFileSync(png, Buffer.from([0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a]));
+  process.stdout.write(JSON.stringify({ icons: [{ slug: 'button', source: 'Devices/Button', png }] }));
+}
+`);
+    chmodSync(script, 0o755);
+    const env = {
+      ...process.env,
+      UEFNMCP_PAK_EXTRACTOR: script,
+      UEFNMCP_FORTNITE_PAKS: paks,
+    };
+    const dry = await extractPakIcons({ class: 'device', dry_run: true }, {
+      env,
+      fetchImpl: () => {
+        throw new Error('dry_run must not upload');
+      },
+    });
+    assert.equal(dry.ok, true, JSON.stringify(dry.errors));
+    assert.deepEqual(dry.listing, [{
+      slug: 'button',
+      key: 'pak-extract/device/button.png',
+      source: 'Devices/Button',
+    }]);
+    assert.equal(dry.uploaded.length, 0);
+
+    const srv = await withServer((_req, _ctx, res) => {
+      json(res, 200, { key: 'pak-extract/device/button.png' });
+    });
+    try {
+      const live = await extractPakIcons({ class: 'device' }, {
+        env,
+        url: `http://127.0.0.1:${srv.port}/mcp`,
+        key: KEY,
+        timeoutMs: 15000,
+      });
+      assert.equal(live.ok, true, JSON.stringify(live.errors));
+      assert.deepEqual(live.uploaded, [{ slug: 'button', key: 'pak-extract/device/button.png' }]);
+      assert.equal(srv.requests.length, 1);
+      assert.equal(srv.requests[0].headers['content-type'], 'image/png');
+    } finally {
+      await srv.close();
+    }
+  });
+});
+
+describe('extract_pak_icons registration', () => {
+  it('is listed under the scene toolset and not the always-on core', async () => {
+    const scene = TOOLSETS.find((row) => row.id === 'scene');
+    assert.ok(scene.tools.includes('extract_pak_icons'));
+    assert.equal(CORE_TOOLS.includes('extract_pak_icons'), false);
+    const server = createUeFnMcpServer({ toolsets: 'all' });
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: 'pak-extract-test', version: '0' }, { capabilities: {} });
+    await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+    try {
+      const { tools } = await client.listTools();
+      const tool = tools.find((row) => row.name === 'extract_pak_icons');
+      assert.ok(tool, 'extract_pak_icons missing from tools/list');
+      assert.match(tool.description, /CLIENT/);
+      assert.match(tool.description, /dry_run/);
+      assert.match(tool.description, /pak-extract/);
+      assert.equal(tool.inputSchema.properties.class.enum.includes('device'), true);
+      assert.equal(tool.inputSchema.required.includes('class'), true);
+      const bad = await client.callTool({ name: 'extract_pak_icons', arguments: { class: 'wildlife' } });
+      assert.equal(bad.isError, true);
+      const missing = await client.callTool({ name: 'extract_pak_icons', arguments: {} });
+      assert.equal(missing.isError, true);
+    } finally {
+      await client.close();
+    }
+  });
+
+  it('does not name a studio machine or a private path in the client module', () => {
+    const files = [
+      'src/pak-extract.js',
+      'skills/uefn-scene-building/SKILL.md',
+    ];
+    const banned = [/\bEROS\b/, /\bHYDRA\b/, /\bBRAINZ\b/, /GameDev[\\/]+UEFN/];
+    for (const rel of files) {
+      const text = readFileSync(join(ROOT, rel), 'utf8');
+      for (const pattern of banned) {
+        assert.doesNotMatch(text, pattern, `${rel} matches ${pattern}`);
+      }
+    }
+    const source = readFileSync(join(ROOT, 'src/pak-extract.js'), 'utf8');
+    assert.doesNotMatch(source, /\\\\[A-Za-z]/);
+    assert.doesNotMatch(readFileSync(join(ROOT, 'README.md'), 'utf8'), /\b(EROS|HYDRA|BRAINZ)\b/);
+  });
+});

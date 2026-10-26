@@ -57,6 +57,10 @@ Windows first-run: `irm https://uefnmcp.com/install.ps1 | iex` then one stdio
   and file by `project_id` / `gallery` (`studio_gallery` on Studio projects);
   `list_shared_screenshots`, `update_shared_screenshot`, and
   `manage_screenshot_galleries` organize shares and galleries.
+- `extract_pak_icons` (scene toolset) reads Fortnite pak icons on this machine
+  and uploads PNGs with the same hosted sign-in (`POST /mcp-api/pak-extract`,
+  keys `pak-extract/<class>/<slug>.png`). `dry_run` lists keys and writes
+  nothing. Set `UEFNMCP_PAK_EXTRACTOR`. No inbound port and no R2 credentials.
 
 ## Skills
 
@@ -73,7 +77,7 @@ Hosted stubs (`call_hosted_mcp` `list_skills` / `get_skill('<folder>')`):
 - [skills/epic-valkyrie-mcp](skills/epic-valkyrie-mcp/SKILL.md) — Epic in-editor MCP (42.30 Verse event fields to UMG; dialogs no longer stall)
 - [skills/uefn-verse-pitfalls](skills/uefn-verse-pitfalls/SKILL.md) — Verse compiler traps (42.30 ability compile breaks)
 - [skills/uefn-level-scripting](skills/uefn-level-scripting/SKILL.md) — programmatic level edits
-- [skills/uefn-scene-building](skills/uefn-scene-building/SKILL.md) — live editor scene loop and Scene Graph prefabs / scene events / LUF transforms; 42.30 client OnReceive ignored and logged (`get_skill('uefn-scene-building')`; `share_screenshot` / `delete_shared_screenshot`)
+- [skills/uefn-scene-building](skills/uefn-scene-building/SKILL.md) — live editor scene loop and Scene Graph prefabs / scene events / LUF transforms; 42.30 client OnReceive ignored and logged (`get_skill('uefn-scene-building')`; `share_screenshot` / `delete_shared_screenshot` / `extract_pak_icons`)
 - [skills/uefn-scene-building/uefn-scene-graph-kits](skills/uefn-scene-building/uefn-scene-graph-kits/SKILL.md) — kits as Scene Graph entity trees: runtime assembly, per-entity materials via `MI_X{}`, keyframed motion, entity budgets (`get_skill('uefn-scene-graph-kits')`; playbook only)
 - [skills/uefn-scene-building/uefn-building](skills/uefn-scene-building/uefn-building/SKILL.md) — building grid, piece sizes, galleries (`get_skill('uefn-building')`; playbook only)
 - [skills/UI](skills/UI/SKILL.md) — Verse UI (`get_skill('UI')`; 42.30 Marketplace moved to `/UnrealEngine.com/Marketplace`)

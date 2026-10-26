@@ -17,6 +17,7 @@ import {
   manageScreenshotGalleries,
   formatDeleteShareToolResult,
 } from './share-screenshot.js';
+import { extractPakIcons, formatPakExtractToolResult } from './pak-extract.js';
 import {
   cuScreenshot,
   cuClick,
@@ -355,6 +356,12 @@ inventing Python:
   public to anyone who has it and expires. delete_shared_screenshot removes it.
   Same OAuth as search_hosted_kb. Do not put R2 or Cloudflare credentials on
   the client.
+- Fortnite pak icons → enable_toolset('scene') then extract_pak_icons
+  (class device, character, item, or prop). dry_run lists
+  pak-extract/<class>/<slug>.png keys and writes nothing. The extractor runs
+  on this machine (UEFNMCP_PAK_EXTRACTOR, paks from UEFNMCP_FORTNITE_PAKS or
+  the editor install). Each PNG is POSTed to hosted /mcp-api/pak-extract with
+  the same sign-in as share_screenshot. No inbound port.
 - Mutating editor / place / bind / compile → local tools.
 
 Local digest is exact-name / read-only SQL over this install's Fortnite / Verse /
@@ -1557,6 +1564,31 @@ server.tool(
     try {
       const result = await deleteSharedScreenshot(id);
       return formatDeleteShareToolResult(result);
+    } catch (err) {
+      return { content: [{ type: 'text', text: `Error: ${err.message}` }], isError: true };
+    }
+  },
+);
+
+// Tool: extract_pak_icons (local pak read, outbound PNG upload)
+server.tool(
+  'extract_pak_icons',
+  'CLIENT: extract Fortnite pak icons on this machine and upload PNGs. class is required: device, character, item, or prop. Optional limit is an integer from 1 to 500. Optional prefix is a pak-path prefix of at most 180 characters and must not contain "..". dry_run lists object keys (pak-extract/<class>/<slug>.png) and writes nothing. Slug must match ^[a-z0-9][a-z0-9-]{0,80}$. Set UEFNMCP_PAK_EXTRACTOR to the local CUE4Parse icon extractor (executable, script, or a directory containing extract_assets.cmd / extract_assets.sh / AssetExtractor). Pak directory: UEFNMCP_FORTNITE_PAKS, or FortniteGame/Content/Paks under UEFNMCP_FORTNITE_DIR / the UEFN_EDITOR_EXE install. The extractor is invoked with --class, --paks, --out, optional --limit, --prefix, and --dry-run, and prints JSON {"icons":[{"slug","source","png"}]}. Each PNG is POSTed to hosted /mcp-api/pak-extract (origin from HOSTED_MCP_URL) with the same sign-in as share_screenshot. No inbound port. This client holds no R2 or Cloudflare credentials. enable_toolset(scene). The hosted worker does not register this tool.',
+  {
+    class: z.enum(['device', 'character', 'item', 'prop']).describe('Icon class: device, character, item, or prop'),
+    limit: z.number().int().min(1).max(500).optional().describe('Max icons this run (integer 1–500). Omit to take every icon the extractor returns'),
+    prefix: z.string().max(180).optional().describe('Pak path prefix. At most 180 characters. Must not contain ..'),
+    dry_run: z.boolean().optional().describe('List object keys and pak paths. Write nothing and upload nothing'),
+  },
+  {
+    readOnlyHint: false,
+    destructiveHint: false,
+    openWorldHint: true,
+  },
+  async (args) => {
+    try {
+      const result = await extractPakIcons(args);
+      return formatPakExtractToolResult(result);
     } catch (err) {
       return { content: [{ type: 'text', text: `Error: ${err.message}` }], isError: true };
     }
