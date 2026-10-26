@@ -14,7 +14,7 @@ try:
     _cur_loc, _cur_rot = unreal.EditorLevelLibrary.get_level_viewport_camera_info()
     _loc_in = ${loc}; _rot_in = ${rot}
     _loc = unreal.Vector(float(_loc_in[0]), float(_loc_in[1]), float(_loc_in[2])) if _loc_in is not None else _cur_loc
-    _rot = unreal.Rotator(float(_rot_in[0]), float(_rot_in[1]), float(_rot_in[2])) if _rot_in is not None else _cur_rot
+    _rot = unreal.Rotator(pitch=float(_rot_in[0]), yaw=float(_rot_in[1]), roll=float(_rot_in[2])) if _rot_in is not None else _cur_rot
     unreal.EditorLevelLibrary.set_level_viewport_camera_info(_loc, _rot)
     RESULT = {
         "location": _xyz(_loc),
