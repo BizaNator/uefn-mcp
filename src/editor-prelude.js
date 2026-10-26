@@ -106,7 +106,7 @@ def _coerce(_before, _val):
     if isinstance(_before, unreal.Vector) and isinstance(_val, (list, tuple)) and len(_val) == 3:
         return unreal.Vector(float(_val[0]), float(_val[1]), float(_val[2]))
     if isinstance(_before, unreal.Rotator) and isinstance(_val, (list, tuple)) and len(_val) == 3:
-        return unreal.Rotator(float(_val[0]), float(_val[1]), float(_val[2]))
+        return unreal.Rotator(pitch=float(_val[0]), yaw=float(_val[1]), roll=float(_val[2]))
     if isinstance(_before, unreal.Name) and isinstance(_val, str):
         return unreal.Name(_val)
     return _val
