@@ -522,6 +522,71 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
     assert.doesNotMatch(scene, named);
   });
 
+  it('Scout 2026-10-26 pointers name the new hosted cases', () => {
+    const machines = /\b(EROS|HYDRA|BRAINZ)\b/;
+    const pitfalls = read('skills/uefn-verse-pitfalls/SKILL.md');
+    assert.match(pitfalls, /map-key/);
+    assert.match(pitfalls, /Sleep\(Inf\)/);
+    assert.match(pitfalls, /FORT-1179855/);
+    assert.match(pitfalls, /sidekick laser/);
+    assert.match(pitfalls, /compile_check/);
+    assert.match(pitfalls, /get_skill\('uefn-verse-pitfalls'\)/);
+    assert.match(pitfalls, /When to use/);
+    assert.ok(pitfalls.split('\n').length < 30);
+
+    const p4 = read('skills/uefn-p4/SKILL.md');
+    assert.match(p4, /\.uefnproject/);
+    assert.match(p4, /lore\.exe/);
+    assert.match(p4, /43\.00 failed-open safety/);
+    assert.match(p4, /get_skill\('uefn-p4'\)/);
+    assert.match(p4, /stays read-only/);
+    assert.match(p4, /When to use/);
+    assert.ok(p4.split('\n').length < 30);
+
+    const perf = read('skills/uefn-performance-audit/SKILL.md');
+    assert.match(perf, /FORT-1179685/);
+    assert.match(perf, /download size doubles/);
+    assert.match(perf, /build_performance_audit/);
+    assert.match(perf, /get_skill\('uefn-performance-audit'\)/);
+    assert.match(perf, /When to use/);
+    assert.ok(perf.split('\n').length < 30);
+
+    const update = read('skills/uefn-epic-update-troubleshooting/SKILL.md');
+    assert.match(update, /FORT-1179564/);
+    assert.match(update, /Verse path `_`/);
+    assert.match(update, /1440×1920/);
+    assert.match(update, /3:4/);
+    assert.match(update, /get_skill\('uefn-epic-update-troubleshooting'\)/);
+    assert.match(update, /When to use/);
+    assert.ok(update.split('\n').length < 30);
+
+    const mp = read('skills/uefn-multiplayer-state/SKILL.md');
+    assert.match(mp, /FORT-1171283/);
+    assert.match(mp, /FORT-1179431/);
+    assert.match(mp, /defensive load/);
+    assert.match(mp, /load gaps/);
+    assert.match(mp, /get_skill\('uefn-multiplayer-state'\)/);
+    assert.match(mp, /When to use/);
+    assert.ok(mp.split('\n').length < 30);
+
+    for (const text of [pitfalls, p4, perf, update, mp]) {
+      assert.doesNotMatch(text, machines);
+    }
+    for (const rel of [
+      'uefn-verse-pitfalls/SKILL.md',
+      'uefn-p4/SKILL.md',
+      'uefn-performance-audit/SKILL.md',
+      'uefn-multiplayer-state/SKILL.md',
+    ]) {
+      assert.equal(read(`plugins/uefnmcp/skills/${rel}`), read(`skills/${rel}`), rel);
+    }
+    const pluginUpdate = read('plugins/uefnmcp/skills/uefn-epic-update-troubleshooting/SKILL.md');
+    assert.match(pluginUpdate, /FORT-1179564/);
+    assert.match(pluginUpdate, /1440×1920/);
+    assert.doesNotMatch(pluginUpdate, /\.\.\/\.\.\/docs\//);
+    assert.match(update, /\.\.\/\.\.\/docs\/UEFN-EPIC-UPDATE-RECOVERY\.md/);
+  });
+
   it('setup skill documents session-0 relaunch without silent ONSTART tasks', () => {
     assert.match(setupSkill, /## 6\. Editor closed/);
     assert.match(setupSkill, /session 0/);
