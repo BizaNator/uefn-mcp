@@ -360,9 +360,12 @@ inventing Python:
   (class device, character, item, or prop). Default is local PNGs (out, or
   UEFNMCP_PAK_OUT, or <island>/.uefn-mcp/pak-extract/<class>). dry_run lists
   planned paths and pak-extract/<class>/<slug>.png keys and writes nothing.
-  The extractor runs on this machine (UEFNMCP_PAK_EXTRACTOR, paks from
-  UEFNMCP_FORTNITE_PAKS or the editor install). upload=true also POSTs each
-  PNG to hosted /mcp-api/pak-extract when sign-in already exists; a missing
+  dry_run and a local extract both need the CUE4Parse AssetExtractor on this
+  machine (UEFNMCP_PAK_EXTRACTOR; build from the AssetExtractor project,
+  docs/PAK-EXTRACTOR.md; client/extract_assets.sh prints the steps when the
+  binary is missing). Paks come from UEFNMCP_FORTNITE_PAKS or the editor
+  install. upload=true also POSTs each PNG of at most 4 MB to hosted
+  /mcp-api/pak-extract/<class>/<slug> when sign-in already exists; a missing
   route or sign-in skips upload and the local extract still succeeds. Icons
   only; skeletons, character meshes, and materials are later scope. No
   inbound port.
@@ -1577,13 +1580,13 @@ server.tool(
 // Tool: extract_pak_icons (local pak read; hosted upload is opt-in)
 server.tool(
   'extract_pak_icons',
-  'CLIENT: extract Fortnite pak icons to local PNGs on this machine. Anyone can run it for their own UEFN island. class is required: device, character, item, or prop. Optional limit is an integer from 1 to 500. Optional prefix is a pak-path prefix of at most 180 characters and must not contain "..". Optional out is the local output directory; otherwise UEFNMCP_PAK_OUT, otherwise <island>/.uefn-mcp/pak-extract/<class> when UEFN_PROJECT_PATH is set, otherwise a directory under the temp folder that is kept. Returns extracted, paths, skipped, and errors (uploaded stays empty unless upload is true). upload=true also POSTs each PNG to hosted /mcp-api/pak-extract (keys pak-extract/<class>/<slug>.png) only when hosted sign-in already exists. If the route or sign-in is missing, upload is skipped and the local extract still succeeds. That hosted receive route is staff/pipeline-scoped and is not required for local use. dry_run lists planned local paths and object keys and writes nothing. Slug must match ^[a-z0-9][a-z0-9-]{0,80}$. Set UEFNMCP_PAK_EXTRACTOR to the local CUE4Parse icon extractor (executable, script, or a directory containing extract_assets.cmd / extract_assets.sh / AssetExtractor). Pak directory: UEFNMCP_FORTNITE_PAKS, or FortniteGame/Content/Paks under UEFNMCP_FORTNITE_DIR / the UEFN_EDITOR_EXE install. The extractor is invoked with --class, --paks, --out, optional --limit, --prefix, and --dry-run, and prints JSON {"icons":[{"slug","source","png"}]}. No inbound port. This client holds no R2 or Cloudflare credentials. enable_toolset(scene). This call extracts icons only; skeletons, character meshes, and materials are future scope. The hosted worker does not register this tool.',
+  'CLIENT: extract Fortnite pak icons to local PNGs on this machine. Anyone can run it for their own UEFN island. class is required: device, character, item, or prop. Optional limit is an integer from 1 to 500. Optional prefix is a pak-path prefix of at most 180 characters and must not contain "..". Optional out is the local output directory; otherwise UEFNMCP_PAK_OUT, otherwise <island>/.uefn-mcp/pak-extract/<class> when UEFN_PROJECT_PATH is set, otherwise a directory under the temp folder that is kept. Returns extracted, paths, skipped, and errors (uploaded stays empty unless upload is true). upload=true also POSTs each PNG of at most 4 MB to hosted /mcp-api/pak-extract/<class>/<slug> (object keys pak-extract/<class>/<slug>.png) only when hosted sign-in already exists. If the route or sign-in is missing, upload is skipped and the local extract still succeeds. That hosted receive route is staff/pipeline-scoped and is not required for local use. dry_run lists planned local paths and object keys and writes nothing. dry_run and a local extract both need a local CUE4Parse AssetExtractor. Set UEFNMCP_PAK_EXTRACTOR to that executable, a script, or a directory containing extract_assets.cmd / extract_assets.sh / AssetExtractor. This client does not ship the binary: build it from the AssetExtractor project (docs/PAK-EXTRACTOR.md). client/extract_assets.sh (client/extract_assets.cmd on Windows) exits with those obtain steps when the binary is missing. Pak directory: UEFNMCP_FORTNITE_PAKS, or FortniteGame/Content/Paks under UEFNMCP_FORTNITE_DIR / the UEFN_EDITOR_EXE install. The extractor is invoked with --class, --paks, --out, optional --limit, --prefix, and --dry-run, and prints JSON {"icons":[{"slug","source","png"}]}. The build needs a user-supplied AES key and a .usmap that matches the installed Fortnite version; this client does not pass or store the key. No inbound port. This client holds no R2 or Cloudflare credentials. enable_toolset(scene). This call extracts icons only; skeletons, character meshes, and materials are future scope. The hosted worker does not register this tool.',
   {
     class: z.enum(['device', 'character', 'item', 'prop']).describe('Icon class: device, character, item, or prop'),
     limit: z.number().int().min(1).max(500).optional().describe('Max icons this run (integer 1–500). Omit to take every icon the extractor returns'),
     prefix: z.string().max(180).optional().describe('Pak path prefix. At most 180 characters. Must not contain ..'),
     out: z.string().max(1024).optional().describe('Local output directory. Default: UEFNMCP_PAK_OUT, else <island>/.uefn-mcp/pak-extract/<class> when UEFN_PROJECT_PATH is set, else a kept temp directory. dry_run does not create it'),
-    upload: z.boolean().optional().describe('Also POST each PNG to hosted /mcp-api/pak-extract when sign-in already exists. Default false. Missing route or sign-in skips upload and keeps the local extract'),
+    upload: z.boolean().optional().describe('Also POST each PNG of at most 4 MB to hosted /mcp-api/pak-extract/<class>/<slug> when sign-in already exists. Default false. Missing route or sign-in skips upload and keeps the local extract'),
     dry_run: z.boolean().optional().describe('List planned local paths and object keys (pak-extract/<class>/<slug>.png). Write nothing and upload nothing'),
   },
   {

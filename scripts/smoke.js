@@ -54,6 +54,7 @@ const filesToCheck = [
   'scripts/smoke.js',
   'scripts/compile-once.mjs',
   'scripts/update-client.mjs',
+  'client/extract_assets.mjs',
 ];
 for (const rel of filesToCheck) {
   const abs = join(ROOT, rel);

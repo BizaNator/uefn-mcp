@@ -319,13 +319,16 @@ Fortnite pak icons → `enable_toolset('scene')` then `extract_pak_icons`
 (`class` `device`, `character`, `item`, or `prop`). Default is local PNGs
 (`out`, or `UEFNMCP_PAK_OUT`, or `<island>/.uefn-mcp/pak-extract/<class>`).
 `dry_run` lists planned paths and `pak-extract/<class>/<slug>.png` keys and
-writes nothing. The extractor runs on the machine that has the Fortnite
-install (`UEFNMCP_PAK_EXTRACTOR`; paks from `UEFNMCP_FORTNITE_PAKS` or the
-editor install). `upload=true` also POSTs each PNG when hosted sign-in
-already exists (`POST /mcp-api/pak-extract`); a missing route or sign-in
-skips upload and the local extract still succeeds. Icons only; skeletons,
-character meshes, and materials are later scope. No inbound port and no R2
-credentials on the client.
+writes nothing. `dry_run` and a local extract both need the CUE4Parse
+AssetExtractor on the machine that has the Fortnite install
+(`UEFNMCP_PAK_EXTRACTOR`; paks from `UEFNMCP_FORTNITE_PAKS` or the editor
+install). This client does not ship the binary. Build it from the
+AssetExtractor project ([docs/PAK-EXTRACTOR.md](docs/PAK-EXTRACTOR.md)).
+`upload=true` also POSTs each PNG of at most 4 MB when hosted sign-in
+already exists (`POST /mcp-api/pak-extract/<class>/<slug>`); a missing route
+or sign-in skips upload and the local extract still succeeds. Icons only;
+skeletons, character meshes, and materials are later scope. No inbound port
+and no R2 credentials on the client.
 
 Before placing modular architecture (grid, piece sizes, galleries) → `get_skill('uefn-building')`, child of `get_skill('uefn-scene-building')`. Kits as Scene Graph entity trees (runtime assembly, per-entity materials, keyframed motion) → `get_skill('uefn-scene-graph-kits')`, also a child of `get_skill('uefn-scene-building')`. Scene Graph prefabs, scene events, and LUF transforms stay on `get_skill('uefn-scene-building')`. `uefn-level-scripting` is the sibling for programmatic level edits.
 Before inventing asset names or Content folder paths → `get_skill('uefn-asset-org')`.
@@ -468,7 +471,8 @@ src/epic-update-state.js Node wrapper → Get-EpicUpdateState.ps1 (read-only)
 src/hosted-mcp-client.js Streamable HTTP *client* to uefnmcp.com
 src/hosted-mcp-oauth.js  first-run OAuth 2.1 + PKCE
 src/share-screenshot.js  POST/DELETE hosted /mcp-api/shares (same OAuth bearer; no R2 keys)
-src/pak-extract.js       local pak icons; optional POST /mcp-api/pak-extract (no inbound port)
+src/pak-extract.js       local pak icons; optional POST /mcp-api/pak-extract/<class>/<slug> (4 MB; no inbound port)
+client/extract_assets.sh launcher; obtain steps when AssetExtractor is missing (docs/PAK-EXTRACTOR.md)
 src/client-update.js     VISL-444 behind-detect + ff-only update
 scripts/update-client.mjs npm run update / install.ps1 -UpdateOnly
 client/setup.ps1         project arming (watchdog opt-in)

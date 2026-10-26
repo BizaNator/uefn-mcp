@@ -1,6 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'http';
+import { spawn } from 'child_process';
 import { chmodSync, existsSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { dirname, join, resolve } from 'path';
@@ -11,8 +12,11 @@ import { createUeFnMcpServer } from '../src/server.js';
 import { CORE_TOOLS, TOOLSETS } from '../src/toolsets.js';
 import {
   PAK_SLUG_RE,
+  MAX_PNG_BYTES,
+  PNG_MAGIC,
   extractPakIcons,
   extractorArgs,
+  extractorSpawnSpec,
   formatPakExtractToolResult,
   pakExtractUploadUrl,
   pakResultKey,
@@ -25,6 +29,7 @@ import {
   slugFromIconName,
   validatePakExtractRequest,
 } from '../src/pak-extract.js';
+import { EXTRACTOR_MISSING_MESSAGE, resolveAssetExtractor } from '../client/extract_assets.mjs';
 
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00]);
 const KEY = 'uefn_sk_test';
@@ -68,6 +73,26 @@ const listing = (icons) => ({
   stdout: JSON.stringify({ icons }),
   stderr: '',
 });
+
+function runLauncher(args, env) {
+  return new Promise((done) => {
+    const child = spawn(process.execPath, [join(ROOT, 'client', 'extract_assets.mjs'), ...args], {
+      env: { ...process.env, ...env },
+      windowsHide: true,
+    });
+    const out = [];
+    const err = [];
+    child.stdout.on('data', (chunk) => out.push(chunk));
+    child.stderr.on('data', (chunk) => err.push(chunk));
+    child.on('close', (status) => {
+      done({
+        status,
+        stdout: Buffer.concat(out).toString('utf8'),
+        stderr: Buffer.concat(err).toString('utf8'),
+      });
+    });
+  });
+}
 
 describe('validatePakExtractRequest', () => {
   it('accepts a minimal class and optional fields', () => {
@@ -151,7 +176,12 @@ describe('pakResultKey and slugs', () => {
     assert.equal(slugFromIconName('T_Icon_Button_Device.png'), 't-icon-button-device');
     assert.equal(slugFromIconName('___'), null);
     const url = pakExtractUploadUrl('https://uefnmcp.com/mcp', 'device', 'button');
-    assert.equal(url, 'https://uefnmcp.com/mcp-api/pak-extract?class=device&slug=button');
+    assert.equal(url, 'https://uefnmcp.com/mcp-api/pak-extract/device/button');
+    const parsed = new URL(url);
+    assert.equal(parsed.pathname, '/mcp-api/pak-extract/device/button');
+    assert.equal(parsed.search, '');
+    assert.equal(pakExtractUploadUrl('https://uefnmcp.com/mcp', 'device', '../x'), null);
+    assert.equal(MAX_PNG_BYTES, 4 * 1024 * 1024);
   });
 
   it('filters by prefix, drops a bad slug, and honors limit', () => {
@@ -303,13 +333,21 @@ describe('extract_pak_icons dry_run', () => {
     const unset = resolvePakExtractor({});
     assert.equal(unset.ok, false);
     assert.equal(unset.code, 'extractor_unset');
+    assert.match(unset.message, /docs\/PAK-EXTRACTOR\.md/);
+    assert.match(unset.message, /AssetExtractor/);
+    assert.doesNotMatch(unset.message, /\b(HYDRA|BRAINZ|EROS)\b/);
   });
 });
 
 describe('extract_pak_icons upload', () => {
   it('posts each png and records uploaded, skipped, and errors', async () => {
     const srv = await withServer((_req, ctx, res) => {
-      const slug = ctx.url.searchParams.get('slug');
+      const parts = ctx.url.pathname.split('/').filter(Boolean);
+      const slug = parts[3];
+      assert.equal(parts[0], 'mcp-api');
+      assert.equal(parts[1], 'pak-extract');
+      assert.equal(parts[2], 'prop');
+      assert.equal(ctx.url.search, '');
       if (slug === 'door') return json(res, 200, { key: 'pak-extract/prop/door.png', skipped: true });
       if (slug === 'bad') return json(res, 500, { error: { code: 'store_failed', message: 'nope' } });
       return json(res, 201, { key: `pak-extract/prop/${slug}.png` });
@@ -338,10 +376,11 @@ describe('extract_pak_icons upload', () => {
         },
       });
       assert.equal(srv.requests.length, 3);
-      const chest = srv.requests.find((req) => req.params.get('slug') === 'chest');
+      const chest = srv.requests.find((req) => req.pathname === '/mcp-api/pak-extract/prop/chest');
       assert.equal(chest.method, 'POST');
-      assert.equal(chest.pathname, '/mcp-api/pak-extract');
-      assert.equal(chest.params.get('class'), 'prop');
+      assert.equal(chest.pathname, '/mcp-api/pak-extract/prop/chest');
+      assert.equal(chest.params.get('class'), null);
+      assert.equal(chest.params.get('slug'), null);
       assert.equal(chest.headers.authorization, `Bearer ${KEY}`);
       assert.equal(chest.headers['content-type'], 'image/png');
       assert.deepEqual(chest.body, PNG);
@@ -382,6 +421,48 @@ describe('extract_pak_icons upload', () => {
     assert.equal(result.uploaded[0].key, 'pak-extract/item/gem.png');
     assert.equal(result.extracted[0].path, join(dir, 'gem.png'));
     assert.equal(existsSync(join(dir, 'gem.png')), true);
+  });
+
+  it('rejects a png over 4 MB before upload and posts one at the cap on the path form', async () => {
+    const calls = [];
+    const dir = mkdtempSync(join(tmpdir(), 'pak-cap-'));
+    const atCap = Buffer.alloc(MAX_PNG_BYTES);
+    PNG_MAGIC.copy(atCap);
+    const over = Buffer.alloc(MAX_PNG_BYTES + 1);
+    PNG_MAGIC.copy(over);
+    const result = await extractPakIcons({ class: 'item', upload: true }, {
+      extractorPath: '/opt/extractor/AssetExtractor',
+      paksDir: '/opt/paks',
+      url: 'https://uefnmcp.com/mcp',
+      key: KEY,
+      outDir: dir,
+      fetchImpl: async (endpoint) => {
+        calls.push(endpoint);
+        const slug = new URL(endpoint).pathname.split('/').pop();
+        return {
+          status: 201,
+          async text() {
+            return JSON.stringify({ key: `pak-extract/item/${slug}.png` });
+          },
+        };
+      },
+      spawnImpl: async (spec) => {
+        writeFileSync(join(spec.outDir, 'ok.png'), atCap);
+        writeFileSync(join(spec.outDir, 'big.png'), over);
+        return listing([
+          { slug: 'ok', source: 'Items/Ok', png: join(spec.outDir, 'ok.png') },
+          { slug: 'big', source: 'Items/Big', png: join(spec.outDir, 'big.png') },
+        ]);
+      },
+    });
+    assert.deepEqual(calls, ['https://uefnmcp.com/mcp-api/pak-extract/item/ok']);
+    assert.equal(new URL(calls[0]).search, '');
+    assert.deepEqual(result.uploaded, [{ slug: 'ok', key: 'pak-extract/item/ok.png' }]);
+    const tooBig = result.errors.find((row) => row.slug === 'big');
+    assert.equal(tooBig.code, 'too_large');
+    assert.match(tooBig.message, new RegExp(String(MAX_PNG_BYTES)));
+    assert.equal(result.extracted.some((row) => row.slug === 'big'), false);
+    assert.equal(existsSync(join(dir, 'big.png')), true);
   });
 });
 
@@ -512,6 +593,55 @@ describe('extractor discovery without a live pak', () => {
       resolveFortnitePaks({ UEFNMCP_FORTNITE_PAKS: '/custom/Paks' }),
       '/custom/Paks',
     );
+    const nodeSpec = extractorSpawnSpec('/tmp/extract_assets.mjs', ['--class', 'device'], {});
+    assert.equal(nodeSpec.command, process.execPath);
+    assert.deepEqual(nodeSpec.args, ['/tmp/extract_assets.mjs', '--class', 'device']);
+  });
+
+  it('launcher forwards to AssetExtractor and fails with obtain steps when it is missing', async () => {
+    const empty = resolveAssetExtractor({ PATH: '', Path: '', UEFNMCP_PAK_EXTRACTOR: '' });
+    assert.equal(empty, null);
+    assert.match(EXTRACTOR_MISSING_MESSAGE, /UEFNMCP_PAK_EXTRACTOR/);
+    assert.match(EXTRACTOR_MISSING_MESSAGE, /AssetExtractor/);
+    assert.match(EXTRACTOR_MISSING_MESSAGE, /\.usmap/);
+    assert.match(EXTRACTOR_MISSING_MESSAGE, /AES/);
+    assert.match(EXTRACTOR_MISSING_MESSAGE, /docs\/PAK-EXTRACTOR\.md/);
+    assert.match(EXTRACTOR_MISSING_MESSAGE, /hydra\//);
+    assert.doesNotMatch(EXTRACTOR_MISSING_MESSAGE, /\b(HYDRA|BRAINZ|EROS)\b/);
+
+    const root = mkdtempSync(join(tmpdir(), 'pak-launch-'));
+    const outFile = join(root, 'argv.json');
+    const bin = join(root, 'AssetExtractor');
+    writeFileSync(bin, `#!/usr/bin/env node
+const { writeFileSync } = require('fs');
+writeFileSync(process.env.OUT_FILE, JSON.stringify(process.argv.slice(2)));
+`);
+    chmodSync(bin, 0o755);
+    const found = resolveAssetExtractor({
+      PATH: '',
+      Path: '',
+      UEFNMCP_PAK_EXTRACTOR: bin,
+    });
+    assert.equal(found, bin);
+
+    const missing = await runLauncher(['--class', 'device', '--dry-run'], {
+      PATH: '',
+      Path: '',
+      UEFNMCP_PAK_EXTRACTOR: join(root, 'missing'),
+    });
+    assert.equal(missing.status, 1);
+    assert.match(missing.stderr, /Build it from the AssetExtractor project/);
+    assert.match(missing.stderr, /does not upload/);
+    assert.doesNotMatch(missing.stderr, /\b(HYDRA|BRAINZ|EROS)\b/);
+
+    const forwarded = await runLauncher(['--class', 'device', '--dry-run'], {
+      PATH: dirname(process.execPath),
+      Path: dirname(process.execPath),
+      UEFNMCP_PAK_EXTRACTOR: bin,
+      OUT_FILE: outFile,
+    });
+    assert.equal(forwarded.status, 0, forwarded.stderr);
+    assert.deepEqual(JSON.parse(readFileSync(outFile, 'utf8')), ['--class', 'device', '--dry-run']);
   });
 
   it('runs a local extractor script for dry_run and uploads one png', async () => {
@@ -586,6 +716,8 @@ if (dry) {
       assert.equal(live.extracted[0].path, join(localOut, 'button.png'));
       assert.equal(existsSync(join(localOut, 'button.png')), true);
       assert.equal(srv.requests.length, 1);
+      assert.equal(srv.requests[0].pathname, '/mcp-api/pak-extract/device/button');
+      assert.equal(srv.requests[0].params.toString(), '');
       assert.equal(srv.requests[0].headers['content-type'], 'image/png');
     } finally {
       await srv.close();
@@ -608,7 +740,10 @@ describe('extract_pak_icons registration', () => {
       assert.ok(tool, 'extract_pak_icons missing from tools/list');
       assert.match(tool.description, /CLIENT/);
       assert.match(tool.description, /dry_run/);
-      assert.match(tool.description, /pak-extract/);
+      assert.match(tool.description, /\/mcp-api\/pak-extract\/<class>\/<slug>/);
+      assert.match(tool.description, /4 MB/);
+      assert.match(tool.description, /PAK-EXTRACTOR/);
+      assert.match(tool.description, /UEFNMCP_PAK_EXTRACTOR/);
       assert.match(tool.description, /upload/);
       assert.match(tool.description, /local PNG/i);
       assert.match(tool.description, /skeletons/);
@@ -629,7 +764,13 @@ describe('extract_pak_icons registration', () => {
   it('does not name a studio machine or a private path in the client module', () => {
     const files = [
       'src/pak-extract.js',
+      'src/server.js',
       'skills/uefn-scene-building/SKILL.md',
+      'skills/uefn-tool-contracts/SKILL.md',
+      'docs/PAK-EXTRACTOR.md',
+      'client/extract_assets.mjs',
+      'client/extract_assets.sh',
+      'client/extract_assets.cmd',
     ];
     const banned = [/\bEROS\b/, /\bHYDRA\b/, /\bBRAINZ\b/, /GameDev[\\/]+UEFN/];
     for (const rel of files) {

@@ -2,12 +2,16 @@
 //
 // CLIENT extract_pak_icons. The Fortnite install and the CUE4Parse icon
 // extractor live on this machine. The default result is local PNG files.
-// POST /mcp-api/pak-extract (same bearer as share_screenshot, keys
-// pak-extract/<class>/<slug>.png) runs only when the caller sets upload
-// and hosted sign-in already exists. A missing route or sign-in skips
-// upload and does not fail the local extract. This process does not hold
-// R2 or Cloudflare credentials and does not listen. The hosted worker must
-// not register this tool: the isolate cannot read paks.
+// POST /mcp-api/pak-extract/<class>/<slug> (same bearer as share_screenshot,
+// object keys pak-extract/<class>/<slug>.png, 4 MB cap) runs only when the
+// caller sets upload and hosted sign-in already exists. A missing route or
+// sign-in skips upload and does not fail the local extract. This process
+// does not hold R2 or Cloudflare credentials and does not listen. The hosted
+// worker must not register this tool: the isolate cannot read paks.
+// dry_run and a local extract need a local CUE4Parse AssetExtractor
+// (UEFNMCP_PAK_EXTRACTOR). Build it from the AssetExtractor project.
+// See docs/PAK-EXTRACTOR.md. client/extract_assets.sh (.cmd on Windows)
+// exits with those steps when the binary is missing.
 // Icons only. Skeletons, character meshes, and materials are future
 // extractor scope and are not selected here.
 
@@ -26,7 +30,8 @@ export const PAK_EXTRACT_API_PATH = '/mcp-api/pak-extract';
 export const MAX_PAK_EXTRACT_LIMIT = 500;
 export const MAX_PREFIX_LENGTH = 180;
 export const MAX_OUT_LENGTH = 1024;
-export const MAX_PNG_BYTES = 10 * 1024 * 1024;
+/** Same cap as the hosted pak-extract receive route. Pre-upload reads use it. */
+export const MAX_PNG_BYTES = 4 * 1024 * 1024;
 export const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
 /** Epic's default editor path. Override with UEFN_EDITOR_EXE. Not a studio path. */
@@ -210,8 +215,11 @@ export function extractorArgs({ iconClass, paks, outDir, limit, prefix, dryRun }
   return args;
 }
 
-/** .cmd/.bat need cmd.exe. Arguments stay an argv array (no shell string). */
+/** .cmd/.bat need cmd.exe. Node scripts run under this process's node. Arguments stay an argv array (no shell string). */
 export function extractorSpawnSpec(extractorPath, args, env = process.env) {
+  if (/\.(mjs|cjs|js)$/i.test(extractorPath)) {
+    return { command: env.UEFNMCP_NODE || process.execPath, args: [extractorPath, ...args] };
+  }
   if (process.platform === 'win32' && /\.(cmd|bat)$/i.test(extractorPath)) {
     const comspec = env.ComSpec || 'cmd.exe';
     return { command: comspec, args: ['/d', '/s', '/c', extractorPath, ...args] };
@@ -237,7 +245,7 @@ export function resolvePakExtractor(env = process.env, io = {}) {
     return {
       ok: false,
       code: 'extractor_unset',
-      message: 'Set UEFNMCP_PAK_EXTRACTOR to the local CUE4Parse icon extractor (an executable, a script, or a directory that contains extract_assets.cmd, extract_assets.sh, or AssetExtractor).',
+      message: 'dry_run and a local extract need a local CUE4Parse AssetExtractor. Set UEFNMCP_PAK_EXTRACTOR to the executable, a script, or a directory that contains extract_assets.cmd, extract_assets.sh, or AssetExtractor. This client does not ship the binary. Build it from the AssetExtractor project (docs/PAK-EXTRACTOR.md). client/extract_assets.sh (client/extract_assets.cmd on Windows) prints the same steps when the binary is missing.',
     };
   }
   if (!exists(raw)) {
@@ -326,9 +334,12 @@ export function pakExtractUploadUrl(hostedUrl, iconClass, slug) {
     return null;
   }
   if (!origin || origin === 'null') return null;
-  const url = new URL(PAK_EXTRACT_API_PATH, origin);
-  url.searchParams.set('class', iconClass);
-  url.searchParams.set('slug', slug);
+  if (!PAK_ICON_CLASSES.includes(iconClass) || typeof slug !== 'string' || !PAK_SLUG_RE.test(slug)) return null;
+  // Path form matches the hosted receive route. Query class/slug is rejected there.
+  const url = new URL(
+    `${PAK_EXTRACT_API_PATH}/${encodeURIComponent(iconClass)}/${encodeURIComponent(slug)}`,
+    origin,
+  );
   return url.toString();
 }
 
