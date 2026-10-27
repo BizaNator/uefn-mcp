@@ -200,7 +200,7 @@ Devices<public> := module {
 from client.local_digest_db import derive_project_name
 assert derive_project_name(env={"UEFN_PROJECT_NAME": "NamedIsle"}) == "NamedIsle"
 assert derive_project_name(env={"UEFN_PROJECT_PATH": "C:/GameDev/UEFN/Template_CharacterCamerasAndNPCs"}) == "Template_CharacterCamerasAndNPCs"
-assert derive_project_name(env={"UEFN_PROJECT_ROOT": "C:/GameDev/UEFN/CityOfBrains/Plugins/CityOfBrains/Content/Verse"}) == "CityOfBrains"
+assert derive_project_name(env={"UEFN_PROJECT_ROOT": "C:/Projects/UEFN/ExampleIsland/Plugins/ExampleIsland/Content/Verse"}) == "ExampleIsland"
 assert derive_project_name(env={"UEFN_PROJECT_PATH": "C:/GameDev/UEFN/MyIsland/Content/Verse"}) == "MyIsland"
 print("OK")
 `);

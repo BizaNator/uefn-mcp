@@ -606,7 +606,8 @@ describe('extractor discovery without a live pak', () => {
     assert.match(EXTRACTOR_MISSING_MESSAGE, /\.usmap/);
     assert.match(EXTRACTOR_MISSING_MESSAGE, /AES/);
     assert.match(EXTRACTOR_MISSING_MESSAGE, /docs\/PAK-EXTRACTOR\.md/);
-    assert.match(EXTRACTOR_MISSING_MESSAGE, /hydra\//);
+    assert.match(EXTRACTOR_MISSING_MESSAGE, /no download URL/);
+    assert.doesNotMatch(EXTRACTOR_MISSING_MESSAGE, /hydra\//i);
     assert.doesNotMatch(EXTRACTOR_MISSING_MESSAGE, /\b(HYDRA|BRAINZ|EROS)\b/);
 
     const root = mkdtempSync(join(tmpdir(), 'pak-launch-'));
@@ -630,7 +631,7 @@ writeFileSync(process.env.OUT_FILE, JSON.stringify(process.argv.slice(2)));
       UEFNMCP_PAK_EXTRACTOR: join(root, 'missing'),
     });
     assert.equal(missing.status, 1);
-    assert.match(missing.stderr, /Build it from the AssetExtractor project/);
+    assert.match(missing.stderr, /Build a CUE4Parse AssetExtractor/);
     assert.match(missing.stderr, /does not upload/);
     assert.doesNotMatch(missing.stderr, /\b(HYDRA|BRAINZ|EROS)\b/);
 
@@ -772,7 +773,7 @@ describe('extract_pak_icons registration', () => {
       'client/extract_assets.sh',
       'client/extract_assets.cmd',
     ];
-    const banned = [/\bEROS\b/, /\bHYDRA\b/, /\bBRAINZ\b/, /GameDev[\\/]+UEFN/];
+    const banned = [/\bEROS\b/, /\bHYDRA\b/, /\bBRAINZ\b/, /hydra\//i, /\bCityOfBrains\b/, /GameDev[\\/]+UEFN/];
     for (const rel of files) {
       const text = readFileSync(join(ROOT, rel), 'utf8');
       for (const pattern of banned) {

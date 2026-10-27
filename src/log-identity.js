@@ -62,7 +62,7 @@ export function deriveProjectName(explicitPath) {
   if (root) return basename(root.replace(/[\/\\]+$/, ''));
 
   // Fall back to the Verse source root, e.g.
-  //   .../UEFN/CityOfBrains/Plugins/CityOfBrains/Content/Verse/  -> CityOfBrains
+  //   .../UEFN/ExampleIsland/Plugins/ExampleIsland/Content/Verse/  -> ExampleIsland
   //   .../UEFN/MyIsland/Content/Verse/                           -> MyIsland
   // The digest is written under the PROJECT name, so a plugin segment must not win.
   const vr = (CONFIG.projectRoot || '').replace(/[\/\\]+$/, '');

@@ -331,7 +331,7 @@ is broken.
 
 The parent's subsequent exact read-only R37 inspection succeeded in the live
 test-workstation editor: the resolved class was
-`/CityOfBrains/_Verse.Verse-Scripts-TagSystem-tag_controller`, its actual outer
+`/ExampleIsland/_Verse.Verse-Scripts-TagSystem-tag_controller`, its actual outer
 actor was labeled `tag controller`, and that actor was both in the loaded
 actor list and distinct from `interaction controller`. The two-object outer
 chain was observed with `get_outer`; `savedActor_applicable=false`, `bound=null`

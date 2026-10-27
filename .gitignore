@@ -12,3 +12,14 @@ client/run_worker.cmd
 hosted-mcp-oauth.json
 *.oauth.json
 CONNECT.md
+
+# Local secrets. Never commit.
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.pfx
+*.p12
+id_rsa
+id_ed25519
