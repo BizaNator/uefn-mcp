@@ -1,6 +1,6 @@
 ---
 name: uefn-performance-audit
-description: "Audit and visualize UEFN memory, download size, and startup performance, including FORT-1179685 (Unconfirmed) where download size doubles and the Creator Portal blocked publish over 400 MiB. Use before inventing a memory or Timing Insights workflow. Hosted playbook; local scripts collect, normalize, compare, and render evidence."
+description: "Audit and visualize UEFN memory, download size, and startup performance, including FORT-1179685 (Unconfirmed) where download size doubles and the Creator Portal blocked publish over 400 MiB — run a full recook first (reporter confirmed 27 October 2026). Use before inventing a memory or Timing Insights workflow. Hosted playbook; local scripts collect, normalize, compare, and render evidence."
 ---
 
 # UEFN performance audit
@@ -24,4 +24,4 @@ Schema and hosted-adapter boundary: [PERFORMANCE_AUDIT_EXPORT_SCHEMA.md](referen
 
 **Known issue (no ticket yet):** UEFN's download size can read far below the Creator Portal's for the same private version; the Portal number is the publish gate. Details: `get_skill('uefn-performance-audit')`.
 
-**Known issue (FORT-1179685, Unconfirmed):** download size doubles. No tool reads the doubled size. Record both versions' Upload Size and Download Size. The Creator Portal blocked publish over 400 MiB in these reports. Details: `get_skill('uefn-performance-audit')`.
+**Known issue (FORT-1179685, Unconfirmed):** download size doubles. **Primary remediation: run a full recook first** (reporter confirmed 27 October 2026); check-in + build on another PC also cleared it. No tool reads the doubled size. Record both versions' Upload Size and Download Size. The Creator Portal blocked publish over 400 MiB in these reports. Details: `get_skill('uefn-performance-audit')`.

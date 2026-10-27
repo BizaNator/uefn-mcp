@@ -1,11 +1,11 @@
 ---
 name: uefn-scene-building
-description: Build a UEFN lesson/tutorial scene in the live editor (place Fortnite prefabs + devices, theme it, save, screenshot). Use for Scene Graph prefabs, scene events, and LUF transforms, and the 42.30 client OnReceive change (ignored and logged). Also for known issues with a custom Verse Scene Graph component, staged .verse cooks, and the 42.30 keyframed-entity camera. Building grid, piece sizes, and galleries are the child skill uefn-building.
+description: Build a UEFN lesson/tutorial scene in the live editor (place Fortnite prefabs + devices, theme it, save, screenshot). Use for Scene Graph prefabs, scene events, and LUF transforms, and the 42.30 client OnReceive change (ignored and logged). Also for known issues with a custom Verse Scene Graph component, staged .verse cooks, the 42.30 keyframed-entity camera, and interaction_component StartedEvent/CanceledEvent distance quirks (FORT-1120855). Building grid, piece sizes, and galleries are the child skill uefn-building.
 ---
 
 # UEFN scene-building pipeline
 
-**When to use:** building sample maps/scenes for lessons or capstone islands in the live editor (place, theme, save, screenshot), and for Scene Graph prefab composition, scene events, and LUF transforms, or when a custom Scene Graph component, a staged Verse cook, or a keyframed camera misbehaves, or when Scene Graph OnReceive no longer runs on the client. Corpus/article publishing is Verse Island, not this client.
+**When to use:** building sample maps/scenes for lessons or capstone islands in the live editor (place, theme, save, screenshot), and for Scene Graph prefab composition, scene events, and LUF transforms, or when a custom Scene Graph component, a staged Verse cook, or a keyframed camera misbehaves, when Scene Graph OnReceive no longer runs on the client, or interaction_component StartedEvent/CanceledEvent distance quirks (FORT-1120855). Corpus/article publishing is Verse Island, not this client.
 
 **Not for:** Fortnite building-grid metrics, piece sizes, and galleries (`get_skill('uefn-building')`). Programmatic level edits are the sibling `get_skill('uefn-level-scripting')`.
 
@@ -25,4 +25,4 @@ Before inventing SG custom items (Beta v40.20) → `get_skill('uefn-itemization'
 
 **Known issue (community-measured, no Epic ticket):** Cooking `/ExampleProject` fails when many `.verse` files are staged (`candidate_handler_too_many_staged_files`): measured cap between 969 and 987 (community-measured; no Epic ticket or doc), not total files or assets. Check `check_verse_file_budget` (session, budget 950); `get_session_diagnostics` reports `launchFailure` and the count. **Known issue (no ticket yet):** `FindSweepHits` with a `collision_box` volume has been reported to sweep a flat plane (Extents {25,25,25} along Up acts as if Left were 0); check it in the Chaos Visual Debugger with Draw Sweep Queries on.
 
-**42.30 camera (FORT-1164690, Ready for QA as of 2026-10-05):** A camera on a keyframed entity renders about one frame behind the mesh. Regression from 42.20. **42.30 OnReceive:** Scene Graph OnReceive on the client is ignored and logged (no crash). Rework any setup that depended on that client invocation. Inventory hop: `get_skill('uefn-inventory')`.
+**42.30 camera (FORT-1164690, Ready for QA as of 2026-10-05):** A camera on a keyframed entity renders about one frame behind the mesh. Regression from 42.20. **42.30 OnReceive:** Scene Graph OnReceive on the client is ignored and logged (no crash). Rework any setup that depended on that client invocation. Inventory hop: `get_skill('uefn-inventory')`. **FORT-1120855 (In Progress):** `interaction_component` StartedEvent/CanceledEvent may not fire unless close to the mesh (prompt and SucceededEvent still can); community workaround: halve the interaction shape and center its pivot. Details: `get_skill('uefn-scene-building')`.

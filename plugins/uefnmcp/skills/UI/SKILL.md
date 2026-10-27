@@ -1,6 +1,6 @@
 ---
 name: uefn-ui
-description: UEFN UI reference - the three UI systems (Scene Graph in-world User Widgets, screen-space Verse UI, UMG User Widgets) and when to use which, plus canvas positioning, interactable widgets, material_block, Verse Fields, custom buttons, Scene Graph components/prefabs, the 42.30 Marketplace module move, 42.40 text chat channels (text_channel), and the 42.40 mobile touch-control Apply Canvas Transform setting. Use when building or debugging any UEFN UI, or when Fortnite.com/Marketplace conflicts with a local Marketplace symbol.
+description: UEFN UI reference - the three UI systems (Scene Graph in-world User Widgets, screen-space Verse UI, UMG User Widgets) and when to use which, plus canvas positioning, interactable widgets, material_block, Verse Fields, custom buttons, Scene Graph components/prefabs, the 42.30 Marketplace module move, 42.40 text chat channels (text_channel), the 42.40 mobile touch-control Apply Canvas Transform setting, and 43.00+ Interact action on Touch Control Layout Override (FORT-1152852). Use when building or debugging any UEFN UI, or when Fortnite.com/Marketplace conflicts with a local Marketplace symbol.
 ---
 
 # UEFN UI
@@ -22,3 +22,5 @@ Before inventing inventory / hotbars / OnReceive → `get_skill('uefn-inventory'
 **42.40 mobile HUD:** Touch Control Layout Override has Apply Canvas Transform; leave it unchecked for icon-only overrides so players' own layouts stay. Details: `get_skill('UI')`.
 
 **Known issue (FORT-1174190, Needs Triage):** since 42.40 an Override Touch Widget may not apply custom positions or icons at all, whatever Apply Canvas Transform is set to. Report it as a regression; do not keep reworking the widget. Details: `get_skill('UI')`.
+
+**43.00+ (FORT-1152852, Closed Fixed):** Touch Control Layout Override exposes the Interact action so mobile hand icons over Button devices can be hidden or edited. Details: `get_skill('UI')`.

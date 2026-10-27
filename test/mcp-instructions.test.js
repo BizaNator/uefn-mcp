@@ -622,6 +622,54 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
     assert.match(update, /\.\.\/\.\.\/docs\/UEFN-EPIC-UPDATE-RECOVERY\.md/);
   });
 
+  it('Scout 2026-10-27 pointers name the new hosted cases', () => {
+    const machines = /\b(EROS|HYDRA|BRAINZ)\b/;
+    const perf = read('skills/uefn-performance-audit/SKILL.md');
+    assert.match(perf, /FORT-1179685/);
+    assert.match(perf, /full recook/i);
+    assert.match(perf, /get_skill\('uefn-performance-audit'\)/);
+    assert.ok(perf.split('\n').length < 30);
+
+    const scene = read('skills/uefn-scene-building/SKILL.md');
+    assert.match(scene, /FORT-1120855/);
+    assert.match(scene, /interaction_component/);
+    assert.match(scene, /halve the interaction shape|half/i);
+    assert.match(scene, /get_skill\('uefn-scene-building'\)/);
+
+    const ui = read('skills/UI/SKILL.md');
+    assert.match(ui, /FORT-1152852/);
+    assert.match(ui, /43\.00/);
+    assert.match(ui, /Interact/);
+    assert.match(ui, /get_skill\('UI'\)/);
+    assert.ok(ui.split('\n').length < 30);
+
+    const materials = read('skills/uefn-materials/SKILL.md');
+    assert.match(materials, /FORT-1135171/);
+    assert.match(materials, /custom-depth|custom depth/i);
+    assert.match(materials, /Thermal AR/);
+    assert.match(materials, /get_skill\('uefn-materials'\)/);
+    assert.ok(materials.split('\n').length < 30);
+
+    const p4 = read('skills/uefn-p4/SKILL.md');
+    assert.match(p4, /0xc0000006/);
+    assert.match(p4, /get_skill\('uefn-p4'\)/);
+    assert.match(p4, /do not delete|Never delete/i);
+    assert.ok(p4.split('\n').length < 30);
+
+    for (const body of [perf, scene, ui, materials, p4]) {
+      assert.doesNotMatch(body, machines);
+    }
+    for (const rel of [
+      'uefn-performance-audit/SKILL.md',
+      'uefn-scene-building/SKILL.md',
+      'uefn-materials/SKILL.md',
+      'uefn-p4/SKILL.md',
+    ]) {
+      assert.equal(read(`plugins/uefnmcp/skills/${rel}`), read(`skills/${rel}`), rel);
+    }
+    assert.equal(read('plugins/uefnmcp/skills/UI/SKILL.md'), read('skills/UI/SKILL.md'), 'UI');
+  });
+
   it('setup skill documents session-0 relaunch without silent ONSTART tasks', () => {
     assert.match(setupSkill, /## 6\. Editor closed/);
     assert.match(setupSkill, /session 0/);
