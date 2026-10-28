@@ -1130,7 +1130,7 @@ server.tool(
     devicePath: z.string().optional().describe('Full object path of the placed Verse device'),
     targetLabel: z.string().optional().describe('Actor label of the target, e.g. "Trigger3" (or use targetPath)'),
     targetPath: z.string().optional().describe('Full object path of the target actor'),
-    expectedWrapperClass: z.string().optional().describe('Assert wrapper class, e.g. "/CreativeCoreDevices/_Verse.trigger_device"'),
+    expectedWrapperClass: z.string().optional().describe('Assert wrapper class, e.g. "/CreativeCoreDevices/_Verse.trigger_device" or "/CRD_Switch/_Verse.switch_device". Native wrappers live under /CreativeCoreDevices/_Verse.* or /CRD_<Name>/_Verse.*'),
     expectedTargetClass: z.string().optional().describe('Required target actor class (subclass-checked). REQUIRED for wrapper types with no built-in mapping.'),
     save: z.boolean().optional().describe('Save the level after a verified bind (default true)'),
     force: z.boolean().optional().describe('Allow replacing a DIFFERENT existing assignment (default false)'),
