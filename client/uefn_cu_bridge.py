@@ -5,10 +5,10 @@
 #   VIEWPORT via UE's AutomationLibrary -- it can't see or drive the Slate editor
 #   chrome (Details panel, menus, dropdowns, toolbars), and UEFN's Slate UI is
 #   not Win32/UIAutomation-accessible. So OS-level Computer-Use needs a SEPARATE
-#   desktop process that captures the screen and injects OS-level mouse /
+#   desktop process that captures an exact window and injects OS-level mouse /
 #   keyboard input.
 #
-# STANDARD LIBRARY ONLY, on purpose (v2). The first version used pyautogui +
+# STANDARD LIBRARY ONLY, on purpose (v3). The first version used pyautogui +
 # Pillow, which meant the bridge only worked if those happened to be installed
 # in whichever Python launched it -- and init_unreal.py picks that interpreter
 # from inside the editor, as the desktop user, independently of whoever ran the
@@ -27,8 +27,9 @@
 # Listens on 127.0.0.1:8766 (CU_BRIDGE_PORT overrides). One JSON request per
 # connection, one JSON line back: {"ok": bool, ...}. Field "cmd":
 #     ping                              -> {ok, usable, version, screen:[w,h], virtual, monitors, session}
-#     screenshot {region?, monitor?, max_edge?}
-#                                       -> {ok, format:"png", base64, width, height, scale, origin, shot}
+#     window_screenshot {target?, window?, roi?, shot?, max_edge?}
+#                                       -> exact-window PNG + identity, digest, scale, origin, shot
+#     screenshot                        -> scoped_capture_required (legacy desktop requests refuse)
 #     click      {x, y, button?, clicks?, interval?, shot?}
 #     move       {x, y, duration?, shot?}
 #     drag       {x1, y1, x2, y2, button?, duration?, shot?}
@@ -41,7 +42,7 @@
 #
 # COORDINATES are physical desktop pixels with (0,0) at the primary monitor's
 # top-left; monitors left of / above it have negative coordinates. A screenshot
-# taken with max_edge (downscaled) or a region is NOT in that space -- pass the
+# taken with max_edge (downscaled) or a window-local ROI is NOT in that space -- pass the
 # "shot" id it returned with any coordinates read off that image and the bridge
 # maps them back.
 #
@@ -50,8 +51,13 @@
 
 import base64
 import json
+import hashlib
+import datetime
+import ntpath
+import uuid
 import os
 import socket
+import subprocess
 import struct
 import sys
 import threading
@@ -61,7 +67,7 @@ import zlib
 
 # Bumped whenever behaviour changes. init_unreal.py replaces a running bridge whose
 # version is lower than the deployed script's, and doctor.ps1 / client_status report it.
-BRIDGE_VERSION = 2
+BRIDGE_VERSION = 3
 
 HOST = "127.0.0.1"
 PORT = int(os.environ.get("CU_BRIDGE_PORT") or 8766)
@@ -170,9 +176,9 @@ class Shots(object):
         self._shots = {}
         self._order = []
 
-    def add(self, origin_x, origin_y, scale):
+    def add(self, origin_x, origin_y, scale, sid=None):
         self._seq += 1
-        sid = "s%d" % self._seq
+        sid = sid or "s%d" % self._seq
         self._shots[sid] = (int(origin_x), int(origin_y), float(scale))
         self._order.append(sid)
         while len(self._order) > self._keep:
@@ -307,6 +313,120 @@ if _WIN:
     GetCurrentProcessId = _proto(kernel32, "GetCurrentProcessId", wt.DWORD)
     ProcessIdToSessionId = _proto(kernel32, "ProcessIdToSessionId", wt.BOOL, wt.DWORD, ctypes.POINTER(wt.DWORD))
 
+    # Capture identities never inspect command lines, accounts, or window titles.
+    EnumWindows = _proto(user32, "EnumWindows", wt.BOOL, ctypes.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM), wt.LPARAM)
+    IsWindow = _proto(user32, "IsWindow", wt.BOOL, wt.HWND)
+    IsWindowVisible = _proto(user32, "IsWindowVisible", wt.BOOL, wt.HWND)
+    IsIconic = _proto(user32, "IsIconic", wt.BOOL, wt.HWND)
+    GetWindow = _proto(user32, "GetWindow", wt.HWND, wt.HWND, wt.UINT)
+    GetAncestor = _proto(user32, "GetAncestor", wt.HWND, wt.HWND, wt.UINT)
+    GetWindowRect = _proto(user32, "GetWindowRect", wt.BOOL, wt.HWND, ctypes.POINTER(wt.RECT))
+    GetWindowThreadProcessId = _proto(user32, "GetWindowThreadProcessId", wt.DWORD, wt.HWND, ctypes.POINTER(wt.DWORD))
+    PrintWindow = _proto(user32, "PrintWindow", wt.BOOL, wt.HWND, wt.HDC, wt.UINT)
+    PatBlt = _proto(gdi32, "PatBlt", wt.BOOL, wt.HDC, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wt.DWORD)
+    OpenProcess = _proto(kernel32, "OpenProcess", wt.HANDLE, wt.DWORD, wt.BOOL, wt.DWORD)
+    CloseHandle = _proto(kernel32, "CloseHandle", wt.BOOL, wt.HANDLE)
+    QueryFullProcessImageNameW = _proto(kernel32, "QueryFullProcessImageNameW", wt.BOOL, wt.HANDLE, wt.DWORD, wt.LPWSTR, ctypes.POINTER(wt.DWORD))
+    GetProcessTimes = _proto(kernel32, "GetProcessTimes", wt.BOOL, wt.HANDLE, ctypes.POINTER(wt.FILETIME), ctypes.POINTER(wt.FILETIME), ctypes.POINTER(wt.FILETIME), ctypes.POINTER(wt.FILETIME))
+
+    def _capture_window_identity(hwnd):
+        try:
+            context = _proto(user32, "GetThreadDpiAwarenessContext", ctypes.c_void_p)()
+            awareness = _proto(user32, "GetAwarenessFromDpiAwarenessContext", ctypes.c_int, ctypes.c_void_p)(context)
+        except (AttributeError, OSError):
+            raise ValueError("capture_dpi_unavailable") from None
+        if awareness != 2:  # per-monitor aware: physical pixels on every display
+            raise ValueError("capture_dpi_unavailable")
+        hwnd = int(hwnd)
+        if not IsWindow(hwnd) or not IsWindowVisible(hwnd) or IsIconic(hwnd) or int(GetAncestor(hwnd, 2) or 0) != hwnd:
+            raise ValueError("window_unavailable")
+        pid = wt.DWORD()
+        if not GetWindowThreadProcessId(hwnd, ctypes.byref(pid)):
+            raise ValueError("window_identity_unavailable")
+        handle = OpenProcess(0x1000, False, pid.value)  # QUERY_LIMITED_INFORMATION
+        if not handle:
+            raise ValueError("window_identity_unavailable")
+        try:
+            path = ctypes.create_unicode_buffer(32768)
+            size = wt.DWORD(len(path))
+            creation, exit_time, kernel, user = wt.FILETIME(), wt.FILETIME(), wt.FILETIME(), wt.FILETIME()
+            if not QueryFullProcessImageNameW(handle, 0, path, ctypes.byref(size)) or not GetProcessTimes(handle, ctypes.byref(creation), ctypes.byref(exit_time), ctypes.byref(kernel), ctypes.byref(user)):
+                raise ValueError("window_identity_unavailable")
+            started = str((creation.dwHighDateTime << 32) | creation.dwLowDateTime)
+            executable = ntpath.basename(path.value)
+        finally:
+            CloseHandle(handle)
+        owners, owner = [], int(GetWindow(hwnd, 4) or 0)  # GW_OWNER
+        while owner:
+            if len(owners) >= 8 or str(owner) in owners or owner == hwnd:
+                raise ValueError("window_owner_unverifiable")
+            owner_pid = wt.DWORD()
+            if not IsWindow(owner) or not GetWindowThreadProcessId(owner, ctypes.byref(owner_pid)) or owner_pid.value != pid.value:
+                raise ValueError("window_owner_unverifiable")
+            owners.append(str(owner))
+            owner = int(GetWindow(owner, 4) or 0)
+        rect = wt.RECT()
+        if not GetWindowRect(hwnd, ctypes.byref(rect)):
+            raise ValueError("window_bounds_unavailable")
+        return {"hwnd": str(hwnd), "pid": pid.value, "process_started": started, "executable": executable,
+                "rect": [rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top], "owner_chain": owners}
+
+    def _list_capture_windows(target):
+        found = []
+        def callback(hwnd, _):
+            try:
+                identity = _capture_window_identity(hwnd)
+                if identity["executable"].lower() == CAPTURE_TARGETS[target].lower() and not identity["owner_chain"]:
+                    found.append(identity)
+            except (ValueError, OSError):
+                pass  # ineligible/unknown windows are never capture targets
+            return True
+        cb = ctypes.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)(callback)
+        if not EnumWindows(cb, 0):
+            raise ValueError("window_enumeration_failed")
+        return found
+
+    def _capture_window_pixels_native(identity, roi, max_edge):
+        # Print only the target into a private bitmap. No screen blit fallback.
+        width, height = identity["rect"][2:]
+        scale, ow, oh = scaled_size(roi[2], roi[3], max_edge)
+        screen = GetDC(None)  # compatibility DC only, never a pixel source
+        if not screen:
+            raise RuntimeError("window_capture_failed")
+        full_dc = out_dc = full_bmp = out_bmp = old_full = old_out = None
+        try:
+            full_dc, out_dc = CreateCompatibleDC(screen), CreateCompatibleDC(screen)
+            full_bmp, out_bmp = CreateCompatibleBitmap(screen, width, height), CreateCompatibleBitmap(screen, ow, oh)
+            if not all((full_dc, out_dc, full_bmp, out_bmp)):
+                raise RuntimeError("window_capture_failed")
+            old_full, old_out = SelectObject(full_dc, full_bmp), SelectObject(out_dc, out_bmp)
+            if old_full in (None, 0, -1, 0xffffffffffffffff) or old_out in (None, 0, -1, 0xffffffffffffffff):
+                raise RuntimeError("window_capture_failed")
+            # A successful but non-painting target must yield known blank pixels,
+            # not whatever data a newly allocated GDI bitmap happened to contain.
+            if not PatBlt(full_dc, 0, 0, width, height, 0x00000042) or not PrintWindow(int(identity["hwnd"]), full_dc, 0):
+                raise RuntimeError("window_capture_failed")
+            SetStretchBltMode(out_dc, 4)
+            SetBrushOrgEx(out_dc, 0, 0, None)
+            if not StretchBlt(out_dc, 0, 0, ow, oh, full_dc, roi[0], roi[1], roi[2], roi[3], 0x00CC0020):
+                raise RuntimeError("window_capture_failed")
+            SelectObject(out_dc, old_out); old_out = None
+            info = BITMAPINFOHEADER()
+            info.biSize = ctypes.sizeof(BITMAPINFOHEADER)
+            info.biWidth, info.biHeight, info.biPlanes, info.biBitCount = ow, -oh, 1, 32
+            buf = ctypes.create_string_buffer(ow * oh * 4)
+            if GetDIBits(out_dc, out_bmp, 0, oh, buf, ctypes.byref(info), 0) != oh:
+                raise RuntimeError("window_capture_failed")
+            return buf.raw, ow, oh, scale
+        finally:
+            if old_out: SelectObject(out_dc, old_out)
+            if old_full: SelectObject(full_dc, old_full)
+            if out_bmp: DeleteObject(out_bmp)
+            if full_bmp: DeleteObject(full_bmp)
+            if out_dc: DeleteDC(out_dc)
+            if full_dc: DeleteDC(full_dc)
+            ReleaseDC(None, screen)
+
     M_MOVE, M_ABSOLUTE, M_VIRTUALDESK, M_WHEEL = 0x0001, 0x8000, 0x4000, 0x0800
     K_EXTENDED, K_KEYUP, K_UNICODE = 0x0001, 0x0002, 0x0004
 
@@ -426,37 +546,6 @@ if _WIN:
             if shift:
                 key_event(0x10, up=True)
 
-    # ---- capture ----
-    def capture(rect, max_edge):
-        """Copy a desktop rectangle (physical pixels) -> (bgra, w, h, scale)."""
-        left, top, w, h = rect
-        if w < 1 or h < 1:
-            raise ValueError("empty capture region %r" % (rect,))
-        scale, ow, oh = scaled_size(w, h, max_edge)
-        screen = GetDC(None)
-        mem = CreateCompatibleDC(screen)
-        bmp = CreateCompatibleBitmap(screen, ow, oh)
-        old = SelectObject(mem, bmp)
-        try:
-            SetStretchBltMode(mem, 4)  # HALFTONE: readable text after downscaling
-            SetBrushOrgEx(mem, 0, 0, None)
-            if not StretchBlt(mem, 0, 0, ow, oh, screen, left, top, w, h, 0x00CC0020 | 0x40000000):
-                raise RuntimeError("screen capture failed (is the desktop locked?)")
-            SelectObject(mem, old)
-            old = None
-            info = BITMAPINFOHEADER()
-            info.biSize = ctypes.sizeof(BITMAPINFOHEADER)
-            info.biWidth, info.biHeight, info.biPlanes, info.biBitCount = ow, -oh, 1, 32
-            buf = ctypes.create_string_buffer(ow * oh * 4)
-            if not GetDIBits(mem, bmp, 0, oh, buf, ctypes.byref(info), 0):
-                raise RuntimeError("GetDIBits failed")
-            return buf.raw, ow, oh, scale
-        finally:
-            if old is not None:
-                SelectObject(mem, old)
-            DeleteObject(bmp)
-            DeleteDC(mem)
-            ReleaseDC(None, screen)
 
 
 # ---------------------------------------------------------------------------
@@ -488,28 +577,167 @@ def _do_ping(req):
     return out
 
 
+CAPTURE_TARGETS = {"uefn": "UnrealEditorFortnite.exe", "fortnite": "FortniteClient-Win64-Shipping.exe"}
+MAX_CAPTURE_PIXELS = 16777216
+MAX_CAPTURE_BYTES = 8 * 1024 * 1024
+_SCOPED_SHOTS = {}
+
+
+def _integer(value, low, high):
+    return type(value) is int and low <= value <= high
+
+
+def _selector(value):
+    if not isinstance(value, dict) or set(value) != {"hwnd", "pid", "process_started"}:
+        raise ValueError("invalid_window_selector")
+    for key in ("hwnd", "process_started"):
+        v = value[key]
+        if not isinstance(v, str) or not v.isascii() or not v.isdecimal() or not 1 <= len(v) <= 20 or v.startswith("0"):
+            raise ValueError("invalid_window_selector")
+    if not _integer(value["pid"], 1, 0xffffffff):
+        raise ValueError("invalid_window_selector")
+    return value
+
+
+def _capture_worker_call(identity, roi, max_edge):
+    # A hung PrintWindow must not retain the bridge lock. subprocess.run kills
+    # and waits for this one capture-only child on timeout; it has no listener,
+    # input dispatcher or descendants. Do not replace this with an unjoined thread.
+    req = {"window": identity, "roi": roi, "max_edge": max_edge}
+    try:
+        out = subprocess.run([sys.executable, "-I", "-B", os.path.abspath(__file__), "--window-capture-once"],
+                             input=json.dumps(req).encode("utf-8"), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                             timeout=2, creationflags=0x08000000 if _WIN else 0)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError("window_capture_timeout") from None
+    except OSError:
+        raise RuntimeError("window_capture_unavailable") from None
+    if out.returncode != 0 or len(out.stdout) > 12 * 1024 * 1024:
+        raise RuntimeError("window_capture_failed")
+    try:
+        result = json.loads(out.stdout)
+        if result.get("ok") is not True:
+            reason = result.get("error")
+            raise RuntimeError(reason if reason in ("window_capture_blank", "window_identity_changed", "window_capture_failed", "window_unavailable") else "window_capture_failed")
+        scale, width, height = scaled_size(roi[2], roi[3], max_edge)
+        if [result["scale"], result["width"], result["height"]] != [scale, width, height]:
+            raise ValueError()
+        pixels = base64.b64decode(result["pixels"], validate=True)
+        if len(pixels) != width * height * 4:
+            raise ValueError()
+        return pixels, width, height, scale
+    except (ValueError, KeyError, TypeError):
+        raise RuntimeError("window_capture_failed") from None
+
+
+def _capture_window_pixels(identity, roi, max_edge):
+    return _capture_worker_call(identity, roi, max_edge)
+
+
+def _capture_child_main():
+    # Fixed one-shot mode: never dispatch a caller-selected command.
+    try:
+        if not _WIN or desktop_problem():
+            raise ValueError("window_unavailable")
+        line = sys.stdin.buffer.readline(65537)
+        if len(line) > 65536:
+            raise ValueError("window_capture_failed")
+        req = json.loads(line)
+        if set(req) != {"window", "roi", "max_edge"}:
+            raise ValueError("window_capture_failed")
+        identity = req["window"]
+        _selector({k: identity[k] for k in ("hwnd", "pid", "process_started")})
+        if identity["executable"] not in CAPTURE_TARGETS.values():
+            raise ValueError("window_capture_failed")
+        before = _capture_window_identity(identity["hwnd"])
+        if before["executable"].lower() == identity["executable"].lower():
+            before["executable"] = identity["executable"]
+        if before != identity:
+            raise ValueError("window_identity_changed")
+        rect, roi, edge = identity["rect"], req["roi"], req["max_edge"]
+        if not isinstance(rect, list) or len(rect) != 4 or not all(_integer(x, -100000, 100000) for x in rect) or min(rect[2:]) < 1 or rect[2]*rect[3] > MAX_CAPTURE_PIXELS:
+            raise ValueError("window_capture_failed")
+        if type(edge) is not int or edge not in (640, 960, 1280) or not isinstance(roi, list) or len(roi) != 4 or not all(_integer(x, 0, 100000) for x in roi) or min(roi[2:]) < 1 or roi[0]+roi[2] > rect[2] or roi[1]+roi[3] > rect[3]:
+            raise ValueError("window_capture_failed")
+        pixels, w, h, scale = _capture_window_pixels_native(identity, roi, edge)
+        after = _capture_window_identity(identity["hwnd"])
+        if after["executable"].lower() == identity["executable"].lower():
+            after["executable"] = identity["executable"]
+        if after != identity:
+            raise ValueError("window_identity_changed")
+        if len(pixels) != w*h*4 or w*h > 1280*1280:
+            raise ValueError("window_capture_failed")
+        result = {"ok": True, "pixels": base64.b64encode(pixels).decode("ascii"), "width": w, "height": h, "scale": scale}
+    except Exception as exc:
+        code = str(exc)
+        result = {"ok": False, "error": code if code in ("window_capture_blank", "window_identity_changed", "window_unavailable") else "window_capture_failed"}
+    sys.stdout.buffer.write((json.dumps(result)+"\n").encode("utf-8"))
+    return 0
+
+
 def _do_screenshot(req):
-    region = req.get("region")
-    monitor = req.get("monitor")
-    if region:
-        x, y, w, h = (int(v) for v in region)
-    elif monitor in ("all", "virtual"):
-        x, y, w, h = virtual_rect()
-    elif monitor is not None:
-        mons = monitors()
-        index = int(monitor)
-        if index < 0 or index >= len(mons):
-            raise ValueError("monitor %d does not exist (have %d)" % (index, len(mons)))
-        x, y, w, h = mons[index]
+    # Old clients use desktop coordinates: do not silently reinterpret those as ROI.
+    raise ValueError("scoped_capture_required")
+
+
+def _do_window_screenshot(req):
+    if set(req) - {"cmd", "target", "window", "roi", "shot", "max_edge"}:
+        raise ValueError("scoped_capture_required")
+    target, edge = req.get("target", "uefn"), req.get("max_edge", 1280)
+    if not isinstance(target, str) or target not in CAPTURE_TARGETS or type(edge) is not int or edge not in (640, 960, 1280):
+        raise ValueError("invalid_capture_bounds")
+    expected = req.get("window")
+    if expected is not None:
+        _selector(expected)
+        identity = _capture_window_identity(expected["hwnd"])
+        if any(identity.get(k) != expected[k] for k in expected):
+            raise ValueError("window_identity_changed")
     else:
-        # The primary monitor, as the v1 bridge captured: its pixels are desktop coordinates.
-        w, h = primary_size()
-        x, y = 0, 0
-    bgra, ow, oh, scale = capture((x, y, w, h), int(req.get("max_edge") or 0))
+        windows = _list_capture_windows(target)
+        if len(windows) != 1:
+            raise ValueError("window_missing" if not windows else "window_ambiguous")
+        identity = windows[0]
+    if identity["executable"].lower() != CAPTURE_TARGETS[target].lower():
+        raise ValueError("window_target_mismatch")
+    # Canonical executable spelling in the public finite contract.
+    identity["executable"] = CAPTURE_TARGETS[target]
+    rect = identity["rect"]
+    if len(rect) != 4 or not all(_integer(x, -100000, 100000) for x in rect) or min(rect[2:]) < 1 or rect[2] * rect[3] > MAX_CAPTURE_PIXELS:
+        raise ValueError("invalid_window_bounds")
+    roi = req.get("roi", [0, 0, rect[2], rect[3]])
+    if not isinstance(roi, list) or len(roi) != 4 or not all(_integer(x, 0, 100000) for x in roi) or min(roi[2:]) < 1 or roi[0]+roi[2] > rect[2] or roi[1]+roi[3] > rect[3]:
+        raise ValueError("invalid_scoped_roi")
+    prior = req.get("shot")
+    if "roi" in req and not prior:
+        raise ValueError("scoped_roi_requires_shot")
+    if prior is not None:
+        if not isinstance(prior, str) or _SCOPED_SHOTS.get(prior) != identity:
+            raise ValueError("shot_stale")
+    before = _capture_window_identity(identity["hwnd"])
+    before["executable"] = CAPTURE_TARGETS[target] if before["executable"].lower() == CAPTURE_TARGETS[target].lower() else before["executable"]
+    if before != identity:
+        raise ValueError("window_identity_changed")
+    bgra, ow, oh, scale = _capture_window_pixels(identity, roi, edge)
+    after = _capture_window_identity(identity["hwnd"])
+    after["executable"] = CAPTURE_TARGETS[target] if after["executable"].lower() == CAPTURE_TARGETS[target].lower() else after["executable"]
+    if after != identity:
+        raise ValueError("window_identity_changed")
+    if (scale, ow, oh) != scaled_size(roi[2], roi[3], edge) or len(bgra) != ow * oh * 4:
+        raise ValueError("invalid_capture_pixels")
+    if not any(bgra[i] for i in range(len(bgra)) if i % 4 != 3):
+        raise ValueError("window_capture_blank")
     data = encode_png(bgra, ow, oh)
-    return {"ok": True, "format": "png", "width": ow, "height": oh, "bytes": len(data),
-            "scale": round(scale, 6), "origin": [x, y], "shot": _SHOTS.add(x, y, scale),
-            "base64": base64.b64encode(data).decode("ascii")}
+    if len(data) > MAX_CAPTURE_BYTES:
+        raise ValueError("capture_output_too_large")
+    x, y = rect[0] + roi[0], rect[1] + roi[1]
+    sid = _SHOTS.add(x, y, scale, sid="w" + uuid.uuid4().hex)
+    _SCOPED_SHOTS[sid] = identity
+    while len(_SCOPED_SHOTS) > 64:
+        del _SCOPED_SHOTS[next(iter(_SCOPED_SHOTS))]
+    return {"ok": True, "capture_version": 1, "target": target, "window": identity, "roi": roi,
+            "backend": "printwindow", "captured_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+            "sha256": hashlib.sha256(data).hexdigest(), "format": "png", "width": ow, "height": oh, "bytes": len(data),
+            "scale": round(scale, 6), "origin": [x, y], "shot": sid, "base64": base64.b64encode(data).decode("ascii")}
 
 
 def _do_click(req):
@@ -644,11 +872,11 @@ def _do_quit(req):
 
 
 _DISPATCH = {
-    "ping": _do_ping, "screenshot": _do_screenshot, "click": _do_click, "move": _do_move, "drag": _do_drag,
+    "ping": _do_ping, "screenshot": _do_screenshot, "window_screenshot": _do_window_screenshot, "click": _do_click, "move": _do_move, "drag": _do_drag,
     "scroll": _do_scroll, "type": _do_type, "key": _do_key, "hotkey": _do_hotkey, "position": _do_position,
     "quit": _do_quit,
 }
-_NEEDS_DESKTOP = {"screenshot", "click", "move", "drag", "scroll", "type", "key", "hotkey", "position"}
+_NEEDS_DESKTOP = {"screenshot", "window_screenshot", "click", "move", "drag", "scroll", "type", "key", "hotkey", "position"}
 _LOCK = threading.Lock()  # one mouse, one keyboard: never interleave two requests
 
 
@@ -677,7 +905,9 @@ def _handle(conn):
     conn.settimeout(120)
     f = conn.makefile("rwb")
     try:
-        line = f.readline()
+        line = f.readline(65537)
+        if len(line) > 65536:
+            raise ValueError("request_too_large")
         if not line:
             return
         req = json.loads(line.decode("utf-8"))
@@ -729,4 +959,4 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(_capture_child_main() if sys.argv[1:] == ["--window-capture-once"] else main())

@@ -291,11 +291,13 @@ every message. Then call `complete_onboarding` (or set
 
 Before trusting Computer-Use (`cu_*`): the same `client_status` call — check
 `cuBridge.usable` (a listening `:8766` is not enough; also `version` / `stale`).
-`cu_screenshot` downscales (default `max_edge` 1568) and returns a **shot** id;
+`cu_screenshot` requires bridge v3 and an exact UEFN/Fortnite window (see
+[the capture contract](docs/BMON-1242-window-capture.md)); it never falls back to
+the desktop, focuses, or restores a window. It downscales (default `max_edge` 1280) and returns a **shot** id;
 pass that `shot` with click/move/scroll/drag coords read from the image. CU is
 never a hosted skill — it lives on this Windows box (`uefn_cu_bridge.py`). After
 UpdateOnly, coordinate project setup and a separately authorized normal UEFN restart so `init_unreal` replaces a
-stale v1 bridge.
+stale v1/v2 bridge.
 
 How-to / guides / pitfalls / UI / scene recipes / “find verse example” /
 semantic questions → `search_hosted_kb` and/or `call_hosted_mcp` with

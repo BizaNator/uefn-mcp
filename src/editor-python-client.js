@@ -8,7 +8,10 @@
 // so no firewall rule and no file share — uefn-mcp connects locally on the host.
 
 import net from 'net';
-import { execFile } from 'child_process';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { captureWindow } from './window-capture.js';
 import { CONFIG } from './config.js';
 import { checkDialogsAfterTimeout, formatDialogNote } from './editor-dialogs.js';
 
@@ -17,33 +20,15 @@ const PORT = Number(process.env.UEFN_RELAY_PORT) || 8765;
 const SHOTS_DIR = CONFIG.shotsDir;
 const SCREENSHOT_TIMEOUT_MS = Number(process.env.UEFN_SCREENSHOT_TIMEOUT_MS) || 4000;
 
-/**
- * Capture the desktop via the OS screen-capture API (System.Drawing through a
- * short-lived PowerShell process) rather than the editor relay. A modal
- * dialog or a genuinely deadlocked game thread both block the relay's Python
- * exec, so reusing that same channel to "screenshot on timeout" would hang
- * for exactly the deadlock case it's meant to diagnose. This path never
- * touches uefn_pyrelay.py or the game thread.
- */
-function defaultCaptureTransport(targetPath, timeoutMs) {
-  return new Promise((resolve) => {
-    const dir = targetPath.slice(0, targetPath.lastIndexOf('/'));
-    const script = [
-      `New-Item -ItemType Directory -Force -Path "${dir}" | Out-Null`,
-      'Add-Type -AssemblyName System.Windows.Forms,System.Drawing',
-      '$b = [System.Windows.Forms.SystemInformation]::VirtualScreen',
-      '$bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height',
-      '$g = [System.Drawing.Graphics]::FromImage($bmp)',
-      '$g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)',
-      `$bmp.Save("${targetPath}", [System.Drawing.Imaging.ImageFormat]::Png)`,
-    ].join('; ');
-    execFile(
-      'powershell.exe',
-      ['-NoProfile', '-NonInteractive', '-Command', script],
-      { timeout: timeoutMs, windowsHide: true },
-      (err) => resolve({ ok: !err, error: err ? (err.killed ? 'capture timed out' : err.message) : null })
-    );
-  });
+/** Independent of the editor relay, but subject to the exact same window
+ * contract as cu_screenshot. No PowerShell/whole-desktop fallback. */
+async function defaultCaptureTransport(targetPath, timeoutMs) {
+  try {
+    const { png } = await captureWindow({ target: 'uefn', timeoutMs });
+    mkdirSync(dirname(targetPath), { recursive: true });
+    writeFileSync(targetPath, png, { flag: 'wx', mode: 0o600 });
+    return { ok: true };
+  } catch (error) { return { ok: false, error: error.message }; }
 }
 
 // Defense in depth: bound the wait even if `transport` itself ignores its
@@ -64,7 +49,7 @@ export async function captureIndependentScreenshot({
   timeoutMs = SCREENSHOT_TIMEOUT_MS,
   transport = defaultCaptureTransport,
 } = {}) {
-  const targetPath = `${shotsDir}/timeout-${Date.now().toString(36)}.png`;
+  const targetPath = `${shotsDir}/timeout-${randomUUID()}.png`;
   const outcome = await withHardTimeout(
     Promise.resolve().then(() => transport(targetPath, timeoutMs)).catch((e) => ({ ok: false, error: e.message })),
     timeoutMs + 250,
@@ -104,7 +89,7 @@ function dialogPayload(raw) {
  * Set `RESULT = <value>` in your code to return a value.
  * Resolves to { ok, stdout, result, error }.
  *
- * On timeout, makes a best-effort attempt to capture the desktop through an
+ * On timeout, makes a best-effort attempt to capture one exact UEFN window through an
  * independent transport (see captureIndependentScreenshot) so operators can
  * tell a modal-dialog stall from a genuine editor/RPC deadlock. Capture is
  * awaited (bounded by screenshotTimeoutMs) so the reported outcome is always
