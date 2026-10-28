@@ -337,10 +337,10 @@ Before inventing MASK/vcol CreativeProp convert → `get_skill('uefn-vcol-items'
 Before inventing Scene Graph custom items (Beta v40.20) → `get_skill('uefn-itemization')` (playbook only; not MASK/vcol).
 Before inventing inventory / root/Fort hotbars / OnReceive → `get_skill('uefn-inventory')` (playbook only). 42.30 client Scene Graph OnReceive is ignored and logged; rework it (also `get_skill('uefn-scene-building')`).
 Before inventing custom weapons / v41 Weapon Templates / Armory / held_item_template → `get_skill('uefn-custom-weapons')` (playbook only).
-42.30 ability compile breaks → `get_skill('uefn-verse-pitfalls')`. `Fortnite.com/Marketplace` moved to `/UnrealEngine.com/Marketplace` → `get_skill('UI')`. Epic MCP Verse event fields on UMG (dialogs no longer stall) → `get_skill('epic-valkyrie-mcp')`.
+42.30 ability compile breaks → `get_skill('uefn-verse-pitfalls')`. Content-service `gamefeatureset_unavailable` for retired GameFeatureSet `delmargfs` (`ContentBeaconV2.FailedToGenerateContentPackage`) has no client remediation → `get_skill('uefn-verse-pitfalls')`. `Fortnite.com/Marketplace` moved to `/UnrealEngine.com/Marketplace` → `get_skill('UI')`. Epic MCP Verse event fields on UMG (dialogs no longer stall) → `get_skill('epic-valkyrie-mcp')`.
 Before inventing Verse identifiers → `get_skill('uefn-verse-naming')`.
-Before writing Verse that touches player state, or before calling a mechanic done without 2 players → `get_skill('uefn-multiplayer-state')`.
-Depot / sync / checkout → `get_skill('uefn-p4')`. Submit stays human-gated.
+Before writing Verse that touches player state, before a paid consumable that must survive full server termination (no receipt, idempotency key, or atomic consume-and-persist API), or before calling a mechanic done without 2 players → `get_skill('uefn-multiplayer-state')`.
+Depot / sync / checkout, or a revision-control check-in crash (`0xC000009C`, `0xc0000006`, packstore read) → `get_skill('uefn-p4')`. Submit stays human-gated. Do not delete `.lore.backup`.
 Concept / theme / GDD / Doc pack → `get_skill('uefn-concept-mode')` then
 `list_agent_types` / `write_design_doc` via `call_hosted_mcp`. Persist with
 `write_project_doc` under `Content/Docs/<slug>/` (`dryRun` first).
@@ -352,7 +352,7 @@ Before a memory, download-size, or startup-performance audit → `get_skill('uef
 Editor preferences (periodic autosave, save on launch, auto-launch client when testing) → `enable_toolset('editor-settings')`, then `editor_settings_get` and `editor_settings_preview` before `editor_settings_apply`. Do not hand-edit the INI or invent Python for these. Local skill: [skills/uefn-editor-settings](skills/uefn-editor-settings/SKILL.md).
 
 When anything is not connecting (install, setup, update, relay or bridge, LAN or Tailscale, Epic's MCP, client sign-in, panels) → `get_skill('uefn-mcp-connectivity')` first.
-Before picking a tool → `get_skill('uefn-tool-contracts')`. Before writing or changing Verse for a request → `get_skill('verse-change-workflow')`.
+Before picking a tool → `get_skill('uefn-tool-contracts')`. Create/spawn stops at devices, Verse devices, engine actors, and `CP_*` props; this client does not create materials, UMG, meshes, textures, Niagara, or imported files. Before writing or changing Verse for a request → `get_skill('verse-change-workflow')`.
 
 ---
 
@@ -402,7 +402,7 @@ nested under `skills/uefn-audio/`; the building child is nested under
 | Skill | Hosted id | Use |
 |-------|-----------|-----|
 | [skills/epic-valkyrie-mcp](skills/epic-valkyrie-mcp/SKILL.md) | `epic-valkyrie-mcp` | Epic’s in-editor MCP (42.30 Verse event fields to UMG; dialogs no longer stall) |
-| [skills/uefn-verse-pitfalls](skills/uefn-verse-pitfalls/SKILL.md) | `uefn-verse-pitfalls` | Verse compiler / API traps (42.30 ability compile breaks) |
+| [skills/uefn-verse-pitfalls](skills/uefn-verse-pitfalls/SKILL.md) | `uefn-verse-pitfalls` | Verse compiler / API traps (42.30 ability compile breaks; `gamefeatureset_unavailable` / `delmargfs` has no client remediation) |
 | [skills/uefn-level-scripting](skills/uefn-level-scripting/SKILL.md) | `uefn-level-scripting` | Programmatic level edits |
 | [skills/uefn-scene-building](skills/uefn-scene-building/SKILL.md) | `uefn-scene-building` | Live editor scene loop, Scene Graph prefabs / scene events / LUF transforms (42.30 client OnReceive ignored and logged). Client tools on the scene toolset: `share_screenshot`, `delete_shared_screenshot` (public expiring link), `extract_pak_icons` (local pak icons; upload optional). Child: `uefn-building` |
 | [skills/uefn-scene-building/uefn-scene-graph-kits](skills/uefn-scene-building/uefn-scene-graph-kits/SKILL.md) | `uefn-scene-graph-kits` | Kits as Scene Graph entity trees: runtime W x D x floors assembly, per-entity materials via generated slot fields + `MI_X{}` (no CPD / MI per variant), keyframed motion, scene events, entity budgets (playbook only) |
@@ -415,10 +415,10 @@ nested under `skills/uefn-audio/`; the building child is nested under
 | [skills/uefn-inventory](skills/uefn-inventory/SKILL.md) | `uefn-inventory` | Root/Fort hotbars / OnReceive (42.30 client OnReceive ignored and logged; playbook only) |
 | [skills/uefn-custom-weapons](skills/uefn-custom-weapons/SKILL.md) | `uefn-custom-weapons` | v41 Weapon Templates / Armory / `held_item_template` (playbook only) |
 | [skills/uefn-verse-naming](skills/uefn-verse-naming/SKILL.md) | `uefn-verse-naming` | Epic Verse style + `@editable` Categories/ToolTip |
-| [skills/uefn-p4](skills/uefn-p4/SKILL.md) | `uefn-p4` | Perforce depot / sync / checkout (submit human-gated) |
+| [skills/uefn-p4](skills/uefn-p4/SKILL.md) | `uefn-p4` | Perforce depot / sync / checkout (submit human-gated; check-in `0xC000009C` / packstore read is disk health; do not delete `.lore.backup`) |
 | [skills/uefn-lore](skills/uefn-lore/SKILL.md) | `uefn-lore` | Lore / continuity (`search_lore` / `get_lore_entry`) |
 | [skills/uefn-concept-mode](skills/uefn-concept-mode/SKILL.md) | `uefn-concept-mode` | Concept → GDD / Doc pack (`list_agent_types` / `write_design_doc`) |
-| [skills/uefn-multiplayer-state](skills/uefn-multiplayer-state/SKILL.md) | `uefn-multiplayer-state` | Player state / solo vs 2-player (`creative_device` is one object) |
+| [skills/uefn-multiplayer-state](skills/uefn-multiplayer-state/SKILL.md) | `uefn-multiplayer-state` | Player state / solo vs 2-player (`creative_device` is one object); paid consumable recovery has no receipt, idempotency key, or atomic API |
 | [skills/uefn-welcome](skills/uefn-welcome/SKILL.md) | `uefn-welcome` | First-run ask-once welcome (Studio Sync / Fab / items / wire editor) |
 | [skills/uefn-epic-update-troubleshooting](skills/uefn-epic-update-troubleshooting/SKILL.md) | `uefn-epic-update-troubleshooting` | Why a Fortnite/UEFN update will not install (`enable_toolset('epic-update')` then `epic_update_state`) |
 | [skills/uefn-performance-audit](skills/uefn-performance-audit/SKILL.md) | `uefn-performance-audit` | Memory, download size, and startup performance. Local collection/normalization/history scripts plus CLIENT `build_performance_audit` (no upload, no editor control, no content deletion) |

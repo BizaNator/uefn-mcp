@@ -297,11 +297,15 @@ inventing Python:
 - Before inventing Scene Graph custom items (Beta v40.20) → get_skill('uefn-itemization') (playbook only; not MASK/vcol).
 - Before inventing inventory / root/Fort hotbars / OnReceive → get_skill('uefn-inventory') (playbook only). 42.30 client Scene Graph OnReceive is ignored and logged; rework it (also get_skill('uefn-scene-building')).
 - Before inventing custom weapons / v41 Weapon Templates / Armory / held_item_template → get_skill('uefn-custom-weapons') (playbook only).
-- 42.30 ability compile breaks → get_skill('uefn-verse-pitfalls'). Fortnite.com/Marketplace moved to /UnrealEngine.com/Marketplace → get_skill('UI'). Epic MCP Verse event fields on UMG (dialogs no longer stall) → get_skill('epic-valkyrie-mcp').
+- 42.30 ability compile breaks → get_skill('uefn-verse-pitfalls'). content-service gamefeatureset_unavailable for retired GameFeatureSet delmargfs (ContentBeaconV2.FailedToGenerateContentPackage) has no client remediation → get_skill('uefn-verse-pitfalls'). Fortnite.com/Marketplace moved to /UnrealEngine.com/Marketplace → get_skill('UI'). Epic MCP Verse event fields on UMG (dialogs no longer stall) → get_skill('epic-valkyrie-mcp').
 - Before inventing Verse identifiers → get_skill('uefn-verse-naming').
-- Before writing Verse that touches player state, or before calling a mechanic
-  done without 2 players → get_skill('uefn-multiplayer-state').
-- Depot / sync / checkout → get_skill('uefn-p4'). Submit stays human-gated.
+- Before writing Verse that touches player state, before a paid consumable that
+  must survive full server termination (no receipt, idempotency key, or atomic
+  consume-and-persist API), or before calling a mechanic done without 2 players
+  → get_skill('uefn-multiplayer-state').
+- Depot / sync / checkout, or a revision-control check-in crash (0xC000009C,
+  0xc0000006, packstore read) → get_skill('uefn-p4'). Submit stays human-gated.
+  Do not delete .lore.backup.
 - Concept / theme / GDD / Doc pack → get_skill('uefn-concept-mode') then
   list_agent_types / write_design_doc via call_hosted_mcp. Persist the pack
   with write_project_doc under Content/Docs/<slug>/ (dryRun first).
@@ -316,7 +320,10 @@ inventing Python:
   sign-in, or panels) → get_skill('uefn-mcp-connectivity') FIRST. It maps the
   three layers (this client, uefnmcp.com, Epic's UEFN MCP) and walks a fix.
 - Before picking a tool for a job → get_skill('uefn-tool-contracts') (intent →
-  exact tool, including call_epic_mcp and call_unreal_mcp). Before writing or
+  exact tool, including call_epic_mcp and call_unreal_mcp). Create/spawn stops
+  at devices, Verse devices, engine actors, and CP_* props; this client does
+  not create materials, UMG, meshes, textures, Niagara, or imported files.
+  Before writing or
   changing Verse for a request → get_skill('verse-change-workflow') (intent
   gate, plan, compile_check, two-part review).
 - Before closing processes to recover a stuck Fortnite or UEFN install →
@@ -530,14 +537,15 @@ server.tool(
 // Tool: get_session_diagnostics
 server.tool(
   'get_session_diagnostics',
-  'Concurrent multi-source playtest triage. Reads the NEWEST file of every log source (UEFN editor, Fortnite client, local dedicated server if any, launcher, revision control, VSCode plugin) and returns categorized findings: Verse runtime, UEFNValidation / Unable-to-Play, session tracker, crashes, disconnects, GameThread hitches, plus per-source stale/age. likelyHang = bad hitches + disconnects with no Verse error. A Launch Session candidate_handler_too_many_staged_files rejection is reported as launchFailure with its cause (too many staged .verse files) and the current check_verse_file_budget count. For a raw dump use get_log_tail. Cloud DS logs never land locally.',
+  'Concurrent multi-source playtest triage. Reads the NEWEST file of every log source (UEFN editor, Fortnite client, local dedicated server if any, launcher, revision control, VSCode plugin) and returns categorized findings: Verse runtime, UEFNValidation / Unable-to-Play, session tracker, crashes, disconnects, GameThread hitches, plus per-source stale/age. likelyHang = bad hitches + disconnects with no Verse error. A Launch Session candidate_handler_too_many_staged_files rejection is reported as launchFailure with its cause (too many staged .verse files) and the current check_verse_file_budget count. knownIssues maps revision-control disk statuses (0xC000009C, 0xc0000006, packstore read) to uefn-p4 disk-health guidance, and gamefeatureset_unavailable / ContentBeaconV2.FailedToGenerateContentPackage for a retired GameFeatureSet (delmargfs) to a no-remediation note. The disk issue also runs a read-only .lore.backup check (never deletes). For a raw dump use get_log_tail. Cloud DS logs never land locally.',
   {
     tailLines: z.number().optional().describe('Lines to scan from the end of each log (default 20000)'),
     perCategory: z.number().optional().describe('Max matches returned per category per source (default 8)'),
+    projectPath: z.string().optional().describe('Island folder for the read-only .lore.backup check after a revision-control disk-health signature. Default UEFN_PROJECT_PATH. Never deletes.'),
   },
-  async ({ tailLines, perCategory }) => {
+  async ({ tailLines, perCategory, projectPath }) => {
     try {
-      const result = await getSessionDiagnostics({ tailLines, perCategory });
+      const result = await getSessionDiagnostics({ tailLines, perCategory, projectPath });
       return {
         content: [{ type: 'text', text: JSON.stringify(result, null, 2) }],
       };
