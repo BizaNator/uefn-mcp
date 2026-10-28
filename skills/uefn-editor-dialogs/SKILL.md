@@ -13,7 +13,7 @@ Call hosted MCP tools `list_skills` / `get_skill('uefn-editor-dialogs')` for the
 
 | Tool | Does |
 |------|------|
-| `get_editor_dialogs` | Lists editor-process dialogs without the game thread. `raise=true` brings each dialog forward for `cu_screenshot`. |
+| `get_editor_dialogs` | Lists editor-process dialogs without the game thread. Untitled windows: a toast (at most 360x130) is ignored, a slow-task progress bar (about 654x141: "Saving packages...", "Make Assets Private") is reported as `busy` (wait; relay timeouts are expected), any other untitled window is a dialog. `raise=true` brings each dialog forward for `cu_screenshot`. |
 | `dismiss_editor_dialog` | `action="ok"` closes only a known single-button notice and checks it is gone. `action="raise"` only raises. |
 
 Call `get_editor_dialogs` after every editor write batch, before releasing the editor, and on any relay timeout. Do not re-run a timed-out mutating call first: the queued call still runs once the dialog is answered.

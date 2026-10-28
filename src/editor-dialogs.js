@@ -24,10 +24,17 @@ export const DEFAULT_TIMEOUT_MS = 15_000;
 export const TIMEOUT_CHECK_MS = Number(process.env.UEFN_TIMEOUT_DIALOG_CHECK_MS) || 6_000;
 export const CLOSE_VERIFY_DELAY_MS = 750;
 
-// Editor windows that stay open and are not modal: docked/floating panels and
-// the empty-title toast/notification windows. Extend with
-// UEFN_EDITOR_PANEL_TITLES (comma-separated) for other floating panels.
-export const KNOWN_PANEL_TITLES = Object.freeze(['Spatial Profiler', 'View Changes', '']);
+// Editor windows that stay open and are not modal: docked/floating panels.
+// Extend with UEFN_EDITOR_PANEL_TITLES (comma-separated) for other floating panels.
+export const KNOWN_PANEL_TITLES = Object.freeze(['Spatial Profiler', 'View Changes']);
+
+// Untitled editor windows seen live are of two kinds; any other untitled
+// window may be a Slate dialog. Notification toasts (about 352 px wide, a
+// monitor corner) are harmless. Slow-task progress bars (about 654x141:
+// "Saving packages...", "Make Assets Private") mean the editor is busy, not
+// blocked: relay calls time out while one is up, and the fix is to wait.
+export const TOAST_MAX = Object.freeze({ width: 360, height: 130 });
+export const PROGRESS_RANGE = Object.freeze({ minWidth: 600, maxWidth: 700, minHeight: 120, maxHeight: 200 });
 
 /**
  * Known dialogs and what to do with each. `close: true` means the dialog is a
@@ -149,22 +156,43 @@ function describe(entry) {
   };
 }
 
+function windowSize(w) {
+  const r = w?.rect || {};
+  return { width: Number(r.right) - Number(r.left), height: Number(r.bottom) - Number(r.top) };
+}
+
+export function isToastWindow(w) {
+  if (String(w?.title ?? '') !== '') return false;
+  const { width, height } = windowSize(w);
+  return width <= TOAST_MAX.width && height <= TOAST_MAX.height;
+}
+
+export function isProgressWindow(w) {
+  if (String(w?.title ?? '') !== '') return false;
+  const { width, height } = windowSize(w);
+  return width >= PROGRESS_RANGE.minWidth && width <= PROGRESS_RANGE.maxWidth
+    && height >= PROGRESS_RANGE.minHeight && height <= PROGRESS_RANGE.maxHeight;
+}
+
 /**
- * Split raw windows into main window(s), known panels and dialogs.
- * A dialog is any visible editor window that is neither.
+ * Split raw windows into main window(s), known panels and toasts, busy
+ * progress bars, and dialogs. A dialog is any visible editor window that is
+ * none of those, including an untitled window of another size.
  */
 export function classifyEditorWindows(windows, { panels = panelTitles() } = {}) {
   const panelSet = new Set(panels);
   const main = [];
   const panelWins = [];
+  const busy = [];
   const dialogs = [];
   for (const w of asList(windows)) {
     const title = String(w?.title ?? '');
     if (isMainWindowTitle(title)) main.push(w);
-    else if (panelSet.has(title)) panelWins.push(w);
+    else if ((title !== '' && panelSet.has(title)) || isToastWindow(w)) panelWins.push(w);
+    else if (isProgressWindow(w)) busy.push(w);
     else dialogs.push({ ...w, ...describe(catalogueEntry(title)) });
   }
-  return { main, panels: panelWins, dialogs };
+  return { main, panels: panelWins, busy, dialogs };
 }
 
 /** Default runner: spawn editor_dialogs.ps1 and parse its one JSON line. */
@@ -241,7 +269,7 @@ function normalizeScriptResult(parsed) {
 
 function summarize(raw, extra = {}) {
   const src = raw && typeof raw === 'object' ? raw : { ok: false, error: 'dialog check returned nothing' };
-  const { main, panels, dialogs } = classifyEditorWindows(src.windows);
+  const { main, panels, busy, dialogs } = classifyEditorWindows(src.windows);
   const processes = asList(src.processes);
   const blocking = dialogs.filter((d) => d.blocking);
   const out = {
@@ -251,6 +279,8 @@ function summarize(raw, extra = {}) {
     dialogCount: dialogs.length,
     dialogs,
     blocking: blocking.length > 0,
+    busy: busy.length > 0,
+    progressWindows: busy.map((w) => ({ hwnd: w.hwnd, rect: w.rect })),
     mainWindows: main.map((w) => ({ hwnd: w.hwnd, title: w.title, rect: w.rect, enabled: w.enabled })),
     panels: panels.map((w) => ({ hwnd: w.hwnd, title: w.title })),
     ...extra,
@@ -266,15 +296,21 @@ function summarize(raw, extra = {}) {
   return out;
 }
 
+const BUSY_NOTE =
+  'The editor is busy: a progress bar is up (for example "Saving packages..." or "Make Assets Private"). ' +
+  'Relay timeouts are expected until it finishes; wait and check again, do not retry writes.';
+
 function hintFor(r) {
   if (r.error && !r.editorRunning) return r.error;
   if (!r.editorRunning) return `No ${EDITOR_PROCESS_NAME} process is running.`;
+  const busyNote = r.busy ? ` ${BUSY_NOTE}` : '';
   if (r.dialogCount === 0) {
+    if (r.busy) return BUSY_NOTE;
     return r.mainWindowDisabled
       ? 'No dialog window is listed but the main editor window is disabled (a modal is open). cu_screenshot monitor="all".'
       : 'No editor dialog is open.';
   }
-  const names = r.dialogs.map((d) => `"${d.title}"`).join(', ');
+  const names = r.dialogs.map((d) => `"${d.title || '(untitled)'}"`).join(', ') + busyNote;
   if (r.blocking) {
     return `Blocking dialog open: ${names}. Do not Continue or save; follow each dialog's action.`;
   }
@@ -432,10 +468,11 @@ export async function checkDialogsAfterTimeout({
     if (!raw || typeof raw !== 'object' || raw.ok === false) {
       return { checked: false, dialogs: [], error: raw?.error || 'dialog check failed' };
     }
-    const { dialogs } = classifyEditorWindows(raw.windows);
+    const { dialogs, busy } = classifyEditorWindows(raw.windows);
     return {
       checked: true,
       editorRunning: asList(raw.processes).length > 0,
+      busy: busy.length > 0,
       dialogs: dialogs.map((d) => ({
         hwnd: d.hwnd,
         title: d.title,
@@ -460,12 +497,15 @@ export function formatDialogNote(check) {
     }
     if (check.editorRunning === false) return 'Dialog check: no editor process is running.';
     const dialogs = asList(check.dialogs).filter((d) => d && typeof d === 'object');
+    const busy = check.busy ? ` ${BUSY_NOTE}` : '';
     if (dialogs.length === 0) {
-      return 'Dialog check: no editor dialog is open (not a modal stall; the call may still be running).';
+      return check.busy
+        ? `Dialog check: no dialog is open. ${BUSY_NOTE}`
+        : 'Dialog check: no editor dialog is open (not a modal stall; the call may still be running).';
     }
     const parts = dialogs.map((d) => `"${d.title || '(untitled)'}" [${d.id || 'unknown'}${d.blocking ? ', BLOCKING' : ''}]: ${d.action || 'see get_editor_dialogs'}`);
     return `Open editor dialog(s) are blocking the game thread: ${parts.join(' | ')} ` +
-      'Use get_editor_dialogs raise=true then cu_screenshot to see them; dismiss_editor_dialog answers only the safe ones.';
+      'Use get_editor_dialogs raise=true then cu_screenshot to see them; dismiss_editor_dialog answers only the safe ones.' + busy;
   } catch (e) {
     return `Dialog check did not run (${e?.message || 'unknown'}); call get_editor_dialogs.`;
   }

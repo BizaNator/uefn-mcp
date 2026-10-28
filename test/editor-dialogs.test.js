@@ -24,7 +24,10 @@ const rect = { left: 0, top: 0, right: 400, bottom: 200 };
 const win = (hwnd, title, extra = {}) => ({ hwnd, pid: PID, title, className: 'UnrealWindow', rect, enabled: true, owner: 0, ...extra });
 
 const MAIN = win(100, 'Unreal Editor for Fortnite');
-const PANELS = [win(101, 'Spatial Profiler'), win(102, 'View Changes'), win(103, '')];
+const TOAST = win(103, '', { rect: { left: 3800, top: 1000, right: 4152, bottom: 1110 } });
+const PROGRESS = win(104, '', { rect: { left: 3513, top: 967, right: 4167, bottom: 1108 } });
+const UNTITLED = win(105, '', { rect: { left: 100, top: 100, right: 700, bottom: 500 } });
+const PANELS = [win(101, 'Spatial Profiler'), win(102, 'View Changes'), TOAST];
 const CMD = win(200, 'Custom Material Detected');
 const VVE = win(201, 'Verse Validation Errors');
 const VBE = win(202, 'Verse Build Errors');
@@ -90,6 +93,13 @@ describe('classifyEditorWindows', () => {
     }
   });
 
+  it('untitled: small toast is fine, ~654x141 progress bar is busy, any other size is a dialog', () => {
+    const { panels, busy, dialogs } = classifyEditorWindows([MAIN, TOAST, PROGRESS, UNTITLED]);
+    assert.deepEqual(panels.map((w) => w.hwnd), [TOAST.hwnd]);
+    assert.deepEqual(busy.map((w) => w.hwnd), [PROGRESS.hwnd]);
+    assert.deepEqual(dialogs.map((d) => [d.hwnd, d.id]), [[UNTITLED.hwnd, 'unknown']]);
+  });
+
   it('accepts extra panel titles from UEFN_EDITOR_PANEL_TITLES', () => {
     const panels = panelTitles({ UEFN_EDITOR_PANEL_TITLES: 'Viewport 1, Output Log' });
     const { dialogs } = classifyEditorWindows([win(9, 'Viewport 1'), win(10, 'Output Log')], { panels });
@@ -124,6 +134,16 @@ describe('getEditorDialogs', () => {
     const out = await getEditorDialogs({ run, raise: true });
     assert.deepEqual(calls[1].raise, [CMD.hwnd, SAVE.hwnd]);
     assert.deepEqual(out.raised, [CMD.hwnd, SAVE.hwnd]);
+  });
+
+  it('reports a progress bar as busy, not as a dialog, and never raises it', async () => {
+    const { run, calls } = fakeRunner([MAIN, TOAST, PROGRESS]);
+    const out = await getEditorDialogs({ run, raise: true });
+    assert.equal(out.dialogCount, 0);
+    assert.equal(out.busy, true);
+    assert.deepEqual(out.progressWindows.map((w) => w.hwnd), [PROGRESS.hwnd]);
+    assert.match(out.hint, /editor is busy/);
+    assert.equal(calls.length, 1, 'nothing to raise');
   });
 
   it('notes a disabled main window when no dialog window is listed', async () => {
@@ -241,6 +261,20 @@ describe('checkDialogsAfterTimeout / formatDialogNote', () => {
     const { run } = fakeRunner([MAIN, ...PANELS]);
     const note = formatDialogNote(await checkDialogsAfterTimeout({ run, env: {} }));
     assert.match(note, /no editor dialog is open/);
+  });
+
+  it('says the editor is busy when only a progress bar is up', async () => {
+    const { run } = fakeRunner([MAIN, PROGRESS]);
+    const check = await checkDialogsAfterTimeout({ run, env: {} });
+    assert.equal(check.busy, true);
+    assert.equal(check.dialogs.length, 0);
+    assert.match(formatDialogNote(check), /Relay timeouts are expected/);
+  });
+
+  it('flags an untitled window of another size as an unknown dialog', async () => {
+    const { run } = fakeRunner([MAIN, UNTITLED]);
+    const note = formatDialogNote(await checkDialogsAfterTimeout({ run, env: {} }));
+    assert.match(note, /"\(untitled\)" \[unknown\]/);
   });
 
   it('is bounded when the runner never settles', async () => {
