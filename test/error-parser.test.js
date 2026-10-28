@@ -62,7 +62,9 @@ describe('matchKnownLogIssues gamefeatureset_unavailable', () => {
   it('explains retired delmargfs and offers no remediation', () => {
     const [hit] = matchKnownLogIssues(GFS);
     assert.equal(hit.id, 'gamefeatureset_unavailable');
-    assert.equal(hit.skill, 'uefn-verse-pitfalls');
+    assert.equal(hit.skill, 'uefn-performance-audit');
+    assert.match(hit.summary, /get_skill\('uefn-performance-audit'\)/);
+    assert.doesNotMatch(hit.summary, /uefn-verse-pitfalls/);
     assert.equal(hit.remediation, null);
     assert.equal(hit.retired, true);
     assert.equal(hit.gameFeatureSet, 'delmargfs');
@@ -82,6 +84,7 @@ describe('matchKnownLogIssues gamefeatureset_unavailable', () => {
   it('still names the class when the set id is absent', () => {
     const [hit] = matchKnownLogIssues('gamefeatureset_unavailable: Gamefeatureset-related activities are unavailable for another set.');
     assert.equal(hit.id, 'gamefeatureset_unavailable');
+    assert.equal(hit.skill, 'uefn-performance-audit');
     assert.equal(hit.retired, undefined);
     assert.match(hit.summary, /No client remediation/);
     assert.doesNotMatch(hit.summary, /Rocket Racing/);
@@ -165,6 +168,8 @@ describe('getSessionDiagnostics knownIssues', () => {
     assert.ok(disk.signals.includes('packstore_read'));
     const gfs = d.knownIssues.find((issue) => issue.id === 'gamefeatureset_unavailable');
     assert.equal(gfs.remediation, null);
+    assert.equal(gfs.skill, 'uefn-performance-audit');
+    assert.match(gfs.summary, /get_skill\('uefn-performance-audit'\)/);
     assert.equal(gfs.gameFeatureSet, 'delmargfs');
     assert.equal(d.sources.editor.knownHits, undefined);
   });

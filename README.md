@@ -100,7 +100,7 @@ Computer-Use (`cu_*`) stays **CLIENT-only** — hosted MCP cannot drive a Window
 | Skill | Side | Hosted id |
 |-------|------|-----------|
 | `skills/epic-valkyrie-mcp` | HOSTED stub | `epic-valkyrie-mcp` (42.30 Verse event fields to UMG; dialogs no longer stall) |
-| `skills/uefn-verse-pitfalls` | HOSTED stub | `uefn-verse-pitfalls` (42.30 ability compile breaks; `gamefeatureset_unavailable` / `delmargfs` has no client remediation) |
+| `skills/uefn-verse-pitfalls` | HOSTED stub | `uefn-verse-pitfalls` (42.30 ability compile breaks). Cook/size GFS → `uefn-performance-audit` |
 | `skills/uefn-level-scripting` | HOSTED stub | `uefn-level-scripting` |
 | `skills/uefn-scene-building` | HOSTED stub | `uefn-scene-building` (Scene Graph parent; children `uefn-building`, `uefn-scene-graph-kits`; 42.30 client OnReceive ignored and logged) |
 | `skills/uefn-scene-building/uefn-scene-graph-kits` | HOSTED stub | `uefn-scene-graph-kits` (kits as entity trees, per-entity materials, keyframed motion, runtime assembly; playbook only) |
@@ -120,7 +120,7 @@ Computer-Use (`cu_*`) stays **CLIENT-only** — hosted MCP cannot drive a Window
 | `skills/uefn-welcome` | HOSTED stub | `uefn-welcome` (first-run ask-once welcome) |
 | `skills/uefn-epic-update-troubleshooting` | HOSTED stub | `uefn-epic-update-troubleshooting` (CLIENT tool: `epic_update_state`; script `Get-EpicUpdateState.ps1`) |
 | `skills/verse-dependency-audit` | HOSTED stub | `verse-dependency-audit` (CLIENT `graph` toolset: `verse_graph_*`; local parse, nothing uploaded) |
-| `skills/uefn-performance-audit` | HOSTED stub | `uefn-performance-audit` (playbook hosted; local scripts diagnose, collect, export, audit, normalize/history/HTML and package; CLIENT tool `build_performance_audit`; no upload, no editor control, no content deletion) |
+| `skills/uefn-performance-audit` | HOSTED stub | `uefn-performance-audit` (playbook hosted; local scripts diagnose, collect, export, audit, normalize/history/HTML and package; CLIENT tool `build_performance_audit`; no upload, no editor control, no content deletion; cook/size `gamefeatureset_unavailable` / `delmargfs` has no client remediation) |
 | `skills/uefn-mcp-connectivity` | HOSTED stub | `uefn-mcp-connectivity` (load first when anything is not connecting; children `uefn-mcp-install`, `uefn-mcp-clients`, `uefn-mcp-network`) |
 | `skills/uefn-audio` | HOSTED stub | `uefn-audio` (parent; children nested here) |
 | `skills/uefn-audio/uefn-audio-metasound` | HOSTED stub | `uefn-audio-metasound` (Unreal graph stays in Unreal; UEFN presets are read-only; CLIENT editor script: `preset_audio.py`) |

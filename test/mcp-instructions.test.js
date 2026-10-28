@@ -637,13 +637,22 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
     assert.ok(p4.split('\n').length < 30);
 
     const pitfalls = read('skills/uefn-verse-pitfalls/SKILL.md');
-    assert.match(pitfalls, /gamefeatureset_unavailable/);
-    assert.match(pitfalls, /ContentBeaconV2\.FailedToGenerateContentPackage/);
-    assert.match(pitfalls, /delmargfs/);
-    assert.match(pitfalls, /no client remediation/i);
-    assert.match(pitfalls, /Do not invent a migrate or reset/);
+    assert.match(pitfalls, /Cook\/size GFS → `get_skill\('uefn-performance-audit'\)`/);
+    assert.doesNotMatch(pitfalls, /gamefeatureset_unavailable/);
+    assert.doesNotMatch(pitfalls, /delmargfs/);
+    assert.doesNotMatch(pitfalls, /FailedToGenerateContentPackage/);
     assert.match(pitfalls, /get_skill\('uefn-verse-pitfalls'\)/);
     assert.ok(pitfalls.split('\n').length < 30);
+
+    const perf = read('skills/uefn-performance-audit/SKILL.md');
+    assert.match(perf, /gamefeatureset_unavailable/);
+    assert.match(perf, /ContentBeaconV2\.FailedToGenerateContentPackage/);
+    assert.match(perf, /delmargfs/);
+    assert.match(perf, /no client remediation/i);
+    assert.match(perf, /Do not invent a migrate or reset/);
+    assert.match(perf, /get_skill\('uefn-performance-audit'\)/);
+    assert.doesNotMatch(perf, /uefn-verse-pitfalls/);
+    assert.ok(perf.split('\n').length < 30);
 
     const mp = read('skills/uefn-multiplayer-state/SKILL.md');
     assert.match(mp, /no receipt, idempotency key, or atomic consume-and-persist API/);
@@ -667,7 +676,7 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
     assert.match(contracts, /2743365/);
     assert.doesNotMatch(contracts, /create_asset|import_asset/);
 
-    for (const text of [p4, pitfalls, mp, contracts]) {
+    for (const text of [p4, pitfalls, perf, mp, contracts]) {
       assert.doesNotMatch(text, machines);
       assert.doesNotMatch(text, /8731-2682-3263/);
       assert.doesNotMatch(text, /475ff691/);
@@ -675,6 +684,7 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
     for (const rel of [
       'uefn-p4/SKILL.md',
       'uefn-verse-pitfalls/SKILL.md',
+      'uefn-performance-audit/SKILL.md',
       'uefn-multiplayer-state/SKILL.md',
       'uefn-inventory/SKILL.md',
       'uefn-itemization/SKILL.md',

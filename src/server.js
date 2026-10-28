@@ -297,7 +297,7 @@ inventing Python:
 - Before inventing Scene Graph custom items (Beta v40.20) → get_skill('uefn-itemization') (playbook only; not MASK/vcol).
 - Before inventing inventory / root/Fort hotbars / OnReceive → get_skill('uefn-inventory') (playbook only). 42.30 client Scene Graph OnReceive is ignored and logged; rework it (also get_skill('uefn-scene-building')).
 - Before inventing custom weapons / v41 Weapon Templates / Armory / held_item_template → get_skill('uefn-custom-weapons') (playbook only).
-- 42.30 ability compile breaks → get_skill('uefn-verse-pitfalls'). content-service gamefeatureset_unavailable for retired GameFeatureSet delmargfs (ContentBeaconV2.FailedToGenerateContentPackage) has no client remediation → get_skill('uefn-verse-pitfalls'). Fortnite.com/Marketplace moved to /UnrealEngine.com/Marketplace → get_skill('UI'). Epic MCP Verse event fields on UMG (dialogs no longer stall) → get_skill('epic-valkyrie-mcp').
+- 42.30 ability compile breaks → get_skill('uefn-verse-pitfalls'). Cook/size GFS → get_skill('uefn-performance-audit'). Fortnite.com/Marketplace moved to /UnrealEngine.com/Marketplace → get_skill('UI'). Epic MCP Verse event fields on UMG (dialogs no longer stall) → get_skill('epic-valkyrie-mcp').
 - Before inventing Verse identifiers → get_skill('uefn-verse-naming').
 - Before writing Verse that touches player state, before a paid consumable that
   must survive full server termination (no receipt, idempotency key, or atomic
@@ -331,7 +331,9 @@ inventing Python:
   and epic_update_state. The snapshot is read-only (stops nothing, writes nothing).
   The close-everything procedure stays in docs/UEFN-EPIC-UPDATE-RECOVERY.md.
   This is the Epic product install, separate from this repo's git update.
-- Before a memory, download-size, or startup-performance audit →
+- Before a memory, download-size, or startup-performance audit, or when cook/size
+  fails with gamefeatureset_unavailable / ContentBeaconV2.FailedToGenerateContentPackage
+  for retired GameFeatureSet delmargfs (no client remediation) →
   get_skill('uefn-performance-audit'), then the local scripts under
   skills/uefn-performance-audit/scripts/ (diagnose_memory_calculation.py,
   collect_evidence.py,
@@ -537,7 +539,7 @@ server.tool(
 // Tool: get_session_diagnostics
 server.tool(
   'get_session_diagnostics',
-  'Concurrent multi-source playtest triage. Reads the NEWEST file of every log source (UEFN editor, Fortnite client, local dedicated server if any, launcher, revision control, VSCode plugin) and returns categorized findings: Verse runtime, UEFNValidation / Unable-to-Play, session tracker, crashes, disconnects, GameThread hitches, plus per-source stale/age. likelyHang = bad hitches + disconnects with no Verse error. A Launch Session candidate_handler_too_many_staged_files rejection is reported as launchFailure with its cause (too many staged .verse files) and the current check_verse_file_budget count. knownIssues maps revision-control disk statuses (0xC000009C, 0xc0000006, packstore read) to uefn-p4 disk-health guidance, and gamefeatureset_unavailable / ContentBeaconV2.FailedToGenerateContentPackage for a retired GameFeatureSet (delmargfs) to a no-remediation note. The disk issue also runs a read-only .lore.backup check (never deletes). For a raw dump use get_log_tail. Cloud DS logs never land locally.',
+  'Concurrent multi-source playtest triage. Reads the NEWEST file of every log source (UEFN editor, Fortnite client, local dedicated server if any, launcher, revision control, VSCode plugin) and returns categorized findings: Verse runtime, UEFNValidation / Unable-to-Play, session tracker, crashes, disconnects, GameThread hitches, plus per-source stale/age. likelyHang = bad hitches + disconnects with no Verse error. A Launch Session candidate_handler_too_many_staged_files rejection is reported as launchFailure with its cause (too many staged .verse files) and the current check_verse_file_budget count. knownIssues maps revision-control disk statuses (0xC000009C, 0xc0000006, packstore read) to uefn-p4 disk-health guidance, and gamefeatureset_unavailable / ContentBeaconV2.FailedToGenerateContentPackage for a retired GameFeatureSet (delmargfs) to get_skill(uefn-performance-audit) (no client remediation). The disk issue also runs a read-only .lore.backup check (never deletes). For a raw dump use get_log_tail. Cloud DS logs never land locally.',
   {
     tailLines: z.number().optional().describe('Lines to scan from the end of each log (default 20000)'),
     perCategory: z.number().optional().describe('Max matches returned per category per source (default 8)'),

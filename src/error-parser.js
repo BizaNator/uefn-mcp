@@ -104,15 +104,15 @@ const GAMEFEATURESET_SIGNALS = [
 ];
 
 const GAMEFEATURESET_SUMMARY =
-  'Content-service gamefeatureset_unavailable: a GameFeatureSet is unavailable, so content package generation fails (ContentBeaconV2.FailedToGenerateContentPackage). This is not a local Verse or asset failure. No client remediation.';
+  'Content-service gamefeatureset_unavailable: a GameFeatureSet is unavailable, so content package generation fails (ContentBeaconV2.FailedToGenerateContentPackage). This is not a local Verse or asset failure. No client remediation. Details: get_skill(\'uefn-performance-audit\').';
 
 const GAMEFEATURESET_DELMARGFS_SUMMARY =
-  'Content-service gamefeatureset_unavailable for delmargfs, a retired Rocket Racing GameFeatureSet. Launch and publish fail at ContentBeaconV2.FailedToGenerateContentPackage. This is not a local Verse or asset failure. No client remediation.';
+  'Content-service gamefeatureset_unavailable for delmargfs, a retired Rocket Racing GameFeatureSet. Launch and publish fail at ContentBeaconV2.FailedToGenerateContentPackage. This is not a local Verse or asset failure. No client remediation. Details: get_skill(\'uefn-performance-audit\').';
 
 function gameFeatureSetIssue(retired) {
   return {
     id: 'gamefeatureset_unavailable',
-    skill: 'uefn-verse-pitfalls',
+    skill: 'uefn-performance-audit',
     summary: retired ? GAMEFEATURESET_DELMARGFS_SUMMARY : GAMEFEATURESET_SUMMARY,
     remediation: null,
     forum: GAMEFEATURESET_FORUM,
