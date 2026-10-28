@@ -659,14 +659,28 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
     assert.match(mp, /Do not invent one/);
     assert.match(mp, /2845808/);
     assert.match(mp, /get_skill\('uefn-multiplayer-state'\)/);
+    assert.match(mp, /get_skill\('UI'\)/);
+    assert.match(mp, /uefn-ui/);
     assert.doesNotMatch(mp, /ConsumeEntitlement/);
     assert.ok(mp.split('\n').length < 30);
+
+    const ui = read('skills/UI/SKILL.md');
+    assert.match(ui, /2845808/);
+    assert.match(ui, /get_skill\('UI'\)/);
+    assert.match(ui, /uefn-ui/);
+    assert.match(ui, /get_skill\('uefn-multiplayer-state'\)/);
+    assert.match(ui, /no receipt, idempotency key, or atomic consume-and-persist API/);
+    assert.doesNotMatch(ui, /ConsumeEntitlement/);
+    assert.ok(ui.split('\n').length < 30);
 
     for (const rel of ['skills/uefn-inventory/SKILL.md', 'skills/uefn-itemization/SKILL.md']) {
       const text = read(rel);
       assert.match(text, /get_skill\('uefn-multiplayer-state'\)/);
+      assert.match(text, /get_skill\('UI'\)/);
+      assert.match(text, /uefn-ui/);
       assert.match(text, /no receipt, idempotency key, or atomic consume-and-persist API/);
       assert.doesNotMatch(text, /ConsumeEntitlement/);
+      assert.doesNotMatch(text, /record a pending operation/);
     }
 
     const contracts = read('skills/uefn-tool-contracts/SKILL.md');
@@ -689,6 +703,7 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
       'uefn-inventory/SKILL.md',
       'uefn-itemization/SKILL.md',
       'uefn-tool-contracts/SKILL.md',
+      'UI/SKILL.md',
     ]) {
       assert.equal(read(`plugins/uefnmcp/skills/${rel}`), read(`skills/${rel}`), rel);
     }

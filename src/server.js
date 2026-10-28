@@ -302,7 +302,7 @@ inventing Python:
 - Before writing Verse that touches player state, before a paid consumable that
   must survive full server termination (no receipt, idempotency key, or atomic
   consume-and-persist API), or before calling a mechanic done without 2 players
-  → get_skill('uefn-multiplayer-state').
+  → get_skill('uefn-multiplayer-state') and get_skill('UI') (hosted uefn-ui).
 - Depot / sync / checkout, or a revision-control check-in crash (0xC000009C,
   0xc0000006, packstore read) → get_skill('uefn-p4'). Submit stays human-gated.
   Do not delete .lore.backup.
