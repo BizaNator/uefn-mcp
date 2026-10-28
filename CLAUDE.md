@@ -80,29 +80,29 @@ Local (full playbook in this checkout):
 Hosted stubs (`call_hosted_mcp` `list_skills` / `get_skill('<folder>')`):
 
 - [skills/epic-valkyrie-mcp](skills/epic-valkyrie-mcp/SKILL.md) — Epic in-editor MCP (42.30 Verse event fields to UMG; dialogs no longer stall)
-- [skills/uefn-verse-pitfalls](skills/uefn-verse-pitfalls/SKILL.md) — Verse compiler traps (42.30 ability compile breaks)
+- [skills/uefn-verse-pitfalls](skills/uefn-verse-pitfalls/SKILL.md) — Verse compiler traps (42.30 ability compile breaks). Cook/size GFS → `get_skill('uefn-performance-audit')`
 - [skills/uefn-level-scripting](skills/uefn-level-scripting/SKILL.md) — programmatic level edits
 - [skills/uefn-scene-building](skills/uefn-scene-building/SKILL.md) — live editor scene loop and Scene Graph prefabs / scene events / LUF transforms; 42.30 client OnReceive ignored and logged (`get_skill('uefn-scene-building')`; `share_screenshot` / `delete_shared_screenshot` / `extract_pak_icons`)
 - [skills/uefn-scene-building/uefn-scene-graph-kits](skills/uefn-scene-building/uefn-scene-graph-kits/SKILL.md) — kits as Scene Graph entity trees: runtime assembly, per-entity materials via `MI_X{}`, keyframed motion, entity budgets (`get_skill('uefn-scene-graph-kits')`; playbook only)
 - [skills/uefn-scene-building/uefn-building](skills/uefn-scene-building/uefn-building/SKILL.md) — building grid, piece sizes, galleries (`get_skill('uefn-building')`; playbook only)
-- [skills/UI](skills/UI/SKILL.md) — Verse UI (`get_skill('UI')`; 42.30 Marketplace moved to `/UnrealEngine.com/Marketplace`)
+- [skills/UI](skills/UI/SKILL.md) — Verse UI (`get_skill('UI')`, hosted `uefn-ui`; 42.30 Marketplace moved to `/UnrealEngine.com/Marketplace`). Paid consumable recovery is also `get_skill('uefn-multiplayer-state')`
 - [skills/uefn-asset-org](skills/uefn-asset-org/SKILL.md) — Content layout / asset folders
 - [skills/uefn-materials](skills/uefn-materials/SKILL.md) — materials / MI trees / mobile audit (`get_skill('uefn-materials')`)
 - [skills/uefn-vcol-items](skills/uefn-vcol-items/SKILL.md) — MASK/vcol convert (`get_skill('uefn-vcol-items')`; local `convert_mesh_to_vcol`, optional `windOnLeaves`)
-- [skills/uefn-itemization](skills/uefn-itemization/SKILL.md) — SG custom items Beta v40.20 (`get_skill('uefn-itemization')`; playbook only)
-- [skills/uefn-inventory](skills/uefn-inventory/SKILL.md) — root/Fort hotbars / OnReceive (`get_skill('uefn-inventory')`; 42.30 client OnReceive ignored and logged; playbook only)
+- [skills/uefn-itemization](skills/uefn-itemization/SKILL.md) — SG custom items Beta v40.20 (`get_skill('uefn-itemization')`; playbook only; paid-consumable recovery points at `uefn-multiplayer-state`)
+- [skills/uefn-inventory](skills/uefn-inventory/SKILL.md) — root/Fort hotbars / OnReceive (`get_skill('uefn-inventory')`; 42.30 client OnReceive ignored and logged; playbook only; paid-consumable recovery points at `uefn-multiplayer-state`)
 - [skills/uefn-custom-weapons](skills/uefn-custom-weapons/SKILL.md) — v41 Weapon Templates / Armory / `held_item_template` (`get_skill('uefn-custom-weapons')`; playbook only)
 - [skills/uefn-verse-naming](skills/uefn-verse-naming/SKILL.md) — Epic Verse style + `@editable` Categories/ToolTip |
-- [skills/uefn-p4](skills/uefn-p4/SKILL.md) — Perforce depot / sync / checkout (`get_skill('uefn-p4')`)
+- [skills/uefn-p4](skills/uefn-p4/SKILL.md) — Perforce depot / sync / checkout (`get_skill('uefn-p4')`); check-in `0xC000009C` / `0xc0000006` / packstore read is disk health; do not delete `.lore.backup`
 - [skills/uefn-lore](skills/uefn-lore/SKILL.md) — lore / continuity (`get_skill('uefn-lore')`)
 - [skills/uefn-concept-mode](skills/uefn-concept-mode/SKILL.md) — concept → GDD (`get_skill('uefn-concept-mode')`)
-- [skills/uefn-multiplayer-state](skills/uefn-multiplayer-state/SKILL.md) — player state / solo vs 2-player (`get_skill('uefn-multiplayer-state')`)
+- [skills/uefn-multiplayer-state](skills/uefn-multiplayer-state/SKILL.md) — player state / solo vs 2-player (`get_skill('uefn-multiplayer-state')`); paid consumable recovery is also `get_skill('UI')` (hosted `uefn-ui`); no receipt, idempotency key, or atomic API
 - [skills/uefn-welcome](skills/uefn-welcome/SKILL.md) — first-run ask-once welcome (`get_skill('uefn-welcome')`)
 - [skills/uefn-epic-update-troubleshooting](skills/uefn-epic-update-troubleshooting/SKILL.md) — why a Fortnite/UEFN update will not install (`get_skill('uefn-epic-update-troubleshooting')`; `epic_update_state`)
 - [skills/uefn-editor-dialogs](skills/uefn-editor-dialogs/SKILL.md) — modal dialogs that block the game thread / relay timeouts (`get_skill('uefn-editor-dialogs')`; `get_editor_dialogs`, `dismiss_editor_dialog`)
-- [skills/uefn-performance-audit](skills/uefn-performance-audit/SKILL.md) — memory, download size, and startup performance (`get_skill('uefn-performance-audit')`; local `diagnose_memory_calculation.py`, `collect_evidence.py`, `export_timing_insights.py`, `audit_capture_bundle.py`, `package_skill.py`)
+- [skills/uefn-performance-audit](skills/uefn-performance-audit/SKILL.md) — memory, download size, and startup performance (`get_skill('uefn-performance-audit')`; local `diagnose_memory_calculation.py`, `collect_evidence.py`, `export_timing_insights.py`, `audit_capture_bundle.py`, `package_skill.py`). Cook/size `gamefeatureset_unavailable` / `delmargfs` has no client remediation |
 - [skills/uefn-mcp-connectivity](skills/uefn-mcp-connectivity/SKILL.md) — load first when anything is not connecting (`get_skill('uefn-mcp-connectivity')`; children install, clients/panels, LAN/Tailscale).
-- [skills/uefn-tool-contracts](skills/uefn-tool-contracts/SKILL.md) — which tool to use for each job (`get_skill('uefn-tool-contracts')`).
+- [skills/uefn-tool-contracts](skills/uefn-tool-contracts/SKILL.md) — which tool to use for each job (`get_skill('uefn-tool-contracts')`). Create/spawn stops at devices, Verse devices, engine actors, and `CP_*` props.
 - [skills/verse-change-workflow](skills/verse-change-workflow/SKILL.md) — before writing or changing Verse for a request (`get_skill('verse-change-workflow')`).
 - [skills/uefn-audio](skills/uefn-audio/SKILL.md) — audio parent (`get_skill('uefn-audio')`)
 - [skills/uefn-audio/uefn-audio-metasound](skills/uefn-audio/uefn-audio-metasound/SKILL.md) — Unreal MetaSound graph + UEFN read-only presets (`get_skill('uefn-audio-metasound')`; editor `preset_audio.py`)

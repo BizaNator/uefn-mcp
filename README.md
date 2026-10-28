@@ -48,6 +48,8 @@ Every MCP tool, skill, and `client/` script is classified here. **CLIENT** stays
 | `check_validation` `save_editor` | CLIENT | Is the island valid / save it |
 | `list_assets` `search_assets` `place_prop` `duplicate_actor` `set_actor_folder` | CLIENT | Browse and place Fortnite props |
 | `get_asset_info` `get_selected_assets` `does_asset_exist` `rename_asset` `duplicate_asset` `delete_asset` `save_asset` | CLIENT | Content Browser library ops |
+
+Create/spawn gap (forum [2743365](https://forums.unrealengine.com/t/unreal-mcp-feedback-thread/2743365), 2026-10-25): this client places existing devices (`place_device`), compiled Verse devices (`place_verse_device`), engine actors (`spawn_actor_class`), and creative props (`place_prop`, `CP_*_C` only — a raw StaticMesh is refused). It can duplicate a placed actor or an authored asset, and author Scene Graph entities when Epic's MCP is up (`author_scene_graph_entities`). It does not create materials, UMG, meshes, textures, Niagara, or imported files. When an object cannot be created through MCP, stop and ask the user to create it in the editor. No new create tool. Cheat sheet: `get_skill('uefn-tool-contracts')`.
 | `take_screenshot` | CLIENT | Snap a viewport shot |
 | `share_screenshot` `list_shared_screenshots` `update_shared_screenshot` `manage_screenshot_galleries` `delete_shared_screenshot` | CLIENT | **scene** toolset. Publish a viewport shot or a local `.png` / `.jpg` / `.jpeg` / `.webp` (at most 10 MB) as a public link (`POST /mcp-api/shares` on the hosted origin). The link is public to anyone who has it and expires. Same OAuth / `uefn_sk_*` `HOSTED_MCP_KEY` as `search_hosted_kb`. No R2 or Cloudflare credentials on the client. `delete_shared_screenshot` removes one share (`DELETE /mcp-api/shares/:id`). Uploads carry `title`, `description`, `tags`, `gallery`, `project_id`, and optional `studio_gallery`; `take_screenshot share=true` does the same. `list_shared_screenshots` (`GET /mcp-api/shares/mine`), `update_shared_screenshot` (`PATCH /mcp-api/shares/:id`), and `manage_screenshot_galleries` (`POST /mcp-api/shares/galleries`, personal or `scope=studio` by role) let agents organize shares. Does not return image bytes. |
 | `extract_pak_icons` | CLIENT | **scene** toolset. Read Fortnite pak icons on this machine (`device`, `character`, `item`, or `prop`) and write PNGs locally. Output directory: `out`, else `UEFNMCP_PAK_OUT`, else `<island>/.uefn-mcp/pak-extract/<class>` when `UEFN_PROJECT_PATH` is set, else a kept temp directory. Returns `{ extracted, paths, uploaded, skipped, errors }` (`uploaded` stays empty unless `upload` is true). Optional `limit` 1–500 and `prefix` (≤180 chars, no `..`). `dry_run` lists planned paths and `pak-extract/<class>/<slug>.png` keys and writes nothing. `upload=true` also POSTs each PNG of at most 4 MB to hosted `/mcp-api/pak-extract/<class>/<slug>` (same OAuth / `uefn_sk_*` key as `share_screenshot`; object keys `pak-extract/<class>/<slug>.png` in bucket `verseisland-media`, slug `^[a-z0-9][a-z0-9-]{0,80}$`) only when sign-in already exists. That receive route is staff/pipeline-scoped on VerseIsland and is not required for local use. Missing sign-in or a missing route skips upload and does not fail the local extract. `dry_run` and a local extract both need a local CUE4Parse AssetExtractor. Set `UEFNMCP_PAK_EXTRACTOR` to that executable, a script, or a directory with `extract_assets.cmd` / `extract_assets.sh` / `AssetExtractor`. This client does not ship the binary: build it from the AssetExtractor project ([docs/PAK-EXTRACTOR.md](docs/PAK-EXTRACTOR.md)). `client/extract_assets.sh` (`client/extract_assets.cmd` on Windows) exits with those obtain steps when the binary is missing. The build needs a user-supplied AES key and a `.usmap` that matches the installed Fortnite version; this client does not pass or store the key. Paks: `UEFNMCP_FORTNITE_PAKS`, or `FortniteGame/Content/Paks` under `UEFNMCP_FORTNITE_DIR` / the `UEFN_EDITOR_EXE` install. Icons only; skeletons, character meshes, and materials are future scope. No inbound port and no R2 credentials on the client. The hosted worker does not register this tool. |
@@ -99,12 +101,12 @@ Computer-Use (`cu_*`) stays **CLIENT-only** — hosted MCP cannot drive a Window
 | Skill | Side | Hosted id |
 |-------|------|-----------|
 | `skills/epic-valkyrie-mcp` | HOSTED stub | `epic-valkyrie-mcp` (42.30 Verse event fields to UMG; dialogs no longer stall) |
-| `skills/uefn-verse-pitfalls` | HOSTED stub | `uefn-verse-pitfalls` (42.30 ability compile breaks) |
+| `skills/uefn-verse-pitfalls` | HOSTED stub | `uefn-verse-pitfalls` (42.30 ability compile breaks). Cook/size GFS → `uefn-performance-audit` |
 | `skills/uefn-level-scripting` | HOSTED stub | `uefn-level-scripting` |
 | `skills/uefn-scene-building` | HOSTED stub | `uefn-scene-building` (Scene Graph parent; children `uefn-building`, `uefn-scene-graph-kits`; 42.30 client OnReceive ignored and logged) |
 | `skills/uefn-scene-building/uefn-scene-graph-kits` | HOSTED stub | `uefn-scene-graph-kits` (kits as entity trees, per-entity materials, keyframed motion, runtime assembly; playbook only) |
 | `skills/uefn-scene-building/uefn-building` | HOSTED stub | `uefn-building` (grid, piece sizes, galleries; playbook only) |
-| `skills/UI` | HOSTED stub | `UI` (42.30 Marketplace moved to `/UnrealEngine.com/Marketplace`) |
+| `skills/UI` | HOSTED stub | `UI` (hosted `uefn-ui`; 42.30 Marketplace moved to `/UnrealEngine.com/Marketplace`; paid consumable recovery with `uefn-multiplayer-state`) |
 | `skills/uefn-asset-org` | HOSTED stub | `uefn-asset-org` |
 | `skills/uefn-materials` | HOSTED stub | `uefn-materials` |
 | `skills/uefn-vcol-items` | HOSTED stub | `uefn-vcol-items` (CLIENT tool: `convert_mesh_to_vcol`, optional `windOnLeaves`; no hosted converter) |
@@ -112,15 +114,15 @@ Computer-Use (`cu_*`) stays **CLIENT-only** — hosted MCP cannot drive a Window
 | `skills/uefn-inventory` | HOSTED stub | `uefn-inventory` (42.30 client OnReceive ignored and logged; playbook only) |
 | `skills/uefn-custom-weapons` | HOSTED stub | `uefn-custom-weapons` (`held_item_template`; playbook only) |
 | `skills/uefn-verse-naming` | HOSTED stub | `uefn-verse-naming` |
-| `skills/uefn-p4` | HOSTED stub | `uefn-p4` |
+| `skills/uefn-p4` | HOSTED stub | `uefn-p4` (check-in `0xC000009C` / `0xc0000006` / packstore read is disk health; do not delete `.lore.backup`) |
 | `skills/uefn-lore` | HOSTED stub | `uefn-lore` |
 | `skills/uefn-concept-mode` | HOSTED stub | `uefn-concept-mode` |
-| `skills/uefn-multiplayer-state` | HOSTED stub | `uefn-multiplayer-state` |
+| `skills/uefn-multiplayer-state` | HOSTED stub | `uefn-multiplayer-state` (paid consumable recovery with `UI` / hosted `uefn-ui`: no receipt, idempotency key, or atomic API) |
 | `skills/uefn-welcome` | HOSTED stub | `uefn-welcome` (first-run ask-once welcome) |
 | `skills/uefn-epic-update-troubleshooting` | HOSTED stub | `uefn-epic-update-troubleshooting` (CLIENT tool: `epic_update_state`; script `Get-EpicUpdateState.ps1`) |
 | `skills/uefn-editor-dialogs` | HOSTED stub | `uefn-editor-dialogs` (CLIENT tools: `get_editor_dialogs`, `dismiss_editor_dialog`; script `editor_dialogs.ps1`) |
 | `skills/verse-dependency-audit` | HOSTED stub | `verse-dependency-audit` (CLIENT `graph` toolset: `verse_graph_*`; local parse, nothing uploaded) |
-| `skills/uefn-performance-audit` | HOSTED stub | `uefn-performance-audit` (playbook hosted; local scripts diagnose, collect, export, audit, normalize/history/HTML and package; CLIENT tool `build_performance_audit`; no upload, no editor control, no content deletion) |
+| `skills/uefn-performance-audit` | HOSTED stub | `uefn-performance-audit` (playbook hosted; local scripts diagnose, collect, export, audit, normalize/history/HTML and package; CLIENT tool `build_performance_audit`; no upload, no editor control, no content deletion; cook/size `gamefeatureset_unavailable` / `delmargfs` has no client remediation) |
 | `skills/uefn-mcp-connectivity` | HOSTED stub | `uefn-mcp-connectivity` (load first when anything is not connecting; children `uefn-mcp-install`, `uefn-mcp-clients`, `uefn-mcp-network`) |
 | `skills/uefn-audio` | HOSTED stub | `uefn-audio` (parent; children nested here) |
 | `skills/uefn-audio/uefn-audio-metasound` | HOSTED stub | `uefn-audio-metasound` (Unreal graph stays in Unreal; UEFN presets are read-only; CLIENT editor script: `preset_audio.py`) |

@@ -1,11 +1,11 @@
 ---
 name: uefn-p4
-description: Epic/Perforce (P4) workflows for UEFN — depot paths, workspace sync, checkout/edit, submit hygiene, stream/branch notes, a missing .uefnproject (lore.exe revision sync/restore), and 43.00 failed-open safety. Use before depot/sync/checkout work. Submit stays human-gated.
+description: Epic/Perforce (P4) workflows for UEFN — depot paths, workspace sync, checkout/edit, submit hygiene, stream/branch notes, a missing .uefnproject (lore.exe revision sync/restore), 43.00 failed-open safety, and check-in crashes (0xC000009C, 0xc0000006, packstore read) that are disk health. Use before depot/sync/checkout work or a revision-control check-in crash. Submit stays human-gated. Do not delete .lore.backup.
 ---
 
 # UEFN Perforce (P4)
 
-**When to use:** depot paths, workspace sync, checkout/edit, or P4 status on a UEFN island, or the `.uefnproject` is missing (`lore.exe` revision sync/restore, including 43.00 failed-open safety). Do not submit from the agent.
+**When to use:** depot paths, workspace sync, checkout/edit, or P4 status on a UEFN island, or the `.uefnproject` is missing (`lore.exe` revision sync/restore, including 43.00 failed-open safety), or a revision-control check-in crashes with `0xC000009C`, `0xc0000006`, or a packstore read error. Do not submit from the agent. Do not delete `.lore.backup`.
 
 Call hosted MCP tools `list_skills` / `get_skill('uefn-p4')` for the full playbook. Do not invent parallel flows.
 
@@ -16,3 +16,5 @@ Read-only local wrappers: `p4` (`info`, `opened`, `where`, `sync-preview` = `p4 
 **Missing `.uefnproject`:** revision sync/restore is `lore.exe`, including 43.00 failed-open safety. Local `p4` stays read-only (`info`, `opened`, `where`, `sync-preview`, `status`) and leaves `lore.exe` to `get_skill('uefn-p4')`.
 
 **Unreal Revision Control check-in fails with "rehashing commit: The system cannot find the file specified"** (missing `__ExternalActors__` files; unconfirmed community fix): close UEFN, back up the project, **move** the `.lore` (or `.urc`) folder out of the project as a backup (never delete it), reopen and retry. Also reported with "Multiple nodes have identical name" folders; the fix is unconfirmed there too. Details: `get_skill('uefn-p4')`.
+
+**Check-in crash (forum 2845194, Epic staff 2026-10-28):** crashes since Oct 24 are Windows `STATUS_DEVICE_DATA_ERROR` (`0xC000009C`). The same report's `Unhandled Exception: 0xc0000006` (`STATUS_IN_PAGE_ERROR`) and `Failed reading from packstore file` are that disk-read class. Back up unchecked work to another drive, check drive health, run `chkdsk /r`, move projects, re-download from revision control, and copy changes back. A project `.lore.backup` is revision-control content; deleting it is human-gated (this client only warns). Details: `get_skill('uefn-p4')`.

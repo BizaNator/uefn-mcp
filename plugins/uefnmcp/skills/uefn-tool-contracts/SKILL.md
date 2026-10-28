@@ -20,3 +20,5 @@ Fortnite pak icons → `enable_toolset('scene')` then `extract_pak_icons`. It wr
 Relay game-thread timeout, or the editor seems hung → `get_editor_dialogs` (ui toolset). `dismiss_editor_dialog` only for a known safe notice; Verse Build / Validation Errors are never answered. Catalogue: `get_skill('uefn-editor-dialogs')`.
 
 Project identity comes from the open `.uefnproject` (see `get_project_info.project_identity`); never type a project name. Studio/project skills: `studio_skill_*` / `studio_rules_*` via `call_hosted_mcp`.
+
+Create/spawn coverage (forum 2743365, 2026-10-25): `place_device`, `place_verse_device`, `spawn_actor_class`, and `place_prop` (`CP_*_C` only; a raw StaticMesh is refused) place classes that already exist. `duplicate_actor` / `duplicate_asset` copy something that already exists. `author_scene_graph_entities` needs Epic's MCP. This client does not create materials, UMG, meshes, textures, Niagara, or imported files. When MCP cannot create the object, stop and ask the user to create it in the editor. No create-asset tool fills that gap.

@@ -306,7 +306,7 @@ export const TOOLSETS = Object.freeze([
     id: 'performance',
     title: 'Memory / performance evidence and reports',
     when_to_use:
-      "Publish memory, Project Size, Memory Snapshot, Spatial Profiler, Timing Insights, Primitive Stats, or A/B history. get_skill('uefn-performance-audit') first, then enable_toolset(performance) and build_performance_audit. dryRun defaults true.",
+      "Publish memory, Project Size, Memory Snapshot, Spatial Profiler, Timing Insights, Primitive Stats, or A/B history. Cook/size gamefeatureset_unavailable / ContentBeaconV2.FailedToGenerateContentPackage for retired GameFeatureSet delmargfs has no client remediation. get_skill('uefn-performance-audit') first, then enable_toolset(performance) and build_performance_audit. dryRun defaults true.",
     tools: ['build_performance_audit'],
     already_in_core: [],
     hosted_skills: ['uefn-performance-audit'],
