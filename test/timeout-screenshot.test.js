@@ -9,6 +9,9 @@ import assert from 'node:assert/strict';
 import net from 'net';
 import { runEditorPython, captureIndependentScreenshot } from '../src/editor-python-client.js';
 
+// The dialog check (editor-dialogs.js) has its own tests; stub it so these stay bounded.
+const noDialogs = async () => ({ checked: true, editorRunning: true, dialogs: [] });
+
 function listen(server) {
   return new Promise((resolve) => {
     server.listen(0, '127.0.0.1', () => resolve(server.address().port));
@@ -72,6 +75,7 @@ describe('runEditorPython timeout screenshot capture', () => {
         timeoutMs: 300,
         port,
         screenshotTimeoutMs: 200,
+        dialogCheck: noDialogs,
         screenshotTransport: (targetPath) => {
           transportCalls += 1;
           return Promise.resolve({ ok: true });
@@ -101,6 +105,7 @@ describe('runEditorPython timeout screenshot capture', () => {
         timeoutMs: 300,
         port,
         screenshotTimeoutMs: 200,
+        dialogCheck: noDialogs,
         screenshotTransport: () => Promise.resolve({ ok: false, error: 'no display available' }),
       });
       assert.fail('expected timeout error');

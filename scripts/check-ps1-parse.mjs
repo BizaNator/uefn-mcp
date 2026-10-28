@@ -26,6 +26,7 @@ export const DEFAULT_PS1_FILES = [
   'client/relaunch_editor.ps1',
   'client/editor-lifecycle.ps1',
   'skills/uefn-epic-update-troubleshooting/scripts/Get-EpicUpdateState.ps1',
+  'skills/uefn-editor-dialogs/scripts/editor_dialogs.ps1',
 ];
 
 // UTF-8 sequences that Windows-1252 misreads as quote-like bytes (0x92/0x94).

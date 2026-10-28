@@ -6,6 +6,7 @@ import { checkVerseFileBudget, DEFAULT_VERSE_FILE_BUDGET } from './verse-file-bu
 import { watchBuild } from './build-watcher.js';
 import { VerseWorkflowClient } from './verse-workflow-client.js';
 import { runEditorPython } from './editor-python-client.js';
+import { getEditorDialogs, dismissEditorDialog, checkDialogsAfterTimeout, formatDialogNote } from './editor-dialogs.js';
 import { takeScreenshot } from './screenshot.js';
 import {
   shareScreenshot,
@@ -156,13 +157,23 @@ async function forceSaveBeforeVerseWorkflow({ timeoutMs = FORCE_SAVE_BEFORE_VERS
       error: saved
         ? undefined
         : (result?.error || out?.error || 'force save did not clear dirty packages'),
+      ...(out?.dialogCheck ? { dialogCheck: out.dialogCheck } : {}),
     };
   } catch (err) {
-    return { ok: false, error: String(err.message || err) };
+    return { ok: false, error: String(err.message || err), ...(err.dialogCheck ? { dialogCheck: err.dialogCheck } : {}) };
   }
 }
 
-function abortVerseWorkflow(kind, preSave) {
+// A failed save or compile is most often an unseen modal (Custom Material
+// Detected, Save Content, Verse Build / Validation Errors). Reuse the check a
+// relay timeout already ran; otherwise list the editor's dialogs now.
+async function dialogsForFailure(preSave) {
+  const check = preSave?.dialogCheck || await checkDialogsAfterTimeout();
+  return { dialogs: check.dialogs, dialogHint: formatDialogNote(check) };
+}
+
+async function abortVerseWorkflow(kind, preSave) {
+  const { dialogCheck, ...preSaveOut } = preSave || {};
   return {
     content: [{
       type: 'text',
@@ -171,7 +182,8 @@ function abortVerseWorkflow(kind, preSave) {
         error:
           `${kind} aborted: force save did not finish. Starting it would pop ` +
           '"Select Content to Save" and block the editor.',
-        preSave,
+        preSave: preSaveOut,
+        ...(await dialogsForFailure(preSave)),
       }, null, 2),
     }],
     isError: true,
@@ -230,6 +242,15 @@ auth; default http://127.0.0.1:8011/mcp, Epic's default 8000; set
 UEFN_UNREAL_MCP_URL or UEFN_UNREAL_PROJECT_PATH). Playbook:
 get_skill('epic-unreal-mcp').
 
+EDITOR DIALOGS: a modal (Custom Material Detected, Save Content, Verse Build /
+Validation Errors, Make Assets Private) blocks the game thread, so relay calls
+end in "game-thread timeout"; it often opens on another monitor. Call
+get_editor_dialogs (ui) after every editor write batch, before releasing the
+editor to another agent, and on any relay timeout (timeouts already attach
+the list). Never Continue or save on Verse Build / Validation Errors.
+dismiss_editor_dialog answers only the safe notices. Playbook:
+get_skill('uefn-editor-dialogs').
+
 If the editor is closed, launch_editor opens the island (wraps
 client/relaunch_editor.ps1; a PID is not success — it waits until :1962 / :8765
 listen). Named groups cover log/build (get_verse_errors, get_build_status,
@@ -250,7 +271,7 @@ names: epic-valkyrie-mcp, uefn-verse-pitfalls, uefn-level-scripting,
 uefn-scene-building, uefn-building, uefn-scene-graph-kits, UI, uefn-asset-org, uefn-materials, uefn-vcol-items,
 uefn-itemization, uefn-inventory, uefn-custom-weapons,
 uefn-verse-naming, uefn-p4, uefn-lore, uefn-concept-mode,
-uefn-multiplayer-state, uefn-welcome, uefn-epic-update-troubleshooting,
+uefn-multiplayer-state, uefn-welcome, uefn-epic-update-troubleshooting, uefn-editor-dialogs,
 uefn-performance-audit, uefn-mcp-connectivity, uefn-tool-contracts,
 verse-change-workflow, verse-dependency-audit). Local install
 skills stay in this checkout (uefn-mcp-setup, uefn-digest-search,
@@ -573,7 +594,7 @@ server.tool(
 // Tool: compile_project (NATIVE build — replaces vscode-mcp pushVerseChanges)
 server.tool(
   'compile_project',
-  'Trigger a Verse compile in the RUNNING UEFN editor via its Verse Workflow Server (TCP 127.0.0.1:1962) and wait for the result. ALWAYS force-saves dirty map+content packages first (no dialog) so UEFN cannot pop "Select Content to Save" and block the editor; aborts instead of compiling if that save does not finish. Native — needs no VS Code and no third-party vscode-mcp. Returns error/warning counts, the build log, collected log messages, and preSave. Requires UEFN to be open with the project loaded.',
+  'Trigger a Verse compile in the RUNNING UEFN editor via its Verse Workflow Server (TCP 127.0.0.1:1962) and wait for the result. ALWAYS force-saves dirty map+content packages first (no dialog) so UEFN cannot pop "Select Content to Save" and block the editor; aborts instead of compiling if that save does not finish. Native — needs no VS Code and no third-party vscode-mcp. Returns error/warning counts, the build log, collected log messages, and preSave. On a failed save or a compile error/timeout it lists any open editor dialog (`dialogs`, `dialogHint`; see get_editor_dialogs). Requires UEFN to be open with the project loaded.',
   {
     timeout: z.number().optional().describe('Build timeout in seconds AFTER the force-save (default 180)'),
   },
@@ -617,6 +638,7 @@ server.tool(
             preSave,
             // VISL-484: a dead editor is not the end of the road for a source check.
             hint: 'If the editor is not running, compile_check sends the source to the hosted compiler front end (no editor needed).',
+            ...(await dialogsForFailure()),
           }, null, 2),
         }],
         isError: true,
@@ -644,7 +666,7 @@ server.tool(
       return { content: [{ type: 'text', text: JSON.stringify({ ok: true, result, logs: client.logs, preSave }, null, 2) }] };
     } catch (err) {
       return {
-        content: [{ type: 'text', text: JSON.stringify({ error: err.message, preSave }, null, 2) }],
+        content: [{ type: 'text', text: JSON.stringify({ error: err.message, preSave, ...(await dialogsForFailure()) }, null, 2) }],
         isError: true,
       };
     } finally {
@@ -656,7 +678,7 @@ server.tool(
 // Tool: run_editor_python (NATIVE editor automation via the in-editor relay)
 server.tool(
   'run_editor_python',
-  'Run Python INSIDE the live UEFN editor (full `unreal` API, executed on the game thread) via the file-drop relay. UEFN does not expose UE Python Remote Execution, so this bridges through a watched folder. Requires the relay armed (uefn_pyrelay.py in the editor Python console) and UEFN open. Set `RESULT = <value>` in your code to return a JSON value. Returns {ok, stdout, result, error}. Use for editor automation: inspect/place/configure devices, scene graph, project state.',
+  'Run Python INSIDE the live UEFN editor (full `unreal` API, executed on the game thread) via the file-drop relay. UEFN does not expose UE Python Remote Execution, so this bridges through a watched folder. Requires the relay armed (uefn_pyrelay.py in the editor Python console) and UEFN open. Set `RESULT = <value>` in your code to return a JSON value. Returns {ok, stdout, result, error}. On a timeout (relay "game-thread timeout" or the client timer) it also lists the open editor dialog windows (`dialogs`, `hint`): most relay timeouts are an unseen modal such as Custom Material Detected or Save Content; see get_editor_dialogs. Never re-run a timed-out mutating call before checking: the queued call still runs once the dialog is answered. Use for editor automation: inspect/place/configure devices, scene graph, project state.',
   {
     code: z.string().describe('Python source to run in the editor (unreal module available)'),
     timeout: z.number().optional().describe('Timeout in seconds (default 30)'),
@@ -1618,6 +1640,35 @@ server.tool(
 // off one go back with the shot id it returned and the bridge maps them.
 // Without a shot id, x/y are absolute desktop pixels as they always were.
 // ===========================================================================
+
+// Tool: get_editor_dialogs (read-only unless raise=true)
+server.tool(
+  'get_editor_dialogs',
+  'CLIENT. List the open dialog windows of the UEFN editor process (EnumWindows by PID; works while the game thread is blocked). A modal dialog blocks the game thread, so run_editor_python / compile_project time out while one is open, and dialogs often open on another monitor or behind other apps where a one-monitor screenshot misses them. Anything that is not the main "Unreal Editor for Fortnite" window or a known panel (Spatial Profiler, View Changes, empty-title toasts; extend with UEFN_EDITOR_PANEL_TITLES) is a dialog. Each dialog comes with its catalogue id, severity (safe / decision / progress / blocking / unknown), the action to take and its rect. raise=true brings every dialog to the front (topmost toggle) so cu_screenshot can see it. Check after every editor write batch, before releasing the editor to another agent, and on any relay timeout. Skill: uefn-editor-dialogs.',
+  {
+    raise: z.boolean().optional().describe('Bring each dialog to the front (HWND_TOPMOST then NOTOPMOST) so cu_screenshot shows it (default false)'),
+    pid: z.number().int().optional().describe('Editor process id; default every UnrealEditorFortnite-Win64-Shipping process'),
+  },
+  async ({ raise, pid }) => {
+    const out = await getEditorDialogs({ raise: raise === true, pid });
+    return { content: [{ type: 'text', text: JSON.stringify(out, null, 2) }], ...(out.ok === false ? { isError: true } : {}) };
+  }
+);
+
+// Tool: dismiss_editor_dialog (MUTATING for action=ok on known safe notices only)
+server.tool(
+  'dismiss_editor_dialog',
+  'CLIENT. Answer one open UEFN editor dialog by title (or hwnd). action="ok" closes a known single-button notice (Custom Material Detected) with WM_CLOSE, same as OK, and verifies it is gone; it cannot tick "Don\'t show this again" (use cu_click for that). action="raise" only brings the dialog to the front for cu_screenshot. Never answers Verse Validation Errors or Verse Build Errors (Continue or save there can corrupt Verse devices): returns them as blocking with guidance. Save Content and unknown dialogs are refused too: read them with cu_screenshot and answer with cu_click. Skill: uefn-editor-dialogs.',
+  {
+    title: z.string().optional().describe('Dialog title, exact or substring (case-insensitive), as listed by get_editor_dialogs'),
+    hwnd: z.number().int().optional().describe('Window handle from get_editor_dialogs (wins over title)'),
+    action: z.enum(['ok', 'raise']).optional().describe('ok = dismiss a known safe notice (default); raise = bring to front only'),
+  },
+  async ({ title, hwnd, action }) => {
+    const out = await dismissEditorDialog({ title, hwnd, action: action || 'ok' });
+    return { content: [{ type: 'text', text: JSON.stringify(out, null, 2) }], ...(out.ok === false ? { isError: true } : {}) };
+  }
+);
 
 // Tool: cu_screenshot (read-only — captures the full desktop incl. editor chrome)
 server.tool(
