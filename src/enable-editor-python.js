@@ -1,0 +1,120 @@
+// One post-launch activation under an already-consumed local operator intent.
+// Not a general MCP tool and not an authentication boundary against OS file writers.
+import {readFileSync,lstatSync,existsSync,openSync,writeFileSync,fsyncSync,closeSync} from 'node:fs';
+import {dirname,join,isAbsolute} from 'node:path';
+import {spawnSync} from 'node:child_process';
+import {EpicMcpClient,assertLoopbackEpicMcpUrl} from './epic-mcp-client.js';
+
+class LifecycleEpicClient extends EpicMcpClient {
+ async _post(message) {
+  const out=await super._post(message);
+  if(!out.res.ok)throw Error(`Epic lifecycle HTTP ${out.res.status}`);
+  if(message.id!==undefined){
+   const candidates=[...(Array.isArray(out.parsed?.json)?out.parsed.json:[out.parsed?.json]),...(out.parsed?.messages||[])];
+   const matches=candidates.filter(rpc=>rpc&&typeof rpc==='object'&&String(rpc.id)===String(message.id));
+   const rpc=matches[0];
+   if(matches.length!==1 || rpc.id!==message.id || rpc.jsonrpc!=='2.0' || Object.hasOwn(rpc,'result')===Object.hasOwn(rpc,'error'))throw Error('Unmatched, duplicate or malformed Epic JSON-RPC response');
+  }
+  return out;
+ }
+}
+// Run only inside the approved Windows operation. Query identity/listener again
+// AFTER network discovery and immediately BEFORE the single mutating MCP call.
+export function verifyLifecycleEndpoint(proof,url,timeoutMs) {
+ if(process.platform!=='win32')throw Error('Endpoint custody requires Windows');
+ const wanted=proof.process;
+ if(!wanted || !Number.isInteger(wanted.pid)||wanted.pid<=0 || typeof wanted.startTimeUtcTicks!=='string'
+  ||!/^\d+$/.test(wanted.startTimeUtcTicks)||!Number.isInteger(wanted.sessionId)||wanted.sessionId<=0
+  ||typeof wanted.exe!=='string'||!wanted.exe||typeof wanted.commandLine!=='string'||!wanted.commandLine)throw Error('Missing exact launched process identity');
+ const payload=Buffer.from(JSON.stringify({pid:wanted.pid,port:Number(new URL(url).port||80)})).toString('base64');
+ const script=`$ErrorActionPreference='Stop'
+$targetData=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${payload}'))|ConvertFrom-Json
+$observed=Get-Process -Id $targetData.pid -ErrorAction Stop
+$cim=Get-CimInstance Win32_Process -Filter ('ProcessId = '+$targetData.pid) -OperationTimeoutSec 2 -ErrorAction Stop
+$listeners=@(Get-NetTCPConnection -State Listen -LocalPort $targetData.port -ErrorAction Stop)
+$observed.Refresh()
+if($observed.HasExited -or -not $cim -or $listeners.Count -eq 0 -or @($listeners|Where-Object OwningProcess -ne $targetData.pid).Count -ne 0){throw 'Endpoint ownership unavailable'}
+@{pid=$observed.Id;startTimeUtcTicks=$observed.StartTime.ToUniversalTime().Ticks.ToString();exe=[string]$cim.ExecutablePath;sessionId=$observed.SessionId;commandLine=[string]$cim.CommandLine}|ConvertTo-Json -Compress`;
+ const read=spawnSync('powershell.exe',['-NoProfile','-NonInteractive','-EncodedCommand',Buffer.from(script,'utf16le').toString('base64')],{encoding:'utf8',timeout:Math.max(1,Math.min(3000,timeoutMs)),maxBuffer:65536,windowsHide:true});
+ if(read.error||read.status!==0)throw Error('Could not revalidate exact Epic listener owner');
+ const actual=JSON.parse(read.stdout);
+ return actual.pid===wanted.pid&&actual.startTimeUtcTicks===wanted.startTimeUtcTicks
+  &&actual.exe.toLowerCase()===wanted.exe.toLowerCase()&&actual.sessionId===wanted.sessionId&&actual.commandLine===wanted.commandLine;
+}
+
+const TOOLSET='ValkyrieToolset.ValkyriePythonToolset';
+const TOOL='EnablePythonInUEFN';
+const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+function readSmall(path) {
+ const stat=lstatSync(path);
+ if(!stat.isFile()||stat.isSymbolicLink()||stat.size>32768)throw Error('Intent must be a small ordinary file');
+ return JSON.parse(readFileSync(path,'utf8'));
+}
+function approvalAtBoundary(approvalFile,operationId) {
+ if(typeof approvalFile==='string'&&/^[\\/]{2}/.test(approvalFile))throw Error('Intent must use an ordinary local path, not UNC or a device namespace');
+ if(!isAbsolute(approvalFile||'')||!UUID.test(operationId||''))throw Error('Exact absolute intent file and operation UUID required');
+ const a=readSmall(approvalFile),now=Date.now();
+ if(a.schema!=='uefn-editor-lifecycle-approval/v1'||!UUID.test(a.approvalId||'')||!['owner','lead'].includes(a.authority)||typeof a.approvedBy!=='string'||!a.approvedBy.trim()||typeof a.reference!=='string'||!a.reference.trim()||!['launch','relaunch'].includes(a.action))throw Error('Invalid owner/lead launch intent');
+ const issued=Date.parse(a.issuedAt),expires=Date.parse(a.expiresAt);
+ if(!String(a.issuedAt).endsWith('Z')||!String(a.expiresAt).endsWith('Z')||!Number.isFinite(issued)||!Number.isFinite(expires)||issued>now||expires<=now||expires<=issued||expires-issued>600000)throw Error('Intent expired or invalid');
+ const marker=join(dirname(approvalFile),a.approvalId),m=readSmall(marker);
+ if(m.operationId!==operationId||m.approvalId!==a.approvalId||m.state!=='consumed_outcome_not_yet_known')throw Error('Lifecycle intent was not consumed by this operation');
+ return {a,marker,enableMarker:marker+'.python-enable'};
+}
+function noArguments(tool) {
+ const s=tool.inputSchema;
+ if(Object.hasOwn(tool,'inputSchema')) {
+  // Accept only a small understood schema subset in which {} is valid. Unknown
+  // constraints must not turn discovery into speculative mutating calls.
+  const allowed=new Set(['type','properties','required','additionalProperties','description','title','$schema','minProperties','maxProperties']);
+  return s!==null && typeof s==='object' && !Array.isArray(s) && s.type==='object'
+   && Object.keys(s).every(k=>allowed.has(k))
+   && (s.required===undefined || Array.isArray(s.required)&&s.required.length===0)
+   && (s.properties===undefined || s.properties&&typeof s.properties==='object'&&!Array.isArray(s.properties))
+   && (s.minProperties===undefined || s.minProperties===0)
+   && (s.maxProperties===undefined || Number.isInteger(s.maxProperties)&&s.maxProperties>=0);
+ }
+ return Array.isArray(tool.parameters) && tool.parameters.length===0;
+}
+
+function description(result) {
+ if(result?.isError)throw Error('Epic toolset discovery failed');
+ const texts=(result?.content||[]).filter(c=>c.type==='text').map(c=>c.text);
+ if(texts.length!==1)throw Error('Ambiguous Epic toolset description');
+ const data=JSON.parse(texts[0]);
+ if(data.toolset_name!==TOOLSET||!Array.isArray(data.tools))throw Error('Unexpected Epic toolset description');
+ const matches=data.tools.filter(t=>t.name===TOOL||t.name===TOOLSET+'.'+TOOL);
+ if(matches.length!==1||!noArguments(matches[0]))throw Error('Exact no-argument Python-enable schema is unavailable; operator inspection required');
+}
+export async function enableEditorPython({approvalFile,operationId,url,timeoutMs=15000,fetchImpl=globalThis.fetch,verifyEndpoint=verifyLifecycleEndpoint}={}) {
+ let attempted=false;
+ const result=(ok,error=null,uncertain=false)=>({ok,attempted,uncertain,error,operationId,relayVerified:false,retryAllowed:false});
+ try {
+  const initial=approvalAtBoundary(approvalFile,operationId);
+  if(existsSync(initial.enableMarker))throw Error('Python activation already attempted; reconcile outcome, never replay');
+  const endpoint=assertLoopbackEpicMcpUrl(url);
+  if(!Number.isInteger(timeoutMs)||timeoutMs<100||timeoutMs>15000)throw Error('Activation deadline must be 100..15000 milliseconds');
+  const deadline=Date.now()+timeoutMs;
+  const boundedFetch=(address,opts)=>{
+   const remaining=deadline-Date.now();if(remaining<=0)throw Error('Activation deadline elapsed');
+   return fetchImpl(address,{...opts,signal:AbortSignal.any([opts.signal,AbortSignal.timeout(remaining)])});
+  };
+  const client=new LifecycleEpicClient({url:endpoint,timeoutMs,fetchImpl:boundedFetch});
+  const listed=await client.request('tools/list');
+  if(!Array.isArray(listed?.tools)||!['describe_toolset','call_tool'].every(n=>listed.tools.some(t=>t.name===n)))throw Error('Required Epic discovery tools are unavailable');
+  description(await client.request('tools/call',{name:'describe_toolset',arguments:{toolset_name:TOOLSET}}));
+  const proof=readSmall(initial.marker+'.launched');
+  if(proof.operationId!==operationId || proof.url!==endpoint)throw Error('Launched endpoint is not bound to this lifecycle operation');
+  if(!await verifyEndpoint(proof,endpoint,deadline-Date.now()))throw Error('Epic endpoint owner changed during discovery');
+  const latest=approvalAtBoundary(approvalFile,operationId);
+  if(JSON.stringify(latest.a)!==JSON.stringify(initial.a)||latest.enableMarker!==initial.enableMarker)throw Error('Approval changed during discovery');
+  if(Date.now()>=deadline)throw Error('Activation deadline elapsed before dispatch');
+  const fd=openSync(latest.enableMarker,'wx',0o600);
+  try {writeFileSync(fd,JSON.stringify({operationId,approvalId:latest.a.approvalId,toolset:TOOLSET,tool:TOOL,state:'dispatch_intent_outcome_unknown',at:new Date().toISOString()}));fsyncSync(fd);} finally {closeSync(fd);}
+  attempted=true;
+  const returned=await client.callToolset(TOOLSET,TOOL,{});
+  if(returned!==true)throw Error('Epic Python-enable did not return explicit boolean true; outcome requires reconciliation');
+  // Even success is only dispatch/return evidence. The parent must prove relay/PID/project.
+  return result(true);
+ }catch(error){return result(false,error.message,attempted);}
+}

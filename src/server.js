@@ -1965,17 +1965,18 @@ server.tool(
 
 server.tool(
   'launch_editor',
-  'CLIENT: open a UEFN island in the live editor. Wraps client/relaunch_editor.ps1. If the requested project is already open and :1962/:8765 are armed, returns immediately unless ifAlreadyOpen=relaunch. A PID is not success — waits until Verse workflow :1962 (and Python relay :8765 unless skipRelay) listen. Session 0 auto-uses a one-shot interactive scheduled task so the editor does not rubber-stamp compiles. After kill and before start, merges Editor Preferences MCP (EditorPerProjectUserSettings.ini ServerPortNumber/ServerUrlPath) to match island .mcp.json uefn-epic. Defaults projectPath to UEFN_PROJECT_PATH. MUTATING (kills leftover editor/crash-reporter processes when it actually launches).',
+  'CLIENT: inspect or safely launch the requested UEFN island through client/relaunch_editor.ps1. Default launch returns an already-ready exact project without closing it; an unhealthy or different live editor is a refusal, not a relaunch. Lifecycle effects require a current single-use owner/lead intent file provisioned locally through UEFN_EDITOR_LIFECYCLE_APPROVAL_FILE (not a tool argument). Explicit relaunch/close checks the exact editor identity, actual clean packages and relay queue, sends one normal close and waits for exit; never force-kills, saves/discards, deletes Verse, or automatically retries. Python project setup and functional exact-project relay response are mandatory. Verse port evidence is transport availability, not compile or playtest success. Session0/scheduled-task launch is refused; use the approved interactive-user route. Unknown outcomes require reconciliation before another attempt.',
   {
-    projectPath: z.string().optional().describe('Island folder or .uefnproject path. Default: UEFN_PROJECT_PATH'),
-    timeoutSec: z.number().optional().describe('Seconds to wait for ports after launch (default 300)'),
-    ifAlreadyOpen: z.enum(['skip', 'relaunch']).optional().describe('skip (default) returns if this island is already armed; relaunch kills and reopens'),
-    killOnly: z.boolean().optional().describe('Kill editor + stragglers without relaunching'),
-    noClearVerse: z.boolean().optional().describe('Do not clear Content/Verse/_gate before launch'),
-    skipRelay: z.boolean().optional().describe('Do not wait for Python relay :8765 (Verse :1962 still required)'),
-    useScheduledTask: z.boolean().optional().describe('Force schtasks /IT into the console session (auto when this process is session 0)'),
-    editorExe: z.string().optional().describe('Override UnrealEditorFortnite-Win64-Shipping.exe path'),
-    taskUser: z.string().optional().describe('DOMAIN\\user for -UseScheduledTask (default: console session owner)'),
+    projectPath: z.string().optional().describe('Island folder or exact .uefnproject path; default UEFN_PROJECT_PATH'),
+    action: z.enum(['skip', 'launch', 'relaunch', 'close']).optional().describe('skip is read-only; launch default never replaces an existing editor; relaunch/close require exact normal-close approval'),
+    timeoutSec: z.number().int().min(1).max(600).optional().describe('Bounded readiness wait after launch, default300 seconds'),
+    ifAlreadyOpen: z.enum(['skip', 'relaunch']).optional().describe('Legacy alias; relaunch requests gated normal-close replacement'),
+    killOnly: z.boolean().optional().describe('Legacy alias for gated graceful close. Never force-kills'),
+    noClearVerse: z.boolean().optional().describe('Compatibility only: all Verse files are always preserved'),
+    skipRelay: z.boolean().optional().describe('Deprecated: true is refused because functional Python readiness is required'),
+    useScheduledTask: z.boolean().optional().describe('Deprecated: true is refused; operator must use current approved interactive user'),
+    editorExe: z.string().optional().describe('Exact UnrealEditorFortnite executable path, matched to operator intent'),
+    taskUser: z.string().optional().describe('Compatibility only; cannot select a different user or create a scheduled task'),
   },
   async (args) => {
     try {

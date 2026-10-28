@@ -35,6 +35,11 @@ their sessions. This procedure is manual and requires authorization to close
 applications and perform installation actions; a diagnostic timeout is not
 authorization to terminate processes.
 
+This manual installation-recovery scope is separate from the automated
+[editor lifecycle contract](EDITOR-LIFECYCLE-SAFETY.md). The lifecycle tool
+does not escalate a failed graceful close to this procedure or to force-kill.
+Unknown dirty state or an unavailable relay remains a lifecycle refusal.
+
 1. Save/checkpoint unsaved project work where possible. Record the affected
    project, installed versions, update/error logs and any retained build or
    upload IDs. Do not start a second build/upload or broadly revert project

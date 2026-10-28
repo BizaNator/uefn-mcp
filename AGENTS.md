@@ -220,8 +220,7 @@ section `[/Script/ModelContextProtocolEngine.ModelContextProtocolSettings]`:
 `ServerUrlPath=/mcp`, `ServerPortNumber=8010`, `bAutoStartServer=True` (Epic's server starts with the editor),
 `bEnableToolSearch=True`. Other keys in that section stay. First write backs up
 to `*.ini.bak`. `print-mcp-config --write` / `setup.ps1 -ProjectPath` apply on
-configure; `relaunch_editor.ps1` / `launch_editor` apply **after kill, before
-start** (GConfig can flush a live editor's copy on exit). Override the INI path
+configure. Lifecycle tools require a current owner/lead intent and verified normal exit before any replacement; they never force-kill. See `docs/EDITOR-LIFECYCLE-SAFETY.md` (GConfig can flush a live editor's copy on exit). Override the INI path
 with `UEFN_EDITOR_MCP_INI`.
 
 If setup already wrote those files, **verify** them. Do not hand-author JSON from
@@ -295,7 +294,7 @@ Before trusting Computer-Use (`cu_*`): the same `client_status` call — check
 `cu_screenshot` downscales (default `max_edge` 1568) and returns a **shot** id;
 pass that `shot` with click/move/scroll/drag coords read from the image. CU is
 never a hosted skill — it lives on this Windows box (`uefn_cu_bridge.py`). After
-UpdateOnly, re-run `setup.ps1` and relaunch UEFN so `init_unreal` replaces a
+UpdateOnly, coordinate project setup and a separately authorized normal UEFN restart so `init_unreal` replaces a
 stale v1 bridge.
 
 How-to / guides / pitfalls / UI / scene recipes / “find verse example” /

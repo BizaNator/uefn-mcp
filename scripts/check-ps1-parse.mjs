@@ -23,6 +23,8 @@ export const REPO_ROOT = resolve(SCRIPT_DIR, '..');
 export const DEFAULT_PS1_FILES = [
   'install.ps1',
   'client/setup.ps1',
+  'client/relaunch_editor.ps1',
+  'client/editor-lifecycle.ps1',
   'skills/uefn-epic-update-troubleshooting/scripts/Get-EpicUpdateState.ps1',
 ];
 
