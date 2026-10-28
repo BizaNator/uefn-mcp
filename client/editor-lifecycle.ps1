@@ -1,0 +1,402 @@
+# Definitions only. Boundary functions are replaced by inert tests, never by runtime flags.
+function Resolve-LifecycleProject([string]$ProjectPath,[string]$EditorExe) {
+  $item=Get-Item -LiteralPath $ProjectPath -ErrorAction Stop
+  if ($item.PSIsContainer) {
+    $files=@(Get-ChildItem -LiteralPath $item.FullName -Filter '*.uefnproject' -File)
+    if ($files.Count -ne 1) { throw 'Specify exactly one .uefnproject file' }
+    $item=$files[0]
+  }
+  if ($item.Extension -ne '.uefnproject' -or $item.FullName -match '["\r\n]') { throw 'Invalid project file' }
+  $exe=Get-Item -LiteralPath $EditorExe -ErrorAction Stop
+  if ($exe.PSIsContainer -or $exe.Extension -ne '.exe') { throw 'Editor executable missing or invalid' }
+  $root=$item.DirectoryName
+  $data=Get-Content -LiteralPath $item.FullName -Raw | ConvertFrom-Json
+  if (-not ($data.dataSets.experimental.pythonExperimental.bEnablePythonForProject -is [bool]) -or -not $data.dataSets.experimental.pythonExperimental.bEnablePythonForProject) { throw 'Enable Python in the project using the operator setup route before lifecycle actions' }
+  foreach ($name in @('init_unreal.py','uefn_pyrelay.py')) {
+    if (-not (Test-Path -LiteralPath (Join-Path $root "Content/Python/$name") -PathType Leaf)) { throw "Missing Content/Python/$name; operator setup is required" }
+  }
+  $plugins=@()
+  foreach ($plugin in @($data.plugins)) {
+    if ($plugin.name -notmatch '^[A-Za-z0-9_-]+$') { throw 'Project plugin name is missing or unsupported' }
+    $descriptor=Join-Path $root ("Plugins/{0}/{0}.uplugin" -f $plugin.name)
+    if (Test-Path -LiteralPath $descriptor -PathType Leaf) { $plugins+=@{name=[string]$plugin.name;path=(Get-Item -LiteralPath $descriptor).DirectoryName} }
+  }
+  if ($plugins.Count -eq 0) { throw 'No referenced project-local plugin descriptor found; cannot verify project identity' }
+  return @{file=$item.FullName;root=$root;exe=$exe.FullName;plugins=$plugins}
+}
+
+function Get-LifecycleContext {
+  if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) { throw 'Editor lifecycle requires Windows' }
+  $session=(Get-Process -Id $PID -ErrorAction Stop).SessionId
+  if ($session -le 0) { throw 'Session 0 is refused. Run from a PowerShell window opened by the owner in the active Windows desktop session; no automatic scheduled task is available.' }
+  # A current desktop shell in this same session is required; a service token alone is insufficient.
+  if (@(Get-Process -Name explorer -ErrorAction Stop | Where-Object SessionId -eq $session).Count -eq 0) { throw 'No interactive desktop shell in this session; use the owner desktop PowerShell route' }
+  if (-not ('UefnLifecycleSession' -as [type])) {
+    Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class UefnLifecycleSession {
+  [DllImport("wtsapi32.dll", SetLastError=true)]
+  public static extern bool WTSQuerySessionInformationW(IntPtr server, int session, int info, out IntPtr buffer, out int bytes);
+  [DllImport("wtsapi32.dll")]
+  public static extern void WTSFreeMemory(IntPtr buffer);
+}
+'@
+  }
+  $buffer=[IntPtr]::Zero; $bytes=0
+  try {
+    if (-not [UefnLifecycleSession]::WTSQuerySessionInformationW([IntPtr]::Zero,$session,8,[ref]$buffer,[ref]$bytes) -or $bytes -ne 4 -or [Runtime.InteropServices.Marshal]::ReadInt32($buffer) -ne 0) { throw 'Current desktop session is not active; obtain current operator custody' }
+  } finally { if ($buffer -ne [IntPtr]::Zero) { [UefnLifecycleSession]::WTSFreeMemory($buffer) } }
+  return @{host=[Environment]::MachineName;sessionId=$session}
+}
+
+function Get-LifecycleInventory {
+  $names=@('UnrealEditorFortnite-Win64-Shipping','UnrealEditor','FortniteClient-Win64-Shipping','FortniteLauncher','CrashReportClientEditor','CrashReportClient','nxcrashsrv')
+  foreach ($process in @(Get-Process -ErrorAction Stop | Where-Object { $names -contains $_.ProcessName })) {
+    $cim=Get-CimInstance -ClassName Win32_Process -Filter "ProcessId = $($process.Id)" -OperationTimeoutSec 3 -ErrorAction Stop
+    if (-not $cim -or -not $cim.ExecutablePath -or -not $cim.CommandLine) { throw 'Process identity unavailable; cannot establish absence or custody' }
+    $process.Refresh()
+    if ($process.HasExited) { throw 'Process census changed; obtain fresh custody before retrying' }
+    $ticks=$process.StartTime.ToUniversalTime().Ticks.ToString([Globalization.CultureInfo]::InvariantCulture)
+    if ([int]$cim.SessionId -ne $process.SessionId) { throw 'Process identity changed during census' }
+    @{pid=$process.Id;startTimeUtcTicks=$ticks;exe=[string]$cim.ExecutablePath;sessionId=[int]$cim.SessionId;commandLine=[string]$cim.CommandLine;name=$process.ProcessName}
+  }
+}
+
+function Test-LifecycleProjectProcess($Target,$Project,$Context) {
+  if ($Target.name -ne 'UnrealEditorFortnite-Win64-Shipping' -or $Target.exe -ine $Project.exe -or $Target.sessionId -ne $Context.sessionId) { return $false }
+  $quoted='(?:^|\s)"'+[regex]::Escape($Project.file)+'"(?=\s|$)'
+  $bare='(?:^|\s)'+[regex]::Escape($Project.file)+'(?=\s|$)'
+  return [bool]($Target.commandLine -match $quoted -or ($Project.file -notmatch '\s' -and $Target.commandLine -match $bare))
+}
+
+function Test-LifecycleExactProcess($Left,$Right) {
+  if (-not $Left -or -not $Right) { return $false }
+  return ($Left.pid -eq $Right.pid -and [string]$Left.startTimeUtcTicks -ceq [string]$Right.startTimeUtcTicks -and
+    $Left.exe -ieq $Right.exe -and $Left.sessionId -eq $Right.sessionId -and $Left.commandLine -ceq $Right.commandLine)
+}
+
+function Read-LifecycleApproval([string]$ApprovalFile,$Project,$Context,[string]$Action,$Target) {
+  if (-not $ApprovalFile -or -not [IO.Path]::IsPathRooted($ApprovalFile) -or $ApprovalFile -match '^(\\\\|//)' -or ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT -and $ApprovalFile -notmatch '^[A-Za-z]:[\\/]')) { throw 'ApprovalFile must be an absolute ordinary local drive path; UNC and device paths are refused' }
+  $file=Get-Item -LiteralPath $ApprovalFile -ErrorAction Stop
+  if ($file.PSIsContainer -or $file.Length -gt 32768 -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Approval must be a small ordinary local file' }
+  $raw=Get-Content -LiteralPath $file.FullName -Raw
+  $a=$raw | ConvertFrom-Json
+  $guid=[guid]::Empty
+  if ($a.schema -cne 'uefn-editor-lifecycle-approval/v1' -or -not [guid]::TryParseExact([string]$a.approvalId,'D',[ref]$guid) -or $a.approvalId -cne $guid.ToString('D')) { throw 'Invalid approval schema or approvalId' }
+  if (-not ($a.approvedBy -is [string]) -or [string]::IsNullOrWhiteSpace($a.approvedBy) -or $a.authority -cnotin @('owner','lead') -or [string]::IsNullOrWhiteSpace([string]$a.reference)) { throw 'Approval requires named owner or lead and reference' }
+  if ($a.host -cne $Context.host -or $a.projectFile -ine $Project.file -or $a.editorExe -ine $Project.exe -or $a.action -cne $Action) { throw 'Approval host, project, executable, or action mismatch' }
+  # PS7 may deserialize ISO values as DateTime; validate original UTC strings first.
+  $dates=@{}
+  foreach ($field in @('issuedAt','expiresAt')) {
+    $dateMatches=[regex]::Matches($raw,('"'+$field+'"\s*:\s*"([^"]+)"'))
+    if ($dateMatches.Count -ne 1 -or $dateMatches[0].Groups[1].Value -notmatch '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$') { throw 'Approval times must be UTC ISO strings ending Z' }
+    $dates[$field]=[datetimeoffset]::Parse($dateMatches[0].Groups[1].Value,[Globalization.CultureInfo]::InvariantCulture)
+  }
+  $issued=$dates.issuedAt; $expires=$dates.expiresAt
+  $now=[datetimeoffset]::UtcNow
+  if ($issued -gt $now -or $expires -le $now -or $expires -le $issued -or ($expires-$issued).TotalMinutes -gt 10) { throw 'Approval is expired, future-dated, or exceeds ten minutes' }
+  if ($Action -eq 'launch') {
+    if (-not ($a.expectedAbsence -is [bool]) -or -not $a.expectedAbsence -or $null -ne $a.expectedProcess -or $null -ne $Target) { throw 'Launch requires explicit expected absence and an empty census' }
+  } else {
+    $p=$a.expectedProcess
+    if ($a.expectedAbsence -eq $true -or -not ($p.pid -is [int] -or $p.pid -is [long]) -or -not ($p.sessionId -is [int] -or $p.sessionId -is [long]) -or -not $p -or -not ($p.startTimeUtcTicks -is [string]) -or $p.startTimeUtcTicks -notmatch '^[1-9][0-9]*$' -or $p.pid -le 0 -or $p.sessionId -le 0 -or -not (Test-LifecycleExactProcess $p $Target)) { throw 'Approval does not match the exact current process identity' }
+  }
+  $a | Add-Member -NotePropertyName sourceDigest -NotePropertyValue (Get-LifecycleTextDigest $raw)
+  $a | Add-Member -NotePropertyName expiresUtcTicks -NotePropertyValue $expires.UtcTicks
+  $a | Add-Member -NotePropertyName markerPath -NotePropertyValue (Join-Path $file.DirectoryName $guid.ToString('D'))
+  if (Test-Path -LiteralPath $a.markerPath) { throw 'Approval was already consumed; outcome may be unknown. Do not retry.' }
+  return $a
+}
+
+function Get-LifecycleTextDigest([string]$Text) {
+  $hash=[Security.Cryptography.SHA256]::Create()
+  try { return [Convert]::ToBase64String($hash.ComputeHash([Text.Encoding]::UTF8.GetBytes($Text))) }
+  finally { $hash.Dispose() }
+}
+function Assert-LifecycleIntentStillCurrent([string]$ApprovalFile,$Approval) {
+  $file=Get-Item -LiteralPath $ApprovalFile -ErrorAction Stop
+  if ($file.PSIsContainer -or $file.Length -gt 32768 -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) -or [datetime]::UtcNow.Ticks -ge $Approval.expiresUtcTicks) { throw 'Approval expired or file changed before the next effect' }
+  if ((Get-LifecycleTextDigest (Get-Content -LiteralPath $ApprovalFile -Raw)) -cne $Approval.sourceDigest) { throw 'Approval changed before the next effect' }
+}
+
+function Use-LifecycleApproval($Approval,[string]$OperationId) {
+  # OS trust boundary: the owner provisions this file and protects its directory ACL.
+  # This records local intent, not independent authentication. CreateNew prevents replay.
+  Write-LifecycleJsonCreateNew $Approval.markerPath @{approvalId=$Approval.approvalId;operationId=$OperationId;state='consumed_outcome_not_yet_known';at=[datetime]::UtcNow.ToString('o')}
+}
+
+function Write-LifecycleJsonCreateNew([string]$Path,$Value) {
+  $stream=[IO.File]::Open($Path,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
+  try {
+    $bytes=[Text.Encoding]::UTF8.GetBytes(($Value | ConvertTo-Json -Depth 10 -Compress))
+    $stream.Write($bytes,0,$bytes.Length); $stream.Flush($true)
+  } finally { $stream.Dispose() }
+}
+function Write-LifecycleLaunchRecord($Approval,[string]$OperationId,$Target,[string]$Url) {
+  $identity=@{pid=$Target.pid;startTimeUtcTicks=$Target.startTimeUtcTicks;exe=$Target.exe;sessionId=$Target.sessionId;commandLine=$Target.commandLine}
+  Write-LifecycleJsonCreateNew ($Approval.markerPath+'.launched') @{operationId=$OperationId;process=$identity;url=$Url}
+}
+function Write-LifecycleOutcomeJournal($Approval,$Result) {
+  $temporary=$Approval.markerPath+'.result.'+$Result.operationId+'.tmp'
+  Write-LifecycleJsonCreateNew $temporary @{approvalId=$Approval.approvalId;recordedAt=[datetime]::UtcNow.ToString('o');result=$Result}
+  # Same-directory atomic move, refusing to overwrite any earlier outcome.
+  [IO.File]::Move($temporary,($Approval.markerPath+'.result.json'))
+}
+
+function Enter-LifecycleMutex {
+  $mutex=New-Object Threading.Mutex($false,'Global\UEFNEditorLifecycle-v1')
+  try {
+    try { $held=$mutex.WaitOne(0) } catch [Threading.AbandonedMutexException] { $mutex.ReleaseMutex(); throw 'Previous lifecycle lost custody; obtain a fresh operator decision before effects' }
+    if (-not $held) { throw 'Another lifecycle operation holds custody; do not retry automatically' }
+    return $mutex
+  } catch { $mutex.Dispose(); throw }
+}
+function Exit-LifecycleMutex($Mutex) { if ($Mutex) { $Mutex.ReleaseMutex(); $Mutex.Dispose() } }
+function Wait-LifecyclePause { Start-Sleep -Milliseconds 100 }
+function Test-LifecycleOwnedListener([int]$Port,[int]$TargetId) {
+  $listeners=@(Get-NetTCPConnection -State Listen -ErrorAction Stop | Where-Object LocalPort -eq $Port)
+  return ($listeners.Count -gt 0 -and @($listeners | Where-Object OwningProcess -ne $TargetId).Count -eq 0)
+}
+
+function Invoke-LifecycleRelay([int]$Port,$Target,$Project,[int]$TimeoutSec) {
+  $nonce=[guid]::NewGuid().ToString('D')
+  # Values are JSON literals within the fixed read-only snippet; no caller-supplied code.
+  $pluginJson=ConvertTo-Json -InputObject @($Project.plugins) -Depth 4 -Compress
+  $pluginLiteral=ConvertTo-Json -InputObject $pluginJson -Compress
+  $code=@"
+import os, json, builtins
+_lc_plugins = json.loads($pluginLiteral)
+_lc_paths = []
+for _lc_plugin in _lc_plugins:
+    _lc_path = unreal.PluginBlueprintLibrary.get_plugin_base_dir(_lc_plugin['name'])
+    _lc_paths.append({'name': _lc_plugin['name'], 'path': os.path.normcase(os.path.abspath(_lc_path)) if _lc_path else None})
+RESULT = {'nonce': '$nonce', 'pid': os.getpid(), 'plugins': _lc_paths, 'dirtyMapPackages': [p.get_name() for p in unreal.EditorLoadingAndSavingUtils.get_dirty_map_packages()], 'dirtyContentPackages': [p.get_name() for p in unreal.EditorLoadingAndSavingUtils.get_dirty_content_packages()], 'queueSize': builtins._PYRELAY_Q.qsize()}
+"@
+  $client=New-Object Net.Sockets.TcpClient
+  $watch=[Diagnostics.Stopwatch]::StartNew()
+  $limit=[Math]::Max(1,[Math]::Min(10,$TimeoutSec))*1000
+  try {
+    $connect=$client.ConnectAsync('127.0.0.1',$Port)
+    if (-not $connect.Wait($limit)) { throw 'Relay connection timed out; no resend' }
+    $stream=$client.GetStream()
+    $stream.WriteTimeout=$limit
+    $request=(@{code=$code;timeout=[Math]::Max(1,[Math]::Floor($limit/1000)-1)} | ConvertTo-Json -Compress)+"`n"
+    $bytes=[Text.Encoding]::UTF8.GetBytes($request)
+    $stream.Write($bytes,0,$bytes.Length)
+    $buffer=New-Object IO.MemoryStream
+    try {
+      while ($true) {
+        $left=$limit-[int]$watch.ElapsedMilliseconds
+        if ($left -le 0) { throw 'Relay read deadline exceeded; queued request may still execute. No resend.' }
+        $stream.ReadTimeout=$left
+        $value=$stream.ReadByte()
+        if ($value -lt 0) { throw 'Relay disconnected before complete response; no resend' }
+        if ($value -eq 10) { break }
+        $buffer.WriteByte([byte]$value)
+        if ($buffer.Length -gt 1048576) { throw 'Relay response too large; no resend' }
+      }
+      $response=[Text.Encoding]::UTF8.GetString($buffer.ToArray()) | ConvertFrom-Json
+    } finally { $buffer.Dispose() }
+    return ConvertFrom-LifecycleRelayProof $response $nonce $Target $Project
+  } finally { $client.Dispose() }
+}
+
+function ConvertFrom-LifecycleRelayProof($Response,[string]$Nonce,$Target,$Project) {
+  if (-not ($Response.ok -is [bool]) -or -not $Response.ok -or $Response.result.nonce -cne $Nonce -or $Response.result.pid -ne $Target.pid) { throw 'Relay nonce/PID proof failed' }
+  $result=$Response.result
+  if (-not ($result.pid -is [int] -or $result.pid -is [long]) -or -not ($result.plugins -is [array])) { throw 'Relay PID/plugin observation invalid' }
+  foreach ($plugin in @($Project.plugins)) {
+    $proofs=@($result.plugins | Where-Object { $_.name -ceq $plugin.name -and $_.path -ieq $plugin.path })
+    if ($proofs.Count -ne 1) { throw 'Relay project plugin path proof failed' }
+  }
+  if (-not ($result.dirtyMapPackages -is [array]) -or -not ($result.dirtyContentPackages -is [array]) -or -not ($result.queueSize -is [int] -or $result.queueSize -is [long]) -or $result.queueSize -lt 0) { throw 'Relay dirty/queue observation missing or invalid' }
+  return @{nonceVerified=$true;pid=$result.pid;pluginVerified=$true;dirtyMapPackages=$result.dirtyMapPackages;dirtyContentPackages=$result.dirtyContentPackages;queueSize=$result.queueSize}
+}
+
+function Assert-LifecycleClean($State) {
+  if ($State.nonceVerified -cne $true -or $State.pluginVerified -cne $true -or @($State.dirtyMapPackages).Count -ne 0 -or @($State.dirtyContentPackages).Count -ne 0 -or $State.queueSize -ne 0) { throw 'Editor is dirty, queued, or cannot prove its project; no close or launch is allowed' }
+}
+function Send-LifecycleClose($Target) {
+  $process=Get-Process -Id $Target.pid -ErrorAction Stop
+  if ($process.StartTime.ToUniversalTime().Ticks.ToString() -cne $Target.startTimeUtcTicks -or $process.Path -ine $Target.exe -or $process.SessionId -ne $Target.sessionId) { throw 'Process changed immediately before normal close' }
+  return $process.CloseMainWindow()
+}
+function Start-LifecycleProcess($Project,[string]$EditorExe) {
+  # No universal UEFN Python launch flag is verified. Project flag/init are mandatory;
+  # functional relay proof is required after normal project-only startup. Never use
+  # -ExecutePythonScript: that mode shuts down the editor after the script completes.
+  $started=Start-Process -FilePath $EditorExe -ArgumentList ('"'+$Project.file+'"') -PassThru -ErrorAction Stop
+  return @{pid=$started.Id;startTimeUtcTicks=$started.StartTime.ToUniversalTime().Ticks.ToString();sessionId=$started.SessionId}
+}
+
+function Resolve-LifecyclePythonEnable([string]$EpicMcpUrl) {
+  if (-not $EpicMcpUrl) { $EpicMcpUrl=$env:UEFN_EPIC_MCP_URL }
+  if (-not $EpicMcpUrl) { $EpicMcpUrl='http://127.0.0.1:8010/mcp' }
+  $uri=$null
+  if (-not [uri]::TryCreate($EpicMcpUrl,[UriKind]::Absolute,[ref]$uri) -or $uri.Scheme -cne 'http' -or $uri.Host -cnotin @('127.0.0.1','localhost','[::1]') -or $uri.UserInfo -or $uri.Query -or $uri.Fragment -or $uri.AbsolutePath -cne '/mcp') { throw 'Python enable endpoint must be a credential-free loopback HTTP /mcp URL' }
+  $node=(Get-Command node -CommandType Application -ErrorAction Stop).Source
+  $helper=Join-Path (Split-Path -Parent $PSScriptRoot) 'scripts/enable-editor-python.mjs'
+  if (-not (Test-Path -LiteralPath $helper -PathType Leaf)) { throw 'Packaged bounded Python enable helper is missing; no lifecycle effects allowed' }
+  return @{url=$uri.AbsoluteUri;port=$uri.Port;node=$node;helper=$helper}
+}
+function Invoke-LifecycleEnablePython($Config,[string]$ApprovalFile,[string]$OperationId,[int]$TimeoutMs) {
+  if ($TimeoutMs -lt 100) { throw 'No deadline remains for Python enable' }
+  $args=@($Config.helper,'--approval-file',$ApprovalFile,'--operation-id',$OperationId,'--url',$Config.url,'--timeout-ms',[string]$TimeoutMs)
+  $quoted=@($args | ForEach-Object {
+    if ($_ -match '["\r\n]' -or $_ -match '\\$') { throw 'Unsupported helper argument quoting' }
+    '"'+$_+'"'
+  })
+  $info=New-Object Diagnostics.ProcessStartInfo
+  $info.FileName=$Config.node; $info.Arguments=$quoted -join ' '; $info.UseShellExecute=$false
+  $info.CreateNoWindow=$true; $info.RedirectStandardOutput=$true; $info.RedirectStandardError=$true
+  $process=New-Object Diagnostics.Process
+  $process.StartInfo=$info
+  try {
+    if (-not $process.Start()) { throw 'Python enable helper did not start' }
+    $out=$process.StandardOutput.ReadToEndAsync(); $err=$process.StandardError.ReadToEndAsync()
+    if (-not $process.WaitForExit($TimeoutMs)) { throw 'Python enable helper deadline elapsed; outcome unknown. Do not repeat.' }
+    if (-not $out.Wait(100) -or -not $err.Wait(100)) { throw 'Python enable helper output incomplete; outcome unknown' }
+    if ($process.ExitCode -ne 0) { throw 'Python enable helper refused or failed; no repeat' }
+    $reply=$out.Result | ConvertFrom-Json
+    if (-not ($reply.ok -is [bool]) -or -not $reply.ok -or $reply.uncertain -ne $false) { throw 'Python enable result is unsuccessful or uncertain; no repeat' }
+    return $reply
+  } finally { $process.Dispose() }
+}
+
+function Invoke-EditorLifecycle {
+  param([string]$ProjectPath,[string]$EditorExe,[string]$Action='skip',[string]$ApprovalFile,[string]$OperationId,
+    [int]$TimeoutSec=300,[int]$RelayPort=8765,[int]$VersePort=1962,[switch]$WhatIfOnly,[switch]$UseScheduledTask,[string]$EpicMcpUrl)
+  $result=[pscustomobject][ordered]@{ok=$false;status='refused';action=$Action;operationId=$OperationId;projectFile=$ProjectPath;launched=$false;closed=$false;alreadyOpen=$false;pid=$null;sessionId=$null;relay=$false;verseWorkflow=$false;verseVerification='owned_listener_only';uncertain=$false;retryAllowed=$false;error=$null}
+  $mutex=$null; $effectAttempted=$false; $intentAttempted=$false; $approval=$null
+  $clock=[Diagnostics.Stopwatch]::StartNew()
+  try {
+    $guid=[guid]::Empty
+    if ($Action -cnotin @('skip','launch','relaunch','close') -or -not [guid]::TryParseExact($OperationId,'D',[ref]$guid) -or $OperationId -cne $guid.ToString('D')) { throw 'Invalid action or operationId' }
+    if ($TimeoutSec -lt 1 -or $TimeoutSec -gt 600 -or $RelayPort -lt 1 -or $RelayPort -gt 65535 -or $VersePort -lt 1 -or $VersePort -gt 65535 -or $RelayPort -eq $VersePort) { throw 'Invalid bounded timeout or relay/Verse ports; readiness cannot be disabled' }
+    $project=Resolve-LifecycleProject $ProjectPath $EditorExe
+    $result.projectFile=$project.file
+    $context=Get-LifecycleContext
+    if ($UseScheduledTask) { throw 'Automatic scheduled tasks are unsupported. Run the command in an owner-opened PowerShell window on the active Windows desktop.' }
+    if ($WhatIfOnly -or $Action -eq 'skip') { $result.status='read_only_no_effects'; return [pscustomobject]$result }
+    $mutex=Enter-LifecycleMutex
+    $inventory=@(Get-LifecycleInventory)
+    $target=$null
+    if ($inventory.Count -gt 0) {
+      if ($inventory.Count -ne 1 -or -not (Test-LifecycleProjectProcess $inventory[0] $project $context)) { throw 'Existing editor/game/crash process conflicts with exact project custody' }
+      $target=$inventory[0]
+      $result.pid=$target.pid; $result.sessionId=$target.sessionId
+    }
+    if ($Action -eq 'launch' -and $target) {
+      if (-not (Test-LifecycleOwnedListener $RelayPort $target.pid) -or -not (Test-LifecycleOwnedListener $VersePort $target.pid)) { throw 'Existing editor is not verified healthy; launch never closes an existing editor' }
+      $state=Invoke-LifecycleRelay $RelayPort $target $project ([Math]::Min(10,$TimeoutSec))
+      Assert-LifecycleClean $state
+      $fresh=@(Get-LifecycleInventory)
+      if ($fresh.Count -ne 1 -or -not (Test-LifecycleExactProcess $fresh[0] $target)) { throw 'Process changed during readiness observation' }
+      if ($clock.Elapsed.TotalSeconds -ge $TimeoutSec) { throw 'Operation deadline elapsed during existing editor verification' }
+      $result.ok=$true; $result.alreadyOpen=$true; $result.relay=$true; $result.verseWorkflow=$true; $result.status='already_open_verified'
+      return [pscustomobject]$result
+    }
+    if ($Action -ne 'launch' -and -not $target) { throw 'Approved close/relaunch requires the exact existing editor' }
+    $enableConfig=$null
+    if ($Action -ne 'close') { $enableConfig=Resolve-LifecyclePythonEnable $EpicMcpUrl }
+    $approval=Read-LifecycleApproval $ApprovalFile $project $context $Action $target
+    # Re-read prerequisites, context, intent and census immediately before consuming intent.
+    $freshProject=Resolve-LifecycleProject $ProjectPath $EditorExe
+    if (($freshProject|ConvertTo-Json -Depth 8 -Compress) -cne ($project|ConvertTo-Json -Depth 8 -Compress)) { throw 'Project prerequisites changed during preflight' }
+    $freshContext=Get-LifecycleContext
+    if ($freshContext.host -cne $context.host -or $freshContext.sessionId -ne $context.sessionId) { throw 'Interactive custody changed during preflight' }
+    $fresh=@(Get-LifecycleInventory)
+    if (($target -and ($fresh.Count -ne 1 -or -not (Test-LifecycleExactProcess $fresh[0] $target))) -or (-not $target -and $fresh.Count -ne 0)) { throw 'Final process census does not match approval' }
+    $latest=Read-LifecycleApproval $ApprovalFile $project $context $Action $target
+    if (($latest|ConvertTo-Json -Depth 8 -Compress) -cne ($approval|ConvertTo-Json -Depth 8 -Compress)) { throw 'Approval changed during preflight' }
+    if ($clock.Elapsed.TotalSeconds -ge $TimeoutSec) { throw 'Deadline elapsed before effects' }
+    $dirtyWatch=$null
+    if ($target) {
+      if (-not (Test-LifecycleOwnedListener $RelayPort $target.pid)) { throw 'Exact editor does not own the Python relay; dirty state unknown' }
+      # One actual read, after file/intent preflight. Its observation must remain at
+      # most two seconds old through the adjacent census and normal close decision.
+      $dirtyWatch=[Diagnostics.Stopwatch]::StartNew()
+      Assert-LifecycleClean (Invoke-LifecycleRelay $RelayPort $target $project ([Math]::Min(2,$TimeoutSec)))
+      $closeCensus=@(Get-LifecycleInventory)
+      if ($closeCensus.Count -ne 1 -or -not (Test-LifecycleExactProcess $closeCensus[0] $target)) { throw 'Process changed after dirty observation' }
+    }
+    Assert-LifecycleIntentStillCurrent $ApprovalFile $approval
+    if ($clock.Elapsed.TotalSeconds -ge $TimeoutSec -or ($dirtyWatch -and $dirtyWatch.ElapsedMilliseconds -gt 2000)) { throw 'Close observation or operation deadline is stale; no effects allowed' }
+    $intentAttempted=$true
+    Use-LifecycleApproval $approval $OperationId
+    if ($target) {
+      Assert-LifecycleIntentStillCurrent $ApprovalFile $approval
+      if ($dirtyWatch.ElapsedMilliseconds -gt 2000) { throw 'Dirty observation became stale while recording intent; no close allowed' }
+      $effectAttempted=$true
+      if (-not (Send-LifecycleClose $target)) { throw 'Normal close was not accepted; owner must inspect the editor. No retry.' }
+      while ($true) {
+        $remaining=@(Get-LifecycleInventory)
+        if ($remaining.Count -eq 0) { break }
+        if ($remaining.Count -ne 1 -or -not (Test-LifecycleExactProcess $remaining[0] $target)) { throw 'Process custody changed while awaiting normal exit' }
+        if ($clock.Elapsed.TotalSeconds -ge $TimeoutSec) { throw 'Normal close timed out; an unsaved-change dialog may remain. Do not retry.' }
+        Wait-LifecyclePause
+      }
+      $result.closed=$true
+      if ($Action -eq 'close') {
+        if ($clock.Elapsed.TotalSeconds -ge $TimeoutSec) { throw 'Operation deadline elapsed before normal close readback completed' }
+        $result.ok=$true; $result.status='closed_normally'; return [pscustomobject]$result
+      }
+    }
+    if ($clock.Elapsed.TotalSeconds -ge $TimeoutSec) { throw 'Deadline elapsed before launch; approval consumed, no retry' }
+    # Final absence, unchanged prerequisites and current intent before the one launch attempt.
+    Assert-LifecycleIntentStillCurrent $ApprovalFile $approval
+    $launchProject=Resolve-LifecycleProject $ProjectPath $EditorExe
+    if (($launchProject|ConvertTo-Json -Depth 8 -Compress) -cne ($project|ConvertTo-Json -Depth 8 -Compress)) { throw 'Project prerequisites changed before launch' }
+    $launchContext=Get-LifecycleContext
+    if ($launchContext.host -cne $context.host -or $launchContext.sessionId -ne $context.sessionId -or @(Get-LifecycleInventory).Count -ne 0) { throw 'Launch absence or interactive session changed' }
+    Assert-LifecycleIntentStillCurrent $ApprovalFile $approval
+    if ($clock.Elapsed.TotalSeconds -ge $TimeoutSec) { throw 'Operation deadline elapsed at final launch boundary' }
+    $effectAttempted=$true
+    $started=Start-LifecycleProcess $project $project.exe
+    $newId=$started.pid
+    $result.launched=$true; $result.pid=$newId
+    if ($newId -le 0 -or $started.sessionId -ne $context.sessionId -or $started.startTimeUtcTicks -notmatch '^[1-9][0-9]*$') { throw 'Started process identity could not be anchored' }
+    $launched=$null; $enableAttempted=$false; $launchRecorded=$false
+    while ($clock.Elapsed.TotalSeconds -lt $TimeoutSec) {
+      $current=@(Get-LifecycleInventory)
+      if ($current.Count -ne 1 -or $current[0].pid -ne $newId -or $current[0].startTimeUtcTicks -cne $started.startTimeUtcTicks -or -not (Test-LifecycleProjectProcess $current[0] $project $context)) { throw 'Launched process identity is absent, ambiguous, or wrong' }
+      if ($launched -and -not (Test-LifecycleExactProcess $current[0] $launched)) { throw 'Launched process identity changed' }
+      $launched=$current[0]; $result.sessionId=$launched.sessionId
+      if (-not $launchRecorded) {
+        Write-LifecycleLaunchRecord $approval $OperationId $launched $enableConfig.url
+        $launchRecorded=$true
+      }
+      $relayListening=Test-LifecycleOwnedListener $RelayPort $newId
+      if ($relayListening -and (Test-LifecycleOwnedListener $VersePort $newId)) { break }
+      if (-not $relayListening -and -not $enableAttempted -and (Test-LifecycleOwnedListener $enableConfig.port $newId)) {
+        # Only our exact newly started process may receive this one bounded enable.
+        $enableCensus=@(Get-LifecycleInventory); $enableContext=Get-LifecycleContext
+        if ($enableCensus.Count -ne 1 -or -not (Test-LifecycleExactProcess $enableCensus[0] $launched) -or $enableContext.sessionId -ne $context.sessionId -or $enableContext.host -cne $context.host) { throw 'Process custody changed before Python enable' }
+        Assert-LifecycleIntentStillCurrent $ApprovalFile $approval
+        $enableAttempted=$true
+        $enableMs=[int][Math]::Min(15000,($TimeoutSec*1000)-$clock.ElapsedMilliseconds)
+        $null=Invoke-LifecycleEnablePython $enableConfig $ApprovalFile $OperationId $enableMs
+      }
+      Wait-LifecyclePause
+    }
+    $left=[int][Math]::Floor($TimeoutSec-$clock.Elapsed.TotalSeconds)
+    if (-not $launched -or $left -lt 1 -or -not (Test-LifecycleOwnedListener $RelayPort $newId) -or -not (Test-LifecycleOwnedListener $VersePort $newId)) { throw 'Startup readiness deadline elapsed; process may remain open. No retry.' }
+    Assert-LifecycleClean (Invoke-LifecycleRelay $RelayPort $launched $project ([Math]::Min(10,$left)))
+    $last=@(Get-LifecycleInventory)
+    if ($last.Count -ne 1 -or -not (Test-LifecycleExactProcess $last[0] $launched)) { throw 'Process changed during final readiness observation' }
+    if ($clock.Elapsed.TotalSeconds -ge $TimeoutSec) { throw 'Operation deadline elapsed during final readiness verification' }
+    $result.ok=$true; $result.relay=$true; $result.verseWorkflow=$true; $result.status='launched_python_verified'
+  } catch {
+    $result.error=$_.Exception.Message
+    $result.uncertain=$effectAttempted
+    if ($effectAttempted) { $result.status='outcome_unknown_do_not_retry' }
+  } finally {
+    try { Exit-LifecycleMutex $mutex } catch { $result.ok=$false; $result.uncertain=$true; $result.status='outcome_unknown_do_not_retry'; $result.error='Lifecycle mutex release failed: '+$_.Exception.Message }
+    if ($intentAttempted) {
+      try { Write-LifecycleOutcomeJournal $approval $result }
+      catch { $result.ok=$false; $result.uncertain=$true; $result.status='outcome_unknown_do_not_retry'; $result.error='Outcome journal could not be durably recorded; do not retry: '+$_.Exception.Message }
+    }
+  }
+  return [pscustomobject]$result
+}

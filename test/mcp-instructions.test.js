@@ -622,20 +622,7 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
     assert.match(update, /\.\.\/\.\.\/docs\/UEFN-EPIC-UPDATE-RECOVERY\.md/);
   });
 
-  it('setup skill documents session-0 relaunch without silent ONSTART tasks', () => {
-    assert.match(setupSkill, /## 6\. Editor closed/);
-    assert.match(setupSkill, /session 0/);
-    assert.match(setupSkill, /rubber-stamps/);
-    assert.match(setupSkill, /-UseScheduledTask/);
-    assert.match(setupSkill, /client\\relaunch_editor\.ps1/);
-    assert.match(setupSkill, /one-shot/);
-    assert.match(setupSkill, /Unregister-ScheduledTask/);
-    assert.match(setupSkill, /\*\*not\*\* an ONSTART/);
-    assert.match(setupSkill, /Epic-enforced authored \/ import root/);
-    assert.match(setupSkill, /Verse-source convention/);
-    assert.match(setupSkill, /launch_editor/);
-    assert.doesNotMatch(setupSkill, /hydra\\relaunch_editor\.ps1/);
-  });
+
 
   it('registers teleport_player_to_viewport and ensure_editor_keybinds as default tools', () => {
     assert.match(serverJs, /server\.tool\(\s*'teleport_player_to_viewport'/);
@@ -881,11 +868,5 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
     assert.match(read('scripts/smoke.js'), /'launch_editor'/);
   });
 
-  it('relaunch_editor applies Epic MCP Editor Preferences after kill', () => {
-    const ps1 = read('client/relaunch_editor.ps1');
-    assert.match(ps1, /epic-mcp-settings\.js/);
-    assert.match(ps1, /EpicMcpUrl/);
-    assert.match(ps1, /after kill, before start/);
-    assert.match(ps1, /EditorPerProjectUserSettings\.ini/);
-  });
+
 });

@@ -47,7 +47,7 @@ Windows first-run: `irm https://uefnmcp.com/install.ps1 | iex` then one stdio
   it, check `client_status.cuBridge.usable` — a listening `:8766` is not enough.
   `cu_screenshot` returns a shot id (downscaled, default max_edge 1568); pass
   that `shot` with click/move/scroll/drag coords read from the image. After
-  UpdateOnly, re-run `setup.ps1` and relaunch UEFN so `init_unreal` replaces a
+  UpdateOnly, coordinate project setup and a separately authorized normal UEFN restart so `init_unreal` replaces a
   stale v1 bridge.
 - `share_screenshot` (scene toolset) publishes a viewport capture or a local
   `.png` / `.jpg` / `.jpeg` / `.webp` as a public link that anyone with it can
@@ -112,3 +112,5 @@ Hosted stubs (`call_hosted_mcp` `list_skills` / `get_skill('<folder>')`):
 - [skills/uefn-audio/uefn-audio-sync](skills/uefn-audio/uefn-audio-sync/SKILL.md) — audio sync (`get_skill('uefn-audio-sync')`; playbook only)
 - [skills/uefn-audio/uefn-audio-optimize](skills/uefn-audio/uefn-audio-optimize/SKILL.md) — shrink imported audio and measure LUFS (`get_skill('uefn-audio-optimize')`; `optimize_audio`, `measure_audio_loudness`)
 - [skills/uefn-audio/uefn-audio-midi](skills/uefn-audio/uefn-audio-midi/SKILL.md) — audio to MIDI (`get_skill('uefn-audio-midi')`; `audio_to_midi`)
+
+Editor lifecycle: `launch_editor` never force-closes, clears Verse, or retries an uncertain launch. Read `docs/EDITOR-LIFECYCLE-SAFETY.md`; host owner/lead consent and a clean exact editor are required before normal close. An unavailable relay is a refusal, not permission to restart.
