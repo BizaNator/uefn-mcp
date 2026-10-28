@@ -420,7 +420,7 @@ The installer prints the block with your real path; it looks like this (paths fi
 }
 ```
 
-Setup configures Epic's server to auto-start on `http://127.0.0.1:8010/mcp` (Epic's documented default is `http://127.0.0.1:8000/mcp` — that port is a common squat; the editor log can look healthy while every request 500s). Override with `-EpicMcpUrl` (loopback only). Setup and `launch_editor` write `%LOCALAPPDATA%\UnrealEditorFortnite\Saved\Config\WindowsEditor\EditorPerProjectUserSettings.ini` (`bAutoStartServer=True`, `ServerPortNumber`, `ServerUrlPath=/mcp`) so **Editor Preferences → Plugins → Model Context Protocol** matches, including Auto Start Server. `-ModelContextProtocolPort` does not override that INI. `call_epic_mcp` reaches that loopback server as part of the authenticated LAN session (no unauthenticated path). Full playbook: `get_skill('epic-valkyrie-mcp')` via `call_hosted_mcp`.
+Setup configures Epic's server to auto-start on `http://127.0.0.1:8010/mcp` (Epic's documented default is `http://127.0.0.1:8000/mcp` — that port is a common squat; the editor log can look healthy while every request 500s). Override with `-EpicMcpUrl` (loopback only). Setup writes `%LOCALAPPDATA%\UnrealEditorFortnite\Saved\Config\WindowsEditor\EditorPerProjectUserSettings.ini` (`bAutoStartServer=True`, `ServerPortNumber`, `ServerUrlPath=/mcp`) so **Editor Preferences → Plugins → Model Context Protocol** matches, including Auto Start Server. The guarded `launch_editor` / `relaunch_editor.ps1` path requires these settings to be configured already and does not rewrite them. `-ModelContextProtocolPort` does not override that INI. `call_epic_mcp` reaches that loopback server as part of the authenticated LAN session (no unauthenticated path). Full playbook: `get_skill('epic-valkyrie-mcp')` via `call_hosted_mcp`.
 
 `HOSTED_MCP_URL` defaults to `https://uefnmcp.com/mcp`. **Sign in once** on the first `search_hosted_kb` / `call_hosted_mcp` — the system browser opens for Discord/OpenAuth. Loopback redirect is `http://127.0.0.1:<ephemeral-port>/callback`. Optional: set `HOSTED_MCP_KEY` (`uefn_sk_*`) as a CI/override instead of OAuth. Do not paste a key for normal setup.
 
@@ -514,20 +514,27 @@ Remote agents on the LAN: see **LAN mode** above. Over the internet or without L
 alive and the relay simply never armed — those are two different channels (Verse Workflow
 Server `:1962` vs relay `:8765`). That split is the fastest triage signal there is.
 
-The usual cause since Fortnite v42.00: enabling **Project Settings → Beta Access → UEFN MCP
-Toolset** makes Python initialise LATE. The log shows:
+Python can be disabled initially and enabled later in the same editor session. The log
+can show this sequence without a second launch:
 
 ```
 LogPython: Python disabled via CVar 'Engine.Python.IsEnabledByDefault'
 LogPython: Warning: Python enabled via IPythonScriptPlugin::ForceEnablePythonAtRuntime
 ```
 
-Python is disabled at startup and force-enabled afterwards by the Toolsets plugin, and that
-late path runs only Epic's own plugin scripts — the project's `Content/Python/init_unreal.py`
-is never executed. Epic tracks this as **FORT-1143572** and targets a fix for **43.00**.
-`npm run doctor` reports it as `toolsets-startup`. Until then, arm the stack by hand, once
-per launch, in the editor's Output Log with the `Cmd:` dropdown switched to **Python**
-(this arms the relay `:8765` and the computer-use bridge `:8766`):
+This sequence does not establish a missing launch argument or identify the activation
+caller. Where Epic exposes `ValkyrieToolset.ValkyriePythonToolset.EnablePythonInUEFN`,
+the [guarded lifecycle](docs/EDITOR-LIFECYCLE-SAFETY.md) discovers its actual schema and
+makes at most one approved in-session enable call. Project `Content/Python/init_unreal.py`
+may then run; verify it rather than assuming it ran or was skipped. The relay's `ARMED`
+line is emitted after starting its server thread, before socket binding is confirmed.
+Readiness requires the exact editor's listening `:8765` and a functional nonce/PID/project
+relay response; the log line or enable response alone is insufficient. Unknown outcomes
+retain the editor and intent, with no automatic retry or second relaunch.
+
+If project initialization is confirmed missing after Python is enabled, the existing
+manual recovery remains a separate owner-approved action, once in the editor's Output Log
+with the `Cmd:` dropdown switched to **Python** (arms relay `:8765` and CU bridge `:8766`):
 
 ```python
 import runpy; runpy.run_path(r'<Project>\Content\Python\init_unreal.py')
