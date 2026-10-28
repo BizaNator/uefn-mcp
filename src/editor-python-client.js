@@ -80,6 +80,25 @@ export function isGameThreadTimeout(error) {
   return typeof error === 'string' && /game-thread timeout/i.test(error);
 }
 
+/** Normalize a dialog-check result so a bad payload cannot hang the relay call. */
+function dialogPayload(raw) {
+  const dialogs = raw && Array.isArray(raw.dialogs) ? raw.dialogs : [];
+  const check = raw && typeof raw === 'object'
+    ? { ...raw, dialogs }
+    : { checked: false, dialogs: [], error: 'dialog check returned nothing' };
+  if (!raw || typeof raw !== 'object' || !Array.isArray(raw.dialogs)) {
+    check.checked = false;
+    if (!check.error) check.error = 'dialog check returned no dialog list';
+  }
+  let hint;
+  try {
+    hint = formatDialogNote(check);
+  } catch (e) {
+    hint = `Dialog check did not run (${e?.message || 'unknown'}); call get_editor_dialogs.`;
+  }
+  return { dialogs, check, hint };
+}
+
 /**
  * Send Python to the live editor and await its result.
  * Set `RESULT = <value>` in your code to return a value.
@@ -121,25 +140,43 @@ export function runEditorPython(code, {
       Promise.resolve()
         .then(() => dialogCheck())
         .catch((e) => ({ checked: false, dialogs: [], error: e.message }));
-    const timer = setTimeout(async () => {
+    const timer = setTimeout(() => {
       if (done || settling) return;
       settling = true;
-      const [shot, dialogs] = await Promise.all([
-        captureIndependentScreenshot({
-          timeoutMs: screenshotTimeoutMs,
-          transport: screenshotTransport,
-        }),
-        runDialogCheck(),
-      ]);
-      const shotNote = shot.ok
-        ? `Best-effort screenshot captured: ${shot.path}`
-        : `Best-effort screenshot attempt failed (${shot.error}); no artifact saved`;
-      const err = new Error(
-        `Editor relay timed out after ${timeoutMs}ms — is it armed and UEFN open? ${formatDialogNote(dialogs)} ${shotNote}`
-      );
-      err.dialogs = dialogs.dialogs;
-      err.dialogCheck = dialogs;
-      finish(reject, err);
+      void (async () => {
+        let shot = { ok: false, error: 'capture did not run' };
+        let dialogRaw = { checked: false, dialogs: [], error: 'dialog check did not run' };
+        try {
+          const [shotOut, dialogOut] = await Promise.all([
+            captureIndependentScreenshot({
+              timeoutMs: screenshotTimeoutMs,
+              transport: screenshotTransport,
+            }).catch((e) => ({ ok: false, error: e?.message || String(e) })),
+            runDialogCheck(),
+          ]);
+          shot = shotOut && typeof shotOut === 'object' ? shotOut : { ok: false, error: 'capture returned nothing' };
+          dialogRaw = dialogOut;
+        } catch (e) {
+          dialogRaw = { checked: false, dialogs: [], error: e?.message || String(e) };
+        }
+        const { dialogs, check, hint } = dialogPayload(dialogRaw);
+        const shotNote = shot.ok
+          ? `Best-effort screenshot captured: ${shot.path}`
+          : `Best-effort screenshot attempt failed (${shot.error || 'capture failed'}); no artifact saved`;
+        const err = new Error(
+          `Editor relay timed out after ${timeoutMs}ms — is it armed and UEFN open? ${hint} ${shotNote}`
+        );
+        err.dialogs = dialogs;
+        err.dialogCheck = check;
+        finish(reject, err);
+      })().catch((e) => {
+        const err = new Error(
+          `Editor relay timed out after ${timeoutMs}ms — is it armed and UEFN open? Dialog check did not run (${e?.message || 'unknown'}); call get_editor_dialogs.`
+        );
+        err.dialogs = [];
+        err.dialogCheck = { checked: false, dialogs: [], error: e?.message || 'dialog check failed' };
+        finish(reject, err);
+      });
     }, timeoutMs);
     sock.on('connect', () => {
       sock.write(JSON.stringify({ code, timeout: Math.ceil(timeoutMs / 1000) }) + '\n', 'utf8');
@@ -155,10 +192,17 @@ export function runEditorPython(code, {
       if (out && out.ok === false && isGameThreadTimeout(out.error)) {
         settling = true;
         clearTimeout(timer);
-        const dialogs = await runDialogCheck();
-        out.dialogs = dialogs.dialogs;
-        out.dialogCheck = dialogs;
-        out.hint = formatDialogNote(dialogs);
+        try {
+          const dialogRaw = await runDialogCheck();
+          const { dialogs, check, hint } = dialogPayload(dialogRaw);
+          out.dialogs = dialogs;
+          out.dialogCheck = check;
+          out.hint = hint;
+        } catch (e) {
+          out.dialogs = [];
+          out.dialogCheck = { checked: false, dialogs: [], error: e?.message || 'dialog check failed' };
+          out.hint = `Dialog check did not run (${e?.message || 'unknown'}); call get_editor_dialogs.`;
+        }
       }
       finish(resolve, out);
     });

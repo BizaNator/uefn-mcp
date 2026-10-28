@@ -44,6 +44,7 @@ export const COPIED_SKILLS = [
   'uefn-concept-mode/SKILL.md',
   'uefn-multiplayer-state/SKILL.md',
   'uefn-epic-update-troubleshooting/SKILL.md',
+  'uefn-editor-dialogs/SKILL.md',
   'uefn-performance-audit/SKILL.md',
   'uefn-mcp-connectivity/SKILL.md',
   'verse-dependency-audit/SKILL.md',

@@ -8,12 +8,14 @@ import { EventEmitter } from 'events';
 import {
   classifyEditorWindows,
   catalogueEntry,
+  DIALOG_CATALOGUE,
   getEditorDialogs,
   dismissEditorDialog,
   checkDialogsAfterTimeout,
   formatDialogNote,
   runDialogScript,
   panelTitles,
+  asList,
 } from '../src/editor-dialogs.js';
 import { runEditorPython, isGameThreadTimeout } from '../src/editor-python-client.js';
 
@@ -174,6 +176,33 @@ describe('dismissEditorDialog', () => {
     });
   }
 
+  it('tells a progress dialog to wait instead of clicking it', async () => {
+    const { run } = fakeRunner([MAIN, MAP]);
+    const out = await dismissEditorDialog({ title: 'Make Assets Private', run, wait: async () => {} });
+    assert.match(out.error, /still running/);
+    assert.match(out.error, /Wait for it/);
+    assert.doesNotMatch(out.error, /cu_click/);
+  });
+
+  it('treats a scalar closed hwnd from PowerShell 5.1 ConvertTo-Json as closed', async () => {
+    let open = [MAIN, CMD];
+    const run = async ({ close = [] } = {}) => {
+      const closed = close.length ? CMD.hwnd : [];
+      if (close.length) open = open.filter((w) => w.hwnd !== CMD.hwnd);
+      return {
+        ok: true,
+        processes: [{ pid: PID, name: 'UnrealEditorFortnite-Win64-Shipping' }],
+        windows: [...open],
+        raised: [],
+        closed,
+        refused: [],
+      };
+    };
+    const out = await dismissEditorDialog({ title: 'Custom Material Detected', run, wait: async () => {} });
+    assert.equal(out.ok, true);
+    assert.equal(out.closed, true);
+  });
+
   it('action=raise brings even a blocking dialog to the front without answering it', async () => {
     const { run, calls } = fakeRunner([MAIN, VVE]);
     const out = await dismissEditorDialog({ title: 'Verse Validation', action: 'raise', run });
@@ -228,6 +257,31 @@ describe('checkDialogsAfterTimeout / formatDialogNote', () => {
     assert.equal(called, false);
     assert.equal(check.checked, false);
   });
+
+  it('does not throw when the runner returns null or throws', async () => {
+    const missing = await checkDialogsAfterTimeout({ run: async () => null, env: {} });
+    assert.equal(missing.checked, false);
+    assert.deepEqual(missing.dialogs, []);
+    const boom = await checkDialogsAfterTimeout({ run: () => { throw new Error('boom'); }, env: {} });
+    assert.equal(boom.checked, false);
+    assert.match(boom.error, /boom/);
+    assert.match(formatDialogNote(undefined), /did not run/);
+    assert.match(formatDialogNote({ checked: true }), /no editor dialog is open/);
+  });
+
+  it('keeps one unwrapped editor process and window as lists', async () => {
+    assert.deepEqual(asList({ pid: PID }), [{ pid: PID }]);
+    const out = await getEditorDialogs({
+      run: async () => ({
+        ok: true,
+        processes: { pid: PID, name: 'UnrealEditorFortnite-Win64-Shipping' },
+        windows: win(100, 'Unreal Editor for Fortnite'),
+      }),
+    });
+    assert.equal(out.editorRunning, true);
+    assert.equal(out.dialogCount, 0);
+    assert.equal(out.mainWindows.length, 1);
+  });
 });
 
 describe('runDialogScript', () => {
@@ -262,6 +316,34 @@ describe('runDialogScript', () => {
     assert.deepEqual(seen.slice(seen.indexOf('-Raise'), seen.indexOf('-Raise') + 2), ['-Raise', '1,2']);
     assert.deepEqual(seen.slice(seen.indexOf('-Close'), seen.indexOf('-Close') + 2), ['-Close', '3']);
     assert.ok(!seen.includes('-Command'));
+  });
+
+  it('unwraps PowerShell 5.1 one-element JSON values into arrays', async () => {
+    const payload = {
+      ok: true,
+      processes: { pid: 7, name: 'UnrealEditorFortnite-Win64-Shipping' },
+      windows: { hwnd: 1, title: 'Unreal Editor for Fortnite' },
+      raised: 3,
+      closed: 4,
+      refused: { hwnd: 5, reason: 'not a known safe notice' },
+    };
+    const spawnFn = () => {
+      const child = new EventEmitter();
+      child.stdout = new EventEmitter();
+      child.stderr = new EventEmitter();
+      child.kill = () => {};
+      setImmediate(() => {
+        child.stdout.emit('data', Buffer.from(`${JSON.stringify(payload)}\n`));
+        child.emit('close', 0);
+      });
+      return child;
+    };
+    const out = await runDialogScript({ platform: 'win32', spawnFn, repoRoot: '/repo', exists: () => true, env: {} });
+    assert.ok(Array.isArray(out.processes));
+    assert.ok(Array.isArray(out.windows));
+    assert.deepEqual(out.raised, [3]);
+    assert.deepEqual(out.closed, [4]);
+    assert.equal(out.refused[0].reason, 'not a known safe notice');
   });
 });
 
@@ -335,6 +417,26 @@ describe('runEditorPython attaches the dialog check to timeouts', () => {
       server.close();
     }
   });
+
+  it('still settles when the dialog check returns null', async () => {
+    const server = net.createServer();
+    const port = await listen(server);
+    try {
+      await runEditorPython('RESULT = 1', {
+        port,
+        timeoutMs: 200,
+        screenshotTimeoutMs: 50,
+        screenshotTransport: async () => ({ ok: false, error: 'no display' }),
+        dialogCheck: async () => null,
+      });
+      assert.fail('expected timeout');
+    } catch (err) {
+      assert.match(err.message, /Dialog check did not run/);
+      assert.deepEqual(err.dialogs, []);
+    } finally {
+      server.close();
+    }
+  });
 });
 
 describe('server wiring', () => {
@@ -347,5 +449,50 @@ describe('server wiring', () => {
     assert.match(serverJs, /'dismiss_editor_dialog'/);
     // abort path + compile catch + push catch
     assert.ok((serverJs.match(/dialogsForFailure\(/g) || []).length >= 4, 'dialogsForFailure must be wired into abort, compile and push');
+  });
+
+  it('the client skill is a short hosted pointer and parents link the tools', async () => {
+    const { readFileSync } = await import('fs');
+    const read = (rel) => readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8');
+    const skill = read('skills/uefn-editor-dialogs/SKILL.md');
+    assert.ok(skill.split('\n').length < 30);
+    assert.match(skill, /get_skill\('uefn-editor-dialogs'\)/);
+    assert.match(skill, /list_skills/);
+    assert.match(skill, /call_hosted_mcp/);
+    assert.match(skill, /Do not invent parallel flows/);
+    assert.match(skill, /get_editor_dialogs/);
+    assert.match(skill, /dismiss_editor_dialog/);
+    assert.match(skill, /cu_screenshot/);
+    assert.match(skill, /cu_click/);
+    assert.match(skill, /get_verse_errors/);
+    assert.match(skill, /Never answer/);
+    assert.match(skill, /Verse Build Errors/);
+    assert.match(skill, /Verse Validation Errors/);
+    assert.match(skill, /Don't show this again/);
+    assert.match(skill, /UEFN_TIMEOUT_DIALOG_CHECK=0/);
+    assert.match(skill, /UEFN_EDITOR_PANEL_TITLES/);
+    assert.doesNotMatch(skill, /BizaNator|Biloxi|VerseIsland|CityOfBrains|20\d\d-\d\d-\d\d|GameDev/i);
+    assert.equal(read('plugins/uefnmcp/skills/uefn-editor-dialogs/SKILL.md'), skill);
+    for (const rel of ['skills/uefn-mcp-connectivity/SKILL.md', 'skills/uefn-tool-contracts/SKILL.md']) {
+      const parent = read(rel);
+      assert.match(parent, /get_editor_dialogs/);
+      assert.match(parent, /get_skill\('uefn-editor-dialogs'\)/);
+      assert.ok(parent.split('\n').length < 30, rel);
+      assert.equal(read(`plugins/uefnmcp/${rel}`), parent);
+    }
+    const ps1 = read('skills/uefn-editor-dialogs/scripts/editor_dialogs.ps1');
+    assert.match(ps1, /CloseIfSafe/);
+    assert.match(ps1, /"Custom Material Detected"/);
+    const closeFn = ps1.slice(ps1.indexOf('public static string CloseIfSafe'));
+    assert.ok(closeFn.indexOf('string.Equals') > 0);
+    assert.ok(closeFn.indexOf('PostMessage') > closeFn.indexOf('string.Equals'));
+    assert.equal((closeFn.match(/PostMessage\(/g) || []).length, 1);
+    const closable = DIALOG_CATALOGUE.filter((d) => d.close === true);
+    assert.deepEqual(closable.map((d) => d.id), ['custom-material-detected']);
+    assert.equal(closable[0].match.test('Unreal Editor for Fortnite'), false);
+    assert.equal(closable[0].match.test('Example - Unreal Editor for Fortnite'), false);
+    assert.equal(closable[0].match.test('Verse Build Errors'), false);
+    assert.equal(closable[0].match.test('Verse Validation Errors'), false);
+    assert.equal(closable[0].match.test('Save Content'), false);
   });
 });

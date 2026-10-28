@@ -15,8 +15,9 @@
 #
 # -Raise toggles HWND_TOPMOST then HWND_NOTOPMOST so the window lands on top without
 # staying pinned (a background process cannot SetForegroundWindow).
-# -Close posts WM_CLOSE (non-blocking). Only use it on a single-button notice; on a
-# Yes/No or Save dialog closing the window means Cancel.
+# -Close posts WM_CLOSE only when the title is "Custom Material Detected" (the one
+# single-button notice). The main editor window, Verse Build / Validation Errors,
+# Save Content, Make Assets Private, and every other title are refused.
 param(
     [int]$EditorPid = 0,
     [string]$ProcessName = 'UnrealEditorFortnite-Win64-Shipping',
@@ -103,10 +104,21 @@ public static class UefnMcpEditorWindows
         return a && b;
     }
 
-    public static bool Close(long hwnd)
+    // Empty string means WM_CLOSE was posted. Any other string is a refusal.
+    // Title check is here so a caller cannot close the main window or a dialog
+    // the catalogue refuses, even if it passes that hwnd to -Close.
+    public static string CloseIfSafe(long hwnd)
     {
+        var h = new IntPtr(hwnd);
+        if (!IsWindow(h)) return "not a window";
+        var text = new StringBuilder(512);
+        GetWindowText(h, text, text.Capacity);
+        var title = text.ToString().Trim();
+        if (!string.Equals(title, "Custom Material Detected", StringComparison.OrdinalIgnoreCase))
+            return "not a known safe notice";
         // WM_CLOSE, posted so a busy editor cannot block this call.
-        return PostMessage(new IntPtr(hwnd), 0x0010, IntPtr.Zero, IntPtr.Zero);
+        if (!PostMessage(h, 0x0010, IntPtr.Zero, IntPtr.Zero)) return "PostMessage failed";
+        return "";
     }
 }
 '@
@@ -149,11 +161,12 @@ try {
             }
         }
         foreach ($h in (Split-Hwnds $Close)) {
-            if ([UefnMcpEditorWindows]::Owns($pids, $h)) {
-                if ([UefnMcpEditorWindows]::Close($h)) { $out.closed += $h }
-                else { $out.refused += [ordered]@{ hwnd = $h; reason = 'PostMessage failed' } }
-            } else {
+            if (-not [UefnMcpEditorWindows]::Owns($pids, $h)) {
                 $out.refused += [ordered]@{ hwnd = $h; reason = 'not an editor window' }
+            } else {
+                $reason = [UefnMcpEditorWindows]::CloseIfSafe($h)
+                if ($reason -eq '') { $out.closed += $h }
+                else { $out.refused += [ordered]@{ hwnd = $h; reason = $reason } }
             }
         }
 

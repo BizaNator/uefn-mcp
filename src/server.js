@@ -6,7 +6,7 @@ import { checkVerseFileBudget, DEFAULT_VERSE_FILE_BUDGET } from './verse-file-bu
 import { watchBuild } from './build-watcher.js';
 import { VerseWorkflowClient } from './verse-workflow-client.js';
 import { runEditorPython } from './editor-python-client.js';
-import { getEditorDialogs, dismissEditorDialog, checkDialogsAfterTimeout, formatDialogNote } from './editor-dialogs.js';
+import { getEditorDialogs, dismissEditorDialog, checkDialogsAfterTimeout, formatDialogNote, asList } from './editor-dialogs.js';
 import { takeScreenshot } from './screenshot.js';
 import {
   shareScreenshot,
@@ -168,8 +168,13 @@ async function forceSaveBeforeVerseWorkflow({ timeoutMs = FORCE_SAVE_BEFORE_VERS
 // Detected, Save Content, Verse Build / Validation Errors). Reuse the check a
 // relay timeout already ran; otherwise list the editor's dialogs now.
 async function dialogsForFailure(preSave) {
-  const check = preSave?.dialogCheck || await checkDialogsAfterTimeout();
-  return { dialogs: check.dialogs, dialogHint: formatDialogNote(check) };
+  try {
+    const check = preSave?.dialogCheck || await checkDialogsAfterTimeout();
+    return { dialogs: asList(check?.dialogs), dialogHint: formatDialogNote(check) };
+  } catch (err) {
+    const check = { checked: false, dialogs: [], error: err?.message || 'dialog check failed' };
+    return { dialogs: [], dialogHint: formatDialogNote(check) };
+  }
 }
 
 async function abortVerseWorkflow(kind, preSave) {
@@ -652,7 +657,7 @@ server.tool(
 // Tool: push_verse_changes (NATIVE "Push Verse Changes" hot-reload)
 server.tool(
   'push_verse_changes',
-  'Push Verse changes into the running UEFN session (the "Push Verse Changes" hot-reload) via the editor Verse Workflow Server — natively, no vscode-mcp. ALWAYS force-saves dirty map+content packages first (no dialog) so UEFN cannot pop "Select Content to Save" and block the editor; aborts instead of pushing if that save does not finish. Requires UEFN open with the project loaded.',
+  'Push Verse changes into the running UEFN session (the "Push Verse Changes" hot-reload) via the editor Verse Workflow Server — natively, no vscode-mcp. ALWAYS force-saves dirty map+content packages first (no dialog) so UEFN cannot pop "Select Content to Save" and block the editor; aborts instead of pushing if that save does not finish. On a failed save or a push error it lists any open editor dialog (`dialogs`, `dialogHint`; see get_editor_dialogs). Requires UEFN open with the project loaded.',
   {
     verseOnly: z.boolean().optional().describe('Push only Verse changes (default true)'),
   },
@@ -1658,7 +1663,7 @@ server.tool(
 // Tool: dismiss_editor_dialog (MUTATING for action=ok on known safe notices only)
 server.tool(
   'dismiss_editor_dialog',
-  'CLIENT. Answer one open UEFN editor dialog by title (or hwnd). action="ok" closes a known single-button notice (Custom Material Detected) with WM_CLOSE, same as OK, and verifies it is gone; it cannot tick "Don\'t show this again" (use cu_click for that). action="raise" only brings the dialog to the front for cu_screenshot. Never answers Verse Validation Errors or Verse Build Errors (Continue or save there can corrupt Verse devices): returns them as blocking with guidance. Save Content and unknown dialogs are refused too: read them with cu_screenshot and answer with cu_click. Skill: uefn-editor-dialogs.',
+  'CLIENT. Answer one open UEFN editor dialog by title (or hwnd). action="ok" closes a known single-button notice (Custom Material Detected) with WM_CLOSE, same as OK, and verifies it is gone; it cannot tick "Don\'t show this again" (use cu_click for that). action="raise" only brings the dialog to the front for cu_screenshot. Never answers Verse Validation Errors or Verse Build Errors (Continue or save there can corrupt Verse devices): returns them as blocking with guidance. Save Content, Make Assets Private (wait), and unknown dialogs are refused too: read them with cu_screenshot and answer with cu_click, except a progress dialog, which you wait out. Never posts WM_CLOSE to the main editor window. Skill: uefn-editor-dialogs.',
   {
     title: z.string().optional().describe('Dialog title, exact or substring (case-insensitive), as listed by get_editor_dialogs'),
     hwnd: z.number().int().optional().describe('Window handle from get_editor_dialogs (wins over title)'),

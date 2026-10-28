@@ -108,6 +108,18 @@ export function scriptPath(repoRoot) {
   return join(repoRoot, ...SCRIPT_REL.split('/'));
 }
 
+/**
+ * Windows PowerShell 5.1 ConvertTo-Json unwraps a one-element array into a
+ * scalar. A single editor process or window would otherwise make `.length`
+ * and `.map` throw, or report that the editor is not running.
+ */
+export function asList(value) {
+  if (value == null || value === '') return [];
+  if (Array.isArray(value)) return value;
+  if (typeof value === 'object' || typeof value === 'number' || typeof value === 'bigint') return [value];
+  return [];
+}
+
 export function panelTitles(env = process.env) {
   const extra = String(env.UEFN_EDITOR_PANEL_TITLES || '')
     .split(',')
@@ -146,7 +158,7 @@ export function classifyEditorWindows(windows, { panels = panelTitles() } = {}) 
   const main = [];
   const panelWins = [];
   const dialogs = [];
-  for (const w of windows || []) {
+  for (const w of asList(windows)) {
     const title = String(w?.title ?? '');
     if (isMainWindowTitle(title)) main.push(w);
     else if (panelSet.has(title)) panelWins.push(w);
@@ -208,7 +220,7 @@ export function runDialogScript({
       const text = decodePowerShellOutput(Buffer.concat(out)).trim();
       const line = text.split(/\r?\n/).filter(Boolean).pop() || '';
       try {
-        finish(JSON.parse(line));
+        finish(normalizeScriptResult(JSON.parse(line)));
       } catch {
         const stderr = decodePowerShellOutput(Buffer.concat(errOut)).trim();
         finish({ ok: false, error: `editor_dialogs.ps1 exited ${code}: ${(stderr || text || 'no output').slice(0, 500)}` });
@@ -217,12 +229,23 @@ export function runDialogScript({
   });
 }
 
+function normalizeScriptResult(parsed) {
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return { ok: false, error: 'dialog script returned no object' };
+  }
+  for (const key of ['processes', 'windows', 'raised', 'closed', 'refused']) {
+    if (key in parsed) parsed[key] = asList(parsed[key]);
+  }
+  return parsed;
+}
+
 function summarize(raw, extra = {}) {
-  const { main, panels, dialogs } = classifyEditorWindows(raw.windows || []);
-  const processes = raw.processes || [];
+  const src = raw && typeof raw === 'object' ? raw : { ok: false, error: 'dialog check returned nothing' };
+  const { main, panels, dialogs } = classifyEditorWindows(src.windows);
+  const processes = asList(src.processes);
   const blocking = dialogs.filter((d) => d.blocking);
   const out = {
-    ok: raw.ok !== false,
+    ok: src.ok !== false,
     editorRunning: processes.length > 0,
     processes,
     dialogCount: dialogs.length,
@@ -232,8 +255,8 @@ function summarize(raw, extra = {}) {
     panels: panels.map((w) => ({ hwnd: w.hwnd, title: w.title })),
     ...extra,
   };
-  if (raw.error) out.error = raw.error;
-  if (raw.unsupported) out.unsupported = true;
+  if (src.error) out.error = src.error;
+  if (src.unsupported) out.unsupported = true;
   // A modal disables its owner window; a disabled main window with no listed
   // dialog means a modal we could not see (for example a non-visible owner).
   if (main.some((w) => w.enabled === false) && dialogs.length === 0) {
@@ -262,14 +285,17 @@ function hintFor(r) {
 /** get_editor_dialogs. `raise` brings every dialog to the front for cu_screenshot. */
 export async function getEditorDialogs({ raise = false, pid, run = runDialogScript, timeoutMs } = {}) {
   const first = await run({ pid, timeoutMs });
-  if (!raise || first.ok === false) return summarize(first);
-  const { dialogs } = classifyEditorWindows(first.windows || []);
+  if (!first || typeof first !== 'object' || !raise || first.ok === false) {
+    return summarize(first || { ok: false, error: 'dialog check returned nothing' });
+  }
+  const { dialogs } = classifyEditorWindows(first.windows);
   if (dialogs.length === 0) return summarize(first, { raised: [] });
   const second = await run({ pid, timeoutMs, raise: dialogs.map((d) => d.hwnd) });
-  return summarize(second.ok === false ? first : second, {
-    raised: second.raised || [],
-    ...(second.refused?.length ? { refused: second.refused } : {}),
-    ...(second.ok === false ? { raiseError: second.error } : {}),
+  const raisedFrom = second && typeof second === 'object' ? second : { ok: false, error: 'dialog check returned nothing' };
+  return summarize(raisedFrom.ok === false ? first : raisedFrom, {
+    raised: asList(raisedFrom.raised),
+    ...(asList(raisedFrom.refused).length ? { refused: asList(raisedFrom.refused) } : {}),
+    ...(raisedFrom.ok === false ? { raiseError: raisedFrom.error } : {}),
   });
 }
 
@@ -302,8 +328,10 @@ export async function dismissEditorDialog({
     return { ok: false, error: 'title or hwnd is required' };
   }
   const first = await run({ pid });
-  if (first.ok === false) return { ok: false, error: first.error, unsupported: first.unsupported };
-  const { dialogs } = classifyEditorWindows(first.windows || []);
+  if (!first || typeof first !== 'object' || first.ok === false) {
+    return { ok: false, error: first?.error || 'dialog check returned nothing', unsupported: first?.unsupported };
+  }
+  const { dialogs } = classifyEditorWindows(first.windows);
   const target = findDialog(dialogs, { title, hwnd });
   if (!target) {
     return {
@@ -316,8 +344,8 @@ export async function dismissEditorDialog({
 
   if (action === 'raise') {
     const r = await run({ pid, raise: [target.hwnd] });
-    const raised = (r.raised || []).map(Number).includes(Number(target.hwnd));
-    return { ok: raised, raised, ...base, ...(raised ? {} : { error: r.error || 'raise failed', refused: r.refused }) };
+    const raised = asList(r?.raised).map(Number).includes(Number(target.hwnd));
+    return { ok: raised, raised, ...base, ...(raised ? {} : { error: r?.error || 'raise failed', refused: asList(r?.refused) }) };
   }
 
   if (target.blocking) {
@@ -330,22 +358,30 @@ export async function dismissEditorDialog({
     };
   }
   if (!target.autoDismiss) {
+    const progress = target.severity === 'progress';
     return {
       ok: false,
       refused: true,
       ...base,
-      error: `"${target.title}" needs a decision, so it is not auto-answered. ${target.action} ` +
-        'Raise it (action="raise"), read it with cu_screenshot, then answer with cu_click.',
+      error: progress
+        ? `"${target.title}" is still running, so it is not auto-answered. ${target.action}`
+        : `"${target.title}" needs a decision, so it is not auto-answered. ${target.action} ` +
+          'Raise it (action="raise"), read it with cu_screenshot, then answer with cu_click.',
     };
   }
 
   const closedRun = await run({ pid, close: [target.hwnd] });
-  if (!(closedRun.closed || []).map(Number).includes(Number(target.hwnd))) {
-    return { ok: false, ...base, error: closedRun.error || 'WM_CLOSE was not posted', refused: closedRun.refused };
+  if (!asList(closedRun?.closed).map(Number).includes(Number(target.hwnd))) {
+    return {
+      ok: false,
+      ...base,
+      error: closedRun?.error || 'WM_CLOSE was not posted',
+      refused: asList(closedRun?.refused),
+    };
   }
   await wait(verifyDelayMs);
   const after = await run({ pid });
-  const stillOpen = (after.windows || []).some((w) => Number(w.hwnd) === Number(target.hwnd));
+  const stillOpen = asList(after?.windows).some((w) => Number(w.hwnd) === Number(target.hwnd));
   if (stillOpen) {
     return {
       ok: false,
@@ -354,7 +390,7 @@ export async function dismissEditorDialog({
       error: `"${target.title}" is still open after WM_CLOSE. Raise it, cu_screenshot, and press its button with cu_click.`,
     };
   }
-  const remaining = classifyEditorWindows(after.windows || []).dialogs;
+  const remaining = classifyEditorWindows(after?.windows).dialogs;
   return {
     ok: true,
     closed: true,
@@ -386,39 +422,51 @@ export async function checkDialogsAfterTimeout({
   if (/^(0|false|off|no)$/i.test(String(env.UEFN_TIMEOUT_DIALOG_CHECK || ''))) {
     return { checked: false, dialogs: [], error: 'disabled by UEFN_TIMEOUT_DIALOG_CHECK' };
   }
-  const raw = await withHardTimeout(
-    Promise.resolve().then(() => run({ timeoutMs })).catch((e) => ({ ok: false, error: e.message })),
-    timeoutMs + 250,
-    { ok: false, error: 'dialog check timed out' }
-  );
-  if (raw.ok === false) return { checked: false, dialogs: [], error: raw.error || 'dialog check failed' };
-  const { dialogs } = classifyEditorWindows(raw.windows || []);
-  return {
-    checked: true,
-    editorRunning: (raw.processes || []).length > 0,
-    dialogs: dialogs.map((d) => ({
-      hwnd: d.hwnd,
-      title: d.title,
-      id: d.id,
-      severity: d.severity,
-      blocking: d.blocking,
-      autoDismiss: d.autoDismiss,
-      action: d.action,
-      rect: d.rect,
-    })),
-  };
+  const ms = Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : 6_000;
+  try {
+    const raw = await withHardTimeout(
+      Promise.resolve().then(() => run({ timeoutMs: ms })).catch((e) => ({ ok: false, error: e?.message || String(e) })),
+      ms + 250,
+      { ok: false, error: 'dialog check timed out' }
+    );
+    if (!raw || typeof raw !== 'object' || raw.ok === false) {
+      return { checked: false, dialogs: [], error: raw?.error || 'dialog check failed' };
+    }
+    const { dialogs } = classifyEditorWindows(raw.windows);
+    return {
+      checked: true,
+      editorRunning: asList(raw.processes).length > 0,
+      dialogs: dialogs.map((d) => ({
+        hwnd: d.hwnd,
+        title: d.title,
+        id: d.id,
+        severity: d.severity,
+        blocking: d.blocking,
+        autoDismiss: d.autoDismiss,
+        action: d.action,
+        rect: d.rect,
+      })),
+    };
+  } catch (e) {
+    return { checked: false, dialogs: [], error: e?.message || 'dialog check failed' };
+  }
 }
 
-/** One sentence for an error message, from checkDialogsAfterTimeout's result. */
+/** One sentence for an error message, from checkDialogsAfterTimeout's result. Never throws. */
 export function formatDialogNote(check) {
-  if (!check || !check.checked) {
-    return `Dialog check did not run (${check?.error || 'unknown'}); call get_editor_dialogs.`;
+  try {
+    if (!check || check.checked !== true) {
+      return `Dialog check did not run (${check?.error || 'unknown'}); call get_editor_dialogs.`;
+    }
+    if (check.editorRunning === false) return 'Dialog check: no editor process is running.';
+    const dialogs = asList(check.dialogs).filter((d) => d && typeof d === 'object');
+    if (dialogs.length === 0) {
+      return 'Dialog check: no editor dialog is open (not a modal stall; the call may still be running).';
+    }
+    const parts = dialogs.map((d) => `"${d.title || '(untitled)'}" [${d.id || 'unknown'}${d.blocking ? ', BLOCKING' : ''}]: ${d.action || 'see get_editor_dialogs'}`);
+    return `Open editor dialog(s) are blocking the game thread: ${parts.join(' | ')} ` +
+      'Use get_editor_dialogs raise=true then cu_screenshot to see them; dismiss_editor_dialog answers only the safe ones.';
+  } catch (e) {
+    return `Dialog check did not run (${e?.message || 'unknown'}); call get_editor_dialogs.`;
   }
-  if (check.editorRunning === false) return 'Dialog check: no editor process is running.';
-  if (check.dialogs.length === 0) {
-    return 'Dialog check: no editor dialog is open (not a modal stall; the call may still be running).';
-  }
-  const parts = check.dialogs.map((d) => `"${d.title || '(untitled)'}" [${d.id}${d.blocking ? ', BLOCKING' : ''}]: ${d.action}`);
-  return `Open editor dialog(s) are blocking the game thread: ${parts.join(' | ')} ` +
-    'Use get_editor_dialogs raise=true then cu_screenshot to see them; dismiss_editor_dialog answers only the safe ones.';
 }

@@ -17,4 +17,6 @@ Launch Session rejected with `candidate_handler_too_many_staged_files` → `chec
 
 Fortnite pak icons → `enable_toolset('scene')` then `extract_pak_icons`. It writes PNGs locally (`out`, `UEFNMCP_PAK_OUT`, or `<island>/.uefn-mcp/pak-extract/<class>`). `dry_run` and the local extract need `UEFNMCP_PAK_EXTRACTOR` (build from the AssetExtractor project; `docs/PAK-EXTRACTOR.md`). `dry_run` lists planned paths and writes nothing. `upload=true` is optional, POSTs `/mcp-api/pak-extract/<class>/<slug>` (PNG at most 4 MB), and is not required for a local extract.
 
+Relay game-thread timeout, or the editor seems hung → `get_editor_dialogs` (ui toolset). `dismiss_editor_dialog` only for a known safe notice; Verse Build / Validation Errors are never answered. Catalogue: `get_skill('uefn-editor-dialogs')`.
+
 Project identity comes from the open `.uefnproject` (see `get_project_info.project_identity`); never type a project name. Studio/project skills: `studio_skill_*` / `studio_rules_*` via `call_hosted_mcp`.
