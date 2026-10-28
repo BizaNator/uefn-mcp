@@ -27,7 +27,17 @@
 
 import { runEditorPython } from './editor-python-client.js';
 
-const VERSE_WRAPPER_PREFIX = '/CreativeCoreDevices/_Verse.';
+// Native Creative device wrapper classes (the type of a device @editable).
+// Epic ships them from /CreativeCoreDevices/ and from one /CRD_<Name>/ game
+// feature plugin per device family, e.g. /CRD_Switch/_Verse.switch_device.
+// Wrapper names are snake_case identifiers; project Verse classes under
+// /<Project>/_Verse. use hyphenated paths and never match.
+export const NATIVE_WRAPPER_CLASS_PATTERN = '^/(?:CreativeCoreDevices|CRD_[A-Za-z0-9_]+)/_Verse\\.[A-Za-z_][A-Za-z0-9_]*$';
+const NATIVE_WRAPPER_CLASS_RE = new RegExp(NATIVE_WRAPPER_CLASS_PATTERN);
+
+export function isNativeDeviceWrapperClass(classPath) {
+  return typeof classPath === 'string' && NATIVE_WRAPPER_CLASS_RE.test(classPath);
+}
 
 /**
  * Resolve a Verse @editable reference without assuming every type has savedActor.
@@ -51,7 +61,7 @@ export function buildInspectVerseEditableReference({ deviceLabel = null, deviceP
 reference_path = wrapper.get_path_name()
 if reference_path != props[FIELD]['refPath']:
     raise Exception('Resolved editable reference path differs from its reported refPath')
-native_wrapper = wrapper_class.startswith(${JSON.stringify(VERSE_WRAPPER_PREFIX)})
+native_wrapper = re.match(${JSON.stringify(NATIVE_WRAPPER_CLASS_PATTERN)}, wrapper_class) is not None
 current = None
 outer_actor = None
 outer_chain = []
@@ -146,8 +156,27 @@ export async function bindVerseEditableReference({
   if (!field) throw new Error('field is required (camelCase @editable name)');
   if (!deviceLabel && !devicePath) throw new Error('one of deviceLabel or devicePath is required');
   if (!targetLabel && !targetPath) throw new Error('one of targetLabel or targetPath is required');
+  const code = buildBindVerseEditableReference({
+    deviceLabel, devicePath, field, targetLabel, targetPath,
+    expectedWrapperClass, expectedTargetClass, save, force, dryRun,
+  });
+  return unwrap(await runEditorPython(code, { timeoutMs }));
+}
 
-  const code = pythonPreamble({ deviceLabel, devicePath, field }) + `
+/** Python source for bindVerseEditableReference (exported for offline tests). */
+export function buildBindVerseEditableReference({
+  deviceLabel = null,
+  devicePath = null,
+  field,
+  targetLabel = null,
+  targetPath = null,
+  expectedWrapperClass = null,
+  expectedTargetClass = null,
+  save = true,
+  force = false,
+  dryRun = false,
+} = {}) {
+  return pythonPreamble({ deviceLabel, devicePath, field }) + `
 EXPECTED_CLASS        = ${expectedWrapperClass ? JSON.stringify(expectedWrapperClass) : 'None'}
 EXPECTED_TARGET_CLASS = ${expectedTargetClass ? JSON.stringify(expectedTargetClass) : 'None'}
 TARGET_LABEL   = ${targetLabel ? JSON.stringify(targetLabel) : 'None'}
@@ -188,8 +217,8 @@ def is_of_class(obj, class_path):
     return bool(fn(obj, expected_cls))
 
 # --- 2. wrapper type validation -------------------------------------------------
-if not wrapper_class.startswith(${JSON.stringify(VERSE_WRAPPER_PREFIX)}):
-    raise Exception('Wrapper class %s is not a Verse device wrapper - refusing to write' % wrapper_class)
+if re.match(${JSON.stringify(NATIVE_WRAPPER_CLASS_PATTERN)}, wrapper_class) is None:
+    raise Exception('Wrapper class %s is not a native Creative device wrapper (/CreativeCoreDevices/_Verse.* or /CRD_*/_Verse.*) - refusing to write' % wrapper_class)
 if EXPECTED_CLASS and wrapper_class != EXPECTED_CLASS:
     raise Exception('Wrapper class mismatch: field is %s but caller expected %s' % (wrapper_class, EXPECTED_CLASS))
 
@@ -296,7 +325,6 @@ RESULT = {
   'scope': scope,
 }
 `;
-  return unwrap(await runEditorPython(code, { timeoutMs }));
 }
 
 // ---------------------------------------------------------------------------
@@ -306,7 +334,7 @@ function bool(v) { return v ? 'True' : 'False'; }
 /** Shared discovery: resolve device, get the wrapper subobject, read current binding. */
 function pythonPreamble({ deviceLabel, devicePath, field }, { readSavedActor = true } = {}) {
   return `
-import json, unreal
+import json, re, unreal
 FIELD = ${JSON.stringify(field)}
 DEVICE_LABEL = ${deviceLabel ? JSON.stringify(deviceLabel) : 'None'}
 DEVICE_PATH  = ${devicePath ? JSON.stringify(devicePath) : 'None'}
