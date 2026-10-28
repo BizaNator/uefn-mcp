@@ -17,4 +17,6 @@ Hosted tools ride on this same stdio process: `call_hosted_mcp` with `tool` `lis
 
 Siblings: `get_skill('uefn-itemization')` (SG custom items Beta v40.20), `get_skill('uefn-custom-weapons')` (v41 Weapon Templates / Armory). UI / player-state hops: `get_skill('UI')`, `get_skill('uefn-multiplayer-state')`.
 
+Paid consumable recovery across full server termination (forum 2845808; no receipt, idempotency key, or atomic consume-and-persist API; do not invent one): `get_skill('uefn-multiplayer-state')`.
+
 Not `uefn-vcol-items` — that is MASK vertex-color CreativeProp convert.

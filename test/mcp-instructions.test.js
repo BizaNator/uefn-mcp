@@ -622,6 +622,78 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
     assert.match(update, /\.\.\/\.\.\/docs\/UEFN-EPIC-UPDATE-RECOVERY\.md/);
   });
 
+  it('2026-10-28 intake pointers stay short and generic', () => {
+    const machines = /\b(EROS|HYDRA|BRAINZ)\b/;
+    const p4 = read('skills/uefn-p4/SKILL.md');
+    assert.match(p4, /0xC000009C/);
+    assert.match(p4, /0xc0000006/);
+    assert.match(p4, /Failed reading from packstore file/);
+    assert.match(p4, /STATUS_DEVICE_DATA_ERROR/);
+    assert.match(p4, /chkdsk \/r/);
+    assert.match(p4, /\.lore\.backup/);
+    assert.match(p4, /human-gated/);
+    assert.match(p4, /get_skill\('uefn-p4'\)/);
+    assert.doesNotMatch(p4, /Remove-Item|rm -rf|unlink/);
+    assert.ok(p4.split('\n').length < 30);
+
+    const pitfalls = read('skills/uefn-verse-pitfalls/SKILL.md');
+    assert.match(pitfalls, /Cook\/size GFS → `get_skill\('uefn-performance-audit'\)`/);
+    assert.doesNotMatch(pitfalls, /gamefeatureset_unavailable/);
+    assert.doesNotMatch(pitfalls, /delmargfs/);
+    assert.doesNotMatch(pitfalls, /FailedToGenerateContentPackage/);
+    assert.match(pitfalls, /get_skill\('uefn-verse-pitfalls'\)/);
+    assert.ok(pitfalls.split('\n').length < 30);
+
+    const perf = read('skills/uefn-performance-audit/SKILL.md');
+    assert.match(perf, /gamefeatureset_unavailable/);
+    assert.match(perf, /ContentBeaconV2\.FailedToGenerateContentPackage/);
+    assert.match(perf, /delmargfs/);
+    assert.match(perf, /no client remediation/i);
+    assert.match(perf, /Do not invent a migrate or reset/);
+    assert.match(perf, /get_skill\('uefn-performance-audit'\)/);
+    assert.doesNotMatch(perf, /uefn-verse-pitfalls/);
+    assert.ok(perf.split('\n').length < 30);
+
+    const mp = read('skills/uefn-multiplayer-state/SKILL.md');
+    assert.match(mp, /no receipt, idempotency key, or atomic consume-and-persist API/);
+    assert.match(mp, /Do not invent one/);
+    assert.match(mp, /2845808/);
+    assert.match(mp, /get_skill\('uefn-multiplayer-state'\)/);
+    assert.doesNotMatch(mp, /ConsumeEntitlement/);
+    assert.ok(mp.split('\n').length < 30);
+
+    for (const rel of ['skills/uefn-inventory/SKILL.md', 'skills/uefn-itemization/SKILL.md']) {
+      const text = read(rel);
+      assert.match(text, /get_skill\('uefn-multiplayer-state'\)/);
+      assert.match(text, /no receipt, idempotency key, or atomic consume-and-persist API/);
+      assert.doesNotMatch(text, /ConsumeEntitlement/);
+    }
+
+    const contracts = read('skills/uefn-tool-contracts/SKILL.md');
+    assert.match(contracts, /place_prop/);
+    assert.match(contracts, /raw StaticMesh is refused/);
+    assert.match(contracts, /does not create materials, UMG, meshes, textures, Niagara, or imported files/);
+    assert.match(contracts, /2743365/);
+    assert.doesNotMatch(contracts, /create_asset|import_asset/);
+
+    for (const text of [p4, pitfalls, perf, mp, contracts]) {
+      assert.doesNotMatch(text, machines);
+      assert.doesNotMatch(text, /8731-2682-3263/);
+      assert.doesNotMatch(text, /475ff691/);
+    }
+    for (const rel of [
+      'uefn-p4/SKILL.md',
+      'uefn-verse-pitfalls/SKILL.md',
+      'uefn-performance-audit/SKILL.md',
+      'uefn-multiplayer-state/SKILL.md',
+      'uefn-inventory/SKILL.md',
+      'uefn-itemization/SKILL.md',
+      'uefn-tool-contracts/SKILL.md',
+    ]) {
+      assert.equal(read(`plugins/uefnmcp/skills/${rel}`), read(`skills/${rel}`), rel);
+    }
+  });
+
 
 
   it('registers teleport_player_to_viewport and ensure_editor_keybinds as default tools', () => {
