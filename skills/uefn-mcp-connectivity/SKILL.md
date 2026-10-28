@@ -1,6 +1,6 @@
 ---
 name: uefn-mcp-connectivity
-description: Load FIRST when anything is not connecting — install, setup, update, a dead Python relay or computer-use bridge, a LAN or Tailscale agent refused, Epic's UEFN MCP not answering, a client sign-in, or panels not rendering. Playbook is hosted get_skill('uefn-mcp-connectivity') with children uefn-mcp-install, uefn-mcp-clients, uefn-mcp-network.
+description: Load FIRST when anything is not connecting — install, setup, update, a dead Python relay or computer-use bridge, a relay game-thread timeout, the editor seems hung, a LAN or Tailscale agent refused, Epic's UEFN MCP not answering, a client sign-in, or panels not rendering. Playbook is hosted get_skill('uefn-mcp-connectivity') with children uefn-mcp-install, uefn-mcp-clients, uefn-mcp-network.
 ---
 
 # uefn-mcp connectivity and troubleshooting
@@ -18,5 +18,7 @@ Hosted tools ride on this same stdio process: `call_hosted_mcp` with `tool` `lis
 **`:8765` dead but `:1962` alive on UEFN 42.x with UEFN MCP Toolsets on:** Epic FORT-1143572 skips the project's `init_unreal.py` (fix targeted for 43.00). doctor says `toolsets-startup`; the per-launch workaround is in [uefn-mcp-setup](../uefn-mcp-setup/SKILL.md) section 6.
 
 **Which tool for which job:** `get_skill('uefn-tool-contracts')`.
+
+**Relay game-thread timeout, or the editor seems hung:** `get_editor_dialogs` (ui), then `get_skill('uefn-editor-dialogs')`. Never Continue or save on Verse Build / Validation Errors.
 
 **UEFN crashes ~1 s after a SUCCESS `BuildAll` sent through Epic's MCP:** Epic FORT-1174293 (Closed as Fixed Oct 21, 2026; update UEFN first), not a compile or connection failure. Details: `get_skill('epic-valkyrie-mcp')`.

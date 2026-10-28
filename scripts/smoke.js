@@ -134,6 +134,8 @@ const EXPECTED_TOOLS = [
   'cu_hotkey',
   'cu_scroll',
   'cu_drag',
+  'get_editor_dialogs',
+  'dismiss_editor_dialog',
   'session_control',
   'teleport_player_to_viewport',
   'ensure_editor_keybinds',

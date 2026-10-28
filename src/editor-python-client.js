@@ -10,6 +10,7 @@
 import net from 'net';
 import { execFile } from 'child_process';
 import { CONFIG } from './config.js';
+import { checkDialogsAfterTimeout, formatDialogNote } from './editor-dialogs.js';
 
 const HOST = process.env.UEFN_RELAY_HOST || '127.0.0.1';
 const PORT = Number(process.env.UEFN_RELAY_PORT) || 8765;
@@ -74,6 +75,30 @@ export async function captureIndependentScreenshot({
     : { attempted: true, ok: false, path: targetPath, error: outcome.error || 'capture failed' };
 }
 
+/** The relay's reply when its game-thread wait expired (uefn_pyrelay.py). */
+export function isGameThreadTimeout(error) {
+  return typeof error === 'string' && /game-thread timeout/i.test(error);
+}
+
+/** Normalize a dialog-check result so a bad payload cannot hang the relay call. */
+function dialogPayload(raw) {
+  const dialogs = raw && Array.isArray(raw.dialogs) ? raw.dialogs : [];
+  const check = raw && typeof raw === 'object'
+    ? { ...raw, dialogs }
+    : { checked: false, dialogs: [], error: 'dialog check returned nothing' };
+  if (!raw || typeof raw !== 'object' || !Array.isArray(raw.dialogs)) {
+    check.checked = false;
+    if (!check.error) check.error = 'dialog check returned no dialog list';
+  }
+  let hint;
+  try {
+    hint = formatDialogNote(check);
+  } catch (e) {
+    hint = `Dialog check did not run (${e?.message || 'unknown'}); call get_editor_dialogs.`;
+  }
+  return { dialogs, check, hint };
+}
+
 /**
  * Send Python to the live editor and await its result.
  * Set `RESULT = <value>` in your code to return a value.
@@ -84,6 +109,12 @@ export async function captureIndependentScreenshot({
  * tell a modal-dialog stall from a genuine editor/RPC deadlock. Capture is
  * awaited (bounded by screenshotTimeoutMs) so the reported outcome is always
  * truthful — "captured" is only reported after observed success.
+ *
+ * Every timeout (this client's timer, or the relay's own "game-thread
+ * timeout" reply) also lists the editor's open dialog windows (see
+ * editor-dialogs.js). Most relay timeouts are an unseen modal. The client
+ * timeout error carries them as `err.dialogs`; a relay timeout reply gets
+ * `dialogs` and `hint` fields.
  */
 export function runEditorPython(code, {
   timeoutMs = 30_000,
@@ -91,11 +122,13 @@ export function runEditorPython(code, {
   port = PORT,
   screenshotTransport,
   screenshotTimeoutMs,
+  dialogCheck = checkDialogsAfterTimeout,
 } = {}) {
   return new Promise((resolve, reject) => {
     const sock = net.createConnection(port, host);
     let buf = '';
     let done = false;
+    let settling = false;
     const finish = (fn, arg) => {
       if (done) return;
       done = true;
@@ -103,32 +136,82 @@ export function runEditorPython(code, {
       try { sock.destroy(); } catch { /* ignore */ }
       fn(arg);
     };
-    const timer = setTimeout(async () => {
-      const shot = await captureIndependentScreenshot({
-        timeoutMs: screenshotTimeoutMs,
-        transport: screenshotTransport,
+    const runDialogCheck = () =>
+      Promise.resolve()
+        .then(() => dialogCheck())
+        .catch((e) => ({ checked: false, dialogs: [], error: e.message }));
+    const timer = setTimeout(() => {
+      if (done || settling) return;
+      settling = true;
+      void (async () => {
+        let shot = { ok: false, error: 'capture did not run' };
+        let dialogRaw = { checked: false, dialogs: [], error: 'dialog check did not run' };
+        try {
+          const [shotOut, dialogOut] = await Promise.all([
+            captureIndependentScreenshot({
+              timeoutMs: screenshotTimeoutMs,
+              transport: screenshotTransport,
+            }).catch((e) => ({ ok: false, error: e?.message || String(e) })),
+            runDialogCheck(),
+          ]);
+          shot = shotOut && typeof shotOut === 'object' ? shotOut : { ok: false, error: 'capture returned nothing' };
+          dialogRaw = dialogOut;
+        } catch (e) {
+          dialogRaw = { checked: false, dialogs: [], error: e?.message || String(e) };
+        }
+        const { dialogs, check, hint } = dialogPayload(dialogRaw);
+        const shotNote = shot.ok
+          ? `Best-effort screenshot captured: ${shot.path}`
+          : `Best-effort screenshot attempt failed (${shot.error || 'capture failed'}); no artifact saved`;
+        const err = new Error(
+          `Editor relay timed out after ${timeoutMs}ms — is it armed and UEFN open? ${hint} ${shotNote}`
+        );
+        err.dialogs = dialogs;
+        err.dialogCheck = check;
+        finish(reject, err);
+      })().catch((e) => {
+        const err = new Error(
+          `Editor relay timed out after ${timeoutMs}ms — is it armed and UEFN open? Dialog check did not run (${e?.message || 'unknown'}); call get_editor_dialogs.`
+        );
+        err.dialogs = [];
+        err.dialogCheck = { checked: false, dialogs: [], error: e?.message || 'dialog check failed' };
+        finish(reject, err);
       });
-      const shotNote = shot.ok
-        ? `Best-effort screenshot captured: ${shot.path}`
-        : `Best-effort screenshot attempt failed (${shot.error}); no artifact saved`;
-      finish(reject, new Error(
-        `Editor relay timed out after ${timeoutMs}ms — is it armed and UEFN open? ${shotNote}`
-      ));
     }, timeoutMs);
     sock.on('connect', () => {
       sock.write(JSON.stringify({ code, timeout: Math.ceil(timeoutMs / 1000) }) + '\n', 'utf8');
     });
-    sock.on('data', (d) => {
+    sock.on('data', async (d) => {
+      if (done || settling) return;
       buf += d.toString('utf8');
       const nl = buf.indexOf('\n');
-      if (nl >= 0) {
-        try { finish(resolve, JSON.parse(buf.slice(0, nl))); }
-        catch (e) { finish(reject, e); }
+      if (nl < 0) return;
+      let out;
+      try { out = JSON.parse(buf.slice(0, nl)); }
+      catch (e) { finish(reject, e); return; }
+      if (out && out.ok === false && isGameThreadTimeout(out.error)) {
+        settling = true;
+        clearTimeout(timer);
+        try {
+          const dialogRaw = await runDialogCheck();
+          const { dialogs, check, hint } = dialogPayload(dialogRaw);
+          out.dialogs = dialogs;
+          out.dialogCheck = check;
+          out.hint = hint;
+        } catch (e) {
+          out.dialogs = [];
+          out.dialogCheck = { checked: false, dialogs: [], error: e?.message || 'dialog check failed' };
+          out.hint = `Dialog check did not run (${e?.message || 'unknown'}); call get_editor_dialogs.`;
+        }
       }
+      finish(resolve, out);
     });
-    sock.on('error', (e) => finish(
-      reject,
-      new Error(`Cannot reach editor relay ${host}:${port} — is the relay armed (uefn_pyrelay.py) and UEFN open? (${e.code || e.message})`)
-    ));
+    sock.on('error', (e) => {
+      if (settling) return;
+      finish(
+        reject,
+        new Error(`Cannot reach editor relay ${host}:${port} — is the relay armed (uefn_pyrelay.py) and UEFN open? (${e.code || e.message})`)
+      );
+    });
   });
 }
