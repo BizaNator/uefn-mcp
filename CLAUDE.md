@@ -85,7 +85,7 @@ Hosted stubs (`call_hosted_mcp` `list_skills` / `get_skill('<folder>')`):
 - [skills/uefn-scene-building](skills/uefn-scene-building/SKILL.md) — live editor scene loop and Scene Graph prefabs / scene events / LUF transforms; 42.30 client OnReceive ignored and logged (`get_skill('uefn-scene-building')`; `share_screenshot` / `delete_shared_screenshot` / `extract_pak_icons`)
 - [skills/uefn-scene-building/uefn-scene-graph-kits](skills/uefn-scene-building/uefn-scene-graph-kits/SKILL.md) — kits as Scene Graph entity trees: runtime assembly, per-entity materials via `MI_X{}`, keyframed motion, entity budgets (`get_skill('uefn-scene-graph-kits')`; playbook only)
 - [skills/uefn-scene-building/uefn-building](skills/uefn-scene-building/uefn-building/SKILL.md) — building grid, piece sizes, galleries (`get_skill('uefn-building')`; playbook only)
-- [skills/UI](skills/UI/SKILL.md) — Verse UI (`get_skill('UI')`; 42.30 Marketplace moved to `/UnrealEngine.com/Marketplace`)
+- [skills/UI](skills/UI/SKILL.md) — Verse UI (`get_skill('UI')`, hosted `uefn-ui`; 42.30 Marketplace moved to `/UnrealEngine.com/Marketplace`). Paid consumable recovery is also `get_skill('uefn-multiplayer-state')`
 - [skills/uefn-asset-org](skills/uefn-asset-org/SKILL.md) — Content layout / asset folders
 - [skills/uefn-materials](skills/uefn-materials/SKILL.md) — materials / MI trees / mobile audit (`get_skill('uefn-materials')`)
 - [skills/uefn-vcol-items](skills/uefn-vcol-items/SKILL.md) — MASK/vcol convert (`get_skill('uefn-vcol-items')`; local `convert_mesh_to_vcol`, optional `windOnLeaves`)
@@ -96,7 +96,7 @@ Hosted stubs (`call_hosted_mcp` `list_skills` / `get_skill('<folder>')`):
 - [skills/uefn-p4](skills/uefn-p4/SKILL.md) — Perforce depot / sync / checkout (`get_skill('uefn-p4')`); check-in `0xC000009C` / `0xc0000006` / packstore read is disk health; do not delete `.lore.backup`
 - [skills/uefn-lore](skills/uefn-lore/SKILL.md) — lore / continuity (`get_skill('uefn-lore')`)
 - [skills/uefn-concept-mode](skills/uefn-concept-mode/SKILL.md) — concept → GDD (`get_skill('uefn-concept-mode')`)
-- [skills/uefn-multiplayer-state](skills/uefn-multiplayer-state/SKILL.md) — player state / solo vs 2-player (`get_skill('uefn-multiplayer-state')`); paid consumable recovery has no receipt, idempotency key, or atomic API
+- [skills/uefn-multiplayer-state](skills/uefn-multiplayer-state/SKILL.md) — player state / solo vs 2-player (`get_skill('uefn-multiplayer-state')`); paid consumable recovery is also `get_skill('UI')` (hosted `uefn-ui`); no receipt, idempotency key, or atomic API
 - [skills/uefn-welcome](skills/uefn-welcome/SKILL.md) — first-run ask-once welcome (`get_skill('uefn-welcome')`)
 - [skills/uefn-epic-update-troubleshooting](skills/uefn-epic-update-troubleshooting/SKILL.md) — why a Fortnite/UEFN update will not install (`get_skill('uefn-epic-update-troubleshooting')`; `epic_update_state`)
 - [skills/uefn-performance-audit](skills/uefn-performance-audit/SKILL.md) — memory, download size, and startup performance (`get_skill('uefn-performance-audit')`; local `diagnose_memory_calculation.py`, `collect_evidence.py`, `export_timing_insights.py`, `audit_capture_bundle.py`, `package_skill.py`). Cook/size `gamefeatureset_unavailable` / `delmargfs` has no client remediation
