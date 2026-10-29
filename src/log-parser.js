@@ -350,6 +350,8 @@ function mergeKnownIssues(hits) {
       if (hit.statuses?.length) row.statuses = [...hit.statuses];
       if (hit.gameFeatureSet) row.gameFeatureSet = hit.gameFeatureSet;
       if (hit.retired) row.retired = true;
+      if (hit.hint) row.hint = hit.hint;
+      if (hit.moduleIds?.length) row.moduleIds = [...hit.moduleIds];
       byId.set(hit.id, row);
     } else {
       for (const signal of hit.signals || []) {
@@ -363,6 +365,11 @@ function mergeKnownIssues(hits) {
         row.retired = true;
         row.gameFeatureSet = hit.gameFeatureSet;
         row.summary = hit.summary;
+      }
+      if (hit.hint) row.hint = hit.hint;
+      for (const moduleId of hit.moduleIds || []) {
+        row.moduleIds = row.moduleIds || [];
+        if (!row.moduleIds.includes(moduleId)) row.moduleIds.push(moduleId);
       }
     }
     if (row.samples.length < 3) row.samples.push({ source: hit.source, line: hit.line });

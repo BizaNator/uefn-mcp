@@ -128,6 +128,43 @@ function isGameFeatureSetUnavailable(text) {
     && (/gamefeatureset/i.test(text) || /delmargfs/i.test(text));
 }
 
+// Stuck In-Island Transactions check (Epic FORT-1181959). Both publish
+// wordings share one substring. A module that exceeds processing time is the
+// same check. Versions uploaded during the outage are not reprocessed.
+// Do not delete transactions or change Verse.
+export const IN_ISLAND_TRANSACTION_HINT =
+  'Stuck In-Island Transactions check (Epic FORT-1181959): upload a new private version and rerun the memory check; versions uploaded during the outage are not reprocessed. Do not delete transactions or change Verse.';
+
+const IN_ISLAND_RELEASE_SUBSTRING =
+  "You can't create a new release with this version because it has in-island transaction errors";
+
+// Module id is the only variable token. The rest of the sentence is fixed.
+const MODULE_PROCESSING_TIME_RE =
+  /Module\s+(\S+)\s+has exceeded the expected processing time\.\s*Please report this issue/i;
+
+function inIslandTransactionIssue(text) {
+  const normalized = text.replace(/[\u2018\u2019]/g, "'");
+  const signals = [];
+  const moduleIds = [];
+  if (normalized.toLowerCase().includes(IN_ISLAND_RELEASE_SUBSTRING.toLowerCase())) {
+    signals.push('in_island_transaction_errors');
+  }
+  for (const match of normalized.matchAll(new RegExp(MODULE_PROCESSING_TIME_RE.source, 'gi'))) {
+    if (!signals.includes('module_processing_time')) signals.push('module_processing_time');
+    if (match[1] && !moduleIds.includes(match[1])) moduleIds.push(match[1]);
+  }
+  if (!signals.length) return null;
+  return {
+    id: 'in_island_transactions',
+    skill: 'uefn-epic-update-troubleshooting',
+    hint: IN_ISLAND_TRANSACTION_HINT,
+    summary: `${IN_ISLAND_TRANSACTION_HINT} Details: get_skill('uefn-epic-update-troubleshooting').`,
+    signals,
+    ...(moduleIds.length ? { moduleIds } : {}),
+    line: text.trim(),
+  };
+}
+
 /**
  * Map one log line onto a known editor/URC failure.
  * Returns [] when the line is ordinary Verse or an unrecognized error.
@@ -158,6 +195,8 @@ export function matchKnownLogIssues(line) {
       ...(retired ? { gameFeatureSet: 'delmargfs', retired: true } : {}),
     });
   }
+  const transactions = inIslandTransactionIssue(text);
+  if (transactions) out.push(transactions);
   return out;
 }
 

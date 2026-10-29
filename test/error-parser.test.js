@@ -10,7 +10,7 @@ process.env.UEFN_LOG_DIR = LOGS;
 process.env.FORTNITE_LOG_DIR = LOGS;
 delete process.env.UEFN_PROJECT_PATH;
 
-const { matchKnownLogIssues, findLoreBackup } = await import('../src/error-parser.js');
+const { matchKnownLogIssues, findLoreBackup, IN_ISLAND_TRANSACTION_HINT } = await import('../src/error-parser.js');
 const { getSessionDiagnostics } = await import('../src/log-parser.js');
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -88,6 +88,63 @@ describe('matchKnownLogIssues gamefeatureset_unavailable', () => {
     assert.equal(hit.retired, undefined);
     assert.match(hit.summary, /No client remediation/);
     assert.doesNotMatch(hit.summary, /Rocket Racing/);
+  });
+});
+
+const RELEASE = "You can't create a new release with this version because it has in-island transaction errors";
+const RELEASE_CURLY = 'You can\u2019t create a new release with this version because it has in-island transaction errors';
+
+describe('matchKnownLogIssues in-island transactions', () => {
+  it('maps both release wordings and a module processing timeout to the update skill', () => {
+    const lines = [
+      RELEASE,
+      `Creator Portal: ${RELEASE}. Try again after the check finishes.`,
+      RELEASE_CURLY,
+      'Module Verse.Economy has exceeded the expected processing time. Please report this issue',
+      'module abc-123 has exceeded the expected processing time.  Please report this issue.',
+    ];
+    for (const line of lines) {
+      const [hit] = matchKnownLogIssues(line);
+      assert.equal(hit.id, 'in_island_transactions');
+      assert.equal(hit.skill, 'uefn-epic-update-troubleshooting');
+      assert.equal(hit.hint, IN_ISLAND_TRANSACTION_HINT);
+      assert.match(hit.summary, /get_skill\('uefn-epic-update-troubleshooting'\)/);
+      assert.match(hit.summary, /upload a new private version and rerun the memory check/);
+      assert.match(hit.summary, /versions uploaded during the outage are not reprocessed/);
+      assert.match(hit.summary, /Do not delete transactions or change Verse/);
+      assert.doesNotMatch(hit.summary, /Playtests|create a team/i);
+    }
+    assert.deepEqual(matchKnownLogIssues(RELEASE)[0].signals, ['in_island_transaction_errors']);
+    assert.equal(matchKnownLogIssues(RELEASE)[0].moduleIds, undefined);
+    const economy = matchKnownLogIssues('Module Verse.Economy has exceeded the expected processing time. Please report this issue')[0];
+    assert.deepEqual(economy.signals, ['module_processing_time']);
+    assert.deepEqual(economy.moduleIds, ['Verse.Economy']);
+    assert.deepEqual(
+      matchKnownLogIssues('module abc-123 has exceeded the expected processing time.  Please report this issue.')[0].moduleIds,
+      ['abc-123'],
+    );
+  });
+
+  it('keeps a release line and a module line as one issue when both are present', () => {
+    const line = `${RELEASE} Module Verse.Shop has exceeded the expected processing time. Please report this issue`;
+    const [hit] = matchKnownLogIssues(line);
+    assert.deepEqual(hit.signals, ['in_island_transaction_errors', 'module_processing_time']);
+    assert.deepEqual(hit.moduleIds, ['Verse.Shop']);
+  });
+
+  it('does not treat a partial phrase or a Verse error as this check', () => {
+    assert.deepEqual(matchKnownLogIssues('in-island transaction errors'), []);
+    assert.deepEqual(matchKnownLogIssues("You can't create a new release with this version"), []);
+    assert.deepEqual(matchKnownLogIssues('Module Verse.Economy has exceeded the expected processing time'), []);
+    assert.deepEqual(matchKnownLogIssues('Module has exceeded the expected processing time. Please report this issue'), []);
+    assert.deepEqual(matchKnownLogIssues('VerseBuild: Error: Script error 3506: Unknown member'), []);
+    const src = readFileSync(join(ROOT, 'src', 'error-parser.js'), 'utf8');
+    assert.doesNotMatch(src, /Playtests|create a team/i);
+    assert.doesNotMatch(src, /\b(EROS|HYDRA|BRAINZ)\b/);
+    const tool = readFileSync(join(ROOT, 'src', 'server.js'), 'utf8');
+    assert.match(tool, /Module <id> has exceeded the expected processing time/);
+    assert.match(tool, /FORT-1181959/);
+    assert.match(tool, /do not delete transactions or change Verse/);
   });
 });
 
@@ -172,5 +229,27 @@ describe('getSessionDiagnostics knownIssues', () => {
     assert.match(gfs.summary, /get_skill\('uefn-performance-audit'\)/);
     assert.equal(gfs.gameFeatureSet, 'delmargfs');
     assert.equal(d.sources.editor.knownHits, undefined);
+  });
+
+  it('merges in-island transaction strings onto uefn-epic-update-troubleshooting', async () => {
+    touchLog('UnrealEditorFortnite.log', `noise\nCreator Portal: ${RELEASE}.\n`);
+    touchLog('UnrealRevisionControl.log', [
+      'Module abc-123 has exceeded the expected processing time. Please report this issue',
+      'Module Verse.Economy has exceeded the expected processing time. Please report this issue',
+    ].join('\n'));
+    const d = await getSessionDiagnostics({
+      projectPath: undefined,
+      findLoreBackup: () => { throw new Error('must not scan'); },
+      verseFileBudget: () => { throw new Error('must not count'); },
+    });
+    assert.deepEqual(d.summary.knownIssues, ['in_island_transactions']);
+    const hit = d.knownIssues[0];
+    assert.equal(hit.skill, 'uefn-epic-update-troubleshooting');
+    assert.equal(hit.hint, IN_ISLAND_TRANSACTION_HINT);
+    assert.match(hit.summary, /get_skill\('uefn-epic-update-troubleshooting'\)/);
+    assert.deepEqual(hit.signals, ['in_island_transaction_errors', 'module_processing_time']);
+    assert.deepEqual(hit.moduleIds, ['abc-123', 'Verse.Economy']);
+    assert.equal(hit.autoDelete, undefined);
+    assert.doesNotMatch(JSON.stringify(hit), /Playtests|create a team/i);
   });
 });

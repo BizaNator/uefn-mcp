@@ -584,6 +584,16 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
     assert.match(update, /get_skill\('uefn-epic-update-troubleshooting'\)/);
     assert.match(update, /When to use/);
     assert.ok(update.split('\n').length < 30);
+    const txLine = updateLines.find((line) => line.startsWith('**In-Island Transactions'));
+    assert.ok(txLine);
+    assert.match(txLine, /FORT-1181959/);
+    assert.match(txLine, /upload a new private version and rerun the memory check/);
+    assert.match(txLine, /versions uploaded during the outage are not reprocessed/);
+    assert.match(txLine, /Do not delete transactions or change Verse/);
+    assert.match(txLine, /get_skill\('uefn-epic-update-troubleshooting'\)/);
+    assert.doesNotMatch(txLine, /Playtests/);
+    assert.doesNotMatch(update, /Playtests tab/);
+    assert.doesNotMatch(update, /create a team/i);
 
     const mp = read('skills/uefn-multiplayer-state/SKILL.md');
     assert.match(mp, /FORT-1171283 \(To Do\) is the tracked load gap/);
@@ -618,6 +628,12 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
     assert.notEqual(pluginFort, pluginThumb);
     assert.doesNotMatch(pluginFort, /1440/);
     assert.doesNotMatch(pluginThumb, /FORT-1179564/);
+    const pluginTx = pluginUpdate.split('\n').find((line) => line.startsWith('**In-Island Transactions'));
+    assert.ok(pluginTx);
+    assert.match(pluginTx, /FORT-1181959/);
+    assert.match(pluginTx, /Do not delete transactions or change Verse/);
+    assert.doesNotMatch(pluginUpdate, /Playtests tab/);
+    assert.doesNotMatch(pluginUpdate, /create a team/i);
     assert.doesNotMatch(pluginUpdate, /\.\.\/\.\.\/docs\//);
     assert.match(update, /\.\.\/\.\.\/docs\/UEFN-EPIC-UPDATE-RECOVERY\.md/);
   });
