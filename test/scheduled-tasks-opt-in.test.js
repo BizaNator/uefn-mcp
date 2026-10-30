@@ -111,10 +111,9 @@ describe('VISL-440 scheduled tasks are opt-in', () => {
 describe('uefn-watchdog.cmd cannot hard-loop the editor', () => {
   const wd = read('client/uefn-watchdog.cmd');
 
-  it('is CRLF and ASCII (cmd labels break under LF; setup renders it -Encoding ASCII)', () => {
-    assert.ok(wd.includes('\r\n'));
-    assert.doesNotMatch(wd, /[^\r]\n/);
+  it('is ASCII and checked out CRLF (cmd labels break under LF; setup renders it -Encoding ASCII)', () => {
     assert.doesNotMatch(wd, /[^\x00-\x7f]/);
+    assert.match(read('.gitattributes'), /^\*\.cmd text eol=crlf$/m);
   });
 
   it('takes a single-instance lock before any check', () => {
@@ -134,7 +133,7 @@ describe('uefn-watchdog.cmd cannot hard-loop the editor', () => {
   });
 
   it('never uses find (fleet rule) and calls system tools by full path', () => {
-    const code = wd.split('\r\n').filter((l) => !/^\s*REM\b/i.test(l)).join('\n');
+    const code = wd.split(/\r?\n/).filter((l) => !/^\s*REM\b/i.test(l)).join('\n');
     assert.doesNotMatch(code, /\bfind(\.exe)?\b/i);
     assert.match(wd, /"%SYS%\\findstr\.exe" \/i \/c:"%PROC%"/);
     assert.match(wd, /"%SYS%\\tasklist\.exe"/);
