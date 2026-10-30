@@ -10,7 +10,13 @@ process.env.UEFN_LOG_DIR = LOGS;
 process.env.FORTNITE_LOG_DIR = LOGS;
 delete process.env.UEFN_PROJECT_PATH;
 
-const { matchKnownLogIssues, findLoreBackup, IN_ISLAND_TRANSACTION_HINT } = await import('../src/error-parser.js');
+const {
+  matchKnownLogIssues,
+  findLoreBackup,
+  IN_ISLAND_TRANSACTION_HINT,
+  LINUX_SERVER_VM_COOK_HINT,
+  PRODUCT_DISCOVERY_PENDING_HINT,
+} = await import('../src/error-parser.js');
 const { getSessionDiagnostics } = await import('../src/log-parser.js');
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -148,6 +154,134 @@ describe('matchKnownLogIssues in-island transactions', () => {
   });
 });
 
+const MODULE_ID = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
+const ARTIFACT_ID = '11111111-2222-3333-4444-555555555555';
+const COOK_JOB_ID = '66666666-7777-8888-9999-aaaaaaaaaaaa';
+const COOK_JOB_ID_2 = 'bbbbbbbb-cccc-dddd-eeee-ffffffffffff';
+const MODULE_ID_2 = 'cccccccc-dddd-eeee-ffff-000000000000';
+
+function cookLine({
+  code = 'errors.com.epicgames.content-service.cook_failure',
+  artifact = 'linux-server-vm',
+  moduleId = MODULE_ID,
+  cookJobId = COOK_JOB_ID,
+  extra = '',
+} = {}) {
+  const job = cookJobId ? ` (cookJobId ${cookJobId})` : '';
+  const mod = moduleId ? `failed to cook module ${moduleId} ` : '';
+  return `${extra}${code} ${mod}(artifact ${ARTIFACT_ID}:${artifact})${job}`.trim();
+}
+
+describe('matchKnownLogIssues linux-server-vm cook failure', () => {
+  it('maps each cook marker with linux-server-vm and captures cookJobId and module id', () => {
+    const lines = [
+      cookLine(),
+      cookLine({ code: 'errors.com.epicgames.cookplugin.cookfailure' }),
+      `ContentBeaconV2.FailedToBuildManifestServer.Host linux-server-vm failed to cook module ${MODULE_ID} (cookJobId ${COOK_JOB_ID})`,
+      `LogMatchmaking: Error: Matchmaking Error 1.7 ${cookLine({
+        code: 'errors.com.epicgames.content-service.cook_failure errors.com.epicgames.cookplugin.cookfailure ContentBeaconV2.FailedToBuildManifestServer',
+      })}`,
+      `CookJobId:${COOK_JOB_ID};${COOK_JOB_ID_2} errors.com.epicgames.cookplugin.cookfailure artifact ${ARTIFACT_ID}:linux-server-vm moduleId=${MODULE_ID}`,
+    ];
+    for (const line of lines) {
+      const [hit] = matchKnownLogIssues(line);
+      assert.equal(hit.id, 'linux_server_vm_cook_failure');
+      assert.equal(hit.skill, 'uefn-epic-update-troubleshooting');
+      assert.equal(hit.hint, LINUX_SERVER_VM_COOK_HINT);
+      assert.match(hit.summary, /get_skill\('uefn-epic-update-troubleshooting'\)/);
+      assert.match(hit.summary, /No project edit is known to fix this/);
+      assert.match(hit.summary, /launch sessions may still cook/);
+      assert.ok(hit.cookJobIds.includes(COOK_JOB_ID));
+      assert.ok(hit.moduleIds.includes(MODULE_ID));
+    }
+    assert.deepEqual(matchKnownLogIssues(cookLine())[0].signals, ['content_service_cook_failure']);
+    assert.deepEqual(
+      matchKnownLogIssues(cookLine({ code: 'errors.com.epicgames.cookplugin.cookfailure' }))[0].signals,
+      ['cookplugin_cookfailure'],
+    );
+    assert.deepEqual(
+      matchKnownLogIssues(`ContentBeaconV2.FailedToBuildManifestServer linux-server-vm`)[0].signals,
+      ['FailedToBuildManifestServer'],
+    );
+    const all = matchKnownLogIssues(lines[3])[0];
+    assert.deepEqual(all.signals, [
+      'content_service_cook_failure',
+      'cookplugin_cookfailure',
+      'FailedToBuildManifestServer',
+    ]);
+    assert.deepEqual(matchKnownLogIssues(lines[4])[0].cookJobIds, [COOK_JOB_ID, COOK_JOB_ID_2]);
+    const bare = matchKnownLogIssues('errors.com.epicgames.content-service.cook_failure linux-server-vm')[0];
+    assert.equal(bare.cookJobIds, undefined);
+    assert.equal(bare.moduleIds, undefined);
+  });
+
+  it('does not match Matchmaking Error 1.7 alone or a cook that is not linux-server-vm', () => {
+    assert.deepEqual(matchKnownLogIssues('Matchmaking Error 1.7'), []);
+    assert.deepEqual(matchKnownLogIssues('LogMatchmaking: Error: Matchmaking Error 1.7'), []);
+    assert.deepEqual(matchKnownLogIssues(cookLine({ artifact: 'linux-server' })), []);
+    assert.deepEqual(matchKnownLogIssues(cookLine({ artifact: 'pc' })), []);
+    assert.deepEqual(matchKnownLogIssues('errors.com.epicgames.content-service.cook_failure'), []);
+    assert.deepEqual(matchKnownLogIssues('errors.com.epicgames.cookplugin.cookfailure'), []);
+    assert.deepEqual(matchKnownLogIssues('ContentBeaconV2.FailedToBuildManifestServer.Host'), []);
+    assert.deepEqual(matchKnownLogIssues('FailedToBuildManifestServer linux-server-vm'), []);
+    assert.deepEqual(matchKnownLogIssues('linux-server-vm'), []);
+    assert.deepEqual(matchKnownLogIssues('VerseBuild: Error: Script error 3506: Unknown member'), []);
+    const src = readFileSync(join(ROOT, 'src', 'error-parser.js'), 'utf8');
+    assert.doesNotMatch(src, /\b(EROS|HYDRA|BRAINZ)\b/);
+    const tool = readFileSync(join(ROOT, 'src', 'server.js'), 'utf8');
+    assert.match(tool, /linux-server-vm/);
+    assert.match(tool, /Matchmaking Error 1\.7 alone does not match/);
+    assert.match(tool, /publishing_with_product_discovery_pending/);
+  });
+});
+
+describe('matchKnownLogIssues product discovery pending stall', () => {
+  it('maps the processing-time sentence plus publishing_with_product_discovery_pending', () => {
+    const lines = [
+      `Module Verse.Economy has exceeded the expected processing time. Please report this issue. publishing_with_product_discovery_pending`,
+      'module abc-123 has exceeded the expected processing time publishing_with_product_discovery_pending',
+      'Module has exceeded the expected processing time publishing_with_product_discovery_pending',
+    ];
+    for (const line of lines) {
+      const hits = matchKnownLogIssues(line);
+      assert.equal(hits.length, 1);
+      assert.equal(hits[0].id, 'product_discovery_pending_stall');
+      assert.equal(hits[0].skill, 'uefn-epic-update-troubleshooting');
+      assert.equal(hits[0].hint, PRODUCT_DISCOVERY_PENDING_HINT);
+      assert.match(hits[0].summary, /get_skill\('uefn-epic-update-troubleshooting'\)/);
+      assert.match(hits[0].summary, /Upload one new private version/);
+      assert.deepEqual(hits[0].signals, ['module_processing_time', 'publishing_with_product_discovery_pending']);
+    }
+    assert.deepEqual(matchKnownLogIssues(lines[0])[0].moduleIds, ['Verse.Economy']);
+    assert.deepEqual(matchKnownLogIssues(lines[1])[0].moduleIds, ['abc-123']);
+    assert.equal(matchKnownLogIssues(lines[2])[0].moduleIds, undefined);
+  });
+
+  it('keeps the in-island issue when that string is also present', () => {
+    const line = `${RELEASE} Module Verse.Shop has exceeded the expected processing time. Please report this issue publishing_with_product_discovery_pending`;
+    const curly = `${RELEASE_CURLY} publishing_with_product_discovery_pending Module Verse.Shop has exceeded the expected processing time. Please report this issue`;
+    for (const text of [line, curly]) {
+      const hits = matchKnownLogIssues(text);
+      assert.equal(hits.length, 1);
+      assert.equal(hits[0].id, 'in_island_transactions');
+      assert.equal(hits[0].hint, IN_ISLAND_TRANSACTION_HINT);
+      assert.deepEqual(hits[0].moduleIds, ['Verse.Shop']);
+      assert.ok(hits[0].signals.includes('in_island_transaction_errors'));
+    }
+  });
+
+  it('does not treat a partial marker or the failed discovery code as this stall', () => {
+    assert.deepEqual(matchKnownLogIssues('publishing_with_product_discovery_pending'), []);
+    assert.deepEqual(matchKnownLogIssues('Module has exceeded the expected processing time'), []);
+    const failed = matchKnownLogIssues(
+      'Module Verse.Economy has exceeded the expected processing time. Please report this issue publishing_with_product_discovery_failed',
+    );
+    assert.equal(failed.length, 1);
+    assert.equal(failed[0].id, 'in_island_transactions');
+    assert.deepEqual(matchKnownLogIssues('Matchmaking Error 1.7'), []);
+  });
+});
+
 describe('findLoreBackup', () => {
   it('warns on a project .lore.backup and never deletes', () => {
     const island = mkdtempSync(join(tmpdir(), 'lore-island-'));
@@ -251,5 +385,42 @@ describe('getSessionDiagnostics knownIssues', () => {
     assert.deepEqual(hit.moduleIds, ['abc-123', 'Verse.Economy']);
     assert.equal(hit.autoDelete, undefined);
     assert.doesNotMatch(JSON.stringify(hit), /Playtests|create a team/i);
+  });
+
+  it('merges linux-server-vm cook job ids and module ids', async () => {
+    touchLog('UnrealEditorFortnite.log', [
+      'noise',
+      cookLine(),
+      `ContentBeaconV2.FailedToBuildManifestServer linux-server-vm failed to cook module ${MODULE_ID_2} (cookJobId ${COOK_JOB_ID_2})`,
+    ].join('\n'));
+    touchLog('UnrealRevisionControl.log', 'ok\n');
+    const d = await getSessionDiagnostics({
+      projectPath: undefined,
+      findLoreBackup: () => { throw new Error('must not scan'); },
+      verseFileBudget: () => { throw new Error('must not count'); },
+    });
+    assert.deepEqual(d.summary.knownIssues, ['linux_server_vm_cook_failure']);
+    const hit = d.knownIssues[0];
+    assert.equal(hit.skill, 'uefn-epic-update-troubleshooting');
+    assert.equal(hit.hint, LINUX_SERVER_VM_COOK_HINT);
+    assert.deepEqual(hit.cookJobIds, [COOK_JOB_ID, COOK_JOB_ID_2]);
+    assert.deepEqual(hit.moduleIds, [MODULE_ID, MODULE_ID_2]);
+    assert.ok(hit.signals.includes('content_service_cook_failure'));
+    assert.ok(hit.signals.includes('FailedToBuildManifestServer'));
+  });
+
+  it('keeps a product-discovery stall off the in-island issue', async () => {
+    touchLog('UnrealEditorFortnite.log', [
+      'Module Verse.Economy has exceeded the expected processing time. Please report this issue publishing_with_product_discovery_pending',
+    ].join('\n'));
+    touchLog('UnrealRevisionControl.log', 'ok\n');
+    const d = await getSessionDiagnostics({
+      projectPath: undefined,
+      findLoreBackup: () => { throw new Error('must not scan'); },
+      verseFileBudget: () => { throw new Error('must not count'); },
+    });
+    assert.deepEqual(d.summary.knownIssues, ['product_discovery_pending_stall']);
+    assert.equal(d.knownIssues[0].hint, PRODUCT_DISCOVERY_PENDING_HINT);
+    assert.deepEqual(d.knownIssues[0].moduleIds, ['Verse.Economy']);
   });
 });

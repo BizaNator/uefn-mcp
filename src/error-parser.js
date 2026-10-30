@@ -142,16 +142,62 @@ const IN_ISLAND_RELEASE_SUBSTRING =
 const MODULE_PROCESSING_TIME_RE =
   /Module\s+(\S+)\s+has exceeded the expected processing time\.\s*Please report this issue/i;
 
+// Same sentence with an optional module id, used when a second marker decides
+// which issue it is. "Module has exceeded …" (no id) still matches.
+const MODULE_EXCEEDED_TIME_RE =
+  /Module(?:\s+(\S+))?\s+has exceeded the expected processing time/gi;
+
+const HEX_UUID = '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}';
+
+// Published/private version cook on the linux-server-vm artifact. A launch
+// session uses linux-server and must not match. Matchmaking Error 1.7 alone
+// must not match.
+export const LINUX_SERVER_VM_COOK_HINT =
+  'Published/private version cook failed on linux-server-vm (launch sessions may still cook). Confirm a launch-session cook works, upload one fresh private version, then file an Epic bug with the cookJobId and module id. No project edit is known to fix this.';
+
+const LINUX_SERVER_VM_COOK_SIGNALS = [
+  { id: 'content_service_cook_failure', re: /errors\.com\.epicgames\.content-service\.cook_failure/i },
+  { id: 'cookplugin_cookfailure', re: /errors\.com\.epicgames\.cookplugin\.cookfailure/i },
+  { id: 'FailedToBuildManifestServer', re: /ContentBeaconV2\.FailedToBuildManifestServer/i },
+];
+
+const COOK_JOB_ID_RE = new RegExp(
+  `\\bcookJobId\\s*[:=]?\\s*["']?((?:${HEX_UUID})(?:\\s*;\\s*${HEX_UUID})*)`,
+  'gi',
+);
+const COOK_MODULE_RE = new RegExp(`failed to cook module\\s+(${HEX_UUID})`, 'gi');
+const LABELED_MODULE_ID_RE = new RegExp(
+  `\\bmodule(?:\\s+|_)?id\\s*[:=]\\s*["']?(${HEX_UUID})`,
+  'gi',
+);
+
+// Private version stuck in Processing. The module-time sentence is shared with
+// in-island transactions; the release sentence keeps that issue instead.
+export const PRODUCT_DISCOVERY_PENDING_HINT =
+  'Private version stuck in Processing (product discovery pending; Epic-side stall). Upload one new private version; report to Epic if it stays on Processing.';
+
+const PRODUCT_DISCOVERY_PENDING_RE = /publishing_with_product_discovery_pending/i;
+
+function normalizedApostrophes(text) {
+  return text.replace(/[\u2018\u2019]/g, "'");
+}
+
+function hasInIslandTransactionString(text) {
+  return normalizedApostrophes(text).toLowerCase().includes(IN_ISLAND_RELEASE_SUBSTRING.toLowerCase());
+}
+
+function pushUnique(list, value) {
+  if (value && !list.includes(value)) list.push(value);
+}
+
 function inIslandTransactionIssue(text) {
-  const normalized = text.replace(/[\u2018\u2019]/g, "'");
+  const normalized = normalizedApostrophes(text);
   const signals = [];
   const moduleIds = [];
-  if (normalized.toLowerCase().includes(IN_ISLAND_RELEASE_SUBSTRING.toLowerCase())) {
-    signals.push('in_island_transaction_errors');
-  }
+  if (hasInIslandTransactionString(text)) signals.push('in_island_transaction_errors');
   for (const match of normalized.matchAll(new RegExp(MODULE_PROCESSING_TIME_RE.source, 'gi'))) {
     if (!signals.includes('module_processing_time')) signals.push('module_processing_time');
-    if (match[1] && !moduleIds.includes(match[1])) moduleIds.push(match[1]);
+    pushUnique(moduleIds, match[1]);
   }
   if (!signals.length) return null;
   return {
@@ -160,6 +206,61 @@ function inIslandTransactionIssue(text) {
     hint: IN_ISLAND_TRANSACTION_HINT,
     summary: `${IN_ISLAND_TRANSACTION_HINT} Details: get_skill('uefn-epic-update-troubleshooting').`,
     signals,
+    ...(moduleIds.length ? { moduleIds } : {}),
+    line: text.trim(),
+  };
+}
+
+function captureCookJobIds(text) {
+  const ids = [];
+  for (const match of text.matchAll(new RegExp(COOK_JOB_ID_RE.source, 'gi'))) {
+    for (const id of match[1].split(/\s*;\s*/)) pushUnique(ids, id);
+  }
+  return ids;
+}
+
+function captureCookModuleIds(text) {
+  const ids = [];
+  for (const re of [COOK_MODULE_RE, LABELED_MODULE_ID_RE]) {
+    for (const match of text.matchAll(new RegExp(re.source, 'gi'))) pushUnique(ids, match[1]);
+  }
+  return ids;
+}
+
+function linuxServerVmCookIssue(text) {
+  if (!/linux-server-vm/i.test(text)) return null;
+  const signals = LINUX_SERVER_VM_COOK_SIGNALS.filter((s) => s.re.test(text)).map((s) => s.id);
+  if (!signals.length) return null;
+  const cookJobIds = captureCookJobIds(text);
+  const moduleIds = captureCookModuleIds(text);
+  return {
+    id: 'linux_server_vm_cook_failure',
+    skill: 'uefn-epic-update-troubleshooting',
+    hint: LINUX_SERVER_VM_COOK_HINT,
+    summary: `${LINUX_SERVER_VM_COOK_HINT} Details: get_skill('uefn-epic-update-troubleshooting').`,
+    signals,
+    ...(cookJobIds.length ? { cookJobIds } : {}),
+    ...(moduleIds.length ? { moduleIds } : {}),
+    line: text.trim(),
+  };
+}
+
+function productDiscoveryPendingStall(text) {
+  if (hasInIslandTransactionString(text)) return null;
+  if (!PRODUCT_DISCOVERY_PENDING_RE.test(text)) return null;
+  const moduleIds = [];
+  let matched = false;
+  for (const match of text.matchAll(new RegExp(MODULE_EXCEEDED_TIME_RE.source, 'gi'))) {
+    matched = true;
+    if (match[1] && !/^has$/i.test(match[1])) pushUnique(moduleIds, match[1]);
+  }
+  if (!matched) return null;
+  return {
+    id: 'product_discovery_pending_stall',
+    skill: 'uefn-epic-update-troubleshooting',
+    hint: PRODUCT_DISCOVERY_PENDING_HINT,
+    summary: `${PRODUCT_DISCOVERY_PENDING_HINT} Details: get_skill('uefn-epic-update-troubleshooting').`,
+    signals: ['module_processing_time', 'publishing_with_product_discovery_pending'],
     ...(moduleIds.length ? { moduleIds } : {}),
     line: text.trim(),
   };
@@ -195,8 +296,14 @@ export function matchKnownLogIssues(line) {
       ...(retired ? { gameFeatureSet: 'delmargfs', retired: true } : {}),
     });
   }
-  const transactions = inIslandTransactionIssue(text);
-  if (transactions) out.push(transactions);
+  const stall = productDiscoveryPendingStall(text);
+  if (stall) out.push(stall);
+  else {
+    const transactions = inIslandTransactionIssue(text);
+    if (transactions) out.push(transactions);
+  }
+  const cook = linuxServerVmCookIssue(text);
+  if (cook) out.push(cook);
   return out;
 }
 
