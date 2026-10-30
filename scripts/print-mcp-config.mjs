@@ -221,9 +221,14 @@ export function mergeMcpServers(existing, incoming) {
   return { ...base, mcpServers };
 }
 
+// Windows PowerShell 5.1 `Set-Content -Encoding UTF8` writes a BOM; JSON.parse rejects it.
+export function stripBom(text) {
+  return text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
+}
+
 export function readMcpJsonFile(filePath) {
   if (!filePath || !existsSync(filePath)) return { ok: true, config: {}, missing: true };
-  const raw = readFileSync(filePath, 'utf8');
+  const raw = stripBom(readFileSync(filePath, 'utf8'));
   try {
     const parsed = JSON.parse(raw);
     return { ok: true, config: isPlainObject(parsed) ? parsed : {}, missing: false };
@@ -370,7 +375,7 @@ export function enableUeFnProjectToolsets(uefnprojectPath) {
   }
   let json;
   try {
-    json = JSON.parse(readFileSync(uefnprojectPath, 'utf8'));
+    json = JSON.parse(stripBom(readFileSync(uefnprojectPath, 'utf8')));
   } catch (err) {
     return { ok: false, reason: `parse: ${err.message}` };
   }

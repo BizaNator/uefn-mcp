@@ -573,6 +573,24 @@ describe('merge-write island .mcp.json', () => {
     assert.equal(json.dataSets.experimental.pythonExperimental.bEnablePythonForProject, true);
     assert.ok(existsSync(`${projFile}.bak`));
   });
+
+  it('enableUeFnProjectToolsets accepts a BOM-prefixed .uefnproject (Windows PowerShell 5.1 output)', () => {
+    const { project } = makeIsland();
+    const projFile = findUeFnProjectFile(project);
+    writeFileSync(projFile, `﻿${readFileSync(projFile, 'utf8')}`, 'utf8');
+    const res = enableUeFnProjectToolsets(projFile);
+    assert.equal(res.ok, true, res.reason);
+    const out = readFileSync(projFile, 'utf8');
+    assert.notEqual(out.charCodeAt(0), 0xfeff);
+    assert.equal(JSON.parse(out).dataSets.experimental.toolsets.bEnableToolsetsForProject, true);
+  });
+
+  it('setup.ps1 writes the .uefnproject without a BOM and bypasses the npm.ps1 shim', () => {
+    const setup = readFileSync(join(ROOT, 'client', 'setup.ps1'), 'utf8');
+    assert.doesNotMatch(setup, /Set-Content -LiteralPath \$projFile\.FullName -Encoding UTF8/);
+    assert.match(setup, /UTF8Encoding \$false/);
+    assert.match(setup, /& npm\.cmd install/);
+  });
 });
 
 describe('install.ps1 bootstrap contract', () => {
