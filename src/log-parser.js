@@ -352,6 +352,7 @@ function mergeKnownIssues(hits) {
       if (hit.retired) row.retired = true;
       if (hit.hint) row.hint = hit.hint;
       if (hit.moduleIds?.length) row.moduleIds = [...hit.moduleIds];
+      if (hit.cookJobIds?.length) row.cookJobIds = [...hit.cookJobIds];
       byId.set(hit.id, row);
     } else {
       for (const signal of hit.signals || []) {
@@ -370,6 +371,10 @@ function mergeKnownIssues(hits) {
       for (const moduleId of hit.moduleIds || []) {
         row.moduleIds = row.moduleIds || [];
         if (!row.moduleIds.includes(moduleId)) row.moduleIds.push(moduleId);
+      }
+      for (const cookJobId of hit.cookJobIds || []) {
+        row.cookJobIds = row.cookJobIds || [];
+        if (!row.cookJobIds.includes(cookJobId)) row.cookJobIds.push(cookJobId);
       }
     }
     if (row.samples.length < 3) row.samples.push({ source: hit.source, line: hit.line });

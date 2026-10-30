@@ -586,6 +586,16 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
     assert.ok(update.split('\n').length < 30);
     const txLine = updateLines.find((line) => line.startsWith('**In-Island Transactions'));
     assert.ok(txLine);
+    const cookPointer = updateLines.find((line) => line.startsWith('**linux-server-vm cook'));
+    assert.ok(cookPointer);
+    assert.match(cookPointer, /errors\.com\.epicgames\.content-service\.cook_failure/);
+    assert.match(cookPointer, /errors\.com\.epicgames\.cookplugin\.cookfailure/);
+    assert.match(cookPointer, /ContentBeaconV2\.FailedToBuildManifestServer/);
+    assert.match(cookPointer, /Matchmaking Error 1\.7 alone is not this/);
+    assert.match(cookPointer, /publishing_with_product_discovery_pending/);
+    assert.match(cookPointer, /Module has exceeded the expected processing time/);
+    assert.match(cookPointer, /in-island transaction string is absent/);
+    assert.match(cookPointer, /get_skill\('uefn-epic-update-troubleshooting'\)/);
     assert.match(txLine, /FORT-1181959/);
     assert.match(txLine, /upload a new private version and rerun the memory check/);
     assert.match(txLine, /versions uploaded during the outage are not reprocessed/);
@@ -630,6 +640,11 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
     assert.doesNotMatch(pluginThumb, /FORT-1179564/);
     const pluginTx = pluginUpdate.split('\n').find((line) => line.startsWith('**In-Island Transactions'));
     assert.ok(pluginTx);
+    const pluginCook = pluginUpdate.split('\n').find((line) => line.startsWith('**linux-server-vm cook'));
+    assert.ok(pluginCook);
+    assert.match(pluginCook, /publishing_with_product_discovery_pending/);
+    assert.match(pluginCook, /Matchmaking Error 1\.7 alone is not this/);
+    assert.match(pluginCook, /get_skill\('uefn-epic-update-troubleshooting'\)/);
     assert.match(pluginTx, /FORT-1181959/);
     assert.match(pluginTx, /Do not delete transactions or change Verse/);
     assert.doesNotMatch(pluginUpdate, /Playtests tab/);
