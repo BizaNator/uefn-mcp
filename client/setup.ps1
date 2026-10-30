@@ -373,7 +373,9 @@ if ($PSCmdlet.ShouldProcess($projFile.FullName, "set bEnablePythonForProject + b
       # Backup once, then write pretty JSON preserving all other keys.
       $bak = "$($projFile.FullName).bak"
       if (-not (Test-Path -LiteralPath $bak)) { Copy-Item -LiteralPath $projFile.FullName -Destination $bak }
-      ($json | ConvertTo-Json -Depth 64) | Set-Content -LiteralPath $projFile.FullName -Encoding UTF8
+      # No BOM: Windows PowerShell's Set-Content -Encoding UTF8 writes one, and the very next
+      # step (print-mcp-config.mjs, JSON.parse) then rejects the file with "Unexpected token".
+      [IO.File]::WriteAllText($projFile.FullName, ($json | ConvertTo-Json -Depth 64), (New-Object System.Text.UTF8Encoding $false))
       Ok "bEnablePythonForProject = true (backup: $bak)"
       Ok "bEnableToolsetsForProject = true (Epic Valkyrie MCP; relaunch the editor)"
     } else {
@@ -467,7 +469,9 @@ if ($SkipNpm) {
 } elseif ($PSCmdlet.ShouldProcess($RepoRoot, "npm install")) {
   Push-Location $RepoRoot
   try {
-    & npm install
+    # npm.cmd, not npm: PowerShell resolves `npm` to npm 10's npm.ps1 shim, which rebuilds argv
+    # by slicing the statement text -- under `& npm install` that yields `Unknown command: "pm"`.
+    & npm.cmd install
     if ($LASTEXITCODE -eq 0) { Ok "node deps installed" } else { Warn "npm install returned $LASTEXITCODE" }
   } finally { Pop-Location }
 }
