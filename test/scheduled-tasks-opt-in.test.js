@@ -113,7 +113,7 @@ describe('uefn-watchdog.cmd cannot hard-loop the editor', () => {
 
   it('is ASCII and checked out CRLF (cmd labels break under LF; setup renders it -Encoding ASCII)', () => {
     assert.doesNotMatch(wd, /[^\x00-\x7f]/);
-    assert.match(read('.gitattributes'), /^\*\.cmd text eol=crlf$/m);
+    assert.match(read('.gitattributes'), /^\*\.cmd text eol=crlf\r?$/m);
   });
 
   it('takes a single-instance lock before any check', () => {
