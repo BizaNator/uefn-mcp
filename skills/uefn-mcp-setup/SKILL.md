@@ -21,7 +21,8 @@ uefn-mcp gives an agent two live channels into a **running** UEFN editor:
   captures the screen and injects OS mouse/keyboard input — needed for the
   GUI-only steps with no API path (Build Verse Code, publish/version code).
   Object-typed `@editable` device refs use `bind_verse_editable_reference` /
-  `inspect_verse_editable_reference` — not CU Details-panel clicking.
+  `inspect_verse_editable_reference` (arrays: `bind_verse_editable_reference_array`) — not CU
+  Details-panel clicking.
 
 Work one step at a time; confirm with the user before changing their project files.
 

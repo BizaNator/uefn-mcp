@@ -57,6 +57,7 @@ import {
 } from './actor-metadata-tools.js';
 import {
   bindVerseEditableReference,
+  bindVerseEditableReferenceArray,
   inspectVerseEditableReference,
 } from './verse-editable-tools.js';
 import { buildGetSelectedActors } from './get-selected-actors.js';
@@ -212,7 +213,8 @@ uefn-mcp drives a LIVE UEFN editor (stdio, this machine). A small always-on
 core stays listed (client_status, complete_onboarding, launch_editor, ping_editor, compile_project,
 search_digest / get_symbol, search_hosted_kb / call_hosted_mcp, place_device /
 place_verse_device / place_prop, select_actors / get_selected_actors,
-bind_verse_editable_reference / inspect_verse_editable_reference, plus
+bind_verse_editable_reference / bind_verse_editable_reference_array /
+inspect_verse_editable_reference, plus
 list_toolsets / get_toolset / enable_toolset). Call list_toolsets before
 inventing Python or assuming a tool is missing. enable_toolset(id) uses the
 MCP SDK RegisteredTool.enable() + tools/list_changed (real enable — not a
@@ -449,6 +451,11 @@ Load-bearing gotchas (full playbook: call_hosted_mcp tool=get_skill id=uefn-scen
   independent read-back. Do NOT trust DeviceToolset.GetDeviceProperties as confirmation —
   it returns the PROPERTY'S OWN refPath, not the bound target, so it looks like success
   when nothing was bound. Use inspect_verse_editable_reference to read a real binding.
+  ARRAYS of native refs ([]creative_prop, []trigger_device) stay EMPTY with actor paths and
+  with ObjectTools.set_properties. Do not use bind_verse_editable_reference for those arrays.
+  Use bind_verse_editable_reference_array (one wrapper per target, wrapper paths into
+  SetDeviceProperty, per-entry savedActor read-back). It does not fill project/custom Verse
+  classes, scalar arrays, or a single object ref, and it does not prove runtime behaviour.
   (Plain scalar @editables — ints/floats/bools — do set fine via SetDeviceProperty.)
 `.trim(),
   }
@@ -1123,7 +1130,9 @@ server.tool(
   + 'SetDeviceProperty CANNOT do this - the @editable is an instanced subobject, not a pointer, so an '
   + 'actor path is always rejected. This sets wrapper.savedActor inside a ScopedEditorTransaction, then '
   + 'VERIFIES with an independent read-back (never the setter return value) and saves the level. '
-  + 'Idempotent; refuses to replace a different existing assignment unless force=true.',
+  + 'Idempotent; refuses to replace a different existing assignment unless force=true. '
+  + 'For an ARRAY of native refs ([]creative_prop, []trigger_device), use bind_verse_editable_reference_array. '
+  + 'This tool binds one reference and does not fill those arrays.',
   {
     field: z.string().describe('camelCase @editable name, e.g. "deviceClipTrigger"'),
     deviceLabel: z.string().optional().describe('Actor label of the placed Verse device (or use devicePath)'),
@@ -1140,6 +1149,46 @@ server.tool(
   async (args) => {
     try {
       const result = await bindVerseEditableReference(args);
+      return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
+    } catch (err) {
+      return { content: [{ type: 'text', text: `Error: ${err.message}` }], isError: true };
+    }
+  }
+);
+
+// Tool: bind_verse_editable_reference_array
+server.tool(
+  'bind_verse_editable_reference_array',
+  'Fill one Verse @editable ARRAY of native object references on a placed device ([]creative_prop, []trigger_device, or another native device array). '
+  + 'Use bind_verse_editable_reference for a single object reference; this tool does not bind those. '
+  + 'SetDeviceProperty with actor paths and Epic ObjectTools.set_properties both leave these arrays empty. '
+  + 'This builds one item wrapper per target (new_object of the item class from ListDeviceProperties, outer = the Verse component, savedActor = the target), '
+  + 'passes the JSON array of those WRAPPER paths to SetDeviceProperty, and verifies every entry by reading savedActor back. '
+  + 'Each target must already be an Actor in the loaded level and a subclass of expectedTargetClass. '
+  + 'Replaces the whole array by default and refuses to replace a different non-empty array unless force=true (including on dry run). '
+  + 'append=true adds targets that are not already present and does not remove current entries. '
+  + 'Idempotent: a replace does nothing when the array already holds exactly those targets in that order, and an append does nothing when every requested target is already present. Neither case writes or saves. '
+  + 'dryRun validates and writes nothing. save defaults to true and persists the level only after a verified write. '
+  + 'Does not accept project or custom Verse item classes (only /CreativeCoreDevices/_Verse.*, /CRD_*/_Verse.*, and Epic /<Plugin>/_Verse/VNI/ wrappers), '
+  + 'does not fill scalar or non-object arrays, does not put the same target in twice, and does not prove runtime behaviour. '
+  + 'Playbook: get_skill(\'uefn-level-scripting\').',
+  {
+    field: z.string().describe('camelCase @editable array name, for example "props"'),
+    deviceLabel: z.string().optional().describe('Actor label of the placed Verse device. Ignored when devicePath is set.'),
+    devicePath: z.string().optional().describe('Full object path of the placed Verse device. Preferred when both are set.'),
+    targetPaths: z.array(z.string()).optional().describe('Full object paths of actors already in the loaded level, in array order. Pass this or targetLabels, not both.'),
+    targetLabels: z.array(z.string()).optional().describe('Actor labels, in array order. Each label must match exactly one actor. Pass this or targetPaths, not both.'),
+    expectedTargetClass: z.string().describe('Required target class. Every target must be this class or a subclass. This tool does not guess.'),
+    verseComponentPath: z.string().optional().describe('Override when the device has no other object @editable to derive the Verse component from: <device path>.Verse-<...>-<class>_0'),
+    append: z.boolean().optional().describe('Add targets that are not already in the array. Does not remove current entries (default false replaces).'),
+    save: z.boolean().optional().describe('Save the level after a verified write (default true). Nothing is saved when the write is skipped.'),
+    force: z.boolean().optional().describe('Replace a different non-empty array (default false refuses, including on dry run).'),
+    dryRun: z.boolean().optional().describe('Resolve, validate, and report without writing or saving.'),
+    timeoutMs: z.number().optional().describe('Editor relay timeout (default 120000)'),
+  },
+  async (args) => {
+    try {
+      const result = await bindVerseEditableReferenceArray(args);
       return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
     } catch (err) {
       return { content: [{ type: 'text', text: `Error: ${err.message}` }], isError: true };

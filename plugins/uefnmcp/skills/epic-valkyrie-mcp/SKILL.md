@@ -11,7 +11,7 @@ Call hosted MCP tools `list_skills` / `get_skill('epic-valkyrie-mcp')` for the f
 
 Hosted tools ride on this same stdio process: `call_hosted_mcp` with `tool` `list_skills` or `get_skill` (same OAuth surface as `search_hosted_kb`). Do not add a second `mcpServers` entry for uefnmcp.com.
 
-Object-typed `@editable` writes stay on this client: `bind_verse_editable_reference` / `inspect_verse_editable_reference`.
+Object-typed `@editable` writes stay on this client: `bind_verse_editable_reference` / `inspect_verse_editable_reference`; arrays of native refs (`[]creative_prop`, `[]trigger_device`) use `bind_verse_editable_reference_array` (SetDeviceProperty with actor paths and ObjectTools.set_properties leave them empty).
 
 **42.30:** Epic MCP can bind a Verse event field to a UMG widget. Dialog popups no longer stall MCP waiting for user input.
 

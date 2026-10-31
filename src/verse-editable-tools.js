@@ -328,6 +328,274 @@ RESULT = {
 }
 
 // ---------------------------------------------------------------------------
+// ARRAY of native references: `@editable Field : []creative_prop = array{}` (or []trigger_device ...).
+//
+// Verified live 2026-10-30 (18 creative_props on one placed Verse device):
+//   - SetDeviceProperty(field, [<actor paths>])            -> returns None, array stays EMPTY
+//   - Epic ObjectTools.set_properties(component, {...})   -> returns False, array stays EMPTY
+//   - the hashed __verse_0x..._Field name is unknowable while the array is empty (T3D omits defaults)
+//   - WORKS: build one wrapper per target with unreal.new_object(<item wrapper class>, outer=<Verse
+//     component>) + savedActor, then SetDeviceProperty(field, json.dumps([<WRAPPER paths>])).
+//     GetDeviceProperties then lists the wrapper refPaths; each wrapper's savedActor is the
+//     independent read-back. The third argument is a JSON array, the same encoding scalar sets use.
+// The item wrapper class comes from ListDeviceProperties (field.items.title), for example
+// /VerseDevices/_Verse/VNI/VerseDevices.Devices_creative_prop or /CreativeCoreDevices/_Verse.trigger_device.
+
+// Item wrappers: the native device roots above plus Epic's VNI wrappers (/<Plugin>/_Verse/VNI/<Module>.<Name>).
+export const ARRAY_ITEM_WRAPPER_CLASS_PATTERN =
+  '^(?:/(?:CreativeCoreDevices|CRD_[A-Za-z0-9_]+)/_Verse\\.[A-Za-z_][A-Za-z0-9_]*|/[A-Za-z0-9_]+/_Verse/VNI/[A-Za-z0-9_]+\\.[A-Za-z_][A-Za-z0-9_]*)$';
+const ARRAY_ITEM_WRAPPER_CLASS_RE = new RegExp(ARRAY_ITEM_WRAPPER_CLASS_PATTERN);
+
+export function isArrayItemWrapperClass(classPath) {
+  return typeof classPath === 'string' && ARRAY_ITEM_WRAPPER_CLASS_RE.test(classPath);
+}
+
+/**
+ * Fill (or verify) a Verse @editable ARRAY of native object references.
+ * Replaces the whole array by default; `append` adds the targets after the current entries.
+ * Refuses to replace a non-empty, different array unless `force`. Idempotent.
+ */
+export async function bindVerseEditableReferenceArray({
+  deviceLabel = null,
+  devicePath = null,
+  field,
+  targetLabels = null,
+  targetPaths = null,
+  expectedTargetClass = null,
+  verseComponentPath = null,
+  append = false,
+  save = true,
+  force = false,
+  dryRun = false,
+  timeoutMs = 120_000,
+} = {}) {
+  const code = buildBindVerseEditableReferenceArray({
+    deviceLabel, devicePath, field, targetLabels, targetPaths, expectedTargetClass,
+    verseComponentPath, append, save, force, dryRun,
+  });
+  return unwrap(await runEditorPython(code, { timeoutMs }));
+}
+
+/** Python source for bindVerseEditableReferenceArray (exported for offline tests). */
+export function buildBindVerseEditableReferenceArray({
+  deviceLabel = null,
+  devicePath = null,
+  field,
+  targetLabels = null,
+  targetPaths = null,
+  expectedTargetClass = null,
+  verseComponentPath = null,
+  append = false,
+  save = true,
+  force = false,
+  dryRun = false,
+} = {}) {
+  if (typeof field !== 'string' || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(field)) {
+    throw new Error('field must be a camelCase @editable name (letters, digits, underscore), for example "props"');
+  }
+  if (devicePath != null && (typeof devicePath !== 'string' || !devicePath.trim())) {
+    throw new Error('devicePath must be a non-empty string');
+  }
+  if (deviceLabel != null && (typeof deviceLabel !== 'string' || !deviceLabel.trim())) {
+    throw new Error('deviceLabel must be a non-empty string');
+  }
+  if (!deviceLabel && !devicePath) throw new Error('one of deviceLabel or devicePath is required');
+  if (verseComponentPath != null && (typeof verseComponentPath !== 'string' || !verseComponentPath.trim())) {
+    throw new Error('verseComponentPath must be a non-empty string');
+  }
+  if (targetPaths != null && !Array.isArray(targetPaths)) throw new Error('targetPaths must be an array of non-empty strings');
+  if (targetLabels != null && !Array.isArray(targetLabels)) throw new Error('targetLabels must be an array of non-empty strings');
+  const labels = Array.isArray(targetLabels) ? targetLabels : [];
+  const paths = Array.isArray(targetPaths) ? targetPaths : [];
+  if (!labels.length && !paths.length) throw new Error('targetPaths or targetLabels (non-empty arrays) is required');
+  if (labels.length && paths.length) throw new Error('pass targetPaths OR targetLabels, not both');
+  const chosenName = paths.length ? 'targetPaths' : 'targetLabels';
+  const chosen = paths.length ? paths : labels;
+  if (chosen.some((entry) => typeof entry !== 'string' || entry.trim() === '')) {
+    throw new Error(`${chosenName} entries must be non-empty strings`);
+  }
+  if (typeof expectedTargetClass !== 'string' || !expectedTargetClass.trim()) {
+    throw new Error('expectedTargetClass is required for arrays (subclass-checked), for example the targets\' BP class or a common base');
+  }
+  for (const [name, value] of [['append', append], ['save', save], ['force', force], ['dryRun', dryRun]]) {
+    if (value != null && typeof value !== 'boolean') throw new Error(`${name} must be a boolean`);
+  }
+  return `
+import json, re, unreal
+FIELD = ${JSON.stringify(field)}
+DEVICE_LABEL = ${deviceLabel ? JSON.stringify(deviceLabel) : 'None'}
+DEVICE_PATH  = ${devicePath ? JSON.stringify(devicePath) : 'None'}
+TARGET_LABELS = ${JSON.stringify(labels)}
+TARGET_PATHS  = ${JSON.stringify(paths)}
+EXPECTED_TARGET_CLASS = ${JSON.stringify(expectedTargetClass)}
+COMPONENT_PATH = ${verseComponentPath ? JSON.stringify(verseComponentPath) : 'None'}
+APPEND, SAVE, FORCE, DRY_RUN = ${bool(append)}, ${bool(save)}, ${bool(force)}, ${bool(dryRun)}
+
+actors = unreal.get_editor_subsystem(unreal.EditorActorSubsystem).get_all_level_actors()
+if DEVICE_PATH:
+    pad = unreal.find_object(None, DEVICE_PATH)
+    if pad is None:
+        raise Exception('Device not found by path: %s' % DEVICE_PATH)
+else:
+    hits = [a for a in actors if a.get_actor_label() == DEVICE_LABEL]
+    if len(hits) != 1:
+        raise Exception('Device label %r matched %d actors - need exactly 1' % (DEVICE_LABEL, len(hits)))
+    pad = hits[0]
+tool = unreal.DeviceToolset.get_default_object()
+
+# --- 1. the field must be an array of native references; its item schema names the wrapper class
+schema = json.loads(tool.call_method('ListDeviceProperties', (pad,)))
+fields = schema.get('properties', schema) if isinstance(schema, dict) else {}
+fs = fields.get(FIELD)
+if not isinstance(fs, dict):
+    raise Exception('No @editable named %r on %s. Use ListDeviceProperties for camelCase names.' % (FIELD, pad.get_actor_label()))
+if fs.get('type') != 'array' or not isinstance(fs.get('items'), dict) or not fs['items'].get('title'):
+    raise Exception('%s is not an array of object references (schema type %r) - use bind_verse_editable_reference for a single ref'
+                    % (FIELD, fs.get('type')))
+wrapper_class = fs['items']['title']
+if re.match(${JSON.stringify(ARRAY_ITEM_WRAPPER_CLASS_PATTERN)}, wrapper_class) is None:
+    raise Exception('Item class %s is not a native device/VNI wrapper - refusing to write' % wrapper_class)
+wc = unreal.load_class(None, wrapper_class)
+if wc is None:
+    raise Exception('Item wrapper class could not be loaded: %s' % wrapper_class)
+
+def is_of_class(obj, class_path):
+    fn = getattr(unreal.SystemLibrary, 'is_object_of_soft_class', None)
+    if fn is None:
+        raise Exception('SystemLibrary.is_object_of_soft_class missing - refusing exact-class fallback')
+    cls = unreal.load_class(None, class_path)
+    if cls is None:
+        raise Exception('Required target class could not be loaded: %s' % class_path)
+    return bool(fn(obj, cls))
+
+# --- 2. resolve and validate every target (Actor, current world, subclass of EXPECTED_TARGET_CLASS)
+editor_world = unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).get_editor_world()
+targets = []
+for key in (TARGET_PATHS or TARGET_LABELS):
+    if TARGET_PATHS:
+        t = unreal.find_object(None, key)
+        if t is None:
+            raise Exception('Target not found by path: %s' % key)
+    else:
+        m = [a for a in actors if a.get_actor_label() == key]
+        if len(m) != 1:
+            raise Exception('Target label %r matched %d actors - need exactly 1 (use targetPaths)' % (key, len(m)))
+        t = m[0]
+    if not isinstance(t, unreal.Actor):
+        raise Exception('Target %s is not an Actor - refusing to bind' % t.get_path_name())
+    if editor_world is None or t.get_world() != editor_world:
+        raise Exception('Target %s is not in the current loaded world - refusing to bind' % t.get_path_name())
+    if not is_of_class(t, EXPECTED_TARGET_CLASS):
+        raise Exception('Target class mismatch: %s is not a %s' % (t.get_class().get_path_name(), EXPECTED_TARGET_CLASS))
+    targets.append(t)
+if len(set(t.get_path_name() for t in targets)) != len(targets):
+    raise Exception('Duplicate targets in the request')
+
+# --- 3. current entries (wrapper refPaths -> savedActor)
+def read_entries():
+    got = json.loads(tool.call_method('GetDeviceProperties', (pad, [FIELD])))
+    refs = [e['refPath'] for e in (got.get(FIELD) or []) if isinstance(e, dict) and e.get('refPath')]
+    out = []
+    for r in refs:
+        w = unreal.find_object(None, r)
+        out.append((r, w, None if w is None else w.get_editor_property('savedActor')))
+    return out
+before = read_entries()
+before_targets = [None if s is None else s.get_path_name() for (_, _, s) in before]
+want_new = [t.get_path_name() for t in targets]
+desired = (before_targets + [p for p in want_new if p not in before_targets]) if APPEND else want_new
+already = before_targets == desired
+if before and not APPEND and not already and not FORCE:
+    raise Exception('%s already holds %d entries that differ from the request - pass force=true to replace, or append=true'
+                    % (FIELD, len(before)))
+
+# --- 4. the Verse component (outer of every wrapper): explicit, else the outer of any existing reference
+comp = None
+if COMPONENT_PATH:
+    comp = unreal.find_object(None, COMPONENT_PATH)
+    if comp is None:
+        raise Exception('verseComponentPath not found: %s' % COMPONENT_PATH)
+elif before and before[0][1] is not None:
+    comp = before[0][1].get_outer()
+else:
+    for name, sch in fields.items():
+        if isinstance(sch, dict) and sch.get('type') == 'object' and sch.get('title'):
+            ref = json.loads(tool.call_method('GetDeviceProperties', (pad, [name]))).get(name)
+            if isinstance(ref, dict) and ref.get('refPath'):
+                o = unreal.find_object(None, ref['refPath'])
+                if o is not None and o.get_outer() is not None:
+                    comp = o.get_outer()
+                    break
+if comp is None:
+    raise Exception('Could not resolve the Verse component of %s (no other object @editable to derive it from). Pass '
+                    'verseComponentPath = <device path>.Verse-<...>-<class>_0' % pad.get_actor_label())
+if not comp.get_path_name().startswith(pad.get_path_name() + '.'):
+    raise Exception('Resolved component %s is not inside device %s' % (comp.get_path_name(), pad.get_path_name()))
+
+wrote = False
+made = []
+if not (DRY_RUN or already):
+    keep = [r for (r, _, _) in before] if APPEND else []
+    add = [t for t in targets if t.get_path_name() not in before_targets] if APPEND else targets
+    with unreal.ScopedEditorTransaction('Bind Verse @editable array ' + FIELD):
+        pad.modify()
+        comp.modify()
+        base = FIELD[:1].upper() + FIELD[1:]
+        k = 0
+        for t in add:
+            while unreal.find_object(None, '%s.%s_%02d' % (comp.get_path_name(), base, k)) is not None:
+                k += 1
+            w = unreal.new_object(type=wc, outer=comp, name='%s_%02d' % (base, k))
+            w.set_editor_property('savedActor', t)
+            made.append(w.get_path_name())
+            k += 1
+        # Property values are JSON. A list of actor paths leaves the array empty; this is wrapper paths.
+        tool.call_method('SetDeviceProperty', (pad, FIELD, json.dumps(keep + made)))
+    wrote = True
+
+# --- 5. INDEPENDENT read-back through GetDeviceProperties + each wrapper's savedActor
+after = read_entries()
+after_targets = [None if s is None else s.get_path_name() for (_, _, s) in after]
+verified = after_targets == desired
+if wrote and not verified:
+    raise Exception('Read-back FAILED: %s holds %r, expected %r' % (FIELD, after_targets, desired))
+
+saved = None
+if SAVE and wrote:
+    saved = unreal.get_editor_subsystem(unreal.LevelEditorSubsystem).save_current_level()
+    if not saved:
+        raise Exception('Array verified but save_current_level() returned False - change is NOT persisted')
+
+if DRY_RUN:
+    scope = 'DRY RUN - nothing written. Field type, item wrapper, %d targets and the component validated.' % len(targets)
+elif already:
+    scope = 'No write - the array already holds exactly the requested targets (read-back). Level NOT saved.'
+elif wrote and verified and saved:
+    scope = 'Array filled, verified by independent read-back, level saved. Runtime behaviour NOT tested.'
+elif wrote and verified and not SAVE:
+    scope = 'Array filled and verified, but save=false - the change is IN MEMORY ONLY and will be lost unless the level is saved.'
+else:
+    scope = 'Indeterminate state - inspect wrote/verified_by_readback/level_saved individually.'
+
+RESULT = {
+  'device': pad.get_path_name(),
+  'field': FIELD,
+  'item_wrapper_class': wrapper_class,
+  'component': comp.get_path_name(),
+  'required_target_class': EXPECTED_TARGET_CLASS,
+  'append': APPEND,
+  'targets_before': before_targets,
+  'targets_after': after_targets,
+  'wrappers_created': made,
+  'already_bound': already,
+  'wrote': wrote,
+  'dry_run': DRY_RUN,
+  'verified_by_readback': verified,
+  'level_saved': saved,
+  'scope': scope,
+}
+`;
+}
 
 function bool(v) { return v ? 'True' : 'False'; }
 

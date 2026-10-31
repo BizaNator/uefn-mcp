@@ -114,6 +114,7 @@ const EXPECTED_TOOLS = [
   'set_actor_folder',
   'inspect_verse_editable_reference',
   'bind_verse_editable_reference',
+  'bind_verse_editable_reference_array',
   'save_editor',
   'get_asset_info',
   'get_selected_assets',
