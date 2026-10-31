@@ -41,6 +41,7 @@ export const CORE_TOOLS = Object.freeze([
   'call_hosted_mcp',
   'inspect_verse_editable_reference',
   'bind_verse_editable_reference',
+  'bind_verse_editable_reference_array',
   'place_device',
   'place_verse_device',
   'place_prop',
@@ -85,7 +86,7 @@ export const TOOLSETS = Object.freeze([
       'push_verse_changes',
       'list_verse_devices',
     ],
-    already_in_core: ['compile_project', 'bind_verse_editable_reference', 'inspect_verse_editable_reference', 'place_verse_device'],
+    already_in_core: ['compile_project', 'bind_verse_editable_reference', 'bind_verse_editable_reference_array', 'inspect_verse_editable_reference', 'place_verse_device'],
     hosted_skills: [
       'uefn-verse-pitfalls',
       'uefn-verse-naming',
