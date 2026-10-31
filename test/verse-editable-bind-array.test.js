@@ -14,7 +14,7 @@ const ITEM = '/VerseDevices/_Verse/VNI/VerseDevices.Devices_creative_prop';
 const props = [0, 1, 2].map((i) => `/Island/Island.Island:PersistentLevel.CP_Butterflies_C_${i}`);
 
 // Executes the real generated code against fake editor objects. The fake DeviceToolset
-// mirrors the live behaviour measured on EROS 2026-10-30: SetDeviceProperty accepts only
+// mirrors the live behaviour measured 2026-10-30: SetDeviceProperty accepts only
 // WRAPPER paths (actor paths leave the array empty).
 const harness = String.raw`
 import sys, json, types
@@ -141,6 +141,7 @@ describe('bindVerseEditableReferenceArray', () => {
     assert.equal(out.error, undefined, out.error);
     assert.equal(out.result.already_bound, true);
     assert.equal(out.result.wrote, false);
+    assert.equal(out.result.level_saved, null);
     assert.deepEqual(out.calls, []);
   });
 
@@ -148,10 +149,23 @@ describe('bindVerseEditableReferenceArray', () => {
     const refused = run({ targetPaths: props.slice(1) }, { initial: props.slice(0, 1) });
     assert.match(refused.error, /already holds 1 entries/);
     assert.deepEqual(refused.calls, []);
+    const dry = run({ targetPaths: props.slice(1), dryRun: true }, { initial: props.slice(0, 1) });
+    assert.match(dry.error, /already holds 1 entries/);
+    assert.deepEqual(dry.calls, []);
     const appended = run({ targetPaths: props.slice(1), append: true, save: false }, { initial: props.slice(0, 1) });
     assert.equal(appended.error, undefined, appended.error);
     assert.deepEqual(appended.result.targets_after, props);
     assert.equal(appended.result.wrappers_created.length, 2);
+    assert.equal(appended.result.level_saved, null);
+    assert.equal(appended.calls.includes('save'), false);
+    const replaced = run({ targetPaths: props.slice(1), force: true, save: false }, { initial: props.slice(0, 1) });
+    assert.equal(replaced.error, undefined, replaced.error);
+    assert.deepEqual(replaced.result.targets_after, props.slice(1));
+    assert.equal(replaced.result.wrote, true);
+    assert.equal(replaced.result.verified_by_readback, true);
+    assert.equal(replaced.result.level_saved, null);
+    assert.equal(replaced.result.wrappers_created.length, 2);
+    assert.equal(replaced.calls.includes('save'), false);
   });
 
   it('dry run validates and writes nothing', () => {
@@ -175,5 +189,37 @@ describe('bindVerseEditableReferenceArray', () => {
   it('requires expectedTargetClass and a target list', () => {
     assert.throws(() => buildBindVerseEditableReferenceArray({ devicePath, field: 'f', targetPaths: props }), /expectedTargetClass/);
     assert.throws(() => buildBindVerseEditableReferenceArray({ devicePath, field: 'f', expectedTargetClass: PROP_BP }), /targetPaths or targetLabels/);
+    assert.throws(() => buildBindVerseEditableReferenceArray({
+      devicePath, field: 'f', targetPaths: props, targetLabels: ['A'], expectedTargetClass: PROP_BP,
+    }), /not both/);
+    assert.throws(() => buildBindVerseEditableReferenceArray({
+      devicePath, field: 'props\'); import os', targetPaths: props, expectedTargetClass: PROP_BP,
+    }), /field must be/);
+    assert.throws(() => buildBindVerseEditableReferenceArray({
+      devicePath, field: 'props', targetPaths: [''], expectedTargetClass: PROP_BP,
+    }), /non-empty strings/);
+    assert.throws(() => buildBindVerseEditableReferenceArray({
+      devicePath, field: 'props', targetPaths: props, expectedTargetClass: PROP_BP, save: 'false',
+    }), /save must be a boolean/);
+  });
+
+  it('rejects a verseComponentPath that does not resolve', () => {
+    const out = run({ verseComponentPath: devicePath + '.Missing_0' });
+    assert.match(out.error, /verseComponentPath not found/);
+    assert.deepEqual(out.calls, []);
+  });
+
+  it('embeds paths and classes as Python string data', () => {
+    const nasty = "'); raise Exception('INJECTED')\nprint('PWNED')";
+    const byClass = run({ expectedTargetClass: nasty });
+    assert.match(byClass.error, /Target class mismatch/);
+    assert.notEqual(byClass.error, 'INJECTED');
+    assert.equal(byClass.calls.includes('set_array'), false);
+    const byPath = run({ targetPaths: [nasty] });
+    assert.match(byPath.error, /^Target not found by path:/);
+    assert.equal(byPath.calls.includes('set_array'), false);
+    const byDevice = run({ devicePath: nasty });
+    assert.match(byDevice.error, /^Device not found by path:/);
+    assert.equal(byDevice.calls.includes('new_object'), false);
   });
 });

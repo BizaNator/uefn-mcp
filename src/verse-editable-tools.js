@@ -330,14 +330,15 @@ RESULT = {
 // ---------------------------------------------------------------------------
 // ARRAY of native references: `@editable Field : []creative_prop = array{}` (or []trigger_device ...).
 //
-// Verified live on EROS 2026-10-30 (CityOfBrains CL 19767, 18 creative_props):
+// Verified live 2026-10-30 (18 creative_props on one placed Verse device):
 //   - SetDeviceProperty(field, [<actor paths>])            -> returns None, array stays EMPTY
 //   - Epic ObjectTools.set_properties(component, {...})   -> returns False, array stays EMPTY
 //   - the hashed __verse_0x..._Field name is unknowable while the array is empty (T3D omits defaults)
 //   - WORKS: build one wrapper per target with unreal.new_object(<item wrapper class>, outer=<Verse
-//     component>) + savedActor, then SetDeviceProperty(field, [<WRAPPER paths>]). GetDeviceProperties
-//     then lists the wrapper refPaths; each wrapper's savedActor is the independent read-back.
-// The item wrapper class comes from ListDeviceProperties (field.items.title), e.g.
+//     component>) + savedActor, then SetDeviceProperty(field, json.dumps([<WRAPPER paths>])).
+//     GetDeviceProperties then lists the wrapper refPaths; each wrapper's savedActor is the
+//     independent read-back. The third argument is a JSON array, the same encoding scalar sets use.
+// The item wrapper class comes from ListDeviceProperties (field.items.title), for example
 // /VerseDevices/_Verse/VNI/VerseDevices.Devices_creative_prop or /CreativeCoreDevices/_Verse.trigger_device.
 
 // Item wrappers: the native device roots above plus Epic's VNI wrappers (/<Plugin>/_Verse/VNI/<Module>.<Name>).
@@ -389,14 +390,35 @@ export function buildBindVerseEditableReferenceArray({
   force = false,
   dryRun = false,
 } = {}) {
-  if (!field) throw new Error('field is required (camelCase @editable name, e.g. "hideOnClose")');
+  if (typeof field !== 'string' || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(field)) {
+    throw new Error('field must be a camelCase @editable name (letters, digits, underscore), for example "props"');
+  }
+  if (devicePath != null && (typeof devicePath !== 'string' || !devicePath.trim())) {
+    throw new Error('devicePath must be a non-empty string');
+  }
+  if (deviceLabel != null && (typeof deviceLabel !== 'string' || !deviceLabel.trim())) {
+    throw new Error('deviceLabel must be a non-empty string');
+  }
   if (!deviceLabel && !devicePath) throw new Error('one of deviceLabel or devicePath is required');
+  if (verseComponentPath != null && (typeof verseComponentPath !== 'string' || !verseComponentPath.trim())) {
+    throw new Error('verseComponentPath must be a non-empty string');
+  }
+  if (targetPaths != null && !Array.isArray(targetPaths)) throw new Error('targetPaths must be an array of non-empty strings');
+  if (targetLabels != null && !Array.isArray(targetLabels)) throw new Error('targetLabels must be an array of non-empty strings');
   const labels = Array.isArray(targetLabels) ? targetLabels : [];
   const paths = Array.isArray(targetPaths) ? targetPaths : [];
   if (!labels.length && !paths.length) throw new Error('targetPaths or targetLabels (non-empty arrays) is required');
   if (labels.length && paths.length) throw new Error('pass targetPaths OR targetLabels, not both');
-  if (!expectedTargetClass) {
-    throw new Error('expectedTargetClass is required for arrays (subclass-checked), e.g. the targets\' BP class or a common base');
+  const chosenName = paths.length ? 'targetPaths' : 'targetLabels';
+  const chosen = paths.length ? paths : labels;
+  if (chosen.some((entry) => typeof entry !== 'string' || entry.trim() === '')) {
+    throw new Error(`${chosenName} entries must be non-empty strings`);
+  }
+  if (typeof expectedTargetClass !== 'string' || !expectedTargetClass.trim()) {
+    throw new Error('expectedTargetClass is required for arrays (subclass-checked), for example the targets\' BP class or a common base');
+  }
+  for (const [name, value] of [['append', append], ['save', save], ['force', force], ['dryRun', dryRun]]) {
+    if (value != null && typeof value !== 'boolean') throw new Error(`${name} must be a boolean`);
   }
   return `
 import json, re, unreal
@@ -491,6 +513,8 @@ if before and not APPEND and not already and not FORCE:
 comp = None
 if COMPONENT_PATH:
     comp = unreal.find_object(None, COMPONENT_PATH)
+    if comp is None:
+        raise Exception('verseComponentPath not found: %s' % COMPONENT_PATH)
 elif before and before[0][1] is not None:
     comp = before[0][1].get_outer()
 else:
@@ -525,6 +549,7 @@ if not (DRY_RUN or already):
             w.set_editor_property('savedActor', t)
             made.append(w.get_path_name())
             k += 1
+        # Property values are JSON. A list of actor paths leaves the array empty; this is wrapper paths.
         tool.call_method('SetDeviceProperty', (pad, FIELD, json.dumps(keep + made)))
     wrote = True
 
@@ -548,7 +573,7 @@ elif already:
 elif wrote and verified and saved:
     scope = 'Array filled, verified by independent read-back, level saved. Runtime behaviour NOT tested.'
 elif wrote and verified and not SAVE:
-    scope = 'Array filled and verified, but save=false - IN MEMORY ONLY until the device package is saved.'
+    scope = 'Array filled and verified, but save=false - the change is IN MEMORY ONLY and will be lost unless the level is saved.'
 else:
     scope = 'Indeterminate state - inspect wrote/verified_by_readback/level_saved individually.'
 
