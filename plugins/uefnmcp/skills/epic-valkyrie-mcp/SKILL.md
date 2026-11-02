@@ -15,6 +15,8 @@ Object-typed `@editable` writes stay on this client: `bind_verse_editable_refere
 
 **42.30:** Epic MCP can bind a Verse event field to a UMG widget. Dialog popups no longer stall MCP waiting for user input.
 
+**43.00:** Epic MCP added PCG, Profiling, Sequencer, MetaSound, IK Retargeter, Scene Capture, Curve Atlas, Player State and Prefab toolsets, an Exec Python tool, and classic devices in DeviceToolset. MCP settings moved to Editor Settings. Take names from `call_epic_mcp action=list`; read `action=instructions` once per session. Pass `toolset_name` and `tool_name` separately (the relay splits a dotted name). Details: `get_skill('epic-valkyrie-mcp')` → 43.00.
+
 If Epic's `list_toolsets` omits `ValkyrieToolset.EntityToolset`, fetch the hosted checks first: `call_hosted_mcp` with `get_skill('epic-valkyrie-mcp')` and `get_skill('uefn-mcp-connectivity')`. uefn-mcp `enable_toolset` only toggles this client's tool groups. When `ValkyrieToolset.ValkyriePythonToolset` is also absent, `describe_toolset` returns not found and enabling Python is unconfirmed.
 
 **Known issue (FORT-1174293, 42.40; Closed as Fixed Oct 21, 2026, update UEFN first):** UEFN can crash in `python311.dll` about 1 s after `VerseBuild: SUCCESS` when `VerseToolset.BuildAll` follows a burst of `VerseToolset.WriteFile` calls through Epic's MCP. The build worked; this is not a compile error. Pace or batch the writes and call `BuildAll` on its own. UEFN bundles its own Python 3.11.8, so never tell users to change their system Python. Epic asks for the CrashGUID; collect it from `%LOCALAPPDATA%\UnrealEditorFortnite\Saved\Crashes`. Details: `get_skill('epic-valkyrie-mcp')` → Known issues.

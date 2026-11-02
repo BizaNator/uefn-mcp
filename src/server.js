@@ -116,7 +116,7 @@ import { buildConvertMeshToVcol } from './vcol-convert.js';
 import { optimizeAudio, measureAudioLoudness, audioToMidi } from './audio-convert.js';
 import { runEpicUpdateState } from './epic-update-state.js';
 import { authorSceneGraphEntities } from './scene-graph-author.js';
-import { EpicMcpClient } from './epic-mcp-client.js';
+import { EpicMcpClient, normalizeCallToolArgs } from './epic-mcp-client.js';
 import { UnrealMcpClient } from './unreal-mcp-client.js';
 import { registerVerseGraphTools } from './verse-graph/tools.js';
 import { registerEditorSettingsTools } from './editor-settings/tools.js';
@@ -280,7 +280,7 @@ uefn-itemization, uefn-inventory, uefn-custom-weapons,
 uefn-verse-naming, uefn-p4, uefn-lore, uefn-concept-mode,
 uefn-multiplayer-state, uefn-welcome, uefn-epic-update-troubleshooting, uefn-editor-dialogs,
 uefn-performance-audit, uefn-mcp-connectivity, uefn-tool-contracts,
-verse-change-workflow, verse-dependency-audit). Local install
+verse-change-workflow, verse-dependency-audit, uefn-progression-quests). Local install
 skills stay in this checkout (uefn-mcp-setup, uefn-digest-search,
 uefn-extend-tools). Do not invent parallel flows.
 Project name: never type one and never use your client name (uefn-mcp, a chat
@@ -1326,9 +1326,11 @@ server.tool(
   + "action=list returns Epic's tools (tools/list). action=call runs one Epic tool by name with arguments; for Valkyrie toolsets use name='call_tool' "
   + "and arguments {toolset_name, tool_name, arguments}. call_epic_mcp runs as part of the authenticated LAN session (no unauthenticated path) "
   + "and also when uefn-epic is not registered as a separate local server. Prefer uefn-mcp tools for Python, compile, place/select and computer use; use Epic for things only it exposes. "
+  + "action=instructions returns Epic's server instructions from initialize (UEFN 43.00+); read once per session. A dotted tool_name without toolset_name is split for you. "
+  + "43.00 added PCG, Profiling, Sequencer, MetaSound, IK Retargeter, Scene Capture, Curve Atlas, Player State and Prefab toolsets, an Exec Python tool, and classic devices in DeviceToolset; take exact names from action=list, never from memory. Image content is passed through. "
   + "Playbook: get_skill('epic-valkyrie-mcp'). Requires UEFN open with the MCP server started.",
   {
-    action: z.enum(['list', 'call']).describe('list = Epic tools/list; call = Epic tools/call'),
+    action: z.enum(['list', 'call', 'instructions']).describe('list = Epic tools/list; call = Epic tools/call; instructions = Epic server instructions + serverInfo from initialize'),
     name: z.string().optional().describe("Epic tool name for action=call (usually 'call_tool')"),
     arguments: z.record(z.string(), z.unknown()).optional().describe('Arguments for the Epic tool'),
     epic_url: z.string().optional().describe('Loopback-only Epic MCP URL (http://127.0.0.1, localhost, or [::1]). Default: UEFN_EPIC_MCP_URL, island .mcp.json uefn-epic, then http://127.0.0.1:8010/mcp. Any other host is rejected.'),
@@ -1337,9 +1339,14 @@ server.tool(
     try {
       const epic = new EpicMcpClient({ url: epic_url });
       if (action === 'call' && !name) throw new Error("name is required for action=call");
+      if (action === 'instructions') {
+        await epic.connect();
+        return { content: [{ type: 'text', text: JSON.stringify({ instructions: epic.instructions || '', serverInfo: epic.serverInfo || null }, null, 2) }] };
+      }
+      const callArgs = name === 'call_tool' ? normalizeCallToolArgs(args || {}) : (args || {});
       const result = action === 'list'
         ? await epic.request('tools/list', {})
-        : await epic.request('tools/call', { name, arguments: args || {} });
+        : await epic.request('tools/call', { name, arguments: callArgs });
       if (action === 'call' && result && Array.isArray(result.content)) {
         return { content: result.content, isError: Boolean(result.isError) };
       }

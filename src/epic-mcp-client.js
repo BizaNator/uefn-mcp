@@ -79,7 +79,8 @@ export function epicUnreachableMessage(url, why) {
     path = parsed.path || '/mcp';
   } catch { /* keep the setup defaults */ }
   return `Cannot reach Epic MCP ${url} (${why}) — is UEFN open with the in-editor MCP server started? `
-    + 'Enable "Python Editor Scripting" and "UEFN MCP Toolsets" (Project Settings > Beta Access), '
+    + 'UEFN 43.00+: MCP settings live in Editor Settings (Start/Stop MCP controls; no per-project toggle). '
+    + 'Before 43.00: enable "Python Editor Scripting" and "UEFN MCP Toolsets" (Project Settings > Beta Access), '
     + 'then Editor Preferences > Model Context Protocol > Auto Start Server (search "Model Context Protocol") '
     + `(setup writes this plus port ${port} / path ${path}: bAutoStartServer=True, ServerPortNumber=${port}, ServerUrlPath=${path}; relaunch UEFN after a change), `
     + `or run the console command \`ModelContextProtocol.StartServer ${port}\`. `
@@ -104,6 +105,23 @@ export function defaultEpicMcpUrl(explicit, env = process.env) {
     } catch { /* fall through to the default */ }
   }
   return DEFAULT_EPIC_MCP_URL;
+}
+
+/**
+ * Epic's call_tool wants toolset_name and tool_name as separate fields; a
+ * fully dotted tool_name fails with a vague "not found" (v43.00 known issue).
+ * Split "Toolset.Tool" / "ValkyrieToolset.X.Tool" when toolset_name is absent.
+ */
+export function normalizeCallToolArgs(args) {
+  if (!args || typeof args !== 'object' || Array.isArray(args)) return args;
+  const tool = typeof args.tool_name === 'string' ? args.tool_name.trim() : '';
+  const hasToolset = typeof args.toolset_name === 'string' && args.toolset_name.trim() !== '';
+  if (hasToolset || !tool.includes('.')) return args;
+  const cut = tool.lastIndexOf('.');
+  const toolset = tool.slice(0, cut);
+  const name = tool.slice(cut + 1);
+  if (!toolset || !name) return args;
+  return { ...args, toolset_name: toolset, tool_name: name };
 }
 
 export class EpicMcpClient {
@@ -174,6 +192,9 @@ export class EpicMcpClient {
     if (!init.res.ok) throw new Error(`Epic MCP initialize HTTP ${init.res.status}: ${String(init.text || '').slice(0, 300)}`);
     const rpc = pickJsonRpcResponse(init.parsed, id);
     if (rpc?.error) throw new Error(`Epic MCP initialize: ${rpc.error.message || JSON.stringify(rpc.error)}`);
+    // 43.00: Epic's server can return shared guidance in initialize.instructions.
+    this.instructions = typeof rpc?.result?.instructions === 'string' ? rpc.result.instructions : '';
+    this.serverInfo = rpc?.result?.serverInfo || null;
     try {
       await this._post({ jsonrpc: '2.0', method: 'notifications/initialized' });
     } catch { /* best-effort notification */ }
