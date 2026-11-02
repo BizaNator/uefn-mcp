@@ -123,6 +123,7 @@ export const TOOLSETS = Object.freeze([
       'check_validation',
       'list_assets',
       'search_assets',
+      'scan_duplicate_folder_names',
       'get_actor_properties',
       'set_actor_property',
       'set_actor_properties',

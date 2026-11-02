@@ -424,3 +424,55 @@ describe('getSessionDiagnostics knownIssues', () => {
     assert.deepEqual(d.knownIssues[0].moduleIds, ['Verse.Economy']);
   });
 });
+
+describe('matchKnownLogIssues 43.00 publish blockers', () => {
+  const FORBIDDEN = 'LogValkyrieMemoryCalculation: Warning: Memory calculation not reported: ContentServiceFailure errors.com.epicgames.content-service.forbidden \u201cMissing required permission \u2018content-service:profiling UPDATE\u2019\u201d POST /api/content/v4/add-profile/link/0000-0000-0000v1';
+  const NOT_FOUND = 'LogValkyrieMemoryCalculation: Warning: Memory calculation failed: Valkyrie::MemoryCalculation::Errors::ContentServiceFailure: [Content service request failed: Could not find the requested resource, (errors.com.epicgames.content-service.module_not_found: { "path": "/api/content/v4/artifact/e777747b-f386-4960-af25-0774fb922553%3Apc-sm6/job/c85b3f9d-3885-4ab5-a493-1ecaddb77a32/cooked-files/owner/debug/MemoryManifest.json" })]';
+  const E3587 = "VerseBuild: Error: C:/build/FortniteGame/Plugins/GameFeatures/00000000-0000-0000-0000-000000000000/Content/quest_manager_component.verse(5,9, 5,31): Script error 3587: The identifier 'Progression' in /Verse.org does not refer to a logical scope. Possible segments are Verse, Native, SceneGraph errors.com.epicgames.cookplugin.versebuildscripterror";
+  const AMBIG = 'Module 00000000-0000-0000-0000-000000000000 in candidate link 0000-0000-0000?v=1 has error: \u201cAmbiguous identifier; could be ( /creator@fortnite.com /MyProject/RankSystem:)Textures or ( /creator@fortnite.com /MyProject/VIP:)Textures\u201d in file: \u201cC:/build/FortniteGame/Plugins/GameFeatures/x/sys/published/Content/VIP/Shop.verse\u201d at line: 25 verse_validate_publish_error';
+
+  it('memory calc 403 profiling permission', () => {
+    const [hit] = matchKnownLogIssues(FORBIDDEN);
+    assert.equal(hit.id, 'memory_calc_profiling_forbidden');
+    assert.equal(hit.ticket, 'FORT-1185415');
+    assert.ok(hit.signals.includes('missing_profiling_permission'));
+    assert.ok(hit.signals.includes('add_profile_link'));
+  });
+
+  it('memory calc module_not_found with MemoryManifest variant', () => {
+    const [hit] = matchKnownLogIssues(NOT_FOUND);
+    assert.equal(hit.id, 'memory_calc_module_not_found');
+    assert.ok(hit.signals.includes('memory_manifest'));
+    assert.equal(hit.artifactId, 'e777747b-f386-4960-af25-0774fb922553');
+    assert.equal(hit.cookJobId, 'c85b3f9d-3885-4ab5-a493-1ecaddb77a32');
+  });
+
+  it('Script error 3587 on /Verse.org/Progression', () => {
+    const [hit] = matchKnownLogIssues(E3587);
+    assert.equal(hit.id, 'verse_progression_scope_3587');
+    assert.equal(hit.skill, 'uefn-verse-pitfalls');
+  });
+
+  it('ambiguous identifier in publish validation, live release', () => {
+    const [hit] = matchKnownLogIssues(AMBIG);
+    assert.equal(hit.id, 'publish_ambiguous_identifier');
+    assert.equal(hit.liveRelease, true);
+    assert.deepEqual(hit.identifiers, ['Textures']);
+  });
+
+  it('generic strings do not match', () => {
+    for (const line of [
+      'errors.com.epicgames.content-service.forbidden',
+      'Missing required permission',
+      'Memory calculation failed: timeout',
+      'errors.com.epicgames.content-service.module_not_found',
+      "VerseBuild: Error: a.verse(1,1, 1,2): Script error 3587: The identifier 'EpicGames' in / does not refer to a logical scope",
+      'Script error 3587',
+      'CONTENT DOWNLOAD ERROR ( #2 ) [1.7.11]',
+      'VerseBuild: Error: a.verse(1,1, 1,2): Script error 3100: Ambiguous identifier; could be (/a:)X or (/b:)X',
+      'verse_validate_publish_error Unknown identifier Foo',
+    ]) {
+      assert.deepEqual(matchKnownLogIssues(line), [], line);
+    }
+  });
+});
