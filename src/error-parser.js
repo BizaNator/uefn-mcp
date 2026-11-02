@@ -266,6 +266,104 @@ function productDiscoveryPendingStall(text) {
   };
 }
 
+// 43.00 publish blockers (community forum reports, Nov 1-2 2026). Each matcher
+// needs two fixed markers on the same line so generic strings ("forbidden",
+// "Ambiguous identifier", "Script error 3587" alone) never match.
+export const MEMORY_CALC_PROFILING_FORBIDDEN_HINT =
+  'Memory calculation ran but the result was not saved (content-service 403, missing content-service:profiling UPDATE; Epic FORT-1185415). Server-side. Epic released a fix on Nov 1, 2026: rerun Launch Memory Calculation on a fresh private version. If the Publish dialog still says Memory Usage: Action Needed, attach fresh logs to the forum thread. No project edit fixes this.';
+
+export const MEMORY_CALC_MODULE_NOT_FOUND_HINT =
+  'Memory calculation failed: content-service module_not_found (Epic FORT-1185425). Server-side, no client fix. A MemoryManifest.json path usually points at referenced Epic content, not your module. Epic reported a deployed fix on Nov 2, 2026: retry once, then send logs to the forum thread.';
+
+export const VERSE_PROGRESSION_3587_HINT =
+  'Script error 3587 on /Verse.org/Progression in Creator Portal validation (Epic FORT-1185445, unconfirmed). The 43.00 digest does contain /Verse.org/Progression, and the same code builds in UEFN, so the validator is rejecting a module that exists. A live island built from it can show CONTENT DOWNLOAD ERROR (#2). No confirmed project fix: do not delete the using line to pass validation. Follow the forum thread and add your project ID. Details: get_skill(\'uefn-verse-pitfalls\').';
+
+export const AMBIGUOUS_PUBLISH_IDENTIFIER_HINT =
+  'Publish validation found an ambiguous identifier. Since 43.00, folders with reflected assets are visible project-wide, so two folders with the same name collide. Run scan_duplicate_folder_names, rename one folder or qualify the Verse reference, then upload a new private version. If every error is under sys/published (the live release), no upload fixes it: report it to Epic. Details: get_skill(\'uefn-epic-update-troubleshooting\').';
+
+const ISSUE_FORUM = {
+  memory_calc_profiling_forbidden: 'https://forums.unrealengine.com/t/2848304',
+  memory_calc_module_not_found: 'https://forums.unrealengine.com/t/2848393',
+  verse_progression_scope_3587: 'https://forums.unrealengine.com/t/2848469',
+  publish_ambiguous_identifier: 'https://forums.unrealengine.com/t/2848913',
+};
+
+function normalizedQuotes(text) {
+  return text.replace(/[\u2018\u2019\u201C\u201D]/g, "'");
+}
+
+function publishBlockerIssue(id, hint, extra = {}) {
+  return {
+    id,
+    skill: id === 'verse_progression_scope_3587' ? 'uefn-verse-pitfalls' : 'uefn-epic-update-troubleshooting',
+    hint,
+    summary: hint,
+    forum: ISSUE_FORUM[id],
+    autoDelete: false,
+    ...extra,
+  };
+}
+
+function memoryCalcIssues(text) {
+  const t = normalizedQuotes(text);
+  const out = [];
+  const missingPerm = /Missing required permission\s*'?content-service:profiling UPDATE/i.test(t);
+  const forbiddenReport = /Memory calculation not reported/i.test(t)
+    && /errors\.com\.epicgames\.content-service\.forbidden/i.test(t);
+  if (missingPerm || forbiddenReport) {
+    const signals = [];
+    if (missingPerm) signals.push('missing_profiling_permission');
+    if (forbiddenReport) signals.push('memory_calculation_not_reported');
+    if (/add-profile\/link\//i.test(t)) signals.push('add_profile_link');
+    out.push(publishBlockerIssue('memory_calc_profiling_forbidden', MEMORY_CALC_PROFILING_FORBIDDEN_HINT, {
+      signals, ticket: 'FORT-1185415', line: text.trim(),
+    }));
+  }
+  if (/Memory calculation failed/i.test(t) && /errors\.com\.epicgames\.content-service\.module_not_found/i.test(t)) {
+    const signals = ['module_not_found'];
+    const manifest = /MemoryManifest\.json/i.test(t);
+    if (manifest) signals.push('memory_manifest');
+    const artifact = t.match(new RegExp(`/artifact/(${HEX_UUID})`, 'i'));
+    const job = t.match(new RegExp(`/job/(${HEX_UUID})`, 'i'));
+    out.push(publishBlockerIssue('memory_calc_module_not_found', MEMORY_CALC_MODULE_NOT_FOUND_HINT, {
+      signals,
+      ticket: 'FORT-1185425',
+      ...(artifact ? { artifactId: artifact[1] } : {}),
+      ...(job ? { cookJobId: job[1] } : {}),
+      line: text.trim(),
+    }));
+  }
+  return out;
+}
+
+function progression3587Issue(text) {
+  const t = normalizedQuotes(text);
+  if (!/Script error 3587/i.test(t)) return null;
+  if (!/identifier 'Progression' in \/Verse\.org does not refer to a logical scope/i.test(t)) return null;
+  return publishBlockerIssue('verse_progression_scope_3587', VERSE_PROGRESSION_3587_HINT, {
+    signals: ['script_error_3587', 'verse_org_progression'],
+    ticket: 'FORT-1185445',
+    line: text.trim(),
+  });
+}
+
+function ambiguousPublishIssue(text) {
+  const t = normalizedQuotes(text);
+  if (!/verse_validate_publish_error/i.test(t)) return null;
+  if (!/Ambiguous identifier;?\s*could be/i.test(t)) return null;
+  const signals = ['verse_validate_publish_error', 'ambiguous_identifier'];
+  const liveRelease = /[\\/]sys[\\/]published[\\/]/i.test(t);
+  if (liveRelease) signals.push('sys_published');
+  const names = [];
+  for (const m of t.matchAll(/:\)\s*([A-Za-z_][A-Za-z0-9_]*)/g)) pushUnique(names, m[1]);
+  return publishBlockerIssue('publish_ambiguous_identifier', AMBIGUOUS_PUBLISH_IDENTIFIER_HINT, {
+    signals,
+    liveRelease,
+    ...(names.length ? { identifiers: names } : {}),
+    line: text.trim(),
+  });
+}
+
 /**
  * Map one log line onto a known editor/URC failure.
  * Returns [] when the line is ordinary Verse or an unrecognized error.
@@ -304,6 +402,11 @@ export function matchKnownLogIssues(line) {
   }
   const cook = linuxServerVmCookIssue(text);
   if (cook) out.push(cook);
+  out.push(...memoryCalcIssues(text));
+  const progression = progression3587Issue(text);
+  if (progression) out.push(progression);
+  const ambiguous = ambiguousPublishIssue(text);
+  if (ambiguous) out.push(ambiguous);
   return out;
 }
 
