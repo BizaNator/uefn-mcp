@@ -139,7 +139,7 @@ async function runEditorTool(code, timeoutSec = 40) {
 // modal and wedges the game thread. compile_project / push_verse_changes MUST
 // force-save first (no dialog) and MUST NOT start the workflow if that save
 // did not clear dirty packages — a 45s save timeout followed by compile is
-// how CityOfBrains OFPA still blocked the editor.
+// how a large OFPA island still blocked the editor.
 const FORCE_SAVE_BEFORE_VERSE_MS = 180_000;
 
 async function forceSaveBeforeVerseWorkflow({ timeoutMs = FORCE_SAVE_BEFORE_VERSE_MS } = {}) {
@@ -784,7 +784,7 @@ server.tool(
 // Tool: place_verse_device (MUTATING)
 server.tool(
   'place_verse_device',
-  'CLIENT: place a compiled Verse creative_device into the open level. MUTATING. Uses spawn_actor_from_object on the VerseClass (NOT spawn_actor_from_class — that rejects VerseClass). Pass a short class name (loot_spawner_controller) or a load_path from list_verse_devices (/CityOfBrains/_Verse.Verse-Scripts-LootSystem-loot_spawner_controller). Mints a VerseDevice_C wrapper. @editable object refs are not settable via set_actor_property on the wrapper — use bind_verse_editable_reference. Remove with delete_actor.',
+  'CLIENT: place a compiled Verse creative_device into the open level. MUTATING. Uses spawn_actor_from_object on the VerseClass (NOT spawn_actor_from_class — that rejects VerseClass). Pass a short class name (loot_spawner_controller) or a load_path from list_verse_devices (/<Project>/_Verse.Verse-Scripts-LootSystem-loot_spawner_controller). Mints a VerseDevice_C wrapper. @editable object refs are not settable via set_actor_property on the wrapper — use bind_verse_editable_reference. Remove with delete_actor.',
   {
     verseClass: z.string().describe('Short Verse class name or full /<Project>/_Verse.<VerseClass> load_path'),
     location: z.array(z.number()).length(3).optional().describe('World location [x, y, z] (default [0,0,0])'),

@@ -6,7 +6,7 @@
 // place_device uses spawn_actor_from_class on BP_Creative_*_C. A Verse
 // class is NOT an Actor subclass; load_class + spawn_actor_from_class
 // raises TypeError (Cannot nativize 'Class' as 'Class'). The working
-// path (measured 2026-08-20, reconfirmed 2026-09-09 on CityOfBrains
+// path (measured 2026-08-20, reconfirmed 2026-09-09 on a studio island's
 // loot_spawner_controller) is:
 //   EditorAssetLibrary.load_asset("/<Proj>/_Verse.<VerseClass>")
 //   EditorActorSubsystem.spawn_actor_from_object(cls, loc, rot)

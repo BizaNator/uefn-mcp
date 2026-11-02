@@ -23,8 +23,8 @@ Set UEFNMCP_PAK_EXTRACTOR to the extractor executable, or to a directory that co
 Or put AssetExtractor (AssetExtractor.exe on Windows) on PATH, or next to this launcher
 (client/extract_assets.sh, client/extract_assets.cmd).
 
-This client does not ship the binary. Build it from the AssetExtractor project.
-In the hosted repository that project is hydra/ (the AssetExtractor there).
+This client does not ship the binary. Build a CUE4Parse AssetExtractor that
+accepts the flags below, then point UEFNMCP_PAK_EXTRACTOR at it.
 There is no download URL and no machine path to copy.
 
 The build must accept this argv and print one JSON object on stdout:

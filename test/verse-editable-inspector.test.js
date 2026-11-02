@@ -4,7 +4,7 @@ import { describe, it } from 'node:test';
 import { buildInspectVerseEditableReference } from '../src/verse-editable-tools.js';
 
 const python = process.env.PYTHON || (process.platform === 'win32' ? 'python' : 'python3');
-const actorPath = '/CityOfBrains/CityOfBrains.CityOfBrains:PersistentLevel.VerseDevice_C_Interaction';
+const actorPath = '/ExampleIsland/ExampleIsland.ExampleIsland:PersistentLevel.VerseDevice_C_Interaction';
 
 // Execute the real generated inspector against strict fake native objects. Any
 // custom savedActor access, property write, load or level save must fail the test.
@@ -33,13 +33,13 @@ class Wrapper(Object):
         if scenario == 'native_read_error': raise RuntimeError('native savedActor failed')
         return None if scenario == 'native_unbound' else target
     def get_outer(self): raise AssertionError('native wrapper outer must not be queried')
-pad = Actor('/CityOfBrains/CityOfBrains.CityOfBrains:PersistentLevel.VerseDevice_C_Interaction',
+pad = Actor('/ExampleIsland/ExampleIsland.ExampleIsland:PersistentLevel.VerseDevice_C_Interaction',
             '/CRD_VerseDevices/VerseDevice.VerseDevice_C')
-target = Actor('/CityOfBrains/CityOfBrains.CityOfBrains:PersistentLevel.VerseDevice_C_Tag',
+target = Actor('/ExampleIsland/ExampleIsland.ExampleIsland:PersistentLevel.VerseDevice_C_Tag',
                '/CRD_VerseDevices/VerseDevice.VerseDevice_C')
 actors = [pad, target]
 refpath = target.path+'.Verse-Scripts-TagSystem-tag_controller_0'
-reference = Object(refpath, '/CityOfBrains/_Verse.Verse-Scripts-TagSystem-tag_controller', target)
+reference = Object(refpath, '/ExampleIsland/_Verse.Verse-Scripts-TagSystem-tag_controller', target)
 if scenario.startswith('native'):
     refpath = pad.path+'.Verse-Scripts-InteractionSystem-interaction_controller_0.__verse_0xABC_Trigger'
     reference = Wrapper(refpath, '/CreativeCoreDevices/_Verse.trigger_device')
@@ -48,7 +48,7 @@ elif scenario == 'self':
     reference.path, reference.outer = refpath, pad
 elif scenario == 'unloaded': actors = [pad]
 elif scenario == 'unknown': reference.cls = '/Script/Other.RefObject'
-elif scenario == 'stale': reference.cls = '/CityOfBrains/_Verse.VERSE_DEAD_Verse-Scripts-TagSystem-tag_controller'
+elif scenario == 'stale': reference.cls = '/ExampleIsland/_Verse.VERSE_DEAD_Verse-Scripts-TagSystem-tag_controller'
 elif scenario == 'no_actor': reference.outer = Object('/Temp/Package', '/Script/CoreUObject.Package')
 elif scenario == 'cycle': reference.outer = reference
 elif scenario == 'no_get_outer': reference.get_outer = None

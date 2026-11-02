@@ -1,6 +1,6 @@
 # uefn-mcp
 
-**Client-side** [Model Context Protocol](https://modelcontextprotocol.io/) package for Unreal Editor for Fortnite. It runs **on the user's machine** (stdio MCP): Verse compile, editor inject, log triage, local digest SQLite verify, and a local compile worker that polls a broker **outbound**.
+**Client-side** [Model Context Protocol](https://modelcontextprotocol.io/) package for Unreal Editor for Fortnite. It runs **on the user's machine** (stdio MCP): Verse compile, editor inject, log triage, local digest SQLite verify, and a local compile worker that polls a broker **outbound**. The hosted service at [uefnmcp.com](https://uefnmcp.com) is a separate product (knowledge base, sign-in, and metering). This repository is only the on-machine client.
 
 Agent onboard: **[AGENTS.md](AGENTS.md)** (Claude: [CLAUDE.md](CLAUDE.md)). Hosted split: BiloxiStudios/VerseIsland `docs/UEFNMCP-SPLIT.md`.
 
