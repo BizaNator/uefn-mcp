@@ -11,6 +11,7 @@ import {
   EpicMcpClient,
   assertLoopbackEpicMcpUrl,
   epicUnreachableMessage,
+  normalizeCallToolArgs,
 } from '../src/epic-mcp-client.js';
 import { CORE_TOOLS, parseToolsetBoot } from '../src/toolsets.js';
 
@@ -298,6 +299,51 @@ describe('Epic MCP URL loopback guard', () => {
       const epic = new EpicMcpClient({ url, fetchImpl, timeoutMs: 1000 });
       await epic.connect();
       assert.equal(calls[0], url);
+    }
+  });
+});
+
+describe('call_epic_mcp 43.00 relay changes', () => {
+  it('splits a dotted tool_name when toolset_name is missing', () => {
+    assert.deepEqual(
+      normalizeCallToolArgs({ tool_name: 'ValkyrieToolset.PCGToolset.CreateGraph', arguments: { a: 1 } }),
+      { toolset_name: 'ValkyrieToolset.PCGToolset', tool_name: 'CreateGraph', arguments: { a: 1 } },
+    );
+    const kept = { toolset_name: 'X', tool_name: 'A.B' };
+    assert.equal(normalizeCallToolArgs(kept), kept);
+    assert.deepEqual(normalizeCallToolArgs({ tool_name: 'Plain' }), { tool_name: 'Plain' });
+  });
+
+  it('action=instructions returns initialize instructions; call relays split names and images', async () => {
+    const mock = await startMockEpic((body) => {
+      if (body.method === 'initialize') {
+        return { json: { jsonrpc: '2.0', id: body.id, result: {
+          protocolVersion: '2025-03-26', capabilities: { tools: {} },
+          serverInfo: { name: 'epic-mock', version: '43' }, instructions: 'use toolset_name',
+        } } };
+      }
+      if (body.method === 'tools/call') {
+        assert.equal(body.params.arguments.toolset_name, 'ValkyrieToolset.SceneCaptureToolset');
+        assert.equal(body.params.arguments.tool_name, 'Capture');
+        return rpcOk(body, { content: [{ type: 'image', data: 'AAAA', mimeType: 'image/png' }], isError: false });
+      }
+      return rpcOk(body, {});
+    });
+    const client = await connectCore();
+    try {
+      const ins = await client.callTool({ name: 'call_epic_mcp', arguments: { action: 'instructions', epic_url: mock.url } });
+      const parsed = JSON.parse(textOf(ins));
+      assert.equal(parsed.instructions, 'use toolset_name');
+      assert.equal(parsed.serverInfo.version, '43');
+      const img = await client.callTool({ name: 'call_epic_mcp', arguments: {
+        action: 'call', name: 'call_tool', epic_url: mock.url,
+        arguments: { tool_name: 'ValkyrieToolset.SceneCaptureToolset.Capture', arguments: {} },
+      } });
+      assert.notEqual(img.isError, true);
+      assert.equal(img.content[0].type, 'image');
+    } finally {
+      await client.close();
+      await mock.close();
     }
   });
 });

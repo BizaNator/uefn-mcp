@@ -122,6 +122,7 @@ Computer-Use (`cu_*`) stays **CLIENT-only** — hosted MCP cannot drive a Window
 | `skills/uefn-epic-update-troubleshooting` | HOSTED stub | `uefn-epic-update-troubleshooting` (CLIENT tool: `epic_update_state`; script `Get-EpicUpdateState.ps1`) |
 | `skills/uefn-editor-dialogs` | HOSTED stub | `uefn-editor-dialogs` (CLIENT tools: `get_editor_dialogs`, `dismiss_editor_dialog`; script `editor_dialogs.ps1`) |
 | `skills/verse-dependency-audit` | HOSTED stub | `verse-dependency-audit` (CLIENT `graph` toolset: `verse_graph_*`; local parse, nothing uploaded) |
+| `skills/uefn-progression-quests` | HOSTED stub | `uefn-progression-quests` (Progression API quests, publishable since 43.00) |
 | `skills/uefn-performance-audit` | HOSTED stub | `uefn-performance-audit` (playbook hosted; local scripts diagnose, collect, export, audit, normalize/history/HTML and package; CLIENT tool `build_performance_audit`; no upload, no editor control, no content deletion; cook/size `gamefeatureset_unavailable` / `delmargfs` has no client remediation) |
 | `skills/uefn-mcp-connectivity` | HOSTED stub | `uefn-mcp-connectivity` (load first when anything is not connecting; children `uefn-mcp-install`, `uefn-mcp-clients`, `uefn-mcp-network`) |
 | `skills/uefn-audio` | HOSTED stub | `uefn-audio` (parent; children nested here) |
