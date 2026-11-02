@@ -106,6 +106,7 @@ const EXPECTED_TOOLS = [
   'check_validation',
   'list_assets',
   'search_assets',
+  'scan_duplicate_folder_names',
   'place_prop',
   'get_actor_properties',
   'set_actor_property',

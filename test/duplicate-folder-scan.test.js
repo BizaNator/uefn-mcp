@@ -36,6 +36,16 @@ describe('findDuplicateFolderNames', () => {
     assert.equal(r.duplicates.length, 1);
     assert.equal(r.truncated, true);
   });
+
+  it('limit truncates case-only groups', () => {
+    const r = findDuplicateFolderNames([
+      '/ExampleProject/A/Foo', '/ExampleProject/B/foo',
+      '/ExampleProject/A/Bar', '/ExampleProject/B/bar',
+    ], { root: '/ExampleProject', limit: 1 });
+    assert.equal(r.duplicate_count, 0);
+    assert.equal(r.case_only.length, 1);
+    assert.equal(r.truncated, true);
+  });
 });
 
 describe('buildListContentFolders', () => {

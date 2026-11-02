@@ -1469,7 +1469,7 @@ server.tool(
 // Tool: scan_duplicate_folder_names (read-only pre-publish check)
 server.tool(
   'scan_duplicate_folder_names',
-  'Pre-publish check: list folder names that appear in more than one place under the project content root (for example A/Textures and B/Textures). Read-only; lists folders through the asset registry and changes nothing. Since 43.00 folders with reflected assets are visible project-wide, so a Verse reference to a duplicated name can fail Creator Portal validation with "Ambiguous identifier" (verse_validate_publish_error). Run before upload/publish. Does not read Verse code or walk asset references; a listed duplicate only breaks a build when Verse refers to that name. Triage: get_skill(\'uefn-epic-update-troubleshooting\').',
+  'Pre-publish check: list folder names that appear in more than one place under the project content root (for example A/Textures and B/Textures). Read-only; lists folders through the asset registry and does not rename, move, or write anything. Since 43.00 folders with reflected assets are visible project-wide, so a Verse reference to a duplicated name can fail Creator Portal validation with "Ambiguous identifier" (verse_validate_publish_error). Run before upload/publish. Does not read Verse code or walk asset references; a listed duplicate only breaks a build when Verse refers to that name. Triage: get_skill(\'uefn-epic-update-troubleshooting\').',
   {
     root: z.string().optional().describe('Content root to scan (default: the open project\'s root, e.g. "/MyProject")'),
     ignore: z.array(z.string()).optional().describe('Folder names to skip (exact match)'),
