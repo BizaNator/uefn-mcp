@@ -325,7 +325,8 @@ inventing Python:
 - Before inventing Scene Graph custom items (Beta v40.20) → get_skill('uefn-itemization') (playbook only; not MASK/vcol).
 - Before inventing inventory / root/Fort hotbars / OnReceive → get_skill('uefn-inventory') (playbook only). 42.30 client Scene Graph OnReceive is ignored and logged; rework it (also get_skill('uefn-scene-building')).
 - Before inventing custom weapons / v41 Weapon Templates / Armory / held_item_template → get_skill('uefn-custom-weapons') (playbook only).
-- 42.30 ability compile breaks → get_skill('uefn-verse-pitfalls'). Cook/size GFS → get_skill('uefn-performance-audit'). Fortnite.com/Marketplace moved to /UnrealEngine.com/Marketplace → get_skill('UI'). Epic MCP Verse event fields on UMG (dialogs no longer stall) → get_skill('epic-valkyrie-mcp').
+- 42.30 ability compile breaks → get_skill('uefn-verse-pitfalls'). Cook/size GFS → get_skill('uefn-performance-audit'). Fortnite.com/Marketplace moved to /UnrealEngine.com/Marketplace → get_skill('UI'). Epic MCP Verse event fields on UMG (dialogs no longer stall) → get_skill('epic-valkyrie-mcp'). 43.00 Epic MCP and Verse changes stay on those same skills (section 43.00).
+- Before writing Progression API quests, objectives, or quest rewards, or before pushing a project that used the experimental Progression API → get_skill('uefn-progression-quests').
 - Before inventing Verse identifiers → get_skill('uefn-verse-naming').
 - Before writing Verse that touches player state, before a paid consumable that
   must survive full server termination (no receipt, idempotency key, or atomic
@@ -784,7 +785,7 @@ server.tool(
 // Tool: place_verse_device (MUTATING)
 server.tool(
   'place_verse_device',
-  'CLIENT: place a compiled Verse creative_device into the open level. MUTATING. Uses spawn_actor_from_object on the VerseClass (NOT spawn_actor_from_class — that rejects VerseClass). Pass a short class name (loot_spawner_controller) or a load_path from list_verse_devices (/CityOfBrains/_Verse.Verse-Scripts-LootSystem-loot_spawner_controller). Mints a VerseDevice_C wrapper. @editable object refs are not settable via set_actor_property on the wrapper — use bind_verse_editable_reference. Remove with delete_actor.',
+  'CLIENT: place a compiled Verse creative_device into the open level. MUTATING. Uses spawn_actor_from_object on the VerseClass (NOT spawn_actor_from_class — that rejects VerseClass). Pass a short class name (loot_spawner_controller) or a load_path from list_verse_devices (/ExampleProject/_Verse.Verse-Scripts-LootSystem-loot_spawner_controller). Mints a VerseDevice_C wrapper. @editable object refs are not settable via set_actor_property on the wrapper — use bind_verse_editable_reference. Remove with delete_actor.',
   {
     verseClass: z.string().describe('Short Verse class name or full /<Project>/_Verse.<VerseClass> load_path'),
     location: z.array(z.number()).length(3).optional().describe('World location [x, y, z] (default [0,0,0])'),
@@ -1326,8 +1327,9 @@ server.tool(
   + "action=list returns Epic's tools (tools/list). action=call runs one Epic tool by name with arguments; for Valkyrie toolsets use name='call_tool' "
   + "and arguments {toolset_name, tool_name, arguments}. call_epic_mcp runs as part of the authenticated LAN session (no unauthenticated path) "
   + "and also when uefn-epic is not registered as a separate local server. Prefer uefn-mcp tools for Python, compile, place/select and computer use; use Epic for things only it exposes. "
-  + "action=instructions returns Epic's server instructions from initialize (UEFN 43.00+); read once per session. A dotted tool_name without toolset_name is split for you. "
-  + "43.00 added PCG, Profiling, Sequencer, MetaSound, IK Retargeter, Scene Capture, Curve Atlas, Player State and Prefab toolsets, an Exec Python tool, and classic devices in DeviceToolset; take exact names from action=list, never from memory. Image content is passed through. "
+  + "action=instructions reads initialize instructions and serverInfo on the same connection as list and call (no reconnect). UEFN 43.00 can send instructions; when the server omits them the result includes serverInfo and a note, which is normal before 43.00. "
+  + "A dotted tool_name is split on the last dot into toolset_name and tool_name only when toolset_name is blank. An explicit toolset_name is unchanged, including a name that itself contains dots. "
+  + "Take tool names from action=list and get_skill('epic-valkyrie-mcp') → 43.00. This relay has not been run against a live 43.00 editor. tools/call image content is passed through. "
   + "Playbook: get_skill('epic-valkyrie-mcp'). Requires UEFN open with the MCP server started.",
   {
     action: z.enum(['list', 'call', 'instructions']).describe('list = Epic tools/list; call = Epic tools/call; instructions = Epic server instructions + serverInfo from initialize'),
@@ -1341,7 +1343,17 @@ server.tool(
       if (action === 'call' && !name) throw new Error("name is required for action=call");
       if (action === 'instructions') {
         await epic.connect();
-        return { content: [{ type: 'text', text: JSON.stringify({ instructions: epic.instructions || '', serverInfo: epic.serverInfo || null }, null, 2) }] };
+        const instructions = typeof epic.instructions === 'string' ? epic.instructions.trim() : '';
+        const serverInfo = epic.serverInfo && typeof epic.serverInfo === 'object' ? epic.serverInfo : null;
+        const body = instructions
+          ? { instructions, serverInfo }
+          : {
+              instructions: '',
+              serverInfo,
+              omitted: true,
+              note: 'This Epic server did not return initialize instructions. That is normal before UEFN 43.00. Reconnecting will not add them. Use action=list for tool names.',
+            };
+        return { content: [{ type: 'text', text: JSON.stringify(body, null, 2) }] };
       }
       const callArgs = name === 'call_tool' ? normalizeCallToolArgs(args || {}) : (args || {});
       const result = action === 'list'

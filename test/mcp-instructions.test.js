@@ -761,6 +761,8 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
     assert.match(read('scripts/smoke.js'), /'list_verse_devices'/);
     assert.match(read('src/place-verse-device.js'), /spawn_actor_from_object/);
     assert.match(serverJs, /place_verse_device/);
+    assert.match(serverJs, /\/ExampleProject\/_Verse\.Verse-Scripts-LootSystem-loot_spawner_controller/);
+    assert.doesNotMatch(serverJs, /\/CityOfBrains\/_Verse/);
   });
 
   it('hosted playbook stubs point at list_skills / get_skill by folder id', () => {
@@ -790,6 +792,7 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
       ['skills/uefn-mcp-connectivity/SKILL.md', 'uefn-mcp-connectivity'],
       ['skills/uefn-tool-contracts/SKILL.md', 'uefn-tool-contracts'],
       ['skills/verse-change-workflow/SKILL.md', 'verse-change-workflow'],
+      ['skills/uefn-progression-quests/SKILL.md', 'uefn-progression-quests'],
       ['skills/uefn-audio/SKILL.md', 'uefn-audio'],
       ['skills/uefn-audio/uefn-audio-metasound/SKILL.md', 'uefn-audio-metasound'],
       ['skills/uefn-audio/uefn-audio-attenuation/SKILL.md', 'uefn-audio-attenuation'],

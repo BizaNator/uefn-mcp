@@ -109,17 +109,24 @@ export function defaultEpicMcpUrl(explicit, env = process.env) {
 
 /**
  * Epic's call_tool wants toolset_name and tool_name as separate fields; a
- * fully dotted tool_name fails with a vague "not found" (v43.00 known issue).
- * Split "Toolset.Tool" / "ValkyrieToolset.X.Tool" when toolset_name is absent.
+ * fully dotted tool_name fails with a vague "not found" (v43.00 known issue,
+ * not verified on a live 43.00 editor).
+ * Split "Toolset.Tool" / "ValkyrieToolset.X.Tool" on the last dot when
+ * toolset_name is absent. An explicit toolset_name is left unchanged, including
+ * when that name itself contains dots. A plain name, a leading or trailing dot,
+ * or an empty segment is left unchanged. Whitespace around segments is trimmed.
  */
 export function normalizeCallToolArgs(args) {
   if (!args || typeof args !== 'object' || Array.isArray(args)) return args;
-  const tool = typeof args.tool_name === 'string' ? args.tool_name.trim() : '';
+  if (typeof args.tool_name !== 'string') return args;
   const hasToolset = typeof args.toolset_name === 'string' && args.toolset_name.trim() !== '';
-  if (hasToolset || !tool.includes('.')) return args;
-  const cut = tool.lastIndexOf('.');
-  const toolset = tool.slice(0, cut);
-  const name = tool.slice(cut + 1);
+  if (hasToolset) return args;
+  const tool = args.tool_name.trim();
+  if (!tool.includes('.')) return args;
+  const parts = tool.split('.').map((segment) => segment.trim());
+  if (parts.some((segment) => segment === '')) return args;
+  const name = parts.pop();
+  const toolset = parts.join('.');
   if (!toolset || !name) return args;
   return { ...args, toolset_name: toolset, tool_name: name };
 }
