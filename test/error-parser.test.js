@@ -429,7 +429,7 @@ describe('matchKnownLogIssues 43.00 publish blockers', () => {
   const FORBIDDEN = 'LogValkyrieMemoryCalculation: Warning: Memory calculation not reported: ContentServiceFailure errors.com.epicgames.content-service.forbidden \u201cMissing required permission \u2018content-service:profiling UPDATE\u2019\u201d POST /api/content/v4/add-profile/link/0000-0000-0000v1';
   const NOT_FOUND = 'LogValkyrieMemoryCalculation: Warning: Memory calculation failed: Valkyrie::MemoryCalculation::Errors::ContentServiceFailure: [Content service request failed: Could not find the requested resource, (errors.com.epicgames.content-service.module_not_found: { "path": "/api/content/v4/artifact/e777747b-f386-4960-af25-0774fb922553%3Apc-sm6/job/c85b3f9d-3885-4ab5-a493-1ecaddb77a32/cooked-files/owner/debug/MemoryManifest.json" })]';
   const E3587 = "VerseBuild: Error: C:/build/FortniteGame/Plugins/GameFeatures/00000000-0000-0000-0000-000000000000/Content/quest_manager_component.verse(5,9, 5,31): Script error 3587: The identifier 'Progression' in /Verse.org does not refer to a logical scope. Possible segments are Verse, Native, SceneGraph errors.com.epicgames.cookplugin.versebuildscripterror";
-  const AMBIG = 'Module 00000000-0000-0000-0000-000000000000 in candidate link 0000-0000-0000?v=1 has error: \u201cAmbiguous identifier; could be ( /creator@fortnite.com /MyProject/RankSystem:)Textures or ( /creator@fortnite.com /MyProject/VIP:)Textures\u201d in file: \u201cC:/build/FortniteGame/Plugins/GameFeatures/x/sys/published/Content/VIP/Shop.verse\u201d at line: 25 verse_validate_publish_error';
+  const AMBIG = 'Module 00000000-0000-0000-0000-000000000000 in candidate link 0000-0000-0000?v=1 has error: \u201cAmbiguous identifier; could be ( /creator@example.com /ExampleProject/RankSystem:)Textures or ( /creator@example.com /ExampleProject/VIP:)Textures\u201d in file: \u201cC:/build/FortniteGame/Plugins/GameFeatures/x/sys/published/Content/VIP/Shop.verse\u201d at line: 25 verse_validate_publish_error';
 
   it('memory calc 403 profiling permission', () => {
     const [hit] = matchKnownLogIssues(FORBIDDEN);
@@ -455,6 +455,47 @@ describe('matchKnownLogIssues 43.00 publish blockers', () => {
 
   it('ambiguous identifier in publish validation, live release', () => {
     const [hit] = matchKnownLogIssues(AMBIG);
+    assert.equal(hit.id, 'publish_ambiguous_identifier');
+    assert.equal(hit.liveRelease, true);
+    assert.deepEqual(hit.identifiers, ['Textures']);
+  });
+
+  it('keeps ticket, artifact, cook job, and live-release through session diagnostics', async () => {
+    touchLog('UnrealEditorFortnite.log', [FORBIDDEN, NOT_FOUND, E3587, AMBIG].join('\n'));
+    touchLog('UnrealRevisionControl.log', 'ok\n');
+    const d = await getSessionDiagnostics({
+      projectPath: undefined,
+      findLoreBackup: () => { throw new Error('must not scan'); },
+      verseFileBudget: () => { throw new Error('must not count'); },
+    });
+    const byId = Object.fromEntries(d.knownIssues.map((hit) => [hit.id, hit]));
+    assert.equal(byId.memory_calc_profiling_forbidden.ticket, 'FORT-1185415');
+    assert.equal(byId.memory_calc_module_not_found.ticket, 'FORT-1185425');
+    assert.deepEqual(byId.memory_calc_module_not_found.artifactIds, ['e777747b-f386-4960-af25-0774fb922553']);
+    assert.deepEqual(byId.memory_calc_module_not_found.cookJobIds, ['c85b3f9d-3885-4ab5-a493-1ecaddb77a32']);
+    assert.equal(byId.verse_progression_scope_3587.skill, 'uefn-verse-pitfalls');
+    assert.equal(byId.verse_progression_scope_3587.ticket, 'FORT-1185445');
+    assert.equal(byId.publish_ambiguous_identifier.liveRelease, true);
+    assert.deepEqual(byId.publish_ambiguous_identifier.identifiers, ['Textures']);
+  });
+
+  it('live release is false unless every ambiguous line is under sys/published', async () => {
+    const uploaded = 'verse_validate_publish_error Ambiguous identifier; could be (/ExampleProject/A:)Textures or (/ExampleProject/B:)Textures in Content/VIP/Shop.verse';
+    touchLog('UnrealEditorFortnite.log', [AMBIG, uploaded].join('\n'));
+    touchLog('UnrealRevisionControl.log', 'ok\n');
+    const d = await getSessionDiagnostics({
+      projectPath: undefined,
+      findLoreBackup: () => { throw new Error('must not scan'); },
+      verseFileBudget: () => { throw new Error('must not count'); },
+    });
+    assert.equal(d.knownIssues.length, 1);
+    assert.equal(d.knownIssues[0].liveRelease, false);
+    assert.deepEqual(d.knownIssues[0].identifiers, ['Textures']);
+  });
+
+  it('matches the compact publish path with no spaces', () => {
+    const line = 'Ambiguous identifier; could be (/creator@example.com/ExampleProject/RankSystem:)Textures or (/creator@example.com/ExampleProject/VIP:)Textures in C:/build/FortniteGame/Plugins/GameFeatures/x/sys/published/Content/VIP/Shop.verse (verse_validate_publish_error)';
+    const [hit] = matchKnownLogIssues(line);
     assert.equal(hit.id, 'publish_ambiguous_identifier');
     assert.equal(hit.liveRelease, true);
     assert.deepEqual(hit.identifiers, ['Textures']);

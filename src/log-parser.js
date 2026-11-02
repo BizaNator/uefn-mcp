@@ -377,6 +377,23 @@ function mergeKnownIssues(hits) {
         if (!row.cookJobIds.includes(cookJobId)) row.cookJobIds.push(cookJobId);
       }
     }
+    if (hit.ticket && !row.ticket) row.ticket = hit.ticket;
+    if (hit.artifactId) {
+      row.artifactIds = row.artifactIds || [];
+      if (!row.artifactIds.includes(hit.artifactId)) row.artifactIds.push(hit.artifactId);
+    }
+    if (hit.cookJobId) {
+      row.cookJobIds = row.cookJobIds || [];
+      if (!row.cookJobIds.includes(hit.cookJobId)) row.cookJobIds.push(hit.cookJobId);
+    }
+    for (const name of hit.identifiers || []) {
+      row.identifiers = row.identifiers || [];
+      if (!row.identifiers.includes(name)) row.identifiers.push(name);
+    }
+    // Hosted rule: sys/published matters only when every ambiguous line is the live release.
+    if (typeof hit.liveRelease === 'boolean') {
+      row.liveRelease = typeof row.liveRelease === 'boolean' ? (row.liveRelease && hit.liveRelease) : hit.liveRelease;
+    }
     if (row.samples.length < 3) row.samples.push({ source: hit.source, line: hit.line });
   }
   return [...byId.values()];

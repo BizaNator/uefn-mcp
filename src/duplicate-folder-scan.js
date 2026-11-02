@@ -114,7 +114,7 @@ export function findDuplicateFolderNames(folders, { root = '', ignore = [], limi
     duplicate_count: duplicates.length,
     duplicates: duplicates.slice(0, lim),
     case_only: caseOnly.slice(0, lim),
-    truncated: duplicates.length > lim,
+    truncated: duplicates.length > lim || caseOnly.length > lim,
     risk: duplicates.length ? 'ambiguous_identifier_possible' : 'none_found',
     guidance: duplicates.length
       ? 'Since 43.00, folders with reflected assets are visible project-wide. A Verse reference to a name listed here can fail publish validation with "Ambiguous identifier" (verse_validate_publish_error). Rename one folder to a unique name, or qualify the Verse reference with its full module path. Not every duplicate breaks the build: only names your Verse code refers to. Details: get_skill(\'uefn-epic-update-troubleshooting\').'
