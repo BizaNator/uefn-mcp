@@ -108,6 +108,14 @@ export function getVerseErrors() {
   for (let i = lastBlock.startIdx; i <= lastBlock.endIdx; i++) {
     if (VERSE_BUILD_LINE_RE.test(lines[i])) {
       const parsed = parseVerseBuildLine(lines[i]);
+      if (parsed && parsed.code === 3588) {
+        const known = matchKnownLogIssues(lines[i]).find((k) => k.id === 'verse_last_builtin_3588');
+        if (known) {
+          parsed.knownIssue = known.id;
+          parsed.ticket = known.ticket;
+          parsed.hint = known.hint;
+        }
+      }
       if (parsed) (parsed.severity === 'error' ? errors : warnings).push(parsed);
     }
   }
@@ -256,7 +264,11 @@ export async function getSessionDiagnostics({
       let hitchCount = 0;
       let worstHitchMs = 0;
       for (const line of lines) {
-        if (SIGNATURES.verse.test(line)) found.verse.push(line.trim());
+        const issuesOnLine = matchKnownLogIssues(line);
+        // LSP Await() squiggles are not Verse failures. A neighboring LogVerse
+        // line still counts; only the line that matched the false error is skipped.
+        const lspFalse = issuesOnLine.some((issue) => issue.id === 'verse_lsp_await_false_error');
+        if (SIGNATURES.verse.test(line) && !lspFalse) found.verse.push(line.trim());
         if (SIGNATURES.validation.test(line)) found.validation.push(line.trim());
         if (SIGNATURES.crash.test(line)) found.crash.push(line.trim());
         if (SIGNATURES.disconnect.test(line)) found.disconnect.push(line.trim());
@@ -267,7 +279,7 @@ export async function getSessionDiagnostics({
           const ms = parseFloat(h[2] || h[3] || '0');
           if (ms > worstHitchMs) worstHitchMs = ms;
         }
-        for (const issue of matchKnownLogIssues(line)) knownHits.push({ ...issue, source: key });
+        for (const issue of issuesOnLine) knownHits.push({ ...issue, source: key });
       }
       const lastN = (arr) => arr.slice(-perCategory);
       return {
@@ -378,6 +390,22 @@ function mergeKnownIssues(hits) {
       }
     }
     if (hit.ticket && !row.ticket) row.ticket = hit.ticket;
+    if (hit.buildFailure === false) row.buildFailure = false;
+    if (hit.severity && !row.severity) row.severity = hit.severity;
+    // Stale live-module variant holds only when every ambiguous line is stale.
+    // samples.length is the count so far (capped later); the verdict still
+    // updates after the third sample.
+    if (hit.id === 'publish_ambiguous_identifier') {
+      const stale = hit.stalePublishedModule === true;
+      row.stalePublishedModule = row.samples.length === 0 ? stale : (row.stalePublishedModule === true && stale);
+      if (row.stalePublishedModule) {
+        row.ticket = 'FORT-1185886';
+        row.staleHint = hit.staleHint;
+      } else {
+        delete row.staleHint;
+        if (row.ticket === 'FORT-1185886') delete row.ticket;
+      }
+    }
     if (hit.artifactId) {
       row.artifactIds = row.artifactIds || [];
       if (!row.artifactIds.includes(hit.artifactId)) row.artifactIds.push(hit.artifactId);
@@ -393,6 +421,14 @@ function mergeKnownIssues(hits) {
     // Hosted rule: sys/published matters only when every ambiguous line is the live release.
     if (typeof hit.liveRelease === 'boolean') {
       row.liveRelease = typeof row.liveRelease === 'boolean' ? (row.liveRelease && hit.liveRelease) : hit.liveRelease;
+    }
+    // Signals are a union as lines arrive. The stale and sys/published signals
+    // are verdicts, so drop them when a later line clears the flag. Otherwise
+    // a candidate path leaves stalePublishedModule false while the signal stays.
+    if (hit.id === 'publish_ambiguous_identifier') {
+      row.signals = row.signals.filter((signal) => signal !== 'stale_published_module' && signal !== 'sys_published');
+      if (row.stalePublishedModule === true) row.signals.push('stale_published_module');
+      if (row.liveRelease === true) row.signals.push('sys_published');
     }
     if (row.samples.length < 3) row.samples.push({ source: hit.source, line: hit.line });
   }

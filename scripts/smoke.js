@@ -107,6 +107,7 @@ const EXPECTED_TOOLS = [
   'list_assets',
   'search_assets',
   'scan_duplicate_folder_names',
+  'scan_material_function_instances',
   'place_prop',
   'get_actor_properties',
   'set_actor_property',

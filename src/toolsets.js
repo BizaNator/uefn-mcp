@@ -103,7 +103,7 @@ export const TOOLSETS = Object.freeze([
     id: 'scene',
     title: 'Scene, actors, assets',
     when_to_use:
-      'Inventory/transform/delete actors, camera, props, Content Browser library ops, validation, screenshots. share_screenshot publishes a public expiring link. extract_pak_icons reads local Fortnite paks and writes icon PNGs; upload is optional. Place/select basics are already in core.',
+      'Inventory/transform/delete actors, camera, props, Content Browser library ops, validation, screenshots. Pre-publish read-only scans: scan_duplicate_folder_names and scan_material_function_instances (neither writes nor fixes). share_screenshot publishes a public expiring link. extract_pak_icons reads local Fortnite paks and writes icon PNGs; upload is optional. Place/select basics are already in core.',
     tools: [
       'list_level_actors',
       'get_actor_details',
@@ -124,6 +124,7 @@ export const TOOLSETS = Object.freeze([
       'list_assets',
       'search_assets',
       'scan_duplicate_folder_names',
+      'scan_material_function_instances',
       'get_actor_properties',
       'set_actor_property',
       'set_actor_properties',
