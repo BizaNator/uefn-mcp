@@ -45,7 +45,9 @@ Windows first-run: `irm https://uefnmcp.com/install.ps1 | iex` then one stdio
   embeddings. Semantic search is hosted.
 - Computer-Use (`cu_*`) is CLIENT-only (never a hosted skill). Before trusting
   it, check `client_status.cuBridge.usable` — a listening `:8766` is not enough.
-  `cu_screenshot` returns a shot id (downscaled, default max_edge 1280); pass
+  `cu_screenshot` returns a shot id (scaled, default max_edge 1280, sides kept
+  within 280-1568; PNG or format=jpeg) and lists open editor dialogs in
+  `dialogs` (capture one with window={hwnd}); pass
   that `shot` with click/move/scroll/drag coords read from the image. After
   UpdateOnly, coordinate project setup and a separately authorized normal UEFN restart so `init_unreal` replaces a
   stale v1/v2 bridge.

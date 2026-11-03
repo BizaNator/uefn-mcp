@@ -23,17 +23,39 @@ therefore make capture unavailable until the existing installation/update proces
 has deployed both sides. It does not affect the existing input command protocol.
 
 - `target`: `uefn` (default) or `fortnite`, matched to the exact executable basename
-  `UnrealEditorFortnite.exe` or `FortniteClient-Win64-Shipping.exe`.
-- Without `window`, exactly one eligible unowned top-level window must exist.
-  With `window`, all of `hwnd`, `pid`, and `process_started` are required. The latter
-  is the decimal process creation FILETIME, not a PID-only identity.
+  `UnrealEditorFortnite-Win64-Shipping.exe` (the image `setup.ps1`,
+  `relaunch_editor.ps1`, `uefn-watchdog.cmd` and `get_editor_dialogs` use; JS reuses
+  `EDITOR_PROCESS_NAME`) or `FortniteClient-Win64-Shipping.exe`.
+- Without `window`, the bridge picks the main window and never the dialogs: owned
+  windows (dialogs, menus) are never the default. One unowned window wins; with
+  several, `uefn` prefers the one titled `Unreal Editor for Fortnite` (or
+  `<project> - Unreal Editor for Fortnite`); otherwise, when all candidates are one
+  process, the strictly largest. Two main-titled windows (two editors) stay
+  `window_ambiguous`. Titles rank and label only; they are never identity.
+- Every capture reports the other windows of the captured process in `dialogs`
+  (`hwnd`, `rect`, `owned`, `title`, at most 16), so an open modal is visible
+  without a second call.
+- With `window`, `hwnd` is required and `pid` / `process_started` (decimal process
+  creation FILETIME) are optional pins that must match. `hwnd` alone accepts what
+  `get_editor_dialogs` or `dialogs` returned, so a dialog, owned or not, can be
+  captured directly. The executable must still match `target`.
 - The bridge checks visible/non-minimized state, physical-pixel DPI awareness,
   bounds and a bounded same-process owner chain. It rechecks identity/geometry
   before and after rendering. It does not inspect command lines or account data.
-- `max_edge`: 640, 960 or 1280 (default). Native-size and larger requests refuse.
-  Source surface is at most 16,777,216 pixels; encoded PNG at most 8 MiB; the TCP
-  response is bounded before JSON parsing. PNG dimensions/digest and the finite
-  metadata contract are checked by the client before emitting an image.
+- `max_edge`: any positive integer, clamped to 280–1568 (default 1280). The long
+  side shrinks to `max_edge`; if the short side would fall under 280 the image is
+  scaled up (even past 1:1, e.g. a small dialog) until it reaches 280, without the
+  long side passing 1568. Only an aspect ratio beyond 1568:280 can leave a side
+  under 280. This keeps captures in the TypeSafe Jev input range. `0` / native
+  size refuses. Source surface is at most 16,777,216 pixels; encoded PNG at most
+  8 MiB; the TCP response is bounded before JSON parsing. PNG dimensions/digest
+  and the finite metadata contract are checked by the client before emitting an image.
+- `format`: `png` (default) or `jpeg` (`quality` 1–100, default 85). The bridge
+  always returns PNG; the client re-encodes the verified PNG to baseline JPEG
+  (dependency-free, `src/capture-image.js`) and reports the JPEG's own `sha256`
+  and `bytes`, plus `png_sha256` of the verified source.
+- `capture_timeout`: seconds the bridge waits for the capture child, 1–30
+  (default 8, or `UEFN_CU_CAPTURE_TIMEOUT` in the bridge's environment).
 - `roi`: `[x,y,width,height]` in window-local physical pixels, requires a prior
   scoped `shot`, and must fit the same unchanged window tuple and rectangle.
   `region` and `monitor` are explicit refusals, not reinterpreted coordinates.
@@ -41,15 +63,24 @@ has deployed both sides. It does not affect the existing input command protocol.
   dimensions, scale, physical origin, shot ID, timestamp, SHA-256 and backend.
   A shot is an observation and coordinate mapping, not input authorization.
 
-The capture-only child uses documented `PrintWindow(hwnd, dc, 0)` to render the
-entire target into an initialized private bitmap. Screen DCs supply bitmap
+The capture-only child calls `PrintWindow(hwnd, dc, PW_RENDERFULLCONTENT)` (0x2)
+to render the entire target, including DWM-composed GPU content such as the UEFN
+viewport and the Fortnite client, into an initialized private bitmap. If Windows
+rejects the flag (pre-8.1), it clears the bitmap and retries once with flags 0;
+`print_mode` reports `full_content` or `legacy`. Screen DCs supply bitmap
 compatibility only; they are never pixel sources. The child is the same Python
 and exact script, in isolated one-shot mode with no listener/input dispatcher.
-It has a two-second communicate deadline after process creation; the parent
-kills and waits for that owned child on timeout before releasing the bridge
-command lock. OS process creation itself is not interruptible by that deadline. There is no screen-blit,
-foreground, restore or retry fallback. All-black output refuses. A nonblack
-image is not proof of complete GPU-rendered content or freshness of every pixel.
+It has a `capture_timeout` communicate deadline (default 8 s) after process
+creation; the parent kills and waits for that owned child on timeout before
+releasing the bridge command lock. OS process creation itself is not
+interruptible by that deadline. There is no screen-blit, foreground, restore or
+desktop fallback.
+
+Near-black or near-uniform output refuses with `window_capture_blank`: the bridge
+samples at most 4096 pixels on a stride coprime with the width (C-level slicing,
+not a per-byte loop) and rejects the image when the 99th-percentile luma is at
+most 16 or the 1st–99th percentile spread is at most 6. A passing image is still
+not proof of complete GPU-rendered content or freshness of every pixel.
 
 Microsoft documents `PrintWindow` as synchronous and dependent on the target
 application rendering into the supplied DC:
@@ -77,8 +108,9 @@ Win32 functions, and a disposable Python timeout child. They verify strict
 identity/ROI/output refusals, zero desktop fallback, GDI cleanup, and the same
 independent-timeout policy. Offline smoke tests check syntax and tool registration.
 These are source/fixture results, not native UEFN/Fortnite capture acceptance.
-Native Windows capture, DPI/multi-monitor/occlusion/GPU behavior and installed
-v2-to-v3 compatibility still need separately authorized host evidence.
+Before merge, a real Windows box must show a non-black `cu_screenshot` of both
+`target=uefn` (viewport visible) and `target=fortnite`. DPI/multi-monitor/occlusion
+behavior and installed v2-to-v3 compatibility also still need host evidence.
 
 BMON-1242 also requests fixed playtest resolution, virtual gamepad, OBS/USB
 console feeds, local Qwen screen reading on :7077, and reuse of cleanup/memory

@@ -293,7 +293,10 @@ Before trusting Computer-Use (`cu_*`): the same `client_status` call — check
 `cuBridge.usable` (a listening `:8766` is not enough; also `version` / `stale`).
 `cu_screenshot` requires bridge v3 and an exact UEFN/Fortnite window (see
 [the capture contract](docs/BMON-1242-window-capture.md)); it never falls back to
-the desktop, focuses, or restores a window. It downscales (default `max_edge` 1280) and returns a **shot** id;
+the desktop, focuses, or restores a window. An open dialog does not block it: the
+editor's other windows come back in `dialogs`; capture one with `window={hwnd}`
+(also what `get_editor_dialogs` returns). It scales to `max_edge` (default 1280,
+clamped to 280–1568 per side), PNG or `format="jpeg"`, and returns a **shot** id;
 pass that `shot` with click/move/scroll/drag coords read from the image. CU is
 never a hosted skill — it lives on this Windows box (`uefn_cu_bridge.py`). After
 UpdateOnly, coordinate project setup and a separately authorized normal UEFN restart so `init_unreal` replaces a
