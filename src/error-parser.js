@@ -288,7 +288,7 @@ export const STALE_PUBLISHED_MODULE_HINT =
   'Every path in this Ambiguous identifier error is under sys/published, the version that was live before 43.00 (Epic FORT-1185886 / FORT-1187058, Unconfirmed). The candidate is not what failed: do not keep changing or re-uploading it. Report the island code, candidate link and error to Epic and ask for the published-module check to be re-baselined. Details: get_skill(\'uefn-epic-update-troubleshooting\').';
 
 export const VERSE_LSP_AWAIT_FALSE_HINT =
-  'Verse language server (VS Code) false error on Await() for an event or listenable (Epic v43.00 known issue). UEFN compiles this code. Not a build failure: trust compile_project / get_verse_errors, and do not rewrite working Await() calls. Details: get_skill(\'uefn-verse-pitfalls\').';
+  'Verse language server (VS Code) false error on Await() for an event or listenable (Epic v43.00 known issue, FORT-1185403). UEFN compiles this code. Not a build failure and not a Verse error count: trust compile_project / get_verse_errors, and do not rewrite working Await() calls. The separate "race macro must be async" squiggle is not this issue. Details: get_skill(\'uefn-verse-pitfalls\').';
 
 const ISSUE_FORUM = {
   verse_last_builtin_3588: 'https://forums.unrealengine.com/t/2848989',
@@ -395,11 +395,14 @@ function lastBuiltin3588Issue(text) {
   });
 }
 
-// LSP-only Await() squiggles (43.00 known issue). Never a UEFN VerseBuild line:
-// a VerseBuild error with the same words is a real compile failure.
+// LSP-only Await() squiggles (43.00 known issue, origin FORT-1185403). Never a
+// UEFN VerseBuild line: a VerseBuild error with the same words is a real
+// compile failure. Await must be the whole member name (not AwaitSomething).
+// "All the top level expressions in a race macro must be async" is a neighbor
+// squiggle and a real compile error in other files, so it does not match.
 const LSP_AWAIT_FALSE_RE = [
   /Invalid access of internal function \(\/Verse\.org\/Verse\/event:\)Await\b/,
-  /Unknown member `?Await`? in `?listenable\(/,
+  /Unknown member `?Await(?!\w)`? in `?listenable\(/,
 ];
 
 function lspAwaitFalseIssue(text) {
@@ -407,6 +410,7 @@ function lspAwaitFalseIssue(text) {
   if (!LSP_AWAIT_FALSE_RE.some((re) => re.test(text))) return null;
   return publishBlockerIssue('verse_lsp_await_false_error', VERSE_LSP_AWAIT_FALSE_HINT, {
     signals: ['verse_lsp', 'await_false_error'],
+    ticket: 'FORT-1185403',
     severity: 'info',
     buildFailure: false,
     line: text.trim(),

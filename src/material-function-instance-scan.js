@@ -46,10 +46,12 @@ _err = None
 _source = None
 if _root:
     try:
-        _f = unreal.ARFilter(package_paths=[_root], recursive_paths=True,
+        _f = unreal.ARFilter(package_paths=[_root], recursive_paths=True, recursive_classes=False,
                              class_paths=[unreal.TopLevelAssetPath("/Script/Engine", "${MFI_CLASS}")])
         for _a in _AR.get_assets(_f) or []:
-            _assets.append({"path": str(_a.package_name), "class": str(_a.asset_class_path.asset_name)})
+            _c = str(_a.asset_class_path.asset_name)
+            if _c == "${MFI_CLASS}":
+                _assets.append({"path": str(_a.package_name), "class": _c})
         _source = "asset_registry.get_assets(class_paths)"
     except Exception as _e:
         _err = str(_e)
@@ -101,13 +103,39 @@ export function reportMaterialFunctionInstances(assets, { root = '', limit = DEF
   };
 }
 
-/** Run the editor half, then report. `run` is runEditorPython-shaped. */
+function editorDown(error) {
+  return { ok: false, read_only: true, editor: 'unreachable', error };
+}
+
+/** Run the editor half, then report. `run` is runEditorPython-shaped.
+ * A missing relay, a thrown connect error, or a bad root returns ok:false.
+ * Nothing is written in any of those cases. */
 export async function scanMaterialFunctionInstances({ root = '', limit } = {}, { run, timeoutMs = 90_000 } = {}) {
-  const out = await run(buildListMaterialFunctionInstances({ root }), { timeoutMs });
-  if (!out?.ok) return { ok: false, error: out?.error || 'editor call failed', editor: out };
+  if (typeof run !== 'function') return editorDown('editor relay is not connected');
+  let code;
+  try {
+    code = buildListMaterialFunctionInstances({ root });
+  } catch (err) {
+    return { ok: false, read_only: true, error: err?.message || 'bad root' };
+  }
+  let out;
+  try {
+    out = await run(code, { timeoutMs });
+  } catch (err) {
+    return editorDown(err?.message || 'editor call failed');
+  }
+  if (!out?.ok) return { ok: false, read_only: true, error: out?.error || 'editor call failed', editor: out };
   const res = out.result || {};
-  if (!res.root) return { ok: false, error: 'could not resolve the project content root; pass root (for example "/MyProject")', editor: res };
-  if (res.error && !(res.assets || []).length) return { ok: false, error: res.error, root: res.root };
-  const report = reportMaterialFunctionInstances(res.assets || [], { root: res.root, limit });
-  return { ...report, source: res.source, asset_list_truncated: !!res.truncated };
+  if (!res.root) return { ok: false, read_only: true, error: 'could not resolve the project content root; pass root (for example "/MyProject")', editor: res };
+  const assets = Array.isArray(res.assets) ? res.assets : [];
+  if (!Array.isArray(res.assets) || (res.error && assets.length === 0)) {
+    return { ok: false, read_only: true, error: res.error || 'editor returned no asset list', root: res.root };
+  }
+  const report = reportMaterialFunctionInstances(assets, { root: res.root, limit });
+  return {
+    ...report,
+    source: res.source,
+    asset_list_truncated: !!res.truncated,
+    ...(res.error ? { warning: res.error } : {}),
+  };
 }

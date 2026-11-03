@@ -46,8 +46,12 @@ describe('buildListMaterialFunctionInstances', () => {
     const src = buildListMaterialFunctionInstances({ root: '/MyProject/' });
     assert.ok(src.includes('_root = "/MyProject"'));
     assert.ok(src.includes('MaterialFunctionInstance'));
-    for (const bad of ['save_', 'delete_', 'rename_', 'load_asset', 'duplicate_']) assert.ok(!src.includes(bad), bad);
-    assert.throws(() => buildListMaterialFunctionInstances({ root: 'C:/x' }));
+    assert.ok(src.includes('recursive_classes=False'));
+    assert.ok(src.includes('if _c == "MaterialFunctionInstance"'));
+    for (const bad of ['save_', 'delete_', 'rename_', 'load_asset', 'duplicate_', 'set_editor_property', 'checkout']) {
+      assert.ok(!src.includes(bad), bad);
+    }
+    assert.throws(() => buildListMaterialFunctionInstances({ root: 'C:/Projects/ExampleProject' }));
     assert.throws(() => buildListMaterialFunctionInstances({ root: '/a/../b' }));
   });
 
@@ -65,8 +69,50 @@ describe('scanMaterialFunctionInstances', () => {
     assert.equal(r.count, 1);
   });
 
-  it('fails cleanly with no root or editor error', async () => {
-    assert.equal((await scanMaterialFunctionInstances({}, { run: async () => ({ ok: true, result: { root: null } }) })).ok, false);
-    assert.equal((await scanMaterialFunctionInstances({}, { run: async () => ({ ok: false, error: 'no editor' }) })).ok, false);
+  it('fails cleanly with no root, a down relay, or a bad root, and does not call the editor', async () => {
+    const noRoot = await scanMaterialFunctionInstances({}, { run: async () => ({ ok: true, result: { root: null } }) });
+    assert.equal(noRoot.ok, false);
+    assert.equal(noRoot.read_only, true);
+
+    const refused = await scanMaterialFunctionInstances({}, { run: async () => ({ ok: false, error: 'no editor' }) });
+    assert.equal(refused.ok, false);
+    assert.equal(refused.read_only, true);
+    assert.match(refused.error, /no editor/);
+
+    const thrown = await scanMaterialFunctionInstances({}, {
+      run: async () => { throw new Error('Cannot reach editor relay 127.0.0.1:8765'); },
+    });
+    assert.equal(thrown.ok, false);
+    assert.equal(thrown.read_only, true);
+    assert.equal(thrown.editor, 'unreachable');
+    assert.match(thrown.error, /relay/);
+
+    let calls = 0;
+    const badRoot = await scanMaterialFunctionInstances(
+      { root: 'C:/Projects/ExampleProject' },
+      { run: async () => { calls += 1; return { ok: true, result: {} }; } },
+    );
+    assert.equal(badRoot.ok, false);
+    assert.equal(badRoot.read_only, true);
+    assert.match(badRoot.error, /content path/);
+    assert.equal(calls, 0);
+
+    const missing = await scanMaterialFunctionInstances({});
+    assert.equal(missing.ok, false);
+    assert.equal(missing.editor, 'unreachable');
+
+    const junk = await scanMaterialFunctionInstances({}, {
+      run: async () => ({ ok: true, result: { root: '/MyProject', assets: 'not-a-list' } }),
+    });
+    assert.equal(junk.ok, false);
+    assert.match(junk.error, /no asset list/);
+  });
+
+  it('an editor error with an empty list is a failure, not none_found', async () => {
+    const r = await scanMaterialFunctionInstances({}, {
+      run: async () => ({ ok: true, result: { root: '/MyProject', assets: [], error: 'asset registry unavailable' } }),
+    });
+    assert.equal(r.ok, false);
+    assert.match(r.error, /asset registry/);
   });
 });

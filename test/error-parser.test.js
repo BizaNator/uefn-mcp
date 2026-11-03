@@ -17,7 +17,7 @@ const {
   LINUX_SERVER_VM_COOK_HINT,
   PRODUCT_DISCOVERY_PENDING_HINT,
 } = await import('../src/error-parser.js');
-const { getSessionDiagnostics } = await import('../src/log-parser.js');
+const { getSessionDiagnostics, getVerseErrors } = await import('../src/log-parser.js');
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const PACKSTORE = 'loading fragment payload: Failed to load payload from local storage.: Failed reading from packstore file, read 0 of 6971 bytes';
@@ -533,13 +533,20 @@ describe('matchKnownLogIssues 43.00 Nov 3 intake', () => {
     assert.equal(hits[0].autoDelete, false);
   });
 
-  it('3588 negatives: other names, no 3588, Last[] text alone', () => {
+  it('3588 negatives: other names, no 3588, Last[] text alone, and the lines beside a real hit', () => {
     for (const line of [
       'VerseBuild: Error: a.verse(1,1, 1,2): Script error 3588: Ambiguous identifier; could be (/a:)Textures or (/b:)Textures',
       "VerseBuild: Error: a.verse(1,1, 1,2): Script error 3100: Ambiguous identifier; could be (/Verse.org/Verse:)operator'.Last'",
       "Script error 3588: Unknown identifier Last",
       "Arr.Last[] returned operator'.Last'",
       'Script error 35880: Ambiguous identifier operator\'.Last\'',
+      // Neighbor of a real 3588 Last line: the name without the operator, then the operator alone.
+      "VerseBuild: Error: C:/Projects/ExampleProject/Content/near.verse(8,1, 8,5): Script error 3588: Ambiguous identifier; could be (/creator@example.com/ExampleProject:)Last",
+      "(/Verse.org/Verse:)operator'.Last'",
+      'var Last:?agent = false',
+      'Last := Count - 1',
+      'Print("{Last}")',
+      "Script error 3588: Ambiguous identifier; could be (/ExampleProject:)Last, (/Verse.org/Verse:)operator'.last'",
     ]) {
       assert.deepEqual(matchKnownLogIssues(line).map((h) => h.id), [], line);
     }
@@ -555,7 +562,7 @@ describe('matchKnownLogIssues 43.00 Nov 3 intake', () => {
     assert.match(hit.staleHint, /re-baselined/);
   });
 
-  it('stale negatives: candidate path, mixed paths, no path', () => {
+  it('stale negatives: candidate path, mixed paths, no path, and the lines beside a real hit', () => {
     const candidate = STALE.replace('/sys/published/', '/');
     const mixed = STALE.replace('at line: 41', 'and C:/build/x/Content/MyArea/b.verse at line: 41');
     const noPath = 'verse_validate_publish_error Ambiguous identifier; could be (/a/sys/published/x:)N or (/b:)N';
@@ -565,6 +572,17 @@ describe('matchKnownLogIssues 43.00 Nov 3 intake', () => {
       assert.ok(!hit.stalePublishedModule, line);
       assert.ok(!hit.signals.includes('stale_published_module'), line);
     }
+    for (const line of [
+      'verse_validate_publish_error',
+      'C:/build/FortniteGame/Plugins/GameFeatures/x/sys/published/Content/MyArea/area_device.verse at line: 41',
+      'Ambiguous identifier; could be (/creator@example.com/ExampleProject:)Notices or (/creator@example.com/ExampleProject/MyArea:)Notices',
+      'sys/published',
+    ]) {
+      assert.deepEqual(matchKnownLogIssues(line), [], line);
+    }
+    const win = STALE.split('/').join('\\');
+    const [back] = matchKnownLogIssues(win);
+    assert.equal(back.stalePublishedModule, true);
   });
 
   it('LSP-only Await errors are info and never a build failure', () => {
@@ -576,11 +594,16 @@ describe('matchKnownLogIssues 43.00 Nov 3 intake', () => {
     }
   });
 
-  it('LSP Await negatives: real VerseBuild lines and unrelated Await errors', () => {
+  it('LSP Await negatives: real VerseBuild lines, the race-macro neighbor, and near-miss member names', () => {
     for (const line of [
       'VerseBuild: Error: C:/p/a.verse(3,9, 3,20): Script error 3509: Invalid access of internal function (/Verse.org/Verse/event:)Await from control scope',
       "All the top level expressions in a 'race' macro must be async",
+      'All the top level expressions in a \u2018race\u2019 macro must be async',
+      'Interactable.SucceededEvent.Await()',
       'Unknown member `Await` in `my_widget`',
+      'Unknown member `Awaiting` in `listenable(agent)`',
+      'Unknown member `Await` in `listenable_device`',
+      'from control scope',
       'Unknown identifier `Await`',
     ]) {
       assert.deepEqual(matchKnownLogIssues(line).map((h) => h.id), [], line);
@@ -601,11 +624,35 @@ describe('matchKnownLogIssues 43.00 Nov 3 intake', () => {
     assert.equal(byId.publish_ambiguous_identifier.ticket, 'FORT-1185886');
     assert.equal(byId.verse_last_builtin_3588.ticket, 'FORT-1185964');
     assert.equal(byId.verse_lsp_await_false_error.buildFailure, false);
+    assert.equal(byId.verse_lsp_await_false_error.ticket, 'FORT-1185403');
     assert.equal(d.summary.verseErrorLines, 0);
   });
 
-  it('stale flag drops when any ambiguous line points at the candidate', async () => {
-    touchLog('UnrealEditorFortnite.log', [STALE, STALE.replace('/sys/published/', '/')].join('\n'));
+  it('stale flag and its signals drop when any ambiguous line points at the candidate, in either order', async () => {
+    const candidate = STALE.replace('/sys/published/', '/');
+    for (const lines of [[STALE, candidate], [candidate, STALE]]) {
+      touchLog('UnrealEditorFortnite.log', lines.join('\n'));
+      touchLog('urc-vscode-plugin.log', 'ok\n');
+      touchLog('UnrealRevisionControl.log', 'ok\n');
+      const d = await getSessionDiagnostics({
+        projectPath: undefined,
+        findLoreBackup: () => { throw new Error('must not scan'); },
+        verseFileBudget: () => { throw new Error('must not count'); },
+      });
+      const hit = d.knownIssues.find((h) => h.id === 'publish_ambiguous_identifier');
+      assert.equal(hit.stalePublishedModule, false, lines[0] === candidate ? 'candidate first' : 'stale first');
+      assert.equal(hit.liveRelease, false);
+      assert.equal(hit.ticket, undefined);
+      assert.equal(hit.staleHint, undefined);
+      assert.equal(hit.signals.includes('stale_published_module'), false);
+      assert.equal(hit.signals.includes('sys_published'), false);
+      assert.ok(hit.signals.includes('ambiguous_identifier'));
+    }
+  });
+
+  it('a candidate line still clears stalePublishedModule after three stale samples', async () => {
+    const candidate = STALE.replace('/sys/published/', '/');
+    touchLog('UnrealEditorFortnite.log', [STALE, STALE, STALE, candidate].join('\n'));
     touchLog('urc-vscode-plugin.log', 'ok\n');
     touchLog('UnrealRevisionControl.log', 'ok\n');
     const d = await getSessionDiagnostics({
@@ -614,7 +661,73 @@ describe('matchKnownLogIssues 43.00 Nov 3 intake', () => {
       verseFileBudget: () => { throw new Error('must not count'); },
     });
     const hit = d.knownIssues.find((h) => h.id === 'publish_ambiguous_identifier');
+    assert.equal(hit.samples.length, 3);
     assert.equal(hit.stalePublishedModule, false);
     assert.equal(hit.ticket, undefined);
+    assert.equal(hit.signals.includes('stale_published_module'), false);
+  });
+
+  it('two stale lines keep the ticket and the verdict signals', async () => {
+    touchLog('UnrealEditorFortnite.log', [STALE, STALE].join('\n'));
+    touchLog('urc-vscode-plugin.log', 'ok\n');
+    touchLog('UnrealRevisionControl.log', 'ok\n');
+    const d = await getSessionDiagnostics({
+      projectPath: undefined,
+      findLoreBackup: () => { throw new Error('must not scan'); },
+      verseFileBudget: () => { throw new Error('must not count'); },
+    });
+    const hit = d.knownIssues.find((h) => h.id === 'publish_ambiguous_identifier');
+    assert.equal(hit.stalePublishedModule, true);
+    assert.equal(hit.ticket, 'FORT-1185886');
+    assert.equal(hit.liveRelease, true);
+    assert.ok(hit.signals.includes('stale_published_module'));
+    assert.ok(hit.signals.includes('sys_published'));
+    assert.equal(hit.signals.filter((s) => s === 'stale_published_module').length, 1);
+  });
+
+  it('get_verse_errors tags only the 3588 Last line, not the lines around it', () => {
+    touchLog('UnrealEditorFortnite.log', [
+      'GatherAllVersePackages() took 1.0 ms',
+      'VerseBuild: Error: C:/Projects/ExampleProject/Content/near.verse(8,1, 8,5): Script error 3588: Ambiguous identifier; could be (/creator@example.com/ExampleProject:)Last',
+      E3588,
+      "(/Verse.org/Verse:)operator'.Last'",
+      'var Last:?agent = false',
+      'VerseBuild: Error: C:/Projects/ExampleProject/Content/near.verse(10,1, 10,8): Script error 3506: Unknown member `Foo` in `Bar`.',
+      'VerseBuild: Error: C:/Projects/ExampleProject/Content/near.verse(11,1, 11,9): Script error 3588: Ambiguous identifier; could be (/creator@example.com/ExampleProject:)Textures or (/creator@example.com/ExampleProject/VIP:)Textures',
+      'Global Verse compile (incremental, 1 packages compiled) finished: FAILED',
+    ].join('\n'));
+    const result = getVerseErrors();
+    assert.equal(result.buildFound, true);
+    const tagged = result.errors.filter((e) => e.knownIssue);
+    assert.equal(tagged.length, 1);
+    assert.equal(tagged[0].knownIssue, 'verse_last_builtin_3588');
+    assert.equal(tagged[0].ticket, 'FORT-1185964');
+    assert.match(tagged[0].hint, /Rename/);
+    assert.equal(tagged[0].code, 3588);
+    assert.ok(result.errors.some((e) => e.code === 3588 && !e.knownIssue));
+    assert.ok(result.errors.some((e) => e.code === 3506 && !e.knownIssue));
+  });
+
+  it('an LSP Await line does not count as a Verse error, and the next LogVerse line still does', async () => {
+    const race = "LogVerse: Error: All the top level expressions in a 'race' macro must be async";
+    touchLog('UnrealEditorFortnite.log', [
+      LSP,
+      'LogVerse: Error: Invalid access of internal function (/Verse.org/Verse/event:)Await from control scope',
+      'Unknown member `Awaiting` in `listenable(agent)`',
+      race,
+    ].join('\n'));
+    touchLog('urc-vscode-plugin.log', 'ok\n');
+    touchLog('UnrealRevisionControl.log', 'ok\n');
+    const d = await getSessionDiagnostics({
+      projectPath: undefined,
+      findLoreBackup: () => { throw new Error('must not scan'); },
+      verseFileBudget: () => { throw new Error('must not count'); },
+    });
+    assert.equal(d.summary.verseErrorLines, 1);
+    assert.deepEqual(d.summary.knownIssues, ['verse_lsp_await_false_error']);
+    assert.equal(d.knownIssues[0].buildFailure, false);
+    assert.equal(d.knownIssues[0].ticket, 'FORT-1185403');
+    assert.ok(d.sources.editor.verse.some((line) => line.includes('race')));
+    assert.equal(d.sources.editor.verse.some((line) => line.includes('Await')), false);
   });
 });
