@@ -107,8 +107,8 @@ const UNKNOWN_DIALOG = Object.freeze({
   close: false,
   action: 'Raise it and read it with cu_screenshot before acting.',
   guidance:
-    'Not in the known catalogue. Raise it (get_editor_dialogs raise=true), cu_screenshot the monitor it is on ' +
-    '(rect gives the position; monitor="all" if unsure), and decide from its text. Do not press a button you have not read.',
+    'Not in the known catalogue. Read it with cu_screenshot window={hwnd} (the hwnd listed here; no raise needed) ' +
+    'and decide from its text. Do not press a button you have not read.',
 });
 
 export function scriptPath(repoRoot) {
@@ -307,7 +307,7 @@ function hintFor(r) {
   if (r.dialogCount === 0) {
     if (r.busy) return BUSY_NOTE;
     return r.mainWindowDisabled
-      ? 'No dialog window is listed but the main editor window is disabled (a modal is open). cu_screenshot monitor="all".'
+      ? 'No dialog window is listed but the main editor window is disabled (a modal is open). cu_screenshot lists the other editor windows in dialogs; capture one with window={hwnd}.'
       : 'No editor dialog is open.';
   }
   const names = r.dialogs.map((d) => `"${d.title || '(untitled)'}"`).join(', ') + busyNote;

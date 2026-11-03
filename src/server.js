@@ -1773,17 +1773,29 @@ server.tool(
   }
 );
 
-// Tool: cu_screenshot (read-only — captures the full desktop incl. editor chrome)
+// Tool: cu_screenshot (CLIENT, strict exact-window capture)
 server.tool(
   'cu_screenshot',
-  'Capture the desktop of the UEFN editor host (primary monitor by default, or a region / another monitor) as a PNG via the Computer-Use bridge, so a vision agent can SEE the Slate editor chrome — Details panel, menus, dropdowns, toolbars — that the viewport-only take_screenshot cannot show. Returns the image inline plus a shot id. The image is downscaled to max_edge (default 1568) so what you see is what the coordinates refer to: pass the returned shot id with any x/y you read off the image to cu_click / cu_move / cu_scroll / cu_drag. To read small text, capture a region instead of raising max_edge. Requires uefn_cu_bridge.py running in the interactive desktop session (auto-launched by the project init_unreal.py alongside the relay).',
+  'CLIENT: capture only an exact UEFN or Fortnite window (PrintWindow PW_RENDERFULLCONTENT, so GPU viewports render). Default target uefn picks the main editor window: an open dialog never makes it refuse; other windows of that process come back in `dialogs` (hwnd, rect, owned, title). To capture a dialog, pass window={hwnd} from `dialogs` or get_editor_dialogs. No monitor, desktop, focus, restore or fallback; a black or flat capture refuses (window_capture_blank). Requires scoped bridge v3; old bridges refuse. Returns one bounded PNG (or format=jpeg) plus window identity, shot id, origin and scale. For a crop, supply roi in window-local physical pixels and the previous shot. max_edge (default 1280) is clamped so both sides stay within 280-1568 px where the aspect ratio allows (TypeSafe Jev range); small windows are scaled up. Pass the returned shot with image coordinates to existing input tools; this observation does not authorize input. Prefer Epic capture APIs where their current schema supports the task.',
   {
-    region: z.array(z.number()).length(4).optional().describe('Optional crop region [x, y, width, height] in absolute desktop pixels; omit for the whole monitor'),
-    monitor: z.union([z.number(), z.literal('all')]).optional().describe('Monitor index to capture, or "all" for every monitor at once (default: the primary monitor)'),
-    max_edge: z.number().optional().describe('Longest image edge in pixels (default 1568). 0 = native resolution — only for images a tool will process, not ones you will read coordinates from'),
-    timeout: z.number().optional().describe('Timeout in seconds (default 30)'),
+    target: z.enum(['uefn', 'fortnite']).optional(),
+    window: z.object({
+      hwnd: z.union([z.string().regex(/^[1-9][0-9]{0,19}$/), z.number().int().positive()]),
+      pid: z.number().int().min(1).max(4294967295).optional(),
+      process_started: z.string().regex(/^[1-9][0-9]{0,19}$/).optional(),
+    }).strict().optional().describe('Exact window: hwnd (as get_editor_dialogs or a prior shot returned it), optionally pinned to pid / process_started; no title matching. Owned dialogs allowed.'),
+    roi: z.array(z.number().int().nonnegative()).length(4).optional().describe('Window-local [x,y,width,height], requires previous shot'),
+    shot: z.string().max(81).optional(),
+    // Retained schema names reject old inputs explicitly rather than silently dropping them.
+    region: z.array(z.number()).optional().describe('Unsupported old desktop region: request refuses'),
+    monitor: z.union([z.number(), z.string()]).optional().describe('Unsupported: request refuses'),
+    max_edge: z.number().int().positive().optional().describe('Target long side, clamped to 280-1568 (default 1280); 0 / native size refuses'),
+    format: z.enum(['png', 'jpeg']).optional().describe('Image format (default png)'),
+    quality: z.number().int().min(1).max(100).optional().describe('JPEG quality 1-100 (default 85)'),
+    capture_timeout: z.number().min(1).max(30).optional().describe('Seconds the bridge waits for PrintWindow (default 8, or UEFN_CU_CAPTURE_TIMEOUT on the bridge)'),
+    timeout: z.number().min(0.001).max(30).optional(),
   },
-  async ({ region, monitor, max_edge, timeout }) => cuScreenshot({ region, monitor, maxEdge: max_edge, timeoutMs: (timeout || 30) * 1000 })
+  async ({ target, window, roi, shot, region, monitor, max_edge, format, quality, capture_timeout, timeout }) => cuScreenshot({ target, window, roi, shot, region, monitor, maxEdge: max_edge, format, quality, captureTimeout: capture_timeout, timeoutMs: Math.round((timeout ?? 30) * 1000) })
 );
 
 // Tool: cu_click (MUTATING — OS mouse click)
@@ -1940,7 +1952,7 @@ server.tool(
 // Tool: capture_device_details_panel (settings-panel screenshots for tutorials/site)
 server.tool(
   'capture_device_details_panel',
-  'Screenshot each creative device\'s DETAILS panel (its user-facing device options/settings UI) for tutorials and the site. Places the device far out in the level, selects it so the pinned far-right Details panel shows its options, screenshots that region via the Computer-Use bridge, scrolls to capture long panels as multiple numbered images, then deletes the spawned actor. Writes device-panels\\<device-slug>\\NN.png to the verseisland NAS. MUTATING (places + always deletes one actor per device, far from the play area; never saves the level). Requires the editor relay armed, the CU bridge running (uefn_cu_bridge.py :8766), and the Details panel pinned to the far right. Assumes a fixed far-right region — override panelWidth/panelX/topY/bottomMargin if the layout differs.',
+  'Currently unavailable: scoped_panel_capture_required. The legacy exporter uses absolute desktop regions and is disabled before device enumeration, placement, scrolling or NAS writes. Use exact-window cu_screenshot manually; automated window-local panel layout and export migration is pending.',
   {
     filter: z.string().optional().describe('Case-insensitive substring to limit which device classes are captured'),
     limit: z.number().optional().describe('Max devices to capture this run'),
