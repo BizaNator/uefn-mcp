@@ -82,6 +82,7 @@ import { buildDeleteAsset } from './delete-asset.js';
 import { buildSaveAsset } from './save-asset.js';
 import { buildSearchAssets } from './search-assets.js';
 import { scanDuplicateFolderNames } from './duplicate-folder-scan.js';
+import { scanMaterialFunctionInstances } from './material-function-instance-scan.js';
 import { renderDeviceThumbnails } from './device-icons.js';
 import { captureDeviceDetailsPanels } from './device-panels.js';
 import { CONFIG } from './config.js';
@@ -574,7 +575,7 @@ server.tool(
 // Tool: get_session_diagnostics
 server.tool(
   'get_session_diagnostics',
-  'Concurrent multi-source playtest triage. Reads the NEWEST file of every log source (UEFN editor, Fortnite client, local dedicated server if any, launcher, revision control, VSCode plugin) and returns categorized findings: Verse runtime, UEFNValidation / Unable-to-Play, session tracker, crashes, disconnects, GameThread hitches, plus per-source stale/age. likelyHang = bad hitches + disconnects with no Verse error. A Launch Session candidate_handler_too_many_staged_files rejection is reported as launchFailure with its cause (too many staged .verse files) and the current check_verse_file_budget count. knownIssues maps revision-control disk statuses (0xC000009C, 0xc0000006, packstore read) to uefn-p4 disk-health guidance, gamefeatureset_unavailable / ContentBeaconV2.FailedToGenerateContentPackage for a retired GameFeatureSet (delmargfs) to get_skill(uefn-performance-audit) (no client remediation), in-island transaction errors ("You can\'t create a new release with this version because it has in-island transaction errors") plus "Module <id> has exceeded the expected processing time. Please report this issue" to get_skill(uefn-epic-update-troubleshooting) (FORT-1181959: upload a new private version and rerun the memory check; do not delete transactions or change Verse), a linux-server-vm cook failure (errors.com.epicgames.content-service.cook_failure, errors.com.epicgames.cookplugin.cookfailure, or ContentBeaconV2.FailedToBuildManifestServer together with linux-server-vm; Matchmaking Error 1.7 alone does not match) to get_skill(uefn-epic-update-troubleshooting), and a product-discovery pending stall ("Module has exceeded the expected processing time" with publishing_with_product_discovery_pending, unless the in-island transaction string is present) to the same skill. 43.00 publish blockers map to the same skill: memory calculation 403 Missing required permission content-service:profiling UPDATE (FORT-1185415), Memory calculation failed with content-service.module_not_found (FORT-1185425, incl. MemoryManifest.json), and verse_validate_publish_error with Ambiguous identifier (run scan_duplicate_folder_names); Script error 3587 on /Verse.org/Progression (FORT-1185445) maps to get_skill(uefn-verse-pitfalls). The disk issue also runs a read-only .lore.backup check (never deletes). For a raw dump use get_log_tail. Cloud DS logs never land locally.',
+  'Concurrent multi-source playtest triage. Reads the NEWEST file of every log source (UEFN editor, Fortnite client, local dedicated server if any, launcher, revision control, VSCode plugin) and returns categorized findings: Verse runtime, UEFNValidation / Unable-to-Play, session tracker, crashes, disconnects, GameThread hitches, plus per-source stale/age. likelyHang = bad hitches + disconnects with no Verse error. A Launch Session candidate_handler_too_many_staged_files rejection is reported as launchFailure with its cause (too many staged .verse files) and the current check_verse_file_budget count. knownIssues maps revision-control disk statuses (0xC000009C, 0xc0000006, packstore read) to uefn-p4 disk-health guidance, gamefeatureset_unavailable / ContentBeaconV2.FailedToGenerateContentPackage for a retired GameFeatureSet (delmargfs) to get_skill(uefn-performance-audit) (no client remediation), in-island transaction errors ("You can\'t create a new release with this version because it has in-island transaction errors") plus "Module <id> has exceeded the expected processing time. Please report this issue" to get_skill(uefn-epic-update-troubleshooting) (FORT-1181959: upload a new private version and rerun the memory check; do not delete transactions or change Verse), a linux-server-vm cook failure (errors.com.epicgames.content-service.cook_failure, errors.com.epicgames.cookplugin.cookfailure, or ContentBeaconV2.FailedToBuildManifestServer together with linux-server-vm; Matchmaking Error 1.7 alone does not match) to get_skill(uefn-epic-update-troubleshooting), and a product-discovery pending stall ("Module has exceeded the expected processing time" with publishing_with_product_discovery_pending, unless the in-island transaction string is present) to the same skill. 43.00 publish blockers map to the same skill: memory calculation 403 Missing required permission content-service:profiling UPDATE (FORT-1185415), Memory calculation failed with content-service.module_not_found (FORT-1185425, incl. MemoryManifest.json), and verse_validate_publish_error with Ambiguous identifier (run scan_duplicate_folder_names); Script error 3587 on /Verse.org/Progression (FORT-1185445) maps to get_skill(uefn-verse-pitfalls). A sys/published-only Ambiguous identifier line also sets stalePublishedModule (FORT-1185886: the portal is validating the stale live module; do not re-upload). Script error 3588 naming operator\'.Last\' maps to verse_last_builtin_3588 (FORT-1185964, rename the Last declaration) in get_skill(uefn-verse-pitfalls). LSP-only Await() false errors (Invalid access of internal function (/Verse.org/Verse/event:)Await, Unknown member Await in listenable) on non-VerseBuild lines are verse_lsp_await_false_error with buildFailure=false, never a compile failure. The disk issue also runs a read-only .lore.backup check (never deletes). For a raw dump use get_log_tail. Cloud DS logs never land locally.',
   {
     tailLines: z.number().optional().describe('Lines to scan from the end of each log (default 20000)'),
     perCategory: z.number().optional().describe('Max matches returned per category per source (default 8)'),
@@ -1478,6 +1479,24 @@ server.tool(
   async ({ root, ignore, limit }) => {
     try {
       const out = await scanDuplicateFolderNames({ root, ignore, limit }, { run: runEditorPython });
+      return { content: [{ type: 'text', text: JSON.stringify(out, null, 2) }], isError: !out.ok };
+    } catch (err) {
+      return { content: [{ type: 'text', text: `Error: ${err.message}` }], isError: true };
+    }
+  }
+);
+
+// Tool: scan_material_function_instances (read-only pre-publish check)
+server.tool(
+  'scan_material_function_instances',
+  'Pre-publish check: list MaterialFunctionInstance assets under the project content root. Read-only; lists by class through the asset registry and does not open, change, move, or delete anything. Those assets fail UEFN validation because their editor-only data class /Script/Engine.MaterialFunctionInterfaceEditorOnlyData is not on the class allow-list (Epic FORT-954202, still present in 43.00 per a community report). Run before upload/publish. One class rule only; it does not walk asset references. Triage: get_skill(\'uefn-epic-update-troubleshooting\').',
+  {
+    root: z.string().optional().describe('Content root to scan (default: the open project\'s root, e.g. "/MyProject")'),
+    limit: z.number().optional().describe('Max assets to return (default 200)'),
+  },
+  async ({ root, limit }) => {
+    try {
+      const out = await scanMaterialFunctionInstances({ root, limit }, { run: runEditorPython });
       return { content: [{ type: 'text', text: JSON.stringify(out, null, 2) }], isError: !out.ok };
     } catch (err) {
       return { content: [{ type: 'text', text: `Error: ${err.message}` }], isError: true };

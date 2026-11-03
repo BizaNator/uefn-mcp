@@ -281,12 +281,25 @@ export const VERSE_PROGRESSION_3587_HINT =
 export const AMBIGUOUS_PUBLISH_IDENTIFIER_HINT =
   'Publish validation found an ambiguous identifier. Since 43.00, folders with reflected assets are visible project-wide, so two folders with the same name collide. Run scan_duplicate_folder_names, rename one folder or qualify the Verse reference, then upload a new private version. If every error is under sys/published (the live release), no upload fixes it: report it to Epic. Details: get_skill(\'uefn-epic-update-troubleshooting\').';
 
+export const VERSE_LAST_BUILTIN_3588_HINT =
+  'Script error 3588 Ambiguous identifier on Last (Epic FORT-1185964, Unconfirmed). 43.00 added a built-in array Last[], so a local, field or parameter named Last now fails on every use. Rename the declaration and its uses (for example LastValue); Arr.Last[] itself is fine. No tool renames it. Details: get_skill(\'uefn-verse-pitfalls\').';
+
+export const STALE_PUBLISHED_MODULE_HINT =
+  'Every path in this Ambiguous identifier error is under sys/published, the version that was live before 43.00 (Epic FORT-1185886 / FORT-1187058, Unconfirmed). The candidate is not what failed: do not keep changing or re-uploading it. Report the island code, candidate link and error to Epic and ask for the published-module check to be re-baselined. Details: get_skill(\'uefn-epic-update-troubleshooting\').';
+
+export const VERSE_LSP_AWAIT_FALSE_HINT =
+  'Verse language server (VS Code) false error on Await() for an event or listenable (Epic v43.00 known issue). UEFN compiles this code. Not a build failure: trust compile_project / get_verse_errors, and do not rewrite working Await() calls. Details: get_skill(\'uefn-verse-pitfalls\').';
+
 const ISSUE_FORUM = {
+  verse_last_builtin_3588: 'https://forums.unrealengine.com/t/2848989',
+  verse_lsp_await_false_error: 'https://forums.unrealengine.com/t/2849198',
   memory_calc_profiling_forbidden: 'https://forums.unrealengine.com/t/2848304',
   memory_calc_module_not_found: 'https://forums.unrealengine.com/t/2848393',
   verse_progression_scope_3587: 'https://forums.unrealengine.com/t/2848469',
   publish_ambiguous_identifier: 'https://forums.unrealengine.com/t/2848913',
 };
+
+const PITFALL_ISSUES = new Set(['verse_progression_scope_3587', 'verse_last_builtin_3588', 'verse_lsp_await_false_error']);
 
 function normalizedQuotes(text) {
   return text.replace(/[\u2018\u2019\u201C\u201D]/g, "'");
@@ -295,7 +308,7 @@ function normalizedQuotes(text) {
 function publishBlockerIssue(id, hint, extra = {}) {
   return {
     id,
-    skill: id === 'verse_progression_scope_3587' ? 'uefn-verse-pitfalls' : 'uefn-epic-update-troubleshooting',
+    skill: PITFALL_ISSUES.has(id) ? 'uefn-verse-pitfalls' : 'uefn-epic-update-troubleshooting',
     hint,
     summary: hint,
     forum: ISSUE_FORUM[id],
@@ -354,12 +367,48 @@ function ambiguousPublishIssue(text) {
   const signals = ['verse_validate_publish_error', 'ambiguous_identifier'];
   const liveRelease = /[\\/]sys[\\/]published[\\/]/i.test(t);
   if (liveRelease) signals.push('sys_published');
+  // FORT-1185886: every .verse path on the line is the stale live module.
+  const versePaths = t.match(/[^\s"'(]+\.verse\b/gi) || [];
+  const stale = liveRelease && versePaths.length > 0
+    && versePaths.every((p) => /[\\/]sys[\\/]published[\\/]/i.test(p));
+  if (stale) signals.push('stale_published_module');
   const names = [];
   for (const m of t.matchAll(/:\)\s*([A-Za-z_][A-Za-z0-9_]*)/g)) pushUnique(names, m[1]);
   return publishBlockerIssue('publish_ambiguous_identifier', AMBIGUOUS_PUBLISH_IDENTIFIER_HINT, {
     signals,
     liveRelease,
+    ...(stale ? { stalePublishedModule: true, ticket: 'FORT-1185886', staleHint: STALE_PUBLISHED_MODULE_HINT } : {}),
     ...(names.length ? { identifiers: names } : {}),
+    line: text.trim(),
+  });
+}
+
+function lastBuiltin3588Issue(text) {
+  const t = normalizedQuotes(text);
+  if (!/Script error 3588\b/i.test(t)) return null;
+  if (!/Ambiguous identifier/i.test(t)) return null;
+  if (!/operator\s*'\.Last'/.test(t)) return null;
+  return publishBlockerIssue('verse_last_builtin_3588', VERSE_LAST_BUILTIN_3588_HINT, {
+    signals: ['script_error_3588', 'operator_last'],
+    ticket: 'FORT-1185964',
+    line: text.trim(),
+  });
+}
+
+// LSP-only Await() squiggles (43.00 known issue). Never a UEFN VerseBuild line:
+// a VerseBuild error with the same words is a real compile failure.
+const LSP_AWAIT_FALSE_RE = [
+  /Invalid access of internal function \(\/Verse\.org\/Verse\/event:\)Await\b/,
+  /Unknown member `?Await`? in `?listenable\(/,
+];
+
+function lspAwaitFalseIssue(text) {
+  if (/VerseBuild:/.test(text)) return null;
+  if (!LSP_AWAIT_FALSE_RE.some((re) => re.test(text))) return null;
+  return publishBlockerIssue('verse_lsp_await_false_error', VERSE_LSP_AWAIT_FALSE_HINT, {
+    signals: ['verse_lsp', 'await_false_error'],
+    severity: 'info',
+    buildFailure: false,
     line: text.trim(),
   });
 }
@@ -407,6 +456,10 @@ export function matchKnownLogIssues(line) {
   if (progression) out.push(progression);
   const ambiguous = ambiguousPublishIssue(text);
   if (ambiguous) out.push(ambiguous);
+  const last = lastBuiltin3588Issue(text);
+  if (last) out.push(last);
+  const lsp = lspAwaitFalseIssue(text);
+  if (lsp) out.push(lsp);
   return out;
 }
 

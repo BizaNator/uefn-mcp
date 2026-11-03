@@ -124,6 +124,7 @@ export const TOOLSETS = Object.freeze([
       'list_assets',
       'search_assets',
       'scan_duplicate_folder_names',
+      'scan_material_function_instances',
       'get_actor_properties',
       'set_actor_property',
       'set_actor_properties',
