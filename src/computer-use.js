@@ -35,10 +35,10 @@ function compact(obj) {
 /** Strict window capture: no desktop fallback, focus, restore, or input. */
 export async function cuScreenshot(options = {}) {
   try {
-    const {out, png} = await captureWindow(options);
+    const {out, image, mimeType} = await captureWindow(options);
     return { isError: false, content: [
       { type: 'text', text: JSON.stringify(out) },
-      { type: 'image', data: png.toString('base64'), mimeType: 'image/png' },
+      { type: 'image', data: image.toString('base64'), mimeType },
     ] };
   } catch (err) { return errResult(err); }
 }

@@ -1776,19 +1776,26 @@ server.tool(
 // Tool: cu_screenshot (CLIENT, strict exact-window capture)
 server.tool(
   'cu_screenshot',
-  'CLIENT: capture only an exact UEFN or Fortnite window. Default target uefn; no monitor, desktop, focus, restore or fallback. Requires scoped bridge v3; old bridges refuse. Returns one bounded PNG plus window identity, shot id, origin and scale. For a crop, supply roi in window-local physical pixels and the previous shot. Default max_edge 1280. Pass the returned shot with image coordinates to existing input tools; this observation does not authorize input. Prefer Epic capture APIs where their current schema supports the task.',
+  'CLIENT: capture only an exact UEFN or Fortnite window (PrintWindow PW_RENDERFULLCONTENT, so GPU viewports render). Default target uefn picks the main editor window: an open dialog never makes it refuse; other windows of that process come back in `dialogs` (hwnd, rect, owned, title). To capture a dialog, pass window={hwnd} from `dialogs` or get_editor_dialogs. No monitor, desktop, focus, restore or fallback; a black or flat capture refuses (window_capture_blank). Requires scoped bridge v3; old bridges refuse. Returns one bounded PNG (or format=jpeg) plus window identity, shot id, origin and scale. For a crop, supply roi in window-local physical pixels and the previous shot. max_edge (default 1280) is clamped so both sides stay within 280-1568 px where the aspect ratio allows (TypeSafe Jev range); small windows are scaled up. Pass the returned shot with image coordinates to existing input tools; this observation does not authorize input. Prefer Epic capture APIs where their current schema supports the task.',
   {
     target: z.enum(['uefn', 'fortnite']).optional(),
-    window: z.object({ hwnd: z.string().regex(/^[1-9][0-9]{0,19}$/), pid: z.number().int().min(1).max(4294967295), process_started: z.string().regex(/^[1-9][0-9]{0,19}$/) }).strict().optional().describe('Exact existing HWND/PID/process-start identity; no title matching'),
+    window: z.object({
+      hwnd: z.union([z.string().regex(/^[1-9][0-9]{0,19}$/), z.number().int().positive()]),
+      pid: z.number().int().min(1).max(4294967295).optional(),
+      process_started: z.string().regex(/^[1-9][0-9]{0,19}$/).optional(),
+    }).strict().optional().describe('Exact window: hwnd (as get_editor_dialogs or a prior shot returned it), optionally pinned to pid / process_started; no title matching. Owned dialogs allowed.'),
     roi: z.array(z.number().int().nonnegative()).length(4).optional().describe('Window-local [x,y,width,height], requires previous shot'),
     shot: z.string().max(81).optional(),
     // Retained schema names reject old inputs explicitly rather than silently dropping them.
     region: z.array(z.number()).optional().describe('Unsupported old desktop region: request refuses'),
     monitor: z.union([z.number(), z.string()]).optional().describe('Unsupported: request refuses'),
-    max_edge: z.number().optional().describe('640, 960 or 1280; native/unbounded size refuses'),
+    max_edge: z.number().int().positive().optional().describe('Target long side, clamped to 280-1568 (default 1280); 0 / native size refuses'),
+    format: z.enum(['png', 'jpeg']).optional().describe('Image format (default png)'),
+    quality: z.number().int().min(1).max(100).optional().describe('JPEG quality 1-100 (default 85)'),
+    capture_timeout: z.number().min(1).max(30).optional().describe('Seconds the bridge waits for PrintWindow (default 8, or UEFN_CU_CAPTURE_TIMEOUT on the bridge)'),
     timeout: z.number().min(0.001).max(30).optional(),
   },
-  async ({ target, window, roi, shot, region, monitor, max_edge, timeout }) => cuScreenshot({ target, window, roi, shot, region, monitor, maxEdge: max_edge, timeoutMs: Math.round((timeout ?? 30) * 1000) })
+  async ({ target, window, roi, shot, region, monitor, max_edge, format, quality, capture_timeout, timeout }) => cuScreenshot({ target, window, roi, shot, region, monitor, maxEdge: max_edge, format, quality, captureTimeout: capture_timeout, timeoutMs: Math.round((timeout ?? 30) * 1000) })
 );
 
 // Tool: cu_click (MUTATING — OS mouse click)

@@ -24,7 +24,9 @@ const SCREENSHOT_TIMEOUT_MS = Number(process.env.UEFN_SCREENSHOT_TIMEOUT_MS) || 
  * contract as cu_screenshot. No PowerShell/whole-desktop fallback. */
 async function defaultCaptureTransport(targetPath, timeoutMs) {
   try {
-    const { png } = await captureWindow({ target: 'uefn', timeoutMs });
+    // Keep the bridge's capture child inside this caller's short budget.
+    const captureTimeout = Math.max(1, Math.min(8, Math.floor(timeoutMs / 1000) - 2));
+    const { png } = await captureWindow({ target: 'uefn', timeoutMs, captureTimeout });
     mkdirSync(dirname(targetPath), { recursive: true });
     writeFileSync(targetPath, png, { flag: 'wx', mode: 0o600 });
     return { ok: true };

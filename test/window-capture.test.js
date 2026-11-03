@@ -5,10 +5,20 @@ import { createHash } from 'node:crypto';
 import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { deflateSync, crc32 } from 'node:zlib';
 let server, cu, editor, bridge, seen=[], reply, fixtureRoot;
-const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEUlEQVR4nGNgZmJkY2VhgFAAASEAKyJ2ZssAAAAASUVORK5CYII=','base64');
-const identity={hwnd:'101',pid:42,process_started:'123',executable:'UnrealEditorFortnite.exe',rect:[-100,50,2,2],owner_chain:[]};
-function good(){return {ok:true,capture_version:1,target:'uefn',window:identity,roi:[0,0,2,2],backend:'printwindow',captured_at:new Date().toISOString(),sha256:createHash('sha256').update(png).digest('hex'),width:2,height:2,bytes:png.length,base64:png.toString('base64'),scale:1,origin:[-100,50],shot:'w-test'};}
+// Bridge-shaped PNG (8-bit RGB, filter 0) with a painted gradient.
+function makePng(w,h){
+ const raw=Buffer.alloc((w*3+1)*h);for(let y=0;y<h;y++)for(let x=0;x<w;x++){const i=y*(w*3+1)+1+x*3;raw[i]=x&255;raw[i+1]=y&255;raw[i+2]=(x^y)&255;}
+ const chunk=(t,d)=>{const len=Buffer.alloc(4);len.writeUInt32BE(d.length);const td=Buffer.concat([Buffer.from(t),d]);const c=Buffer.alloc(4);c.writeUInt32BE(crc32(td)>>>0);return Buffer.concat([len,td,c]);};
+ const ihdr=Buffer.alloc(13);ihdr.writeUInt32BE(w,0);ihdr.writeUInt32BE(h,4);ihdr[8]=8;ihdr[9]=2;
+ return Buffer.concat([Buffer.from('89504e470d0a1a0a','hex'),chunk('IHDR',ihdr),chunk('IDAT',deflateSync(raw)),chunk('IEND',Buffer.alloc(0))]);
+}
+const png=makePng(560,280);
+// The literal editor image name (not the module constant): a wrong constant must fail here.
+const UEFN_EXE='UnrealEditorFortnite-Win64-Shipping.exe';
+const identity={hwnd:'101',pid:42,process_started:'123',executable:UEFN_EXE,rect:[-100,50,560,280],owner_chain:[]};
+function good(){return {ok:true,capture_version:1,target:'uefn',window:identity,roi:[0,0,560,280],backend:'printwindow',print_mode:'full_content',captured_at:new Date().toISOString(),sha256:createHash('sha256').update(png).digest('hex'),width:560,height:280,bytes:png.length,base64:png.toString('base64'),scale:1,origin:[-100,50],shot:'w-test',dialogs:[]};}
 before(async()=>{
  fixtureRoot=mkdtempSync(join(tmpdir(),'uefn-fixture-'));
  process.env.EXTRACT_ENV=join(fixtureRoot,'absent-extract.env');process.env.DEVICE_PANEL_STAGE=join(fixtureRoot,'panels');
@@ -24,10 +34,11 @@ test('default uses a unique scoped command, never old screenshot on a legacy bri
  reply=()=>({ok:true,width:2,height:2,base64:png.toString('base64')});out=await cu.cuScreenshot();assert.equal(out.isError,true);assert.equal(out.content.some(x=>x.type==='image'),false);
 });
 test('rejects old absolute region, monitor, native/unbounded size before bridge',async()=>{
- seen=[];reply=()=>good();for(const args of [{monitor:'all'},{region:[0,0,2,2]},{maxEdge:0},{maxEdge:999999},{target:'active'},{roi:[0,0,1,1]}]){const out=await cu.cuScreenshot(args);assert.equal(out.isError,true,JSON.stringify(args));}assert.equal(seen.length,0);
+ seen=[];reply=()=>good();for(const args of [{monitor:'all'},{region:[0,0,2,2]},{maxEdge:0},{maxEdge:-5},{maxEdge:1.5},{maxEdge:999999},{target:'active'},{roi:[0,0,1,1]},{format:'webp'},{quality:0},{captureTimeout:0.5},{window:{pid:42}},{window:{hwnd:'0'}}]){const out=await cu.cuScreenshot(args);assert.equal(out.isError,true,JSON.stringify(args));}assert.equal(seen.length,0);
 });
 test('wrong identity, target, digest, dimensions or surplus image size cannot be returned',async()=>{
- for(const edit of [o=>o.target='fortnite',o=>o.window={...identity,pid:43},o=>o.sha256='0'.repeat(64),o=>o.width=10000,o=>o.bytes=999,o=>o.backend='screen-fallback']){
+ for(const edit of [o=>o.target='fortnite',o=>o.window={...identity,pid:43},o=>o.sha256='0'.repeat(64),o=>o.width=10000,o=>o.bytes=999,o=>o.backend='screen-fallback',
+  o=>delete o.print_mode,o=>o.print_mode='desktop',o=>o.dialogs=[{hwnd:'x'}],o=>o.window={...identity,executable:'UnrealEditorFortnite.exe'}]){
   reply=()=>{const o=good();edit(o);return o};const out=await cu.cuScreenshot({window:{hwnd:'101',pid:42,process_started:'123'}});assert.equal(out.isError,true);assert.equal(out.content.some(x=>x.type==='image'),false);
  }
 });
@@ -58,13 +69,59 @@ test('real MCP registration dispatches exact selector and refuses monitor captur
   const tools=(await client.listTools()).tools;assert.ok(tools.some(t=>t.name==='cu_screenshot'));
   const out=await client.callTool({name:'cu_screenshot',arguments:{target:'uefn',window:{hwnd:'101',pid:42,process_started:'123'}}});
   assert.equal(out.isError,false);assert.equal(seen[0].cmd,'window_screenshot');assert.deepEqual(seen[0].window,{hwnd:'101',pid:42,process_started:'123'});
+  seen=[];const byDialog=await client.callTool({name:'cu_screenshot',arguments:{window:{hwnd:101},format:'jpeg',max_edge:2000}});
+  assert.equal(byDialog.isError,false,JSON.stringify(byDialog));assert.deepEqual(seen[0].window,{hwnd:'101'});assert.equal(seen[0].max_edge,1568);assert.equal(byDialog.content[1].mimeType,'image/jpeg');
   seen=[];const bad=await client.callTool({name:'cu_screenshot',arguments:{monitor:'all'}});assert.equal(bad.isError,true);assert.equal(seen.length,0);
  }finally{await client.close();await server.close();}
 });
 
 // Python's existing scaler rounds ties to even; verify the transport agrees.
 test('valid half-pixel downscale matches the bridge rounding contract',async()=>{
- const data=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAoAAAAACCAIAAABHSPqOAAAAI0lEQVR4nO3OSQ0AAAgAII/+nW2hD9kIQHQlALAszgcA8NAARDEeARNtARsAAAAASUVORK5CYII=','base64');
- reply=()=>({...good(),window:{...identity,rect:[-100,50,1280,5]},roi:[0,0,1280,5],width:640,height:2,scale:0.5,bytes:data.length,base64:data.toString('base64'),sha256:createHash('sha256').update(data).digest('hex')});
- const out=await cu.cuScreenshot({maxEdge:640});assert.equal(out.isError,false,JSON.stringify(out));
+ const data=makePng(1500,500);
+ reply=()=>({...good(),window:{...identity,rect:[-100,50,3000,1001]},roi:[0,0,3000,1001],width:1500,height:500,scale:0.5,bytes:data.length,base64:data.toString('base64'),sha256:createHash('sha256').update(data).digest('hex')});
+ const out=await cu.cuScreenshot({maxEdge:1500});assert.equal(out.isError,false,JSON.stringify(out));
+});
+
+test('uefn target asks for and accepts only the real editor image name',async()=>{
+ const wc=await import('../src/window-capture.js');
+ assert.equal(wc.CAPTURE_EXECUTABLES.uefn,UEFN_EXE);
+ seen=[];reply=()=>({...good(),window:{...identity,executable:'UnrealEditorFortnite.exe'}});
+ const out=await cu.cuScreenshot();assert.equal(out.isError,true);assert.match(out.content[0].text,/unverified_window_capture/);
+});
+
+test('free max_edge is clamped so both sides stay within 280-1568',async()=>{
+ const {windowCaptureSize,clampMaxEdge}=await import('../src/window-capture.js');
+ assert.equal(clampMaxEdge(999999-900000),1568);assert.equal(clampMaxEdge(100),280);assert.equal(clampMaxEdge(1000),1000);
+ assert.deepEqual(windowCaptureSize(3840,2160,1568),{scale:1568/3840,width:1568,height:882});
+ assert.deepEqual(windowCaptureSize(3840,2160,280),{scale:280/2160,width:498,height:280});
+ assert.equal(windowCaptureSize(300,120,1280).height,280); // a small dialog is scaled up
+ for(const [w,h] of [[100,50],[3840,2160],[300,120],[1,1],[5000,4000],[654,141]]) for(const e of [280,700,1280,1568]){
+  const r=windowCaptureSize(w,h,e);assert.ok(Math.max(r.width,r.height)<=1568);assert.ok(Math.min(r.width,r.height)>=280,`${w}x${h}@${e}`);
+ }
+ seen=[];reply=()=>good();for(const [edge,sent] of [[50000,1568],[100,280],[undefined,1280]]){seen=[];await cu.cuScreenshot({maxEdge:edge});assert.equal(seen[0].max_edge,sent);}
+});
+
+test('jpeg output is re-encoded from the verified png and reports its own digest',async()=>{
+ seen=[];reply=()=>good();
+ const out=await cu.cuScreenshot({format:'jpeg',quality:80});assert.equal(out.isError,false,JSON.stringify(out));
+ const img=out.content[1];assert.equal(img.mimeType,'image/jpeg');
+ const jpg=Buffer.from(img.data,'base64');assert.equal(jpg[0],0xff);assert.equal(jpg[1],0xd8);assert.equal(jpg.at(-2),0xff);assert.equal(jpg.at(-1),0xd9);
+ const meta=JSON.parse(out.content[0].text);assert.equal(meta.format,'jpeg');assert.equal(meta.bytes,jpg.length);
+ assert.equal(meta.sha256,createHash('sha256').update(jpg).digest('hex'));assert.equal(meta.png_sha256,good().sha256);
+ // SOF0 carries the verified dimensions.
+ const sof=jpg.indexOf(Buffer.from([0xff,0xc0]));assert.equal(jpg.readUInt16BE(sof+5),280);assert.equal(jpg.readUInt16BE(sof+7),560);
+ assert.equal(seen[0].cmd,'window_screenshot');assert.equal('format' in seen[0],false);
+});
+
+test('dialog hwnd from get_editor_dialogs is an exact selector; dialogs are reported',async()=>{
+ const dialog={hwnd:'203',pid:42,process_started:'123',executable:UEFN_EXE,rect:[400,400,654,300],owner_chain:['101']};
+ const data=makePng(654,300);
+ seen=[];reply=()=>({...good(),window:dialog,roi:[0,0,654,300],origin:[400,400],width:654,height:300,bytes:data.length,base64:data.toString('base64'),sha256:createHash('sha256').update(data).digest('hex')});
+ let out=await cu.cuScreenshot({window:{hwnd:203},captureTimeout:12});assert.equal(out.isError,false,JSON.stringify(out));
+ assert.deepEqual(seen[0].window,{hwnd:'203'});assert.equal(seen[0].capture_timeout,12);
+ assert.deepEqual(JSON.parse(out.content[0].text).window.owner_chain,['101']);
+ out=await cu.cuScreenshot({window:{hwnd:203,pid:43}});assert.equal(out.isError,true);
+ seen=[];reply=()=>({...good(),dialogs:[{hwnd:'203',rect:[400,400,654,300],owned:true,title:'Save Content'}]});
+ out=await cu.cuScreenshot();assert.equal(out.isError,false);
+ assert.deepEqual(JSON.parse(out.content[0].text).dialogs,[{hwnd:'203',rect:[400,400,654,300],owned:true,title:'Save Content'}]);
 });
