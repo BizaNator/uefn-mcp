@@ -517,3 +517,30 @@ describe('matchKnownLogIssues 43.00 publish blockers', () => {
     }
   });
 });
+
+describe('matchKnownLogIssues 43.00 awaitable(true) vs listenable', () => {
+  const EDITOR = "VerseBuild: Error: C:/Projects/ExampleProject/Plugins/ExampleProject/Content/ring_manager.verse(12,5, 12,60): This variable expects to be initialized with a value of type awaitable(true), but this initializer is an incompatible value of type listenable(tuple(player,logic)).";
+  const PORTAL = 'Module 00000000-0000-0000-0000-000000000000 in candidate link 0000-0000-0000?v=1 has error: \u201cThis variable expects to be initialized with a value of type awaitable(true), but this initializer is an incompatible value of type listenable(tuple(player,logic)).\u201d in file: \u201cC:/build/FortniteGame/Plugins/GameFeatures/x/sys/published/Content/VerseDir/ring_manager.verse\u201d at line: 10';
+
+  it('matches the editor compile error', () => {
+    const [hit] = matchKnownLogIssues(EDITOR);
+    assert.equal(hit.id, 'verse_awaitable_listenable_43');
+    assert.equal(hit.skill, 'uefn-verse-pitfalls');
+    assert.equal(hit.liveRelease, false);
+    assert.equal(hit.liveTested, false);
+    assert.equal(hit.sourceType, 'listenable(tuple(player,logic))');
+    assert.match(hit.hint, /awaitable\(any\)/);
+  });
+
+  it('flags the sys/published portal case', () => {
+    const [hit] = matchKnownLogIssues(PORTAL);
+    assert.equal(hit.id, 'verse_awaitable_listenable_43');
+    assert.equal(hit.liveRelease, true);
+    assert.ok(hit.signals.includes('sys_published'));
+  });
+
+  it('does not match either half alone', () => {
+    assert.deepEqual(matchKnownLogIssues('expects to be initialized with a value of type awaitable(true)'), []);
+    assert.deepEqual(matchKnownLogIssues('incompatible value of type listenable(agent)'), []);
+  });
+});

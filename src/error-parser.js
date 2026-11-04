@@ -281,7 +281,11 @@ export const VERSE_PROGRESSION_3587_HINT =
 export const AMBIGUOUS_PUBLISH_IDENTIFIER_HINT =
   'Publish validation found an ambiguous identifier. Since 43.00, folders with reflected assets are visible project-wide, so two folders with the same name collide. Run scan_duplicate_folder_names, rename one folder or qualify the Verse reference, then upload a new private version. If every error is under sys/published (the live release), no upload fixes it: report it to Epic. Details: get_skill(\'uefn-epic-update-troubleshooting\').';
 
+export const VERSE_AWAITABLE_LISTENABLE_HINT =
+  'Verse 43.00 type tightening: a constant typed awaitable() (= awaitable(true), no payload) can no longer hold an event that yields a payload (listenable(...)). Use awaitable(any) if you ignore the payload, or awaitable(<payload type>) / the event\'s own listenable(...) type. Check the event type with get_verse_symbol, then compile_check. If only Creator Portal reports it under sys/published (the live release), no upload fixes it: see the stale published-version step. Community report, not live-tested on 43.00. Details: get_skill(\'uefn-verse-pitfalls\').';
+
 const ISSUE_FORUM = {
+  verse_awaitable_listenable_43: 'https://forums.unrealengine.com/t/2849206',
   memory_calc_profiling_forbidden: 'https://forums.unrealengine.com/t/2848304',
   memory_calc_module_not_found: 'https://forums.unrealengine.com/t/2848393',
   verse_progression_scope_3587: 'https://forums.unrealengine.com/t/2848469',
@@ -295,7 +299,7 @@ function normalizedQuotes(text) {
 function publishBlockerIssue(id, hint, extra = {}) {
   return {
     id,
-    skill: id === 'verse_progression_scope_3587' ? 'uefn-verse-pitfalls' : 'uefn-epic-update-troubleshooting',
+    skill: (id === 'verse_progression_scope_3587' || id === 'verse_awaitable_listenable_43') ? 'uefn-verse-pitfalls' : 'uefn-epic-update-troubleshooting',
     hint,
     summary: hint,
     forum: ISSUE_FORUM[id],
@@ -343,6 +347,25 @@ function progression3587Issue(text) {
   return publishBlockerIssue('verse_progression_scope_3587', VERSE_PROGRESSION_3587_HINT, {
     signals: ['script_error_3587', 'verse_org_progression'],
     ticket: 'FORT-1185445',
+    line: text.trim(),
+  });
+}
+
+// 43.00 tightening: needs both the awaitable(true) initializer text and a
+// listenable( source type on the same line.
+function awaitableListenableIssue(text) {
+  const t = normalizedQuotes(text);
+  if (!/expects to be initialized with a value of type awaitable\(true\)/i.test(t)) return null;
+  if (!/incompatible value of type listenable\(/i.test(t)) return null;
+  const signals = ['awaitable_true', 'listenable_payload'];
+  const liveRelease = /[\\/]sys[\\/]published[\\/]/i.test(t);
+  if (liveRelease) signals.push('sys_published');
+  const payload = t.match(/incompatible value of type (listenable\((?:[^()]|\([^()]*\))*\))/i);
+  return publishBlockerIssue('verse_awaitable_listenable_43', VERSE_AWAITABLE_LISTENABLE_HINT, {
+    signals,
+    liveRelease,
+    liveTested: false,
+    ...(payload ? { sourceType: payload[1] } : {}),
     line: text.trim(),
   });
 }
@@ -407,6 +430,8 @@ export function matchKnownLogIssues(line) {
   if (progression) out.push(progression);
   const ambiguous = ambiguousPublishIssue(text);
   if (ambiguous) out.push(ambiguous);
+  const awaitable = awaitableListenableIssue(text);
+  if (awaitable) out.push(awaitable);
   return out;
 }
 
