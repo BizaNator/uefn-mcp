@@ -390,7 +390,14 @@ function mergeKnownIssues(hits) {
       row.identifiers = row.identifiers || [];
       if (!row.identifiers.includes(name)) row.identifiers.push(name);
     }
-    // Hosted rule: sys/published matters only when every ambiguous line is the live release.
+    if (hit.sourceType) {
+      row.sourceTypes = row.sourceTypes || [];
+      if (!row.sourceTypes.includes(hit.sourceType)) row.sourceTypes.push(hit.sourceType);
+    }
+    if (typeof hit.liveTested === 'boolean' && typeof row.liveTested !== 'boolean') {
+      row.liveTested = hit.liveTested;
+    }
+    // sys/published matters only when every line of this issue is the live release.
     if (typeof hit.liveRelease === 'boolean') {
       row.liveRelease = typeof row.liveRelease === 'boolean' ? (row.liveRelease && hit.liveRelease) : hit.liveRelease;
     }
