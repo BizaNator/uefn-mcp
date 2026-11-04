@@ -16,6 +16,7 @@ const {
   IN_ISLAND_TRANSACTION_HINT,
   LINUX_SERVER_VM_COOK_HINT,
   PRODUCT_DISCOVERY_PENDING_HINT,
+  VERSE_AWAITABLE_LISTENABLE_HINT,
 } = await import('../src/error-parser.js');
 const { getSessionDiagnostics } = await import('../src/log-parser.js');
 
@@ -519,28 +520,105 @@ describe('matchKnownLogIssues 43.00 publish blockers', () => {
 });
 
 describe('matchKnownLogIssues 43.00 awaitable(true) vs listenable', () => {
-  const EDITOR = "VerseBuild: Error: C:/Projects/ExampleProject/Plugins/ExampleProject/Content/ring_manager.verse(12,5, 12,60): This variable expects to be initialized with a value of type awaitable(true), but this initializer is an incompatible value of type listenable(tuple(player,logic)).";
-  const PORTAL = 'Module 00000000-0000-0000-0000-000000000000 in candidate link 0000-0000-0000?v=1 has error: \u201cThis variable expects to be initialized with a value of type awaitable(true), but this initializer is an incompatible value of type listenable(tuple(player,logic)).\u201d in file: \u201cC:/build/FortniteGame/Plugins/GameFeatures/x/sys/published/Content/VerseDir/ring_manager.verse\u201d at line: 10';
+  const EDITOR = "VerseBuild: Error: C:/Projects/ExampleProject/Plugins/ExampleProject/Content/event_device.verse(12,5, 12,60): This variable expects to be initialized with a value of type awaitable(true), but this initializer is an incompatible value of type listenable(tuple(player,logic)).";
+  const PORTAL = 'Module 00000000-0000-0000-0000-000000000000 in candidate link 0000-0000-0000?v=1 has error: \u201cThis variable expects to be initialized with a value of type awaitable(true), but this initializer is an incompatible value of type listenable(tuple(player,logic)).\u201d in file: \u201cC:/build/FortniteGame/Plugins/GameFeatures/x/sys/published/Content/ExampleProject/event_device.verse\u201d at line: 10';
+  const STRAIGHT = 'Module 00000000-0000-0000-0000-000000000000 in candidate link 0000-0000-0000?v=1 has error: "This variable expects to be initialized with a value of type awaitable(true), but this initializer is an incompatible value of type listenable(tuple(player, logic))." in file: "C:/build/FortniteGame/Plugins/GameFeatures/x/sys/published/Content/ExampleProject/event_device.verse" at line: 10';
+  const WINDOWS = 'Module 00000000-0000-0000-0000-000000000000 has error: "This variable expects to be initialized with a value of type awaitable(true), but this initializer is an incompatible value of type listenable(tuple(option(player),logic))." in file: "C:\\build\\FortniteGame\\Plugins\\GameFeatures\\x\\sys\\published\\Content\\ExampleProject\\event_device.verse" at line: 10';
+  const NESTED = 'VerseBuild: Error: C:/Projects/ExampleProject/Content/event_device.verse(4,1, 4,40): This variable expects to be initialized with a value of type awaitable(true), but this initializer is an incompatible value of type listenable(tuple(option(map(agent,int)),logic)).';
 
   it('matches the editor compile error', () => {
-    const [hit] = matchKnownLogIssues(EDITOR);
-    assert.equal(hit.id, 'verse_awaitable_listenable_43');
+    const hits = matchKnownLogIssues(EDITOR);
+    assert.deepEqual(hits.map((hit) => hit.id), ['verse_awaitable_listenable_43']);
+    const hit = hits[0];
     assert.equal(hit.skill, 'uefn-verse-pitfalls');
+    assert.equal(hit.forum, 'https://forums.unrealengine.com/t/2849206');
+    assert.equal(hit.ticket, 'FORT-1186985');
     assert.equal(hit.liveRelease, false);
     assert.equal(hit.liveTested, false);
+    assert.deepEqual(hit.signals, ['awaitable_true', 'listenable_payload']);
     assert.equal(hit.sourceType, 'listenable(tuple(player,logic))');
+    assert.equal(hit.hint, VERSE_AWAITABLE_LISTENABLE_HINT);
     assert.match(hit.hint, /awaitable\(any\)/);
+    assert.match(hit.hint, /awaitable\(<payload type>\)/);
+    assert.match(hit.hint, /get_symbol/);
+    assert.match(hit.hint, /compile_check/);
+    assert.match(hit.hint, /get_skill\('uefn-verse-pitfalls'\)/);
+    assert.doesNotMatch(hit.hint, /get_verse_symbol/);
+    const smoke = readFileSync(join(ROOT, 'scripts/smoke.js'), 'utf8');
+    assert.match(smoke, /'get_symbol'/);
+    assert.match(smoke, /'compile_check'/);
+    assert.match(smoke, /'call_hosted_mcp'/);
   });
 
-  it('flags the sys/published portal case', () => {
-    const [hit] = matchKnownLogIssues(PORTAL);
+  it('flags curly-quote forward-slash sys/published lines', () => {
+    const hits = matchKnownLogIssues(PORTAL);
+    assert.deepEqual(hits.map((hit) => hit.id), ['verse_awaitable_listenable_43']);
+    assert.equal(hits[0].liveRelease, true);
+    assert.ok(hits[0].signals.includes('sys_published'));
+    assert.equal(hits[0].sourceType, 'listenable(tuple(player,logic))');
+  });
+
+  it('keeps a spaced type inside straight quotes', () => {
+    const [hit] = matchKnownLogIssues(STRAIGHT);
     assert.equal(hit.id, 'verse_awaitable_listenable_43');
     assert.equal(hit.liveRelease, true);
-    assert.ok(hit.signals.includes('sys_published'));
+    assert.equal(hit.sourceType, 'listenable(tuple(player, logic))');
   });
 
-  it('does not match either half alone', () => {
+  it('flags Windows sys\\published paths and one level of nesting', () => {
+    const [hit] = matchKnownLogIssues(WINDOWS);
+    assert.equal(hit.liveRelease, true);
+    assert.equal(hit.sourceType, 'listenable(tuple(option(player),logic))');
+  });
+
+  it('captures listenable types nested past one paren level', () => {
+    const hits = matchKnownLogIssues(NESTED);
+    assert.deepEqual(hits.map((hit) => hit.id), ['verse_awaitable_listenable_43']);
+    assert.equal(hits[0].liveRelease, false);
+    assert.equal(hits[0].sourceType, 'listenable(tuple(option(map(agent,int)),logic))');
+  });
+
+  it('does not match either half, or the event(tuple()) Await false-error', () => {
     assert.deepEqual(matchKnownLogIssues('expects to be initialized with a value of type awaitable(true)'), []);
     assert.deepEqual(matchKnownLogIssues('incompatible value of type listenable(agent)'), []);
+    assert.deepEqual(matchKnownLogIssues('incompatible value of type listenable'), []);
+    assert.deepEqual(
+      matchKnownLogIssues("This function returns a value of type awaitable(true), but the function body's result is an incompatible value of type event(tuple())."),
+      [],
+    );
+  });
+
+  it('keeps ticket, source types, and liveTested through session diagnostics', async () => {
+    touchLog('UnrealEditorFortnite.log', [EDITOR, PORTAL].join('\n'));
+    touchLog('UnrealRevisionControl.log', 'ok\n');
+    const d = await getSessionDiagnostics({
+      projectPath: undefined,
+      findLoreBackup: () => { throw new Error('must not scan'); },
+      verseFileBudget: () => { throw new Error('must not count'); },
+    });
+    const hit = d.knownIssues.find((issue) => issue.id === 'verse_awaitable_listenable_43');
+    assert.equal(hit.skill, 'uefn-verse-pitfalls');
+    assert.equal(hit.ticket, 'FORT-1186985');
+    assert.equal(hit.liveTested, false);
+    assert.equal(hit.liveRelease, false);
+    assert.equal(hit.forum, 'https://forums.unrealengine.com/t/2849206');
+    assert.deepEqual(hit.sourceTypes, ['listenable(tuple(player,logic))']);
+    assert.equal(d.summary.knownIssues.includes('verse_awaitable_listenable_43'), true);
+  });
+
+  it('live release stays true when every awaitable line is under sys/published', async () => {
+    touchLog('UnrealEditorFortnite.log', [PORTAL, WINDOWS].join('\n'));
+    touchLog('UnrealRevisionControl.log', 'ok\n');
+    const d = await getSessionDiagnostics({
+      projectPath: undefined,
+      findLoreBackup: () => { throw new Error('must not scan'); },
+      verseFileBudget: () => { throw new Error('must not count'); },
+    });
+    const hit = d.knownIssues.find((issue) => issue.id === 'verse_awaitable_listenable_43');
+    assert.equal(hit.liveRelease, true);
+    assert.deepEqual(hit.sourceTypes, [
+      'listenable(tuple(player,logic))',
+      'listenable(tuple(option(player),logic))',
+    ]);
   });
 });

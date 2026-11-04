@@ -282,7 +282,7 @@ export const AMBIGUOUS_PUBLISH_IDENTIFIER_HINT =
   'Publish validation found an ambiguous identifier. Since 43.00, folders with reflected assets are visible project-wide, so two folders with the same name collide. Run scan_duplicate_folder_names, rename one folder or qualify the Verse reference, then upload a new private version. If every error is under sys/published (the live release), no upload fixes it: report it to Epic. Details: get_skill(\'uefn-epic-update-troubleshooting\').';
 
 export const VERSE_AWAITABLE_LISTENABLE_HINT =
-  'Verse 43.00 type tightening: a constant typed awaitable() (= awaitable(true), no payload) can no longer hold an event that yields a payload (listenable(...)). Use awaitable(any) if you ignore the payload, or awaitable(<payload type>) / the event\'s own listenable(...) type. Check the event type with get_verse_symbol, then compile_check. If only Creator Portal reports it under sys/published (the live release), no upload fixes it: see the stale published-version step. Community report, not live-tested on 43.00. Details: get_skill(\'uefn-verse-pitfalls\').';
+  'Verse 43.00 rejects a payload listenable assigned to awaitable() (the compiler prints that as awaitable(true); forum 2849206, Epic FORT-1186985, Ready for QA). listenable(payload) is an awaitable(payload). On that thread the editor compile succeeded with awaitable(any) when the payload is ignored; awaitable(<payload type>) keeps it. Confirm the event with get_symbol, then compile_check. If every error is under sys/published (the live release), Creator Portal is still checking that published file and a new upload does not replace the check. Not live-tested on 43.00. Details: get_skill(\'uefn-verse-pitfalls\').';
 
 const ISSUE_FORUM = {
   verse_awaitable_listenable_43: 'https://forums.unrealengine.com/t/2849206',
@@ -296,10 +296,15 @@ function normalizedQuotes(text) {
   return text.replace(/[\u2018\u2019\u201C\u201D]/g, "'");
 }
 
+const VERSE_PITFALL_ISSUE_IDS = new Set([
+  'verse_progression_scope_3587',
+  'verse_awaitable_listenable_43',
+]);
+
 function publishBlockerIssue(id, hint, extra = {}) {
   return {
     id,
-    skill: (id === 'verse_progression_scope_3587' || id === 'verse_awaitable_listenable_43') ? 'uefn-verse-pitfalls' : 'uefn-epic-update-troubleshooting',
+    skill: VERSE_PITFALL_ISSUE_IDS.has(id) ? 'uefn-verse-pitfalls' : 'uefn-epic-update-troubleshooting',
     hint,
     summary: hint,
     forum: ISSUE_FORUM[id],
@@ -351,8 +356,27 @@ function progression3587Issue(text) {
   });
 }
 
-// 43.00 tightening: needs both the awaitable(true) initializer text and a
-// listenable( source type on the same line.
+// Balanced listenable(...) capture. One level of nesting covers tuple(player,logic);
+// device payloads also nest option() / map() inside that tuple.
+function captureListenableType(text) {
+  const marker = /incompatible value of type /i.exec(text);
+  if (!marker) return null;
+  const rest = text.slice(marker.index + marker[0].length);
+  const head = /^listenable\s*\(/i.exec(rest);
+  if (!head) return null;
+  let depth = 0;
+  for (let i = head[0].lastIndexOf('('); i < rest.length; i++) {
+    if (rest[i] === '(') depth++;
+    else if (rest[i] === ')') {
+      depth--;
+      if (depth === 0) return rest.slice(0, i + 1);
+    }
+  }
+  return null;
+}
+
+// 43.00: needs both the awaitable(true) initializer text and a listenable(
+// source type on the same line, so either phrase alone never matches.
 function awaitableListenableIssue(text) {
   const t = normalizedQuotes(text);
   if (!/expects to be initialized with a value of type awaitable\(true\)/i.test(t)) return null;
@@ -360,12 +384,13 @@ function awaitableListenableIssue(text) {
   const signals = ['awaitable_true', 'listenable_payload'];
   const liveRelease = /[\\/]sys[\\/]published[\\/]/i.test(t);
   if (liveRelease) signals.push('sys_published');
-  const payload = t.match(/incompatible value of type (listenable\((?:[^()]|\([^()]*\))*\))/i);
+  const sourceType = captureListenableType(t);
   return publishBlockerIssue('verse_awaitable_listenable_43', VERSE_AWAITABLE_LISTENABLE_HINT, {
     signals,
     liveRelease,
     liveTested: false,
-    ...(payload ? { sourceType: payload[1] } : {}),
+    ticket: 'FORT-1186985',
+    ...(sourceType ? { sourceType } : {}),
     line: text.trim(),
   });
 }
