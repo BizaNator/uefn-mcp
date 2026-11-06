@@ -768,6 +768,8 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
   it('hosted playbook stubs point at list_skills / get_skill by folder id', () => {
     const hosted = [
       ['skills/epic-valkyrie-mcp/SKILL.md', 'epic-valkyrie-mcp'],
+      ['skills/uefn-jev-playtesting/SKILL.md', 'uefn-jev-playtesting'],
+      ['skills/uefn-production-loops/SKILL.md', 'uefn-production-loops'],
       ['skills/uefn-verse-pitfalls/SKILL.md', 'uefn-verse-pitfalls'],
       ['skills/uefn-level-scripting/SKILL.md', 'uefn-level-scripting'],
       ['skills/uefn-scene-building/SKILL.md', 'uefn-scene-building'],
@@ -819,6 +821,15 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
     assert.match(kits, /Not for:/);
     assert.doesNotMatch(kits, /SpawnProp cap/);
     assert.doesNotMatch(kits, /100\/200/);
+
+    for (const rel of ['src/server.js', 'AGENTS.md', 'scripts/print-mcp-config.mjs']) {
+      const text = read(rel);
+      assert.match(text, /get_skill\('uefn-jev-playtesting'\)/);
+      assert.match(text, /get_skill\('uefn-production-loops'\)/);
+      assert.match(text, /enable_toolset\('playtest'\)/);
+    }
+    assert.match(read('docs/JEV-PLAYTEST-SUITE.md'), /kind":"deterministic"/);
+    assert.doesNotMatch(read('docs/JEV-PLAYTEST-SUITE.md'), /kind":"validation"/);
 
     const naming = read('skills/uefn-verse-naming/SKILL.md');
     assert.match(naming, /Epic Verse style/);

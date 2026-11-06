@@ -11,6 +11,8 @@ Read the hosted playbook through `call_hosted_mcp`:
 {"tool":"get_skill","arguments":{"id":"uefn-production-loops"}}
 ```
 
+Call `list_skills` / `get_skill('uefn-production-loops')` if this pointer looks stale. Do not invent parallel flows.
+
 `discover_editor_capabilities` and `project_preflight` are core tools. Use
 `enable_toolset` with `id:"playtest"` for `triage_project`, `placement_probe` and
 `review_placement`. `author_verse` gathers hosted grounding and cloud compilation;

@@ -413,12 +413,16 @@ Set `report:false` when additional evidence needs upload after the run. Local
 `upload_playtest_evidence` example:
 
 ```json
-{"project_id":"city","run_id":"RUN_ID","client_id":"CLIENT_ID_FROM_RUN","path":"D:/Review/native-validation.json","kind":"validation"}
+{"project_id":"city","run_id":"RUN_ID","client_id":"CLIENT_ID_FROM_RUN","path":"D:/Review/native-validation.json","kind":"deterministic"}
 ```
 
 Types: PNG/JPEG, JSON, log/text, CSV, `.utrace`; 16 MiB maximum, with redacted
-text/JSON capped at 256 KiB. Kinds: screenshot, reference, editor_log, client_log,
-server_log, performance, memory, build, validation, deterministic, source_record.
+text/JSON capped at 256 KiB. Local `upload_playtest_evidence` and run
+`attachments` accept only `screenshot`, `editor_log`, `client_log`,
+`server_log`, `performance`, `memory`, `code`, `lore`, `deterministic`, and
+`other`. A native validation or build JSON receipt uses `deterministic` (or
+`other`). Reference images are `UEFN_PLAYTEST_SOURCES` entries, not an upload
+kind.
 Credential paths are refused. Stored hashes cover uploaded bytes; redacted logs
 are derived evidence, so retain original hashes separately if needed. Screenshots
 are private but not OCR-redacted. Select appropriate evidence before uploading.

@@ -225,13 +225,13 @@ inventing Python or assuming a tool is missing. enable_toolset(id) uses the
 MCP SDK RegisteredTool.enable() + tools/list_changed (real enable — not a
 catalog-only stub, not Epic empty-until-get_tools). get_toolset(id) returns
 names + descriptions without enabling. Groups: verse, scene, skeletal, ui,
-digests, hosted, epic-peer, concept, p4, session, fab, performance, materials, audio, epic-update, graph. Hosted worker toolsets are out of
+digests, hosted, epic-peer, concept, p4, session, fab, performance, materials, audio, epic-update, graph, playtest. Hosted worker toolsets are out of
 scope. UEFN_MCP_TOOLSETS=all restores the flat dump.
 
 TOOLSETS: by default core (now including run_editor_python, call_epic_mcp and call_unreal_mcp)
 plus verse, scene, session and ui are listed, locally and on LAN
 (http://<editor-pc>:8767/mcp) sessions. Python -> core run_editor_python /
-verse; edit or delete actors -> scene; playtest -> session; computer use
+verse; edit or delete actors -> scene; session logs and hotkeys -> session; Jev review and bounded runs -> playtest; computer use
 (cu_*) -> ui. For any other group (audio, materials, fab, performance,
 epic-update, p4, ...) call list_toolsets then enable_toolset(id) BEFORE the
 task; enabled groups do not carry over to a new session. Codex is configured
@@ -304,7 +304,7 @@ same process (OAuth to https://uefnmcp.com/mcp). Do not add a second
 mcpServers entry for uefnmcp.com.
 Hosted playbooks (when list_skills / get_skill are on that same surface):
 call_hosted_mcp with tool list_skills or get_skill (ids match skills/ folder
-names: epic-valkyrie-mcp, uefn-verse-pitfalls, uefn-level-scripting,
+names: epic-valkyrie-mcp, uefn-jev-playtesting, uefn-production-loops, uefn-verse-pitfalls, uefn-level-scripting,
 uefn-scene-building, uefn-building, uefn-scene-graph-kits, UI, uefn-asset-org, uefn-materials, uefn-vcol-items,
 uefn-itemization, uefn-inventory, uefn-custom-weapons,
 uefn-verse-naming, uefn-p4, uefn-lore, uefn-concept-mode,
@@ -378,6 +378,12 @@ inventing Python:
   or computer-use bridge, a LAN or Tailscale caller, Epic's MCP, a client
   sign-in, or panels) → get_skill('uefn-mcp-connectivity') FIRST. It maps the
   three layers (this client, uefnmcp.com, Epic's UEFN MCP) and walks a fix.
+- Before a Jev scene review, bounded playtest, or private run evidence →
+  get_skill('uefn-jev-playtesting'), then enable_toolset('playtest'). Hosted
+  Jev judgments and reports stay hosted.
+- Before PCG, animation, cinematic, profiling, Blender/import, or native
+  placement loops → get_skill('uefn-production-loops'). Use
+  discover_editor_capabilities and the installed schemas.
 - Before picking a tool for a job → get_skill('uefn-tool-contracts') (intent →
   exact tool, including call_epic_mcp and call_unreal_mcp). Create/spawn stops
   at devices, Verse devices, engine actors, and CP_* props; this client does
@@ -2396,7 +2402,7 @@ server.tool(
   'get_toolset',
   'CLIENT: names + descriptions (+ inputSchema) for one toolset without enabling it. Discovery only. Use enable_toolset to register the group via MCP SDK enable + tools/list_changed. id=all lists every registered tool.',
   {
-    id: z.string().describe('Toolset id from list_toolsets (verse, scene, skeletal, ui, digests, hosted, epic-peer, concept, p4, session, fab, materials, audio, epic-update, graph, editor-settings, core) or "all"'),
+    id: z.string().describe('Toolset id from list_toolsets (verse, scene, skeletal, ui, digests, hosted, epic-peer, concept, p4, session, fab, performance, materials, audio, epic-update, graph, editor-settings, playtest, core) or "all"'),
   },
   async ({ id }) => {
     const result = describeToolset(id, server);

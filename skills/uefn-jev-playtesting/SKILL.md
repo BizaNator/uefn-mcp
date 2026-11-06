@@ -11,6 +11,8 @@ Read the hosted playbook through `call_hosted_mcp`:
 {"tool":"get_skill","arguments":{"id":"uefn-jev-playtesting"}}
 ```
 
+Call `list_skills` / `get_skill('uefn-jev-playtesting')` if this pointer looks stale. Do not invent parallel flows.
+
 Use `enable_toolset` with `id:"playtest"` for the local capture/review/runner tools.
 Jev supplies typed observations; code selects inputs. Source and native/runtime
 evidence stay separate from visual judgments. Existing owner authorization and

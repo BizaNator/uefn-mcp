@@ -81,7 +81,9 @@ Local (full playbook in this checkout):
 
 Hosted stubs (`call_hosted_mcp` `list_skills` / `get_skill('<folder>')`):
 
-- [skills/epic-valkyrie-mcp](skills/epic-valkyrie-mcp/SKILL.md) — Epic in-editor MCP (42.30 Verse event fields to UMG; dialogs no longer stall)
+- [skills/epic-valkyrie-mcp](skills/epic-valkyrie-mcp/SKILL.md) — Epic in-editor MCP (42.30 Verse event fields to UMG; dialogs no longer stall). Native discovery stays here (`discover_editor_capabilities`, `refresh_editor_tools`)
+- [skills/uefn-jev-playtesting](skills/uefn-jev-playtesting/SKILL.md) — Jev scene review and bounded playtests (`get_skill('uefn-jev-playtesting')`; `enable_toolset('playtest')`). Pointer only
+- [skills/uefn-production-loops](skills/uefn-production-loops/SKILL.md) — installed-schema PCG, animation, cinematic, profiling, and import loops (`get_skill('uefn-production-loops')`)
 - [skills/uefn-verse-pitfalls](skills/uefn-verse-pitfalls/SKILL.md) — Verse compiler traps (42.30 ability compile breaks). Cook/size GFS → `get_skill('uefn-performance-audit')`
 - [skills/uefn-level-scripting](skills/uefn-level-scripting/SKILL.md) — programmatic level edits
 - [skills/uefn-scene-building](skills/uefn-scene-building/SKILL.md) — live editor scene loop and Scene Graph prefabs / scene events / LUF transforms; 42.30 client OnReceive ignored and logged (`get_skill('uefn-scene-building')`; `share_screenshot` / `delete_shared_screenshot` / `extract_pak_icons`)
