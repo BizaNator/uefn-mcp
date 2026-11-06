@@ -1,8 +1,14 @@
-# Jev production and playtest suite
+# Playtesting and visual reviews
 
 This describes the implemented client/hosted contract. The client captures and
-performs bounded input. Hosted VerseIsland handles Jev, private run evidence and
+performs bounded input. Hosted VerseIsland handles visual judgments, private run evidence and
 report jobs through the caller's existing uefnmcp login. Provider keys stay hosted.
+
+Start with `playtest` for a bounded run, `review_scene` / `review_placement` for
+a visual question, or `project_preflight` / `triage_project` for source checks
+and failure triage. Users choose the observable check; the backend manages the
+provider. The former `run_playtest` name is a deprecated compatibility alias
+for the same run path, not a backend option.
 
 **Evidence status:** source implementation and local/mocked validation exist.
 A direct adapter probe on saved images is separate from Cloudflare transport.
@@ -18,7 +24,7 @@ triage and placement tools are in `playtest`. Read the hosted playbooks through
 `call_hosted_mcp`:
 
 ```json
-{"tool":"get_skill","arguments":{"id":"uefn-jev-playtesting"}}
+{"tool":"get_skill","arguments":{"id":"uefn-playtesting"}}
 ```
 
 ```json
@@ -90,7 +96,7 @@ same project scope and call ID; never equate queue acceptance with native succes
 `error` and `uncertain` remain MCP errors. Reuse the request ID to reconcile
 uncertain transport, rather than dispatching an operation again.
 
-Hosted `run_playtest`, `playtest_status`, `stop_playtest`, `review_scene`,
+Hosted `playtest`, `playtest_status`, `stop_playtest`, `review_scene`,
 `placement_probe`, `review_placement`, `project_preflight` and `triage_project`
 use the same queue under `UEFNMCP.Client`. Their native fields are flat, with
 project/org supplied only in `_relay`. The connector injects its project scope.
@@ -104,7 +110,7 @@ registered process id and project directory, and after the captured UEFN window
 pid matches that process. `fortnite` and stream sources are refused on this
 path (`capture_not_bound_to_editor`); they are not that editor instance.
 `project_preflight` accepts only the registered project directory.
-For example, **hosted** `run_playtest` arguments differ from the local example:
+For example, **hosted** `playtest` arguments differ from the local example:
 
 ```json
 {"_relay":{"project_id":"city","machine_id":"YOUR_EDITOR_MACHINE","request_id":"remote-observe-001"},"scenario":"observe","mode":"observe","source":"uefn","limits":{"max_seconds":30,"max_steps":12},"report":true}
@@ -130,7 +136,7 @@ Call local `author_verse` (a hosted wrapper), or hosted `author_verse`, with:
 ```
 
 Optional `files:[{path,source}]` supports at most 8 files and 64 KiB total source.
-The hosted Sol loop generates source, verifies current digest/release rules and
+The hosted authoring loop generates source, verifies current digest/release rules and
 runs cloud `compile_check`. Only concrete source/compiler failures trigger up
 to 0–2 repairs (default 1). Provider/transport/compiler uncertainty is not retried.
 The result includes files/hashes and the exact `frontEndOnly:true` verdict. It
@@ -150,7 +156,7 @@ Non-dry `build_scene_graph` refuses prefab and `$texture` steps with
 separately identity-bound native operation; this wrapper never forwards them to
 the independent Python relay. Dry runs may inspect such specs.
 
-## One review, four Jev primitives
+## Review an observable scene question
 
 `review_scene` captures once and calls hosted `visual_review`. It sends no input,
 creates no durable run, and does not automatically upload source/reference files.
@@ -179,7 +185,7 @@ dimensions, time and hash. Example local `review_scene` arguments:
 | Score | Probability-weighted ordered rubric score; preserve rubric and distribution. This is not a physical measurement. |
 | Box | Normalized `left/top/right/bottom`, possibly absent confidence. Require companion presence Noul and valid geometry. A box is not an absence detector. |
 
-The adapter pins `jev-1.14.0`: up to 8 PNG/JPEG images, 280–1568 px per side,
+Provider provenance: the adapter currently pins TypeSafe `jev-1.14.0`: up to 8 PNG/JPEG images, 280–1568 px per side,
 **8 MiB total decoded image bytes**, 64 questions and bounded metadata. Adapter
 limits can be tighter than provider limits. The required experimental-image
 header is sent hosted. Images/Box remain experimental: pair visual acceptance
@@ -208,6 +214,9 @@ Reference example for local `review_scene`:
 
 Register that reference source locally first. Match camera, scale and target;
 retain its hash. The pack compares design, silhouette and palette independently.
+This compares the supplied images; it does not certify actual Fortnite gameplay
+scale. Native bounds apply only to the selected objects and do not prove player
+clearance, collision behavior or navigation.
 The wrapper accepts one current and optional reference source. For before/after
 images, use hosted `visual_review` with private uploaded evidence:
 
@@ -263,7 +272,7 @@ input mapping. Keep credential URLs local; ffmpeg stderr is not returned.
 
 ## Run, status, stop
 
-Observation-only `run_playtest` example:
+Observation-only `playtest` example:
 
 ```json
 {"project_id":"city","scenario":"observe","mode":"observe","source":"fortnite","checks":["ui","gameplay"],"limits":{"max_seconds":30,"max_steps":12},"metadata":{"source_revision":"ACTUAL_SHA","p4_cl":22217,"git_pr":"ACTUAL_PR"},"request_id":"city-observe-001","report":true}
@@ -327,7 +336,7 @@ stop is polled every five steps. A request acknowledgement is not final stopped
 proof. One local control runner is active at once. Login/disconnection, stale
 capture, rejected input, no matching rule and no progress retain explicit reasons.
 Outcomes: PASS, FAIL, OBSERVED, NOT_WITNESSED, CONTROLLER_REVIEW, ERROR, STOPPED.
-Frontier models plan/review; Jev plus code supplies per-step observations/actions.
+Frontier models plan/review; typed observations and code drive each declared step.
 
 ## Preflight, triage and native placement
 
@@ -345,7 +354,7 @@ HEAD matching is `revision_only`; selected-hash matching is
 These do not authenticate a supplied receipt or cover unselected source.
 Git dirty state covers selected tracked files; P4 head/have/delete are distinct.
 Explicit edges are not a native dependency scan. Nothing builds, syncs or submits.
-`triage_project` adds project scope and `failure_description` for Jev relevance
+`triage_project` adds project scope and `failure_description` for evidence relevance
 ranking; measured facts remain authoritative and no repair runs automatically.
 
 For selected unique actor label `ShopCounter`, `placement_probe` example:
@@ -381,7 +390,7 @@ default is 8000. Client tool groups are distinct from Epic toolsets.
 | PCG / level design | Read installed PCG skill/examples, change one graph/seed batch, inspect counts/bounds and contact/routes. Retain graph/seed/output identity and required native movement/trace evidence. Avoid parallel evaluation of actors sharing a graph. |
 | Animation / IK | Reuse adopted project skeletons/mappings, discover retarget schemas, compare known poses. Retain skeleton/retarget identity, frame times and state/notify; sparse images do not prove smoothness. |
 | Cinematics | Discover sequence/camera schema, change one binding/timing segment, review known sequence times. Retain framing images plus native subtitle/audio/timing cues. |
-| Profiling | Capture the same scenario before/after through discovered native tools; use build_performance_audit and its skill for saved traces/results. Real FPS/memory/cooked-size measurements need native data, not Jev estimates. |
+| Profiling | Capture the same scenario before/after through discovered native tools; use build_performance_audit and its skill for saved traces/results. Real FPS/memory/cooked-size measurements need native data, not visual estimates. |
 | Blender / import | Version source/export manifests; iterate units/axes/pivots/materials/collision; discover receiving import schema. Retain hashes/paths, readback and validator. Blender Send to Unreal is separate tooling; UEFN support is not implied. |
 
 43.00 adds PCG, IK Retargeter, Sequencer, native profiling and Exec Python, but
@@ -446,8 +455,8 @@ Then request a frozen report through `call_hosted_mcp`:
 ```
 
 Poll `playtest_report_get` with project/run scope. The job freezes a manifest,
-records its hash and uses hosted `openai/gpt-6.1-sol`; findings cite existing
-evidence IDs. It summarizes retained metadata/observations/receipts, not a fresh
+records its hash and provider/model provenance (currently hosted
+`openai/gpt-6.1-sol`); findings cite existing evidence IDs. It summarizes retained metadata/observations/receipts, not a fresh
 multimodal inspection of image/trace bytes. It cannot overwrite native outcomes.
 Pending/running/complete/failed/uncertain remain distinct; interrupted or uncertain
 provider jobs are not automatically retried. Report failure cannot pass/fail a run.
