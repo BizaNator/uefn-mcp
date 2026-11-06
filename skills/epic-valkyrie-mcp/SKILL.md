@@ -15,7 +15,7 @@ Object-typed `@editable` writes stay on this client: `bind_verse_editable_refere
 
 **42.30:** Epic MCP can bind a Verse event field to a UMG widget. Dialog popups no longer stall MCP waiting for user input.
 
-**43.00:** `call_epic_mcp` `action=instructions` reads initialize instructions when the server sends them (omitted before 43.00; a reconnect does not add them). Pass `toolset_name` and `tool_name` separately; the relay splits a dotted `tool_name` only when `toolset_name` is absent. MCP settings are reported under Editor Settings. Take names from `action=list`. Not run against a live 43.00 editor. Details: `get_skill('epic-valkyrie-mcp')` → 43.00.
+**43.00:** `call_epic_mcp` `action=instructions` reads initialize instructions when the server sends them (omitted before 43.00; a reconnect does not add them). Pass `toolset_name` and `tool_name` separately; the relay splits a dotted `tool_name` only when `toolset_name` is absent. MCP settings are reported under Editor Settings. Offline schema lookup without an editor is core `get_epic_tool_catalog` (snapshot, not live availability; native `access_mode` is not a permission, and a Get/List name can still be `execute`). Before execute, take names from `call_epic_mcp` `action=list`. Not run against a live 43.00 editor. Details: `get_skill('epic-valkyrie-mcp')` → 43.00.
 
 If Epic's `list_toolsets` omits `ValkyrieToolset.EntityToolset`, fetch the hosted checks first: `call_hosted_mcp` with `get_skill('epic-valkyrie-mcp')` and `get_skill('uefn-mcp-connectivity')`. uefn-mcp `enable_toolset` only toggles this client's tool groups. When `ValkyrieToolset.ValkyriePythonToolset` is also absent, `describe_toolset` returns not found and enabling Python is unconfirmed.
 

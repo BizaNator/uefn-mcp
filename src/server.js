@@ -242,7 +242,9 @@ entities/components, UMG widget trees, @editable wiring). Local agents may
 have it registered as a second HTTP server (uefn-epic in .mcp.json).
 call_epic_mcp is loopback-only (127.0.0.1, localhost, or ::1) and runs as
 part of the authenticated LAN session (no unauthenticated path): action=list,
-then action=call. Use uefn-mcp for Python, compile, place/select, playtest
+then action=call. Offline schema lookup without the editor is
+get_epic_tool_catalog (a bundled snapshot, not live availability; access_mode
+is not a permission). Use uefn-mcp for Python, compile, place/select, playtest
 and computer use; use Epic for what only it exposes. Playbook:
 get_skill('epic-valkyrie-mcp').
 UNREAL ENGINE: if Unreal Editor 5.8+ runs on the same PC with the Unreal MCP
@@ -1353,7 +1355,8 @@ server.tool(
   + "and also when uefn-epic is not registered as a separate local server. Prefer uefn-mcp tools for Python, compile, place/select and computer use; use Epic for things only it exposes. "
   + "action=instructions reads initialize instructions and serverInfo on the same connection as list and call (no reconnect). UEFN 43.00 can send instructions; when the server omits them the result includes serverInfo and a note, which is normal before 43.00. "
   + "A dotted tool_name is split on the last dot into toolset_name and tool_name only when toolset_name is blank. An explicit toolset_name is unchanged, including a name that itself contains dots. "
-  + "Take tool names from action=list and get_skill('epic-valkyrie-mcp') → 43.00. This relay has not been run against a live 43.00 editor. tools/call image content is passed through. "
+  + "Take live tool names from action=list and get_skill('epic-valkyrie-mcp') → 43.00. Offline schema lookup without an editor is get_epic_tool_catalog: that snapshot is not live availability, and its access_mode annotation is not a permission or safety verdict (a Get/List name can still be execute). "
+  + "This relay has not been run against a live 43.00 editor. tools/call image content is passed through. "
   + "Playbook: get_skill('epic-valkyrie-mcp'). Requires UEFN open with the MCP server started.",
   {
     action: z.enum(['list', 'call', 'instructions']).describe('list = Epic tools/list; call = Epic tools/call; instructions = Epic server instructions + serverInfo from initialize'),

@@ -114,6 +114,25 @@ describe('exact Epic registry catalog', () => {
   });
 });
 
+describe('offline discovery pointers', () => {
+  it('points call_epic_mcp, the client skill, and the README at the catalog without a live editor', () => {
+    const skill = readFileSync(new URL('../skills/epic-valkyrie-mcp/SKILL.md', import.meta.url), 'utf8');
+    const plugin = readFileSync(new URL('../plugins/uefnmcp/skills/epic-valkyrie-mcp/SKILL.md', import.meta.url), 'utf8');
+    const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8');
+    const contracts = readFileSync(new URL('../skills/uefn-tool-contracts/SKILL.md', import.meta.url), 'utf8');
+    assert.equal(plugin, skill);
+    assert.match(skill, /get_epic_tool_catalog/);
+    assert.match(skill, /action=list/);
+    assert.match(skill, /not a permission/);
+    assert.ok(skill.split('\n').length < 30);
+    assert.doesNotMatch(skill, /826 tools/);
+    assert.match(readme, /`access_mode` is not a permission or safety verdict/);
+    assert.match(readme, /`action=list` before execute/);
+    assert.match(contracts, /get_epic_tool_catalog/);
+    assert.doesNotMatch(skill, /CityOfBrains|PrivateProject/);
+  });
+});
+
 describe('offline core catalog registration', () => {
   it('lists one metadata tool and executes no Epic call while looking up a schema', async () => {
     assert.ok(CORE_TOOLS.includes('get_epic_tool_catalog'));
@@ -126,7 +145,14 @@ describe('offline core catalog registration', () => {
       const t = listed.find((x) => x.name === 'get_epic_tool_catalog');
       assert.ok(t);
       assert.match(t.description, /does not contact the editor/);
+      assert.match(t.description, /action=list before actual execution/);
+      assert.match(t.description, /Get\/List name/);
       assert.equal(listed.filter((x) => x.name === 'get_epic_tool_catalog').length, 1);
+      const relay = listed.find((x) => x.name === 'call_epic_mcp');
+      assert.match(relay.description, /get_epic_tool_catalog/);
+      assert.match(relay.description, /not live availability/);
+      assert.match(relay.description, /not a permission or safety verdict/);
+      assert.match(relay.description, /action=list/);
       const result = await client.callTool({ name: 'get_epic_tool_catalog', arguments: { category: 'profiling', include_schemas: true, limit: 1000 } });
       const q = JSON.parse(result.content[0].text);
       assert.equal(q.returned, 25);
