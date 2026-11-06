@@ -900,6 +900,9 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
     assert.match(read('src/toolsets.js'), /uefn-in-island-transactions/);
     assert.match(read('src/toolsets.js'), /get_skill\('uefn-creator-publishing'\)/);
     assert.doesNotMatch(read('src/error-parser.js'), /uefn-in-island-transactions|uefn-creator-publishing/);
+    assert.doesNotMatch(serverJs, /server\.tool\(\s*'publish_/);
+    assert.doesNotMatch(serverJs, /server\.tool\(\s*'upload_/);
+    assert.doesNotMatch(serverJs, /server\.tool\(\s*'offer_/);
   });
 
   it('audio skills are hierarchical hosted pointers; preset repair stays an editor script', () => {
