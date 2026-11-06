@@ -844,13 +844,62 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
     const transactions = read('skills/uefn-in-island-transactions/SKILL.md');
     assert.match(transactions, /get_skill\('UI'\)/);
     assert.match(transactions, /Playbook only/);
+    assert.match(transactions, /sell for V-Bucks/i);
+    assert.match(transactions, /island-purchases/);
+    assert.match(transactions, /offer-validation/);
+    assert.match(transactions, /vbucks/);
+    assert.match(transactions, /in-island-transactions/);
+    assert.match(transactions, /FORT-1181959/);
+    assert.match(transactions, /get_skill\('uefn-epic-update-troubleshooting'\)/);
     assert.doesNotMatch(transactions, /BuyOffer|GetEntitlementChangedEvent/);
-    assert.match(read('skills/UI/SKILL.md'), /get_skill\('uefn-in-island-transactions'\)/);
-    assert.match(read('skills/uefn-creator-publishing/SKILL.md'), /get_skill\('uefn-production-workflow'\)/);
+    assert.ok(transactions.split('\n').length < 30);
+    const ui = read('skills/UI/SKILL.md');
+    assert.match(ui, /get_skill\('uefn-in-island-transactions'\)/);
+    assert.match(ui, /island-purchases/);
+    assert.match(ui, /Sell for V-Bucks/);
+    assert.ok(ui.split('\n').length < 30);
+    const publishing = read('skills/uefn-creator-publishing/SKILL.md');
+    assert.match(publishing, /get_skill\('uefn-production-workflow'\)/);
+    assert.match(publishing, /publish this island/i);
+    assert.match(publishing, /creator-portal/);
+    assert.match(publishing, /publish-island/);
+    assert.match(publishing, /iarc/);
+    assert.match(publishing, /No CLIENT publish/);
+    assert.ok(publishing.split('\n').length < 30);
+    const update = read('skills/uefn-epic-update-troubleshooting/SKILL.md');
+    const txLine = update.split('\n').find((line) => line.startsWith('**In-Island Transactions'));
+    assert.match(txLine, /FORT-1181959/);
+    assert.match(txLine, /get_skill\('uefn-epic-update-troubleshooting'\)/);
+    assert.doesNotMatch(txLine, /uefn-in-island-transactions/);
+    assert.match(update, /get_skill\('uefn-creator-publishing'\)/);
+    assert.ok(update.split('\n').length < 30);
+    for (const rel of ['skills/uefn-welcome/SKILL.md', 'skills/uefn-tool-contracts/SKILL.md']) {
+      const text = read(rel);
+      assert.match(text, /get_skill\('uefn-in-island-transactions'\)/, rel);
+      assert.match(text, /get_skill\('uefn-creator-publishing'\)/, rel);
+      assert.match(text, /Publish this island/, rel);
+      assert.ok(text.split('\n').length < 30, rel);
+    }
+    for (const rel of [
+      'UI/SKILL.md',
+      'uefn-welcome/SKILL.md',
+      'uefn-tool-contracts/SKILL.md',
+      'uefn-in-island-transactions/SKILL.md',
+      'uefn-creator-publishing/SKILL.md',
+    ]) {
+      assert.equal(read(`plugins/uefnmcp/skills/${rel}`), read(`skills/${rel}`), rel);
+    }
     assert.match(serverJs, /get_skill\('uefn-in-island-transactions'\)/);
     assert.match(serverJs, /child of get_skill\('uefn-production-workflow'\)/);
+    assert.match(serverJs, /island-purchases/);
+    assert.match(serverJs, /creator-portal/);
     assert.match(read('AGENTS.md'), /get_skill\('uefn-in-island-transactions'\)/);
     assert.match(read('AGENTS.md'), /get_skill\('uefn-creator-publishing'\)/);
+    assert.match(read('scripts/print-mcp-config.mjs'), /get_skill\('uefn-in-island-transactions'\)/);
+    assert.match(read('scripts/print-mcp-config.mjs'), /get_skill\('uefn-creator-publishing'\)/);
+    assert.match(read('src/toolsets.js'), /uefn-in-island-transactions/);
+    assert.match(read('src/toolsets.js'), /get_skill\('uefn-creator-publishing'\)/);
+    assert.doesNotMatch(read('src/error-parser.js'), /uefn-in-island-transactions|uefn-creator-publishing/);
   });
 
   it('audio skills are hierarchical hosted pointers; preset repair stays an editor script', () => {

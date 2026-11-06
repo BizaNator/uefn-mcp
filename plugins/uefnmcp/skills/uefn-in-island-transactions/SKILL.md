@@ -1,11 +1,11 @@
 ---
 name: uefn-in-island-transactions
-description: In-island transactions — V-Bucks offers, entitlement offers, offer validation, sandbox vs live, and refunds/compliance. Child of uefn-ui. Pointer to the hosted playbook.
+description: In-island transactions — sell for V-Bucks, entitlement offers, offer validation, sandbox vs live, and refunds/compliance. Hosted aliases island-purchases, offer-validation, vbucks. Child of uefn-ui. Pointer to the hosted playbook.
 ---
 
 # In-island transactions
 
-**When to use:** before V-Bucks offers, entitlement offers, offer validation, sandbox vs live, or refunds/compliance. Child of `get_skill('UI')` (hosted `uefn-ui`).
+**When to use:** sell for V-Bucks / offer lifecycle, entitlement offers, offer validation, sandbox vs live, or refunds/compliance. Hosted aliases `island-purchases`, `offer-validation`, `vbucks`. Child of `get_skill('UI')` (hosted `uefn-ui`). Alias `in-island-transactions` (FORT-1181959) stays `get_skill('uefn-epic-update-troubleshooting')`.
 
 Call hosted MCP tools `list_skills` / `get_skill('uefn-in-island-transactions')` for the full playbook. Do not invent parallel flows.
 
