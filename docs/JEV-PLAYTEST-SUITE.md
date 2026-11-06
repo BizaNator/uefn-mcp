@@ -6,6 +6,7 @@ report jobs through the caller's existing uefnmcp login. Provider keys stay host
 
 **Evidence status:** source implementation and local/mocked validation exist.
 A direct adapter probe on saved images is separate from Cloudflare transport.
+Workers AI / AI Gateway visual inference deployment remains **unverified**.
 Deployment, installed-editor behavior and native gameplay acceptance are **NOT
 WITNESSED by this document**. Record those receipts when they occur.
 
@@ -70,6 +71,9 @@ Inspect `editor_relay_status`; use `start_editor_relay({project_id,org_id?,machi
 for explicit registration and `stop_editor_relay({})` to stop claiming commands
 after the current operation. A stopped request does not abort in-flight native
 work. Registration needs a complete live catalog, not the captured 826 manifest.
+It also requires the live Epic instance's process and project identity, resolved
+to the matching hosted project/organization. Calls recheck that exact instance
+and live schema; an endpoint alone or a project override cannot bypass this bind.
 
 Hosted native tools require a reserved `_relay` object alongside native arguments:
 
@@ -90,6 +94,10 @@ Hosted `run_playtest`, `playtest_status`, `stop_playtest`, `review_scene`,
 `placement_probe`, `review_placement`, `project_preflight` and `triage_project`
 use the same queue under `UEFNMCP.Client`. Their native fields are flat, with
 project/org supplied only in `_relay`. The connector injects its project scope.
+These virtual calls must use the same hosted actor as the connector, because
+follow-up hosted requests use that account; cross-actor calls return
+`client_tool_requires_connector_account`. Native Epic tools remain callable by
+all authorized project writers. Per-request account delegation is not implemented.
 For example, **hosted** `run_playtest` arguments differ from the local example:
 
 ```json
@@ -131,6 +139,10 @@ supplied Verse files before calling the existing entity/component authoring path
 Supplied files are **checked but not installed**; component classes must already
 be compiled and available in the editor. Native BuildAll and validation remain
 separate delivery gates. A non-dry run mutates the level within the explicit spec.
+Non-dry `build_scene_graph` refuses prefab and `$texture` steps with
+`unsupported_cross_transport_operation` before mutation. Those steps require a
+separately identity-bound native operation; this wrapper never forwards them to
+the independent Python relay. Dry runs may inspect such specs.
 
 ## One review, four Jev primitives
 

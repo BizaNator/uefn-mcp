@@ -164,7 +164,7 @@ describe('VISL-450 MCP enable (SDK RegisteredTool)', () => {
       for (const name of CORE_TOOLS) assert.ok(names.includes(name), `core missing ${name}`);
       assert.ok(!names.includes('list_level_actors'));
       assert.ok(!names.includes('cu_click'));
-      assert.ok(names.length < 30, `core leaked extras: ${names.join(',')}`);
+      assert.deepEqual([...names].sort(), [...CORE_TOOLS].sort(), 'core must list exactly the declared always-on tools');
     } finally {
       await client.close();
     }

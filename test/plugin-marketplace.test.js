@@ -30,6 +30,8 @@ export const COPIED_SKILLS = [
   'uefn-audio/uefn-audio-optimize/SKILL.md',
   'uefn-audio/uefn-audio-midi/SKILL.md',
   'epic-valkyrie-mcp/SKILL.md',
+  'uefn-jev-playtesting/SKILL.md',
+  'uefn-production-loops/SKILL.md',
   'uefn-level-scripting/SKILL.md',
   'uefn-scene-building/SKILL.md',
   'uefn-scene-building/uefn-building/SKILL.md',
@@ -55,6 +57,13 @@ export const COPIED_SKILLS = [
 const PATCHED_COPIES = new Set([
   'uefn-lore/SKILL.md',
   'uefn-epic-update-troubleshooting/SKILL.md',
+]);
+
+// These pointers are nested two levels deeper in the plugin; only their local
+// document targets differ. Keep checking the rest of each copy byte-for-byte.
+const REBASED_DOCUMENT_LINKS = new Set([
+  'uefn-jev-playtesting/SKILL.md',
+  'uefn-production-loops/SKILL.md',
 ]);
 
 /**
@@ -193,7 +202,10 @@ describe('copied plugin skills stay generic', () => {
       }
       if (!PATCHED_COPIES.has(rel)) {
         const source = readFileSync(join(ROOT, 'skills', rel), 'utf8');
-        assert.equal(copy, source, `${rel} drifted from skills/${rel}`);
+        const expected = REBASED_DOCUMENT_LINKS.has(rel)
+          ? source.replaceAll('../../docs/', '../../../../docs/')
+          : source;
+        assert.equal(copy, expected, `${rel} drifted from skills/${rel}`);
       }
     }
     const lore = readFileSync(join(PLUGIN_SKILLS, 'uefn-lore', 'SKILL.md'), 'utf8');
