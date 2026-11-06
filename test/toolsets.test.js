@@ -140,6 +140,26 @@ describe('VISL-450 toolset catalog', () => {
 });
 
 describe('VISL-450 MCP enable (SDK RegisteredTool)', () => {
+  it('playtest discovery exposes the canonical task and its compatible deprecated alias', async () => {
+    const { client } = await connectServer({ toolsets: 'core' });
+    try {
+      const group = parseText(await client.callTool({ name: 'get_toolset', arguments: { id: 'playtest' } }));
+      assert.ok(group.hosted_skills.includes('uefn-playtesting'));
+      assert.doesNotMatch(`${group.title} ${group.when_to_use} ${group.notes}`, /\b(?:Jev|TypeSafe|Sol)\b/i);
+      const enabled = parseText(await client.callTool({ name: 'enable_toolset', arguments: { id: 'playtest' } }));
+      assert.ok(enabled.newly_enabled.includes('playtest'));
+      assert.ok(enabled.newly_enabled.includes('run_playtest'));
+      const tools = (await client.listTools()).tools;
+      const canonical = tools.find((tool) => tool.name === 'playtest');
+      const alias = tools.find((tool) => tool.name === 'run_playtest');
+      assert.ok(canonical);
+      assert.match(alias.description, /deprecated compatibility alias for playtest/i);
+      assert.deepEqual(alias.inputSchema, canonical.inputSchema);
+    } finally {
+      await client.close();
+    }
+  });
+
   it('default list_tools is core plus verse/scene/session/ui, not the flat dump', async () => {
     const { client } = await connectServer();
     try {
@@ -303,6 +323,14 @@ describe('VISL-450 MCP enable (SDK RegisteredTool)', () => {
 });
 
 describe('VISL-450 instructions + onboard', () => {
+  it('routes playtesting through plain task names and the canonical skill', () => {
+    const instructions = read('src/server.js').match(/instructions:\s*`([\s\S]*?)`/)[1];
+    assert.match(instructions, /enable_toolset\('playtest'\) for playtest, review_scene/);
+    assert.match(instructions, /run_playtest is a deprecated compatibility alias for playtest/);
+    assert.match(instructions, /get_skill\('uefn-playtesting'\)/);
+    assert.doesNotMatch(instructions, /\b(?:Jev|TypeSafe|Sol)\b|uefn-jev-playtesting/i);
+  });
+
   it('tells agents to list_toolsets before inventing Python; LOOKUP ORDER stays hosted-first', () => {
     const serverJs = read('src/server.js');
     assert.match(serverJs, /Call list_toolsets before/);

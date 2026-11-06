@@ -830,6 +830,9 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
     }
     assert.match(read('docs/PLAYTESTING-SUITE.md'), /kind":"deterministic"/);
     assert.doesNotMatch(read('docs/PLAYTESTING-SUITE.md'), /kind":"validation"/);
+    const legacyPlaytesting = read('skills/uefn-jev-playtesting/SKILL.md');
+    assert.match(legacyPlaytesting, /deprecated/i);
+    assert.match(legacyPlaytesting, /get_skill\('uefn-playtesting'\)/);
 
     const naming = read('skills/uefn-verse-naming/SKILL.md');
     assert.match(naming, /Epic Verse style/);

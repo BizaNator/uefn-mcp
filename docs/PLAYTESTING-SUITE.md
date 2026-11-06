@@ -1,24 +1,28 @@
-# Production and playtest suite
+# Playtesting and visual reviews
 
-Public tools describe capabilities. Provider credentials, routing and usage stay
-centralized in the hosted account; changing its inference provider does not require
-new local keys or renamed client tools. Existing hosted skill lookup aliases remain
-compatible; the advertised playbook is `uefn-playtesting`.
-
+Provider credentials, routing and usage stay centralized in the hosted account;
+changing its inference provider needs no new local keys or renamed tools.
 The account OAuth bearer is refreshed silently before each new outbound call or
 evidence upload. Only the first sign-in may be interactive. A missing or expired
-LAN caller bearer requires that caller to authenticate; it never falls back to the
-editor owner's credentials. A failed dispatched operation is not replayed during
-refresh. Reconnect the MCP session after updating this client: pulling JavaScript
-does not reload the running process, and a client update alone needs no editor restart.
+LAN caller bearer requires that caller to authenticate and never falls back to
+the editor owner. A failed dispatched operation is not replayed during refresh.
+Reconnect the MCP process after a client update: pulling JavaScript does not reload
+imported modules, and a client update alone needs no editor restart.
+
 
 This describes the implemented client/hosted contract. The client captures and
-performs bounded input. Hosted VerseIsland handles typed inference, private run evidence and
+performs bounded input. Hosted VerseIsland handles visual judgments, private run evidence and
 report jobs through the caller's existing uefnmcp login. Provider keys stay hosted.
+
+Start with `playtest` for a bounded run, `review_scene` / `review_placement` for
+a visual question, or `project_preflight` / `triage_project` for source checks
+and failure triage. Users choose the observable check; the backend manages the
+provider. The former `run_playtest` name is a deprecated compatibility alias
+for the same run path, not a backend option.
 
 **Evidence status:** source implementation and local/mocked validation exist.
 A direct adapter probe on saved images is separate from Cloudflare transport.
-Workers AI / AI Gateway visual inference deployment remains **unverified**.
+Hosted visual inference deployment remains **unverified**.
 Deployment, installed-editor behavior and native gameplay acceptance are **NOT
 WITNESSED by this document**. Record those receipts when they occur.
 
@@ -70,7 +74,7 @@ The client automatically starts a **project-scoped outbound connector** when
 local project identity is available. It uses the existing own hosted OAuth/key,
 registers the live catalog, polls authenticated commands and reports results.
 Raw Epic, Python and CU endpoints remain loopback-only. No inbound firewall port
-or copied provider key is required.
+or copied TypeSafe/provider key is required.
 
 | Local environment | Meaning |
 |---|---|
@@ -102,7 +106,7 @@ same project scope and call ID; never equate queue acceptance with native succes
 `error` and `uncertain` remain MCP errors. Reuse the request ID to reconcile
 uncertain transport, rather than dispatching an operation again.
 
-Hosted `run_playtest`, `playtest_status`, `stop_playtest`, `review_scene`,
+Hosted `playtest`, `playtest_status`, `stop_playtest`, `review_scene`,
 `placement_probe`, `review_placement`, `project_preflight` and `triage_project`
 use the same queue under `UEFNMCP.Client`. Their native fields are flat, with
 project/org supplied only in `_relay`. The connector injects its project scope.
@@ -116,7 +120,7 @@ registered process id and project directory, and after the captured UEFN window
 pid matches that process. `fortnite` and stream sources are refused on this
 path (`capture_not_bound_to_editor`); they are not that editor instance.
 `project_preflight` accepts only the registered project directory.
-For example, **hosted** `run_playtest` arguments differ from the local example:
+For example, **hosted** `playtest` arguments differ from the local example:
 
 ```json
 {"_relay":{"project_id":"city","machine_id":"YOUR_EDITOR_MACHINE","request_id":"remote-observe-001"},"scenario":"observe","mode":"observe","source":"uefn","limits":{"max_seconds":30,"max_steps":12},"report":true}
@@ -162,7 +166,7 @@ Non-dry `build_scene_graph` refuses prefab and `$texture` steps with
 separately identity-bound native operation; this wrapper never forwards them to
 the independent Python relay. Dry runs may inspect such specs.
 
-## One review, four typed review primitives
+## Review an observable scene question
 
 `review_scene` captures once and calls hosted `visual_review`. It sends no input,
 creates no durable run, and does not automatically upload source/reference files.
@@ -221,6 +225,9 @@ Reference example for local `review_scene`:
 
 Register that reference source locally first. Match camera, scale and target;
 retain its hash. The pack compares design, silhouette and palette independently.
+This compares the supplied images; it does not certify actual Fortnite gameplay
+scale. Native bounds apply only to the selected objects and do not prove player
+clearance, collision behavior or navigation.
 The wrapper accepts one current and optional reference source. For before/after
 images, use hosted `visual_review` with private uploaded evidence:
 
@@ -276,7 +283,7 @@ input mapping. Keep credential URLs local; ffmpeg stderr is not returned.
 
 ## Run, status, stop
 
-Observation-only `run_playtest` example:
+Observation-only `playtest` example:
 
 ```json
 {"project_id":"city","scenario":"observe","mode":"observe","source":"fortnite","checks":["ui","gameplay"],"limits":{"max_seconds":30,"max_steps":12},"metadata":{"source_revision":"ACTUAL_SHA","p4_cl":22217,"git_pr":"ACTUAL_PR"},"request_id":"city-observe-001","report":true}
@@ -340,7 +347,7 @@ stop is polled every five steps. A request acknowledgement is not final stopped
 proof. One local control runner is active at once. Login/disconnection, stale
 capture, rejected input, no matching rule and no progress retain explicit reasons.
 Outcomes: PASS, FAIL, OBSERVED, NOT_WITNESSED, CONTROLLER_REVIEW, ERROR, STOPPED.
-Frontier models plan/review; Typed review plus code supplies per-step observations/actions.
+Frontier models plan/review; typed observations and code drive each declared step.
 
 ## Preflight, triage and native placement
 
@@ -358,7 +365,7 @@ HEAD matching is `revision_only`; selected-hash matching is
 These do not authenticate a supplied receipt or cover unselected source.
 Git dirty state covers selected tracked files; P4 head/have/delete are distinct.
 Explicit edges are not a native dependency scan. Nothing builds, syncs or submits.
-`triage_project` adds project scope and `failure_description` for typed relevance
+`triage_project` adds project scope and `failure_description` for evidence relevance
 ranking; measured facts remain authoritative and no repair runs automatically.
 
 For selected unique actor label `ShopCounter`, `placement_probe` example:
@@ -459,8 +466,7 @@ Then request a frozen report through `call_hosted_mcp`:
 ```
 
 Poll `playtest_report_get` with project/run scope. The job freezes a manifest,
-records its hash and uses the hosted reporting policy; findings cite existing
-evidence IDs. It summarizes retained metadata/observations/receipts, not a fresh
+records its hash and internal service provenance; findings cite existing evidence IDs. It summarizes retained metadata/observations/receipts, not a fresh
 multimodal inspection of image/trace bytes. It cannot overwrite native outcomes.
 Pending/running/complete/failed/uncertain remain distinct; interrupted or uncertain
 provider jobs are not automatically retried. Report failure cannot pass/fail a run.

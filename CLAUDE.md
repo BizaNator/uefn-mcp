@@ -82,7 +82,7 @@ Local (full playbook in this checkout):
 Hosted stubs (`call_hosted_mcp` `list_skills` / `get_skill('<folder>')`):
 
 - [skills/epic-valkyrie-mcp](skills/epic-valkyrie-mcp/SKILL.md) — Epic in-editor MCP (42.30 Verse event fields to UMG; dialogs no longer stall). Native discovery stays here (`discover_editor_capabilities`, `refresh_editor_tools`)
-- [skills/uefn-playtesting](skills/uefn-playtesting/SKILL.md) — Typed scene review and bounded playtests (`get_skill('uefn-playtesting')`; `enable_toolset('playtest')`). Pointer only
+- [skills/uefn-playtesting](skills/uefn-playtesting/SKILL.md) — Scene review and bounded playtests (`get_skill('uefn-playtesting')`; `enable_toolset('playtest')`). Pointer only
 - [skills/uefn-production-loops](skills/uefn-production-loops/SKILL.md) — installed-schema PCG, animation, cinematic, profiling, and import loops (`get_skill('uefn-production-loops')`)
 - [skills/uefn-verse-pitfalls](skills/uefn-verse-pitfalls/SKILL.md) — Verse compiler traps (42.30 ability compile breaks). Cook/size GFS → `get_skill('uefn-performance-audit')`
 - [skills/uefn-level-scripting](skills/uefn-level-scripting/SKILL.md) — programmatic level edits
