@@ -20,7 +20,7 @@ Call `list_skills` / `get_skill('uefn-production-loops')` if this pointer looks 
 Use the returned installed schemas for Epic operations; do not infer tool names
 from release-note headings. A clean source preflight, visual match or editor
 trace establishes only its own evidence, not runtime acceptance.
-Cinematic, level, and profiling checks then use private `upload_playtest_evidence`. Do not auto-execute destructive native tools.
+Cinematic, level, and profiling checks call `discover_editor_capabilities` before native tools, then use private `upload_playtest_evidence`. The offline catalog is a snapshot, not live availability. Do not auto-execute destructive native tools. Uncertainty is not retried.
 
 Read [EPIC-CAPABILITIES.md](../../../../docs/EPIC-CAPABILITIES.md) for discovery/cache and
 preflight semantics, and [JEV-PLAYTEST-SUITE.md](../../../../docs/JEV-PLAYTEST-SUITE.md)

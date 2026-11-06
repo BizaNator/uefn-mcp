@@ -16,8 +16,12 @@ const STEER = 'Before a cinematic, level, or performance check:';
 describe('studio check routes', () => {
   it('maps cinematic, level, and performance aliases onto real client tools', () => {
     assert.equal(routeStudioCheck('levels').check, 'level');
+    assert.deepEqual(routeStudioCheck('layout').aliases, ['levels', 'layout', 'placement']);
     assert.equal(routeStudioCheck('sequencer').check, 'cinematic');
+    assert.deepEqual(routeStudioCheck('sequencer').aliases, ['cinematics', 'sequencer', 'sequence']);
     assert.equal(routeStudioCheck('profiling').check, 'performance');
+    assert.deepEqual(routeStudioCheck('profiling').aliases, ['profiling', 'profiler', 'memory']);
+    assert.ok(routeStudioCheck('level').client_tools.includes('discover_editor_capabilities'));
     assert.deepEqual(routeStudioCheck('unknown'), { ok: false, error: 'unknown_studio_check', known: ['level', 'cinematic', 'performance'] });
     for (const intent of ['level', 'cinematic', 'performance']) {
       const route = routeStudioCheck(intent);
@@ -32,6 +36,9 @@ describe('studio check routes', () => {
       assert.equal(route.execution.offline_index_proves, 'snapshot_only_not_live_availability');
       for (const id of route.skills) assert.ok(CHECK_ROUTE_SKILL_IDS.includes(id), id);
       assert.equal(route.measured_evidence, MEASURED_EVIDENCE);
+      assert.ok(route.execution.out_of_scope.includes('no new upload endpoint'));
+      assert.ok(route.execution.out_of_scope.includes('uncertainty is not retried'));
+      assert.ok(route.execution.out_of_scope.includes('no public screenshot or content publish'));
     }
     const performance = routeStudioCheck('performance');
     assert.deepEqual(performance.enable_before_build_performance_audit, ['playtest', 'performance']);
@@ -81,6 +88,7 @@ describe('studio check routes', () => {
   it('returns the routes from playtest and performance toolset activation', () => {
     const playtest = describeToolset('playtest');
     assert.deepEqual(playtest.check_routes.map(route => route.check), ['level', 'cinematic', 'performance']);
+    assert.deepEqual(playtest.check_routes.find(route => route.check === 'cinematic').aliases, ['cinematics', 'sequencer', 'sequence']);
     const performance = describeToolset('performance');
     assert.deepEqual(performance.check_routes.map(route => route.check), ['performance']);
     assert.equal(describeToolset('scene').check_routes, undefined);
@@ -106,6 +114,7 @@ describe('studio check routes', () => {
       assert.match(text, /Do not auto-execute destructive native tools/, rel);
       assert.match(text, /Keep project, PID, and window identity/, rel);
       assert.match(text, /Uncertainty is not retried/, rel);
+      assert.match(text, /Aliases include layout, placement, sequencer, and profiling/, rel);
       assert.doesNotMatch(text, /\b(?:Jev|TypeSafe|Sol)\b|uefn-jev-playtesting/i, rel);
     }
     const instructions = read('src/server.js').match(/instructions:\s*`([\s\S]*?)`/)[1];
@@ -119,11 +128,19 @@ describe('studio check routes', () => {
       'skills/uefn-performance-audit/SKILL.md',
       'skills/uefn-tool-contracts/SKILL.md',
       'skills/epic-valkyrie-mcp/SKILL.md',
+      'plugins/uefnmcp/skills/uefn-playtesting/SKILL.md',
+      'plugins/uefnmcp/skills/uefn-production-loops/SKILL.md',
+      'plugins/uefnmcp/skills/uefn-performance-audit/SKILL.md',
+      'plugins/uefnmcp/skills/uefn-tool-contracts/SKILL.md',
+      'plugins/uefnmcp/skills/epic-valkyrie-mcp/SKILL.md',
     ]) {
       const text = read(rel);
       assert.ok(text.split('\n').length < 30, rel);
       assert.match(text, /upload_playtest_evidence/);
       assert.match(text, /discover_editor_capabilities/);
+      assert.match(text, /offline catalog/i);
+      assert.match(text, /Do not auto-execute destructive native tools/);
+      assert.match(text, /Uncertainty is not retried/);
       assert.doesNotMatch(text.replaceAll('JEV-PLAYTEST-SUITE.md', ''), /\b(?:Jev|TypeSafe|Sol)\b|uefn-jev-playtesting/i);
     }
   });
