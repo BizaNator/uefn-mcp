@@ -9,6 +9,7 @@ import { PlaytestHostedClient, redactEvidence } from './playtest-hosted.js';
 import { validateScenario, decideStep, guardedBox, playtestLimits } from './playtest-rules.js';
 import { builtInScenario } from './playtest-scenarios.js';
 import { startLogCollection, collectPlaytestEvidence } from './playtest-evidence.js';
+import { assertBoundCapture, assertRunProject, refusal } from './editor-instance-binding.js';
 
 const runs = new Map();
 let startingControl = false;
@@ -136,7 +137,11 @@ async function saveFrame(r, frame, label) {
 
 export async function reviewScene(args = {}, deps = {}) {
   const hosted = deps.hosted || new PlaytestHostedClient();
-  const frame = await (deps.capture || capturePlaytestFrame)({ source: args.source || 'uefn', window: args.window });
+  const source = args.source || 'uefn';
+  if (deps.editorBinding && source !== 'uefn') throw refusal('capture_not_bound_to_editor');
+  if (deps.editorBinding && ['uefn', 'fortnite'].includes(args.reference_source)) throw refusal('capture_not_bound_to_editor');
+  const frame = await (deps.capture || capturePlaytestFrame)({ source, window: deps.boundWindow || args.window });
+  if (deps.editorBinding) assertBoundCapture(frame, deps.editorBinding, source);
   const images = [{ id: 'frame', role: 'current', format: frame.mimeType === 'image/jpeg' ? 'jpeg' : 'png', data_base64: frame.image.toString('base64') }];
   if (args.reference_source) {
     const ref = await (deps.capture || capturePlaytestFrame)({ source: args.reference_source });
@@ -156,6 +161,13 @@ export async function runPlaytest(args, deps = {}) {
 
 async function startPlaytest(args, deps) {
   if (!args?.project_id) throw new Error('project_id_required');
+  if (deps.editorBinding) {
+    if (args.source !== undefined && args.source !== 'uefn') throw refusal('capture_not_bound_to_editor');
+    const frame = await (deps.capture || capturePlaytestFrame)({ source: 'uefn', window: deps.boundWindow });
+    assertBoundCapture(frame, deps.editorBinding, 'uefn');
+    deps = { ...deps, boundWindow: frame.out.window };
+    args = { ...args, source: 'uefn' };
+  }
   const mode = args.mode || 'observe';
   if (!['observe', 'control'].includes(mode)) throw new Error('invalid_playtest_mode');
   const source = args.source || 'fortnite';
@@ -210,7 +222,8 @@ async function execute(r, args, scenario, limits, starts, deps) {
       if (remote.stop_requested) { r.outcome = 'STOPPED'; r.reason = 'hosted_stop'; break; }
     }
     const tick = Date.now();
-    const frame = await capture({ source: r.source, window }); r.lastFrame = frame;
+    const frame = await capture({ source: r.source, window: window || deps.boundWindow }); r.lastFrame = frame;
+    if (deps.editorBinding) assertBoundCapture(frame, deps.editorBinding, r.source);
     if (r.stop) { r.outcome = 'STOPPED'; r.reason = 'local_stop'; break; }
     if (!captureFresh(frame.out)) throw new Error('stale_capture');
     if (frame.out.window) window = Object.fromEntries(['hwnd', 'pid', 'process_started'].map(k => [k, frame.out.window[k]]));
@@ -320,16 +333,23 @@ async function finish(r, args, deps, error) {
   r.lastFrame = null;
 }
 
-export async function playtestStatus({ run_id }) {
+export async function playtestStatus({ run_id }, deps = {}) {
   const id = safeId(run_id), r = runs.get(id);
-  if (r) { if (r.owner !== owner()) throw new Error('run_caller_mismatch'); return snapshot(r); }
-  return recovered(JSON.parse(await readFile(join(base(), id, 'run.json'), 'utf8')));
+  if (r) {
+    if (r.owner !== owner()) throw new Error('run_caller_mismatch');
+    assertRunProject(r.scope, deps.editorBinding);
+    return snapshot(r);
+  }
+  const saved = JSON.parse(await readFile(join(base(), id, 'run.json'), 'utf8'));
+  assertRunProject(saved.scope, deps.editorBinding);
+  return recovered(saved);
 }
 
-export async function stopPlaytest({ run_id, reason = 'caller_stop' }) {
+export async function stopPlaytest({ run_id, reason = 'caller_stop' }, deps = {}) {
   const r = runs.get(safeId(run_id));
-  if (!r) return playtestStatus({ run_id });
+  if (!r) return playtestStatus({ run_id }, deps);
   if (r.owner !== owner()) throw new Error('run_caller_mismatch');
+  assertRunProject(r.scope, deps.editorBinding);
   if (r.state !== 'running') return snapshot(r);
   r.stop = true;
   try { await mutate(r, async () => { const receipt = await r.hosted.call('playtest_run_stop', { ...r.scope, run_id, request_id: `${run_id}-local-stop`, reason: String(redactEvidence(reason)).slice(0, 1000) }); acceptRevision(r, receipt); }); } catch (error) { r.syncError = errorText(error); }

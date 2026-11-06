@@ -9,6 +9,7 @@ import { capturePlaytestFrame, listPlaytestSources } from './playtest-capture.js
 import { runPlaytest, playtestStatus, stopPlaytest, reviewScene } from './playtest-runner.js';
 import { placementProbe, reviewPlacement } from './placement-review.js';
 import { SCENARIO_NAMES, builtInScenario } from './playtest-scenarios.js';
+import { boundPreflightPath } from './editor-instance-binding.js';
 
 const object = z.record(z.string(), z.unknown());
 const scope = { project_id: z.string().min(1), org_id: z.string().optional() };
@@ -16,7 +17,8 @@ const result = value => ({ isError: value?.ok === false, content: [{ type: 'text
 const guarded = fn => async args => { try { return result(await fn(args)); } catch (error) { return { isError: true, content: [{ type: 'text', text: `Error: ${redactEvidence(error.message)}` }] }; } };
 
 export async function triageProject(args, deps = {}) {
-  const preflight = await (deps.preflight || projectPreflight)(args);
+  const scoped = deps.editorBinding ? { ...args, projectPath: boundPreflightPath(args.projectPath, deps.editorBinding) } : args;
+  const preflight = await (deps.preflight || projectPreflight)(scoped, deps.editorBinding ? { editorBinding: deps.editorBinding } : {});
   const context = redactEvidence({ failure_description: args.failure_description, preflight });
   const questions = {
     revision_mismatch: { type: 'noul', instructions: 'Does context.preflight contain a measured source revision or file hash mismatch relevant to context.failure_description?' },

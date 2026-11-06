@@ -7,6 +7,7 @@
 import { runEditorPython } from './editor-python-client.js';
 import { reviewScene } from './playtest-runner.js';
 import { redactEvidence } from './playtest-hosted.js';
+import { RELAY_IDENTITY_PROBE, assertPythonIdentity } from './editor-instance-binding.js';
 
 const identifier = value => {
   if (typeof value !== 'string' || !value.trim() || value.length > 1024 || /[\x00-\x1f]/.test(value)) throw new Error('actor identifier must be a bounded object path, selected label, or selected name');
@@ -188,6 +189,10 @@ RESULT = {"schema_version": 1, "actors": _actors, "probes": _probes, "world": _r
 }
 
 export async function placementProbe(args = {}, deps = {}) {
+  if (deps.editorBinding) {
+    const identity = await (deps.runEditorPython || runEditorPython)(RELAY_IDENTITY_PROBE, { timeoutMs: 8000 });
+    assertPythonIdentity(identity?.result, deps.editorBinding);
+  }
   const code = buildPlacementProbe(args);
   const common = { proof_level: 'native_editor_probe', read_only: true, navigation: 'NOT_WITNESSED', runtime: 'NOT_WITNESSED' };
   try {

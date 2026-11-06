@@ -6,6 +6,7 @@ import { resolve, relative, extname, isAbsolute, sep } from 'node:path';
 import { createHash } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { boundPreflightPath } from './editor-instance-binding.js';
 
 const execute = promisify(execFile);
 const extensions = new Set(['.verse', '.uasset', '.umap', '.uefnproject', '.uplugin']);
@@ -69,8 +70,9 @@ function parseP4(text, files, expected) {
 /** Inline buildEvidence is caller-supplied, not a live build verdict. */
 export async function projectPreflight(
   { projectPath, files = [], expectedRevisions = {}, references = [], buildEvidence = [] } = {},
-  { fs = nativeFs, runCommand = defaultCommand, nativeReferenceProbe, now = () => new Date().toISOString() } = {},
+  { fs = nativeFs, runCommand = defaultCommand, nativeReferenceProbe, editorBinding, now = () => new Date().toISOString() } = {},
 ) {
+  if (editorBinding) projectPath = boundPreflightPath(projectPath, editorBinding);
   if (typeof projectPath !== 'string' || !projectPath || /[\0\r\n]/.test(projectPath)) throw new Error('projectPath is required');
   if (!Array.isArray(files) || files.length > 128 || !Array.isArray(references) || references.length > 256
       || !Array.isArray(buildEvidence) || buildEvidence.length > 32) throw new Error('Preflight scope exceeds limits');

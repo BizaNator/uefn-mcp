@@ -98,10 +98,16 @@ These virtual calls must use the same hosted actor as the connector, because
 follow-up hosted requests use that account; cross-actor calls return
 `client_tool_requires_connector_account`. Native Epic tools remain callable by
 all authorized project writers. Per-request account delegation is not implemented.
+An Unreal connector does not advertise UEFN placement, capture, or playtest
+callbacks. A UEFN connector runs those only after the Python relay reports the
+registered process id and project directory, and after the captured UEFN window
+pid matches that process. `fortnite` and stream sources are refused on this
+path (`capture_not_bound_to_editor`); they are not that editor instance.
+`project_preflight` accepts only the registered project directory.
 For example, **hosted** `run_playtest` arguments differ from the local example:
 
 ```json
-{"_relay":{"project_id":"city","machine_id":"YOUR_EDITOR_MACHINE","request_id":"remote-observe-001"},"scenario":"observe","mode":"observe","source":"fortnite","limits":{"max_seconds":30,"max_steps":12},"report":true}
+{"_relay":{"project_id":"city","machine_id":"YOUR_EDITOR_MACHINE","request_id":"remote-observe-001"},"scenario":"observe","mode":"observe","source":"uefn","limits":{"max_seconds":30,"max_steps":12},"report":true}
 ```
 
 First reconcile the queue's result; once it contains the local runner's `run_id`,

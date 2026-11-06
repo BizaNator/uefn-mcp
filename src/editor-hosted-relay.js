@@ -15,6 +15,12 @@ import { EpicMcpClient } from './epic-mcp-client.js';
 import { UnrealMcpClient } from './unreal-mcp-client.js';
 import { editorIdentity, assertFreshEditor, bindEditorProject, validateLiveNativeTool } from './editor-execution-guard.js';
 import { nativeInputSchema, schemaSha256 } from './epic-native-tools.js';
+import { capturePlaytestFrame } from './playtest-capture.js';
+import { runEditorPython } from './editor-python-client.js';
+import {
+  RELAY_IDENTITY_PROBE, assertBoundCapture, assertClientToolSupported, assertPythonIdentity,
+  boundPreflightPath, clientToolsForEngine, editorBindingFrom, refusal,
+} from './editor-instance-binding.js';
 
 const remoteClientCatalog = JSON.parse(readFileSync(new URL('./data/remote-client-catalog.json', import.meta.url), 'utf8'));
 const clientTools = { run_playtest: runPlaytest, playtest_status: playtestStatus, stop_playtest: stopPlaytest, review_scene: reviewScene, placement_probe: placementProbe, review_placement: reviewPlacement, project_preflight: projectPreflight, triage_project: async args => (await import('./playtest-tools.js')).triageProject(args) };
@@ -52,7 +58,7 @@ export async function startEditorRelay(args = {}, deps = {}) {
     const client = deps.client || new (engine === 'uefn' ? EpicMcpClient : UnrealMcpClient)({ url: args.url, timeoutMs: 120000 });
     const discovery = await (deps.discover || discoverEditorCapabilities)({ engine, url: client.url, refresh: true, maxToolsets: 64 }, { clientFactory: () => client });
     const nativeCatalog = relayCatalog(discovery);
-    const catalog = [...nativeCatalog, ...remoteClientCatalog.tools.map(tool => ({ toolset: 'UEFNMCP.Client', tool: tool.name, inputSchema: tool.inputSchema }))];
+    const catalog = [...nativeCatalog, ...clientToolsForEngine(remoteClientCatalog.tools, engine).map(tool => ({ toolset: 'UEFNMCP.Client', tool: tool.name, inputSchema: tool.inputSchema }))];
     const machine_id = args.machine_id || hostname();
     if (!/^[A-Za-z0-9_.:-]{1,128}$/.test(machine_id)) throw new Error('invalid_machine_id');
     const hosted = deps.hosted || new PlaytestHostedClient();
@@ -88,12 +94,27 @@ async function runRelay(r, deps) {
       let raw;
       if (command.toolset === 'UEFNMCP.Client') {
         await withEditorCapabilityLock(r.client.url, () => assertFreshEditor(r.client, r.identity));
-        nativeInputSchema(registered.inputSchema).parse(command.arguments);
+        const parsed = nativeInputSchema(registered.inputSchema).parse(command.arguments);
+        const binding = editorBindingFrom(r);
+        assertClientToolSupported(r.engine, command.tool);
+        const callDeps = { editorBinding: binding };
+        if (command.tool === 'placement_probe' || command.tool === 'review_placement') {
+          const identity = await (deps.runEditorPython || runEditorPython)(RELAY_IDENTITY_PROBE, { timeoutMs: 8000 });
+          assertPythonIdentity(identity?.result, binding);
+        }
+        if (command.tool === 'review_scene' || command.tool === 'run_playtest' || command.tool === 'review_placement') {
+          if (parsed.source !== undefined && parsed.source !== 'uefn') throw refusal('capture_not_bound_to_editor');
+          const frame = await (deps.capturePlaytestFrame || capturePlaytestFrame)({ source: 'uefn', window: parsed.window });
+          assertBoundCapture(frame, binding, 'uefn');
+          callDeps.boundWindow = frame.out.window;
+          parsed.source = 'uefn';
+        }
+        if (command.tool === 'project_preflight' || command.tool === 'triage_project') parsed.projectPath = boundPreflightPath(parsed.projectPath, binding);
         if (r.stop) throw new Error('connector_stopped_before_dispatch');
         const fn = (deps.clientTools || clientTools)[command.tool];
         if (!fn) throw new Error('unsupported_client_tool');
         dispatched = true;
-        raw = await fn({ ...command.arguments, ...r.scope });
+        raw = await fn({ ...parsed, project_id: r.scope.project_id, ...(r.scope.org_id ? { org_id: r.scope.org_id } : {}) }, callDeps);
       } else raw = await withEditorCapabilityLock(r.client.url, async () => {
         await assertFreshEditor(r.client, r.identity);
         await validateLiveNativeTool(r.client, command, registered.inputSchema);
@@ -113,7 +134,7 @@ async function runRelay(r, deps) {
       }
     } catch (error) {
       // A transport error may follow a successful native mutation. Preserve that ambiguity.
-      status = dispatched ? 'uncertain' : 'error'; result = { error: redactEvidence(error.message), automatic_retry_allowed: false };
+      status = dispatched && !error.refusedBeforeEffect ? 'uncertain' : 'error'; result = { error: redactEvidence(error.message), automatic_retry_allowed: false };
       r.stop = true; // Identity/schema/connection changes require a new explicit registration.
     } finally { if (heartbeat) clearInterval(heartbeat); }
     // Completion transport is also single attempt. Server retains the running claim if this fails.
