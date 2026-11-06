@@ -768,7 +768,7 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
   it('hosted playbook stubs point at list_skills / get_skill by folder id', () => {
     const hosted = [
       ['skills/epic-valkyrie-mcp/SKILL.md', 'epic-valkyrie-mcp'],
-      ['skills/uefn-jev-playtesting/SKILL.md', 'uefn-jev-playtesting'],
+      ['skills/uefn-playtesting/SKILL.md', 'uefn-playtesting'],
       ['skills/uefn-production-loops/SKILL.md', 'uefn-production-loops'],
       ['skills/uefn-verse-pitfalls/SKILL.md', 'uefn-verse-pitfalls'],
       ['skills/uefn-level-scripting/SKILL.md', 'uefn-level-scripting'],
@@ -824,17 +824,25 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
 
     for (const rel of ['src/server.js', 'AGENTS.md', 'scripts/print-mcp-config.mjs']) {
       const text = read(rel);
-      assert.match(text, /get_skill\('uefn-jev-playtesting'\)/);
+      assert.match(text, /get_skill\('uefn-playtesting'\)/);
       assert.match(text, /get_skill\('uefn-production-loops'\)/);
       assert.match(text, /enable_toolset\('playtest'\)/);
     }
-    assert.match(read('docs/JEV-PLAYTEST-SUITE.md'), /kind":"deterministic"/);
-    assert.doesNotMatch(read('docs/JEV-PLAYTEST-SUITE.md'), /kind":"validation"/);
+    assert.match(read('docs/PLAYTESTING-SUITE.md'), /kind":"deterministic"/);
+    assert.doesNotMatch(read('docs/PLAYTESTING-SUITE.md'), /kind":"validation"/);
 
     const naming = read('skills/uefn-verse-naming/SKILL.md');
     assert.match(naming, /Epic Verse style/);
     assert.match(naming, /Categories/);
     assert.match(naming, /ToolTip/);
+  });
+
+  it('public playtesting capabilities use generic names and the canonical hosted pointer', () => {
+    for (const rel of ['src/server.js', 'src/toolsets.js', 'src/playtest-tools.js', 'README.md', 'AGENTS.md', 'CLAUDE.md',
+      'docs/PLAYTESTING-SUITE.md', 'skills/uefn-playtesting/SKILL.md', 'plugins/uefnmcp/skills/uefn-playtesting/SKILL.md']) {
+      assert.doesNotMatch(read(rel), /\bJev\b|\bSol\b|uefn-jev-playtesting|jev-1\./i, rel);
+    }
+    assert.match(read('src/toolsets.js'), /hosted_skills: \['uefn-playtesting'/);
   });
 
   it('audio skills are hierarchical hosted pointers; preset repair stays an editor script', () => {

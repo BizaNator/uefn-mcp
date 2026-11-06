@@ -231,7 +231,7 @@ scope. UEFN_MCP_TOOLSETS=all restores the flat dump.
 TOOLSETS: by default core (now including run_editor_python, call_epic_mcp and call_unreal_mcp)
 plus verse, scene, session and ui are listed, locally and on LAN
 (http://<editor-pc>:8767/mcp) sessions. Python -> core run_editor_python /
-verse; edit or delete actors -> scene; session logs and hotkeys -> session; Jev review and bounded runs -> playtest; computer use
+verse; edit or delete actors -> scene; session logs and hotkeys -> session; Visual review and bounded runs -> playtest; computer use
 (cu_*) -> ui. For any other group (audio, materials, fab, performance,
 epic-update, p4, ...) call list_toolsets then enable_toolset(id) BEFORE the
 task; enabled groups do not carry over to a new session. Codex is configured
@@ -265,10 +265,10 @@ project identity is configured (UEFN_HOSTED_EDITOR_RELAY=0 disables it).
 start_editor_relay/status/stop expose its state. Hosted epic_* tools address an
 explicit project and machine; a transport reply is not native completion proof.
 
-JEV PLAYTESTS: enable_toolset('playtest') for review_scene, run_playtest,
+PLAYTESTS: enable_toolset('playtest') for review_scene, run_playtest,
 playtest_status, stop_playtest, upload_playtest_evidence and triage_project.
-Jev makes typed judgments; local code executes one bounded action. A hosted
-Sol model writes the report later. No provider keys belong on callers.
+The review service makes typed judgments; local code executes one bounded action. A hosted
+service writes the report later. No provider keys belong on callers.
 Playtests never reserve the whole editor or freeze edits. Input briefly uses
 one verified foreground window; editor API changes can continue. Preserve
 pending work during recovery and record reload/revision changes as evidence.
@@ -304,7 +304,7 @@ same process (OAuth to https://uefnmcp.com/mcp). Do not add a second
 mcpServers entry for uefnmcp.com.
 Hosted playbooks (when list_skills / get_skill are on that same surface):
 call_hosted_mcp with tool list_skills or get_skill (ids match skills/ folder
-names: epic-valkyrie-mcp, uefn-jev-playtesting, uefn-production-loops, uefn-verse-pitfalls, uefn-level-scripting,
+names: epic-valkyrie-mcp, uefn-playtesting, uefn-production-loops, uefn-verse-pitfalls, uefn-level-scripting,
 uefn-scene-building, uefn-building, uefn-scene-graph-kits, UI, uefn-asset-org, uefn-materials, uefn-vcol-items,
 uefn-itemization, uefn-inventory, uefn-custom-weapons,
 uefn-verse-naming, uefn-p4, uefn-lore, uefn-concept-mode,
@@ -378,9 +378,9 @@ inventing Python:
   or computer-use bridge, a LAN or Tailscale caller, Epic's MCP, a client
   sign-in, or panels) → get_skill('uefn-mcp-connectivity') FIRST. It maps the
   three layers (this client, uefnmcp.com, Epic's UEFN MCP) and walks a fix.
-- Before a Jev scene review, bounded playtest, or private run evidence →
-  get_skill('uefn-jev-playtesting'), then enable_toolset('playtest'). Hosted
-  Jev judgments and reports stay hosted.
+- Before a Typed scene review, bounded playtest, or private run evidence →
+  get_skill('uefn-playtesting'), then enable_toolset('playtest'). Hosted
+  Typed judgments and reports stay hosted.
 - Before PCG, animation, cinematic, profiling, Blender/import, or native
   placement loops → get_skill('uefn-production-loops'). Use
   discover_editor_capabilities and the installed schemas.
@@ -1836,7 +1836,7 @@ server.tool(
 // Tool: cu_screenshot (CLIENT, strict exact-window capture)
 server.tool(
   'cu_screenshot',
-  'CLIENT: capture only an exact UEFN or Fortnite window (PrintWindow PW_RENDERFULLCONTENT, so GPU viewports render). Default target uefn picks the main editor window: an open dialog never makes it refuse; other windows of that process come back in `dialogs` (hwnd, rect, owned, title). To capture a dialog, pass window={hwnd} from `dialogs` or get_editor_dialogs. No monitor, desktop, focus, restore or fallback; a black or flat capture refuses (window_capture_blank). Requires scoped bridge v3; old bridges refuse. Returns one bounded PNG (or format=jpeg) plus window identity, shot id, origin and scale. For a crop, supply roi in window-local physical pixels and the previous shot. max_edge (default 1280) is clamped so both sides stay within 280-1568 px where the aspect ratio allows (TypeSafe Jev range); small windows are scaled up. Pass the returned shot with image coordinates to existing input tools; this observation does not authorize input. Prefer Epic capture APIs where their current schema supports the task.',
+  'CLIENT: capture only an exact UEFN or Fortnite window (PrintWindow PW_RENDERFULLCONTENT, so GPU viewports render). Default target uefn picks the main editor window: an open dialog never makes it refuse; other windows of that process come back in `dialogs` (hwnd, rect, owned, title). To capture a dialog, pass window={hwnd} from `dialogs` or get_editor_dialogs. No monitor, desktop, focus, restore or fallback; a black or flat capture refuses (window_capture_blank). Requires scoped bridge v3; old bridges refuse. Returns one bounded PNG (or format=jpeg) plus window identity, shot id, origin and scale. For a crop, supply roi in window-local physical pixels and the previous shot. max_edge (default 1280) is clamped so both sides stay within 280-1568 px where the aspect ratio allows (visual-review capture range); small windows are scaled up. Pass the returned shot with image coordinates to existing input tools; this observation does not authorize input. Prefer Epic capture APIs where their current schema supports the task.',
   {
     target: z.enum(['uefn', 'fortnite']).optional(),
     window: z.object({

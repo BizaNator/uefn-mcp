@@ -30,7 +30,7 @@ export const COPIED_SKILLS = [
   'uefn-audio/uefn-audio-optimize/SKILL.md',
   'uefn-audio/uefn-audio-midi/SKILL.md',
   'epic-valkyrie-mcp/SKILL.md',
-  'uefn-jev-playtesting/SKILL.md',
+  'uefn-playtesting/SKILL.md',
   'uefn-production-loops/SKILL.md',
   'uefn-level-scripting/SKILL.md',
   'uefn-scene-building/SKILL.md',
@@ -62,7 +62,7 @@ const PATCHED_COPIES = new Set([
 // These pointers are nested two levels deeper in the plugin; only their local
 // document targets differ. Keep checking the rest of each copy byte-for-byte.
 const REBASED_DOCUMENT_LINKS = new Set([
-  'uefn-jev-playtesting/SKILL.md',
+  'uefn-playtesting/SKILL.md',
   'uefn-production-loops/SKILL.md',
 ]);
 

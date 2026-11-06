@@ -357,7 +357,7 @@ Before a memory, download-size, or startup-performance audit, or when cook/size 
 
 Editor preferences (periodic autosave, save on launch, auto-launch client when testing) → `enable_toolset('editor-settings')`, then `editor_settings_get` and `editor_settings_preview` before `editor_settings_apply`. Do not hand-edit the INI or invent Python for these. Local skill: [skills/uefn-editor-settings](skills/uefn-editor-settings/SKILL.md).
 
-Before a Jev scene review, bounded playtest, or private run evidence → `get_skill('uefn-jev-playtesting')`, then `enable_toolset('playtest')`. Hosted Jev judgments and reports stay hosted.
+Before a Typed scene review, bounded playtest, or private run evidence → `get_skill('uefn-playtesting')`, then `enable_toolset('playtest')`. Hosted Typed judgments and reports stay hosted.
 Before PCG, animation, cinematic, profiling, Blender/import, or native placement loops → `get_skill('uefn-production-loops')`. Use `discover_editor_capabilities` and the installed schemas.
 When anything is not connecting (install, setup, update, relay or bridge, LAN or Tailscale, Epic's MCP, client sign-in, panels) → `get_skill('uefn-mcp-connectivity')` first.
 Before picking a tool → `get_skill('uefn-tool-contracts')`. Create/spawn stops at devices, Verse devices, engine actors, and `CP_*` props; this client does not create materials, UMG, meshes, textures, Niagara, or imported files. Before writing or changing Verse for a request → `get_skill('verse-change-workflow')`.
@@ -410,7 +410,7 @@ nested under `skills/uefn-audio/`; the building child is nested under
 | Skill | Hosted id | Use |
 |-------|-----------|-----|
 | [skills/epic-valkyrie-mcp](skills/epic-valkyrie-mcp/SKILL.md) | `epic-valkyrie-mcp` | Epic’s in-editor MCP (42.30 Verse event fields to UMG; dialogs no longer stall). Native discovery stays on this skill (`discover_editor_capabilities`, `refresh_editor_tools`) |
-| [skills/uefn-jev-playtesting](skills/uefn-jev-playtesting/SKILL.md) | `uefn-jev-playtesting` | Jev scene review and bounded playtests (`enable_toolset('playtest')`). Pointer only; hosted Jev and reports stay hosted |
+| [skills/uefn-playtesting](skills/uefn-playtesting/SKILL.md) | `uefn-playtesting` | Typed scene review and bounded playtests (`enable_toolset('playtest')`). Pointer only; hosted inference and reports stay hosted |
 | [skills/uefn-production-loops](skills/uefn-production-loops/SKILL.md) | `uefn-production-loops` | Installed-schema loops for PCG, animation, cinematics, profiling, and import. `discover_editor_capabilities` and `project_preflight` are core |
 | [skills/uefn-verse-pitfalls](skills/uefn-verse-pitfalls/SKILL.md) | `uefn-verse-pitfalls` | Verse compiler / API traps (42.30 ability compile breaks). Cook/size GFS → `uefn-performance-audit` |
 | [skills/uefn-level-scripting](skills/uefn-level-scripting/SKILL.md) | `uefn-level-scripting` | Programmatic level edits |

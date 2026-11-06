@@ -361,11 +361,11 @@ export const TOOLSETS = Object.freeze([
   },
   {
     id: 'playtest',
-    title: 'Jev visual review, playtesting and evidence',
+    title: 'Visual review, playtesting and evidence',
     when_to_use: 'Run a bounded game scenario, judge layout/reference/UI, review capture streams, upload private evidence and generate a hosted report. Preflight and Epic capability discovery are core.',
     tools: ['review_scene', 'placement_probe', 'review_placement', 'run_playtest', 'playtest_status', 'stop_playtest', 'list_playtest_sources', 'capture_playtest_frame', 'list_playtest_scenarios', 'upload_playtest_evidence', 'triage_project'],
     already_in_core: ['discover_editor_capabilities', 'project_preflight'],
-    hosted_skills: ['uefn-jev-playtesting', 'uefn-production-loops'],
+    hosted_skills: ['uefn-playtesting', 'uefn-production-loops'],
     hosted_tools: ['visual_review', 'judge_state', 'list_visual_checks', 'playtest_run_list', 'playtest_report_get'],
     notes: 'Hosted typed inference and private project evidence; local deterministic bounded input. No editor-wide playtest lock. Stream inputs require a separately verified window mapping. PASS requires deterministic evidence; reports do not upgrade outcomes.',
     always_on: false,

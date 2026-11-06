@@ -8,8 +8,16 @@ never executes a content, capture, session, Python or input tool.
 
 Arguments: `engine` (`uefn` or `unreal`, default `uefn`), optional `query`,
 `refresh`, `url` (loopback only), and `maxToolsets` (1–64, default 12).
-Query terms filter catalog names/descriptions. Narrow queries reduce the number
-of schemas returned. Workflow hints for PCG, animation, cinematics, profiling,
+Query terms filter catalog names/descriptions. The MCP response defaults to a
+compact page of 25 tool summaries (`offset`, `limit` up to 100). `detail:"schemas"`
+returns exact input/output schemas for that page; `detail:"full"` returns the full
+captured receipt including instructions. A returned `evidence.id` can be supplied
+as `evidence_id` to page or inspect that same immutable receipt without querying
+the editor again. Such retrieval explicitly reports `availability_rechecked:false`.
+The last 32 full receipts are retained in this MCP process, scoped to the caller;
+reconnecting clears them. Refresh discovery when current availability matters.
+This response projection never removes schemas from first-class native tools/list.
+Workflow hints for PCG, animation, cinematics, profiling,
 Blender imports and level design name only tools actually discovered. A hint
 is not a ready-to-execute recipe; inspect its exact `inputSchema` first.
 
@@ -65,8 +73,13 @@ First-class native exposure is implemented in `src/epic-native-tools.js`.
 `unreal_` names; automatic startup discovery is asynchronous. The hosted catalog
 contains the retained 43.00 inventory (826 tools / 56 sets), but each execution
 requires a matching live schema from an authenticated project machine. Neither
-catalog proves native success. The [suite guide](JEV-PLAYTEST-SUITE.md) covers
+catalog proves native success. The [suite guide](PLAYTESTING-SUITE.md) covers
 outbound relay configuration, `_relay` scope and pending/uncertain result handling.
+Discovery and pre-dispatch identity/schema checks use a 15-second request budget;
+the one native dispatch uses the existing 120-second execution budget. A transport
+failure after dispatch is `uncertain` with `automatic_retry_allowed:false` and
+invalidates the generated registrations. Refreshing tools does not reconcile or
+retry the operation.
 
 Sources: [UEFN 43.00 notes](https://dev.epicgames.com/documentation/fortnite/43-00-fortnite-ecosystem-updates-and-release-notes),
 [PCG workflow](https://dev.epicgames.com/documentation/fortnite/working-with-pcg-and-llms-using-uefn-mcp-for-fortnite),

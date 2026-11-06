@@ -22,5 +22,5 @@ from release-note headings. A clean source preflight, visual match or editor
 trace establishes only its own evidence, not runtime acceptance.
 
 Read [EPIC-CAPABILITIES.md](../../../../docs/EPIC-CAPABILITIES.md) for discovery/cache and
-preflight semantics, and [JEV-PLAYTEST-SUITE.md](../../../../docs/JEV-PLAYTEST-SUITE.md)
+preflight semantics, and [PLAYTESTING-SUITE.md](../../../../docs/PLAYTESTING-SUITE.md)
 for runnable examples. Full workflow bodies stay hosted.

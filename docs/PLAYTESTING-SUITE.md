@@ -1,0 +1,489 @@
+# Production and playtest suite
+
+Public tools describe capabilities. Provider credentials, routing and usage stay
+centralized in the hosted account; changing its inference provider does not require
+new local keys or renamed client tools. Existing hosted skill lookup aliases remain
+compatible; the advertised playbook is `uefn-playtesting`.
+
+The account OAuth bearer is refreshed silently before each new outbound call or
+evidence upload. Only the first sign-in may be interactive. A missing or expired
+LAN caller bearer requires that caller to authenticate; it never falls back to the
+editor owner's credentials. A failed dispatched operation is not replayed during
+refresh. Reconnect the MCP session after updating this client: pulling JavaScript
+does not reload the running process, and a client update alone needs no editor restart.
+
+This describes the implemented client/hosted contract. The client captures and
+performs bounded input. Hosted VerseIsland handles typed inference, private run evidence and
+report jobs through the caller's existing uefnmcp login. Provider keys stay hosted.
+
+**Evidence status:** source implementation and local/mocked validation exist.
+A direct adapter probe on saved images is separate from Cloudflare transport.
+Workers AI / AI Gateway visual inference deployment remains **unverified**.
+Deployment, installed-editor behavior and native gameplay acceptance are **NOT
+WITNESSED by this document**. Record those receipts when they occur.
+
+## Tools and scope
+
+Call local `client_status`, then `enable_toolset({id:"playtest"})`.
+`discover_editor_capabilities` and `project_preflight` are core; review, runner,
+triage and placement tools are in `playtest`. Read the hosted playbooks through
+`call_hosted_mcp`:
+
+```json
+{"tool":"get_skill","arguments":{"id":"uefn-playtesting"}}
+```
+
+```json
+{"tool":"get_skill","arguments":{"id":"uefn-production-loops"}}
+```
+
+Examples below are MCP argument objects; replace paths, IDs, targets and request
+IDs with actual values. Include `org_id` for a shared studio, otherwise the
+personal organization is used. Membership is checked server-side. LAN calls use
+the calling member's hosted identity. No second hosted MCP entry is needed.
+
+Native CU capture is Windows-only and needs bridge v3+. Control needs v4 with
+`ping.capabilities.window_input`. Source installation does not replace an already
+running bridge. The suite does not silently restart bridges or editors.
+
+## Direct native tools and the outbound editor relay
+
+The hosted default catalog exposes **826 captured Epic native tools across 56
+toolsets**, with stable collision-safe `epic_<name>_<hash>` names and native
+parameters directly in each schema. The source inventory was captured on
+2026-11-06 from `6.0.0-59596594+++Fortnite+Release-43.00`; its source SHA-256 is
+`8b52a68edb2a082adc37008add32dc30ed478da100c07fcb835513af8d3dfa9b`.
+This is captured schema evidence, not proof of a caller's current installation.
+The relay compares canonical sorted-key input-schema hashes with the registered
+live catalog before queuing a call. A mismatched or offline machine refuses.
+
+Local first-class `epic_` and `unreal_` tools are discovered asynchronously after
+MCP initialization, so an offline editor does not block startup. The local
+`refresh_editor_tools({engine:"all"})` removes old generated tools and discovers
+the current endpoints; `uefn` and `unreal` can be refreshed individually. The
+scan describes up to 64 sets, checks a 60-second admission budget, and reports
+truncation/unsupported schemas. Calls recheck current identity and the selected
+schema; stale/error catalogs are removed. No stale execution is automatically
+retried. Hosts should refresh their tool list on `tools/list_changed`.
+
+The client automatically starts a **project-scoped outbound connector** when
+local project identity is available. It uses the existing own hosted OAuth/key,
+registers the live catalog, polls authenticated commands and reports results.
+Raw Epic, Python and CU endpoints remain loopback-only. No inbound firewall port
+or copied provider key is required.
+
+| Local environment | Meaning |
+|---|---|
+| `UEFN_HOSTED_EDITOR_RELAY=0` | Disable automatic outbound registration. |
+| `UEFN_HOSTED_PROJECT_ID` | Override the discovered project GUID/identity with the authorized hosted project. |
+| `UEFN_HOSTED_ORG_ID` | Select the shared organization; otherwise personal scope. |
+| `UEFN_HOSTED_MACHINE_ID` | Stable machine name; defaults to hostname. |
+
+Inspect `editor_relay_status`; use `start_editor_relay({project_id,org_id?,machine_id?,engine?})`
+for explicit registration and `stop_editor_relay({})` to stop claiming commands
+after the current operation. A stopped request does not abort in-flight native
+work. Registration needs a complete live catalog, not the captured 826 manifest.
+It also requires the live Epic instance's process and project identity, resolved
+to the matching hosted project/organization. Calls recheck that exact instance
+and live schema; an endpoint alone or a project override cannot bypass this bind.
+
+Hosted native tools require a reserved `_relay` object alongside native arguments:
+
+```json
+{"_relay":{"project_id":"city","org_id":"YOUR_STUDIO_ID","machine_id":"YOUR_EDITOR_MACHINE","request_id":"inspect-project-001","wait_ms":20000}}
+```
+
+Get the actual tool name and parameters from hosted `tools/list`. `_relay` is
+removed before native invocation. It contains project/org/machine/request scope;
+the request ID is required. No arbitrary endpoint is accepted. The default wait
+is 20 seconds (0–20000 ms). A queued/running result keeps `call_id`, `status`,
+`pending:true` and `result_tool:"editor_relay_result"`. Read that tool using the
+same project scope and call ID; never equate queue acceptance with native success.
+`error` and `uncertain` remain MCP errors. Reuse the request ID to reconcile
+uncertain transport, rather than dispatching an operation again.
+
+Hosted `run_playtest`, `playtest_status`, `stop_playtest`, `review_scene`,
+`placement_probe`, `review_placement`, `project_preflight` and `triage_project`
+use the same queue under `UEFNMCP.Client`. Their native fields are flat, with
+project/org supplied only in `_relay`. The connector injects its project scope.
+These virtual calls must use the same hosted actor as the connector, because
+follow-up hosted requests use that account; cross-actor calls return
+`client_tool_requires_connector_account`. Native Epic tools remain callable by
+all authorized project writers. Per-request account delegation is not implemented.
+An Unreal connector does not advertise UEFN placement, capture, or playtest
+callbacks. A UEFN connector runs those only after the Python relay reports the
+registered process id and project directory, and after the captured UEFN window
+pid matches that process. `fortnite` and stream sources are refused on this
+path (`capture_not_bound_to_editor`); they are not that editor instance.
+`project_preflight` accepts only the registered project directory.
+For example, **hosted** `run_playtest` arguments differ from the local example:
+
+```json
+{"_relay":{"project_id":"city","machine_id":"YOUR_EDITOR_MACHINE","request_id":"remote-observe-001"},"scenario":"observe","mode":"observe","source":"uefn","limits":{"max_seconds":30,"max_steps":12},"report":true}
+```
+
+First reconcile the queue's result; once it contains the local runner's `run_id`,
+call hosted `playtest_status` with that `run_id` and a new scoped read request ID.
+The queue operation completing means the local asynchronous runner started; its
+own lifecycle and outcome determine playtest completion.
+
+## Grounded authoring and bounded Scene Graph building
+
+Hosted `prepare_authoring_context` and `author_verse` automatically gather exact
+version digest/API results, how-to knowledge, core/workflow/architecture skills,
+active studio/project skills and rules. Scene Graph is the default architecture;
+choose `architecture:"device"` for an intended device workflow. Context carries
+source references/hashes; missing required grounding prevents generation.
+
+Call local `author_verse` (a hosted wrapper), or hosted `author_verse`, with:
+
+```json
+{"project_id":"city","request_id":"shop-author-001","intent":"Create a Scene Graph component for the approved shop interaction using the project's current rules.","uefn_version":"43.00","architecture":"scene_graph","max_repairs":1}
+```
+
+Optional `files:[{path,source}]` supports at most 8 files and 64 KiB total source.
+The hosted authoring loop generates source, verifies current digest/release rules and
+runs cloud `compile_check`. Only concrete source/compiler failures trigger up
+to 0–2 repairs (default 1). Provider/transport/compiler uncertainty is not retried.
+The result includes files/hashes and the exact `frontEndOnly:true` verdict. It
+does **not** write local files or prove native BuildAll, asset reflection,
+placement, validator, navigation or runtime success.
+
+Local `build_scene_graph` adds explicit bounded native authoring: project scope,
+`request_id`, `intent`, `uefn_version`, and `spec` with 1–32 entities (64 KiB cap).
+Read the existing [Scene Graph spec](../skills/scene-graph-author/SKILL.md).
+Use `dry_run:true` to plan. It gathers context, discovers Entity tools and checks
+supplied Verse files before calling the existing entity/component authoring path.
+Supplied files are **checked but not installed**; component classes must already
+be compiled and available in the editor. Native BuildAll and validation remain
+separate delivery gates. A non-dry run mutates the level within the explicit spec.
+Non-dry `build_scene_graph` refuses prefab and `$texture` steps with
+`unsupported_cross_transport_operation` before mutation. Those steps require a
+separately identity-bound native operation; this wrapper never forwards them to
+the independent Python relay. Dry runs may inspect such specs.
+
+## One review, four typed review primitives
+
+`review_scene` captures once and calls hosted `visual_review`. It sends no input,
+creates no durable run, and does not automatically upload source/reference files.
+Returned `capture` metadata identifies source, shot/window where applicable,
+dimensions, time and hash. Example local `review_scene` arguments:
+
+```json
+{
+  "project_id":"city", "source":"uefn", "request_id":"shop-review-001",
+  "checks":[],
+  "questions":{
+    "sign_present":{"type":"noul","instructions":"Is the shop entrance sign visible in @image:frame?"},
+    "view_state":{"type":"choice","instructions":"Which visible state describes @image:frame?","criteria":{"world":"The editor world is visible without a modal.","modal":"A modal obscures the editor world.","loading":"A loading screen is visible."}},
+    "readability":{"type":"score","instructions":"How readable is the shop entrance sign in @image:frame?","criteria":["The sign cannot be read.","Only part can be read.","The full sign can be read."]},
+    "sign_box":{"type":"box","instructions":"The visible shop entrance sign in @image:frame."}
+  },
+  "box_gates":{"sign_box":{"presence":"sign_present"}},
+  "thresholds":{"yes":0.8,"no":0.2}
+}
+```
+
+| Primitive | Interpretation |
+|---|---|
+| Noul | `noul` is yes probability. Defaults classify >=0.7 as yes, <=0.3 as no, otherwise uncertain. Ask one concrete observation. |
+| Choice | Preserve named option probabilities. Confidence is a different field from the selected option's probability. |
+| Score | Probability-weighted ordered rubric score; preserve rubric and distribution. This is not a physical measurement. |
+| Box | Normalized `left/top/right/bottom`, possibly absent confidence. Require companion presence Noul and valid geometry. A box is not an absence detector. |
+
+Hosted policy selects the inference provider. The review capability accepts up to
+8 PNG/JPEG images, 280–1568 px per side,
+**8 MiB total decoded image bytes**, 64 questions and bounded metadata. Adapter
+limits can be tighter than provider limits. Provider-specific transport flags
+stay hosted. Pair visual acceptance
+with deterministic evidence. An error has no successful answers/observations;
+uncertainty is not a negative answer. There is no automatic provider retry.
+
+Use a fresh `request_id` for a new frame. Reconcile an uncertain call using the
+same request ID and arguments; changing the ID is not a retry-safety mechanism.
+Hosted `judge_state` supports text-only Noul/Choice/Score with project scope,
+request ID, context and questions. Local `triage_project` uses it to rank measured
+preflight causes, without repair or promotion of model relevance into fact.
+
+## Check packs, references and sampled frames
+
+Call `call_hosted_mcp({tool:"list_visual_checks",arguments:{}})` for current
+metadata. Packs: `preflight`, `layout`, `readability`, `reference`, `obstruction`,
+`contact`, `navigation`, `animation_temporal`, `cinematic`, `ui`, `gameplay`,
+`cause_relevance`. Required roles/native evidence are declared. Pack questions
+have prefixes, e.g. `contact__floating`. The local review default is `layout`.
+
+Reference example for local `review_scene`:
+
+```json
+{"project_id":"city","source":"uefn","reference_source":"shop-reference","checks":["reference","contact","readability"],"target":"the shop entrance","context":{"reference_revision":"approved-design-03"},"request_id":"shop-reference-review-001"}
+```
+
+Register that reference source locally first. Match camera, scale and target;
+retain its hash. The pack compares design, silhouette and palette independently.
+The wrapper accepts one current and optional reference source. For before/after
+images, use hosted `visual_review` with private uploaded evidence:
+
+```json
+{
+  "tool":"visual_review",
+  "arguments":{
+    "project_id":"city", "request_id":"animation-review-001",
+    "evidence_images":[
+      {"id":"current","role":"current","run_id":"RUN_ID","evidence_id":"CURRENT_IMAGE_ID"},
+      {"id":"before","role":"before","run_id":"RUN_ID","evidence_id":"BEFORE_IMAGE_ID"},
+      {"id":"after","role":"after","run_id":"RUN_ID","evidence_id":"AFTER_IMAGE_ID"}
+    ],
+    "checks":["animation_temporal"], "target":"the companion character",
+    "context":{"before_ms":0,"after_ms":200,"animation":"idle-to-follow"}
+  }
+}
+```
+
+Direct `images` use `{id,role,format:"png"|"jpg"|"jpeg",data_base64}`.
+Each role occurs once; named images can be referenced with `@image:id`.
+`animation_temporal` requires current/before/after. This is sampled comparison,
+not raw video inference or proof of continuous contact, smoothness or timing.
+
+## Window, USB, NDI, stream and frame-file sources
+
+`list_playtest_sources` returns names/types without credential URLs.
+`capture_playtest_frame({source,window?})` never focuses or falls back to a
+desktop/monitor. `fortnite` and `uefn` are native scoped windows; `window` can pin
+HWND/PID/process-start. Configure other sources in local `UEFN_PLAYTEST_SOURCES`:
+
+```json
+{
+  "shop-reference":{"type":"image_file","path":"D:/Review/approved-shop.png","maxAgeMs":604800000,"label":"Approved reference"},
+  "usb-card":{"type":"usb","inputFormat":"dshow","device":"video=USB Video"},
+  "ndi-game":{"type":"ndi","name":"Studio PC (Game)"},
+  "lan-game":{"type":"stream","url":"rtsp://192.0.2.20/game"},
+  "latest-frame":{"type":"image_file","path":"D:/Capture/latest.png","maxAgeMs":3000}
+}
+```
+
+Replace device/path/address with an existing configured source. File mtime must
+fit `maxAgeMs`; files already need valid image dimensions. Give static references
+an appropriate retention period, without loosening live producer freshness.
+USB formats: `dshow`, `v4l2`, `avfoundation`. Streams use ffmpeg (override executable
+with `UEFN_PLAYTEST_FFMPEG`), one bounded frame and a 12-second timeout. NDI needs
+an ffmpeg build with `libndi_newtek`; the suite does not install that support.
+Supported stream schemes: HTTP(S), RTSP(S), UDP and SRT.
+
+External sources have `input_mapping:null`: observation/review only. Control
+accepts only `fortnite`/`uefn`. A capture feed never grants another machine's
+input mapping. Keep credential URLs local; ffmpeg stderr is not returned.
+
+## Run, status, stop
+
+Observation-only `run_playtest` example:
+
+```json
+{"project_id":"city","scenario":"observe","mode":"observe","source":"fortnite","checks":["ui","gameplay"],"limits":{"max_seconds":30,"max_steps":12},"metadata":{"source_revision":"ACTUAL_SHA","p4_cl":22217,"git_pr":"ACTUAL_PR"},"request_id":"city-observe-001","report":true}
+```
+
+The tool returns immediately with `run_id`. Use `playtest_status({run_id})` and
+`stop_playtest({run_id,reason})`. Local evidence is under
+`UEFN_PLAYTEST_STATE_DIR` or `<UEFN_PROJECT_PATH-or-home>/.uefn-mcp/playtests/`.
+Saved running state after a process restart becomes interrupted/NOT_WITNESSED;
+it is not resumed. Repeating a completed run's create request does not replay it.
+
+For control, use the existing owner's scope and any required input-lane handover.
+Have the intended client window foreground. Inspect `list_playtest_scenarios`
+before executing; built-ins are `observe`, `interact`, `join_published`.
+
+```json
+{"project_id":"city","scenario":"interact","mode":"control","source":"fortnite","target":"the companion summon button","witness":{"kind":"log_contains","path":"D:/Logs/playtest.log","text":"PLAYTEST companion_summoned run=city-001"},"limits":{"max_seconds":30,"max_steps":15,"no_progress_steps":4},"request_id":"city-interact-001","report":false}
+```
+
+Use real instrumentation and a marker specific to the acceptance event. Only new
+log bytes since run start count. Missing/rotated logs or absent markers downgrade
+visual PASS to NOT_WITNESSED. Without a witness, `interact` completes as OBSERVED.
+`join_published` requires `code:"1234-5678-9012"` and an already signed-in client.
+It records intended code; actual joined-version identity needs independent proof.
+There is no built-in party-management or universal recovery recipe.
+
+Custom scenarios use `{name,initial,states:{state:{questions,rules,box_gates?}}}`.
+Ordered rules choose the first match with `action`, `next` and/or `outcome`.
+Conditions are `{question,gte?,lte?,choice?}`, `{all:[...]}` or `{any:[...]}`.
+Missing answers cannot satisfy thresholds. No matching rule yields
+CONTROLLER_REVIEW. PASS requires a `log_contains` witness. Arbitrary code and
+model-selected tool names are not actions.
+
+| Action | Exact fields beyond `type` |
+|---|---|
+| click | `box` question ID, `presence` Noul ID; code uses guarded box center. |
+| key | One allowlisted `key`. |
+| hold | `key`, integer `ms` 1–2000; guaranteed key-up, focus guard every 50 ms. |
+| text | 1–128 printable characters in `text`; guard per character. |
+| wait | Integer `ms` 0–2000. |
+| close_client | None. Normal WM_CLOSE to Fortnite only. |
+
+Scenario keys: `w a s d e f r q x c v b m i`, digits, `tab`, `escape`, `enter`,
+`space`, arrows and `shift`. Extra fields and Ctrl/Alt/Win chords are rejected.
+Every input consumes a capture <=3000 ms old with exact HWND/PID/process-start,
+unchanged geometry and matching foreground root. Clicks must be in capture bounds
+and hit the same window. Focus is never stolen. Windows lacks atomic
+foreground-plus-input dispatch; repeated guards reduce the race, and an error
+after dispatch can have a partial effect. Never retry on the consumed shot.
+
+| Limit | Default | Range |
+|---|---:|---:|
+| max_seconds | 60 | 1–1800 |
+| max_steps | 100 | 1–1000 |
+| no_progress_steps | 10 | 1–100 |
+| settle_ms | 120 | 0–2000 |
+
+Budgets are checked between operations; an in-flight capture/model/upload can
+extend wall time. Local stop checks occur between capture/judge/action. Hosted
+stop is polled every five steps. A request acknowledgement is not final stopped
+proof. One local control runner is active at once. Login/disconnection, stale
+capture, rejected input, no matching rule and no progress retain explicit reasons.
+Outcomes: PASS, FAIL, OBSERVED, NOT_WITNESSED, CONTROLLER_REVIEW, ERROR, STOPPED.
+Frontier models plan/review; Typed review plus code supplies per-step observations/actions.
+
+## Preflight, triage and native placement
+
+See [EPIC-CAPABILITIES.md](EPIC-CAPABILITIES.md) for detailed scope/cache semantics.
+`project_preflight` example:
+
+```json
+{"projectPath":"D:/Projects/City","files":["Content/Verse/shop_controller.verse","Content/Props/SM_Counter.uasset"],"references":[{"from":"Content/Verse/shop_controller.verse","to":"Content/Props/SM_Counter.uasset"}]}
+```
+
+Expected revisions: `{gitHead,files:{path:sha256},p4:{path:headRev}}`.
+Build receipts: `{kind,status,projectPath,sourceRevision,sourceHashes,capturedAt}`.
+HEAD matching is `revision_only`; selected-hash matching is
+`matches_selected_files`; mismatches are stale and missing identity is unbound.
+These do not authenticate a supplied receipt or cover unselected source.
+Git dirty state covers selected tracked files; P4 head/have/delete are distinct.
+Explicit edges are not a native dependency scan. Nothing builds, syncs or submits.
+`triage_project` adds project scope and `failure_description` for typed relevance
+ranking; measured facts remain authoritative and no repair runs automatically.
+
+For selected unique actor label `ShopCounter`, `placement_probe` example:
+
+```json
+{"actors":["ShopCounter"],"probes":[{"id":"support","kind":"support","actor":"ShopCounter","profile":"BlockAll","distance":150,"start_offset":5},{"id":"clearance","kind":"capsule","profile":"Pawn","start":[0,0,100],"end":[300,0,100],"radius":35,"half_height":90}]}
+```
+
+Replace coordinates/profile with the real question's geometry/policy. Units are
+Unreal centimeters. Exact loaded object paths work; labels/names resolve only in
+the current selection. At most 20 actors/20 probes; no full-level scan or loading.
+Line probes require start/end/profile, support samples below an actor's AABB,
+capsule adds radius/half-height. Missing native APIs remain unavailable.
+
+`review_placement` combines those arguments with `review_scene` scope/source and
+returns REVIEW_REQUIRED. Transforms, AABBs, component references, collision
+settings and explicit trace hit/miss stay independent from visual judgments.
+AABBs are not overlap proof, support is one sample, and a capsule sweep is not a
+navigation path. Editor-world collision can differ from cooked sessions.
+Navigation/runtime remain NOT_WITNESSED until appropriate actual witnesses exist.
+
+## PCG, animation, cinematics, profiling, Blender and mobile preview
+
+Start with `discover_editor_capabilities({engine:"uefn",query:"pcg",refresh:true})`.
+Use `engine:"unreal"` for a separate UE editor. Search `retarget`, `sequenc`,
+`profil`, `import`, `actor` as needed. Returned instructions/schemas are the
+installed contract; workflow matches are hints. Raw relays are `call_epic_mcp`
+(UEFN, loopback 8010 default) and `call_unreal_mcp` (UE, 8011). Generic Epic
+default is 8000. Client tool groups are distinct from Epic toolsets.
+
+| Loop | Iteration and evidence |
+|---|---|
+| PCG / level design | Read installed PCG skill/examples, change one graph/seed batch, inspect counts/bounds and contact/routes. Retain graph/seed/output identity and required native movement/trace evidence. Avoid parallel evaluation of actors sharing a graph. |
+| Animation / IK | Reuse adopted project skeletons/mappings, discover retarget schemas, compare known poses. Retain skeleton/retarget identity, frame times and state/notify; sparse images do not prove smoothness. |
+| Cinematics | Discover sequence/camera schema, change one binding/timing segment, review known sequence times. Retain framing images plus native subtitle/audio/timing cues. |
+| Profiling | Capture the same scenario before/after through discovered native tools; use build_performance_audit and its skill for saved traces/results. Real FPS/memory/cooked-size measurements need native data, not visual estimates. |
+| Blender / import | Version source/export manifests; iterate units/axes/pivots/materials/collision; discover receiving import schema. Retain hashes/paths, readback and validator. Blender Send to Unreal is separate tooling; UEFN support is not implied. |
+
+43.00 adds PCG, IK Retargeter, Sequencer, native profiling and Exec Python, but
+exact installed names must come from discovery. See `epic-valkyrie-mcp`,
+`epic-unreal-mcp`, `uefn-production-loops` and project-specific pipelines.
+The retained 826-tool inventory contains PCG, Sequencer/ControlRig, profiling,
+Scene Capture and Python schemas; it has no tool name containing Retarget or
+Blender. Those workflows still require actual installed discovery or their
+separate DCC/import pipeline.
+
+For mobile, use Epic's [Mobile Preview Session](https://dev.epicgames.com/documentation/fortnite/mobile-preview-session-in-unreal-editor-for-fortnite?lang=en-US)
+workflow and discover any installed native controls. Record preview mode/device
+profile and compare UI/framing with matching reference captures. A virtual
+controller is **not installed or witnessed by this suite**; external video
+capture does not inject touch/gamepad input. Do not call a desktop screenshot
+proof of mobile-device execution or performance.
+Epic limits Mobile Preview to Live Edit; it cannot launch published/private
+islands. Its cooked PC data does not establish physical-device memory/performance.
+Mouse clicks emulate touch buttons and WASD is supported; the current runner has
+no drag or virtual-gamepad action.
+
+## Private evidence and report lifecycle
+
+Hosted tools: `visual_review`, `judge_state`, `list_visual_checks`,
+`playtest_run_create/get/list/update/stop`, `playtest_report_generate/get`.
+Updates require `client_id`, `expected_revision`, `event_id`. Reconcile conflicts
+or uncertain responses by reading the run, not changing IDs and replaying writes.
+
+The client retains every completed observation and start/transition/final
+captures; hosted events batch every five steps. Metadata records actual code,
+Git/Lore PR, P4 CL, host, agent/client and source versions when supplied; it does
+not independently verify them. Missing evidence stays missing.
+
+Set `report:false` when additional evidence needs upload after the run. Local
+`upload_playtest_evidence` example:
+
+```json
+{"project_id":"city","run_id":"RUN_ID","client_id":"CLIENT_ID_FROM_RUN","path":"D:/Review/native-validation.json","kind":"deterministic"}
+```
+
+Types: PNG/JPEG, JSON, log/text, CSV, `.utrace`; 16 MiB maximum, with redacted
+text/JSON capped at 256 KiB. Local `upload_playtest_evidence` and run
+`attachments` accept only `screenshot`, `editor_log`, `client_log`,
+`server_log`, `performance`, `memory`, `code`, `lore`, `deterministic`, and
+`other`. A native validation or build JSON receipt uses `deterministic` (or
+`other`). Reference images are `UEFN_PLAYTEST_SOURCES` entries, not an upload
+kind.
+Credential paths are refused. Stored hashes cover uploaded bytes; redacted logs
+are derived evidence, so retain original hashes separately if needed. Screenshots
+are private but not OCR-redacted. Select appropriate evidence before uploading.
+
+The binary route `/mcp-api/playtests/evidence` uses the existing authenticated
+client. No public screenshot-sharing path is involved. The private dashboard
+`/portal/playtests` provides studio/project selectors, captures/files, metadata,
+metrics, separate native/visual checks, timeline, stop and report forms. Evidence
+downloads remain authenticated and forms enforce same origin.
+
+Then request a frozen report through `call_hosted_mcp`:
+
+```json
+{"tool":"playtest_report_generate","arguments":{"project_id":"city","run_id":"RUN_ID","request_id":"RUN_ID-report"}}
+```
+
+Poll `playtest_report_get` with project/run scope. The job freezes a manifest,
+records its hash and uses the hosted reporting policy; findings cite existing
+evidence IDs. It summarizes retained metadata/observations/receipts, not a fresh
+multimodal inspection of image/trace bytes. It cannot overwrite native outcomes.
+Pending/running/complete/failed/uncertain remain distinct; interrupted or uncertain
+provider jobs are not automatically retried. Report failure cannot pass/fail a run.
+
+Hosted PASS requires completed lifecycle, passing checks and a deterministic
+check citing non-image native evidence. That enforces evidence structure, not
+truth of an arbitrary uploaded claim; assess its actual scope.
+
+## Concurrent edits and authorized recovery
+
+No whole-editor playtest lock exists. Continue unrelated source/API work;
+coordinate only conflicting input, assets, saves, compiles and pushes. Discovery
+locking is process-local, not a cross-client ownership lease. Record current
+source separately from the published-code version under test.
+
+Existing owner authorization covers declared party/session changes and scoped
+recovery without a repeated approval ritual. Another controller's input lane
+still needs its scoped handover. Compose authorized UI flows as explicit states
+or use the existing lifecycle tools. The runner does not sign in, force-kill,
+restart editors, dismiss unsaved-work prompts or control a different window.
+Normal Fortnite close is bounded; editor recovery retains its local-intent and
+exact-identity contract. Never interrupt an Epic product installation.
+
+On unknown outcomes, retain the frame/receipt, inspect current status/logs and
+continue from the measured state. Source, build, placement, gameplay, report
+completion and deployment remain separate claims.
