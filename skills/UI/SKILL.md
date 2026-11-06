@@ -25,4 +25,4 @@ Before inventing inventory / hotbars / OnReceive → `get_skill('uefn-inventory'
 
 **Paid consumable (forum 2845808, TEST MODE):** record a pending operation before consuming the entitlement, then persist the benefit and clear that pending record together after a successful consume. A disconnect while the server stayed up recovered once. Full server termination is an open gap: no receipt, idempotency key, or atomic consume-and-persist API. Do not invent one. Details: `get_skill('UI')` (hosted `uefn-ui`) and `get_skill('uefn-multiplayer-state')`.
 
-In-island transactions (V-Bucks offers, entitlement offers, offer validation, sandbox vs live, refunds/compliance) → `get_skill('uefn-in-island-transactions')`.
+Sell for V-Bucks / offer lifecycle (hosted aliases `island-purchases`, `offer-validation`, `vbucks`) → `get_skill('uefn-in-island-transactions')`. Alias `in-island-transactions` (FORT-1181959) stays `get_skill('uefn-epic-update-troubleshooting')`.

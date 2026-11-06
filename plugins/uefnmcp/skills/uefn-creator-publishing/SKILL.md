@@ -1,11 +1,11 @@
 ---
 name: uefn-creator-publishing
-description: Creator Portal publishing — private version through release, IARC, media specs, and tags. Child of uefn-production-workflow. Pointer to the hosted playbook.
+description: Publish this island from Creator Portal — private version through release, IARC, media specs, and tags. Hosted aliases creator-portal, publish-island, iarc. Child of uefn-production-workflow. Pointer to the hosted playbook. No CLIENT publish or upload tool.
 ---
 
 # Creator publishing
 
-**When to use:** before taking an island from a Creator Portal private version through release, or before IARC, media specs, or tags. Child of `get_skill('uefn-production-workflow')`.
+**When to use:** "publish this island", or before a Creator Portal private version through release, IARC, media specs, or tags. Hosted aliases `creator-portal`, `publish-island`, `iarc`. Child of `get_skill('uefn-production-workflow')`.
 
 Call hosted MCP tools `list_skills` / `get_skill('uefn-creator-publishing')` for the full playbook. Do not invent parallel flows.
 

@@ -4,7 +4,7 @@ description: "Find why a Fortnite or UEFN update will not install before closing
 ---
 
 # Fortnite / UEFN update troubleshooting
-**When to use:** the Epic Games Launcher says Fortnite or UEFN is still running, an update fails or loops, or UEFN will not update while Fortnite looks fine, a Verse path is `_` after a Creative 1.0 to UEFN conversion (FORT-1179564; no tool, do not rewrite the path), or a portrait thumbnail must be 3:4 (1440×1920) before upload, or publish is blocked by in-island transaction errors or a module that exceeded the expected processing time (FORT-1181959).
+**When to use:** the Epic Games Launcher says Fortnite or UEFN is still running, an update fails or loops, or UEFN will not update while Fortnite looks fine, a Verse path is `_` after a Creative 1.0 to UEFN conversion (FORT-1179564; no tool, do not rewrite the path), or a portrait thumbnail must be 3:4 (1440×1920) before upload, or publish is blocked by in-island transaction errors or a module that exceeded the expected processing time (FORT-1181959). Publish this island (Creator Portal, IARC; aliases creator-portal, publish-island, iarc) → `get_skill('uefn-creator-publishing')`.
 
 **What it does:** `epic_update_state` reads launcher processes, self-update state, install records, alerts, and the newest install-helper verification. The hosted playbook maps that snapshot to the smallest fix.
 

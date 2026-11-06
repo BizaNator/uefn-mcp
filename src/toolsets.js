@@ -191,7 +191,7 @@ export const TOOLSETS = Object.freeze([
     id: 'ui',
     title: 'Editor chrome / Verse UI / computer-use',
     when_to_use:
-      'Slate Details panel, menus, UMG, or anything with no API path. Verse UI patterns are hosted get_skill(UI) — LOOKUP ORDER stays hosted-first for how-to.',
+      "Slate Details panel, menus, UMG, or anything with no API path. Verse UI patterns are hosted get_skill(UI) — LOOKUP ORDER stays hosted-first for how-to. Sell for V-Bucks / offer lifecycle: get_skill('uefn-in-island-transactions').",
     tools: [
       'cu_screenshot',
       'cu_click',
@@ -207,7 +207,7 @@ export const TOOLSETS = Object.freeze([
       'capture_device_details_panel',
     ],
     already_in_core: [],
-    hosted_skills: ['UI', 'uefn-inventory', 'uefn-itemization', 'uefn-editor-dialogs'],
+    hosted_skills: ['UI', 'uefn-in-island-transactions', 'uefn-inventory', 'uefn-itemization', 'uefn-editor-dialogs'],
     hosted_tools: ['list_skills', 'get_skill'],
     notes: 'cu_* drive the desktop CU bridge (:8766), not the in-editor Python relay. get_editor_dialogs / dismiss_editor_dialog list and answer editor modals without the game thread (skill uefn-editor-dialogs).',
     always_on: false,
@@ -235,7 +235,7 @@ export const TOOLSETS = Object.freeze([
     id: 'hosted',
     title: 'Hosted KB / playbooks',
     when_to_use:
-      'How-to, skills, lore, corpus. search_hosted_kb / call_hosted_mcp are already in core. LOOKUP ORDER is still hosted-first for how-to.',
+      "How-to, skills, lore, corpus. search_hosted_kb / call_hosted_mcp are already in core. LOOKUP ORDER is still hosted-first for how-to. Publish this island: get_skill('uefn-creator-publishing').",
     tools: [],
     already_in_core: ['search_hosted_kb', 'call_hosted_mcp'],
     hosted_skills: [
@@ -257,6 +257,8 @@ export const TOOLSETS = Object.freeze([
       'uefn-lore',
       'uefn-concept-mode',
       'uefn-welcome',
+      'uefn-in-island-transactions',
+      'uefn-creator-publishing',
     ],
     hosted_tools: ['list_skills', 'get_skill', 'search_lore', 'get_lore_entry', 'list_agent_types', 'write_design_doc'],
     notes:
