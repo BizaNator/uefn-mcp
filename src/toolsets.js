@@ -20,6 +20,7 @@
 // dumping every tool.
 
 import { z } from 'zod';
+import { routesForToolset } from './check-routes.js';
 
 export const TOOLSET_VISIBILITY = Object.freeze({
   sdkEnable: 'sdk-enable',
@@ -317,13 +318,13 @@ export const TOOLSETS = Object.freeze([
     id: 'performance',
     title: 'Memory / performance evidence and reports',
     when_to_use:
-      "Publish memory, Project Size, Memory Snapshot, Spatial Profiler, Timing Insights, Primitive Stats, or A/B history. Cook/size gamefeatureset_unavailable / ContentBeaconV2.FailedToGenerateContentPackage for retired GameFeatureSet delmargfs has no client remediation. get_skill('uefn-performance-audit') first, then enable_toolset(performance) and build_performance_audit. dryRun defaults true.",
+      "Publish memory, Project Size, Memory Snapshot, Spatial Profiler, Timing Insights, Primitive Stats, or A/B history. Cook/size gamefeatureset_unavailable / ContentBeaconV2.FailedToGenerateContentPackage for retired GameFeatureSet delmargfs has no client remediation. get_skill('uefn-performance-audit') first, then enable_toolset(performance) and build_performance_audit. dryRun defaults true. Profiling names come from discover_editor_capabilities. build_performance_audit does not upload; selected private files use upload_playtest_evidence. get_toolset returns check_routes.",
     tools: ['build_performance_audit'],
     already_in_core: [],
     hosted_skills: ['uefn-performance-audit'],
     hosted_tools: ['list_skills', 'get_skill'],
     notes:
-      'CLIENT local evidence only. Normalizes to a versioned schema, renders offline HTML, and writes a no-network upload plan. It does not capture, upload, control UEFN, or delete content.',
+      'CLIENT local evidence only. Normalizes to a versioned schema, renders offline HTML, and writes a no-network upload plan. build_performance_audit does not upload, control UEFN, or delete content. check_routes points a selected private receipt at upload_playtest_evidence after a project run exists.',
     always_on: false,
   },
   {
@@ -362,12 +363,12 @@ export const TOOLSETS = Object.freeze([
   {
     id: 'playtest',
     title: 'Playtesting, scene review and evidence',
-    when_to_use: 'Run a bounded game scenario, judge layout/reference/UI, review capture streams, upload private evidence and generate a hosted report. Preflight and Epic capability discovery are core.',
+    when_to_use: 'Run a bounded game scenario, judge layout/reference/UI, review capture streams, upload private evidence and generate a hosted report. Preflight and Epic capability discovery are core. Cinematic and level checks use discover_editor_capabilities, then upload_playtest_evidence. get_toolset returns check_routes.',
     tools: ['playtest', 'review_scene', 'placement_probe', 'review_placement', 'run_playtest', 'playtest_status', 'stop_playtest', 'list_playtest_sources', 'capture_playtest_frame', 'list_playtest_scenarios', 'upload_playtest_evidence', 'triage_project'],
     already_in_core: ['discover_editor_capabilities', 'project_preflight'],
     hosted_skills: ['uefn-playtesting', 'uefn-production-loops'],
     hosted_tools: ['visual_review', 'judge_state', 'list_visual_checks', 'playtest_run_list', 'playtest_report_get'],
-    notes: 'Use playtest for bounded runs; run_playtest is a deprecated compatibility alias to the same runner. Private project evidence and reports; local deterministic bounded input. No editor-wide playtest lock. Stream inputs require a separately verified window mapping. PASS requires deterministic evidence; reports do not upgrade outcomes.',
+    notes: 'Use playtest for bounded runs; run_playtest is a deprecated compatibility alias to the same runner. Private project evidence and reports; local deterministic bounded input. No editor-wide playtest lock. Stream inputs require a separately verified window mapping. PASS requires deterministic evidence; reports do not upgrade outcomes. Do not auto-execute destructive native tools. The offline catalog is not live availability.',
     always_on: false,
   },
   {
@@ -624,6 +625,7 @@ export function describeToolset(id, server) {
     hosted_skills: ts.hosted_skills,
     hosted_tools: ts.hosted_tools,
     tool_count: ts.tools.length,
+    ...(routesForToolset(ts.id).length ? { check_routes: routesForToolset(ts.id) } : {}),
   };
 }
 
@@ -739,6 +741,7 @@ export function enableToolsetOnServer(server, id) {
     hosted_skills: ts.hosted_skills,
     hosted_tools: ts.hosted_tools,
     notes: ts.notes,
+    ...(routesForToolset(ts.id).length ? { check_routes: routesForToolset(ts.id) } : {}),
     list_changed: true,
     hint:
       ts.tools.length === 0

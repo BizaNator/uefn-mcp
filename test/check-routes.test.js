@@ -1,0 +1,107 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { CORE_TOOLS, TOOLSETS, describeToolset, enableToolsetOnServer } from '../src/toolsets.js';
+import { EVIDENCE_UPLOAD_KINDS, routeStudioCheck, routesForToolset } from '../src/check-routes.js';
+import { createUeFnMcpServer } from '../src/server.js';
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+const read = rel => readFileSync(join(ROOT, rel), 'utf8');
+const catalog = JSON.parse(read('data/epic-mcp/catalog.json'));
+const registered = new Set([...CORE_TOOLS, ...TOOLSETS.flatMap(ts => ts.tools)]);
+const STEER = 'Before a cinematic, level, or performance check:';
+
+describe('studio check routes', () => {
+  it('maps cinematic, level, and performance aliases onto real client tools', () => {
+    assert.equal(routeStudioCheck('levels').check, 'level');
+    assert.equal(routeStudioCheck('sequencer').check, 'cinematic');
+    assert.equal(routeStudioCheck('profiling').check, 'performance');
+    assert.deepEqual(routeStudioCheck('unknown'), { ok: false, error: 'unknown_studio_check', known: ['level', 'cinematic', 'performance'] });
+    for (const intent of ['level', 'cinematic', 'performance']) {
+      const route = routeStudioCheck(intent);
+      assert.equal(route.ok, true);
+      assert.ok(route.skills.length > 0);
+      for (const tool of route.client_tools) assert.ok(registered.has(tool), tool);
+      for (const kind of route.evidence_upload.kinds) assert.ok(EVIDENCE_UPLOAD_KINDS.includes(kind), kind);
+      assert.equal(route.evidence_upload.tool, 'upload_playtest_evidence');
+      assert.equal(route.execution.destructive_native_tools, 'require_explicit_request');
+      assert.equal(route.execution.uncertainty, 'reconcile_same_request_do_not_retry');
+      assert.deepEqual(route.execution.identity, ['project_id', 'editor_pid', 'window_pid']);
+      assert.equal(route.execution.offline_index_proves, 'snapshot_only_not_live_availability');
+    }
+  });
+
+  it('cites only snapshot families that exist in the offline catalog', () => {
+    const sets = new Map(catalog.toolsets.map(set => [set.name, set.category]));
+    for (const intent of ['cinematic', 'performance']) {
+      const families = routeStudioCheck(intent).offline_snapshot_families;
+      assert.ok(families.length > 0);
+      for (const family of families) {
+        assert.equal(sets.get(family.name), family.category, family.name);
+        assert.equal(family.availability, 'observed_in_registry_snapshot');
+        assert.equal(family.execution_verified, false);
+      }
+    }
+    assert.equal(routeStudioCheck('level').offline_snapshot_families.length, 0);
+  });
+
+  it('keeps evidence kinds inside the private upload contract', () => {
+    const source = read('src/playtest-tools.js');
+    for (const kind of EVIDENCE_UPLOAD_KINDS) assert.match(source, new RegExp(`'${kind}'`));
+    assert.match(routeStudioCheck('performance').note, /does not contact uefnmcp/);
+    assert.equal(routeStudioCheck('performance').local_tool_does_not_upload, 'build_performance_audit');
+    assert.equal(routeStudioCheck('performance').dry_run_first, true);
+  });
+
+  it('returns the routes from playtest and performance toolset activation', () => {
+    const playtest = describeToolset('playtest');
+    assert.deepEqual(playtest.check_routes.map(route => route.check), ['level', 'cinematic', 'performance']);
+    const performance = describeToolset('performance');
+    assert.deepEqual(performance.check_routes.map(route => route.check), ['performance']);
+    assert.equal(describeToolset('scene').check_routes, undefined);
+    const server = createUeFnMcpServer();
+    const enabled = enableToolsetOnServer(server, 'playtest');
+    assert.deepEqual(routesForToolset('playtest').map(route => route.check), enabled.check_routes.map(route => route.check));
+  });
+
+  it('steers task instructions toward discovery, skills, and private upload', () => {
+    const files = ['src/server.js', 'AGENTS.md', 'CLAUDE.md', 'scripts/print-mcp-config.mjs'];
+    for (const rel of files) {
+      const text = read(rel);
+      assert.match(text, new RegExp(STEER), rel);
+      assert.match(text, /upload_playtest_evidence/, rel);
+      assert.match(text, /discover_editor_capabilities/, rel);
+      assert.match(text, /get_skill\('uefn-playtesting'\)/, rel);
+      assert.match(text, /get_skill\('uefn-production-loops'\)/, rel);
+      assert.match(text, /get_skill\('uefn-performance-audit'\)/, rel);
+      assert.match(text, /enable_toolset\('playtest'\)/, rel);
+      assert.match(text, /enable_toolset\('performance'\)/, rel);
+      assert.match(text, /build_performance_audit does not upload/, rel);
+      assert.match(text, /offline snapshot, not live availability/, rel);
+      assert.match(text, /Do not auto-execute destructive native tools/, rel);
+      assert.match(text, /Keep project, PID, and window identity/, rel);
+      assert.match(text, /Uncertainty is not retried/, rel);
+      assert.doesNotMatch(text, /\b(?:Jev|TypeSafe|Sol)\b|uefn-jev-playtesting/i, rel);
+    }
+    const instructions = read('src/server.js').match(/instructions:\s*`([\s\S]*?)`/)[1];
+    assert.match(instructions, new RegExp(STEER));
+  });
+
+  it('keeps hosted pointers compact and free of provider names', () => {
+    for (const rel of [
+      'skills/uefn-playtesting/SKILL.md',
+      'skills/uefn-production-loops/SKILL.md',
+      'skills/uefn-performance-audit/SKILL.md',
+      'skills/uefn-tool-contracts/SKILL.md',
+      'skills/epic-valkyrie-mcp/SKILL.md',
+    ]) {
+      const text = read(rel);
+      assert.ok(text.split('\n').length < 30, rel);
+      assert.match(text, /upload_playtest_evidence/);
+      assert.match(text, /discover_editor_capabilities/);
+      assert.doesNotMatch(text.replaceAll('JEV-PLAYTEST-SUITE.md', ''), /\b(?:Jev|TypeSafe|Sol)\b|uefn-jev-playtesting/i);
+    }
+  });
+});
