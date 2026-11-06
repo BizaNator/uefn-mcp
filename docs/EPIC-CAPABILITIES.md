@@ -1,5 +1,19 @@
 # Editor capability discovery and project preflight
 
+Project binding resolves the local source layout before writing configuration.
+Explicit `--verse-root` / `UEFN_PROJECT_ROOT` wins; an explicit `--content-root`
+/ `UEFN_CONTENT_ROOT` supplies its `Verse` directory when no Verse override is set.
+Otherwise an existing island `Content/Verse` wins. With no standard directory,
+exactly one local `Plugins/<Plugin>/Content/Verse` whose plugin folder contains a
+`.uplugin` is adopted, without requiring shallow project JSON ownership metadata.
+For that owned-plugin layout, `UEFN_CONTENT_ROOT` is the same plugin's `Content`
+folder, rather than the island's unused standard folder. Explicit roots still win.
+Discovery inspects only that island and one plugin-directory level. Zero plugin
+candidates retain the fresh-project `Content/Verse` fallback; multiple candidates
+produce explicit diagnostics and refuse configuration writes. `client_status`
+reports the same layout and candidates instead of guessing. `client/setup.ps1`
+forwards `-VerseRoot` and `-ContentRoot`; it does not change an active editor.
+
 `discover_editor_capabilities` is a CLIENT discovery tool. It initializes Epic's
 configured loopback endpoint, retains server instructions and instance identity,
 and reads the advertised catalog. It calls `list_toolsets` and

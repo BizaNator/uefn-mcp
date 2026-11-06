@@ -17,6 +17,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync, readdirSync } from 
 import { dirname, join, resolve } from 'path';
 import { fileURLToPath } from 'url';
 import { applyEpicEditorMcpSettings } from '../src/epic-mcp-settings.js';
+import { requireProjectLayout } from '../src/project-layout.js';
 
 export const DEFAULT_HOSTED_MCP_URL = 'https://uefnmcp.com/mcp';
 export const DEFAULT_INSTALL_DIR_WIN = '%LOCALAPPDATA%\\uefn-mcp';
@@ -36,6 +37,8 @@ export function parsePrintMcpArgs(argv) {
   const out = {
     index: '',
     project: '',
+    verseRoot: undefined,
+    contentRoot: undefined,
     hostedUrl: DEFAULT_HOSTED_MCP_URL,
     repo: '',
     epicUrl: DEFAULT_EPIC_MCP_URL,
@@ -55,6 +58,12 @@ export function parsePrintMcpArgs(argv) {
       i++;
     } else if (a === '--project' && next) {
       out.project = next;
+      i++;
+    } else if (a === '--verse-root' && next) {
+      out.verseRoot = next;
+      i++;
+    } else if (a === '--content-root' && next) {
+      out.contentRoot = next;
       i++;
     } else if (a === '--hosted-url' && next) {
       out.hostedUrl = next;
@@ -110,12 +119,12 @@ export function jsonEnvPath(p) {
 }
 
 export function defaultContentRoot(projectPath) {
-  return join(resolve(projectPath), 'Content');
+  return requireProjectLayout({ projectPath }).contentRoot;
 }
 
 /** This product’s Verse-source convention (Content/Verse). Not an Epic-required layout. */
 export function defaultVerseRoot(projectPath) {
-  return join(resolve(projectPath), 'Content', 'Verse');
+  return requireProjectLayout({ projectPath }).verseRoot;
 }
 
 /** Island folder basename — matches VerseProject/<name> and digest discovery. */
@@ -163,15 +172,18 @@ export function buildMcpServers({
   hostedUrl = DEFAULT_HOSTED_MCP_URL,
   localAppData,
   epicUrl,
+  verseRoot,
+  contentRoot,
 } = {}) {
   if (!indexJs || !String(indexJs).trim()) {
     throw new Error('index.js path is required');
   }
   const env = { HOSTED_MCP_URL: hostedUrl || DEFAULT_HOSTED_MCP_URL, UEFN_MCP_TOOLSETS: 'verse,scene,session,ui' };
   if (projectPath && String(projectPath).trim()) {
+    const layout = requireProjectLayout({ projectPath, verseRoot, contentRoot });
     env.UEFN_PROJECT_PATH = jsonPath(projectPath);
-    env.UEFN_CONTENT_ROOT = jsonPath(defaultContentRoot(projectPath));
-    env.UEFN_PROJECT_ROOT = jsonPath(defaultVerseRoot(projectPath));
+    env.UEFN_CONTENT_ROOT = jsonPath(layout.contentRoot);
+    env.UEFN_PROJECT_ROOT = jsonPath(layout.verseRoot);
     const name = projectNameFromPath(projectPath);
     if (name) env.UEFN_PROJECT_NAME = name;
     const digestDir = defaultDigestDir(name, localAppData ?? defaultLocalAppData());
@@ -329,6 +341,8 @@ export function writeProjectMcpJson({
   epicUrl,
   writeCursor = true,
   writeClaude = true,
+  verseRoot,
+  contentRoot,
 } = {}) {
   if (!projectPath || !String(projectPath).trim()) {
     throw new Error('--write requires --project (island folder that contains the .uefnproject)');
@@ -339,6 +353,8 @@ export function writeProjectMcpJson({
     hostedUrl,
     localAppData,
     epicUrl,
+    verseRoot,
+    contentRoot,
   });
   const written = [];
   if (writeClaude) {
@@ -404,6 +420,8 @@ export function buildPasteToAgent({
   epicUrl,
   wroteMcpJson = false,
   writtenPaths = [],
+  verseRoot,
+  contentRoot,
 } = {}) {
   const index = jsonPath(indexJs);
   const repo = repoRoot ? jsonPath(repoRoot) : jsonPath(dirname(indexJs));
@@ -412,7 +430,9 @@ export function buildPasteToAgent({
   const epic = resolveEpicMcpUrl(epicUrl);
   const hasProject = Boolean(projectPath && String(projectPath).trim());
   const projectAbs = hasProject ? jsonPath(projectPath) : '';
-  const contentAbs = hasProject ? jsonPath(defaultContentRoot(projectPath)) : '';
+  const layout = hasProject ? requireProjectLayout({ projectPath, verseRoot, contentRoot }) : null;
+  const contentAbs = layout ? jsonPath(layout.contentRoot) : '';
+  const verseAbs = layout ? jsonPath(layout.verseRoot) : '';
   const projectName = hasProject ? projectNameFromPath(projectPath) : '';
   const digestDir = hasProject
     ? defaultDigestDir(projectName, localAppData ?? defaultLocalAppData())
@@ -421,8 +441,8 @@ export function buildPasteToAgent({
     ? [
         `Installer --project path: ${projectAbs}`,
         'Use that path after the human confirms it is the folder that contains the .uefnproject (UEFN island, NOT an Unreal .uproject).',
-        `Epic-enforced authored / import root is Content, not the island root: UEFN_CONTENT_ROOT=${contentAbs}. Imports outside Content can appear in the editor but fail validation.`,
-        'Content/Verse is this product’s Verse-source convention (UEFN_PROJECT_ROOT), not an Epic requirement. Do not treat Verse as the project root. Do not import assets into the Verse folder — props/UMG/uassets belong elsewhere under Content.',
+        `Resolved Epic-enforced authored / import root: UEFN_CONTENT_ROOT=${contentAbs} (${layout.source}). This is the selected Content folder, not the island root. Imports outside the authored Content mount can fail validation.`,
+        `Resolved Verse source root: UEFN_PROJECT_ROOT=${verseAbs} (${layout.source}). Content/Verse and Plugins/<Plugin>/Content/Verse are source layouts, not the island root. Do not import assets into Verse.`,
         `Pin local digest discovery to this island: UEFN_PROJECT_NAME=${projectName}`
           + (digestDir ? ` and UEFN_DIGEST_DIR=${digestDir}` : ' and UEFN_DIGEST_DIR=%LOCALAPPDATA%/UnrealEditorFortnite/Saved/VerseProject/' + projectName)
           + '. Override UEFN_DIGEST_DIR only if this editor’s Saved\\VerseProject is not under this machine’s LocalAppData.',
@@ -545,6 +565,8 @@ export function main(argv = process.argv.slice(2)) {
     const result = writeProjectMcpJson({
       indexJs,
       projectPath,
+      verseRoot: parsed.verseRoot,
+      contentRoot: parsed.contentRoot,
       hostedUrl: parsed.hostedUrl || DEFAULT_HOSTED_MCP_URL,
       epicUrl: parsed.epicUrl,
       writeCursor: parsed.writeCursor && agents.includes('cursor'),
@@ -580,6 +602,8 @@ export function main(argv = process.argv.slice(2)) {
     indexJs,
     projectPath,
     hostedUrl: parsed.hostedUrl || DEFAULT_HOSTED_MCP_URL,
+    verseRoot: parsed.verseRoot,
+    contentRoot: parsed.contentRoot,
     repoRoot,
     epicUrl: parsed.epicUrl,
     wroteMcpJson: parsed.write && writtenPaths.length > 0,
