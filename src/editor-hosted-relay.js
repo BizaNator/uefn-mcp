@@ -1,0 +1,132 @@
+import { readFileSync } from 'node:fs';
+import { runPlaytest, playtestStatus, stopPlaytest, reviewScene } from './playtest-runner.js';
+import { placementProbe, reviewPlacement } from './placement-review.js';
+import { projectPreflight } from './project-preflight.js';
+// Outbound authenticated relay. No inbound port, provider secret or desktop sharing.
+import { randomUUID, createHash } from 'node:crypto';
+import { hostname, homedir } from 'node:os';
+import { join } from 'node:path';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { currentCaller } from './request-context.js';
+import { currentProjectIdentity } from './project-identity.js';
+import { PlaytestHostedClient, redactEvidence } from './playtest-hosted.js';
+import { discoverEditorCapabilities, withEditorCapabilityLock } from './editor-capabilities.js';
+import { EpicMcpClient } from './epic-mcp-client.js';
+import { UnrealMcpClient } from './unreal-mcp-client.js';
+import { editorIdentity, assertFreshEditor, bindEditorProject, validateLiveNativeTool } from './editor-execution-guard.js';
+import { nativeInputSchema, schemaSha256 } from './epic-native-tools.js';
+
+const remoteClientCatalog = JSON.parse(readFileSync(new URL('./data/remote-client-catalog.json', import.meta.url), 'utf8'));
+const clientTools = { run_playtest: runPlaytest, playtest_status: playtestStatus, stop_playtest: stopPlaytest, review_scene: reviewScene, placement_probe: placementProbe, review_placement: reviewPlacement, project_preflight: projectPreflight, triage_project: async args => (await import('./playtest-tools.js')).triageProject(args) };
+let active, starting = false;
+const owner = () => currentCaller()?.uid || 'local-stdio';
+const pause = ms => new Promise(r => setTimeout(r, ms));
+const key = (set, tool) => `${set}\0${tool}`;
+const summary = r => r ? { state: r.state, project_id: r.scope.project_id, org_id: r.scope.org_id, machine_id: r.machine_id, engine: r.engine, catalog_sha256: r.catalog_sha256, tools: r.catalog.length, completed: r.completed, active_call: r.activeCall || null, error: r.error, stop_requested: r.stop } : { state: 'stopped' };
+
+export function editorRelayStatus() { if (active && active.owner !== owner()) throw new Error('relay_caller_mismatch'); return summary(active); }
+export function stopEditorRelay() { if (active && active.owner !== owner()) throw new Error('relay_caller_mismatch'); if (active) active.stop = true; return summary(active); }
+
+export function relayCatalog(discovery) {
+  if (!discovery?.ok || discovery.catalog?.truncated) throw new Error('complete_live_editor_catalog_required');
+  const catalog = [];
+  for (const set of discovery.catalog.toolsets || []) {
+    if (!set.described) throw new Error('complete_live_editor_schemas_required');
+    for (const tool of set.tools || []) {
+      const name = tool.name.startsWith(`${set.name}.`) ? tool.name.slice(set.name.length + 1) : tool.name;
+      if (!tool.inputSchema || tool.inputSchema.type !== 'object') throw new Error('native_tool_input_schema_required');
+      catalog.push({ toolset: set.name, tool: name, inputSchema: tool.inputSchema });
+    }
+  }
+  if (!catalog.length || catalog.length > 2048 || new Set(catalog.map(t => key(t.toolset,t.tool))).size !== catalog.length) throw new Error('invalid_editor_relay_catalog');
+  return catalog;
+}
+
+export async function startEditorRelay(args = {}, deps = {}) {
+  if (starting || active?.state === 'running') throw new Error('editor_relay_already_running');
+  if (!args.project_id) throw new Error('project_id_required');
+  starting = true;
+  try {
+    const engine = args.engine || 'uefn';
+    if (!['uefn','unreal'].includes(engine)) throw new Error('invalid_editor_engine');
+    const client = deps.client || new (engine === 'uefn' ? EpicMcpClient : UnrealMcpClient)({ url: args.url, timeoutMs: 120000 });
+    const discovery = await (deps.discover || discoverEditorCapabilities)({ engine, url: client.url, refresh: true, maxToolsets: 64 }, { clientFactory: () => client });
+    const nativeCatalog = relayCatalog(discovery);
+    const catalog = [...nativeCatalog, ...remoteClientCatalog.tools.map(tool => ({ toolset: 'UEFNMCP.Client', tool: tool.name, inputSchema: tool.inputSchema }))];
+    const machine_id = args.machine_id || hostname();
+    if (!/^[A-Za-z0-9_.:-]{1,128}$/.test(machine_id)) throw new Error('invalid_machine_id');
+    const hosted = deps.hosted || new PlaytestHostedClient();
+    await client.connect();
+    const identity = editorIdentity(client);
+    if (editorIdentity({ ...discovery.identity }) !== identity) throw new Error('editor_instance_changed_during_registration');
+    const scope = await bindEditorProject(client, hosted, args);
+    const session_nonce = randomUUID();
+    const registered = await hosted.call('editor_relay_register', { ...scope, machine_id, session_nonce, catalog });
+    const r = { scope, hosted, client, identity, engine, catalog, machine_id, session_nonce, catalog_sha256: registered.catalog_sha256, owner: owner(), state: 'running', completed: 0, stop: false, allowed: new Set(catalog.map(t => key(t.toolset,t.tool))) };
+    active = r;
+    r.task = runRelay(r, deps).catch(error => { r.state = 'failed'; r.error = redactEvidence(error.message); });
+    return summary(r);
+  } finally { starting = false; }
+}
+
+async function runRelay(r, deps) {
+  const scope = { ...r.scope, machine_id: r.machine_id, session_nonce: r.session_nonce };
+  while (!r.stop) {
+    const polled = await r.hosted.call('editor_relay_poll', scope);
+    const command = polled.command;
+    if (!command) { await (deps.pause || pause)(1500); continue; }
+    r.activeCall = command.call_id;
+    let status = 'error', result, heartbeat, dispatched = false;
+    try {
+      if (r.stop) throw new Error('connector_stopped_before_dispatch');
+      if (!r.allowed.has(key(command.toolset,command.tool)) || command.catalog_sha256 !== r.catalog_sha256) throw new Error('live_catalog_mismatch');
+      if (!command.arguments || typeof command.arguments !== 'object' || Array.isArray(command.arguments)) throw new Error('invalid_native_arguments');
+      const registered = r.catalog.find(tool => key(tool.toolset, tool.tool) === key(command.toolset, command.tool));
+      if (schemaSha256(registered.inputSchema) !== command.schema_sha256) throw new Error('native_capability_schema_changed');
+      // Heartbeat never claims work while a bounded editor call is in progress.
+      heartbeat = setInterval(() => { void r.hosted.call('editor_relay_poll', { ...scope, heartbeat_only: true }).catch(() => { r.stop = true; }); }, 20000);
+      let raw;
+      if (command.toolset === 'UEFNMCP.Client') {
+        await withEditorCapabilityLock(r.client.url, () => assertFreshEditor(r.client, r.identity));
+        nativeInputSchema(registered.inputSchema).parse(command.arguments);
+        if (r.stop) throw new Error('connector_stopped_before_dispatch');
+        const fn = (deps.clientTools || clientTools)[command.tool];
+        if (!fn) throw new Error('unsupported_client_tool');
+        dispatched = true;
+        raw = await fn({ ...command.arguments, ...r.scope });
+      } else raw = await withEditorCapabilityLock(r.client.url, async () => {
+        await assertFreshEditor(r.client, r.identity);
+        await validateLiveNativeTool(r.client, command, registered.inputSchema);
+        if (r.stop) throw new Error('connector_stopped_before_dispatch');
+        dispatched = true;
+        return r.client.request('tools/call', { name: 'call_tool', arguments: { toolset_name: command.toolset, tool_name: command.tool, arguments: command.arguments } });
+      });
+      status = raw?.isError ? 'error' : 'completed';
+      result = redactEvidence(raw);
+      const bytes = Buffer.from(JSON.stringify(result));
+      if (bytes.length > 8 * 1024 * 1024) {
+        const dir = join(process.env.UEFN_PLAYTEST_STATE_DIR || join(homedir(), '.uefn-mcp'), 'relay-results');
+        if (!/^[A-Za-z0-9_-]{1,128}$/.test(command.call_id)) throw new Error('invalid_call_id');
+        await mkdir(dir, { recursive: true });
+        const path = join(dir, `${command.call_id}.json`); await writeFile(path, bytes, { mode: 0o600 });
+        result = { result_retained_locally: true, path, bytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex'), note: 'Native reply exceeded hosted result cap; do not replay the operation.' };
+      }
+    } catch (error) {
+      // A transport error may follow a successful native mutation. Preserve that ambiguity.
+      status = dispatched ? 'uncertain' : 'error'; result = { error: redactEvidence(error.message), automatic_retry_allowed: false };
+      r.stop = true; // Identity/schema/connection changes require a new explicit registration.
+    } finally { if (heartbeat) clearInterval(heartbeat); }
+    // Completion transport is also single attempt. Server retains the running claim if this fails.
+    await r.hosted.call('editor_relay_complete', { ...scope, call_id: command.call_id, dispatch_token: command.dispatch_token, status, result });
+    r.completed++; r.activeCall = null;
+  }
+  r.state = 'stopped';
+}
+
+export async function autoStartEditorRelay() {
+  if (process.env.UEFN_HOSTED_EDITOR_RELAY === '0') return { state: 'disabled' };
+  const identity = currentProjectIdentity();
+  const project_id = process.env.UEFN_HOSTED_PROJECT_ID || identity?.uefn_project_id || identity?.island_code;
+  if (!project_id) return { state: 'disabled', reason: 'no_project_identity' };
+  return startEditorRelay({ project_id, org_id: process.env.UEFN_HOSTED_ORG_ID, machine_id: process.env.UEFN_HOSTED_MACHINE_ID || hostname() });
+}

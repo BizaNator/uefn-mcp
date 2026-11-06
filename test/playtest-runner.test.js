@@ -1,0 +1,263 @@
+import test, { before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, mkdir, rm, writeFile, appendFile, readFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { randomUUID, createHash } from 'node:crypto';
+import { runPlaytest, playtestStatus, stopPlaytest } from '../src/playtest-runner.js';
+import { runWithCaller } from '../src/request-context.js';
+
+const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAARgAAAEYAQAAAACv9dQhAAAATklEQVR42u3ZoQ3AMAADwU8X6f47RkpJigqKI52pD5l6rH5zxTAMwzAMwzBMVWtnfpr7rWzIMAzDMAzDMAzDMMzpZvgQGYZhGIZhGKaqB4heFTaRz7VhAAAAAElFTkSuQmCC', 'base64');
+let directory, previousDirectory;
+before(async () => { directory = await mkdtemp(join(tmpdir(), 'jev-runner-')); previousDirectory = process.env.UEFN_PLAYTEST_STATE_DIR; process.env.UEFN_PLAYTEST_STATE_DIR = directory; });
+after(async () => { if (previousDirectory === undefined) delete process.env.UEFN_PLAYTEST_STATE_DIR; else process.env.UEFN_PLAYTEST_STATE_DIR = previousDirectory; await rm(directory, { recursive: true, force: true }); });
+const limits = { max_steps: 2, max_seconds: 2, settle_ms: 0 };
+function frame(captured_at = new Date().toISOString()) {
+  return { image: png, mimeType: 'image/png', out: { ok: true, source: 'fortnite', captured_at, width: 280, height: 280, sha256: createHash('sha256').update(png).digest('hex'), shot: 'fixture-shot', window: { hwnd: '42', pid: 99, process_started: 'fixture-start' } } };
+}
+function harness({ present = true, beforeCapture, capturedAt, judge, id = `fixture-${randomUUID()}`, beforeStop, beforeUpload, replayed = false } = {}) {
+  const calls = [], inputs = [], uploads = [], ordering = [];
+  let revision = 0;
+  const hosted = {
+    call: async (name, args) => {
+      calls.push({ name, args });
+      if (name === 'playtest_run_create') return { run: { run_id: id, lifecycle: 'queued', revision }, replayed };
+      if (name === 'playtest_run_get') return { run: { run_id: id, lifecycle: 'running', revision } };
+      if (name === 'playtest_run_update') { assert.equal(args.expected_revision, revision, 'hosted optimistic revision'); return { run: { revision: ++revision } }; }
+      if (name === 'playtest_run_stop') { const stoppedRevision = ++revision; await beforeStop?.(); return { run: { revision: stoppedRevision, stop_requested: true } }; }
+      if (name === 'visual_review') {
+        // Cross-boundary contract: TypeSafe Box has no `image` field and the
+        // hosted reviewer requires a named companion Noul before inference.
+        for (const [qid, q] of Object.entries(args.questions || {})) if (q.type === 'box') {
+          assert.equal(Object.hasOwn(q, 'image'), false, 'Box must identify its image through instructions');
+          assert.equal(args.questions[args.box_gates?.[qid]?.presence]?.type, 'noul', 'Box requires hosted companion gate');
+        }
+        if (judge) return judge(args);
+        return { status: 'reviewed', model: 'jev-1.14.0', observations: [], answers: Object.fromEntries(Object.entries(args.questions || {}).map(([qid, q]) => [qid, q.type === 'box' ? { type: 'box', box: { top: .2, bottom: .4, left: .1, right: .3 }, confidence: null } : { type: 'noul', noul: qid.startsWith('runner_') ? .01 : present ? .95 : .05 }])) };
+      }
+      return { status: 'ok' };
+    },
+    upload: async (_scope, upload) => { ordering.push('upload'); await beforeUpload?.(upload); uploads.push(upload); return { revision: ++revision, evidence: { id: `evidence-${uploads.length}`, bytes: upload.bytes.length, kind: upload.kind } }; },
+  };
+  const deps = { hosted, evidence: { resolve: () => null }, capture: async () => { await beforeCapture?.(); return frame(capturedAt); }, bridge: async request => {
+    if (request.cmd === 'ping') return { capabilities: { window_input: true } };
+    ordering.push('input'); inputs.push(request); return { ok: true, window: request.window };
+  } };
+  return { id, calls, inputs, uploads, ordering, deps };
+}
+async function completed(run_id) {
+  for (let i = 0; i < 400; i++) {
+    const state = await playtestStatus({ run_id });
+    if (state.state !== 'running') return state;
+    await new Promise(resolve => setTimeout(resolve, 5));
+  }
+  throw new Error('test runner did not terminate');
+}
+
+test('observation run records evidence and OBSERVED without touching input', async () => {
+  const h = harness();
+  await runPlaytest({ project_id: 'fixture-project', mode: 'observe', limits: { ...limits, max_steps: 1 }, report: false }, h.deps);
+  const result = await completed(h.id);
+  assert.equal(result.outcome, 'OBSERVED');
+  assert.equal(h.inputs.length, 0);
+  assert.equal(h.calls.filter(c => c.name === 'visual_review').length, 1);
+  assert.ok(h.uploads.length >= 1);
+});
+
+test('interaction crosses the hosted Box contract then emits one scoped input', async () => {
+  const h = harness();
+  await runPlaytest({ project_id: 'fixture-project', mode: 'control', scenario: 'interact', target: 'door control', limits, report: false }, h.deps);
+  const result = await completed(h.id);
+  assert.equal(result.outcome, 'OBSERVED');
+  assert.equal(h.inputs.length, 1);
+  assert.equal(h.inputs[0].cmd, 'window_input');
+  assert.equal(h.inputs[0].shot, 'fixture-shot');
+  assert.deepEqual(h.inputs[0].action, { type: 'click', x: 56, y: 84 });
+});
+
+test('missing target cannot trigger a click despite a returned Box', async () => {
+  const h = harness({ present: false });
+  await runPlaytest({ project_id: 'fixture-project', mode: 'control', scenario: 'interact', limits, report: false }, h.deps);
+  const result = await completed(h.id);
+  assert.equal(result.outcome, 'CONTROLLER_REVIEW');
+  assert.equal(h.inputs.length, 0);
+});
+
+test('PASS requires a new deterministic log witness, not a historical matching line', async () => {
+  const log = join(directory, 'mission.log');
+  await writeFile(log, 'MISSION_DONE\n');
+  const scenario = { name: 'Mission witness', initial: 'verify', states: { verify: {
+    questions: { done: { type: 'noul', instructions: 'Is the mission complete in @image:frame?' } },
+    rules: [{ when: { question: 'done', gte: .8 }, outcome: 'PASS', witness: { kind: 'log_contains', path: log, text: 'MISSION_DONE' } }],
+  } } };
+  const old = harness();
+  await runPlaytest({ project_id: 'fixture-project', scenario, limits, report: false }, old.deps);
+  assert.equal((await completed(old.id)).outcome, 'NOT_WITNESSED');
+  const fresh = harness({ beforeCapture: () => appendFile(log, 'MISSION_DONE\n') });
+  await runPlaytest({ project_id: 'fixture-project', scenario, limits, report: false }, fresh.deps);
+  assert.equal((await completed(fresh.id)).outcome, 'PASS');
+  const terminal = fresh.calls.filter(c => c.name === 'playtest_run_update').at(-1).args.event.events.find(e => e.type === 'terminal');
+  assert.equal(terminal.witness.verified, true);
+  assert.ok(terminal.witness.start_offset > 0);
+});
+
+test('stale capture stops before paid judgment or input', async () => {
+  const h = harness({ capturedAt: new Date(Date.now() - 10_000).toISOString() });
+  await runPlaytest({ project_id: 'fixture-project', mode: 'control', scenario: 'interact', limits, report: false }, h.deps);
+  const result = await completed(h.id);
+  assert.equal(result.outcome, 'ERROR');
+  assert.match(result.reason, /stale_capture/);
+  assert.equal(h.calls.filter(c => c.name === 'visual_review').length, 0);
+  assert.equal(h.inputs.length, 0);
+});
+
+test('local stop during judgment prevents the pending action', async () => {
+  let release, entered;
+  const judging = new Promise(resolve => { entered = resolve; });
+  const pending = new Promise(resolve => { release = resolve; });
+  const h = harness({ judge: async () => { entered(); await pending; return { status: 'reviewed', answers: { available: { type: 'noul', noul: .99 }, button: { type: 'box', box: { top: .1, bottom: .3, left: .1, right: .3 } } } }; } });
+  await runPlaytest({ project_id: 'fixture-project', mode: 'control', scenario: 'interact', limits, report: false }, h.deps);
+  await Promise.race([judging, new Promise((_, reject) => setTimeout(() => reject(new Error('judgment not reached')), 1000))]);
+  await stopPlaytest({ run_id: h.id }); release();
+  assert.equal((await completed(h.id)).outcome, 'STOPPED');
+  assert.equal(h.inputs.length, 0);
+});
+
+test('LAN member cannot read or stop another member run', async () => {
+  const h = harness();
+  await runWithCaller({ uid: 'member-a', token: 'inert-a' }, async () => {
+    await runPlaytest({ project_id: 'fixture-project', limits: { ...limits, max_steps: 1 }, report: false }, h.deps);
+    await completed(h.id);
+  });
+  await runWithCaller({ uid: 'member-b', token: 'inert-b' }, async () => {
+    await assert.rejects(playtestStatus({ run_id: h.id }), /caller_mismatch/);
+    await assert.rejects(stopPlaytest({ run_id: h.id }), /caller_mismatch/);
+  });
+  assert.equal(h.calls.filter(c => c.name === 'playtest_run_stop').length, 0);
+});
+
+
+test('slow stop reply is reconciled before the terminal update', async () => {
+  let releaseJudge, enteredJudge, releaseStop, enteredStop;
+  const judging = new Promise(resolve => { enteredJudge = resolve; });
+  const judgePending = new Promise(resolve => { releaseJudge = resolve; });
+  const stopping = new Promise(resolve => { enteredStop = resolve; });
+  const stopPending = new Promise(resolve => { releaseStop = resolve; });
+  const h = harness({ beforeStop: async () => { enteredStop(); await stopPending; }, judge: async () => {
+    enteredJudge(); await judgePending; return { status: 'reviewed', answers: {} };
+  } });
+  await runPlaytest({ project_id: 'fixture-project', mode: 'control', scenario: 'interact', limits, collect_logs: false, report: false }, h.deps);
+  await judging;
+  const stop = stopPlaytest({ run_id: h.id }); await stopping; releaseJudge();
+  await new Promise(resolve => setTimeout(resolve, 20)); releaseStop(); await stop;
+  const result = await completed(h.id);
+  assert.equal(result.outcome, 'STOPPED');
+  assert.equal(result.sync_error, undefined);
+  assert.equal(h.calls.filter(c => c.name === 'playtest_run_update').at(-1).args.lifecycle, 'stopped');
+});
+
+test('a queued hosted run with a persisted local execution cannot replay after restart', async () => {
+  const h = harness();
+  await mkdir(join(directory, h.id));
+  await writeFile(join(directory, h.id, 'run.json'), JSON.stringify({ owner: 'local-stdio', run_id: h.id, state: 'running', scope: { project_id: 'fixture-project' } }));
+  const result = await runPlaytest({ project_id: 'fixture-project', limits, collect_logs: false }, h.deps);
+  assert.equal(result.local_execution, 'not_replayed');
+  assert.equal(result.outcome, 'NOT_WITNESSED');
+  assert.equal(h.calls.filter(c => c.name === 'visual_review').length, 0);
+  assert.equal(h.calls.filter(c => c.name === 'playtest_run_update').length, 0);
+});
+
+test('hosted replay without local history never starts queued execution', async () => {
+  const h = harness({ replayed: true });
+  const result = await runPlaytest({ project_id: 'fixture-project', limits, collect_logs: false }, h.deps);
+  assert.equal(result.local_execution, 'not_replayed');
+  assert.equal(h.calls.filter(c => c.name === 'playtest_run_update').length, 0);
+});
+
+test('first screenshot upload happens after the frame action', async () => {
+  const h = harness();
+  await runPlaytest({ project_id: 'fixture-project', mode: 'control', scenario: 'interact', limits, collect_logs: false, report: false }, h.deps);
+  await completed(h.id);
+  assert.equal(h.ordering[0], 'input');
+});
+
+test('terminal error preserves its frame and error artifact before requesting report', async () => {
+  const h = harness({ judge: async () => { throw new Error('judge unavailable Bearer inert-sensitive-value'); } });
+  await runPlaytest({ project_id: 'fixture-project', limits, collect_logs: false }, h.deps);
+  const result = await completed(h.id);
+  assert.equal(result.outcome, 'ERROR');
+  assert.ok(h.uploads.some(x => x.kind === 'screenshot'));
+  const error = h.uploads.find(x => x.filename === 'runner-error.json');
+  assert.ok(error);
+  assert.doesNotMatch(error.bytes.toString(), /inert-sensitive-value/);
+  assert.equal(h.calls.filter(c => c.name === 'playtest_report_generate').length, 1);
+  assert.equal(JSON.parse(await readFile(join(directory, h.id, 'run.json'), 'utf8')).state, 'failed');
+});
+
+test('large judgments remain local while hosted batches and complete metadata stay bounded', async () => {
+  const h = harness({ judge: async () => ({ status: 'reviewed', model: 'fixture', answers: { runner_login: { type: 'noul', noul: .01 }, runner_disconnect: { type: 'noul', noul: .01 } }, observations: [{ detail: 'x'.repeat(50000) }] }) });
+  await runPlaytest({ project_id: 'fixture-project', limits: { max_steps: 60, max_seconds: 10, settle_ms: 0 }, collect_logs: false, report: false }, h.deps);
+  const result = await completed(h.id);
+  assert.equal(result.outcome, 'OBSERVED');
+  const updates = h.calls.filter(c => c.name === 'playtest_run_update');
+  for (const update of updates) assert.ok(Buffer.byteLength(JSON.stringify(update.args)) < 36000);
+  assert.ok(Buffer.byteLength(JSON.stringify(updates)) < 90000);
+  assert.ok((await readFile(join(directory, h.id, '0001-observation.json'), 'utf8')).length > 50000);
+  assert.ok(result.evidence.length <= 40);
+});
+
+test('oversized definitions, metadata, attachments and step limits fail before hosted create', async () => {
+  const scenario = { name: 'large', initial: 'check', states: { check: { questions: { q: { type: 'noul', instructions: 'x'.repeat(17000) } }, rules: [{ outcome: 'OBSERVED' }] } } };
+  for (const args of [{ scenario }, { metadata: { huge: 'x'.repeat(25000) } }, { attachments: Array.from({ length: 17 }, () => ({ path: '/fixture.log' })) }, { limits: { max_steps: 501 } }]) {
+    const h = harness();
+    await assert.rejects(runPlaytest({ project_id: 'fixture-project', collect_logs: false, ...args }, h.deps));
+    assert.equal(h.calls.length, 0);
+  }
+});
+
+test('execution claim prevents replay even when process died before writing run.json', async () => {
+  const h = harness();
+  await mkdir(join(directory, h.id));
+  await writeFile(join(directory, h.id, 'execution-claim.json'), JSON.stringify({ owner: 'local-stdio', scope: { project_id: 'fixture-project' } }));
+  const result = await runPlaytest({ project_id: 'fixture-project', limits, collect_logs: false }, h.deps);
+  assert.equal(result.local_execution, 'not_replayed');
+  assert.equal(result.outcome, 'NOT_WITNESSED');
+  assert.equal(h.calls.filter(c => c.name === 'playtest_run_update').length, 0);
+});
+
+test('error finalization collects fresh logs and attachments exactly once before report', async () => {
+  const log = join(directory, `fresh-${randomUUID()}.log`), attachment = join(directory, `perf-${randomUUID()}.json`);
+  await writeFile(log, 'historic\n'); await writeFile(attachment, '{"memory_mb":123}');
+  const h = harness({ beforeCapture: () => appendFile(log, 'fresh\n'), judge: async () => { throw new Error('fixture judgment error'); } });
+  h.deps.evidence.resolve = source => source === 'client' ? { path: log } : null;
+  await runPlaytest({ project_id: 'fixture-project', limits, attachments: [{ path: attachment, kind: 'memory' }] }, h.deps);
+  const result = await completed(h.id);
+  const logs = h.uploads.filter(u => u.filename === 'client-run-log.json');
+  assert.equal(logs.length, 1); assert.equal(JSON.parse(logs[0].bytes).text, 'fresh\n');
+  assert.equal(h.uploads.filter(u => u.kind === 'memory').length, 1);
+  assert.equal(new Set(result.evidence.map(e => e.id)).size, result.evidence.length);
+  const terminal = h.calls.filter(c => c.name === 'playtest_run_update').at(-1);
+  assert.equal(terminal.args.lifecycle, 'failed');
+  assert.equal(terminal.args.event.evidence_manifest.find(e => e.source === 'client').status, 'COLLECTED');
+  assert.equal(h.calls.at(-1).name, 'playtest_report_generate');
+});
+
+test('attachments cannot override the run scope through direct calls', async () => {
+  const h = harness();
+  await assert.rejects(runPlaytest({ project_id: 'fixture-project', attachments: [{ path: '/fixture.log', project_id: 'other-project' }] }, h.deps), /invalid_playtest_attachments/);
+  assert.equal(h.calls.length, 0);
+});
+
+test('simultaneous control starts cannot both acquire the local input lane', async () => {
+  let entered, release;
+  const pinging = new Promise(resolve => { entered = resolve; });
+  const pending = new Promise(resolve => { release = resolve; });
+  const first = harness(), second = harness();
+  const bridge = first.deps.bridge;
+  first.deps.bridge = async request => { if (request.cmd === 'ping') { entered(); await pending; } return bridge(request); };
+  const start = runPlaytest({ project_id: 'fixture-project', mode: 'control', scenario: 'interact', limits, collect_logs: false, report: false }, first.deps);
+  await pinging;
+  try { await assert.rejects(runPlaytest({ project_id: 'fixture-project', mode: 'control', scenario: 'interact', limits, collect_logs: false, report: false }, second.deps), /local_input_runner_already_active/); }
+  finally { release(); await start; await completed(first.id); }
+  assert.equal(second.calls.length, 0);
+});

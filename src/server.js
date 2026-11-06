@@ -1,3 +1,6 @@
+import { createEditorNativeToolManager } from './epic-native-tools.js';
+import { registerPlaytestClientTools } from './playtest-tools.js';
+import { withEditorCapabilityLock, invalidateEditorCapabilities } from './editor-capabilities.js';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { getVerseErrors, getBuildStatus, getRuntimeErrors, getSessionDiagnostics } from './log-parser.js';
@@ -245,13 +248,36 @@ part of the authenticated LAN session (no unauthenticated path): action=list,
 then action=call. Offline schema lookup without the editor is
 get_epic_tool_catalog (a bundled snapshot, not live availability; access_mode
 is not a permission). Use uefn-mcp for Python, compile, place/select, playtest
-and computer use; use Epic for what only it exposes. Playbook:
+and computer use; discover_editor_capabilities returns current PCG, animation, Sequencer, profiling and Python schemas, and refresh_editor_tools exposes native tools directly. Read current schemas before choosing equivalent tools. Playbook:
 get_skill('epic-valkyrie-mcp').
 UNREAL ENGINE: if Unreal Editor 5.8+ runs on the same PC with the Unreal MCP
 plugin, call_unreal_mcp relays to it the same way (loopback only, same LAN
 auth; default http://127.0.0.1:8011/mcp, Epic's default 8000; set
 UEFN_UNREAL_MCP_URL or UEFN_UNREAL_PROJECT_PATH). Playbook:
 get_skill('epic-unreal-mcp').
+
+AUTOMATIC AUTHORING: prefer author_verse for grounded Scene Graph-first source
+with automatic KB/project skills/rules, API verification and cloud compile/repair.
+Use build_scene_graph for an explicit bounded entity spec plus source checks
+and native property readbacks. Native BuildAll/validator remain separate.
+HOSTED EDITOR RELAY: project-scoped clients connect outbound automatically when
+project identity is configured (UEFN_HOSTED_EDITOR_RELAY=0 disables it).
+start_editor_relay/status/stop expose its state. Hosted epic_* tools address an
+explicit project and machine; a transport reply is not native completion proof.
+
+JEV PLAYTESTS: enable_toolset('playtest') for review_scene, run_playtest,
+playtest_status, stop_playtest, upload_playtest_evidence and triage_project.
+Jev makes typed judgments; local code executes one bounded action. A hosted
+Sol model writes the report later. No provider keys belong on callers.
+Playtests never reserve the whole editor or freeze edits. Input briefly uses
+one verified foreground window; editor API changes can continue. Preserve
+pending work during recovery and record reload/revision changes as evidence.
+Authorized scenarios may leave/join parties or normally close the game without
+another permission question. Never sign in or guess an unseen target.
+For new PCG, animation, cinematic, Blender/import or profiling work, call
+ discover_editor_capabilities with that intent and use its exact live schemas.
+Run project_preflight for the compact source/build/reference picture; then
+triage_project for evidence relevance, not an invented diagnosis.
 
 EDITOR DIALOGS: a modal (Custom Material Detected, Save Content, Verse Build /
 Validation Errors, Make Assets Private) blocks the game thread, so relay calls
@@ -1383,9 +1409,10 @@ server.tool(
         return { content: [{ type: 'text', text: JSON.stringify(body, null, 2) }] };
       }
       const callArgs = name === 'call_tool' ? normalizeCallToolArgs(args || {}) : (args || {});
-      const result = action === 'list'
-        ? await epic.request('tools/list', {})
-        : await epic.request('tools/call', { name, arguments: callArgs });
+      const result = await withEditorCapabilityLock(epic.url, () => action === 'list'
+        ? epic.request('tools/list', {})
+        : epic.request('tools/call', { name, arguments: callArgs }));
+      if (result?.isError) invalidateEditorCapabilities(epic.url);
       if (action === 'call' && result && Array.isArray(result.content)) {
         return { content: result.content, isError: Boolean(result.isError) };
       }
@@ -1414,9 +1441,10 @@ server.tool(
     try {
       const ue = new UnrealMcpClient({ url: unreal_url });
       if (action === 'call' && !name) throw new Error('name is required for action=call');
-      const result = action === 'list'
-        ? await ue.request('tools/list', {})
-        : await ue.request('tools/call', { name, arguments: args || {} });
+      const result = await withEditorCapabilityLock(ue.url, () => action === 'list'
+        ? ue.request('tools/list', {})
+        : ue.request('tools/call', { name, arguments: args || {} }));
+      if (result?.isError) invalidateEditorCapabilities(ue.url);
       if (action === 'call' && result && Array.isArray(result.content)) {
         return { content: result.content, isError: Boolean(result.isError) };
       }
@@ -2341,6 +2369,7 @@ server.tool(
 );
 
 // Verse graph (graph toolset, off by default). Local parser + SQLite; no upload.
+registerPlaytestClientTools(server);
 registerVerseGraphTools(server, {
   runEditor: (code) => runEditorPython(code, { timeoutMs: 60_000 }),
 });
@@ -2387,6 +2416,12 @@ server.tool(
   }
 );
 
+const nativeTools = createEditorNativeToolManager(server);
 applyToolsetVisibility(server, options);
+const initialized = server.server.oninitialized;
+server.server.oninitialized = () => {
+  initialized?.();
+  if (options.nativeDiscovery !== false && process.env.UEFN_EPIC_AUTO_DISCOVERY !== '0') void nativeTools.start();
+};
 return server;
 }

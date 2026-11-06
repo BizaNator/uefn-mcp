@@ -202,6 +202,9 @@ export class EpicMcpClient {
     // 43.00: Epic's server can return shared guidance in initialize.instructions.
     this.instructions = typeof rpc?.result?.instructions === 'string' ? rpc.result.instructions : '';
     this.serverInfo = rpc?.result?.serverInfo || null;
+    this.protocolVersion = rpc?.result?.protocolVersion || null;
+    this.serverMeta = rpc?.result?._meta || null;
+    this.instance = this.serverMeta?.['com.epicgames.unrealengine/instance'] || null;
     try {
       await this._post({ jsonrpc: '2.0', method: 'notifications/initialized' });
     } catch { /* best-effort notification */ }
