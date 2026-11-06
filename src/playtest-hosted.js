@@ -1,0 +1,90 @@
+// One authenticated MCP session per run. No provider keys, no automatic replay.
+import { createHash } from 'node:crypto';
+import { readFile, stat } from 'node:fs/promises';
+import { basename, extname } from 'node:path';
+import { MCP_ACCEPT, MCP_PROTOCOL_VERSION, parseMcpHttpBody, pickJsonRpcResponse, resolveHostedAccessToken, resolveHostedMcpUrl } from './hosted-mcp-client.js';
+
+export function redactEvidence(value) {
+  if (typeof value === 'string') return value
+    .replace(/\bBearer\s+[^\s"'<>]+/gi, 'Bearer [REDACTED]')
+    .replace(/\b(?:uefn_sk_|sk-proj-|sk-)[A-Za-z0-9_-]{12,}/g, '[REDACTED]')
+    .replace(/((?:api[_-]?key|access[_-]?token|refresh[_-]?token|token|password|authorization|cookie|secret)\s*[=:]\s*)[^\s,;]+/gi, '$1[REDACTED]');
+  if (Array.isArray(value)) return value.map(redactEvidence);
+  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, /^(?:.*[_-])?(?:token|password|secret|authorization|cookie|api[_-]?key)$/i.test(k) ? '[REDACTED]' : redactEvidence(v)]));
+  return value;
+}
+
+export function unwrapHostedResult(result) {
+  if (result?.isError || result?.ok === false) throw new Error(`hosted_tool_failed: ${JSON.stringify(redactEvidence(result.error || result.content || result)).slice(0, 500)}`);
+  let data = result?.structuredContent;
+  if (!data) {
+    const text = result?.content?.find(x => x.type === 'text')?.text;
+    if (text) { try { data = JSON.parse(text); } catch { throw new Error('hosted_response_not_json'); } }
+  }
+  data ??= result;
+  if (data?.error) throw new Error(`hosted_tool_failed: ${JSON.stringify(redactEvidence(data.error)).slice(0, 500)}`);
+  return data?.result ?? data;
+}
+
+export class PlaytestHostedClient {
+  #token;
+  constructor({ url, fetchImpl = globalThis.fetch, auth = resolveHostedAccessToken, timeoutMs = 30_000 } = {}) {
+    this.url = resolveHostedMcpUrl(url); this.fetch = fetchImpl; this.auth = auth; this.timeoutMs = timeoutMs;
+    this.session = undefined; this.protocol = MCP_PROTOCOL_VERSION; this.id = 1; this.ready = false;
+  }
+  async #post(message) {
+    const response = await this.fetch(this.url, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(this.timeoutMs),
+      headers: { Authorization: `Bearer ${this.#token}`, 'Content-Type': 'application/json', Accept: MCP_ACCEPT,
+        'MCP-Protocol-Version': this.protocol, ...(this.session ? { 'Mcp-Session-Id': this.session } : {}) }, body: JSON.stringify(message) });
+    if (!response.ok) throw new Error(`hosted_http_${response.status}`);
+    this.session = response.headers.get('mcp-session-id') || this.session;
+    if (message.id === undefined) { await response.body?.cancel(); return null; }
+    const parsed = parseMcpHttpBody(await response.text(), response.headers.get('content-type') || '');
+    const rpc = pickJsonRpcResponse(parsed, message.id);
+    if (rpc?.error || !rpc || !Object.hasOwn(rpc, 'result')) throw new Error(`hosted_rpc_failed: ${JSON.stringify(redactEvidence(rpc?.error || 'missing_response')).slice(0, 300)}`);
+    return rpc.result;
+  }
+  async connect() {
+    if (this.ready) return;
+    const auth = await this.auth({ url: this.url });
+    if (!auth?.ok || !auth.token) throw new Error('hosted_authentication_required');
+    this.#token = auth.token;
+    const result = await this.#post({ jsonrpc: '2.0', id: this.id++, method: 'initialize', params: { protocolVersion: this.protocol, capabilities: {}, clientInfo: { name: 'uefn-mcp-playtest', version: '1.0.0' } } });
+    this.protocol = result.protocolVersion || this.protocol;
+    await this.#post({ jsonrpc: '2.0', method: 'notifications/initialized' });
+    this.ready = true;
+  }
+  async call(name, args) {
+    await this.connect();
+    return unwrapHostedResult(await this.#post({ jsonrpc: '2.0', id: this.id++, method: 'tools/call', params: { name, arguments: args } }));
+  }
+  async upload(scope, { bytes, filename, kind = 'screenshot', contentType = 'application/octet-stream' }) {
+    await this.connect();
+    if (!Buffer.isBuffer(bytes) || !bytes.length || bytes.length > 16 * 1024 * 1024) throw new Error('evidence_size_invalid');
+    const sha256 = createHash('sha256').update(bytes).digest('hex');
+    const url = new URL('/mcp-api/playtests/evidence', this.url);
+    for (const [k, v] of Object.entries({ ...scope, filename: basename(filename), kind, sha256 })) if (v !== undefined) url.searchParams.set(k, String(v));
+    const res = await this.fetch(url, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(this.timeoutMs),
+      headers: { Authorization: `Bearer ${this.#token}`, 'Content-Type': contentType }, body: bytes });
+    if (!res.ok) throw new Error(`evidence_upload_http_${res.status}`);
+    const data = await res.json();
+    if (data.error) throw new Error('evidence_upload_failed');
+    return data;
+  }
+}
+
+export async function uploadPlaytestEvidence({ project_id, org_id, run_id, client_id, path, kind = 'client_log' }, deps = {}) {
+  if (!path || /(^|[\\/])\.(?:env|ssh|aws|brainmon|typesafe)|(?:token|credential|secret|password)/i.test(path)) throw new Error('private_credential_path_refused');
+  const types = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.json': 'application/json', '.log': 'text/plain', '.txt': 'text/plain', '.csv': 'text/csv', '.utrace': 'application/octet-stream' };
+  const contentType = types[extname(path).toLowerCase()];
+  if (!contentType) throw new Error('unsupported_evidence_type');
+  const info = await (deps.stat || stat)(path);
+  if (!info.isFile() || info.size > 16 * 1024 * 1024) throw new Error('evidence_size_invalid');
+  let bytes = await (deps.readFile || readFile)(path);
+  if (contentType.startsWith('text/') || contentType === 'application/json') {
+    if (contentType === 'application/json') bytes = Buffer.from(JSON.stringify(redactEvidence(JSON.parse(bytes.toString('utf8')))));
+    else bytes = Buffer.from(redactEvidence(bytes.toString('utf8')));
+    if (bytes.length > 256 * 1024) throw new Error('text_evidence_exceeds_256k');
+  }
+  return (deps.hosted || new PlaytestHostedClient()).upload({ project_id, org_id, run_id, client_id }, { bytes, filename: basename(path), kind, contentType });
+}

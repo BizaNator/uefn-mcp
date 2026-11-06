@@ -1,3 +1,6 @@
+import { createEditorNativeToolManager } from './epic-native-tools.js';
+import { registerPlaytestClientTools } from './playtest-tools.js';
+import { withEditorCapabilityLock, invalidateEditorCapabilities } from './editor-capabilities.js';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { getVerseErrors, getBuildStatus, getRuntimeErrors, getSessionDiagnostics } from './log-parser.js';
@@ -222,13 +225,13 @@ inventing Python or assuming a tool is missing. enable_toolset(id) uses the
 MCP SDK RegisteredTool.enable() + tools/list_changed (real enable — not a
 catalog-only stub, not Epic empty-until-get_tools). get_toolset(id) returns
 names + descriptions without enabling. Groups: verse, scene, skeletal, ui,
-digests, hosted, epic-peer, concept, p4, session, fab, performance, materials, audio, epic-update, graph. Hosted worker toolsets are out of
+digests, hosted, epic-peer, concept, p4, session, fab, performance, materials, audio, epic-update, graph, playtest. Hosted worker toolsets are out of
 scope. UEFN_MCP_TOOLSETS=all restores the flat dump.
 
 TOOLSETS: by default core (now including run_editor_python, call_epic_mcp and call_unreal_mcp)
 plus verse, scene, session and ui are listed, locally and on LAN
 (http://<editor-pc>:8767/mcp) sessions. Python -> core run_editor_python /
-verse; edit or delete actors -> scene; playtest -> session; computer use
+verse; edit or delete actors -> scene; session logs and hotkeys -> session; scene review and bounded runs -> playtest; computer use
 (cu_*) -> ui. For any other group (audio, materials, fab, performance,
 epic-update, p4, ...) call list_toolsets then enable_toolset(id) BEFORE the
 task; enabled groups do not carry over to a new session. Codex is configured
@@ -245,13 +248,38 @@ part of the authenticated LAN session (no unauthenticated path): action=list,
 then action=call. Offline schema lookup without the editor is
 get_epic_tool_catalog (a bundled snapshot, not live availability; access_mode
 is not a permission). Use uefn-mcp for Python, compile, place/select, playtest
-and computer use; use Epic for what only it exposes. Playbook:
+and computer use; discover_editor_capabilities returns current PCG, animation, Sequencer, profiling and Python schemas, and refresh_editor_tools exposes native tools directly. Read current schemas before choosing equivalent tools. Playbook:
 get_skill('epic-valkyrie-mcp').
 UNREAL ENGINE: if Unreal Editor 5.8+ runs on the same PC with the Unreal MCP
 plugin, call_unreal_mcp relays to it the same way (loopback only, same LAN
 auth; default http://127.0.0.1:8011/mcp, Epic's default 8000; set
 UEFN_UNREAL_MCP_URL or UEFN_UNREAL_PROJECT_PATH). Playbook:
 get_skill('epic-unreal-mcp').
+
+AUTOMATIC AUTHORING: prefer author_verse for grounded Scene Graph-first source
+with automatic KB/project skills/rules, API verification and cloud compile/repair.
+Use build_scene_graph for an explicit bounded entity spec plus source checks
+and native property readbacks. Native BuildAll/validator remain separate.
+HOSTED EDITOR RELAY: project-scoped clients connect outbound automatically when
+project identity is configured (UEFN_HOSTED_EDITOR_RELAY=0 disables it).
+start_editor_relay/status/stop expose its state. Hosted epic_* tools address an
+explicit project and machine; a transport reply is not native completion proof.
+
+PLAYTESTING: enable_toolset('playtest') for playtest, review_scene,
+playtest_status, stop_playtest, upload_playtest_evidence and triage_project.
+run_playtest is a deprecated compatibility alias for playtest, using the same
+runner and schema. Observe/control choose whether bounded input is allowed.
+Scene checks guide local code; reports are generated afterward. No backend
+selection or provider keys are needed from callers.
+Playtests never reserve the whole editor or freeze edits. Input briefly uses
+one verified foreground window; editor API changes can continue. Preserve
+pending work during recovery and record reload/revision changes as evidence.
+Authorized scenarios may leave/join parties or normally close the game without
+another permission question. Never sign in or guess an unseen target.
+For new PCG, animation, cinematic, Blender/import or profiling work, call
+ discover_editor_capabilities with that intent and use its exact live schemas.
+Run project_preflight for the compact source/build/reference picture; then
+triage_project for evidence relevance, not an invented diagnosis.
 
 EDITOR DIALOGS: a modal (Custom Material Detected, Save Content, Verse Build /
 Validation Errors, Make Assets Private) blocks the game thread, so relay calls
@@ -278,7 +306,7 @@ same process (OAuth to https://uefnmcp.com/mcp). Do not add a second
 mcpServers entry for uefnmcp.com.
 Hosted playbooks (when list_skills / get_skill are on that same surface):
 call_hosted_mcp with tool list_skills or get_skill (ids match skills/ folder
-names: epic-valkyrie-mcp, uefn-verse-pitfalls, uefn-level-scripting,
+names: epic-valkyrie-mcp, uefn-playtesting, uefn-production-loops, uefn-verse-pitfalls, uefn-level-scripting,
 uefn-scene-building, uefn-building, uefn-scene-graph-kits, UI, uefn-asset-org, uefn-materials, uefn-vcol-items,
 uefn-itemization, uefn-inventory, uefn-custom-weapons,
 uefn-verse-naming, uefn-p4, uefn-lore, uefn-concept-mode,
@@ -352,6 +380,12 @@ inventing Python:
   or computer-use bridge, a LAN or Tailscale caller, Epic's MCP, a client
   sign-in, or panels) → get_skill('uefn-mcp-connectivity') FIRST. It maps the
   three layers (this client, uefnmcp.com, Epic's UEFN MCP) and walks a fix.
+- Before a scene review, bounded playtest, or private run evidence →
+  get_skill('uefn-playtesting'), then enable_toolset('playtest'). Use playtest
+  to run a scenario or review_scene to review a capture; reports stay hosted.
+- Before PCG, animation, cinematic, profiling, Blender/import, or native
+  placement loops → get_skill('uefn-production-loops'). Use
+  discover_editor_capabilities and the installed schemas.
 - Before picking a tool for a job → get_skill('uefn-tool-contracts') (intent →
   exact tool, including call_epic_mcp and call_unreal_mcp). Create/spawn stops
   at devices, Verse devices, engine actors, and CP_* props; this client does
@@ -1383,9 +1417,10 @@ server.tool(
         return { content: [{ type: 'text', text: JSON.stringify(body, null, 2) }] };
       }
       const callArgs = name === 'call_tool' ? normalizeCallToolArgs(args || {}) : (args || {});
-      const result = action === 'list'
-        ? await epic.request('tools/list', {})
-        : await epic.request('tools/call', { name, arguments: callArgs });
+      const result = await withEditorCapabilityLock(epic.url, () => action === 'list'
+        ? epic.request('tools/list', {})
+        : epic.request('tools/call', { name, arguments: callArgs }));
+      if (result?.isError) invalidateEditorCapabilities(epic.url);
       if (action === 'call' && result && Array.isArray(result.content)) {
         return { content: result.content, isError: Boolean(result.isError) };
       }
@@ -1414,9 +1449,10 @@ server.tool(
     try {
       const ue = new UnrealMcpClient({ url: unreal_url });
       if (action === 'call' && !name) throw new Error('name is required for action=call');
-      const result = action === 'list'
-        ? await ue.request('tools/list', {})
-        : await ue.request('tools/call', { name, arguments: args || {} });
+      const result = await withEditorCapabilityLock(ue.url, () => action === 'list'
+        ? ue.request('tools/list', {})
+        : ue.request('tools/call', { name, arguments: args || {} }));
+      if (result?.isError) invalidateEditorCapabilities(ue.url);
       if (action === 'call' && result && Array.isArray(result.content)) {
         return { content: result.content, isError: Boolean(result.isError) };
       }
@@ -1802,7 +1838,7 @@ server.tool(
 // Tool: cu_screenshot (CLIENT, strict exact-window capture)
 server.tool(
   'cu_screenshot',
-  'CLIENT: capture only an exact UEFN or Fortnite window (PrintWindow PW_RENDERFULLCONTENT, so GPU viewports render). Default target uefn picks the main editor window: an open dialog never makes it refuse; other windows of that process come back in `dialogs` (hwnd, rect, owned, title). To capture a dialog, pass window={hwnd} from `dialogs` or get_editor_dialogs. No monitor, desktop, focus, restore or fallback; a black or flat capture refuses (window_capture_blank). Requires scoped bridge v3; old bridges refuse. Returns one bounded PNG (or format=jpeg) plus window identity, shot id, origin and scale. For a crop, supply roi in window-local physical pixels and the previous shot. max_edge (default 1280) is clamped so both sides stay within 280-1568 px where the aspect ratio allows (TypeSafe Jev range); small windows are scaled up. Pass the returned shot with image coordinates to existing input tools; this observation does not authorize input. Prefer Epic capture APIs where their current schema supports the task.',
+  'CLIENT: capture only an exact UEFN or Fortnite window (PrintWindow PW_RENDERFULLCONTENT, so GPU viewports render). Default target uefn picks the main editor window: an open dialog never makes it refuse; other windows of that process come back in `dialogs` (hwnd, rect, owned, title). To capture a dialog, pass window={hwnd} from `dialogs` or get_editor_dialogs. No monitor, desktop, focus, restore or fallback; a black or flat capture refuses (window_capture_blank). Requires scoped bridge v3; old bridges refuse. Returns one bounded PNG (or format=jpeg) plus window identity, shot id, origin and scale. For a crop, supply roi in window-local physical pixels and the previous shot. max_edge (default 1280) is clamped so both sides stay within 280-1568 px where the aspect ratio allows (supported image range); small windows are scaled up. Pass the returned shot with image coordinates to existing input tools; this observation does not authorize input. Prefer Epic capture APIs where their current schema supports the task.',
   {
     target: z.enum(['uefn', 'fortnite']).optional(),
     window: z.object({
@@ -2341,6 +2377,7 @@ server.tool(
 );
 
 // Verse graph (graph toolset, off by default). Local parser + SQLite; no upload.
+registerPlaytestClientTools(server);
 registerVerseGraphTools(server, {
   runEditor: (code) => runEditorPython(code, { timeoutMs: 60_000 }),
 });
@@ -2367,7 +2404,7 @@ server.tool(
   'get_toolset',
   'CLIENT: names + descriptions (+ inputSchema) for one toolset without enabling it. Discovery only. Use enable_toolset to register the group via MCP SDK enable + tools/list_changed. id=all lists every registered tool.',
   {
-    id: z.string().describe('Toolset id from list_toolsets (verse, scene, skeletal, ui, digests, hosted, epic-peer, concept, p4, session, fab, materials, audio, epic-update, graph, editor-settings, core) or "all"'),
+    id: z.string().describe('Toolset id from list_toolsets (verse, scene, skeletal, ui, digests, hosted, epic-peer, concept, p4, session, fab, performance, materials, audio, epic-update, graph, editor-settings, playtest, core) or "all"'),
   },
   async ({ id }) => {
     const result = describeToolset(id, server);
@@ -2387,6 +2424,12 @@ server.tool(
   }
 );
 
+const nativeTools = createEditorNativeToolManager(server);
 applyToolsetVisibility(server, options);
+const initialized = server.server.oninitialized;
+server.server.oninitialized = () => {
+  initialized?.();
+  if (options.nativeDiscovery !== false && process.env.UEFN_EPIC_AUTO_DISCOVERY !== '0') void nativeTools.start();
+};
 return server;
 }

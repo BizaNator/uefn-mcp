@@ -1,0 +1,26 @@
+---
+name: uefn-production-loops
+description: Use when iterating on UEFN levels, PCG, animation, cinematics or imported assets with installed tool discovery, source preflight, native placement probes and visual evidence.
+---
+
+# Production loops with source and native evidence
+
+Read the hosted playbook through `call_hosted_mcp`:
+
+```json
+{"tool":"get_skill","arguments":{"id":"uefn-production-loops"}}
+```
+
+Call `list_skills` / `get_skill('uefn-production-loops')` if this pointer looks stale. Do not invent parallel flows.
+
+`discover_editor_capabilities` and `project_preflight` are core tools. Use
+`enable_toolset` with `id:"playtest"` for `triage_project`, `placement_probe` and
+`review_placement`. `author_verse` gathers hosted grounding and cloud compilation;
+`build_scene_graph` is the explicit bounded local mutation path.
+Use the returned installed schemas for Epic operations; do not infer tool names
+from release-note headings. A clean source preflight, visual match or editor
+trace establishes only its own evidence, not runtime acceptance.
+
+Read [EPIC-CAPABILITIES.md](../../../../docs/EPIC-CAPABILITIES.md) for discovery/cache and
+preflight semantics, and [JEV-PLAYTEST-SUITE.md](../../../../docs/JEV-PLAYTEST-SUITE.md)
+for runnable examples. Full workflow bodies stay hosted.

@@ -32,6 +32,14 @@ export const CORE_TOOLS = Object.freeze([
   'get_toolset',
   'enable_toolset',
   'client_status',
+  'discover_editor_capabilities',
+  'refresh_editor_tools',
+  'project_preflight',
+  'author_verse',
+  'build_scene_graph',
+  'start_editor_relay',
+  'editor_relay_status',
+  'stop_editor_relay',
   'complete_onboarding',
   'launch_editor',
   'ping_editor',
@@ -169,13 +177,13 @@ export const TOOLSETS = Object.freeze([
     id: 'skeletal',
     title: 'Skeletal mesh / animation / character',
     when_to_use:
-      'SkeletalMesh, animation, character assets. No dedicated client tools in this repo yet.',
+      'SkeletalMesh, animation, character assets. Discover installed Epic IK Retargeter and animation toolsets before choosing the workflow.',
     tools: [],
     already_in_core: [],
     hosted_skills: ['uefn-scene-building', 'epic-valkyrie-mcp'],
     hosted_tools: ['list_skills', 'get_skill', 'search_hosted_kb'],
     notes:
-      'v0: catalog only. Search via scene.search_assets with assetClass=SkeletalMesh after enable_toolset(scene). Epic Valkyrie peer may expose more. Hosted Comfy (VISL-449) is out of scope.',
+      'Call discover_editor_capabilities with query=animation or retarget; read each current inputSchema. Search via scene.search_assets with assetClass=SkeletalMesh after enable_toolset(scene). Epic Valkyrie peer may expose more. Hosted Comfy (VISL-449) is out of scope.',
     always_on: false,
   },
   {
@@ -349,6 +357,17 @@ export const TOOLSETS = Object.freeze([
     hosted_tools: ['list_skills', 'get_skill'],
     notes:
       'CLIENT file conversion via client/audio_convert.py (soundfile, soxr, mido). measure_audio_loudness shells out to ffmpeg loudnorm (ebu-scan family) and does not rewrite the file. pip install -r client/requirements-audio.txt. Machine Python, not run_editor_python. MetaSound preset repair stays on preset_audio.py.',
+    always_on: false,
+  },
+  {
+    id: 'playtest',
+    title: 'Playtesting, scene review and evidence',
+    when_to_use: 'Run a bounded game scenario, judge layout/reference/UI, review capture streams, upload private evidence and generate a hosted report. Preflight and Epic capability discovery are core.',
+    tools: ['playtest', 'review_scene', 'placement_probe', 'review_placement', 'run_playtest', 'playtest_status', 'stop_playtest', 'list_playtest_sources', 'capture_playtest_frame', 'list_playtest_scenarios', 'upload_playtest_evidence', 'triage_project'],
+    already_in_core: ['discover_editor_capabilities', 'project_preflight'],
+    hosted_skills: ['uefn-playtesting', 'uefn-production-loops'],
+    hosted_tools: ['visual_review', 'judge_state', 'list_visual_checks', 'playtest_run_list', 'playtest_report_get'],
+    notes: 'Use playtest for bounded runs; run_playtest is a deprecated compatibility alias to the same runner. Private project evidence and reports; local deterministic bounded input. No editor-wide playtest lock. Stream inputs require a separately verified window mapping. PASS requires deterministic evidence; reports do not upgrade outcomes.',
     always_on: false,
   },
   {
@@ -644,7 +663,7 @@ export function applyToolsetVisibility(server, options = {}, env = process.env) 
   const keep = namesToKeep(enabledIds);
   let changed = false;
   for (const [name, tool] of Object.entries(map)) {
-    if (setToolEnabled(tool, keep.has(name))) changed = true;
+    if (setToolEnabled(tool, keep.has(name) || tool._meta?.['uefn.native.generated'] === true)) changed = true;
   }
   if (changed) server.sendToolListChanged();
   return { ...boot, visibility: TOOLSET_VISIBILITY.sdkEnable };

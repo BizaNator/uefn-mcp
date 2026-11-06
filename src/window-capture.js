@@ -38,9 +38,9 @@ export function windowCaptureSize(w, h, maxEdge) {
   return { scale, width: scaledDimension(w * scale), height: scaledDimension(h * scale) };
 }
 
-/** {hwnd, pid?, process_started?}. hwnd alone (number or decimal string) is what
- * get_editor_dialogs returns, so a dialog can be captured directly. */
-function selector(w) {
+/** {hwnd, pid?, process_started}. hwnd alone is what get_editor_dialogs returns.
+ * executable, rect, and owner_chain are capture results, not a selector. */
+export function captureWindowSelector(w) {
   if (!w || typeof w !== 'object' || Array.isArray(w) || !Object.hasOwn(w, 'hwnd')
     || Object.keys(w).some(k => !['hwnd', 'pid', 'process_started'].includes(k))) fail('invalid_window_selector');
   const hwnd = Number.isSafeInteger(w.hwnd) && w.hwnd > 0 ? String(w.hwnd) : w.hwnd;
@@ -71,7 +71,7 @@ export async function captureWindow({ target = 'uefn', window, roi, shot, region
   if (shot !== undefined && (typeof shot !== 'string' || !/^w[a-zA-Z0-9-]{1,80}$/.test(shot))) fail('invalid_shot');
   if (roi !== undefined && (!vector(roi, 4) || roi[0] < 0 || roi[1] < 0 || roi[2] < 1 || roi[3] < 1 || !shot)) fail('invalid_scoped_roi');
   const req = { cmd: 'window_screenshot', target, max_edge: maxEdge };
-  const wanted = window === undefined ? undefined : selector(window);
+  const wanted = window === undefined ? undefined : captureWindowSelector(window);
   if (wanted) req.window = wanted;
   if (roi !== undefined) req.roi = roi;
   if (shot !== undefined) req.shot = shot;

@@ -16,6 +16,21 @@ This repo is **not** a Cloudflare Worker and does **not** host Vectorize, meteri
 
 Works with any MCP-compatible client: Claude Code, Claude Desktop, Cursor, etc.
 
+Direct hosted MCP lists the captured **826 Epic native tools** with project-scoped
+relay execution; the local client refreshes its installed `epic_` / `unreal_`
+catalog asynchronously. `author_verse` automatically gathers current KB/project
+skills and cloud-compiles generated source. `build_scene_graph` is the explicit
+bounded native authoring path; checked source is not automatically installed.
+
+The [playtest and visual review suite](docs/JEV-PLAYTEST-SUITE.md) adds scoped
+scene/reference review, bounded asynchronous playtests, source preflight and
+native placement probes. Use `playtest`, `review_scene` / `review_placement`, or
+`project_preflight` / `triage_project` for the task. Choose the observable check;
+the backend manages providers. Enable the `playtest` toolset. Captures and bounded
+inputs stay local; visual judgments, private evidence and generated reports use the
+caller's existing hosted login. Provider keys stay hosted. Native execution and
+deployment require their own receipts; source tests do not establish either.
+
 ---
 
 ## Client vs server map
@@ -79,10 +94,14 @@ Create/spawn gap (forum [2743365](https://forums.unrealengine.com/t/unreal-mcp-f
 | `verse_graph_bootstrap` | CLIENT | **graph** toolset. First-session project brief: Verse modules, Verse devices with `@editable` fields and subscriptions, audit headline, and, when the `:8765` relay answers, placed Verse devices with read-back `@editable` values and other actor counts. Epic device-to-device wiring is not readable and is marked as such. Saves `.brief.md` / `.brief.json` next to the graph. |
 | `verse_graph_open_panel` | CLIENT | **graph** toolset. MCP UI panel (`ui://uefn-mcp/verse-graph.html`) with Graph and Dependency audit tabs, edge style by resolution, rendered only from the tool result. Source appears only when the user presses Open source. Text summary for hosts without MCP UI. |
 | `editor_settings_list` `editor_settings_get` `editor_settings_preview` `editor_settings_apply` `editor_settings_restore` | CLIENT | **editor-settings** toolset (off by default). Typed, registry-gated UEFN editor preferences: periodic autosave, save on launch, auto-launch client when testing (verified on 42.40). Each result keeps `engine_default`, `effective_live` (relay; never starts an editor) and `persisted` (user INI; only registered keys are read) apart. `mode=ini` patches only the selected keys, byte-preserving, with a sha256 preimage, receipt, full-file backup and readback, and is refused while an editor runs. `mode=live` sets the running editor only (not persisted; experimental for Valkyrie settings). Never saves assets. Skill: `skills/uefn-editor-settings`. |
-| `list_toolsets` `get_toolset` `enable_toolset` | CLIENT | **VISL-450** always-on core + named groups (`verse`, `scene`, `skeletal`, `ui`, `digests`, `hosted`, `epic-peer`, `concept`, `p4`, `session`, `fab`, `performance`, `materials`, `audio`, `epic-update`, `graph`, `editor-settings`). `enable_toolset` uses MCP SDK `RegisteredTool.enable()` + `tools/list_changed` (real enable, not Epic empty-until-get_tools). `write_project_doc` lives in `concept`. `prepare_fab_source` lives in `fab`. `build_performance_audit` lives in `performance`. `share_screenshot`, `delete_shared_screenshot`, and `extract_pak_icons` live in `scene`. `convert_mesh_to_vcol` lives in `materials`. `optimize_audio`, `measure_audio_loudness`, and `audio_to_midi` live in `audio`. `epic_update_state` lives in `epic-update`. `verse_graph_*` lives in `graph`. `editor_settings_*` lives in `editor-settings`. Default (unset) lists core plus `verse`, `scene`, `session`, `ui`; setup writes `UEFN_MCP_TOOLSETS=verse,scene,session,ui`, Codex gets `all`, `core` lists only core. `run_editor_python`, `call_epic_mcp` and `call_unreal_mcp` are core. `UEFN_MCP_TOOLSETS=all` restores the flat dump. Hosted worker toolsets out of scope. |
+| `list_toolsets` `get_toolset` `enable_toolset` | CLIENT | **VISL-450** always-on core + named groups (`verse`, `scene`, `skeletal`, `ui`, `digests`, `hosted`, `epic-peer`, `concept`, `p4`, `session`, `fab`, `performance`, `materials`, `audio`, `epic-update`, `graph`, `editor-settings`, `playtest`). `enable_toolset` uses MCP SDK `RegisteredTool.enable()` + `tools/list_changed` (real enable, not Epic empty-until-get_tools). `write_project_doc` lives in `concept`. `prepare_fab_source` lives in `fab`. `build_performance_audit` lives in `performance`. `share_screenshot`, `delete_shared_screenshot`, and `extract_pak_icons` live in `scene`. `convert_mesh_to_vcol` lives in `materials`. `optimize_audio`, `measure_audio_loudness`, and `audio_to_midi` live in `audio`. `epic_update_state` lives in `epic-update`. `verse_graph_*` lives in `graph`. `editor_settings_*` lives in `editor-settings`. Default (unset) lists core plus `verse`, `scene`, `session`, `ui`; setup writes `UEFN_MCP_TOOLSETS=verse,scene,session,ui`, Codex gets `all`, `core` lists only core. `run_editor_python`, `call_epic_mcp` and `call_unreal_mcp` are core. `UEFN_MCP_TOOLSETS=all` restores the flat dump. Hosted worker toolsets out of scope. |
 | `call_epic_mcp` | CLIENT | Loopback-only relay to Epic's in-editor MCP (`uefn-epic`). Setup configures Epic's server to auto-start on `127.0.0.1:8010/mcp` (Epic's documented default is `http://127.0.0.1:8000/mcp`). `action=list` / `action=call` with `name='call_tool'` and `{toolset_name, tool_name, arguments}`. Runs as part of the authenticated LAN session (no unauthenticated path). Offline names and schemas without the editor: `get_epic_tool_catalog`. Before execute, `action=list`. |
-| `get_epic_tool_catalog` | CLIENT | Core, offline read-only discovery. Search/paginate **826 exact Epic tools in 56 toolsets** observed on 43.00 CL59596594, including 25 profiling and 279 cinematics tools. `include_schemas=true` returns native input/output schemas, unmodified `access_mode` annotations and split `call_tool` descriptors. `access_mode` is not a permission or safety verdict; a Get/List name can still be `execute`. No editor calls or execution. The snapshot is not current availability or runtime proof — use `call_epic_mcp` `action=list` before execute. Complete [JSON catalog](data/epic-mcp/catalog.json), [Markdown inventory](docs/EPIC-TOOL-CATALOG.md), retained raw receipts and generator `node scripts/build-epic-tool-catalog.mjs`. Out of scope: exposing every native tool on `tools/list`, automatic lookup/compile, and the playtest workflow. |
+| `get_epic_tool_catalog` | CLIENT | Core, offline read-only discovery. Search/paginate **826 exact Epic tools in 56 toolsets** observed on 43.00 CL59596594, including 25 profiling and 279 cinematics tools. `include_schemas=true` returns native input/output schemas, unmodified `access_mode` annotations and split `call_tool` descriptors. `access_mode` is not a permission or safety verdict; a Get/List name can still be `execute`. No editor calls or execution. The snapshot is not current availability or runtime proof — use `call_epic_mcp` `action=list` before execute. Complete [JSON catalog](data/epic-mcp/catalog.json), [Markdown inventory](docs/EPIC-TOOL-CATALOG.md), retained raw receipts and generator `node scripts/build-epic-tool-catalog.mjs`. The hosted and live native wrappers, automatic authoring, and playtest suite are documented in [Playtests](docs/JEV-PLAYTEST-SUITE.md). |
 | `call_unreal_mcp` | CLIENT | Same loopback-only relay for Epic's **Unreal Engine 5.8+** editor MCP (Unreal MCP plugin, server `unreal-mcp`), for PCs that run Unreal Editor next to UEFN. Default `http://127.0.0.1:8011/mcp` (Epic's default is `8000`; `8010` is UEFN's). Override with `UEFN_UNREAL_MCP_URL` or `UEFN_UNREAL_PROJECT_PATH` (reads the UE project's `.mcp.json` `unreal-mcp`, then Editor Preferences INI). Opt-in setup: `client\setup.ps1 -UnrealProjectPath <dir>` or `node scripts/configure-unreal-mcp.mjs --project <dir>`. Core; same LAN auth. Playbook: `get_skill('epic-unreal-mcp')`. |
+| `discover_editor_capabilities` `project_preflight` `triage_project` | CLIENT / HOSTED ranking | **Core** discovery/preflight; **playtest** triage. Fresh installed Epic catalog and identity-bound schema cache; bounded Git/P4/hash/receipt preflight; optional evidence-based cause ranking without repair. [Contracts](docs/EPIC-CAPABILITIES.md). |
+| `placement_probe` `review_placement` | CLIENT / HOSTED visual review | **playtest** toolset. Read-only actor/component facts and explicit native line/support/capsule traces; combined visual review keeps navigation/runtime `NOT_WITNESSED`. |
+| `list_playtest_sources` `capture_playtest_frame` `review_scene` | CLIENT / HOSTED review | **playtest** toolset. Scoped windows and configured frame-file/USB/NDI/stream sources; named references and typed visual checks. External sources have no input mapping. |
+| `list_playtest_scenarios` `playtest` `playtest_status` `stop_playtest` `upload_playtest_evidence` | CLIENT / HOSTED evidence | **playtest** toolset. Bounded asynchronous observe/control loop, private run evidence and reports. Control requires bridge v4's `window_input` capability; each input rechecks the exact foreground window and capture age. [Runnable examples](docs/JEV-PLAYTEST-SUITE.md). |
 
 Capture now requires **bridge v3**: `cu_screenshot` captures the main UEFN editor window (`UnrealEditorFortnite-Win64-Shipping.exe`) by default, or `target="fortnite"`, with `PrintWindow` `PW_RENDERFULLCONTENT` so GPU viewports render. An open dialog does not make it refuse; the process's other windows come back in `dialogs`, and `window={hwnd}` (from `dialogs` or `get_editor_dialogs`) captures one, optionally pinned by PID and process creation time. Ambiguous (two editors), minimized, unavailable, changed, near-black or flat captures refuse. `roi` is window-local and requires a prior scoped `shot`; legacy `region`/`monitor` and native-size requests refuse. There is no desktop fallback, focus or restore. Timeout diagnostics use the same rule. See [the capture contract](docs/BMON-1242-window-capture.md).
 
@@ -106,6 +125,8 @@ Computer-Use (`cu_*`) stays **CLIENT-only** — hosted MCP cannot drive a Window
 | Skill | Side | Hosted id |
 |-------|------|-----------|
 | `skills/epic-valkyrie-mcp` | HOSTED stub | `epic-valkyrie-mcp` (42.30 Verse event fields to UMG; dialogs no longer stall) |
+| `skills/uefn-playtesting` | HOSTED stub | `uefn-playtesting` (typed visual checks, scoped runner, streams, private evidence and reports) |
+| `skills/uefn-production-loops` | HOSTED stub | `uefn-production-loops` (PCG, animation, cinematics, profiling, Blender/import and native placement loops using discovered schemas) |
 | `skills/uefn-verse-pitfalls` | HOSTED stub | `uefn-verse-pitfalls` (42.30 ability compile breaks). Cook/size GFS → `uefn-performance-audit` |
 | `skills/uefn-level-scripting` | HOSTED stub | `uefn-level-scripting` |
 | `skills/uefn-scene-building` | HOSTED stub | `uefn-scene-building` (Scene Graph parent; children `uefn-building`, `uefn-scene-graph-kits`; 42.30 client OnReceive ignored and logged) |
@@ -217,10 +238,20 @@ client\remove_scheduled_tasks.cmd
 ## Epic's built-in UEFN MCP (complementary)
 
 Fortnite Ecosystem v42.00 (2026-08-20) ships an MCP server **inside UEFN**. Valkyrie
-is the internal name for Epic's UEFN MCP toolsets (the Toolset Registry). It is complementary to uefn-mcp, not a replacement: it has no execute-Python tool,
-so it cannot replace the relay, but it DOES provide things uefn-mcp cannot —
-**wiring Verse `@editable` references**, **UMG widget-tree editing**, and
-**starting/stopping playtests**.
+is the internal name for Epic's UEFN MCP toolsets (the Toolset Registry).
+[43.00](https://dev.epicgames.com/documentation/fortnite/43-00-fortnite-ecosystem-updates-and-release-notes)
+adds PCG, IK Retargeter, Sequencer, native profiling, Scene Capture and Exec
+Python support, alongside UMG, Scene Graph, Verse and session tools. The older
+claim that Epic's MCP has no execute-Python capability no longer applies.
+
+Use `discover_editor_capabilities` to read the installed server's instructions,
+identity and schemas before invoking these workflows. Availability varies with
+the installed editor and enabled plugins; release notes are not an executable
+catalog. `call_epic_mcp` remains the UEFN relay on loopback `:8010`, while
+`call_unreal_mcp` targets the separate Unreal editor on `:8011`. Local project
+preflight, capture/input guards, compile/log integration and hosted evidence
+remain client responsibilities. See [discovery and preflight](docs/EPIC-CAPABILITIES.md)
+and [production loops](skills/uefn-production-loops/SKILL.md).
 
 See [skills/epic-valkyrie-mcp/SKILL.md](skills/epic-valkyrie-mcp/SKILL.md) (hosted stub —
 `get_skill('epic-valkyrie-mcp')`) for connecting it, including the port trap that

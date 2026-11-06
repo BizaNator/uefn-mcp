@@ -69,7 +69,7 @@ import zlib
 
 # Bumped whenever behaviour changes. init_unreal.py replaces a running bridge whose
 # version is lower than the deployed script's, and doctor.ps1 / client_status report it.
-BRIDGE_VERSION = 3
+BRIDGE_VERSION = 4
 
 HOST = "127.0.0.1"
 PORT = int(os.environ.get("CU_BRIDGE_PORT") or 8766)
@@ -395,6 +395,24 @@ if _WIN:
     QueryFullProcessImageNameW = _proto(kernel32, "QueryFullProcessImageNameW", wt.BOOL, wt.HANDLE, wt.DWORD, wt.LPWSTR, ctypes.POINTER(wt.DWORD))
     GetProcessTimes = _proto(kernel32, "GetProcessTimes", wt.BOOL, wt.HANDLE, ctypes.POINTER(wt.FILETIME), ctypes.POINTER(wt.FILETIME), ctypes.POINTER(wt.FILETIME), ctypes.POINTER(wt.FILETIME))
 
+    def _input_foreground_root():
+        foreground = _proto(user32, "GetForegroundWindow", wt.HWND)()
+        return str(int(GetAncestor(foreground, 2) or 0))
+
+    def _input_window_at_point_root(x, y):
+        hwnd = _proto(user32, "WindowFromPoint", wt.HWND, wt.POINT)(wt.POINT(x, y))
+        return str(int(GetAncestor(hwnd, 2) or 0))
+
+    def _input_modifiers_down():
+        state = _proto(user32, "GetAsyncKeyState", ctypes.c_short, ctypes.c_int)
+        return any(state(vk) & 0x8000 for vk in (0x10, 0x11, 0x12, 0x5B, 0x5C))
+
+    def _input_post_close(hwnd):
+        # WM_CLOSE is a request, never a process kill or an exit verdict.
+        post = _proto(user32, "PostMessageW", wt.BOOL, wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM)
+        if not post(int(hwnd), 0x0010, 0, 0):
+            raise RuntimeError("window_close_request_failed")
+
     def _capture_window_identity(hwnd):
         try:
             context = _proto(user32, "GetThreadDpiAwarenessContext", ctypes.c_void_p)()
@@ -647,7 +665,7 @@ def _button(req):
 
 def _do_ping(req):
     out = {"ok": True, "pong": True, "version": BRIDGE_VERSION, "backend": "native", "pid": os.getpid(),
-           "python": "%d.%d.%d" % sys.version_info[:3]}
+           "python": "%d.%d.%d" % sys.version_info[:3], "capabilities": {"window_input": 1}}
     if not _WIN:
         out.update(usable=False, problem="the bridge only runs on Windows", screen=None)
         return out
@@ -683,6 +701,7 @@ CAPTURE_TIMEOUT_S = _capture_timeout_default()
 MAX_CAPTURE_PIXELS = 16777216
 MAX_CAPTURE_BYTES = 8 * 1024 * 1024
 _SCOPED_SHOTS = {}
+_SCOPED_SHOT_INPUT = {}  # Monotonic age and pixel bounds, never caller-supplied.
 
 
 def _integer(value, low, high):
@@ -880,6 +899,7 @@ def _do_window_screenshot(req):
     before["executable"] = CAPTURE_TARGETS[target] if before["executable"].lower() == CAPTURE_TARGETS[target].lower() else before["executable"]
     if before != identity:
         raise ValueError("window_identity_changed")
+    captured_monotonic = time.monotonic()
     bgra, ow, oh, scale, print_mode = _capture_window_pixels(identity, roi, edge, timeout)
     after = _capture_window_identity(identity["hwnd"])
     after["executable"] = CAPTURE_TARGETS[target] if after["executable"].lower() == CAPTURE_TARGETS[target].lower() else after["executable"]
@@ -895,13 +915,138 @@ def _do_window_screenshot(req):
     x, y = rect[0] + roi[0], rect[1] + roi[1]
     sid = _SHOTS.add(x, y, scale, sid="w" + uuid.uuid4().hex)
     _SCOPED_SHOTS[sid] = identity
+    _SCOPED_SHOT_INPUT[sid] = {"captured_monotonic": captured_monotonic,
+                              "width": ow, "height": oh, "target": target}
     while len(_SCOPED_SHOTS) > 64:
-        del _SCOPED_SHOTS[next(iter(_SCOPED_SHOTS))]
+        expired = next(iter(_SCOPED_SHOTS))
+        del _SCOPED_SHOTS[expired]
+        _SCOPED_SHOT_INPUT.pop(expired, None)
     return {"ok": True, "capture_version": 1, "target": target, "window": identity, "roi": roi,
             "backend": "printwindow", "captured_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
             "sha256": hashlib.sha256(data).hexdigest(), "format": "png", "width": ow, "height": oh, "bytes": len(data),
             "scale": round(scale, 6), "origin": [x, y], "shot": sid, "print_mode": print_mode,
             "dialogs": _other_windows(windows, identity), "base64": base64.b64encode(data).decode("ascii")}
+
+
+_PLAYTEST_KEYS = {name: ord(name.upper()) for name in "abcdefghijklmnopqrstuvwxyz0123456789"}
+_PLAYTEST_KEYS.update({"space": 0x20, "enter": 0x0D, "escape": 0x1B, "esc": 0x1B,
+                       "tab": 0x09, "backspace": 0x08, "up": 0x26, "down": 0x28,
+                       "left": 0x25, "right": 0x27, "shift": 0x10})
+
+
+def _do_window_input(req):
+    """One bounded action under _run_one's lock; never changes focus.
+
+    Input uses a single fresh capture once. Identity, geometry, focus and click
+    hit-testing are checked immediately before dispatch. Windows does not offer
+    an atomic foreground+SendInput primitive; guards are repeated between events.
+    """
+    if set(req) - {"cmd", "shot", "window", "action", "max_age_ms"}:
+        raise ValueError("invalid_window_input")
+    selector = _selector(req.get("window"))
+    if set(selector) != {"hwnd", "pid", "process_started"}:
+        raise ValueError("window_input_requires_full_identity")
+    sid = req.get("shot")
+    if not isinstance(sid, str) or sid not in _SCOPED_SHOTS or sid not in _SCOPED_SHOT_INPUT:
+        raise ValueError("shot_stale")
+    identity, shot = _SCOPED_SHOTS[sid], _SCOPED_SHOT_INPUT[sid]
+    max_age = req.get("max_age_ms", 3000)
+    if not _integer(max_age, 1, 3000):
+        raise ValueError("invalid_capture_age")
+    age = (time.monotonic() - shot["captured_monotonic"]) * 1000
+    if not 0 <= age <= max_age:
+        raise ValueError("shot_stale")
+    target = shot.get("target")
+    if target not in CAPTURE_TARGETS or identity.get("executable") != CAPTURE_TARGETS[target]:
+        raise ValueError("window_target_mismatch")
+    if any(identity.get(key) != value for key, value in selector.items()):
+        raise ValueError("window_identity_changed")
+
+    def guard():
+        current = _capture_window_identity(selector["hwnd"])
+        if current.get("executable", "").lower() == CAPTURE_TARGETS[target].lower():
+            current["executable"] = CAPTURE_TARGETS[target]
+        if current != identity:
+            raise ValueError("window_identity_changed")
+        if _input_foreground_root() != selector["hwnd"]:
+            raise ValueError("window_focus_changed")
+
+    action = req.get("action")
+    if not isinstance(action, dict):
+        raise ValueError("invalid_window_input_action")
+    kind = action.get("type")
+    allowed = {"click": {"type", "x", "y"}, "key": {"type", "key"},
+               "hold": {"type", "key", "ms"}, "text": {"type", "text"},
+               "close_client": {"type"}}
+    if not isinstance(kind, str) or kind not in allowed or set(action) != allowed[kind]:
+        raise ValueError("invalid_window_input_action")
+    pos = None
+    if kind == "click":
+        if not _integer(action["x"], 0, shot["width"] - 1) or not _integer(action["y"], 0, shot["height"] - 1):
+            raise ValueError("input_outside_capture")
+        pos = _SHOTS.to_screen(sid, action["x"], action["y"])
+        x, y, width, height = identity["rect"]
+        if not x <= pos[0] < x + width or not y <= pos[1] < y + height:
+            raise ValueError("input_outside_window")
+    if kind in ("key", "hold"):
+        if not isinstance(action["key"], str) or action["key"] not in _PLAYTEST_KEYS:
+            raise ValueError("input_key_not_allowed")
+        if kind == "hold" and not _integer(action["ms"], 1, 2000):
+            raise ValueError("invalid_hold_duration")
+    if kind == "text":
+        value = action["text"]
+        if not isinstance(value, str) or not 1 <= len(value) <= 128 or not all(ch.isprintable() for ch in value):
+            raise ValueError("invalid_input_text")
+    if kind == "close_client" and target != "fortnite":
+        raise ValueError("only_fortnite_client_may_close")
+    guard()
+    if _input_modifiers_down():
+        raise ValueError("external_modifier_held")
+    if pos is not None and _input_window_at_point_root(*pos) != selector["hwnd"]:
+        raise ValueError("input_point_occluded")
+    # A timeout/error can have a partial effect. Consume before dispatch so the
+    # caller must observe again; ROI capture reuse remains unchanged.
+    del _SCOPED_SHOT_INPUT[sid]
+    try:
+        if kind == "click":
+            move_abs(*pos)
+            guard()
+            if _input_window_at_point_root(*pos) != selector["hwnd"]:
+                raise ValueError("input_point_occluded")
+            try:
+                _mouse(BUTTONS["left"][0])
+            finally:
+                _mouse(BUTTONS["left"][1])
+        elif kind in ("key", "hold"):
+            vk = _PLAYTEST_KEYS[action["key"]]
+            duration = action["ms"] / 1000.0 if kind == "hold" else 0.02
+            guard()
+            try:
+                key_event(vk)
+                deadline = time.monotonic() + duration
+                while time.monotonic() < deadline:
+                    time.sleep(min(0.05, deadline - time.monotonic()))
+                    guard()
+            finally:
+                key_event(vk, up=True)
+        elif kind == "text":
+            for ch in action["text"]:
+                guard()
+                data = ch.encode("utf-16-le")
+                for i in range(0, len(data), 2):
+                    unit = data[i] | (data[i + 1] << 8)
+                    guard()
+                    try:
+                        unicode_event(unit)
+                    finally:
+                        unicode_event(unit, up=True)
+        else:
+            guard()
+            _input_post_close(selector["hwnd"])
+    except (ValueError, RuntimeError) as exc:
+        return {"ok": False, "error": str(exc), "outcome": "partial_or_unknown", "action": kind, "shot": sid}
+    return {"ok": True, "outcome": "close_requested" if kind == "close_client" else "input_sent",
+            "action": kind, "shot": sid, "window": selector}
 
 
 def _do_click(req):
@@ -1036,11 +1181,12 @@ def _do_quit(req):
 
 
 _DISPATCH = {
+    "window_input": _do_window_input,
     "ping": _do_ping, "screenshot": _do_screenshot, "window_screenshot": _do_window_screenshot, "click": _do_click, "move": _do_move, "drag": _do_drag,
     "scroll": _do_scroll, "type": _do_type, "key": _do_key, "hotkey": _do_hotkey, "position": _do_position,
     "quit": _do_quit,
 }
-_NEEDS_DESKTOP = {"screenshot", "window_screenshot", "click", "move", "drag", "scroll", "type", "key", "hotkey", "position"}
+_NEEDS_DESKTOP = {"screenshot", "window_screenshot", "window_input", "click", "move", "drag", "scroll", "type", "key", "hotkey", "position"}
 _LOCK = threading.Lock()  # one mouse, one keyboard: never interleave two requests
 
 
