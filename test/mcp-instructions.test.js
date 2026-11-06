@@ -795,6 +795,8 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
       ['skills/uefn-tool-contracts/SKILL.md', 'uefn-tool-contracts'],
       ['skills/verse-change-workflow/SKILL.md', 'verse-change-workflow'],
       ['skills/uefn-progression-quests/SKILL.md', 'uefn-progression-quests'],
+      ['skills/uefn-in-island-transactions/SKILL.md', 'uefn-in-island-transactions'],
+      ['skills/uefn-creator-publishing/SKILL.md', 'uefn-creator-publishing'],
       ['skills/uefn-audio/SKILL.md', 'uefn-audio'],
       ['skills/uefn-audio/uefn-audio-metasound/SKILL.md', 'uefn-audio-metasound'],
       ['skills/uefn-audio/uefn-audio-attenuation/SKILL.md', 'uefn-audio-attenuation'],
@@ -838,6 +840,17 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
     assert.match(naming, /Epic Verse style/);
     assert.match(naming, /Categories/);
     assert.match(naming, /ToolTip/);
+
+    const transactions = read('skills/uefn-in-island-transactions/SKILL.md');
+    assert.match(transactions, /get_skill\('UI'\)/);
+    assert.match(transactions, /Playbook only/);
+    assert.doesNotMatch(transactions, /BuyOffer|GetEntitlementChangedEvent/);
+    assert.match(read('skills/UI/SKILL.md'), /get_skill\('uefn-in-island-transactions'\)/);
+    assert.match(read('skills/uefn-creator-publishing/SKILL.md'), /get_skill\('uefn-production-workflow'\)/);
+    assert.match(serverJs, /get_skill\('uefn-in-island-transactions'\)/);
+    assert.match(serverJs, /child of get_skill\('uefn-production-workflow'\)/);
+    assert.match(read('AGENTS.md'), /get_skill\('uefn-in-island-transactions'\)/);
+    assert.match(read('AGENTS.md'), /get_skill\('uefn-creator-publishing'\)/);
   });
 
   it('audio skills are hierarchical hosted pointers; preset repair stays an editor script', () => {
