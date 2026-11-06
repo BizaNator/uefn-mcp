@@ -132,7 +132,9 @@ Computer-Use (`cu_*`) stays **CLIENT-only** — hosted MCP cannot drive a Window
 | `skills/uefn-scene-building` | HOSTED stub | `uefn-scene-building` (Scene Graph parent; children `uefn-building`, `uefn-scene-graph-kits`; 42.30 client OnReceive ignored and logged) |
 | `skills/uefn-scene-building/uefn-scene-graph-kits` | HOSTED stub | `uefn-scene-graph-kits` (kits as entity trees, per-entity materials, keyframed motion, runtime assembly; playbook only) |
 | `skills/uefn-scene-building/uefn-building` | HOSTED stub | `uefn-building` (grid, piece sizes, galleries; playbook only) |
-| `skills/UI` | HOSTED stub | `UI` (hosted `uefn-ui`; 42.30 Marketplace moved to `/UnrealEngine.com/Marketplace`; paid consumable recovery with `uefn-multiplayer-state`) |
+| `skills/UI` | HOSTED stub | `UI` (hosted `uefn-ui`; 42.30 Marketplace moved to `/UnrealEngine.com/Marketplace`; paid consumable recovery with `uefn-multiplayer-state`). Child: `uefn-in-island-transactions` |
+| `skills/uefn-in-island-transactions` | HOSTED stub | `uefn-in-island-transactions` (V-Bucks offers, entitlement offers, offer validation, sandbox vs live, refunds/compliance; playbook only; child of `UI`) |
+| `skills/uefn-creator-publishing` | HOSTED stub | `uefn-creator-publishing` (Creator Portal private version through release, IARC, media specs, tags; playbook only; child of `uefn-production-workflow`) |
 | `skills/uefn-asset-org` | HOSTED stub | `uefn-asset-org` |
 | `skills/uefn-materials` | HOSTED stub | `uefn-materials` |
 | `skills/uefn-vcol-items` | HOSTED stub | `uefn-vcol-items` (CLIENT tool: `convert_mesh_to_vcol`, optional `windOnLeaves`; no hosted converter) |
@@ -646,7 +648,9 @@ uefn-mcp/
     uefn-verse-pitfalls/      # hosted stub — 42.30 ability compile breaks
     uefn-level-scripting/     # hosted stub
     uefn-scene-building/      # hosted stub — get_skill('uefn-scene-building'); children uefn-building, uefn-scene-graph-kits; 42.30 client OnReceive ignored and logged
-    UI/                       # hosted stub — get_skill('UI'); 42.30 Marketplace path move
+    UI/                       # hosted stub — get_skill('UI'); 42.30 Marketplace path move; child uefn-in-island-transactions
+    uefn-in-island-transactions/  # hosted stub — get_skill('uefn-in-island-transactions'); child of UI
+    uefn-creator-publishing/  # hosted stub — get_skill('uefn-creator-publishing'); child of uefn-production-workflow
     uefn-asset-org/           # hosted stub — get_skill('uefn-asset-org')
     uefn-materials/           # hosted stub — get_skill('uefn-materials')
     uefn-vcol-items/          # hosted stub — get_skill('uefn-vcol-items'); CLIENT convert_mesh_to_vcol (optional windOnLeaves)
