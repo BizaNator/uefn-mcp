@@ -193,7 +193,9 @@ async function startPlaytest(args, deps) {
   const request_id = args.request_id || randomUUID();
   const starts = await witnessStart(scenario);
   const logStart = await startLogCollection(args.collect_logs !== false, deps.evidence);
-  const created = await hosted.call('playtest_run_create', { ...scope, client_id, request_id, scenario: scenario?.name || 'Observe', limits: { max_steps: limits.max_steps, max_duration_ms: limits.max_seconds * 1000 }, metadata });
+  const scenarioLabel = scenario?.name || 'Observe';
+  if (typeof scenarioLabel !== 'string' || scenarioLabel.length < 1 || scenarioLabel.length > 200) throw new Error('playtest_scenario_name_exceeds_200');
+  const created = await hosted.call('playtest_run_create', { ...scope, client_id, request_id, scenario: scenarioLabel, limits: { max_steps: limits.max_steps, max_duration_ms: limits.max_seconds * 1000 }, metadata });
   const remote = created.run || created;
   const id = safeId(remote.run_id || remote.id);
   if (runs.has(id)) { const existing = runs.get(id); if (existing.owner !== owner()) throw new Error('run_caller_mismatch'); return snapshot(existing); }

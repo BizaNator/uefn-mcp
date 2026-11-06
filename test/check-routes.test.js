@@ -46,17 +46,28 @@ describe('studio check routes', () => {
     assert.ok(performance.client_tools.indexOf('upload_playtest_evidence') < performance.client_tools.indexOf('build_performance_audit'));
     assert.equal(performance.measured_evidence.not_a_pass.profiler_png, 'not_fps_or_gameplay_pass');
     assert.equal(performance.measured_evidence.not_a_pass.raw_utrace, 'not_parsed_metrics');
+    assert.deepEqual(performance.measured_evidence.receipt_fields, ['evidence.id', 'evidence.sha256', 'revision']);
+    assert.deepEqual(performance.measured_evidence.run_fields, ['actor_uid', 'client_id']);
+    assert.equal(performance.measured_evidence.relay_identity_not_run_ownership, 'machine_id');
+    assert.equal(performance.measured_evidence.evidence_kinds_include, 'screenshot');
+    assert.equal(performance.measured_evidence.check_kind_not_evidence_kind, 'inference');
+    assert.equal(EVIDENCE_UPLOAD_KINDS.includes('screenshot'), true);
+    assert.equal(EVIDENCE_UPLOAD_KINDS.includes('inference'), false);
+    assert.deepEqual(performance.measured_evidence.run_list.args, ['project_id', 'org_id', 'limit']);
+    assert.equal(performance.measured_evidence.run_create.scenario, 'string_max_200');
   });
 
-  it('reuses a private run only for the current actor and connector while queued or running and unreported', () => {
-    const current = { client_id: 'actor-a', machine_id: 'editor-1' };
-    assert.equal(reusePrivateRun({ client_id: 'actor-a', machine_id: 'editor-1', lifecycle: 'running', report: null }, current).reuse, true);
-    assert.equal(reusePrivateRun({ client_id: 'actor-a', machine_id: 'editor-1', lifecycle: 'queued' }, current).reuse, true);
-    assert.equal(reusePrivateRun({ client_id: 'actor-a', machine_id: 'other', lifecycle: 'running' }, current).reuse, false);
-    assert.equal(reusePrivateRun({ client_id: 'other', machine_id: 'editor-1', lifecycle: 'queued' }, current).reuse, false);
-    assert.equal(reusePrivateRun({ client_id: 'actor-a', lifecycle: 'completed' }, current).reuse, false);
-    assert.equal(reusePrivateRun({ client_id: 'actor-a', lifecycle: 'running', report: { status: 'complete' } }, current).reuse, false);
-    assert.equal(reusePrivateRun({ client_id: 'someone-else', machine_id: 'other', lifecycle: 'queued' }, current).otherwise, 'playtest_run_create');
+  it('reuses a private run only for whoami.uid and the upload client_id while queued or running and unreported', () => {
+    const current = { uid: 'whoami-a', client_id: 'client-a' };
+    const row = { actor_uid: 'whoami-a', client_id: 'client-a', machine_id: 'editor-1', lifecycle: 'running', report: null };
+    assert.equal(reusePrivateRun(row, current).reuse, true);
+    assert.equal(reusePrivateRun({ ...row, lifecycle: 'queued', report: undefined }, current).reuse, true);
+    assert.equal(reusePrivateRun({ ...row, machine_id: 'other-relay' }, current).reuse, true);
+    assert.equal(reusePrivateRun({ ...row, actor_uid: 'someone-else' }, current).reuse, false);
+    assert.equal(reusePrivateRun({ ...row, client_id: 'other-client' }, current).reuse, false);
+    assert.equal(reusePrivateRun({ client_id: 'client-a', machine_id: 'editor-1', lifecycle: 'queued' }, current).reuse, false);
+    assert.equal(reusePrivateRun({ ...row, lifecycle: 'completed' }, current).reuse, false);
+    assert.equal(reusePrivateRun({ ...row, report: { status: 'complete' } }, current).otherwise, 'playtest_run_create');
   });
 
   it('cites only snapshot families that exist in the offline catalog', () => {

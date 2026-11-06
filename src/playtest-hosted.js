@@ -74,17 +74,14 @@ export class PlaytestHostedClient {
 }
 
 export function evidenceUploadReceipt(body, sentSha256) {
-  const evidence = body?.evidence;
+  if (!body || typeof body !== 'object' || Array.isArray(body) || body.result !== undefined || Object.hasOwn(body, 'r2_key')) throw new Error('evidence_upload_shape_invalid');
+  const evidence = body.evidence;
   if (!evidence || typeof evidence !== 'object' || Array.isArray(evidence)) throw new Error('evidence_upload_shape_invalid');
   if (typeof evidence.id !== 'string' || !evidence.id) throw new Error('evidence_id_missing');
   if (typeof evidence.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(evidence.sha256)) throw new Error('evidence_sha256_missing');
-  const top = Number.isInteger(body.revision) ? body.revision : undefined;
-  const nested = Number.isInteger(body.run?.revision) ? body.run.revision : undefined;
-  if (top !== undefined && nested !== undefined && top !== nested) throw new Error('evidence_revision_mismatch');
-  const revision = top ?? nested;
-  if (!Number.isInteger(revision)) throw new Error('evidence_revision_missing');
+  if (!Number.isInteger(body.revision)) throw new Error('evidence_revision_missing');
   if (sentSha256 && evidence.sha256 !== sentSha256) throw new Error('evidence_sha256_mismatch');
-  return { ...body, revision, evidence: { ...evidence } };
+  return { ...body, revision: body.revision, evidence: { ...evidence } };
 }
 
 export async function uploadPlaytestEvidence({ project_id, org_id, run_id, client_id, path, kind = 'client_log' }, deps = {}) {

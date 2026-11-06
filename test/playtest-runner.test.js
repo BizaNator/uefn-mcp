@@ -208,7 +208,7 @@ test('large judgments remain local while hosted batches and complete metadata st
 
 test('oversized definitions, metadata, attachments and step limits fail before hosted create', async () => {
   const scenario = { name: 'large', initial: 'check', states: { check: { questions: { q: { type: 'noul', instructions: 'x'.repeat(17000) } }, rules: [{ outcome: 'OBSERVED' }] } } };
-  for (const args of [{ scenario }, { metadata: { huge: 'x'.repeat(25000) } }, { attachments: Array.from({ length: 17 }, () => ({ path: '/fixture.log' })) }, { limits: { max_steps: 501 } }]) {
+  for (const args of [{ scenario }, { scenario: { ...scenario, name: 'n'.repeat(201) } }, { metadata: { huge: 'x'.repeat(25000) } }, { attachments: Array.from({ length: 17 }, () => ({ path: '/fixture.log' })) }, { limits: { max_steps: 501 } }]) {
     const h = harness();
     await assert.rejects(runPlaytest({ project_id: 'fixture-project', collect_logs: false, ...args }, h.deps));
     assert.equal(h.calls.length, 0);

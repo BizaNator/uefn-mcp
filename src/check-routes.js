@@ -33,8 +33,14 @@ const execution = Object.freeze({
 export const MEASURED_EVIDENCE = Object.freeze({
   upload_tool: 'upload_playtest_evidence',
   receipt_fields: Object.freeze(['evidence.id', 'evidence.sha256', 'revision']),
+  evidence_kinds_include: 'screenshot',
+  check_kind_not_evidence_kind: 'inference',
+  run_fields: Object.freeze(['actor_uid', 'client_id']),
+  relay_identity_not_run_ownership: 'machine_id',
+  run_list: Object.freeze({ tool: 'playtest_run_list', args: Object.freeze(['project_id', 'org_id', 'limit']), client_id: 'read_from_returned_row', actor_uid: 'compare_to_whoami_uid' }),
+  run_create: Object.freeze({ tool: 'playtest_run_create', scenario: 'string_max_200' }),
   run_reuse: Object.freeze({
-    requires: Object.freeze(['current_actor_and_connector', 'lifecycle_queued_or_running', 'report_absent']),
+    requires: Object.freeze(['row.actor_uid_equals_whoami.uid', 'row.client_id_equals_upload_client_id', 'lifecycle_queued_or_running', 'report_absent']),
     otherwise: 'playtest_run_create',
   }),
   after_upload: Object.freeze(['playtest_run_update', 'playtest_run_get']),
@@ -135,7 +141,7 @@ export const STUDIO_CHECK_ROUTES = Object.freeze({
       family('SpatialProfilerToolset.ProfilerToolset', 'profiling'),
     ]),
     execution,
-    note: 'Enable playtest and performance before build_performance_audit. That tool normalizes local evidence and does not contact uefnmcp. Discover profiling schemas before capture. StartCapture, TakeSnapshot, StartSampling, and Capture names require the live schema and an explicit user confirmation. A profiler PNG is not an FPS or gameplay PASS. A raw .utrace attachment is not parsed metrics. Reuse a private run only for the current actor and connector when lifecycle is queued or running and report is absent; otherwise playtest_run_create. Upload returns the hosted evidence.id, evidence.sha256, and revision. Then link checks[].evidence_ids and metrics and read playtest_run_get.',
+    note: 'Enable playtest and performance before build_performance_audit. That tool normalizes local evidence and does not contact uefnmcp. Discover profiling schemas before capture. StartCapture, TakeSnapshot, StartSampling, and Capture names require the live schema and an explicit user confirmation. A profiler PNG is not an FPS or gameplay PASS. A raw .utrace attachment is not parsed metrics. Reuse a private run only when row.actor_uid matches whoami.uid and row.client_id matches the upload client_id, lifecycle is queued or running, and report is absent; otherwise playtest_run_create with a scenario string of at most 200 characters. machine_id is relay identity, not run ownership. List runs with playtest_run_list project_id, optional org_id, and limit. Upload returns {evidence:{id,sha256},revision} with top-level revision. screenshot is an evidence kind. inference is a check kind only. Then link checks[].evidence_ids and metrics and read playtest_run_get. A catalog hash or tool count is not runtime acceptance.',
   }),
 });
 
@@ -145,14 +151,14 @@ export function routeStudioCheck(intent) {
   return { ok: true, check: key, ...STUDIO_CHECK_ROUTES[key] };
 }
 
-export function reusePrivateRun(candidate, current = {}) {
-  const lifecycle = candidate?.lifecycle;
+export function reusePrivateRun(row, current = {}) {
+  const lifecycle = row?.lifecycle;
   const lifecycleOk = lifecycle === 'queued' || lifecycle === 'running';
-  const reportAbsent = !!candidate && (candidate.report === undefined || candidate.report === null);
-  const actorOk = typeof current.client_id === 'string' && current.client_id.length > 0 && candidate?.client_id === current.client_id;
-  const connectorOk = typeof current.machine_id === 'string' && current.machine_id.length > 0 && candidate?.machine_id === current.machine_id;
-  const reuse = lifecycleOk && reportAbsent && actorOk && connectorOk;
-  return { reuse, otherwise: reuse ? null : 'playtest_run_create', lifecycle: lifecycle ?? null, report_absent: reportAbsent, actor_match: actorOk, connector_match: connectorOk };
+  const reportAbsent = !!row && (row.report === undefined || row.report === null);
+  const actorOk = typeof current.uid === 'string' && current.uid.length > 0 && row?.actor_uid === current.uid;
+  const clientOk = typeof current.client_id === 'string' && current.client_id.length > 0 && row?.client_id === current.client_id;
+  const reuse = lifecycleOk && reportAbsent && actorOk && clientOk;
+  return { reuse, otherwise: reuse ? null : 'playtest_run_create', lifecycle: lifecycle ?? null, report_absent: reportAbsent, actor_match: actorOk, client_match: clientOk };
 }
 
 export function routesForToolset(id) {
