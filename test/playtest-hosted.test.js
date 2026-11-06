@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { PlaytestHostedClient, redactEvidence } from '../src/playtest-hosted.js';
+import { PlaytestHostedClient, evidenceUploadReceipt, redactEvidence } from '../src/playtest-hosted.js';
 import { runWithCaller } from '../src/request-context.js';
 
 function server({ failTool = false } = {}) {
@@ -52,6 +52,17 @@ test('LAN hosted calls use the caller bearer and never owner credentials', async
     }), /authentication_required/);
     assert.equal(missing.requests.length, 0);
   } finally { if (previous === undefined) delete process.env.HOSTED_MCP_KEY; else process.env.HOSTED_MCP_KEY = previous; }
+});
+
+test('evidence upload returns hosted id, sha256, and revision without inventing them', () => {
+  const sha = 'a'.repeat(64);
+  const body = { revision: 4, evidence: { id: 'ev-1', sha256: sha, kind: 'performance' }, kept: true };
+  assert.deepEqual(evidenceUploadReceipt(body, sha), { revision: 4, evidence: { id: 'ev-1', sha256: sha, kind: 'performance' }, kept: true });
+  assert.equal(evidenceUploadReceipt({ run: { revision: 2 }, evidence: { id: 'ev-2', sha256: sha } }, sha).revision, 2);
+  assert.throws(() => evidenceUploadReceipt({ revision: 1, evidence: { id: 'ev-3' } }, sha), /evidence_sha256_missing/);
+  assert.throws(() => evidenceUploadReceipt({ evidence: { id: 'ev-4', sha256: sha } }, sha), /evidence_revision_missing/);
+  assert.throws(() => evidenceUploadReceipt({ revision: 1, run: { revision: 2 }, evidence: { id: 'ev-5', sha256: sha } }, sha), /evidence_revision_mismatch/);
+  assert.throws(() => evidenceUploadReceipt({ revision: 1, evidence: { id: 'ev-6', sha256: 'b'.repeat(64) } }, sha), /evidence_sha256_mismatch/);
 });
 
 test('evidence redaction removes nested credentials without removing model measurements', () => {

@@ -6,6 +6,10 @@ export const EVIDENCE_UPLOAD_KINDS = Object.freeze([
   'screenshot', 'editor_log', 'client_log', 'server_log', 'performance', 'memory', 'code', 'lore', 'deterministic', 'other',
 ]);
 
+export const CHECK_ROUTE_SKILL_IDS = Object.freeze([
+  'uefn-playtesting', 'uefn-production-loops', 'uefn-performance-audit', 'epic-valkyrie-mcp',
+]);
+
 const execution = Object.freeze({
   discover_before_call: 'discover_editor_capabilities',
   refresh_names: 'refresh_editor_tools',
@@ -15,6 +19,22 @@ const execution = Object.freeze({
   uncertainty: 'reconcile_same_request_do_not_retry',
   identity: Object.freeze(['project_id', 'editor_pid', 'window_pid']),
   privacy: 'private_playtest_evidence_not_public_share',
+  native_name_prefixes_require_live_discovery_and_user_confirmation: Object.freeze(['StartCapture', 'TakeSnapshot', 'StartSampling', 'Capture']),
+});
+
+export const MEASURED_EVIDENCE = Object.freeze({
+  upload_tool: 'upload_playtest_evidence',
+  receipt_fields: Object.freeze(['evidence.id', 'evidence.sha256', 'revision']),
+  run_reuse: Object.freeze({
+    requires: Object.freeze(['current_actor_and_connector', 'lifecycle_queued_or_running', 'report_absent']),
+    otherwise: 'playtest_run_create',
+  }),
+  after_upload: Object.freeze(['playtest_run_update', 'playtest_run_get']),
+  link: Object.freeze(['checks[].evidence_ids', 'metrics']),
+  not_a_pass: Object.freeze({
+    profiler_png: 'not_fps_or_gameplay_pass',
+    raw_utrace: 'not_parsed_metrics',
+  }),
 });
 
 function upload(kinds) {
@@ -44,6 +64,7 @@ export const STUDIO_CHECK_ROUTES = Object.freeze({
     hosted_tools: Object.freeze(['list_visual_checks', 'visual_review']),
     visual_checks: Object.freeze(['layout', 'contact', 'navigation']),
     evidence_upload: upload(['screenshot', 'deterministic']),
+    measured_evidence: MEASURED_EVIDENCE,
     offline_snapshot_families: Object.freeze([]),
     execution,
     note: 'Level checks use local placement probes and hosted visual packs. Native bounds are not navigation or gameplay proof. Upload selected private evidence after the run exists.',
@@ -56,6 +77,7 @@ export const STUDIO_CHECK_ROUTES = Object.freeze({
     hosted_tools: Object.freeze(['list_visual_checks', 'visual_review']),
     visual_checks: Object.freeze(['cinematic']),
     evidence_upload: upload(['screenshot', 'deterministic']),
+    measured_evidence: MEASURED_EVIDENCE,
     offline_snapshot_families: Object.freeze([
       family('animation_toolset.toolsets.sequencer.SequencerTools', 'cinematics'),
       family('animation_toolset.toolsets.keyframing.SequencerKeyframingTools', 'cinematics'),
@@ -66,12 +88,14 @@ export const STUDIO_CHECK_ROUTES = Object.freeze({
   }),
   performance: Object.freeze({
     skills: Object.freeze(['uefn-performance-audit', 'uefn-production-loops']),
-    toolsets: Object.freeze(['performance', 'playtest']),
+    toolsets: Object.freeze(['playtest', 'performance']),
+    enable_before_build_performance_audit: Object.freeze(['playtest', 'performance']),
     discovery: Object.freeze({ tool: 'discover_editor_capabilities', engine: 'uefn', query: 'profil' }),
-    client_tools: Object.freeze(['build_performance_audit', 'discover_editor_capabilities', 'upload_playtest_evidence']),
+    client_tools: Object.freeze(['discover_editor_capabilities', 'upload_playtest_evidence', 'build_performance_audit']),
     hosted_tools: Object.freeze(['get_skill']),
     visual_checks: Object.freeze([]),
     evidence_upload: upload(['performance', 'memory', 'deterministic']),
+    measured_evidence: MEASURED_EVIDENCE,
     local_tool_does_not_upload: 'build_performance_audit',
     dry_run_first: true,
     offline_snapshot_families: Object.freeze([
@@ -81,7 +105,7 @@ export const STUDIO_CHECK_ROUTES = Object.freeze({
       family('SpatialProfilerToolset.ProfilerToolset', 'profiling'),
     ]),
     execution,
-    note: 'build_performance_audit normalizes local evidence and does not contact uefnmcp. Discover profiling schemas before capture. StartCapture, TakeSnapshot, and StartSampling require an explicit request. Upload a selected private receipt only after a project run exists.',
+    note: 'Enable playtest and performance before build_performance_audit. That tool normalizes local evidence and does not contact uefnmcp. Discover profiling schemas before capture. StartCapture, TakeSnapshot, StartSampling, and Capture names require the live schema and an explicit user confirmation. A profiler PNG is not an FPS or gameplay PASS. A raw .utrace attachment is not parsed metrics. Reuse a private run only for the current actor and connector when lifecycle is queued or running and report is absent; otherwise playtest_run_create. Upload returns the hosted evidence.id, evidence.sha256, and revision. Then link checks[].evidence_ids and metrics and read playtest_run_get.',
   }),
 });
 
@@ -104,6 +128,16 @@ export function routeStudioCheck(intent) {
   const key = ALIASES[String(intent || '').trim().toLowerCase()];
   if (!key) return { ok: false, error: 'unknown_studio_check', known: Object.keys(STUDIO_CHECK_ROUTES) };
   return { ok: true, check: key, ...STUDIO_CHECK_ROUTES[key] };
+}
+
+export function reusePrivateRun(candidate, current = {}) {
+  const lifecycle = candidate?.lifecycle;
+  const lifecycleOk = lifecycle === 'queued' || lifecycle === 'running';
+  const reportAbsent = !!candidate && (candidate.report === undefined || candidate.report === null);
+  const actorOk = typeof current.client_id === 'string' && current.client_id.length > 0 && candidate?.client_id === current.client_id;
+  const connectorOk = typeof current.machine_id === 'string' && current.machine_id.length > 0 && candidate?.machine_id === current.machine_id;
+  const reuse = lifecycleOk && reportAbsent && actorOk && connectorOk;
+  return { reuse, otherwise: reuse ? null : 'playtest_run_create', lifecycle: lifecycle ?? null, report_absent: reportAbsent, actor_match: actorOk, connector_match: connectorOk };
 }
 
 export function routesForToolset(id) {

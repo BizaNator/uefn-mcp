@@ -18,7 +18,7 @@ Local Python 3.10+ stdlib scripts do not upload, control the editor, or delete c
 - `build_performance_history.py build --source BUNDLE --output NEW_DIR [--history PRIOR_RUN_JSON]`: versioned normalized run/history, interactive HTML, and no-network upload plan. Use `--dry-run` first.
 - `package_skill.py --output NEW.zip`: package this folder outside itself.
 
-MCP: `enable_toolset('performance')`, then `build_performance_audit`; `dryRun` defaults true. It does not upload. Call `discover_editor_capabilities` before profiling tools. Private receipts use `upload_playtest_evidence`. The offline catalog is not live proof.
+MCP: enable `playtest` (`upload_playtest_evidence`) and `enable_toolset('performance')` before `build_performance_audit`; `dryRun` defaults true. It does not upload. Call `discover_editor_capabilities` before StartCapture, TakeSnapshot, StartSampling, or Capture. A profiler PNG is not an FPS or gameplay PASS. A raw `.utrace` is not parsed metrics. The offline catalog is not live proof.
 
 Schema and hosted-adapter boundary: [PERFORMANCE_AUDIT_EXPORT_SCHEMA.md](references/PERFORMANCE_AUDIT_EXPORT_SCHEMA.md). Keep publish units, cooked bytes, profiler/snapshot bytes, Primitive Stats values, and timing durations separate. Missing families stay explicit `missing`; do not infer capture time from mtime without its label.
 

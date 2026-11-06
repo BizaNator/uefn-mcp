@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CORE_TOOLS, TOOLSETS, describeToolset, enableToolsetOnServer } from '../src/toolsets.js';
-import { EVIDENCE_UPLOAD_KINDS, routeStudioCheck, routesForToolset } from '../src/check-routes.js';
+import { CHECK_ROUTE_SKILL_IDS, EVIDENCE_UPLOAD_KINDS, MEASURED_EVIDENCE, reusePrivateRun, routeStudioCheck, routesForToolset } from '../src/check-routes.js';
 import { createUeFnMcpServer } from '../src/server.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -30,7 +30,26 @@ describe('studio check routes', () => {
       assert.equal(route.execution.uncertainty, 'reconcile_same_request_do_not_retry');
       assert.deepEqual(route.execution.identity, ['project_id', 'editor_pid', 'window_pid']);
       assert.equal(route.execution.offline_index_proves, 'snapshot_only_not_live_availability');
+      for (const id of route.skills) assert.ok(CHECK_ROUTE_SKILL_IDS.includes(id), id);
+      assert.equal(route.measured_evidence, MEASURED_EVIDENCE);
     }
+    const performance = routeStudioCheck('performance');
+    assert.deepEqual(performance.enable_before_build_performance_audit, ['playtest', 'performance']);
+    assert.equal(performance.client_tools[0], 'discover_editor_capabilities');
+    assert.ok(performance.client_tools.indexOf('upload_playtest_evidence') < performance.client_tools.indexOf('build_performance_audit'));
+    assert.equal(performance.measured_evidence.not_a_pass.profiler_png, 'not_fps_or_gameplay_pass');
+    assert.equal(performance.measured_evidence.not_a_pass.raw_utrace, 'not_parsed_metrics');
+  });
+
+  it('reuses a private run only for the current actor and connector while queued or running and unreported', () => {
+    const current = { client_id: 'actor-a', machine_id: 'editor-1' };
+    assert.equal(reusePrivateRun({ client_id: 'actor-a', machine_id: 'editor-1', lifecycle: 'running', report: null }, current).reuse, true);
+    assert.equal(reusePrivateRun({ client_id: 'actor-a', machine_id: 'editor-1', lifecycle: 'queued' }, current).reuse, true);
+    assert.equal(reusePrivateRun({ client_id: 'actor-a', machine_id: 'other', lifecycle: 'running' }, current).reuse, false);
+    assert.equal(reusePrivateRun({ client_id: 'other', machine_id: 'editor-1', lifecycle: 'queued' }, current).reuse, false);
+    assert.equal(reusePrivateRun({ client_id: 'actor-a', lifecycle: 'completed' }, current).reuse, false);
+    assert.equal(reusePrivateRun({ client_id: 'actor-a', lifecycle: 'running', report: { status: 'complete' } }, current).reuse, false);
+    assert.equal(reusePrivateRun({ client_id: 'someone-else', machine_id: 'other', lifecycle: 'queued' }, current).otherwise, 'playtest_run_create');
   });
 
   it('cites only snapshot families that exist in the offline catalog', () => {
@@ -43,6 +62,10 @@ describe('studio check routes', () => {
         assert.equal(family.availability, 'observed_in_registry_snapshot');
         assert.equal(family.execution_verified, false);
       }
+    }
+    const names = catalog.tools.map(tool => tool.tool_name || tool.name);
+    for (const prefix of routeStudioCheck('performance').execution.native_name_prefixes_require_live_discovery_and_user_confirmation) {
+      assert.ok(names.some(name => name === prefix || name.endsWith(`.${prefix}`) || name.includes(`.${prefix}`)), prefix);
     }
     assert.equal(routeStudioCheck('level').offline_snapshot_families.length, 0);
   });
