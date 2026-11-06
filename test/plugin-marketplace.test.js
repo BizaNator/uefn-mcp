@@ -52,6 +52,7 @@ export const COPIED_SKILLS = [
   'uefn-mcp-connectivity/SKILL.md',
   'verse-dependency-audit/SKILL.md',
   'uefn-progression-quests/SKILL.md',
+  'uefn-creator-publishing/SKILL.md',
   'uefn-performance-audit/references/PERFORMANCE_AUDIT_EXPORT_SCHEMA.md',
 ];
 

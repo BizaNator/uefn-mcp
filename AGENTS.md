@@ -345,6 +345,8 @@ Before inventing custom weapons / v41 Weapon Templates / Armory / held_item_temp
 42.30 ability compile breaks → `get_skill('uefn-verse-pitfalls')`. Cook/size GFS → `get_skill('uefn-performance-audit')`. `Fortnite.com/Marketplace` moved to `/UnrealEngine.com/Marketplace` → `get_skill('UI')`. Epic MCP Verse event fields on UMG (dialogs no longer stall) → `get_skill('epic-valkyrie-mcp')`.
 Before inventing Verse identifiers → `get_skill('uefn-verse-naming')`.
 Before writing Verse that touches player state, before a paid consumable that must survive full server termination (no receipt, idempotency key, or atomic consume-and-persist API), or before calling a mechanic done without 2 players → `get_skill('uefn-multiplayer-state')` and `get_skill('UI')` (hosted `uefn-ui`).
+Before selling for V-Bucks or an offer lifecycle → `get_skill('uefn-in-island-transactions')`, child of `get_skill('UI')` (hosted aliases island-purchases, offer-validation, vbucks). No CLIENT offer-validation tool. Alias `in-island-transactions` (FORT-1181959) stays `get_skill('uefn-epic-update-troubleshooting')`.
+Before publishing an island (Creator Portal, IARC) → `get_skill('uefn-creator-publishing')` (hosted aliases creator-portal, publish-island, iarc). No CLIENT publish or upload tool. Editor and Creator Portal paths stay manual.
 Depot / sync / checkout, or a revision-control check-in crash (`0xC000009C`, `0xc0000006`, packstore read) → `get_skill('uefn-p4')`. Submit stays human-gated. Do not delete `.lore.backup`.
 Concept / theme / GDD / Doc pack → `get_skill('uefn-concept-mode')` then
 `list_agent_types` / `write_design_doc` via `call_hosted_mcp`. Persist with
@@ -395,6 +397,7 @@ VerseIsland playbook bodies in this package. Hosted KB / playbooks stay on
 after sign-in. Playbook ids match `skills/` folder names. Audio children are
 nested under `skills/uefn-audio/`; the building child is nested under
 `skills/uefn-scene-building/`. The hosted id is the leaf folder name.
+`uefn-in-island-transactions` is a hosted child of `UI` (pointer on that stub; aliases island-purchases, offer-validation, vbucks). `uefn-creator-publishing` is its own stub because this checkout has no production-workflow parent (aliases creator-portal, publish-island, iarc).
 
 **Local** (full playbook in this checkout):
 
@@ -413,12 +416,13 @@ nested under `skills/uefn-audio/`; the building child is nested under
 | [skills/epic-valkyrie-mcp](skills/epic-valkyrie-mcp/SKILL.md) | `epic-valkyrie-mcp` | Epic’s in-editor MCP (42.30 Verse event fields to UMG; dialogs no longer stall). Native discovery stays on this skill (`discover_editor_capabilities`, `refresh_editor_tools`) |
 | [skills/uefn-playtesting](skills/uefn-playtesting/SKILL.md) | `uefn-playtesting` | Scene review and bounded playtests (`enable_toolset('playtest')`). Pointer only; hosted visual and reports stay hosted |
 | [skills/uefn-production-loops](skills/uefn-production-loops/SKILL.md) | `uefn-production-loops` | Installed-schema loops for PCG, animation, cinematics, profiling, and import. `discover_editor_capabilities` and `project_preflight` are core |
+| [skills/uefn-creator-publishing](skills/uefn-creator-publishing/SKILL.md) | `uefn-creator-publishing` | Publish this island (Creator Portal, IARC). Hosted child of production-workflow. No CLIENT publish or upload tool |
 | [skills/uefn-verse-pitfalls](skills/uefn-verse-pitfalls/SKILL.md) | `uefn-verse-pitfalls` | Verse compiler / API traps (42.30 ability compile breaks). Cook/size GFS → `uefn-performance-audit` |
 | [skills/uefn-level-scripting](skills/uefn-level-scripting/SKILL.md) | `uefn-level-scripting` | Programmatic level edits |
 | [skills/uefn-scene-building](skills/uefn-scene-building/SKILL.md) | `uefn-scene-building` | Live editor scene loop, Scene Graph prefabs / scene events / LUF transforms (42.30 client OnReceive ignored and logged). Client tools on the scene toolset: `share_screenshot`, `delete_shared_screenshot` (public expiring link), `extract_pak_icons` (local pak icons; upload optional). Child: `uefn-building` |
 | [skills/uefn-scene-building/uefn-scene-graph-kits](skills/uefn-scene-building/uefn-scene-graph-kits/SKILL.md) | `uefn-scene-graph-kits` | Kits as Scene Graph entity trees: runtime W x D x floors assembly, per-entity materials via generated slot fields + `MI_X{}` (no CPD / MI per variant), keyframed motion, scene events, entity budgets (playbook only) |
 | [skills/uefn-scene-building/uefn-building](skills/uefn-scene-building/uefn-building/SKILL.md) | `uefn-building` | Fortnite building grid, piece sizes, galleries (playbook only; scene tools `place_prop`, `run_editor_python`) |
-| [skills/UI](skills/UI/SKILL.md) | `UI` | Verse UI patterns (hosted `uefn-ui`; 42.30 Marketplace moved to `/UnrealEngine.com/Marketplace`; paid consumable recovery with `uefn-multiplayer-state`) |
+| [skills/UI](skills/UI/SKILL.md) | `UI` | Verse UI patterns (hosted `uefn-ui`; child `uefn-in-island-transactions` for sell-for-V-Bucks / offer lifecycle; 42.30 Marketplace moved to `/UnrealEngine.com/Marketplace`; paid consumable recovery with `uefn-multiplayer-state`) |
 | [skills/uefn-asset-org](skills/uefn-asset-org/SKILL.md) | `uefn-asset-org` | Content layout / asset folders |
 | [skills/uefn-materials](skills/uefn-materials/SKILL.md) | `uefn-materials` | Materials / MI trees / transparency / mobile audit |
 | [skills/uefn-vcol-items](skills/uefn-vcol-items/SKILL.md) | `uefn-vcol-items` | MASK/vcol CreativeProp convert (`enable_toolset('materials')` then `convert_mesh_to_vcol`, optional `windOnLeaves`). No hosted converter |

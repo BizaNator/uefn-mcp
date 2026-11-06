@@ -127,12 +127,13 @@ Computer-Use (`cu_*`) stays **CLIENT-only** — hosted MCP cannot drive a Window
 | `skills/epic-valkyrie-mcp` | HOSTED stub | `epic-valkyrie-mcp` (42.30 Verse event fields to UMG; dialogs no longer stall) |
 | `skills/uefn-playtesting` | HOSTED stub | `uefn-playtesting` (typed visual checks, scoped runner, streams, private evidence and reports) |
 | `skills/uefn-production-loops` | HOSTED stub | `uefn-production-loops` (PCG, animation, cinematics, profiling, Blender/import and native placement loops using discovered schemas) |
+| `skills/uefn-creator-publishing` | HOSTED stub | `uefn-creator-publishing` (publish this island; Creator Portal, IARC; hosted child of production-workflow; no CLIENT publish or upload tool) |
 | `skills/uefn-verse-pitfalls` | HOSTED stub | `uefn-verse-pitfalls` (42.30 ability compile breaks). Cook/size GFS → `uefn-performance-audit` |
 | `skills/uefn-level-scripting` | HOSTED stub | `uefn-level-scripting` |
 | `skills/uefn-scene-building` | HOSTED stub | `uefn-scene-building` (Scene Graph parent; children `uefn-building`, `uefn-scene-graph-kits`; 42.30 client OnReceive ignored and logged) |
 | `skills/uefn-scene-building/uefn-scene-graph-kits` | HOSTED stub | `uefn-scene-graph-kits` (kits as entity trees, per-entity materials, keyframed motion, runtime assembly; playbook only) |
 | `skills/uefn-scene-building/uefn-building` | HOSTED stub | `uefn-building` (grid, piece sizes, galleries; playbook only) |
-| `skills/UI` | HOSTED stub | `UI` (hosted `uefn-ui`; 42.30 Marketplace moved to `/UnrealEngine.com/Marketplace`; paid consumable recovery with `uefn-multiplayer-state`) |
+| `skills/UI` | HOSTED stub | `UI` (hosted `uefn-ui`; child `get_skill('uefn-in-island-transactions')` for sell-for-V-Bucks / offer lifecycle; 42.30 Marketplace moved to `/UnrealEngine.com/Marketplace`; paid consumable recovery with `uefn-multiplayer-state`) |
 | `skills/uefn-asset-org` | HOSTED stub | `uefn-asset-org` |
 | `skills/uefn-materials` | HOSTED stub | `uefn-materials` |
 | `skills/uefn-vcol-items` | HOSTED stub | `uefn-vcol-items` (CLIENT tool: `convert_mesh_to_vcol`, optional `windOnLeaves`; no hosted converter) |
@@ -646,7 +647,8 @@ uefn-mcp/
     uefn-verse-pitfalls/      # hosted stub — 42.30 ability compile breaks
     uefn-level-scripting/     # hosted stub
     uefn-scene-building/      # hosted stub — get_skill('uefn-scene-building'); children uefn-building, uefn-scene-graph-kits; 42.30 client OnReceive ignored and logged
-    UI/                       # hosted stub — get_skill('UI'); 42.30 Marketplace path move
+    UI/                       # hosted stub — get_skill('UI'); child get_skill('uefn-in-island-transactions') (sell for V-Bucks)
+    uefn-creator-publishing/  # hosted stub — get_skill('uefn-creator-publishing'); publish this island
     uefn-asset-org/           # hosted stub — get_skill('uefn-asset-org')
     uefn-materials/           # hosted stub — get_skill('uefn-materials')
     uefn-vcol-items/          # hosted stub — get_skill('uefn-vcol-items'); CLIENT convert_mesh_to_vcol (optional windOnLeaves)

@@ -1,6 +1,6 @@
 ---
 name: uefn-ui
-description: UEFN UI reference - the three UI systems (Scene Graph in-world User Widgets, screen-space Verse UI, UMG User Widgets) and when to use which, plus canvas positioning, interactable widgets, material_block, Verse Fields, custom buttons, Scene Graph components/prefabs, the 42.30 Marketplace module move, 42.40 text chat channels (text_channel), and the 42.40 mobile touch-control Apply Canvas Transform setting. Use when building or debugging any UEFN UI, when Fortnite.com/Marketplace conflicts with a local Marketplace symbol, or for a paid consumable that must survive full server termination (with uefn-multiplayer-state; no receipt, idempotency key, or atomic API).
+description: UEFN UI reference - the three UI systems (Scene Graph in-world User Widgets, screen-space Verse UI, UMG User Widgets) and when to use which, plus canvas positioning, interactable widgets, material_block, Verse Fields, custom buttons, Scene Graph components/prefabs, the 42.30 Marketplace module move, 42.40 text chat channels (text_channel), and the 42.40 mobile touch-control Apply Canvas Transform setting. Use when building or debugging any UEFN UI, when Fortnite.com/Marketplace conflicts with a local Marketplace symbol, or for a paid consumable that must survive full server termination (with uefn-multiplayer-state; no receipt, idempotency key, or atomic API). Sell for V-Bucks / offer lifecycle is the child get_skill('uefn-in-island-transactions') (hosted aliases island-purchases, offer-validation, vbucks).
 ---
 
 # UEFN UI
@@ -12,6 +12,8 @@ Call hosted MCP tools `list_skills` / `get_skill('UI')` for the full playbook. D
 Hosted tools ride on this same stdio process: `call_hosted_mcp` with `tool` `list_skills` or `get_skill` (same OAuth surface as `search_hosted_kb`). Do not add a second `mcpServers` entry for uefnmcp.com.
 
 Before inventing inventory / hotbars / OnReceive → `get_skill('uefn-inventory')`. Custom weapons → `get_skill('uefn-custom-weapons')`. SG custom items → `get_skill('uefn-itemization')`.
+
+**Sell for V-Bucks / offer lifecycle:** child `get_skill('uefn-in-island-transactions')` (hosted aliases `island-purchases`, `offer-validation`, `vbucks`). No CLIENT offer-validation tool. Alias `in-island-transactions` (FORT-1181959) stays `get_skill('uefn-epic-update-troubleshooting')`.
 
 **42.30 Marketplace:** `Fortnite.com/Marketplace` moved to `/UnrealEngine.com/Marketplace`. Aliases keep existing calls working. `using {/UnrealEngine.com}` plus a local `Marketplace` symbol (module placeholder `/ExampleProject`) conflicts — remove that using, or rename or qualify the local symbol.
 

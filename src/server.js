@@ -313,7 +313,7 @@ uefn-itemization, uefn-inventory, uefn-custom-weapons,
 uefn-verse-naming, uefn-p4, uefn-lore, uefn-concept-mode,
 uefn-multiplayer-state, uefn-welcome, uefn-epic-update-troubleshooting, uefn-editor-dialogs,
 uefn-performance-audit, uefn-mcp-connectivity, uefn-tool-contracts,
-verse-change-workflow, verse-dependency-audit, uefn-progression-quests). Local install
+verse-change-workflow, verse-dependency-audit, uefn-progression-quests, uefn-creator-publishing). Local install
 skills stay in this checkout (uefn-mcp-setup, uefn-digest-search,
 uefn-extend-tools). Do not invent parallel flows.
 Project name: never type one and never use your client name (uefn-mcp, a chat
@@ -365,6 +365,8 @@ inventing Python:
   must survive full server termination (no receipt, idempotency key, or atomic
   consume-and-persist API), or before calling a mechanic done without 2 players
   → get_skill('uefn-multiplayer-state') and get_skill('UI') (hosted uefn-ui).
+- Before selling for V-Bucks or an offer lifecycle → get_skill('uefn-in-island-transactions'), child of get_skill('UI') (hosted aliases island-purchases, offer-validation, vbucks). No CLIENT offer-validation tool. Alias in-island-transactions (FORT-1181959) stays get_skill('uefn-epic-update-troubleshooting').
+- Before publishing an island (Creator Portal, IARC) → get_skill('uefn-creator-publishing') (hosted aliases creator-portal, publish-island, iarc). No CLIENT publish or upload tool. Editor and Creator Portal paths stay manual.
 - Depot / sync / checkout, or a revision-control check-in crash (0xC000009C,
   0xc0000006, packstore read) → get_skill('uefn-p4'). Submit stays human-gated.
   Do not delete .lore.backup.
