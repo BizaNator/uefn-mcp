@@ -101,6 +101,7 @@ import {
 import { searchHostedKb, callHostedMcp, hostedHintsForCompileErrors } from './hosted-mcp-client.js';
 import { COMPILE_CHECK_KINDS, COMPILE_CHECK_TIMEOUT_MS, projectRootFrom, runCompileCheck } from './compile-check.js';
 import { clientStatus } from './client-status.js';
+import { queryEpicToolCatalog } from './epic-tool-catalog.js';
 import { completeOnboarding } from './onboarding.js';
 import { launchEditor } from './launch-editor.js';
 import {
@@ -1313,6 +1314,28 @@ server.tool(
     try {
       const result = await audioToMidi({ inputPath, outputPath, bpm });
       return audioToolResult(result);
+    } catch (err) {
+      return { content: [{ type: 'text', text: `Error: ${err.message}` }], isError: true };
+    }
+  }
+);
+
+// Offline schema lookup; execution remains on the existing Epic relay below.
+server.tool(
+  'get_epic_tool_catalog',
+  'CLIENT read-only offline index of all Epic MCP tools observed in the bundled editor registry snapshot. Search toolset/name/description or category (profiling, cinematics, objects, materials, UI and others), paginate the complete list, and include exact native schemas plus split call_tool descriptors. Snapshot provenance includes UTC, build, PID and source hashes. This does not contact the editor, execute a tool, refresh live availability, or infer safety from a Get/List name. Use call_epic_mcp action=list before actual execution.',
+  {
+    query: z.string().optional().describe('Case-insensitive tool name, toolset, description or category search; empty lists every tool'),
+    toolset: z.string().optional().describe('Exact native toolset name from the catalog'),
+    category: z.string().optional().describe('Exact catalog category, for example profiling, cinematics, objects or materials'),
+    access_mode: z.enum(['read', 'write', 'execute']).optional().describe('Exact native annotation filter; not a permission or safety verdict'),
+    offset: z.number().int().min(0).optional().describe('Zero-based result offset; follow next_offset to list every match'),
+    limit: z.number().int().min(1).max(1000).optional().describe('Page size; default 50, maximum 1000 (the complete bundled inventory fits)'),
+    include_schemas: z.boolean().optional().describe('Include each exact native input/output schema and annotations; otherwise required argument names only'),
+  },
+  async (args) => {
+    try {
+      return { content: [{ type: 'text', text: JSON.stringify(queryEpicToolCatalog(args), null, 2) }] };
     } catch (err) {
       return { content: [{ type: 'text', text: `Error: ${err.message}` }], isError: true };
     }

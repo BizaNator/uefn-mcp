@@ -51,6 +51,7 @@ export const CORE_TOOLS = Object.freeze([
   'compile_check',
   'run_editor_python',
   'call_epic_mcp',
+  'get_epic_tool_catalog',
   'call_unreal_mcp',
 ]);
 
@@ -259,7 +260,7 @@ export const TOOLSETS = Object.freeze([
     when_to_use:
       'Official Epic HTTP MCP (uefn-epic), toolsets, Editor Preferences port. Complementary to this stdio process — not a second uefnmcp.com entry.',
     tools: [],
-    already_in_core: ['client_status', 'launch_editor', 'ping_editor'],
+    already_in_core: ['client_status', 'launch_editor', 'ping_editor', 'get_epic_tool_catalog'],
     hosted_skills: ['epic-valkyrie-mcp', 'epic-unreal-mcp'],
     hosted_tools: ['list_skills', 'get_skill'],
     notes:

@@ -82,6 +82,7 @@ const EXPECTED_TOOLS = [
   'push_verse_changes',
   'run_editor_python',
   'call_epic_mcp',
+  'get_epic_tool_catalog',
   'list_level_actors',
   'get_actor_details',
   'list_device_classes',
