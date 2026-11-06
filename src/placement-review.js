@@ -7,7 +7,7 @@
 import { runEditorPython } from './editor-python-client.js';
 import { reviewScene } from './playtest-runner.js';
 import { redactEvidence } from './playtest-hosted.js';
-import { RELAY_IDENTITY_PROBE, assertPythonIdentity } from './editor-instance-binding.js';
+import { normalizeProjectPath, registeredProjectRoot, refusal } from './editor-instance-binding.js';
 
 const identifier = value => {
   if (typeof value !== 'string' || !value.trim() || value.length > 1024 || /[\x00-\x1f]/.test(value)) throw new Error('actor identifier must be a bounded object path, selected label, or selected name');
@@ -53,12 +53,21 @@ function normalized(args) {
   }) };
 }
 
-export function buildPlacementProbe(args = {}) {
+export function buildPlacementProbe(args = {}, binding) {
   const input = normalized(args);
+  const pid = binding ? Number(binding.processId) : 0;
+  if (binding && (!Number.isInteger(pid) || pid < 1 || !registeredProjectRoot(binding))) throw refusal('editor_transport_not_bound');
+  const guard = binding ? `
+_expected_pid = ${pid}
+_expected_project = ${JSON.stringify(normalizeProjectPath(registeredProjectRoot(binding)))}
+if int(os.getpid()) != _expected_pid or str(unreal.Paths.project_dir()).replace("\\\\", "/").rstrip("/").lower() != _expected_project:
+    raise RuntimeError("editor_transport_not_bound")
+` : '';
   // Exact loaded object paths or current selection only: no whole-level scan/loading.
+  // The identity check shares this payload so a replaced relay cannot pass a separate probe.
   return `
-import unreal, json, datetime
-_input = json.loads(${JSON.stringify(JSON.stringify(input))})
+import ${binding ? 'os, ' : ''}unreal, json, datetime
+${guard}_input = json.loads(${JSON.stringify(JSON.stringify(input))})
 def _path(value):
     return str(value.get_path_name()) if value is not None else None
 def _xyz(value):
@@ -189,19 +198,19 @@ RESULT = {"schema_version": 1, "actors": _actors, "probes": _probes, "world": _r
 }
 
 export async function placementProbe(args = {}, deps = {}) {
-  if (deps.editorBinding) {
-    const identity = await (deps.runEditorPython || runEditorPython)(RELAY_IDENTITY_PROBE, { timeoutMs: 8000 });
-    assertPythonIdentity(identity?.result, deps.editorBinding);
-  }
-  const code = buildPlacementProbe(args);
+  const code = buildPlacementProbe(args, deps.editorBinding);
   const common = { proof_level: 'native_editor_probe', read_only: true, navigation: 'NOT_WITNESSED', runtime: 'NOT_WITNESSED' };
   try {
     const reply = await (deps.runEditorPython || runEditorPython)(code, { timeoutMs: 20000 });
+    if (String(reply?.error || '').includes('editor_transport_not_bound')) throw refusal('editor_transport_not_bound');
     if (!reply?.ok || !reply.result || reply.result.schema_version !== 1 || !Array.isArray(reply.result.actors) || !Array.isArray(reply.result.probes)) return { ...common, status: 'unavailable', error: redactEvidence(reply?.error || 'native probe result unavailable') };
     const result = redactEvidence(reply.result);
     const anyObserved = [...result.actors, ...result.probes].some(row => row.status === 'observed');
     return { ...result, ...common, status: anyObserved ? 'observed' : 'unavailable' };
-  } catch (error) { return { ...common, status: 'unavailable', error: redactEvidence(error.message) }; }
+  } catch (error) {
+    if (error.refusedBeforeEffect) throw error;
+    return { ...common, status: 'unavailable', error: redactEvidence(error.message) };
+  }
 }
 
 export async function reviewPlacement(args = {}, deps = {}) {

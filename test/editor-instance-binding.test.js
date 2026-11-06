@@ -2,12 +2,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { schemaSha256 } from '../src/epic-native-tools.js';
-import { startEditorRelay, editorRelayStatus } from '../src/editor-hosted-relay.js';
-import { placementProbe } from '../src/placement-review.js';
+import { startEditorRelay, stopEditorRelay, editorRelayStatus } from '../src/editor-hosted-relay.js';
+import { buildPlacementProbe, placementProbe } from '../src/placement-review.js';
 import { reviewScene, runPlaytest } from '../src/playtest-runner.js';
+import { captureWindow, captureWindowSelector } from '../src/window-capture.js';
 import {
-  RELAY_IDENTITY_PROBE, assertClientToolSupported, assertRunProject, boundPreflightPath,
-  clientToolsForEngine, pythonRelayMatches, refusal,
+  assertClientToolSupported, assertRunProject, boundPreflightPath, clientToolsForEngine,
+  projectCaptureWindow, pythonRelayMatches, refusal,
 } from '../src/editor-instance-binding.js';
 
 const remote = JSON.parse(readFileSync(new URL('../src/data/remote-client-catalog.json', import.meta.url), 'utf8'));
@@ -15,16 +16,22 @@ const toolSchema = name => remote.tools.find(tool => tool.name === name).inputSc
 const discovery = { ok: true, endpoint: 'http://127.0.0.1:8010/mcp', identity: { instance: { processId: 42, projectName: 'City', projectDirectory: 'D:/Projects/City' }, serverInfo: { name: 'Epic' } }, catalog: { toolsets: [{ name: 'Test.Tools', described: true, tools: [{ name: 'Test.Tools.Act', inputSchema: { type: 'object', properties: {} } }] }] } };
 const project = { found: true, org_id: 'personal_owner', project: { canonical_id: 'city', display_name: 'City' } };
 const binding = { processId: 42, projectDirectory: 'D:/Projects/City', project_id: 'city' };
+const fullWindow = { hwnd: '42', pid: 42, process_started: '100', executable: 'UnrealEditorFortnite-Win64-Shipping.exe', rect: [0, 0, 1280, 720], owner_chain: ['42'] };
 const done = async () => { for (let n = 0; n < 100 && editorRelayStatus().state === 'running'; n++) await new Promise(r => setTimeout(r, 2)); return editorRelayStatus(); };
 const makeClient = () => ({ url: discovery.endpoint, instance: { ...discovery.identity.instance }, serverInfo: discovery.identity.serverInfo, connect: async () => {}, request: async () => ({ content: [] }) });
 
 function hostedQueue(command) {
   const calls = [];
+  let delivered = false;
   const hosted = { call: async (name, args) => {
     calls.push({ name, args });
     if (name === 'project_identify') return project;
     if (name === 'editor_relay_register') return { catalog_sha256: 'hash' };
-    if (name === 'editor_relay_poll') return command ? { command } : {};
+    if (name === 'editor_relay_poll') {
+      if (command && !delivered) { delivered = true; return { command }; }
+      return {};
+    }
+    if (name === 'editor_relay_complete') stopEditorRelay();
     return {};
   } };
   return { calls, hosted };
@@ -49,19 +56,19 @@ test('Unreal registration omits UEFN callbacks and a queued placement probe neve
   assert.equal(calls.find(call => call.name === 'editor_relay_complete').args.status, 'error');
 });
 
-test('a UEFN connector refuses a Python relay bound to another process before the probe', async () => {
+test('a UEFN connector sends pid and project in the same Python payload, before any actor query', async () => {
   const { calls, hosted } = hostedQueue({ call_id: 'probe', dispatch_token: 'dispatch', toolset: 'UEFNMCP.Client', tool: 'placement_probe', arguments: { actors: ['Chair'] }, catalog_sha256: 'hash', schema_sha256: schemaSha256(toolSchema('placement_probe')) });
   const scripts = [];
-  let probed = 0;
   await startEditorRelay({ project_id: 'city' }, {
     hosted, client: makeClient(), discover: async () => discovery,
-    runEditorPython: async code => { scripts.push(code); return { ok: true, result: { pid: 99, project_dir: 'D:/Projects/Other' } }; },
-    clientTools: { placement_probe: async () => { probed++; } },
+    runEditorPython: async code => { scripts.push(code); return { ok: false, error: 'RuntimeError: editor_transport_not_bound' }; },
+    clientTools: { placement_probe: placementProbe },
   });
   assert.equal((await done()).state, 'stopped');
-  assert.equal(probed, 0);
   assert.equal(scripts.length, 1);
-  assert.match(scripts[0], /getpid/);
+  const guardAt = scripts[0].indexOf('editor_transport_not_bound');
+  const actorAt = scripts[0].indexOf('get_selected_level_actors');
+  assert.ok(guardAt > 0 && actorAt > guardAt);
   assert.equal(calls.find(call => call.name === 'editor_relay_complete').args.status, 'error');
   assert.match(calls.find(call => call.name === 'editor_relay_complete').args.result.error, /editor_transport_not_bound/);
 });
@@ -104,14 +111,43 @@ test('preflight against another project directory is refused before the callback
   assert.match(calls.find(call => call.name === 'editor_relay_complete').args.result.error, /preflight_project_not_bound/);
 });
 
-test('placement probe does not send the trace script when the Python relay is another project', async () => {
-  const scripts = [];
-  await assert.rejects(() => placementProbe({ actors: ['Chair'] }, {
-    editorBinding: binding,
-    runEditorPython: async code => { scripts.push(code); return { ok: true, result: { pid: 42, project_dir: 'D:/Projects/Other/' } }; },
-  }), /editor_transport_not_bound/);
-  assert.deepEqual(scripts, [RELAY_IDENTITY_PROBE]);
+test('placement identity check is in the probe payload and a full capture window is narrowed before reuse', async () => {
+  const code = buildPlacementProbe({ actors: ['Chair'] }, binding);
+  const guardAt = code.indexOf('editor_transport_not_bound');
+  const actorAt = code.indexOf('get_selected_level_actors');
+  const traceAt = code.indexOf('line_trace_single_by_profile');
+  assert.ok(guardAt > 0 && actorAt > guardAt && traceAt > guardAt);
   assert.equal(pythonRelayMatches({ pid: 42, project_dir: 'D:/Projects/City/' }, binding), true);
+  await assert.rejects(captureWindow({ target: 'uefn', window: fullWindow }), /invalid_window_selector/);
+  const selected = projectCaptureWindow(fullWindow);
+  assert.deepEqual(selected, { hwnd: '42', pid: 42, process_started: '100' });
+  assert.deepEqual(captureWindowSelector(selected), selected);
+  let seen;
+  await reviewScene({ project_id: 'city', source: 'uefn' }, {
+    editorBinding: binding,
+    boundWindow: fullWindow,
+    capture: async ({ window }) => { seen = window; return { image: Buffer.from('png'), mimeType: 'image/png', out: { window: fullWindow, width: 280, height: 280, captured_at: new Date().toISOString(), sha256: 'abc' } }; },
+    hosted: { call: async () => ({ status: 'reviewed', answers: {} }) },
+  });
+  assert.deepEqual(seen, selected);
+});
+
+test('the relay reuses only the three capture selector fields from a realistic window', async () => {
+  const { calls, hosted } = hostedQueue({ call_id: 'shot', dispatch_token: 'dispatch', toolset: 'UEFNMCP.Client', tool: 'review_scene', arguments: { source: 'uefn' }, catalog_sha256: 'hash', schema_sha256: schemaSha256(toolSchema('review_scene')) });
+  const seen = [];
+  await startEditorRelay({ project_id: 'city' }, {
+    hosted, client: makeClient(), discover: async () => discovery,
+    capturePlaytestFrame: async ({ window } = {}) => {
+      seen.push(window);
+      return { image: Buffer.from('png'), mimeType: 'image/png', out: { window: fullWindow, width: 280, height: 280, captured_at: new Date().toISOString(), sha256: 'abc' } };
+    },
+    reviewHosted: { call: async () => ({ status: 'reviewed', answers: {} }) },
+    clientTools: { review_scene: reviewScene },
+  });
+  assert.equal((await done()).state, 'stopped');
+  assert.equal(seen[0], undefined);
+  assert.deepEqual(seen[1], { hwnd: '42', pid: 42, process_started: '100' });
+  assert.equal(calls.find(call => call.name === 'editor_relay_complete').args.status, 'completed');
 });
 
 test('scene review and playtest startup do not call hosted judgment for another window', async () => {

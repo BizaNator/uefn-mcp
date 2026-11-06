@@ -9,7 +9,7 @@ import { PlaytestHostedClient, redactEvidence } from './playtest-hosted.js';
 import { validateScenario, decideStep, guardedBox, playtestLimits } from './playtest-rules.js';
 import { builtInScenario } from './playtest-scenarios.js';
 import { startLogCollection, collectPlaytestEvidence } from './playtest-evidence.js';
-import { assertBoundCapture, assertRunProject, refusal } from './editor-instance-binding.js';
+import { assertBoundCapture, assertRunProject, projectCaptureWindow, refusal } from './editor-instance-binding.js';
 
 const runs = new Map();
 let startingControl = false;
@@ -140,7 +140,7 @@ export async function reviewScene(args = {}, deps = {}) {
   const source = args.source || 'uefn';
   if (deps.editorBinding && source !== 'uefn') throw refusal('capture_not_bound_to_editor');
   if (deps.editorBinding && ['uefn', 'fortnite'].includes(args.reference_source)) throw refusal('capture_not_bound_to_editor');
-  const frame = await (deps.capture || capturePlaytestFrame)({ source, window: deps.boundWindow || args.window });
+  const frame = await (deps.capture || capturePlaytestFrame)({ source, window: projectCaptureWindow(deps.boundWindow) || args.window });
   if (deps.editorBinding) assertBoundCapture(frame, deps.editorBinding, source);
   const images = [{ id: 'frame', role: 'current', format: frame.mimeType === 'image/jpeg' ? 'jpeg' : 'png', data_base64: frame.image.toString('base64') }];
   if (args.reference_source) {
@@ -163,9 +163,9 @@ async function startPlaytest(args, deps) {
   if (!args?.project_id) throw new Error('project_id_required');
   if (deps.editorBinding) {
     if (args.source !== undefined && args.source !== 'uefn') throw refusal('capture_not_bound_to_editor');
-    const frame = await (deps.capture || capturePlaytestFrame)({ source: 'uefn', window: deps.boundWindow });
+    const frame = await (deps.capture || capturePlaytestFrame)({ source: 'uefn', window: projectCaptureWindow(deps.boundWindow) });
     assertBoundCapture(frame, deps.editorBinding, 'uefn');
-    deps = { ...deps, boundWindow: frame.out.window };
+    deps = { ...deps, boundWindow: projectCaptureWindow(frame.out.window) };
     args = { ...args, source: 'uefn' };
   }
   const mode = args.mode || 'observe';
@@ -222,7 +222,7 @@ async function execute(r, args, scenario, limits, starts, deps) {
       if (remote.stop_requested) { r.outcome = 'STOPPED'; r.reason = 'hosted_stop'; break; }
     }
     const tick = Date.now();
-    const frame = await capture({ source: r.source, window: window || deps.boundWindow }); r.lastFrame = frame;
+    const frame = await capture({ source: r.source, window: window || projectCaptureWindow(deps.boundWindow) }); r.lastFrame = frame;
     if (deps.editorBinding) assertBoundCapture(frame, deps.editorBinding, r.source);
     if (r.stop) { r.outcome = 'STOPPED'; r.reason = 'local_stop'; break; }
     if (!captureFresh(frame.out)) throw new Error('stale_capture');

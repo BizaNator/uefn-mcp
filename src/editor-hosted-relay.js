@@ -16,10 +16,9 @@ import { UnrealMcpClient } from './unreal-mcp-client.js';
 import { editorIdentity, assertFreshEditor, bindEditorProject, validateLiveNativeTool } from './editor-execution-guard.js';
 import { nativeInputSchema, schemaSha256 } from './epic-native-tools.js';
 import { capturePlaytestFrame } from './playtest-capture.js';
-import { runEditorPython } from './editor-python-client.js';
 import {
-  RELAY_IDENTITY_PROBE, assertBoundCapture, assertClientToolSupported, assertPythonIdentity,
-  boundPreflightPath, clientToolsForEngine, editorBindingFrom, refusal,
+  assertBoundCapture, assertClientToolSupported, boundPreflightPath, clientToolsForEngine,
+  editorBindingFrom, projectCaptureWindow, refusal,
 } from './editor-instance-binding.js';
 
 const remoteClientCatalog = JSON.parse(readFileSync(new URL('./data/remote-client-catalog.json', import.meta.url), 'utf8'));
@@ -97,16 +96,12 @@ async function runRelay(r, deps) {
         const parsed = nativeInputSchema(registered.inputSchema).parse(command.arguments);
         const binding = editorBindingFrom(r);
         assertClientToolSupported(r.engine, command.tool);
-        const callDeps = { editorBinding: binding };
-        if (command.tool === 'placement_probe' || command.tool === 'review_placement') {
-          const identity = await (deps.runEditorPython || runEditorPython)(RELAY_IDENTITY_PROBE, { timeoutMs: 8000 });
-          assertPythonIdentity(identity?.result, binding);
-        }
+        const callDeps = { editorBinding: binding, runEditorPython: deps.runEditorPython, capture: deps.capturePlaytestFrame, hosted: deps.reviewHosted };
         if (command.tool === 'review_scene' || command.tool === 'run_playtest' || command.tool === 'review_placement') {
           if (parsed.source !== undefined && parsed.source !== 'uefn') throw refusal('capture_not_bound_to_editor');
-          const frame = await (deps.capturePlaytestFrame || capturePlaytestFrame)({ source: 'uefn', window: parsed.window });
+          const frame = await (deps.capturePlaytestFrame || capturePlaytestFrame)({ source: 'uefn', window: projectCaptureWindow(parsed.window) });
           assertBoundCapture(frame, binding, 'uefn');
-          callDeps.boundWindow = frame.out.window;
+          callDeps.boundWindow = projectCaptureWindow(frame.out.window);
           parsed.source = 'uefn';
         }
         if (command.tool === 'project_preflight' || command.tool === 'triage_project') parsed.projectPath = boundPreflightPath(parsed.projectPath, binding);

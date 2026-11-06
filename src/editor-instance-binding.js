@@ -14,11 +14,6 @@ export const UEFN_INSTANCE_TOOLS = Object.freeze([
 
 const UEFN_ONLY = new Set(UEFN_INSTANCE_TOOLS);
 
-export const RELAY_IDENTITY_PROBE = `
-import os, unreal
-RESULT = {"pid": int(os.getpid()), "project_dir": str(unreal.Paths.project_dir())}
-`;
-
 export function refusal(code) {
   const error = new Error(code);
   error.refusedBeforeEffect = true;
@@ -69,6 +64,14 @@ export function pythonRelayMatches(result, binding) {
 
 export function assertPythonIdentity(result, binding) {
   if (!pythonRelayMatches(result, binding)) throw refusal('editor_transport_not_bound');
+}
+
+/** Real captures also carry executable, rect, and owner_chain. The next capture accepts only these three. */
+export function projectCaptureWindow(window) {
+  if (!window) return undefined;
+  const selected = {};
+  for (const key of ['hwnd', 'pid', 'process_started']) if (window[key] !== undefined) selected[key] = window[key];
+  return selected;
 }
 
 export function assertBoundCapture(frame, binding, source) {
