@@ -487,11 +487,12 @@ Load-bearing gotchas (full playbook: call_hosted_mcp tool=get_skill id=uefn-scen
   (EditorActorSubsystem().spawn_actor_from_object on the compiled VerseClass).
   @editable fields on a placed device live on private Verse instance data, not the
   VerseDevice_C wrapper's UPROPERTYs — set_actor_property will NOT reach them.
-- @editable OBJECT REFERENCES (trigger_device, button_device, ...) are INSTANCED SUBOBJECTS,
-  not pointers, so passing an actor path to DeviceToolset.SetDeviceProperty always fails
-  ("<path> is not valid trigger_device"). Use bind_verse_editable_reference, which sets
-  wrapper.savedActor in a transaction, subclass-checks the target, and VERIFIES with an
-  independent read-back. Do NOT trust DeviceToolset.GetDeviceProperties as confirmation —
+- @editable OBJECT REFERENCES (trigger_device, button_device, ...) use INSTANCED SUBOBJECTS.
+  A raw actor path may be rejected or accepted as the wrong reference object; setter
+  acceptance is not binding proof. Use bind_verse_editable_reference, which initializes
+  a missing native wrapper, sets wrapper.savedActor in a transaction, subclass-checks
+  the target, and verifies the field attachment and savedActor independently.
+  Do NOT trust DeviceToolset.GetDeviceProperties alone as confirmation —
   it returns the PROPERTY'S OWN refPath, not the bound target, so it looks like success
   when nothing was bound. Use inspect_verse_editable_reference to read a real binding.
   ARRAYS of native refs ([]creative_prop, []trigger_device) stay EMPTY with actor paths and
@@ -1149,6 +1150,7 @@ server.tool(
   'CLIENT: inspect a Verse @editable OBJECT REFERENCE on a placed device. Read-only. '
   + 'Native creative-device wrappers report savedActor binding readback. Custom Verse instances '
   + 'report resolved object/class and bounded outer-actor evidence without claiming a verified binding. '
+  + 'Null native fields report uninitialized-reference diagnostics without a verified savedActor binding. '
   + 'GetDeviceProperties refPath is type-dependent; it is not by itself native-wrapper binding proof.',
   {
     field: z.string().describe('camelCase @editable name, e.g. "deviceClipTrigger"'),
@@ -1169,10 +1171,10 @@ server.tool(
 // Tool: bind_verse_editable_reference
 server.tool(
   'bind_verse_editable_reference',
-  'Bind a Verse @editable OBJECT REFERENCE (trigger_device, button_device, ...) on a placed device. '
-  + 'SetDeviceProperty CANNOT do this - the @editable is an instanced subobject, not a pointer, so an '
-  + 'actor path is always rejected. This sets wrapper.savedActor inside a ScopedEditorTransaction, then '
-  + 'VERIFIES with an independent read-back (never the setter return value) and saves the level. '
+  'CLIENT: bind a Verse @editable OBJECT REFERENCE (trigger_device, button_device, ...) on a placed device. '
+  + 'Uses an existing native wrapper or initializes a null reference from its validated schema and device script. '
+  + 'Sets wrapper.savedActor inside a ScopedEditorTransaction, independently verifies the field attachment '
+  + 'and savedActor (never the setter return value), then saves the level. Raw actor refPath acceptance is not binding proof. '
   + 'Idempotent; refuses to replace a different existing assignment unless force=true. '
   + 'For an ARRAY of native refs ([]creative_prop, []trigger_device), use bind_verse_editable_reference_array. '
   + 'This tool binds one reference and does not fill those arrays.',
@@ -1183,7 +1185,7 @@ server.tool(
     targetLabel: z.string().optional().describe('Actor label of the target, e.g. "Trigger3" (or use targetPath)'),
     targetPath: z.string().optional().describe('Full object path of the target actor'),
     expectedWrapperClass: z.string().optional().describe('Assert wrapper class, e.g. "/CreativeCoreDevices/_Verse.trigger_device" or "/CRD_Switch/_Verse.switch_device". Native wrappers live under /CreativeCoreDevices/_Verse.* or /CRD_<Name>/_Verse.*'),
-    expectedTargetClass: z.string().optional().describe('Required target actor class (subclass-checked). REQUIRED for wrapper types with no built-in mapping.'),
+    expectedTargetClass: z.string().optional().describe('Native target actor UClass path (subclass-checked), not a Verse module/type path. REQUIRED for wrapper types with no built-in mapping; trigger_device has a built-in mapping.'),
     save: z.boolean().optional().describe('Save the level after a verified bind (default true)'),
     force: z.boolean().optional().describe('Allow replacing a DIFFERENT existing assignment (default false)'),
     dryRun: z.boolean().optional().describe('Resolve, validate and report without writing'),

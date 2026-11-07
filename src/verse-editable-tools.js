@@ -4,12 +4,15 @@
 // WHY THIS TOOL EXISTS
 // --------------------
 // A native creative-device @editable reference uses an INSTANCED WRAPPER. So
-// `DeviceToolset.SetDeviceProperty(device, "myTrigger", "<actor path>")` ALWAYS fails
-// with "<path> is not valid trigger_device for property '__verse_0xHASH_MyTrigger'",
-// on both optional (?trigger_device) and ordinary (trigger_device) fields.
+// A raw actor path is not a native wrapper binding. Depending on the setter's
+// encoding/build it may be rejected, or accepted as a raw Actor reference that
+// has no savedActor. Neither is proof that the Verse field is correctly bound.
 //
-// The only working route is to set `savedActor` on the wrapper subobject:
+// Existing references bind through `savedActor` on their wrapper subobject:
 //     <device>.<verse_device>_0.__verse_0xHASH_<Prop>.savedActor = <target actor>
+// A null field needs a schema-validated native wrapper under the actual script
+// instance, attached with {refPath: wrapper_path}, then independently resolved
+// through the field before savedActor read-back. No hashed property is guessed.
 //
 // 🔴 THE TRAP THIS TOOL EXISTS TO PREVENT
 // For those native wrappers, GetDeviceProperties returns THE PROPERTY'S OWN
@@ -57,7 +60,7 @@ export async function inspectVerseEditableReference({
 export function buildInspectVerseEditableReference({ deviceLabel = null, devicePath = null, field } = {}) {
   if (!field) throw new Error('field is required (camelCase @editable name, e.g. "deviceClipTrigger")');
   if (!deviceLabel && !devicePath) throw new Error('one of deviceLabel or devicePath is required');
-  return pythonPreamble({ deviceLabel, devicePath, field }, { readSavedActor: false }) + `
+  const resolvedInspection = `
 reference_path = wrapper.get_path_name()
 if reference_path != props[FIELD]['refPath']:
     raise Exception('Resolved editable reference path differs from its reported refPath')
@@ -129,6 +132,21 @@ RESULT = {
             'Resolved object/class and outer metadata only; custom binding and runtime behavior not verified.'),
 }
 `;
+  return pythonPreamble({ deviceLabel, devicePath, field }, { readSavedActor: false }) + `
+if wrapper is None:
+    RESULT = {
+        'device': pad.get_path_name(), 'device_label': pad.get_actor_label(), 'field': FIELD,
+        'wrapper': None, 'wrapper_class': None, 'declared_wrapper_class': wrapper_class,
+        'wrapper_class_ok': False, 'reference_kind': 'uninitialized_native_reference',
+        'reference_path': None, 'savedActor_applicable': False,
+        'savedActor': None, 'savedActor_label': None, 'bound': False, 'binding_verified': False,
+        'outer_actor': None, 'outer_actor_label': None, 'outer_actor_class': None,
+        'outer_actor_in_loaded_level': None, 'outer_actor_distinct_from_device': None,
+        'outer_chain': [], 'outer_status': 'not_inspected',
+        'scope': 'Declared native reference is null; no wrapper or savedActor binding was observed. Runtime behavior not tested.',
+    }
+else:
+` + resolvedInspection.split('\n').map(line => '    ' + line).join('\n');
 }
 
 /**
@@ -217,10 +235,40 @@ def is_of_class(obj, class_path):
     return bool(fn(obj, expected_cls))
 
 # --- 2. wrapper type validation -------------------------------------------------
+if wrapper is not None and isinstance(wrapper, unreal.Actor):
+    raise Exception('Editable reference %s resolves to a raw Actor, not an instanced native wrapper - refusing to write' % FIELD)
 if re.match(${JSON.stringify(NATIVE_WRAPPER_CLASS_PATTERN)}, wrapper_class) is None:
     raise Exception('Wrapper class %s is not a native Creative device wrapper (/CreativeCoreDevices/_Verse.* or /CRD_*/_Verse.*) - refusing to write' % wrapper_class)
 if EXPECTED_CLASS and wrapper_class != EXPECTED_CLASS:
     raise Exception('Wrapper class mismatch: field is %s but caller expected %s' % (wrapper_class, EXPECTED_CLASS))
+
+initializing = wrapper is None
+script = None
+wrapper_type = None
+wrapper_name = None
+if initializing:
+    # The script pointer is established by the existing Verse graph inspector.
+    # Discover the real instance; never synthesize an inner/hashed property path.
+    if not isinstance(pad, unreal.Actor) or pad not in actors:
+        raise Exception('Device is not an Actor in the loaded level - refusing to initialize reference')
+    script = pad.get_editor_property('script')
+    if script is None or isinstance(script, unreal.Actor):
+        raise Exception('Device has no valid script instance - refusing to initialize reference')
+    if script.get_outer() != pad or not script.get_path_name().startswith(pad.get_path_name() + '.'):
+        raise Exception('Script instance is not owned by the selected device - refusing to initialize reference')
+    if 'VERSE_DEAD' in script.get_class().get_path_name() or 'TRASH_' in script.get_path_name():
+        raise Exception('Script instance is stale - refusing to initialize reference')
+    wrapper_type = unreal.load_class(None, wrapper_class)
+    if wrapper_type is None or wrapper_type.get_path_name() != wrapper_class:
+        raise Exception('Declared native wrapper class could not be loaded exactly: %s' % wrapper_class)
+    base = 'UEFNMCP_' + re.sub('[^A-Za-z0-9_]', '_', FIELD)[:48]
+    for index in range(128):
+        name = '%s_%02d' % (base, index)
+        if unreal.find_object(None, script.get_path_name() + '.' + name) is None:
+            wrapper_name = name
+            break
+    if wrapper_name is None:
+        raise Exception('No available wrapper object name - refusing to initialize reference')
 
 required_target = EXPECTED_TARGET_CLASS or KNOWN_TARGET_CLASS.get(wrapper_class)
 if required_target is None:
@@ -247,10 +295,12 @@ if not isinstance(target, unreal.Actor):
 # 3b. must live in the currently loaded editor world, not another package.
 editor_world = unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).get_editor_world()
 target_world = target.get_world()
-if editor_world is None or target_world is None or target_world != editor_world:
+if editor_world is None or target_world is None or target_world != editor_world or target not in actors:
     raise Exception('Target %s is not in the current loaded world (%s) - refusing to bind'
                     % (target.get_path_name(),
                        'None' if editor_world is None else editor_world.get_path_name()))
+if initializing and pad.get_world() != editor_world:
+    raise Exception('Device is not in the current loaded world - refusing to initialize reference')
 
 # 3c. SUBCLASS-AWARE class check. Not label text, not string equality, not a chain walk.
 target_class_path = target.get_class().get_path_name()
@@ -273,12 +323,30 @@ if DRY_RUN or already:
 else:
     with unreal.ScopedEditorTransaction('Bind Verse @editable ' + FIELD):
         pad.modify()
-        wrapper.modify()
+        if initializing:
+            script.modify()
+            wrapper = unreal.new_object(type=wrapper_type, outer=script, name=wrapper_name)
+            if wrapper is None or wrapper.get_class().get_path_name() != wrapper_class or wrapper.get_outer() != script:
+                raise Exception('Created wrapper has unexpected class or ownership - refusing to attach')
+        else:
+            wrapper.modify()
         wrapper.set_editor_property('savedActor', target)
+        if initializing:
+            tool.call_method('SetDeviceProperty', (pad, FIELD, json.dumps({'refPath': wrapper.get_path_name()})))
     wrote = True
 
 # --- 5. INDEPENDENT READ-BACK. Not the setter's return value. -------------------
-measured = wrapper.get_editor_property('savedActor')
+if wrote:
+    attached_props = json.loads(tool.call_method('GetDeviceProperties', (pad, [FIELD])))
+    attached_ref = attached_props.get(FIELD) if isinstance(attached_props, dict) else None
+    if not isinstance(attached_ref, dict) or attached_ref.get('refPath') != wrapper.get_path_name():
+        raise Exception('Read-back FAILED: field does not reference the bound wrapper; level not saved')
+    attached = unreal.find_object(None, attached_ref['refPath'])
+    if attached is None or attached != wrapper or attached.get_class().get_path_name() != wrapper_class:
+        raise Exception('Read-back FAILED: attached wrapper identity or class differs; level not saved')
+    measured = attached.get_editor_property('savedActor')
+else:
+    measured = None if wrapper is None else wrapper.get_editor_property('savedActor')
 verified = (measured is not None and measured == target)
 if wrote and not verified:
     raise Exception('Read-back FAILED: savedActor is %s after write, expected %s'
@@ -308,8 +376,9 @@ else:
 RESULT = {
   'device': pad.get_path_name(),
   'field': FIELD,
-  'wrapper': wrapper.get_path_name(),
+  'wrapper': None if wrapper is None else wrapper.get_path_name(),
   'wrapper_class': wrapper_class,
+  'wrapper_created': initializing and wrote,
   'required_target_class': required_target,
   'target': target.get_path_name(),
   'target_label': target.get_actor_label(),
@@ -623,14 +692,32 @@ else:
 # Native wrappers return their own refPath; custom Verse instances can point elsewhere.
 tool = unreal.DeviceToolset.get_default_object()
 props = json.loads(tool.call_method('GetDeviceProperties', (pad, [FIELD])))
+if not isinstance(props, dict):
+    raise Exception('GetDeviceProperties returned a malformed object payload for %s' % FIELD)
 if FIELD not in props:
     raise Exception('No @editable named %r on %s. Use ListDeviceProperties for camelCase names.'
                     % (FIELD, pad.get_actor_label()))
-wrapper = unreal.find_object(None, props[FIELD]['refPath'])
-if wrapper is None:
-    raise Exception('Could not resolve wrapper subobject for %s' % FIELD)
-wrapper_class = wrapper.get_class().get_path_name()
-${readSavedActor ? "current = wrapper.get_editor_property('savedActor')" : ''}
+reference = props[FIELD]
+if reference is None:
+    schema = json.loads(tool.call_method('ListDeviceProperties', (pad,)))
+    fields = schema.get('properties', schema) if isinstance(schema, dict) else None
+    field_schema = fields.get(FIELD) if isinstance(fields, dict) else None
+    ref_schema = field_schema.get('properties', {}).get('refPath') if isinstance(field_schema, dict) and isinstance(field_schema.get('properties'), dict) else None
+    declared = field_schema.get('title') if isinstance(field_schema, dict) else None
+    if not isinstance(field_schema, dict) or field_schema.get('type') != 'object' or not isinstance(declared, str) or re.match(${JSON.stringify(NATIVE_WRAPPER_CLASS_PATTERN)}, declared) is None or not isinstance(ref_schema, dict) or ref_schema.get('type') != 'string':
+        raise Exception('Null reference %s has no supported native wrapper schema - refusing to initialize' % FIELD)
+    wrapper = None
+    wrapper_class = declared
+else:
+    if not isinstance(reference, dict) or not isinstance(reference.get('refPath'), str) or not reference['refPath'].strip():
+        raise Exception('Malformed editable reference %s: expected an object with a non-empty refPath' % FIELD)
+    wrapper = unreal.find_object(None, reference['refPath'])
+    if wrapper is None:
+        raise Exception('Could not resolve wrapper subobject for %s' % FIELD)
+    wrapper_class = wrapper.get_class().get_path_name()
+${readSavedActor ? `current = None
+if wrapper is not None and not isinstance(wrapper, unreal.Actor) and re.match(${JSON.stringify(NATIVE_WRAPPER_CLASS_PATTERN)}, wrapper_class) is not None:
+    current = wrapper.get_editor_property('savedActor')` : ''}
 `;
 }
 
