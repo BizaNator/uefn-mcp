@@ -4,10 +4,10 @@
 // Read-only name, folder, and current world. Proof UEFN is actually listening.
 // Runs inside the live editor via editor-python-client / uefn_pyrelay.
 
-import { withEditorPrelude } from './editor-prelude.js';
+import { withScopedEditorPrelude } from './editor-prelude.js';
 
 export function buildGetProjectInfo() {
-  return withEditorPrelude(`
+  return withScopedEditorPrelude(`
 import sys
 _w = None
 try:

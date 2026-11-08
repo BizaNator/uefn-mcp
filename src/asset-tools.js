@@ -38,7 +38,7 @@
 //     (PrincessCastle, ArtDeco_Bank, PropSets, MilitaryBase, Glass, GrayBox, ...).
 //   So: place_prop now spawns the prop BLUEPRINT CLASS, not a raw StaticMesh.
 
-import { withAssetPrelude } from './editor-prelude.js';
+import { withAssetPrelude, withScopedAssetPrelude } from './editor-prelude.js';
 
 // ---------------------------------------------------------------------------
 // 1. list_assets — search the asset registry by path / keyword / class.
@@ -281,7 +281,7 @@ else:
 export function buildSaveEditor({ saveMapPackages = true, saveContentPackages = true } = {}) {
   const sm = saveMapPackages ? 'True' : 'False';
   const sc = saveContentPackages ? 'True' : 'False';
-  return withAssetPrelude(`
+  return withScopedAssetPrelude(`
 U = unreal.EditorLoadingAndSavingUtils
 _maps = list(U.get_dirty_map_packages() or []) if ${sm} else []
 _content = list(U.get_dirty_content_packages() or []) if ${sc} else []

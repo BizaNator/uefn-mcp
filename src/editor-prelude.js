@@ -1,9 +1,11 @@
 // Copyright (c) 2026 Biloxi Studios Inc. Licensed under the MIT License.
 //
 // Shared inlined Python for live-editor relay snippets.
-// uefn_pyrelay compiles each snippet in a fresh namespace, so helpers cannot
-// be imported — they are prepended here. New scene/library tools each live in
+// uefn_pyrelay executes snippets in a persistent namespace. Helpers are
+// prepended here; scoped variants keep synchronous UObject locals per-call. New scene/library tools each live in
 // their own src/*.js file (VISL-427); this module is the common prelude only.
+
+import { randomUUID } from 'node:crypto';
 
 export const EDITOR_PRELUDE = `
 import unreal, json
@@ -126,4 +128,21 @@ export function withEditorPrelude(body) {
 
 export function withAssetPrelude(body) {
   return `${EDITOR_PRELUDE}\n${ASSET_PRELUDE_EXTRA}\n${body}\n`;
+}
+
+// Opt-in for synchronous, JSON-result tools only. Do not scope APIs that
+// intentionally retain asynchronous handles or alter the shared relay state.
+function withCallScope(source) {
+  const name = '_uefn_mcp_call_' + randomUUID().replaceAll('-', '');
+  const body = source.split('\n').map(line => '    ' + line).join('\n');
+  return 'def ' + name + '():\n' + body + '\n    return RESULT\n' +
+    'try:\n    RESULT = ' + name + '()\nfinally:\n    del ' + name + '\n';
+}
+
+export function withScopedEditorPrelude(body) {
+  return withCallScope(withEditorPrelude(body));
+}
+
+export function withScopedAssetPrelude(body) {
+  return withCallScope(withAssetPrelude(body));
 }
