@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// Fail if install.ps1 / client/setup.ps1 / Get-EpicUpdateState.ps1 would not parse on Windows PowerShell 5.1.
+// Fail if install.ps1 / client/setup.ps1 / Get-EpicUpdateState.ps1 /
+// Get-FortniteStudioComponents.ps1 would not parse on Windows PowerShell 5.1.
 //
 //   node scripts/check-ps1-parse.mjs
 //
@@ -26,6 +27,7 @@ export const DEFAULT_PS1_FILES = [
   'client/relaunch_editor.ps1',
   'client/editor-lifecycle.ps1',
   'skills/uefn-epic-update-troubleshooting/scripts/Get-EpicUpdateState.ps1',
+  'skills/uefn-epic-update-troubleshooting/scripts/Get-FortniteStudioComponents.ps1',
   'skills/uefn-editor-dialogs/scripts/editor_dialogs.ps1',
 ];
 
