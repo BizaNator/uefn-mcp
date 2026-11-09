@@ -20,6 +20,9 @@
     7. which Windows SESSION the editor is in (session 0 => no GPU => rubber stamp)
     8. BOTH-SIDES path resolution: what the editor resolved vs what resolves here
     9. pipeline root reachability, with the session-scoped-drive trap called out
+   10. Fortnite_Studio launcher components (FORT-1152398). Read-only. Missing
+       launcher files are info, not a fault. Playbook:
+       get_skill('fortnite-studio-components')
 
   Checks 4 and 5 verify port OWNERSHIP BY PID, not merely that something answers.
   A port answering from the wrong process is exactly the class of false-green that
@@ -525,6 +528,53 @@ if (Get-Command schtasks -ErrorAction SilentlyContinue) {
 } else {
   Note 'scheduled-task' 'schtasks not on PATH — skipped'
 }
+
+# ---------------------------------------------------------------------------
+# BEGIN fortnite-studio-components
+# FORT-1152398. Read-only: the launcher log and the Fortnite_Studio .item
+# manifest. Does not edit, move, or delete launcher, manifest, or install files.
+# Missing files are info. A confirmed empty-component install is a fault.
+# Playbook: get_skill('fortnite-studio-components')
+# ---------------------------------------------------------------------------
+$studioScript = Join-Path (Split-Path -Parent $PSScriptRoot) 'skills\uefn-epic-update-troubleshooting\scripts\Get-FortniteStudioComponents.ps1'
+if (-not (Test-Path -LiteralPath $studioScript -PathType Leaf)) {
+  Note 'fortnite-studio-components' 'check script not found; skipped.'
+} else {
+  $psExe = 'powershell.exe'
+  if ($env:SystemRoot) {
+    $psCandidate = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    if (Test-Path -LiteralPath $psCandidate) { $psExe = $psCandidate }
+  }
+  $studioArgs = @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', $studioScript, '-Json')
+  if ($env:USERPROFILE) { $studioArgs += @('-UserProfile', $env:USERPROFILE) }
+  if ($env:ProgramData) { $studioArgs += @('-ProgramData', $env:ProgramData) }
+  $prevEAP = $ErrorActionPreference
+  $ErrorActionPreference = 'Continue'
+  $studioRaw = $null
+  try {
+    $studioRaw = & $psExe @studioArgs 2>$null
+  } catch {
+    $studioRaw = $null
+  } finally {
+    $ErrorActionPreference = $prevEAP
+  }
+  $studio = $null
+  if ($studioRaw) {
+    try { $studio = ($studioRaw | Out-String).Trim() | ConvertFrom-Json } catch { $studio = $null }
+  }
+  if (-not $studio -or -not $studio.detail) {
+    Note 'fortnite-studio-components' 'check did not return a result; skipped.'
+  } elseif ($studio.status -eq 'fail') {
+    Fault 'fortnite-studio-components' ([string]$studio.detail)
+  } elseif ($studio.status -eq 'warn') {
+    Caution 'fortnite-studio-components' ([string]$studio.detail)
+  } elseif ($studio.status -eq 'ok') {
+    Pass 'fortnite-studio-components' ([string]$studio.detail)
+  } else {
+    Note 'fortnite-studio-components' ([string]$studio.detail)
+  }
+}
+# END fortnite-studio-components
 
 # ---------------------------------------------------------------------------
 # CANARY -- the only authoritative check
