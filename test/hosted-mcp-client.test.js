@@ -363,6 +363,7 @@ describe('hosted MCP remote client (VISL-128 / VISL-432)', () => {
 
   it('does not POST an empty key when OAuth is not live (503 / KV)', async () => {
     const posts = [];
+    const storePath = join(mkdtempSync(join(tmpdir(), 'oauth-unavailable-')), 'absent.json');
     const kvBody = {
       error: {
         code: 'oauth_kv_missing',
@@ -372,6 +373,7 @@ describe('hosted MCP remote client (VISL-128 / VISL-432)', () => {
     const r = await callHostedMcp('search', { query: 'button' }, {
       url: DEFAULT_HOSTED_MCP_URL,
       key: '',
+      oauth: { storePath, interactive: false },
       fetchImpl: async (url, init) => {
         if (String(url).includes('/mcp') && init?.method === 'POST') {
           posts.push(url);
@@ -480,7 +482,7 @@ describe('hosted MCP OAuth (VISL-432)', () => {
     const store = defaultTokenStorePath({ LOCALAPPDATA: 'C:\\Users\\dev\\AppData\\Local' }, 'win32');
     assert.equal(store, join('C:\\Users\\dev\\AppData\\Local', 'uefn-mcp', 'hosted-mcp-oauth.json'));
     const posix = defaultTokenStorePath({ XDG_CONFIG_HOME: '/home/dev/.config' }, 'linux');
-    assert.equal(posix, '/home/dev/.config/uefn-mcp/hosted-mcp-oauth.json');
+    assert.equal(posix, join('/home/dev/.config', 'uefn-mcp', 'hosted-mcp-oauth.json'));
     assert.doesNotMatch(posix, /\/workspace\//);
   });
 

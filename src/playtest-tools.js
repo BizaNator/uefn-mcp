@@ -2,7 +2,7 @@ import { startEditorRelay, stopEditorRelay, editorRelayStatus } from './editor-h
 import { authorVerse, buildSceneGraph } from './grounded-authoring.js';
 import { z } from 'zod';
 import { randomUUID } from 'node:crypto';
-import { discoverEditorCapabilities } from './editor-capabilities.js';
+import { discoverEditorCapabilitiesResponse } from './editor-capabilities-response.js';
 import { projectPreflight } from './project-preflight.js';
 import { PlaytestHostedClient, redactEvidence, uploadPlaytestEvidence } from './playtest-hosted.js';
 import { capturePlaytestFrame, listPlaytestSources } from './playtest-capture.js';
@@ -39,9 +39,11 @@ export function registerPlaytestClientTools(server) {
   server.tool('start_editor_relay', 'CLIENT: connect this editor to its authenticated hosted project using an outbound command poll. Publishes live schemas; authorized studio writers can call native epic_* tools from hosted MCP. No new inbound port. One connector per process.', { ...scope, machine_id: z.string().optional(), engine: z.enum(['uefn','unreal']).optional(), url: z.string().optional() }, guarded(startEditorRelay));
   server.tool('editor_relay_status', 'CLIENT read-only: current outbound editor connector and active native call. This is local connector state, not native operation acceptance.', {}, guarded(editorRelayStatus));
   server.tool('stop_editor_relay', 'CLIENT: stop claiming hosted editor commands after the current bounded operation. In-flight native work is retained, never replayed or forcibly killed.', {}, guarded(stopEditorRelay));
-  server.tool('discover_editor_capabilities', 'CLIENT read-only: discover installed Epic UEFN/Unreal tools and schemas for PCG, animation/IK, Sequencer, profiling and scene work. Reuses descriptions only for the same live editor identity. Catalog presence is not runtime proof.', {
+  server.tool('discover_editor_capabilities', 'CLIENT read-only: compact, paged installed Epic UEFN/Unreal discovery. Default summary omits schema bodies; detail=schemas returns exact page schemas, detail=full returns retained evidence. Use evidence_id to read the same captured receipt without new editor calls (availability is not rechecked). First-class native tools/list schemas stay complete. Catalog presence is not runtime proof.', {
     engine: z.enum(['uefn', 'unreal']).optional(), query: z.string().max(256).optional(), refresh: z.boolean().optional(), url: z.string().optional(), maxToolsets: z.number().int().min(1).max(64).optional(),
-  }, guarded(discoverEditorCapabilities));
+    detail: z.enum(['summary', 'schemas', 'full']).optional(), offset: z.number().int().min(0).optional(),
+    limit: z.number().int().min(1).max(100).optional(), evidence_id: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+  }, guarded(discoverEditorCapabilitiesResponse));
   const preflightSchema = { projectPath: z.string(), files: z.array(z.string()).max(128).optional(), expectedRevisions: object.optional(), references: z.array(z.object({ from: z.string(), to: z.string() })).max(200).optional(), buildEvidence: z.array(object).max(32).optional() };
   server.tool('project_preflight', 'CLIENT read-only: consolidate Git state, P4 revisions/deleted references, local hashes and supplied build/validation receipts. Does not build, sync, submit or claim a new runtime witness.', preflightSchema, guarded(projectPreflight));
   const placementSchema = { actors: z.array(z.string()).max(20).optional(), probes: z.array(object).max(20).optional() };
