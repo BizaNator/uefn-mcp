@@ -120,13 +120,6 @@ Computer-Use (`cu_*`) stays **CLIENT-only** — hosted MCP cannot drive a Window
 | `skills/uefn-digest-search` | CLIENT (local) | Local Fortnite/Verse/UnrealEngine/Assets SQLite + SQL. Hosted vector via `search_hosted_kb`. |
 | `skills/uefn-extend-tools` | CLIENT (local) | How to add a CLIENT `server.tool` without shipping hosted skills. |
 | `skills/uefn-ui-native-authoring` | CLIENT (local) | Native WBP saved-contract checks and offline conversion-pin receipt audit. Original client field notes; hosted `UI` remains the broader playbook. |
-| `skills/uefn-scene-graph-vehicles` | CLIENT (local) | DRAFT for hosted intake. Modular Scene Graph vehicles: kit assembly, drive logic, engine/horn audio, wear/glass states, far-mesh bakes, roads and AI traffic, ride kits. Docs only. |
-| `skills/uefn-geometry-bake-and-prune` | CLIENT (local) | DRAFT for hosted intake. HISM vs ISM vs Scene Graph choice, SG building -> HISM shell bake, safe unused-content delete gate, hidden device collision, lever router, measuring. Docs only. |
-| `skills/uefn-ai-crew-production` | CLIENT (local) | DRAFT for hosted intake. Several AI agents on one UEFN project: shared editor lanes + heavy lock, import lock, multi-agent P4, project guard, skill index, build stamp, crew rules, lead verification. Docs only. |
-| `skills/uefn-tag-driven-gameplay` | CLIENT (local) | DRAFT for hosted intake. Tag-driven Verse gameplay: world events, interaction verbs, gate hints, loot roller, effects, NPC needs, teams, save-policy pattern, Verse traps. Docs only. |
-| `skills/uefn-scene-graph-props` | CLIENT (local) | DRAFT for hosted intake. Props as Scene Graph: item kit -> entity/prefab, weapon templates, signs, runtime posters, vcol product variety, TV flipbooks, dressing, stores, kit buildings, lifts. Docs only. |
-| `skills/uefn-editor-production-pitfalls` | CLIENT (local) | DRAFT for hosted intake. Symptom index of 74 editor/session failures from production: relay crashes, saves stripping devices, dirty packages, data layers, launch stalls, playtest logs. Docs only. |
-| `skills/uefn-ai-generated-heads` | CLIENT (local) | DRAFT for hosted intake. AI image views -> image-to-3D heads for fictional characters: look-verify gates, candidate choice, bounded cleanup, eye swap, part fixes, 2D face overlays. Docs only. |
 | `skills/scene-graph-author` | CLIENT (local) | Scene Graph entity + prefab authoring from a spec (`author_scene_graph_entities`): schema, texture wrappers, the message-field limit, per-instance material overrides (plain JSON only; no material-asset serializer), failure modes. Hosted pointers: `get_skill('uefn-scene-building')`, `get_skill('uefn-materials')`, `get_skill('uefn-vcol-items')`. |
 | `skills/uefn-editor-settings` | CLIENT (local) | Typed editor preferences (`editor_settings_*`): three values (engine default, live, persisted), preview / apply / restore, closed-editor INI patch, live apply not persisted, caveats for autosave and save on launch. |
 
@@ -150,6 +143,13 @@ Computer-Use (`cu_*`) stays **CLIENT-only** — hosted MCP cannot drive a Window
 | `skills/uefn-character-animation` | HOSTED stub | `uefn-character-animation` (character clips, retarget, playback, cloth follow; aliases `character-animation`, `character-clips`, `retarget-animation`; playbook only; child of `uefn-characters`) |
 | `skills/uefn-stylized-characters` | HOSTED stub | `uefn-stylized-characters` (stylized, cartoon, and toon looks that stay cheap; aliases `stylized-characters`, `cartoon-characters`, `toon-characters`; playbook only; child of `uefn-characters`) |
 | `skills/uefn-modular-characters` | HOSTED stub | `uefn-modular-characters` (swappable body, head, garment, and accessory parts; aliases `modular-characters`, `character-parts`; playbook only; child of `uefn-characters`) |
+| `skills/uefn-scene-graph-vehicles` | HOSTED stub | `uefn-scene-graph-vehicles` (Scene Graph vehicles, traffic, roads, and rides; aliases `scene-graph-vehicles`, `sg-vehicles`, `ai-traffic`; playbook only). Scene writes stay `author_scene_graph_entities` |
+| `skills/uefn-geometry-bake-and-prune` | HOSTED stub | `uefn-geometry-bake-and-prune` (HISM/ISM choice, HISM shell bake, safe prune; aliases `geometry-bake`, `geometry-prune`, `bake-and-prune`; playbook only). No CLIENT bake or delete tool |
+| `skills/uefn-ai-crew-production` | HOSTED stub | `uefn-ai-crew-production` (several agents on one editor and depot; aliases `ai-crew`, `crew-production`; playbook only). Submit stays human-gated |
+| `skills/uefn-tag-driven-gameplay` | HOSTED stub | `uefn-tag-driven-gameplay` (tag-driven Verse gameplay; aliases `tag-driven`, `gameplay-tags`; playbook only). Confirm signatures with `search_digest` |
+| `skills/uefn-scene-graph-props` | HOSTED stub | `uefn-scene-graph-props` (props, signs, posters, and dressing as Scene Graph; aliases `scene-graph-props`, `sg-props`; playbook only). `author_scene_graph_entities` is plain JSON only |
+| `skills/uefn-editor-production-pitfalls` | HOSTED stub | `uefn-editor-production-pitfalls` (editor and session failure index; aliases `editor-pitfalls`, `production-pitfalls`; playbook only). Modals stay `get_editor_dialogs` |
+| `skills/uefn-ai-generated-heads` | HOSTED stub | `uefn-ai-generated-heads` (AI image-to-3D heads for fictional characters; aliases `ai-heads`, `generated-heads`; playbook only). No CLIENT tool |
 | `skills/uefn-in-island-transactions` | HOSTED stub | `uefn-in-island-transactions` (sell for V-Bucks / offer lifecycle; hosted aliases island-purchases, offer-validation, vbucks; playbook only; child of `UI`). Alias `in-island-transactions` (FORT-1181959) stays `uefn-epic-update-troubleshooting` |
 | `skills/uefn-creator-publishing` | HOSTED stub | `uefn-creator-publishing` (publish this island; hosted aliases creator-portal, publish-island, iarc; playbook only; child of `uefn-production-workflow`) |
 | `skills/uefn-asset-org` | HOSTED stub | `uefn-asset-org` |
@@ -673,6 +673,13 @@ uefn-mcp/
     uefn-character-animation/ # hosted stub — get_skill('uefn-character-animation'); child of uefn-characters
     uefn-stylized-characters/ # hosted stub — get_skill('uefn-stylized-characters'); child of uefn-characters
     uefn-modular-characters/  # hosted stub — get_skill('uefn-modular-characters'); child of uefn-characters
+    uefn-scene-graph-vehicles/ # hosted stub — get_skill('uefn-scene-graph-vehicles'); aliases scene-graph-vehicles, sg-vehicles, ai-traffic
+    uefn-geometry-bake-and-prune/ # hosted stub — get_skill('uefn-geometry-bake-and-prune'); no CLIENT bake or delete tool
+    uefn-ai-crew-production/  # hosted stub — get_skill('uefn-ai-crew-production'); submit stays human-gated
+    uefn-tag-driven-gameplay/ # hosted stub — get_skill('uefn-tag-driven-gameplay'); aliases tag-driven, gameplay-tags
+    uefn-scene-graph-props/   # hosted stub — get_skill('uefn-scene-graph-props'); aliases scene-graph-props, sg-props
+    uefn-editor-production-pitfalls/ # hosted stub — get_skill('uefn-editor-production-pitfalls'); modals stay get_editor_dialogs
+    uefn-ai-generated-heads/  # hosted stub — get_skill('uefn-ai-generated-heads'); aliases ai-heads, generated-heads
     uefn-in-island-transactions/  # hosted stub — get_skill('uefn-in-island-transactions'); child of UI
     uefn-creator-publishing/  # hosted stub — get_skill('uefn-creator-publishing'); child of uefn-production-workflow
     uefn-asset-org/           # hosted stub — get_skill('uefn-asset-org')
