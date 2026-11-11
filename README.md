@@ -118,6 +118,7 @@ Computer-Use (`cu_*`) stays **CLIENT-only** — hosted MCP cannot drive a Window
 | `skills/uefn-digest-search` | CLIENT (local) | Local Fortnite/Verse/UnrealEngine/Assets SQLite + SQL. Hosted vector via `search_hosted_kb`. |
 | `skills/uefn-extend-tools` | CLIENT (local) | How to add a CLIENT `server.tool` without shipping hosted skills. |
 | `skills/uefn-ui-native-authoring` | CLIENT (local) | Native WBP saved-contract checks and offline conversion-pin receipt audit. Original client field notes; hosted `UI` remains the broader playbook. |
+| `skills/uefn-ui-artist` | CLIENT (local) | UI Artist playbook: controller-first native WBP + Verse UI, widget contracts, menu input steps and repeat guards, focus drawing, on-screen playtest witnesses, recipe -> shelf -> build-host delivery. Docs only; hosted `UI` remains the broader playbook. |
 | `skills/scene-graph-author` | CLIENT (local) | Scene Graph entity + prefab authoring from a spec (`author_scene_graph_entities`): schema, texture wrappers, the message-field limit, per-instance material overrides (plain JSON only; no material-asset serializer), failure modes. Hosted pointers: `get_skill('uefn-scene-building')`, `get_skill('uefn-materials')`, `get_skill('uefn-vcol-items')`. |
 | `skills/uefn-editor-settings` | CLIENT (local) | Typed editor preferences (`editor_settings_*`): three values (engine default, live, persisted), preview / apply / restore, closed-editor INI patch, live apply not persisted, caveats for autosave and save on launch. |
 
