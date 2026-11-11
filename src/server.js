@@ -344,6 +344,9 @@ uefn-performance-audit, uefn-mcp-connectivity, uefn-tool-contracts,
 verse-change-workflow, verse-dependency-audit, uefn-progression-quests,
 uefn-in-island-transactions, uefn-ui-artist, uefn-characters, uefn-character-import,
 blender-to-uefn, uefn-character-animation, uefn-stylized-characters, uefn-modular-characters,
+uefn-scene-graph-vehicles, uefn-geometry-bake-and-prune, uefn-ai-crew-production,
+uefn-tag-driven-gameplay, uefn-scene-graph-props, uefn-editor-production-pitfalls,
+uefn-ai-generated-heads,
 uefn-creator-publishing, uefn-python-scripting). Local install
 skills stay in this checkout (uefn-mcp-setup, uefn-digest-search,
 uefn-extend-tools). Do not invent parallel flows.
@@ -394,6 +397,13 @@ inventing Python:
 - Before writing Progression API quests, objectives, or quest rewards, or before pushing a project that used the experimental Progression API → get_skill('uefn-progression-quests').
 - Before designing, building, debugging, or handing off controller-first menus, HUD, prompts, toasts, or overlays (hosted aliases uefn-ui-artist, ui-artist) → get_skill('uefn-ui-artist'), child of get_skill('UI'). Saved-contract readback stays skills/uefn-ui-native-authoring. No CLIENT tool.
 - Before importing, rigging, animating, styling, or assembling a custom character or NPC, or before sending a mesh from Blender into UEFN (hosted aliases characters, uefn-character-artist, character-artist, custom-characters) → get_skill('uefn-characters') and the child pointer (get_skill('uefn-character-import'), get_skill('blender-to-uefn'), get_skill('uefn-character-animation'), get_skill('uefn-stylized-characters'), get_skill('uefn-modular-characters')). Aliases character-import, custom-npc, npc-import, blender, fbx-import, uefn-blender, character-animation, character-clips, retarget-animation, stylized-characters, cartoon-characters, toon-characters, modular-characters, character-parts. No CLIENT tool. Operate autonomously. Never ask or wait for the user.
+- Before a Scene Graph vehicle, traffic system, or ride (hosted aliases scene-graph-vehicles, sg-vehicles, ai-traffic) → get_skill('uefn-scene-graph-vehicles'). Scene writes stay author_scene_graph_entities and run_editor_python. No CLIENT tool.
+- Before choosing HISM, ISM, or Scene Graph, baking a building to an HISM shell, or deleting unused content (hosted aliases geometry-bake, geometry-prune, bake-and-prune) → get_skill('uefn-geometry-bake-and-prune'). No CLIENT bake, prune, or delete tool. build_performance_audit does not delete content.
+- Before several agents share one editor or depot (hosted aliases ai-crew, crew-production) → get_skill('uefn-ai-crew-production'). Submit stays human-gated. After a relay game-thread timeout, get_editor_dialogs before another editor write.
+- Before tag-driven Verse gameplay (hosted aliases tag-driven, gameplay-tags) → get_skill('uefn-tag-driven-gameplay'). Confirm signatures with search_digest / get_symbol, then get_skill('verse-change-workflow').
+- Before Scene Graph props, signs, posters, or dressing (hosted aliases scene-graph-props, sg-props) → get_skill('uefn-scene-graph-props'). Author entities with author_scene_graph_entities (plain JSON only).
+- Before an editor crash, a save that strips devices, a dirty-package trap, or a launch stall (hosted aliases editor-pitfalls, production-pitfalls) → get_skill('uefn-editor-production-pitfalls'). Modals stay get_editor_dialogs / dismiss_editor_dialog.
+- Before generating or accepting an AI image-to-3D head for a fictional or stylized character (hosted aliases ai-heads, generated-heads) → get_skill('uefn-ai-generated-heads'). Real-person likeness is out of scope. Import stays get_skill('uefn-characters').
 - Before selling for V-Bucks or an offer lifecycle (V-Bucks offers, entitlement offers, offer validation, sandbox vs live, refunds/compliance; hosted aliases island-purchases, offer-validation, vbucks) → get_skill('uefn-in-island-transactions'), child of get_skill('UI'). Alias in-island-transactions (FORT-1181959) stays get_skill('uefn-epic-update-troubleshooting').
 - Before publishing an island (Creator Portal private version through release, IARC, media specs, or tags; hosted aliases creator-portal, publish-island, iarc) → get_skill('uefn-creator-publishing'), child of get_skill('uefn-production-workflow'). No CLIENT publish or upload tool.
 - Before inventing Verse identifiers → get_skill('uefn-verse-naming').

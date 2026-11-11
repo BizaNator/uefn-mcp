@@ -784,6 +784,13 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
       ['skills/uefn-character-animation/SKILL.md', 'uefn-character-animation'],
       ['skills/uefn-stylized-characters/SKILL.md', 'uefn-stylized-characters'],
       ['skills/uefn-modular-characters/SKILL.md', 'uefn-modular-characters'],
+      ['skills/uefn-scene-graph-vehicles/SKILL.md', 'uefn-scene-graph-vehicles'],
+      ['skills/uefn-geometry-bake-and-prune/SKILL.md', 'uefn-geometry-bake-and-prune'],
+      ['skills/uefn-ai-crew-production/SKILL.md', 'uefn-ai-crew-production'],
+      ['skills/uefn-tag-driven-gameplay/SKILL.md', 'uefn-tag-driven-gameplay'],
+      ['skills/uefn-scene-graph-props/SKILL.md', 'uefn-scene-graph-props'],
+      ['skills/uefn-editor-production-pitfalls/SKILL.md', 'uefn-editor-production-pitfalls'],
+      ['skills/uefn-ai-generated-heads/SKILL.md', 'uefn-ai-generated-heads'],
       ['skills/uefn-asset-org/SKILL.md', 'uefn-asset-org'],
       ['skills/uefn-materials/SKILL.md', 'uefn-materials'],
       ['skills/uefn-vcol-items/SKILL.md', 'uefn-vcol-items'],
@@ -912,6 +919,30 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
       assert.equal(existsSync(join(ROOT, 'skills', id, 'references')), false);
       assert.ok(text.split('\n').length < 30, id);
     }
+    const productionIds = [
+      ['uefn-scene-graph-vehicles', ['scene-graph-vehicles', 'sg-vehicles', 'ai-traffic'], /author_scene_graph_entities/],
+      ['uefn-geometry-bake-and-prune', ['geometry-bake', 'geometry-prune', 'bake-and-prune'], /build_performance_audit/],
+      ['uefn-ai-crew-production', ['ai-crew', 'crew-production'], /Submit stays human-gated/],
+      ['uefn-tag-driven-gameplay', ['tag-driven', 'gameplay-tags'], /search_digest/],
+      ['uefn-scene-graph-props', ['scene-graph-props', 'sg-props'], /author_scene_graph_entities/],
+      ['uefn-editor-production-pitfalls', ['editor-pitfalls', 'production-pitfalls'], /get_editor_dialogs/],
+      ['uefn-ai-generated-heads', ['ai-heads', 'generated-heads'], /real-person likeness is out of scope/],
+    ];
+    for (const [id, aliases, clientNote] of productionIds) {
+      const text = read(`skills/${id}/SKILL.md`);
+      assert.match(text, new RegExp(`^name: ${id}$`, 'm'));
+      assert.match(text, /When to use/);
+      assert.match(text, /What it does not do/);
+      assert.match(text, new RegExp(`get_skill\\('${id}'\\)`));
+      assert.match(text, /call_hosted_mcp/);
+      assert.match(text, /Playbook only/);
+      assert.match(text, /No CLIENT tool/);
+      assert.match(text, clientNote);
+      for (const alias of aliases) assert.match(text, new RegExp(alias.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+      assert.doesNotMatch(text, /CityOfBrains|Biloxi|VerseIsland|studio's|source studio|GameDev|references\/|DRAFT for hosted intake/);
+      assert.equal(existsSync(join(ROOT, 'skills', id, 'references')), false);
+      assert.ok(text.split('\n').length < 30, id);
+    }
     const publishing = read('skills/uefn-creator-publishing/SKILL.md');
     assert.match(publishing, /get_skill\('uefn-production-workflow'\)/);
     assert.match(publishing, /publish this island/i);
@@ -943,6 +974,13 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
       'uefn-character-animation/SKILL.md',
       'uefn-stylized-characters/SKILL.md',
       'uefn-modular-characters/SKILL.md',
+      'uefn-scene-graph-vehicles/SKILL.md',
+      'uefn-geometry-bake-and-prune/SKILL.md',
+      'uefn-ai-crew-production/SKILL.md',
+      'uefn-tag-driven-gameplay/SKILL.md',
+      'uefn-scene-graph-props/SKILL.md',
+      'uefn-editor-production-pitfalls/SKILL.md',
+      'uefn-ai-generated-heads/SKILL.md',
       'uefn-welcome/SKILL.md',
       'uefn-tool-contracts/SKILL.md',
       'uefn-in-island-transactions/SKILL.md',
@@ -958,6 +996,14 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
     assert.match(serverJs, /get_skill\('uefn-character-animation'\)/);
     assert.match(serverJs, /get_skill\('uefn-stylized-characters'\)/);
     assert.match(serverJs, /get_skill\('uefn-modular-characters'\)/);
+    for (const id of ['uefn-scene-graph-vehicles', 'uefn-geometry-bake-and-prune', 'uefn-ai-crew-production', 'uefn-tag-driven-gameplay', 'uefn-scene-graph-props', 'uefn-editor-production-pitfalls', 'uefn-ai-generated-heads']) {
+      assert.match(serverJs, new RegExp(`get_skill\\('${id}'\\)`));
+      assert.match(read('AGENTS.md'), new RegExp(`get_skill\\('${id}'\\)`));
+      assert.match(read('CLAUDE.md'), new RegExp(`get_skill\\('${id}'\\)`));
+      assert.match(read('README.md'), new RegExp(`\\| \`skills\\/${id}\` \\| HOSTED stub \\|`));
+      assert.match(read('scripts/print-mcp-config.mjs'), new RegExp(`get_skill\\('${id}'\\)`));
+      assert.match(read('src/toolsets.js'), new RegExp(id));
+    }
     assert.match(serverJs, /child of get_skill\('uefn-production-workflow'\)/);
     assert.match(serverJs, /island-purchases/);
     assert.match(serverJs, /creator-portal/);
@@ -985,7 +1031,7 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
     assert.match(read('src/toolsets.js'), /blender-to-uefn/);
     assert.match(read('src/toolsets.js'), /uefn-in-island-transactions/);
     assert.match(read('src/toolsets.js'), /get_skill\('uefn-creator-publishing'\)/);
-    assert.doesNotMatch(read('src/error-parser.js'), /uefn-in-island-transactions|uefn-ui-artist|uefn-creator-publishing|uefn-characters|uefn-character-import|blender-to-uefn|uefn-character-animation|uefn-stylized-characters|uefn-modular-characters/);
+    assert.doesNotMatch(read('src/error-parser.js'), /uefn-in-island-transactions|uefn-ui-artist|uefn-creator-publishing|uefn-characters|uefn-character-import|blender-to-uefn|uefn-character-animation|uefn-stylized-characters|uefn-modular-characters|uefn-scene-graph-vehicles|uefn-geometry-bake-and-prune|uefn-ai-crew-production|uefn-tag-driven-gameplay|uefn-scene-graph-props|uefn-editor-production-pitfalls|uefn-ai-generated-heads/);
     assert.doesNotMatch(serverJs, /server\.tool\(\s*'[^']*ui-artist'/);
     assert.doesNotMatch(serverJs, /server\.tool\(\s*'[^']*character/);
     assert.doesNotMatch(serverJs, /server\.tool\(\s*'[^']*blender/);

@@ -91,13 +91,19 @@ describe('VISL-450 toolset catalog', () => {
     assert.ok(TOOLSETS.find((t) => t.id === 'epic-update').hosted_skills.includes('uefn-epic-update-troubleshooting'));
     assert.ok(!CORE_TOOLS.includes('epic_update_state'));
     const hosted = TOOLSETS.find((t) => t.id === 'hosted');
-    for (const id of ['uefn-itemization', 'uefn-inventory', 'uefn-custom-weapons', 'uefn-welcome', 'uefn-in-island-transactions', 'uefn-ui-artist', 'uefn-characters', 'uefn-character-import', 'blender-to-uefn', 'uefn-character-animation', 'uefn-stylized-characters', 'uefn-modular-characters', 'uefn-creator-publishing']) {
+    for (const id of ['uefn-itemization', 'uefn-inventory', 'uefn-custom-weapons', 'uefn-welcome', 'uefn-in-island-transactions', 'uefn-ui-artist', 'uefn-characters', 'uefn-character-import', 'blender-to-uefn', 'uefn-character-animation', 'uefn-stylized-characters', 'uefn-modular-characters', 'uefn-creator-publishing', 'uefn-scene-graph-vehicles', 'uefn-geometry-bake-and-prune', 'uefn-ai-crew-production', 'uefn-tag-driven-gameplay', 'uefn-scene-graph-props', 'uefn-editor-production-pitfalls', 'uefn-ai-generated-heads']) {
       assert.ok(hosted.hosted_skills.includes(id), `hosted missing ${id}`);
     }
     const skeletal = TOOLSETS.find((t) => t.id === 'skeletal');
-    for (const id of ['uefn-characters', 'uefn-character-import', 'blender-to-uefn', 'uefn-character-animation', 'uefn-stylized-characters', 'uefn-modular-characters']) {
+    for (const id of ['uefn-characters', 'uefn-character-import', 'blender-to-uefn', 'uefn-character-animation', 'uefn-stylized-characters', 'uefn-modular-characters', 'uefn-ai-generated-heads']) {
       assert.ok(skeletal.hosted_skills.includes(id), `skeletal missing ${id}`);
     }
+    assert.ok(TOOLSETS.find((t) => t.id === 'scene').hosted_skills.includes('uefn-scene-graph-vehicles'));
+    assert.ok(TOOLSETS.find((t) => t.id === 'scene').hosted_skills.includes('uefn-scene-graph-props'));
+    assert.ok(TOOLSETS.find((t) => t.id === 'verse').hosted_skills.includes('uefn-tag-driven-gameplay'));
+    assert.ok(TOOLSETS.find((t) => t.id === 'ui').hosted_skills.includes('uefn-editor-production-pitfalls'));
+    assert.ok(TOOLSETS.find((t) => t.id === 'p4').hosted_skills.includes('uefn-ai-crew-production'));
+    assert.ok(TOOLSETS.find((t) => t.id === 'performance').hosted_skills.includes('uefn-geometry-bake-and-prune'));
     assert.match(skeletal.when_to_use, /get_skill\('uefn-characters'\)/);
     assert.ok(TOOLSETS.find((t) => t.id === 'ui').hosted_skills.includes('uefn-ui-artist'));
     assert.ok(TOOLSETS.find((t) => t.id === 'ui').hosted_skills.includes('uefn-in-island-transactions'));

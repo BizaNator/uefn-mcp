@@ -91,7 +91,7 @@ export const TOOLSETS = Object.freeze([
     id: 'verse',
     title: 'Verse compile extras + editor Python',
     when_to_use:
-      'Compile-error triage, push Verse, list compiled Verse devices, or run_editor_python. Call list_toolsets / enable_toolset before inventing Python. How-to stays hosted-first (uefn-verse-pitfalls, uefn-verse-naming).',
+      "Compile-error triage, push Verse, list compiled Verse devices, or run_editor_python. Call list_toolsets / enable_toolset before inventing Python. How-to stays hosted-first (uefn-verse-pitfalls, uefn-verse-naming). Tag-driven gameplay: get_skill('uefn-tag-driven-gameplay').",
     tools: [
       'get_verse_errors',
       'get_build_status',
@@ -108,6 +108,7 @@ export const TOOLSETS = Object.freeze([
       'uefn-itemization',
       'uefn-inventory',
       'uefn-custom-weapons',
+      'uefn-tag-driven-gameplay',
     ],
     hosted_tools: ['list_skills', 'get_skill'],
     notes: 'compile_project and place/bind Verse stay in core. Do not invent run_editor_python until this group is enabled.',
@@ -117,7 +118,7 @@ export const TOOLSETS = Object.freeze([
     id: 'scene',
     title: 'Scene, actors, assets',
     when_to_use:
-      'Inventory/transform/delete actors, camera, props, Content Browser library ops, validation, screenshots. share_screenshot publishes a public expiring link. extract_pak_icons reads local Fortnite paks and writes icon PNGs; upload is optional. Place/select basics are already in core.',
+      "Inventory/transform/delete actors, camera, props, Content Browser library ops, validation, screenshots. share_screenshot publishes a public expiring link. extract_pak_icons reads local Fortnite paks and writes icon PNGs; upload is optional. Place/select basics are already in core. Scene Graph vehicles, traffic, and rides: get_skill('uefn-scene-graph-vehicles'). Props, signs, and dressing: get_skill('uefn-scene-graph-props').",
     tools: [
       'list_level_actors',
       'get_actor_details',
@@ -173,6 +174,8 @@ export const TOOLSETS = Object.freeze([
       'uefn-vcol-items',
       'uefn-itemization',
       'uefn-custom-weapons',
+      'uefn-scene-graph-vehicles',
+      'uefn-scene-graph-props',
     ],
     hosted_tools: ['list_skills', 'get_skill'],
     notes: 'Hosted playbook: get_skill(uefn-scene-building) for Scene Graph prefabs, scene events, and LUF transforms; child get_skill(uefn-building) for the building grid, piece sizes, and galleries; child get_skill(uefn-scene-graph-kits) for kits as entity trees (runtime W x D x floors assembly, per-entity materials via MI_X{}, keyframed motion, entity budgets). Materials get_skill(uefn-materials); VCOL masks get_skill(uefn-vcol-items). author_scene_graph_entities (Scene Graph entities/prefab from a spec) also needs the Epic in-editor MCP; local skill skills/scene-graph-author. A material asset ref is not a serializer (plain JSON refPath is forwarded, untested live). share_screenshot / delete_shared_screenshot publish or remove a public expiring image link (set title, description, tags; file by project_id / gallery); list_shared_screenshots, update_shared_screenshot, manage_screenshot_galleries organize shares and galleries (personal or scope=studio) (hosted /mcp-api/shares, same OAuth as search_hosted_kb; no R2 credentials on the client). extract_pak_icons writes local icon PNGs (out, UEFNMCP_PAK_OUT, or <island>/.uefn-mcp/pak-extract/<class>). dry_run and local extract need UEFNMCP_PAK_EXTRACTOR (build from the AssetExtractor project; docs/PAK-EXTRACTOR.md; client/extract_assets.sh fails with obtain steps when the binary is missing). upload=true optionally POSTs at most 4 MB to /mcp-api/pak-extract/<class>/<slug> when hosted sign-in already exists; a missing route or sign-in skips upload. dry_run lists planned paths and keys and writes nothing. No inbound port. Icons only; skeletons, character meshes, and materials are later scope.',
@@ -182,7 +185,7 @@ export const TOOLSETS = Object.freeze([
     id: 'skeletal',
     title: 'Skeletal mesh / animation / character',
     when_to_use:
-      "SkeletalMesh, animation, character assets. Custom characters, NPCs, Blender delivery, clips, stylized looks, and modular parts: get_skill('uefn-characters'). Discover installed Epic IK Retargeter and animation toolsets before choosing the workflow.",
+      "SkeletalMesh, animation, character assets. Custom characters, NPCs, Blender delivery, clips, stylized looks, and modular parts: get_skill('uefn-characters'). AI-generated fictional heads: get_skill('uefn-ai-generated-heads'). Discover installed Epic IK Retargeter and animation toolsets before choosing the workflow.",
     tools: [],
     already_in_core: [],
     hosted_skills: [
@@ -194,6 +197,7 @@ export const TOOLSETS = Object.freeze([
       'uefn-character-animation',
       'uefn-stylized-characters',
       'uefn-modular-characters',
+      'uefn-ai-generated-heads',
     ],
     hosted_tools: ['list_skills', 'get_skill', 'search_hosted_kb'],
     notes:
@@ -204,7 +208,7 @@ export const TOOLSETS = Object.freeze([
     id: 'ui',
     title: 'Editor chrome / Verse UI / computer-use',
     when_to_use:
-      "Slate Details panel, menus, UMG, or anything with no API path. Verse UI patterns are hosted get_skill(UI) — LOOKUP ORDER stays hosted-first for how-to. Controller-first menus, HUD, prompts, and overlays: get_skill('uefn-ui-artist'). Sell for V-Bucks / offer lifecycle: get_skill('uefn-in-island-transactions').",
+      "Slate Details panel, menus, UMG, or anything with no API path. Verse UI patterns are hosted get_skill(UI) — LOOKUP ORDER stays hosted-first for how-to. Controller-first menus, HUD, prompts, and overlays: get_skill('uefn-ui-artist'). Sell for V-Bucks / offer lifecycle: get_skill('uefn-in-island-transactions'). Editor and session failure triage: get_skill('uefn-editor-production-pitfalls'). Modals stay get_editor_dialogs.",
     tools: [
       'cu_screenshot',
       'cu_click',
@@ -220,7 +224,7 @@ export const TOOLSETS = Object.freeze([
       'capture_device_details_panel',
     ],
     already_in_core: [],
-    hosted_skills: ['UI', 'uefn-ui-artist', 'uefn-in-island-transactions', 'uefn-inventory', 'uefn-itemization', 'uefn-editor-dialogs'],
+    hosted_skills: ['UI', 'uefn-ui-artist', 'uefn-in-island-transactions', 'uefn-inventory', 'uefn-itemization', 'uefn-editor-dialogs', 'uefn-editor-production-pitfalls'],
     hosted_tools: ['list_skills', 'get_skill'],
     notes: 'cu_* drive the desktop CU bridge (:8766), not the in-editor Python relay. get_editor_dialogs / dismiss_editor_dialog list and answer editor modals without the game thread (skill uefn-editor-dialogs).',
     always_on: false,
@@ -266,6 +270,13 @@ export const TOOLSETS = Object.freeze([
       'uefn-character-animation',
       'uefn-stylized-characters',
       'uefn-modular-characters',
+      'uefn-scene-graph-vehicles',
+      'uefn-geometry-bake-and-prune',
+      'uefn-ai-crew-production',
+      'uefn-tag-driven-gameplay',
+      'uefn-scene-graph-props',
+      'uefn-editor-production-pitfalls',
+      'uefn-ai-generated-heads',
       'uefn-asset-org',
       'uefn-materials',
       'uefn-vcol-items',
@@ -315,10 +326,10 @@ export const TOOLSETS = Object.freeze([
     id: 'p4',
     title: 'Perforce (read-only)',
     when_to_use:
-      'Depot path, opened files, where, sync preview, status. Submit stays human-gated. Playbook: get_skill(uefn-p4).',
+      "Depot path, opened files, where, sync preview, status. Submit stays human-gated. Playbook: get_skill(uefn-p4). Several agents on one editor or depot: get_skill('uefn-ai-crew-production').",
     tools: ['p4'],
     already_in_core: [],
-    hosted_skills: ['uefn-p4'],
+    hosted_skills: ['uefn-p4', 'uefn-ai-crew-production'],
     hosted_tools: ['list_skills', 'get_skill'],
     notes: 'Read-only local wrapper. Never submit / edit / add / delete from this client.',
     always_on: false,
@@ -340,10 +351,10 @@ export const TOOLSETS = Object.freeze([
     id: 'performance',
     title: 'Memory / performance evidence and reports',
     when_to_use:
-      "Publish memory, Project Size, Memory Snapshot, Spatial Profiler, Timing Insights, Primitive Stats, or A/B history. Cook/size gamefeatureset_unavailable / ContentBeaconV2.FailedToGenerateContentPackage for retired GameFeatureSet delmargfs has no client remediation. get_skill('uefn-performance-audit') first, then enable_toolset(performance) and build_performance_audit. dryRun defaults true. Profiling names come from discover_editor_capabilities. build_performance_audit does not upload; selected private files use upload_playtest_evidence. get_toolset returns check_routes.",
+      "Publish memory, Project Size, Memory Snapshot, Spatial Profiler, Timing Insights, Primitive Stats, or A/B history. Cook/size gamefeatureset_unavailable / ContentBeaconV2.FailedToGenerateContentPackage for retired GameFeatureSet delmargfs has no client remediation. get_skill('uefn-performance-audit') first, then enable_toolset(performance) and build_performance_audit. dryRun defaults true. Profiling names come from discover_editor_capabilities. build_performance_audit does not upload; selected private files use upload_playtest_evidence. get_toolset returns check_routes. Geometry bake and prune: get_skill('uefn-geometry-bake-and-prune'). This client does not bake or delete content.",
     tools: ['build_performance_audit'],
     already_in_core: [],
-    hosted_skills: ['uefn-performance-audit'],
+    hosted_skills: ['uefn-performance-audit', 'uefn-geometry-bake-and-prune'],
     hosted_tools: ['list_skills', 'get_skill'],
     notes:
       'CLIENT local evidence only. Normalizes to a versioned schema, renders offline HTML, and writes a no-network upload plan. build_performance_audit does not upload, control UEFN, or delete content. check_routes points a selected private receipt at upload_playtest_evidence after a project run exists.',
