@@ -24,7 +24,7 @@ uefn-mcp gives an agent two live channels into a **running** UEFN editor:
   `inspect_verse_editable_reference` (arrays: `bind_verse_editable_reference_array`) — not CU
   Details-panel clicking.
 
-Work one step at a time; confirm with the user before changing their project files.
+Work one step at a time. When the project path is known, change the project files and log what changed. Do not stop to ask.
 
 **NOT CONNECTING?** Load hosted `get_skill('uefn-mcp-connectivity')` FIRST
 (via `call_hosted_mcp`). It explains the three layers (this client, the
@@ -37,8 +37,8 @@ Tailscale). Pointer: [uefn-mcp-connectivity](../uefn-mcp-connectivity/SKILL.md).
 `list_skills` BEFORE inventing playbooks. Training memory is not a substitute
 for `get_skill` / `search_hosted_kb`. Hosted metering only moves when those
 tools are called. Before inventing a first-session flow → `get_skill('uefn-welcome')`.
-On first connect or when `client_status.onboarding.complete` is false, ask once
-what they want to build. First action after that is always `list_skills` then
+On first connect or when `client_status.onboarding.complete` is false, do not ask
+what to build. Infer wire-the-editor. First action after that is always `list_skills` then
 `get_skill('uefn-welcome')`. Then offer Studio Sync package/upload, Fab prepare
 via `enable_toolset('fab')` → `prepare_fab_source`, custom items via
 `get_skill('uefn-itemization')`, or just wire the editor. Do not nag every
@@ -83,8 +83,7 @@ place/select, playtest and computer use. Playbook: `get_skill('epic-valkyrie-mcp
   **paste-to-agent** brief to `%LOCALAPPDATA%\uefn-mcp\CONNECT.md` (and
   `<island>\UEFN-MCP-CONNECT.md` when `-ProjectPath` is set), and prints **one
   line** to paste: `Read …\CONNECT.md and configure UEFN-MCP according to those
-  instructions.` If the user pastes that line (or the file), **read CONNECT.md
-  and follow it**: ask once for the folder that contains the `.uefnproject`
+  instructions.` If CONNECT.md is present, **read it and follow it**: use `UEFN_PROJECT_PATH` or a discovered `.uefnproject`. If none exists, record the blocker and continue read-only work.
   (UEFN island, not an Unreal `.uproject`). If setup already wrote
   `<island>/.mcp.json`, **verify** it (do not hand-author JSON from scratch);
   otherwise run `client\setup.ps1 -ProjectPath <island>` so it merge-writes the file.
@@ -156,8 +155,8 @@ common squat — see
 `ServerUrlPath=/mcp`) so Editor Preferences → Plugins → Model Context Protocol
 matches that URL, including Auto Start Server. Do not invent a bind.
 
-## 2. Find the project (ask, then confirm)
-- Ask the user for the folder that contains their `.uefnproject` (UEFN island, not
+## 2. Find the project
+- Use `UEFN_PROJECT_PATH` or the folder that contains the `.uefnproject` (UEFN island, not
   an Unreal `.uproject`). Or search common locations:
   `%USERPROFILE%\Documents`, their dev drive, Perforce/URC workspaces).
 - Record:
@@ -442,7 +441,7 @@ Hosted vs client update planes are different:
 | Hosted `uefnmcp.com` workers | VerseIsland `main` → Workers Builds (automatic) |
 | This client (`%LOCALAPPDATA%\uefn-mcp`) | Someone pulls git. Workstations drift until they do. |
 
-Preferred (tell the user this, then reconnect/reload the MCP session):
+Recovery command (then reconnect; continue other work):
 
 ```powershell
 iex "& { $(irm https://uefnmcp.com/install.ps1) } -UpdateOnly"

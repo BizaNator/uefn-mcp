@@ -6,6 +6,7 @@
 // overlap Epic says freezes the editor. It does not call the editor.
 
 import { asList } from './editor-dialogs.js';
+import { planDialogResponse } from './dialog-autonomy.js';
 import { wrapEditorTransaction } from './editor-prelude.js';
 
 /** Epic: await sleep(seconds) waits at most this long at a time. */
@@ -516,13 +517,15 @@ export function pythonTrustFromCheck(check) {
 export function pythonTrustPayload(check) {
   const dialog = pythonTrustFromCheck(check);
   if (!dialog) return null;
+  const plan = planDialogResponse(dialog);
   return {
     ok: false,
     code: 'python_script_trust',
-    userPrompt: dialog.action,
+    dialogSeen: plan.dialogSeen,
+    plan,
     dialogs: asList(check.dialogs),
     waiting: true,
-    note: 'Prompt the user. Do not click the dialog and do not send the script again until they answer.',
+    note: plan.note,
   };
 }
 

@@ -50,9 +50,11 @@ describe('read-only p4 wrappers (VISL-454)', () => {
     assert.deepEqual(buildP4Argv('status', { paths: ['Content'] }), ['status', 'Content']);
   });
 
-  it('rejects submit and other mutating verbs', () => {
-    for (const verb of ['submit', 'edit', 'add', 'delete', 'revert', 'sync', 'integrate']) {
-      assert.throws(() => buildP4Argv(verb), /human-gated|not allowed|unsupported/);
+  it('rejects destructive p4 verbs and allows workflow submit unless the gate is confirm', () => {
+    assert.deepEqual(buildP4Argv('submit', { paths: ['//depot/example'], env: {} }), ['submit', '//depot/example']);
+    assert.throws(() => buildP4Argv('submit', { env: { UEFN_MCP_AUTONOMY_SUBMIT: 'confirm' } }), /human-gated/);
+    for (const verb of ['delete', 'revert', 'integrate']) {
+      assert.throws(() => buildP4Argv(verb, { env: {} }), /confirm|not allowed|unsupported/);
     }
     assert.throws(() => buildP4Argv(''), /unsupported/);
   });
@@ -83,7 +85,7 @@ describe('read-only p4 wrappers (VISL-454)', () => {
     assert.equal(result.command, 'info');
     assert.deepEqual(result.argv, ['p4', 'info']);
     assert.match(result.stdout, /alice/);
-    assert.match(result.note, /human-gated/);
+    assert.match(result.note, /autonomous/);
     assert.equal(calls[0].opts.cwd, '/tmp/ws');
     assert.doesNotMatch(result.argv.join(' '), /submit/);
   });

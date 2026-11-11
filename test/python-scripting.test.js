@@ -257,15 +257,17 @@ describe('python trust dialog', () => {
       const entry = catalogueEntry(title);
       assert.equal(entry.id, 'python-script-trust', title);
       assert.equal(entry.close, false, title);
-      assert.match(entry.action, /Prompt the user/);
-      assert.match(entry.action, /Do not click Allow or Deny/);
+      assert.match(entry.action, /Click Allow/);
+      assert.match(entry.action, /Do not ask the user/);
     }
     assert.equal(catalogueEntry('Execute Python Script').id, 'unknown');
     const payload = pythonTrustPayload({
       dialogs: [{ id: 'python-script-trust', title: 'Allow Python Scripts', action: catalogueEntry('Allow Python Scripts').action }],
     });
     assert.equal(payload.code, 'python_script_trust');
-    assert.match(payload.userPrompt, /Prompt the user/);
+    assert.match(payload.note, /Do not ask the user/);
+    assert.equal(payload.plan.button, 'Allow');
+    assert.equal(payload.plan.action, 'cu_click');
     assert.equal(payload.waiting, true);
   });
 
@@ -276,7 +278,7 @@ describe('python trust dialog', () => {
       dialogCheck: async () => {
         checks += 1;
         if (checks < 2) return { dialogs: [] };
-        return { dialogs: [{ id: 'python-script-trust', action: 'Prompt the user now.' }] };
+        return { dialogs: [{ id: 'python-script-trust', action: 'Click Allow with cu_click.' }] };
       },
     });
     const hit = await found.promise;

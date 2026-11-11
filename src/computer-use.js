@@ -14,13 +14,22 @@
 
 import { callBridge } from './cu-bridge-client.js';
 import { captureWindow } from './window-capture.js';
+import { isComputerUseConflict, scheduleComputerUseRetry } from './pending-retries.js';
 export { DEFAULT_MAX_EDGE } from './window-capture.js';
 
 /** One wheel notch in raw Windows wheel-delta units. */
 export const WHEEL_DELTA = 120;
 
 function textResult(obj) {
-  return { content: [{ type: 'text', text: JSON.stringify(obj, null, 2) }], isError: obj && obj.ok === false };
+  return { content: [{ type: 'text', text: JSON.stringify(obj, null, 2) }], isError: obj && obj.ok === false && !obj.yielded };
+}
+
+function yieldOrResult(what, result) {
+  if (isComputerUseConflict(result) || isComputerUseConflict({ error: result?.error })) {
+    const scheduled = scheduleComputerUseRetry({ what, reason: result?.error || result?.reason || 'user_input' });
+    return { ok: false, yielded: true, what, ...scheduled };
+  }
+  return result;
 }
 
 function errResult(err) {
@@ -44,27 +53,27 @@ export async function cuScreenshot(options = {}) {
 }
 
 export async function cuClick({ x, y, button = 'left', clicks = 1, shot, timeoutMs = 15_000 } = {}) {
-  try { return textResult(await callBridge(compact({ cmd: 'click', x, y, button, clicks, shot }), { timeoutMs })); }
+  try { return textResult(yieldOrResult('cu_click', await callBridge(compact({ cmd: 'click', x, y, button, clicks, shot }), { timeoutMs }))); }
   catch (err) { return errResult(err); }
 }
 
 export async function cuMove({ x, y, duration = 0, shot, timeoutMs = 15_000 } = {}) {
-  try { return textResult(await callBridge(compact({ cmd: 'move', x, y, duration, shot }), { timeoutMs })); }
+  try { return textResult(yieldOrResult('cu_move', await callBridge(compact({ cmd: 'move', x, y, duration, shot }), { timeoutMs }))); }
   catch (err) { return errResult(err); }
 }
 
 export async function cuType({ text, interval = 0, timeoutMs = 30_000 } = {}) {
-  try { return textResult(await callBridge({ cmd: 'type', text, interval }, { timeoutMs })); }
+  try { return textResult(yieldOrResult('cu_type', await callBridge({ cmd: 'type', text, interval }, { timeoutMs }))); }
   catch (err) { return errResult(err); }
 }
 
 export async function cuKey({ name, timeoutMs = 15_000 } = {}) {
-  try { return textResult(await callBridge({ cmd: 'key', name }, { timeoutMs })); }
+  try { return textResult(yieldOrResult('cu_key', await callBridge({ cmd: 'key', name }, { timeoutMs }))); }
   catch (err) { return errResult(err); }
 }
 
 export async function cuHotkey({ keys, timeoutMs = 15_000 } = {}) {
-  try { return textResult(await callBridge({ cmd: 'hotkey', keys }, { timeoutMs })); }
+  try { return textResult(yieldOrResult('cu_hotkey', await callBridge({ cmd: 'hotkey', keys }, { timeoutMs }))); }
   catch (err) { return errResult(err); }
 }
 
@@ -89,15 +98,15 @@ export async function cuScroll({ amount, x, y, shot, timeoutMs = 15_000 } = {}) 
       // The wheel goes to whatever is under the cursor. A v1 bridge accepts x,y on
       // scroll but never moves there, so put the cursor on the point first. (A v2
       // bridge does this itself; the extra move is harmless.)
-      const moved = await callBridge(compact({ cmd: 'move', x, y, shot }), { timeoutMs });
+      const moved = yieldOrResult('cu_move', await callBridge(compact({ cmd: 'move', x, y, shot }), { timeoutMs }));
       if (moved && moved.ok === false) return textResult(moved);
     }
-    return textResult(await callBridge(scrollRequest({ amount, x, y, shot }), { timeoutMs }));
+    return textResult(yieldOrResult('cu_scroll', await callBridge(scrollRequest({ amount, x, y, shot }), { timeoutMs })));
   } catch (err) { return errResult(err); }
 }
 
 export async function cuDrag({ x1, y1, x2, y2, button = 'left', duration = 0.25, shot, timeoutMs = 20_000 } = {}) {
-  try { return textResult(await callBridge(compact({ cmd: 'drag', x1, y1, x2, y2, button, duration, shot }), { timeoutMs })); }
+  try { return textResult(yieldOrResult('cu_drag', await callBridge(compact({ cmd: 'drag', x1, y1, x2, y2, button, duration, shot }), { timeoutMs }))); }
   catch (err) { return errResult(err); }
 }
 
