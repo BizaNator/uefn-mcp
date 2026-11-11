@@ -9,6 +9,20 @@ import { checkVerseFileBudget, DEFAULT_VERSE_FILE_BUDGET } from './verse-file-bu
 import { watchBuild } from './build-watcher.js';
 import { VerseWorkflowClient } from './verse-workflow-client.js';
 import { runEditorPython } from './editor-python-client.js';
+import { wrapEditorTransaction } from './editor-prelude.js';
+import {
+  ACTOR_TRANSFORM_AXES,
+  actorTransformIssue,
+  beginPcgInspection,
+  epicCallTarget,
+  guardBeforeEpicCall,
+  noteEpicToolSuccess,
+  prepareRelayPython,
+  PYTHON_SKILL_ID,
+  racePythonTrust,
+  readEpicSkill,
+  routePythonScript,
+} from './python-scripting.js';
 import { getEditorDialogs, dismissEditorDialog, checkDialogsAfterTimeout, formatDialogNote, asList } from './editor-dialogs.js';
 import { takeScreenshot } from './screenshot.js';
 import {
@@ -128,9 +142,12 @@ import { registerEditorSettingsTools } from './editor-settings/tools.js';
 
 // Shared helper for the editor-automation tools: run a Python snippet in the
 // live editor and surface its JSON `result` (or the relay error) to the caller.
-async function runEditorTool(code, timeoutSec = 40) {
+async function runEditorTool(code, timeoutSec = 40, transaction) {
+  const source = typeof transaction === 'string' && transaction
+    ? wrapEditorTransaction(code, transaction)
+    : code;
   try {
-    const out = await runEditorPython(code, { timeoutMs: timeoutSec * 1000 });
+    const out = await runEditorPython(source, { timeoutMs: timeoutSec * 1000 });
     if (!out.ok) {
       return { content: [{ type: 'text', text: JSON.stringify(out, null, 2) }], isError: true };
     }
@@ -314,7 +331,7 @@ uefn-verse-naming, uefn-p4, uefn-lore, uefn-concept-mode,
 uefn-multiplayer-state, uefn-welcome, uefn-epic-update-troubleshooting, uefn-editor-dialogs,
 uefn-performance-audit, uefn-mcp-connectivity, uefn-tool-contracts,
 verse-change-workflow, verse-dependency-audit, uefn-progression-quests,
-uefn-in-island-transactions, uefn-ui-artist, uefn-creator-publishing). Local install
+uefn-in-island-transactions, uefn-ui-artist, uefn-creator-publishing, uefn-python-scripting). Local install
 skills stay in this checkout (uefn-mcp-setup, uefn-digest-search,
 uefn-extend-tools). Do not invent parallel flows.
 Project name: never type one and never use your client name (uefn-mcp, a chat
@@ -390,7 +407,16 @@ inventing Python:
   to run a scenario or review_scene to review a capture; reports stay hosted.
   Before a cinematic, level, or performance check: read the hosted skill, enable its toolset, call discover_editor_capabilities, and upload private evidence with upload_playtest_evidence. Cinematic and level checks use get_skill('uefn-production-loops') and get_skill('uefn-playtesting') with enable_toolset('playtest'). Performance checks also use get_skill('uefn-performance-audit'). Enable playtest, including upload_playtest_evidence, and enable_toolset('performance') before build_performance_audit. build_performance_audit does not upload. Use only schemas discover_editor_capabilities returns. get_epic_tool_catalog is an offline snapshot, not live availability. Do not auto-execute destructive native tools. Keep project, PID, and window identity. Uncertainty is not retried. get_toolset and enable_toolset return check_routes. Aliases include layout, placement, sequencer, and profiling.- Before PCG, animation, cinematic, profiling, Blender/import, or native
   placement loops → get_skill('uefn-production-loops'). Use
-  discover_editor_capabilities and the installed schemas.
+  discover_editor_capabilities and the installed schemas. PCG Data View
+  (GetNodeDataView / ExecuteGraphInstance) is one actor at a time; an
+  overlapping call is refused because Epic says it freezes the editor.
+  Read bundled editor skills such as Skill_PCGGraphGeneration with
+  read_epic_skill (read-only). RunPCGInstantGraph stays a direct call.
+- Before batching editor actions in Python, or before Epic execute_python
+  or programmatic scripts → get_skill('uefn-python-scripting'), then
+  route_python_script. Programmatic await sleep is at most 10 seconds.
+  A pre-v43 def run() is rejected: change it to async def run() and await
+  each execute_tool. Execute Python calls read_me first. Port stays 8010.
 - Before picking a tool for a job → get_skill('uefn-tool-contracts') (intent →
   exact tool, including call_epic_mcp and call_unreal_mcp). Create/spawn stops
   at devices, Verse devices, engine actors, and CP_* props; this client does
@@ -745,15 +771,68 @@ server.tool(
 // Tool: run_editor_python (NATIVE editor automation via the in-editor relay)
 server.tool(
   'run_editor_python',
-  'Run Python INSIDE the live UEFN editor (full `unreal` API, executed on the game thread) via the file-drop relay. UEFN does not expose UE Python Remote Execution, so this bridges through a watched folder. Requires the relay armed (uefn_pyrelay.py in the editor Python console) and UEFN open. Set `RESULT = <value>` in your code to return a JSON value. Returns {ok, stdout, result, error}. On a timeout (relay "game-thread timeout" or the client timer) it also lists the open editor dialog windows (`dialogs`, `hint`): most relay timeouts are an unseen modal such as Custom Material Detected or Save Content; see get_editor_dialogs. Never re-run a timed-out mutating call before checking: the queued call still runs once the dialog is answered. Use for editor automation: inspect/place/configure devices, scene graph, project state.',
+  'Run Python INSIDE the live UEFN editor (full `unreal` API, executed on the game thread) via the localhost relay. This is the local relay, not Epic PythonScriptingTools.execute_python. Batch MCP tool calls go through route_python_script and Epic programmatic scripting (async def run, await sleep at most 10 seconds) after get_execution_environment. Epic execute_python calls read_me first. A pre-v43 def run() script is rejected. time.sleep is rejected because it hitches the editor. Requires the relay armed (uefn_pyrelay.py) and UEFN open. Set `RESULT = <value>` to return JSON. A mutating snippet is wrapped in ScopedEditorTransaction so the edit is one undo step (pass mutating=false for a read that only mentions those calls). On a timeout it lists open editor dialogs (`dialogs`, `hint`). A Python trust dialog is returned as a user prompt immediately: ask the user, do not click Allow or Deny, and do not send the script again. Never re-run a timed-out mutating call. Playbook: get_skill(\'' + PYTHON_SKILL_ID + '\').',
   {
-    code: z.string().describe('Python source to run in the editor (unreal module available)'),
-    timeout: z.number().optional().describe('Timeout in seconds (default 30)'),
+    code: z.string().describe('Python source to run in the editor (unreal module available). Not an Epic programmatic async def run() script.'),
+    timeout: z.number().optional().describe('Timeout in seconds (default 30). Long scripts hitch the editor; split them.'),
+    mutating: z.boolean().optional().describe('Wrap the snippet in one ScopedEditorTransaction. Default: wrap when the source looks like it edits actors or assets. Pass false for a read.'),
   },
-  async ({ code, timeout }) => {
+  async ({ code, timeout, mutating }) => {
+    const prepared = prepareRelayPython(code, { mutating });
+    if (!prepared.ok) {
+      return { content: [{ type: 'text', text: JSON.stringify({ ok: false, error: prepared.error }, null, 2) }], isError: true };
+    }
+    const dialogCheck = () => checkDialogsAfterTimeout({ timeoutMs: 2000 });
     try {
-      const out = await runEditorPython(code, { timeoutMs: (timeout || 30) * 1000 });
-      return { content: [{ type: 'text', text: JSON.stringify(out, null, 2) }], isError: !out.ok };
+      const raced = await racePythonTrust(
+        () => runEditorPython(prepared.code, { timeoutMs: (timeout || 30) * 1000 }),
+        { dialogCheck, enabled: true },
+      );
+      if (raced.trust) {
+        return { content: [{ type: 'text', text: JSON.stringify(raced.trust, null, 2) }], isError: true };
+      }
+      const out = raced.value && typeof raced.value === 'object' ? { ...raced.value, guidance: prepared.guidance } : raced.value;
+      return { content: [{ type: 'text', text: JSON.stringify(out, null, 2) }], isError: !out?.ok };
+    } catch (err) {
+      const trust = err?.code === 'python_script_trust' ? err.userPrompt : '';
+      return { content: [{ type: 'text', text: trust ? JSON.stringify({ ok: false, userPrompt: trust, error: err.message }, null, 2) : `Error: ${err.message}` }], isError: true };
+    }
+  }
+);
+
+server.tool(
+  'route_python_script',
+  'CLIENT read-only router for Epic Python. Does not execute. One action → a single MCP tool. About 2 to 50 actions, or the editor must stay usable → programmatic scripting (async def run, await sleep at most 10 seconds, no unreal module) via call_epic_mcp after get_execution_environment. Hundreds of actions the user can wait on, or work no MCP tool covers → Execute Python after read_me (the editor freezes). Rejects a pre-v43 def run(). RunPCGInstantGraph stays a direct call. Port stays 8010. Playbook: get_skill(\'' + PYTHON_SKILL_ID + '\').',
+  {
+    script: z.string().optional().describe('Script to classify and validate. Omit to get the path from action_count alone.'),
+    action_count: z.number().int().min(0).optional().describe('How many editor actions the script would perform.'),
+    needs_unreal: z.boolean().optional().describe('True when no MCP tool covers the work and the script needs the unreal module.'),
+    keep_editor_usable: z.boolean().optional().describe('True when the user must keep working in the editor while the script runs.'),
+  },
+  async ({ script, action_count, needs_unreal, keep_editor_usable }) => {
+    const route = routePythonScript({
+      script,
+      actionCount: action_count,
+      needsUnreal: needs_unreal,
+      keepEditorUsable: keep_editor_usable,
+    });
+    return { content: [{ type: 'text', text: JSON.stringify(route, null, 2) }], isError: route.ok === false };
+  }
+);
+
+server.tool(
+  'read_epic_skill',
+  'CLIENT read-only reader for Epic bundled AgentSkill assets in the open editor (ToolsetRegistry.AgentSkillToolset ListSkills and GetSkills only). Use for Skill_PCGGraphGeneration and the other PCG skills before editing a graph. Omit name to list. Does not create or update skills, and does not execute them. Playbook: get_skill(\'uefn-production-loops\') and get_skill(\'' + PYTHON_SKILL_ID + '\').',
+  {
+    name: z.string().optional().describe('Skill asset name, for example Skill_PCGGraphGeneration. Omit to list.'),
+    skill_path: z.string().optional().describe('Exact skill path from a previous list.'),
+    epic_url: z.string().optional().describe('Loopback-only Epic MCP URL. Default http://127.0.0.1:8010/mcp.'),
+  },
+  async ({ name, skill_path, epic_url }) => {
+    try {
+      const epic = new EpicMcpClient({ url: epic_url });
+      const result = await readEpicSkill({ name, skillPath: skill_path, epic });
+      return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }], isError: result.ok === false };
     } catch (err) {
       return { content: [{ type: 'text', text: `Error: ${err.message}` }], isError: true };
     }
@@ -810,7 +889,7 @@ server.tool(
     label: z.string().optional().describe('Optional actor label to assign to the spawned actor'),
   },
   async ({ classPath, location, rotation, label }) =>
-    runEditorTool(buildPlaceDevice({ classPath, location, rotation, label }), 60)
+    runEditorTool(buildPlaceDevice({ classPath, location, rotation, label }), 60, 'place_device')
 );
 
 // Tool: list_verse_devices (read-only)
@@ -837,21 +916,24 @@ server.tool(
     label: z.string().optional().describe('Optional actor label (default: the Verse class short name)'),
   },
   async ({ verseClass, location, rotation, label }) =>
-    runEditorTool(buildPlaceVerseDevice({ verseClass, location, rotation, label }), 60)
+    runEditorTool(buildPlaceVerseDevice({ verseClass, location, rotation, label }), 60, 'place_verse_device')
 );
 
 // Tool: set_actor_transform (MUTATING)
 server.tool(
   'set_actor_transform',
-  'Move, rotate, and/or scale an actor in the open UEFN level by label/path/name. MUTATING. Any of location/rotation/scale may be omitted to leave that component unchanged. Returns the updated actor details.',
+  'Move, rotate, and/or scale an actor in the open UEFN level by label/path/name. MUTATING. One ScopedEditorTransaction, so the edit is a single undo step. Any of location/rotation/scale may be omitted to leave that component unchanged. ' + ACTOR_TRANSFORM_AXES + ' Returns the updated actor details.',
   {
     identifier: z.string().describe('Actor label, full object path, or internal name'),
-    location: z.array(z.number()).length(3).optional().describe('New world location [x, y, z]'),
-    rotation: z.array(z.number()).length(3).optional().describe('New rotation [pitch, yaw, roll] in degrees'),
-    scale: z.array(z.number()).length(3).optional().describe('New 3D scale [x, y, z]'),
+    location: z.array(z.number()).length(3).optional().describe('World location [x, y, z] in Unreal centimeters. X forward, Y right, Z up. Not Verse LUF.'),
+    rotation: z.array(z.number()).length(3).optional().describe('Rotation [pitch, yaw, roll] in degrees. Pitch around Y, yaw around Z, roll around X.'),
+    scale: z.array(z.number()).length(3).optional().describe('Unitless scale [x, y, z]. 1 keeps the authored size.'),
   },
-  async ({ identifier, location, rotation, scale }) =>
-    runEditorTool(buildSetActorTransform({ identifier, location, rotation, scale }))
+  async ({ identifier, location, rotation, scale }) => {
+    const issue = actorTransformIssue({ location, rotation, scale });
+    if (issue) return { content: [{ type: 'text', text: `Error: ${issue}` }], isError: true };
+    return runEditorTool(buildSetActorTransform({ identifier, location, rotation, scale }), 40, 'set_actor_transform');
+  }
 );
 
 // Tool: get_scene_graph (read-only)
@@ -871,7 +953,7 @@ server.tool(
   {
     identifier: z.string().describe('Actor label, full object path, or internal name'),
   },
-  async ({ identifier }) => runEditorTool(buildDeleteActor({ identifier }))
+  async ({ identifier }) => runEditorTool(buildDeleteActor({ identifier }), 40, 'delete_actor')
 );
 
 // Tool: delete_actors (MUTATING, batch)
@@ -881,7 +963,7 @@ server.tool(
   {
     identifiers: z.array(z.string()).min(1).describe('Actor labels, paths, or internal names to delete'),
   },
-  async ({ identifiers }) => runEditorTool(buildDeleteActors({ identifiers }))
+  async ({ identifiers }) => runEditorTool(buildDeleteActors({ identifiers }), 40, 'delete_actors')
 );
 
 // Tool: get_selected_actors (read-only)
@@ -933,7 +1015,7 @@ server.tool(
     label: z.string().optional().describe('Optional actor label to assign'),
   },
   async ({ actorClass, location, rotation, label }) =>
-    runEditorTool(buildSpawnActorClass({ actorClass, location, rotation, label }), 60)
+    runEditorTool(buildSpawnActorClass({ actorClass, location, rotation, label }), 60, 'spawn_actor_class')
 );
 
 // Tool: get_viewport_camera (read-only)
@@ -1036,7 +1118,7 @@ server.tool(
     label: z.string().optional().describe('Optional actor label to assign'),
   },
   async ({ assetPath, location, rotation, scale, label }) =>
-    runEditorTool(buildPlaceProp({ assetPath, location, rotation, scale, label }), 60)
+    runEditorTool(buildPlaceProp({ assetPath, location, rotation, scale, label }), 60, 'place_prop')
 );
 
 // Tool: get_actor_properties (read-only)
@@ -1060,7 +1142,7 @@ server.tool(
     value: z.any().describe('New value (scalar, string, bool, or [x,y,z] for Vector/Rotator properties)'),
   },
   async ({ identifier, property, value }) =>
-    runEditorTool(buildSetActorProperty({ identifier, property, value }))
+    runEditorTool(buildSetActorProperty({ identifier, property, value }), 40, 'set_actor_property')
 );
 
 // Tool: set_actor_properties (MUTATING, batch)
@@ -1072,7 +1154,7 @@ server.tool(
     properties: z.record(z.string(), z.any()).describe('Property name → value map (e.g. {"hidden": true, "tags": "Foo"})'),
   },
   async ({ identifier, properties }) =>
-    runEditorTool(buildSetActorProperties({ identifier, properties }))
+    runEditorTool(buildSetActorProperties({ identifier, properties }), 40, 'set_actor_properties')
 );
 
 // Tool: duplicate_actor (MUTATING)
@@ -1085,7 +1167,7 @@ server.tool(
     label: z.string().optional().describe('Optional label for the duplicate'),
   },
   async ({ identifier, offset, label }) =>
-    runEditorTool(buildDuplicateActor({ identifier, offset, label }))
+    runEditorTool(buildDuplicateActor({ identifier, offset, label }), 40, 'duplicate_actor')
 );
 
 // Tool: set_actor_folder (MUTATING)
@@ -1096,7 +1178,7 @@ server.tool(
     identifier: z.string().describe('Actor label, full object path, or internal name'),
     folder: z.string().describe('Outliner folder path (e.g. "ButtonRoom/Props")'),
   },
-  async ({ identifier, folder }) => runEditorTool(buildSetActorFolder({ identifier, folder }))
+  async ({ identifier, folder }) => runEditorTool(buildSetActorFolder({ identifier, folder }), 40, 'set_actor_folder')
 );
 
 // ---------------------------------------------------------------------------
@@ -1125,7 +1207,7 @@ server.tool(
     dryRun: z.boolean().optional().describe('Report changes without writing (default TRUE)'),
   },
   async ({ snapshotPath, restoreFolders, restoreTags, dryRun }) =>
-    runEditorTool(buildRestoreActorMetadata({ snapshotPath, restoreFolders, restoreTags, dryRun }), 180)
+    runEditorTool(buildRestoreActorMetadata({ snapshotPath, restoreFolders, restoreTags, dryRun }), 180, dryRun === false ? 'restore_actor_metadata' : undefined)
 );
 
 // Tool: set_actor_folders_bulk (MUTATING — dryRun defaults true)
@@ -1142,7 +1224,7 @@ server.tool(
     dryRun: z.boolean().optional().describe('Report changes without writing (default TRUE)'),
   },
   async ({ rules, onlyUnfoldered, dryRun }) =>
-    runEditorTool(buildSetActorFoldersBulk({ rules, onlyUnfoldered, dryRun }), 180)
+    runEditorTool(buildSetActorFoldersBulk({ rules, onlyUnfoldered, dryRun }), 180, dryRun === false ? 'set_actor_folders_bulk' : undefined)
 );
 
 // Tool: inspect_verse_editable_reference  (read-only)
@@ -1398,7 +1480,8 @@ server.tool(
   + "A dotted tool_name is split on the last dot into toolset_name and tool_name only when toolset_name is blank. An explicit toolset_name is unchanged, including a name that itself contains dots. "
   + "Take live tool names from action=list and get_skill('epic-valkyrie-mcp') → 43.00. Offline schema lookup without an editor is get_epic_tool_catalog: that snapshot is not live availability, and its access_mode annotation is not a permission or safety verdict (a Get/List name can still be execute). "
   + "This relay has not been run against a live 43.00 editor. tools/call image content is passed through. "
-  + "Playbook: get_skill('epic-valkyrie-mcp'). Requires UEFN open with the MCP server started.",
+  + "Python guards: execute_tool_script requires get_execution_environment this session and rejects a pre-v43 def run(), time.sleep, unreal, and a sleep over 10 seconds. execute_python requires read_me this session and rejects time.sleep. GetNodeDataView and ExecuteGraphInstance refuse an overlapping call (Epic says that freezes the editor). RunPCGInstantGraph stays a direct call. A Python trust dialog is returned as a prompt for the user. "
+  + "Playbook: get_skill('epic-valkyrie-mcp') and get_skill('uefn-python-scripting'). Requires UEFN open with the MCP server started.",
   {
     action: z.enum(['list', 'call', 'instructions']).describe('list = Epic tools/list; call = Epic tools/call; instructions = Epic server instructions + serverInfo from initialize'),
     name: z.string().optional().describe("Epic tool name for action=call (usually 'call_tool')"),
@@ -1424,14 +1507,38 @@ server.tool(
         return { content: [{ type: 'text', text: JSON.stringify(body, null, 2) }] };
       }
       const callArgs = name === 'call_tool' ? normalizeCallToolArgs(args || {}) : (args || {});
-      const result = await withEditorCapabilityLock(epic.url, () => action === 'list'
-        ? epic.request('tools/list', {})
-        : epic.request('tools/call', { name, arguments: callArgs }));
-      if (result?.isError) invalidateEditorCapabilities(epic.url);
-      if (action === 'call' && result && Array.isArray(result.content)) {
-        return { content: result.content, isError: Boolean(result.isError) };
+      const target = action === 'call' ? epicCallTarget(name, callArgs) : null;
+      if (target) {
+        const guard = guardBeforeEpicCall(target);
+        if (!guard.ok) {
+          return { content: [{ type: 'text', text: JSON.stringify({ ok: false, code: guard.code, error: guard.error }, null, 2) }], isError: true };
+        }
       }
-      return { content: [{ type: 'text', text: JSON.stringify(result ?? null, null, 2) }] };
+      const inspection = target ? beginPcgInspection(target.tool) : { ok: true, release() {} };
+      if (!inspection.ok) {
+        return { content: [{ type: 'text', text: JSON.stringify({ ok: false, code: inspection.code, error: inspection.error }, null, 2) }], isError: true };
+      }
+      const watchPython = target && (target.tool === 'execute_python' || target.tool === 'execute_tool_script');
+      try {
+        const raced = await racePythonTrust(
+          () => withEditorCapabilityLock(epic.url, () => action === 'list'
+            ? epic.request('tools/list', {})
+            : epic.request('tools/call', { name, arguments: callArgs })),
+          { dialogCheck: () => checkDialogsAfterTimeout({ timeoutMs: 2000 }), enabled: watchPython },
+        );
+        if (raced.trust) {
+          return { content: [{ type: 'text', text: JSON.stringify(raced.trust, null, 2) }], isError: true };
+        }
+        const result = raced.value;
+        if (result?.isError) invalidateEditorCapabilities(epic.url);
+        else if (target) noteEpicToolSuccess(target.tool);
+        if (action === 'call' && result && Array.isArray(result.content)) {
+          return { content: result.content, isError: Boolean(result.isError) };
+        }
+        return { content: [{ type: 'text', text: JSON.stringify(result ?? null, null, 2) }] };
+      } finally {
+        inspection.release();
+      }
     } catch (err) {
       return { content: [{ type: 'text', text: `Error: ${err.message}` }], isError: true };
     }
@@ -1590,7 +1697,7 @@ server.tool(
     oldPath: z.string().describe('Current asset path'),
     newPath: z.string().describe('New asset path'),
   },
-  async ({ oldPath, newPath }) => runEditorTool(buildRenameAsset({ oldPath, newPath }))
+  async ({ oldPath, newPath }) => runEditorTool(buildRenameAsset({ oldPath, newPath }), 40, 'rename_asset')
 );
 
 // Tool: duplicate_asset (MUTATING)
@@ -1602,7 +1709,7 @@ server.tool(
     destPath: z.string().describe('Destination asset path'),
   },
   async ({ sourcePath, destPath }) =>
-    runEditorTool(buildDuplicateAsset({ sourcePath, destPath }))
+    runEditorTool(buildDuplicateAsset({ sourcePath, destPath }), 40, 'duplicate_asset')
 );
 
 // Tool: delete_asset (MUTATING — destructive)
@@ -1612,7 +1719,7 @@ server.tool(
   {
     assetPath: z.string().describe('Asset path to delete'),
   },
-  async ({ assetPath }) => runEditorTool(buildDeleteAsset({ assetPath }))
+  async ({ assetPath }) => runEditorTool(buildDeleteAsset({ assetPath }), 40, 'delete_asset')
 );
 
 // Tool: save_asset (MUTATING)

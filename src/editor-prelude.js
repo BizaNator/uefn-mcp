@@ -122,6 +122,19 @@ def _asset_brief(_data):
     return {"name": _name, "path": _pkg, "class": _cls, "load_path": _load}
 `;
 
+/**
+ * One editor undo step around a mutating snippet. The label is a Python
+ * string literal. A snippet that already opens ScopedEditorTransaction is
+ * left unchanged.
+ */
+export function wrapEditorTransaction(code, label) {
+  const source = String(code ?? '');
+  if (/^\s*with\s+unreal\.ScopedEditorTransaction\s*\(/.test(source)) return source;
+  const name = String(label || 'uefn-mcp').replace(/[\r\n]/g, ' ').slice(0, 80);
+  const indented = source.replace(/\n$/, '').split('\n').map((line) => (line.trim() === '' ? '' : `    ${line}`)).join('\n');
+  return `with unreal.ScopedEditorTransaction(${JSON.stringify(name)}):\n${indented}\n`;
+}
+
 export function withEditorPrelude(body) {
   return `${EDITOR_PRELUDE}\n${body}\n`;
 }

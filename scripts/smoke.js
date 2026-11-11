@@ -81,6 +81,8 @@ const EXPECTED_TOOLS = [
   'compile_check',
   'push_verse_changes',
   'run_editor_python',
+  'route_python_script',
+  'read_epic_skill',
   'call_epic_mcp',
   'get_epic_tool_catalog',
   'list_level_actors',

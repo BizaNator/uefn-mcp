@@ -90,6 +90,19 @@ export const DIALOG_CATALOGUE = Object.freeze([
       'saving over it loses the newer revision: sync first. Use cu_screenshot to read the list before choosing.',
   },
   {
+    id: 'python-script-trust',
+    match: /(?:enable|allow|untrusted|trust).{0,48}python|python.{0,48}(?:trust|allow|enable|untrusted)/i,
+    severity: 'decision',
+    close: false,
+    action:
+      'Prompt the user now. Do not click Allow or Deny and do not wait silently. ' +
+      'UEFN is asking whether to allow Python on this machine. Only the user decides, and only for a project they trust. ' +
+      'The choice can be changed later in the Python section of the Tools menu.',
+    guidance:
+      'Shown when a project that uses Python opens, or before a script runs. The game thread waits on the answer, ' +
+      'so relay and Epic MCP calls stall until the user chooses. Report the prompt and stop. Do not re-run the script.',
+  },
+  {
     id: 'make-assets-private',
     match: /Make Assets Private/i,
     severity: 'progress',
@@ -501,7 +514,7 @@ export function formatDialogNote(check) {
     if (dialogs.length === 0) {
       return check.busy
         ? `Dialog check: no dialog is open. ${BUSY_NOTE}`
-        : 'Dialog check: no editor dialog is open (not a modal stall; the call may still be running).';
+        : 'Dialog check: no editor dialog is open (not a modal stall; the call may still be running). Epic documents that MCP and Execute Python calls can hitch the editor. Do not re-run a mutating call; split the work.';
     }
     const parts = dialogs.map((d) => `"${d.title || '(untitled)'}" [${d.id || 'unknown'}${d.blocking ? ', BLOCKING' : ''}]: ${d.action || 'see get_editor_dialogs'}`);
     return `Open editor dialog(s) are blocking the game thread: ${parts.join(' | ')} ` +
