@@ -120,11 +120,6 @@ Computer-Use (`cu_*`) stays **CLIENT-only** — hosted MCP cannot drive a Window
 | `skills/uefn-digest-search` | CLIENT (local) | Local Fortnite/Verse/UnrealEngine/Assets SQLite + SQL. Hosted vector via `search_hosted_kb`. |
 | `skills/uefn-extend-tools` | CLIENT (local) | How to add a CLIENT `server.tool` without shipping hosted skills. |
 | `skills/uefn-ui-native-authoring` | CLIENT (local) | Native WBP saved-contract checks and offline conversion-pin receipt audit. Original client field notes; hosted `UI` remains the broader playbook. |
-| `skills/uefn-character-import` | CLIENT (local) | DRAFT for hosted intake. Custom humanoid NPCs on Fortnite motion: skeleton contract (Device mannequin / player), scale, facing, CBP, NPC definition, spawners, re-delivery, session proof. Docs only. |
-| `skills/blender-to-uefn` | CLIENT (local) | DRAFT for hosted intake. Blender -> UEFN meshes: units/scale, axes, FBX flags, armature naming, UV/vertex-colour roles, LOD and collision, budgets, headless batch, readback. Docs only. |
-| `skills/uefn-character-animation` | CLIENT (local) | DRAFT for hosted intake. Character clips: Blender authoring and FBX round trip, import, compression, retarget target rig, playing clips, cloth followers and secondary motion. Docs only. |
-| `skills/uefn-stylized-characters` | CLIENT (local) | DRAFT for hosted intake. Stylized/cartoon/faceted look that stays cheap: facet normals, lines, palette/vcol/SDF colour, 2D face atlases driven by MPC lanes, texture budgets. Docs only. |
-| `skills/uefn-modular-characters` | CLIENT (local) | DRAFT for hosted intake. Modular characters: body types on one skeleton, head/neck contract, garment refit and layering, body hiding, hair fit, what ships vs Mutable, budget. Docs only. |
 | `skills/scene-graph-author` | CLIENT (local) | Scene Graph entity + prefab authoring from a spec (`author_scene_graph_entities`): schema, texture wrappers, the message-field limit, per-instance material overrides (plain JSON only; no material-asset serializer), failure modes. Hosted pointers: `get_skill('uefn-scene-building')`, `get_skill('uefn-materials')`, `get_skill('uefn-vcol-items')`. |
 | `skills/uefn-editor-settings` | CLIENT (local) | Typed editor preferences (`editor_settings_*`): three values (engine default, live, persisted), preview / apply / restore, closed-editor INI patch, live apply not persisted, caveats for autosave and save on launch. |
 
@@ -142,6 +137,12 @@ Computer-Use (`cu_*`) stays **CLIENT-only** — hosted MCP cannot drive a Window
 | `skills/uefn-scene-building/uefn-building` | HOSTED stub | `uefn-building` (grid, piece sizes, galleries; playbook only) |
 | `skills/UI` | HOSTED stub | `UI` (hosted `uefn-ui`; 42.30 Marketplace moved to `/UnrealEngine.com/Marketplace`; paid consumable recovery with `uefn-multiplayer-state`). Children: `uefn-in-island-transactions`, `uefn-ui-artist` |
 | `skills/uefn-ui-artist` | HOSTED stub | `uefn-ui-artist` (controller-first menus, HUD, prompts, toasts, overlays; hosted alias `ui-artist`; playbook only; child of `UI`). Saved-contract readback stays `skills/uefn-ui-native-authoring` |
+| `skills/uefn-characters` | HOSTED stub | `uefn-characters` (custom characters and NPCs; hosted aliases `characters`, `uefn-character-artist`, `character-artist`, `custom-characters`; playbook only). Children: `uefn-character-import`, `blender-to-uefn`, `uefn-character-animation`, `uefn-stylized-characters`, `uefn-modular-characters` |
+| `skills/uefn-character-import` | HOSTED stub | `uefn-character-import` (humanoid NPC import: skeleton, scale, facing, character blueprint, NPC definition; aliases `character-import`, `custom-npc`, `npc-import`; playbook only; child of `uefn-characters`) |
+| `skills/blender-to-uefn` | HOSTED stub | `blender-to-uefn` (Blender mesh delivery: units, axes, FBX, UVs, collision, readback; aliases `blender`, `fbx-import`, `uefn-blender`; playbook only; child of `uefn-characters`) |
+| `skills/uefn-character-animation` | HOSTED stub | `uefn-character-animation` (character clips, retarget, playback, cloth follow; aliases `character-animation`, `character-clips`, `retarget-animation`; playbook only; child of `uefn-characters`) |
+| `skills/uefn-stylized-characters` | HOSTED stub | `uefn-stylized-characters` (stylized, cartoon, and toon looks that stay cheap; aliases `stylized-characters`, `cartoon-characters`, `toon-characters`; playbook only; child of `uefn-characters`) |
+| `skills/uefn-modular-characters` | HOSTED stub | `uefn-modular-characters` (swappable body, head, garment, and accessory parts; aliases `modular-characters`, `character-parts`; playbook only; child of `uefn-characters`) |
 | `skills/uefn-in-island-transactions` | HOSTED stub | `uefn-in-island-transactions` (sell for V-Bucks / offer lifecycle; hosted aliases island-purchases, offer-validation, vbucks; playbook only; child of `UI`). Alias `in-island-transactions` (FORT-1181959) stays `uefn-epic-update-troubleshooting` |
 | `skills/uefn-creator-publishing` | HOSTED stub | `uefn-creator-publishing` (publish this island; hosted aliases creator-portal, publish-island, iarc; playbook only; child of `uefn-production-workflow`) |
 | `skills/uefn-asset-org` | HOSTED stub | `uefn-asset-org` |
@@ -659,6 +660,12 @@ uefn-mcp/
     uefn-scene-building/      # hosted stub — get_skill('uefn-scene-building'); children uefn-building, uefn-scene-graph-kits; 42.30 client OnReceive ignored and logged
     UI/                       # hosted stub — get_skill('UI'); 42.30 Marketplace path move; children uefn-in-island-transactions, uefn-ui-artist
     uefn-ui-artist/           # hosted stub — get_skill('uefn-ui-artist'); alias ui-artist; child of UI
+    uefn-characters/          # hosted stub — get_skill('uefn-characters'); aliases characters, uefn-character-artist, character-artist, custom-characters
+    uefn-character-import/    # hosted stub — get_skill('uefn-character-import'); child of uefn-characters
+    blender-to-uefn/          # hosted stub — get_skill('blender-to-uefn'); child of uefn-characters
+    uefn-character-animation/ # hosted stub — get_skill('uefn-character-animation'); child of uefn-characters
+    uefn-stylized-characters/ # hosted stub — get_skill('uefn-stylized-characters'); child of uefn-characters
+    uefn-modular-characters/  # hosted stub — get_skill('uefn-modular-characters'); child of uefn-characters
     uefn-in-island-transactions/  # hosted stub — get_skill('uefn-in-island-transactions'); child of UI
     uefn-creator-publishing/  # hosted stub — get_skill('uefn-creator-publishing'); child of uefn-production-workflow
     uefn-asset-org/           # hosted stub — get_skill('uefn-asset-org')
