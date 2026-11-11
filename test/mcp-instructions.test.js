@@ -776,6 +776,7 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
       ['skills/uefn-scene-building/uefn-building/SKILL.md', 'uefn-building'],
       ['skills/uefn-scene-building/uefn-scene-graph-kits/SKILL.md', 'uefn-scene-graph-kits'],
       ['skills/UI/SKILL.md', 'UI'],
+      ['skills/uefn-ui-artist/SKILL.md', 'uefn-ui-artist'],
       ['skills/uefn-asset-org/SKILL.md', 'uefn-asset-org'],
       ['skills/uefn-materials/SKILL.md', 'uefn-materials'],
       ['skills/uefn-vcol-items/SKILL.md', 'uefn-vcol-items'],
@@ -855,9 +856,25 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
     assert.ok(transactions.split('\n').length < 30);
     const ui = read('skills/UI/SKILL.md');
     assert.match(ui, /get_skill\('uefn-in-island-transactions'\)/);
+    assert.match(ui, /get_skill\('uefn-ui-artist'\)/);
+    assert.match(ui, /ui-artist/);
     assert.match(ui, /island-purchases/);
     assert.match(ui, /Sell for V-Bucks/);
     assert.ok(ui.split('\n').length < 30);
+    const artist = read('skills/uefn-ui-artist/SKILL.md');
+    assert.match(artist, /^name: uefn-ui-artist$/m);
+    assert.match(artist, /When to use/);
+    assert.match(artist, /What it does not do/);
+    assert.match(artist, /get_skill\('UI'\)/);
+    assert.match(artist, /get_skill\('uefn-ui-artist'\)/);
+    assert.match(artist, /call_hosted_mcp/);
+    assert.match(artist, /ui-artist/);
+    assert.match(artist, /uefn-ui-native-authoring/);
+    assert.match(artist, /Playbook only/);
+    assert.match(artist, /No CLIENT tool/);
+    assert.doesNotMatch(artist, /CityOfBrains|rin-lap|kristale|char-lead|WBP_COB|MI_COBUI|UEFN-120[03]|UEFN-1136/);
+    assert.equal(existsSync(join(ROOT, 'skills/uefn-ui-artist/references')), false);
+    assert.ok(artist.split('\n').length < 30);
     const publishing = read('skills/uefn-creator-publishing/SKILL.md');
     assert.match(publishing, /get_skill\('uefn-production-workflow'\)/);
     assert.match(publishing, /publish this island/i);
@@ -882,6 +899,7 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
     }
     for (const rel of [
       'UI/SKILL.md',
+      'uefn-ui-artist/SKILL.md',
       'uefn-welcome/SKILL.md',
       'uefn-tool-contracts/SKILL.md',
       'uefn-in-island-transactions/SKILL.md',
@@ -890,16 +908,24 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
       assert.equal(read(`plugins/uefnmcp/skills/${rel}`), read(`skills/${rel}`), rel);
     }
     assert.match(serverJs, /get_skill\('uefn-in-island-transactions'\)/);
+    assert.match(serverJs, /get_skill\('uefn-ui-artist'\)/);
     assert.match(serverJs, /child of get_skill\('uefn-production-workflow'\)/);
     assert.match(serverJs, /island-purchases/);
     assert.match(serverJs, /creator-portal/);
     assert.match(read('AGENTS.md'), /get_skill\('uefn-in-island-transactions'\)/);
+    assert.match(read('AGENTS.md'), /get_skill\('uefn-ui-artist'\)/);
     assert.match(read('AGENTS.md'), /get_skill\('uefn-creator-publishing'\)/);
+    assert.match(read('CLAUDE.md'), /get_skill\('uefn-ui-artist'\)/);
+    assert.match(read('README.md'), /\| `skills\/uefn-ui-artist` \| HOSTED stub \|/);
+    assert.doesNotMatch(read('README.md'), /UI Artist playbook/);
     assert.match(read('scripts/print-mcp-config.mjs'), /get_skill\('uefn-in-island-transactions'\)/);
+    assert.match(read('scripts/print-mcp-config.mjs'), /get_skill\('uefn-ui-artist'\)/);
     assert.match(read('scripts/print-mcp-config.mjs'), /get_skill\('uefn-creator-publishing'\)/);
+    assert.match(read('src/toolsets.js'), /uefn-ui-artist/);
     assert.match(read('src/toolsets.js'), /uefn-in-island-transactions/);
     assert.match(read('src/toolsets.js'), /get_skill\('uefn-creator-publishing'\)/);
-    assert.doesNotMatch(read('src/error-parser.js'), /uefn-in-island-transactions|uefn-creator-publishing/);
+    assert.doesNotMatch(read('src/error-parser.js'), /uefn-in-island-transactions|uefn-ui-artist|uefn-creator-publishing/);
+    assert.doesNotMatch(serverJs, /server\.tool\(\s*'[^']*ui-artist'/);
     assert.doesNotMatch(serverJs, /server\.tool\(\s*'publish_/);
     assert.doesNotMatch(serverJs, /server\.tool\(\s*'upload_/);
     assert.doesNotMatch(serverJs, /server\.tool\(\s*'offer_/);
