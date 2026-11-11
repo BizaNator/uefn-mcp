@@ -91,9 +91,10 @@ describe('VISL-450 toolset catalog', () => {
     assert.ok(TOOLSETS.find((t) => t.id === 'epic-update').hosted_skills.includes('uefn-epic-update-troubleshooting'));
     assert.ok(!CORE_TOOLS.includes('epic_update_state'));
     const hosted = TOOLSETS.find((t) => t.id === 'hosted');
-    for (const id of ['uefn-itemization', 'uefn-inventory', 'uefn-custom-weapons', 'uefn-welcome', 'uefn-in-island-transactions', 'uefn-creator-publishing']) {
+    for (const id of ['uefn-itemization', 'uefn-inventory', 'uefn-custom-weapons', 'uefn-welcome', 'uefn-in-island-transactions', 'uefn-ui-artist', 'uefn-creator-publishing']) {
       assert.ok(hosted.hosted_skills.includes(id), `hosted missing ${id}`);
     }
+    assert.ok(TOOLSETS.find((t) => t.id === 'ui').hosted_skills.includes('uefn-ui-artist'));
     assert.ok(TOOLSETS.find((t) => t.id === 'ui').hosted_skills.includes('uefn-in-island-transactions'));
     assert.ok(TOOLSETS.find((t) => t.id === 'ui').hosted_skills.includes('uefn-inventory'));
     assert.ok(TOOLSETS.find((t) => t.id === 'scene').hosted_skills.includes('uefn-itemization'));

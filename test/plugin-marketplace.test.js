@@ -38,6 +38,7 @@ export const COPIED_SKILLS = [
   'uefn-scene-building/uefn-building/SKILL.md',
   'uefn-scene-building/uefn-scene-graph-kits/SKILL.md',
   'UI/SKILL.md',
+  'uefn-ui-artist/SKILL.md',
   'uefn-vcol-items/SKILL.md',
   'uefn-itemization/SKILL.md',
   'uefn-inventory/SKILL.md',
