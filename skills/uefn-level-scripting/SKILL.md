@@ -18,3 +18,5 @@ Object-typed `@editable` writes stay on this client: `bind_verse_editable_refere
 **Known issues (42.40):** rubberbanding when a Movement Modulator activates after Player Movement Settings (FORT-1177511, Needs Triage; reporter's untested workaround: activate the modulator first), and a `health_powerup_device` ghost powerup that `Despawn()` cannot clear (FORT-1178096, Unconfirmed). Details: `get_skill('uefn-level-scripting')`.
 
 **Known issue (no ticket yet):** Movement Modulator **Apply Impulse** still plays VFX/SFX with *Show Movement Effects On Players* off. Details: `get_skill('uefn-level-scripting')`.
+
+**Known issue (FORT-1190867, Unconfirmed):** in 43.00 the World Outliner can drop actors to the root folder with no error. CLIENT `snapshot_outliner_folders` / `restore_outliner_folders` (scene; `dryRun` defaults true; one undo; does not create, delete, or save). Full guidance is the hosted outliner folder-loss guidance via `get_skill('uefn-level-scripting')` and `get_skill('uefn-editor-production-pitfalls')` (alias `outliner-folders`).

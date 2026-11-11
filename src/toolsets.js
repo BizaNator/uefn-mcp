@@ -118,7 +118,7 @@ export const TOOLSETS = Object.freeze([
     id: 'scene',
     title: 'Scene, actors, assets',
     when_to_use:
-      "Inventory/transform/delete actors, camera, props, Content Browser library ops, validation, screenshots. share_screenshot publishes a public expiring link. extract_pak_icons reads local Fortnite paks and writes icon PNGs; upload is optional. Place/select basics are already in core. Scene Graph vehicles, traffic, and rides: get_skill('uefn-scene-graph-vehicles'). Props, signs, and dressing: get_skill('uefn-scene-graph-props').",
+      "Inventory/transform/delete actors, camera, props, Content Browser library ops, validation, screenshots. share_screenshot publishes a public expiring link. extract_pak_icons reads local Fortnite paks and writes icon PNGs; upload is optional. Place/select basics are already in core. Scene Graph vehicles, traffic, and rides: get_skill('uefn-scene-graph-vehicles'). Props, signs, and dressing: get_skill('uefn-scene-graph-props'). World Outliner folder loss (alias outliner-folders): snapshot_outliner_folders, then restore_outliner_folders (dryRun defaults true).",
     tools: [
       'list_level_actors',
       'get_actor_details',
@@ -148,6 +148,8 @@ export const TOOLSETS = Object.freeze([
       'snapshot_actor_metadata',
       'restore_actor_metadata',
       'set_actor_folders_bulk',
+      'snapshot_outliner_folders',
+      'restore_outliner_folders',
       'get_asset_info',
       'get_selected_assets',
       'does_asset_exist',
@@ -178,7 +180,7 @@ export const TOOLSETS = Object.freeze([
       'uefn-scene-graph-props',
     ],
     hosted_tools: ['list_skills', 'get_skill'],
-    notes: 'Hosted playbook: get_skill(uefn-scene-building) for Scene Graph prefabs, scene events, and LUF transforms; child get_skill(uefn-building) for the building grid, piece sizes, and galleries; child get_skill(uefn-scene-graph-kits) for kits as entity trees (runtime W x D x floors assembly, per-entity materials via MI_X{}, keyframed motion, entity budgets). Materials get_skill(uefn-materials); VCOL masks get_skill(uefn-vcol-items). author_scene_graph_entities (Scene Graph entities/prefab from a spec) also needs the Epic in-editor MCP; local skill skills/scene-graph-author. A material asset ref is not a serializer (plain JSON refPath is forwarded, untested live). share_screenshot / delete_shared_screenshot publish or remove a public expiring image link (set title, description, tags; file by project_id / gallery); list_shared_screenshots, update_shared_screenshot, manage_screenshot_galleries organize shares and galleries (personal or scope=studio) (hosted /mcp-api/shares, same OAuth as search_hosted_kb; no R2 credentials on the client). extract_pak_icons writes local icon PNGs (out, UEFNMCP_PAK_OUT, or <island>/.uefn-mcp/pak-extract/<class>). dry_run and local extract need UEFNMCP_PAK_EXTRACTOR (build from the AssetExtractor project; docs/PAK-EXTRACTOR.md; client/extract_assets.sh fails with obtain steps when the binary is missing). upload=true optionally POSTs at most 4 MB to /mcp-api/pak-extract/<class>/<slug> when hosted sign-in already exists; a missing route or sign-in skips upload. dry_run lists planned paths and keys and writes nothing. No inbound port. Icons only; skeletons, character meshes, and materials are later scope.',
+    notes: 'Hosted playbook: get_skill(uefn-scene-building) for Scene Graph prefabs, scene events, and LUF transforms; child get_skill(uefn-building) for the building grid, piece sizes, and galleries; child get_skill(uefn-scene-graph-kits) for kits as entity trees (runtime W x D x floors assembly, per-entity materials via MI_X{}, keyframed motion, entity budgets). Materials get_skill(uefn-materials); VCOL masks get_skill(uefn-vcol-items). author_scene_graph_entities (Scene Graph entities/prefab from a spec) also needs the Epic in-editor MCP; local skill skills/scene-graph-author. A material asset ref is not a serializer (plain JSON refPath is forwarded, untested live). share_screenshot / delete_shared_screenshot publish or remove a public expiring image link (set title, description, tags; file by project_id / gallery); list_shared_screenshots, update_shared_screenshot, manage_screenshot_galleries organize shares and galleries (personal or scope=studio) (hosted /mcp-api/shares, same OAuth as search_hosted_kb; no R2 credentials on the client). extract_pak_icons writes local icon PNGs (out, UEFNMCP_PAK_OUT, or <island>/.uefn-mcp/pak-extract/<class>). dry_run and local extract need UEFNMCP_PAK_EXTRACTOR (build from the AssetExtractor project; docs/PAK-EXTRACTOR.md; client/extract_assets.sh fails with obtain steps when the binary is missing). upload=true optionally POSTs at most 4 MB to /mcp-api/pak-extract/<class>/<slug> when hosted sign-in already exists; a missing route or sign-in skips upload. dry_run lists planned paths and keys and writes nothing. No inbound port. Icons only; skeletons, character meshes, and materials are later scope. snapshot_outliner_folders / restore_outliner_folders guard World Outliner folder loss (FORT-1190867). Restore dryRun defaults true and a write is one ScopedEditorTransaction. Full guidance is the hosted outliner folder-loss guidance via get_skill(uefn-level-scripting) and get_skill(uefn-editor-production-pitfalls) (alias outliner-folders).',
     always_on: false,
   },
   {

@@ -73,6 +73,10 @@ import {
   buildSetActorFoldersBulk,
 } from './actor-metadata-tools.js';
 import {
+  buildSnapshotOutlinerFolders,
+  prepareRestoreOutlinerFolders,
+} from './outliner-folders.js';
+import {
   bindVerseEditableReference,
   bindVerseEditableReferenceArray,
   inspectVerseEditableReference,
@@ -325,7 +329,7 @@ listen). Named groups cover log/build (get_verse_errors, get_build_status,
 push_verse_changes, watch_build, get_runtime_errors, get_session_diagnostics,
 get_log_tail), scene/actor tools (list_level_actors, get_actor_details,
 set_actor_transform, set_actor_property, delete_actor, duplicate_actor,
-set_actor_folder, get_scene_graph, author_scene_graph_entities, check_validation, list_assets,
+set_actor_folder, snapshot_outliner_folders, restore_outliner_folders, get_scene_graph, author_scene_graph_entities, check_validation, list_assets,
 list_device_classes, save_editor, spawn_actor_class), the run_editor_python
 relay (full 'unreal' Python API on the game thread — enable verse first; do
 not invent Python because it is hidden), cu_* computer-use tools, local digest
@@ -402,7 +406,7 @@ inventing Python:
 - Before several agents share one editor or depot (hosted aliases ai-crew, crew-production) → get_skill('uefn-ai-crew-production'). Submit stays human-gated. After a relay game-thread timeout, get_editor_dialogs before another editor write.
 - Before tag-driven Verse gameplay (hosted aliases tag-driven, gameplay-tags) → get_skill('uefn-tag-driven-gameplay'). Confirm signatures with search_digest / get_symbol, then get_skill('verse-change-workflow').
 - Before Scene Graph props, signs, posters, or dressing (hosted aliases scene-graph-props, sg-props) → get_skill('uefn-scene-graph-props'). Author entities with author_scene_graph_entities (plain JSON only).
-- Before an editor crash, a save that strips devices, a dirty-package trap, or a launch stall (hosted aliases editor-pitfalls, production-pitfalls) → get_skill('uefn-editor-production-pitfalls'). Modals stay get_editor_dialogs / dismiss_editor_dialog.
+- Before an editor crash, a save that strips devices, a dirty-package trap, or a launch stall (hosted aliases editor-pitfalls, production-pitfalls) → get_skill('uefn-editor-production-pitfalls'). World Outliner folder loss (FORT-1190867, Unconfirmed; alias outliner-folders) → enable_toolset('scene') then snapshot_outliner_folders / restore_outliner_folders. Full guidance is the hosted outliner folder-loss guidance via get_skill('uefn-level-scripting') and get_skill('uefn-editor-production-pitfalls'). Modals stay get_editor_dialogs / dismiss_editor_dialog.
 - Before generating or accepting an AI image-to-3D head for a fictional or stylized character (hosted aliases ai-heads, generated-heads) → get_skill('uefn-ai-generated-heads'). Real-person likeness is out of scope. Import stays get_skill('uefn-characters').
 - Before selling for V-Bucks or an offer lifecycle (V-Bucks offers, entitlement offers, offer validation, sandbox vs live, refunds/compliance; hosted aliases island-purchases, offer-validation, vbucks) → get_skill('uefn-in-island-transactions'), child of get_skill('UI'). Alias in-island-transactions (FORT-1181959) stays get_skill('uefn-epic-update-troubleshooting').
 - Before publishing an island (Creator Portal private version through release, IARC, media specs, or tags; hosted aliases creator-portal, publish-island, iarc) → get_skill('uefn-creator-publishing'), child of get_skill('uefn-production-workflow'). No CLIENT publish or upload tool.
@@ -1297,6 +1301,64 @@ server.tool(
   },
   async ({ rules, onlyUnfoldered, dryRun }) =>
     runEditorTool(buildSetActorFoldersBulk({ rules, onlyUnfoldered, dryRun }), 180, dryRun === false ? 'set_actor_folders_bulk' : undefined)
+);
+
+// Tool: snapshot_outliner_folders (read-only)
+server.tool(
+  'snapshot_outliner_folders',
+  'CLIENT read-only guard for World Outliner folder loss (FORT-1190867, Unconfirmed: in 43.00 the Outliner can drop actors to the root folder with no error). Reads every actor in the current level with EditorActorSubsystem.get_all_level_actors, get_folder_path, and the actor path name as id plus its label. Writes {level, takenAt, actors:[{id,label,folderPath}]} under the project Saved/OutlinerFolders directory (outDir, outPath, or UEFN_OUTLINER_SNAPSHOT_DIR overrides; if no project path is set, the editor project Saved directory is used). Returns the file path and counts. Does not create, delete, move, or save actors. Full guidance is the hosted outliner folder-loss guidance via get_skill(\'uefn-level-scripting\') and get_skill(\'uefn-editor-production-pitfalls\') (alias outliner-folders).',
+  {
+    outDir: z.string().optional().describe('Directory for the snapshot JSON. Default: the project Saved/OutlinerFolders directory'),
+    outPath: z.string().optional().describe('Exact snapshot file path. Overrides outDir'),
+  },
+  async (args) => {
+    try {
+      return await runEditorTool(buildSnapshotOutlinerFolders(args, process.env), 120);
+    } catch (err) {
+      return { content: [{ type: 'text', text: `Error: ${err.message}` }], isError: true };
+    }
+  }
+);
+
+// Tool: restore_outliner_folders (MUTATING — dryRun defaults true, one undo)
+server.tool(
+  'restore_outliner_folders',
+  'CLIENT: load a snapshot_outliner_folders file and diff current World Outliner folder paths (FORT-1190867). dryRun defaults true and only reports what would move. dryRun false re-applies folder paths with set_folder_path inside one ScopedEditorTransaction, then re-reads and reports moved, already-correct, missing actors, and failures. The edit is one undo, so it does not ask for confirmation. It does not create, delete, or save actors. Full guidance is the hosted outliner folder-loss guidance via get_skill(\'uefn-level-scripting\') and get_skill(\'uefn-editor-production-pitfalls\') (alias outliner-folders).',
+  {
+    snapshotPath: z.string().describe('Path to the JSON written by snapshot_outliner_folders'),
+    dryRun: z.boolean().optional().describe('Report changes without writing (default true)'),
+  },
+  async (args) => {
+    try {
+      const prepared = prepareRestoreOutlinerFolders(args, process.env);
+      if (prepared.refused) {
+        return {
+          content: [{
+            type: 'text',
+            text: JSON.stringify({
+              error: prepared.error,
+              dryRun: prepared.dryRun,
+              autonomy: prepared.autonomy,
+            }, null, 2),
+          }],
+          isError: true,
+        };
+      }
+      const response = await runEditorTool(prepared.code, 180);
+      if (!response.isError && response.content?.[0]?.text) {
+        try {
+          const body = JSON.parse(response.content[0].text);
+          body.autonomy = prepared.autonomy;
+          response.content[0].text = JSON.stringify(body, null, 2);
+        } catch {
+          // Keep the editor payload when it is not the restore report.
+        }
+      }
+      return response;
+    } catch (err) {
+      return { content: [{ type: 'text', text: `Error: ${err.message}` }], isError: true };
+    }
+  }
 );
 
 // Tool: inspect_verse_editable_reference  (read-only)

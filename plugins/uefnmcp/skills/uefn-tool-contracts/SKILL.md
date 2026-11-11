@@ -7,7 +7,7 @@ description: Tool cheat sheet — "what I want to do" mapped to the exact tool a
 
 **When to use:** before picking a tool for a job, or when two tools both look right.
 
-**What it covers:** session/status, Verse lookup → verify → compile, level and assets, play-testing and logs, editor UI with no API, and Epic's UEFN and Unreal servers through `call_epic_mcp` / `call_unreal_mcp`. Offline Epic schemas without the editor: core `get_epic_tool_catalog` (snapshot, not live availability; `access_mode` is not a permission). Before `call_epic_mcp` `action=call`, use `action=list`.
+**What it covers:** session/status, Verse lookup → verify → compile, level and assets, play-testing and logs, editor UI with no API, and Epic's UEFN and Unreal servers through `call_epic_mcp` / `call_unreal_mcp`. Offline Epic schemas without the editor: core `get_epic_tool_catalog` (snapshot, not live availability; `access_mode` is not a permission). Before `call_epic_mcp` `action=call`, use `action=list`. World Outliner folder loss (FORT-1190867, Unconfirmed) → `enable_toolset('scene')` then `snapshot_outliner_folders` / `restore_outliner_folders` (`dryRun` defaults true; one undo; does not create, delete, or save). Full guidance is the hosted outliner folder-loss guidance via `get_skill('uefn-level-scripting')` and `get_skill('uefn-editor-production-pitfalls')` (alias `outliner-folders`).
 
 Call hosted MCP tools `list_skills` / `get_skill('uefn-tool-contracts')` for the full table. Do not invent parallel flows.
 
