@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { EpicMcpClient, assertLoopbackEpicMcpUrl } from './epic-mcp-client.js';
 import { UnrealMcpClient } from './unreal-mcp-client.js';
 import { discoverEditorCapabilities, editorDiscoveryPayload, editorDiscoveryRows, invalidateEditorCapabilities, withEditorCapabilityLock } from './editor-capabilities.js';
+import { nativeDestructiveGate } from './autonomy-policy.js';
 
 export function canonicalJson(value) {
   if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
@@ -72,6 +73,10 @@ export function createEditorNativeToolManager(server, { engines = ['uefn', 'unre
     }
   }
   async function execute(state, tool, args) {
+    const gate = nativeDestructiveGate(tool.tool || tool.dispatchName || tool.name);
+    if (!gate.allow) {
+      return { isError: true, content: [{ type: 'text', text: JSON.stringify({ ok: false, ...gate }) }] };
+    }
     return withEditorCapabilityLock(state.endpoint, async () => {
       if (!state.active || states.get(state.engine) !== state) return errorResult('native_catalog_replaced');
       try {

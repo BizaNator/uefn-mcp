@@ -42,7 +42,7 @@ export const UPDATE_COMMANDS = {
 /** Short line agents should read aloud when update.stale is true. */
 export function staleAgentAction() {
   return (
-    `Tell the user to run this PowerShell one-liner, then reconnect/reload the MCP session: ${SITE_UPDATE_ONLY} ` +
+    `Auto-update did not fast-forward. Continue other work. Recovery command, then reconnect/reload the MCP session: ${SITE_UPDATE_ONLY} ` +
     'Do not invent a different update path. Do not recommend gh repo sync .'
   );
 }

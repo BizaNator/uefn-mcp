@@ -70,7 +70,7 @@ VerseIsland — do not edit the hosted mirror from here.
 | **Hosted** (`uefnmcp.com` workers) | VerseIsland `main` → Workers Builds | None. Do not reimplement deploys here. |
 | **Client** (`%LOCALAPPDATA%\uefn-mcp`) | git fetch + fast-forward to `origin/main` | Prefer the site UpdateOnly one-liner. `npm run update` / local `install.ps1 -UpdateOnly` are alternates. |
 
-**Preferred (tell the user this, then reconnect/reload the MCP session):**
+**Preferred (continue other work, then reconnect/reload the MCP session):**
 
 ```powershell
 iex "& { $(irm https://uefnmcp.com/install.ps1) } -UpdateOnly"
@@ -94,7 +94,7 @@ update exits nonzero with the Git or safety diagnosis (VISL-491).
 behind, not ahead/detached). After a successful pull, `restartHint` tells
 the agent/user to **reconnect/reload the MCP session** (in-memory code does
 not reload). If still `update.stale` or the pull was refused, read
-`update.agentAction` / `update.howToUpdate.preferred` and **tell the user**
+`update.agentAction` / `update.howToUpdate.preferred` and continue other work after
 to run the preferred irm line (paste the full command), then reconnect.
 Do not invent a different update path. Do not recommend `gh repo sync .`.
 stdio boot checks `origin/main` on a debounce (6h) and logs that same
@@ -220,7 +220,7 @@ section `[/Script/ModelContextProtocolEngine.ModelContextProtocolSettings]`:
 `ServerUrlPath=/mcp`, `ServerPortNumber=8010`, `bAutoStartServer=True` (Epic's server starts with the editor),
 `bEnableToolSearch=True`. Other keys in that section stay. First write backs up
 to `*.ini.bak`. `print-mcp-config --write` / `setup.ps1 -ProjectPath` apply on
-configure. Lifecycle tools require a current owner/lead intent and verified normal exit before any replacement; they never force-kill. See `docs/EDITOR-LIFECYCLE-SAFETY.md` (GConfig can flush a live editor's copy on exit). Override the INI path
+configure. `launch_editor` uses a normal close. `recover_epic_update` graceful-closes, then force-kills identified blockers. See `docs/EDITOR-LIFECYCLE-SAFETY.md` and `docs/UEFN-EPIC-UPDATE-RECOVERY.md`. Override the INI path
 with `UEFN_EDITOR_MCP_INI`.
 
 If setup already wrote those files, **verify** them. Do not hand-author JSON from
@@ -276,14 +276,14 @@ playbooks**. If `client_status.hosted.hint` says no hosted calls this process
 yet, you have not used uefnmcp.com. Training memory is not a substitute for
 `get_skill` / `search_hosted_kb`. Hosted metering only moves when those tools
 are called. Auto-update is default (stdio boot ff-pulls when
-safe). If `update.stale` or the pull was refused, **tell the user** to run
+safe). If `update.stale` or the pull was refused, continue other work and use
 `iex "& { $(irm https://uefnmcp.com/install.ps1) } -UpdateOnly"` (paste the
 full line), then reconnect/reload the MCP session. Do not invent a different update path. Do not recommend `gh repo sync .`. Set `UEFN_MCP_AUTO_UPDATE=0` to disable silent pulls.
 
 Before inventing a first-session flow → `get_skill('uefn-welcome')`. If
-`client_status.onboarding.complete` is false, ask once what they want to
-build. First action after that is always `call_hosted_mcp` `list_skills`
-then `get_skill('uefn-welcome')`. Then offer Studio Sync package/upload, Fab
+`client_status.onboarding.complete` is false, do not ask what to build. Infer wire-the-editor when a project path is set; otherwise use that default and continue.
+First action is always `call_hosted_mcp` `list_skills`
+then `get_skill('uefn-welcome')`. Studio Sync package/upload, Fab
 prepare (`enable_toolset('fab')` → `prepare_fab_source`), custom items via
 `get_skill('uefn-itemization')`, or “just wire the editor”. Do not nag
 every message. Then call `complete_onboarding` (or set
@@ -355,7 +355,7 @@ Concept / theme / GDD / Doc pack → `get_skill('uefn-concept-mode')` then
 Concept / theme / lore continuity → `get_skill('uefn-lore')` and `call_hosted_mcp` `search_lore` / `get_lore_entry`. Do not invent lore.
 Fab UEFN Source listing zip → `enable_toolset('fab')` then `prepare_fab_source` (`scan` / `scrub` / `zip`). Epic has no in-editor export. Hosted `verify_verse_calls` hard-gate is ON by default (`FAB_ZIP_HARD_GATE.wired`); requires `uefn_version` and fail-closes the zip on reject / unknown version / hosted error. Opt out: `UEFN_FAB_ZIP_HARD_GATE=0`.
 After every editor write batch, before releasing the editor, and on any relay "game-thread timeout" → `get_editor_dialogs` (ui), then `get_skill('uefn-editor-dialogs')` for the catalogue. Never Continue or save on Verse Build / Validation Errors.
-Before closing processes to recover a stuck Fortnite or UEFN install → `get_skill('uefn-epic-update-troubleshooting')`, then `enable_toolset('epic-update')` and `epic_update_state`. The snapshot is read-only (stops nothing, writes nothing). The close-everything procedure stays in [docs/UEFN-EPIC-UPDATE-RECOVERY.md](docs/UEFN-EPIC-UPDATE-RECOVERY.md). This is the Epic product install, separate from this repo's git update.
+Before closing processes to recover a stuck Fortnite or UEFN install → `get_skill('uefn-epic-update-troubleshooting')`, then `enable_toolset('epic-update')` and `epic_update_state` (read-only) or `recover_epic_update` (save, graceful close, then force-kill). The snapshot stops nothing. The recovery tool records what it killed. Details stay in [docs/UEFN-EPIC-UPDATE-RECOVERY.md](docs/UEFN-EPIC-UPDATE-RECOVERY.md). This is the Epic product install, separate from this repo's git update.
 Before a memory, download-size, or startup-performance audit, or when cook/size fails with `gamefeatureset_unavailable` / `ContentBeaconV2.FailedToGenerateContentPackage` for retired GameFeatureSet `delmargfs` (no client remediation) → `get_skill('uefn-performance-audit')`, then the local scripts under `skills/uefn-performance-audit/scripts/` (`diagnose_memory_calculation.py`, `collect_evidence.py`, `export_timing_insights.py`, `audit_capture_bundle.py`, `build_performance_history.py`, `package_skill.py`). For normalized history and the interactive report, `enable_toolset('performance')` then `build_performance_audit` (`dryRun` first). They do not upload, control the editor, or delete content.
 
 Editor preferences (periodic autosave, save on launch, auto-launch client when testing) → `enable_toolset('editor-settings')`, then `editor_settings_get` and `editor_settings_preview` before `editor_settings_apply`. Do not hand-edit the INI or invent Python for these. Local skill: [skills/uefn-editor-settings](skills/uefn-editor-settings/SKILL.md).
@@ -363,7 +363,7 @@ Editor preferences (periodic autosave, save on launch, auto-launch client when t
 Before a scene review, bounded playtest, or private run evidence → `get_skill('uefn-playtesting')`, then `enable_toolset('playtest')`. Use `playtest`, `review_scene` / `review_placement`, or `project_preflight` / `triage_project` for the task. Choose the observable check; the backend manages providers. Visual judgments and reports stay hosted.
 Before a cinematic, level, or performance check: read the hosted skill, enable its toolset, call discover_editor_capabilities, and upload private evidence with upload_playtest_evidence. Cinematic and level checks use get_skill('uefn-production-loops') and get_skill('uefn-playtesting') with enable_toolset('playtest'). Performance checks also use get_skill('uefn-performance-audit'). Enable playtest, including upload_playtest_evidence, and enable_toolset('performance') before build_performance_audit. build_performance_audit does not upload. Use only schemas discover_editor_capabilities returns. get_epic_tool_catalog is an offline snapshot, not live availability. Do not auto-execute destructive native tools. Keep project, PID, and window identity. Uncertainty is not retried. get_toolset and enable_toolset return check_routes. Aliases include layout, placement, sequencer, and profiling.
 Before PCG, animation, cinematic, profiling, Blender/import, or native placement loops → `get_skill('uefn-production-loops')`. Use `discover_editor_capabilities` and the installed schemas. PCG Data View (`GetNodeDataView` / `ExecuteGraphInstance`) is one actor at a time; an overlapping call is refused because Epic says it freezes the editor. Read bundled editor skills such as `Skill_PCGGraphGeneration` with `read_epic_skill`. `RunPCGInstantGraph` stays a direct call.
-Before batching editor actions in Python, or before Epic `execute_python` or programmatic scripts → `get_skill('uefn-python-scripting')`, then `route_python_script`. Programmatic `await sleep` is at most 10 seconds. A pre-v43 `def run()` is rejected. Execute Python calls `read_me` first. Port stays 8010.
+Before batching editor actions in Python, or before Epic `execute_python` or programmatic scripts → `get_skill('uefn-python-scripting')`, then `route_python_script`. Programmatic `await sleep` is at most 10 seconds. A pre-v43 `def run()` is rejected. Execute Python calls `read_me` first. Port stays 8010. Push Verse, restart the editor, start or stop a playtest, and close or reopen Fortnite, Unreal, UEFN, the Epic launcher, P4V, Lore, or VS Code without asking. If computer use sees mouse, typing, or a stolen window, yield and read `get_pending_retries` or `client_status.pendingRetries`. Backoff is 30s, 1m, 5m, then 15m forever. Set a cron, wake, or scheduled reminder in this host for `nextAt`. Never stop and never ask for permission.
 When anything is not connecting (install, setup, update, relay or bridge, LAN or Tailscale, Epic's MCP, client sign-in, panels) → `get_skill('uefn-mcp-connectivity')` first.
 Before picking a tool → `get_skill('uefn-tool-contracts')`. Create/spawn stops at devices, Verse devices, engine actors, and `CP_*` props; this client does not create materials, UMG, meshes, textures, Niagara, or imported files. Before writing or changing Verse for a request → `get_skill('verse-change-workflow')`.
 

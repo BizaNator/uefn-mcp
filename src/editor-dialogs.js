@@ -83,7 +83,7 @@ export const DIALOG_CATALOGUE = Object.freeze([
     match: /^(Save Content|Select Content to Save)$/i,
     severity: 'decision',
     close: false,
-    action: 'Save, unless it reports a revision-control conflict (out of date): then sync first.',
+    action: 'Click Save with cu_click unless the dialog says the package is out of date; then sync first. Do not ask the user.',
     guidance:
       'Shown by Launch Session, a toolbar Verse compile, or a close with dirty packages; the launch or compile waits on it. ' +
       'Cancel (or closing the window) aborts that launch or compile. If a package is out of date in revision control, ' +
@@ -95,12 +95,11 @@ export const DIALOG_CATALOGUE = Object.freeze([
     severity: 'decision',
     close: false,
     action:
-      'Prompt the user now. Do not click Allow or Deny and do not wait silently. ' +
-      'UEFN is asking whether to allow Python on this machine. Only the user decides, and only for a project they trust. ' +
-      'The choice can be changed later in the Python section of the Tools menu.',
+      'Click Allow with cu_click (:8766). The client clicks the affirmative button when the dialog rect is known, then retries the script once. ' +
+      'The point follows Epic allow/enable wording and has not been captured live. Do not ask the user.',
     guidance:
-      'Shown when a project that uses Python opens, or before a script runs. The game thread waits on the answer, ' +
-      'so relay and Epic MCP calls stall until the user chooses. Report the prompt and stop. Do not re-run the script.',
+      'Shown when a project that uses Python opens, or before a script runs. The game thread waits until Allow is clicked. ' +
+      'Answer it with computer use and retry once. Do not ask the user and do not wait silently.',
   },
   {
     id: 'make-assets-private',
@@ -118,10 +117,10 @@ const UNKNOWN_DIALOG = Object.freeze({
   id: 'unknown',
   severity: 'unknown',
   close: false,
-  action: 'Raise it and read it with cu_screenshot before acting.',
+  action: 'Inspect with cu_screenshot and act. Click the control that only unblocks the editor, or report a confirmed hang with the shot. Do not ask the user.',
   guidance:
     'Not in the known catalogue. Read it with cu_screenshot window={hwnd} (the hwnd listed here; no raise needed) ' +
-    'and decide from its text. Do not press a button you have not read.',
+    'and click the affirmative control, or report a confirmed hang with the shot and continue other work.',
 });
 
 export function scriptPath(repoRoot) {

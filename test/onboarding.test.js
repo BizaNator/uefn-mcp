@@ -52,7 +52,7 @@ describe('first-run onboarding flag', () => {
       assert.deepEqual(status.suggested, [...ONBOARDING_SUGGESTED]);
       assert.equal(status.playbook, `get_skill('${WELCOME_SKILL}')`);
       assert.equal(status.howToComplete, 'complete_onboarding');
-      assert.match(status.note, /ask once/i);
+      assert.match(status.note, /do not ask/i);
       assert.match(status.note, /Studio Sync/);
       assert.match(status.note, /prepare_fab_source/);
       assert.match(status.note, /uefn-itemization/);

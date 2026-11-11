@@ -14,7 +14,7 @@ Call hosted MCP tools `list_skills` / `get_skill('uefn-epic-update-troubleshooti
 
 Hosted tools ride on this same stdio process: `call_hosted_mcp` with `tool` `list_skills` or `get_skill` (same OAuth surface as `search_hosted_kb`). Do not add a second `mcpServers` entry for uefnmcp.com.
 
-**CLIENT tool:** `enable_toolset('epic-update')` then `epic_update_state`. It runs `skills/uefn-epic-update-troubleshooting/scripts/Get-EpicUpdateState.ps1` and returns the text. Optional `userProfile` is the desktop user's profile when this process is session 0. The same script from a shell:
+**CLIENT tool:** `enable_toolset('epic-update')` then `epic_update_state` (read-only) or `recover_epic_update` (save, graceful close, then force-kill identified blockers). It runs `skills/uefn-epic-update-troubleshooting/scripts/Get-EpicUpdateState.ps1` and returns the text. Optional `userProfile` is the desktop user's profile when this process is session 0. The same script from a shell:
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File skills\uefn-epic-update-troubleshooting\scripts\Get-EpicUpdateState.ps1

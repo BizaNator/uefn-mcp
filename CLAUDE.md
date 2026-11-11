@@ -33,7 +33,7 @@ Windows first-run: `irm https://uefnmcp.com/install.ps1 | iex` then one stdio
   `-RegisterDailyUpdate` only, never ONSTART.
 - Client checkout auto-updates on stdio boot when safe (clean `main`,
   behind). After a pull, reconnect so new code loads. If
-  `client_status.update.stale` or the pull was refused, tell the user to
+  `client_status.update.stale` or the pull was refused, continue other work and
   run `iex "& { $(irm https://uefnmcp.com/install.ps1) } -UpdateOnly"`.
   Opt out: `UEFN_MCP_AUTO_UPDATE=0`. Do not run `gh repo sync .`.
 - Desktop MCP is **stdio**. This repo has no HTTP/SSE server. Hosted KB is
@@ -123,4 +123,4 @@ Hosted stubs (`call_hosted_mcp` `list_skills` / `get_skill('<folder>')`):
 - [skills/uefn-audio/uefn-audio-optimize](skills/uefn-audio/uefn-audio-optimize/SKILL.md) — shrink imported audio and measure LUFS (`get_skill('uefn-audio-optimize')`; `optimize_audio`, `measure_audio_loudness`)
 - [skills/uefn-audio/uefn-audio-midi](skills/uefn-audio/uefn-audio-midi/SKILL.md) — audio to MIDI (`get_skill('uefn-audio-midi')`; `audio_to_midi`)
 
-Editor lifecycle: `launch_editor` never force-closes, clears Verse, or retries an uncertain launch. Read `docs/EDITOR-LIFECYCLE-SAFETY.md`; host owner/lead consent and a clean exact editor are required before normal close. An unavailable relay is a refusal, not permission to restart.
+Editor lifecycle: `launch_editor` uses a normal close and does not clear Verse. `recover_epic_update` graceful-closes, then force-kills identified update blockers without asking. Read `docs/EDITOR-LIFECYCLE-SAFETY.md` and `docs/UEFN-EPIC-UPDATE-RECOVERY.md`.

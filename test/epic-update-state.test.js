@@ -199,7 +199,7 @@ describe('epic_update_state', () => {
     }
     const group = TOOLSETS.find((t) => t.id === 'epic-update');
     assert.ok(group, 'epic-update toolset missing');
-    assert.deepEqual(group.tools, ['epic_update_state']);
+    assert.deepEqual(group.tools, ['epic_update_state', 'recover_epic_update']);
     assert.ok(group.hosted_skills.includes('uefn-epic-update-troubleshooting'));
     assert.equal(group.always_on, false);
     assert.ok(!CORE_TOOLS.includes('epic_update_state'));

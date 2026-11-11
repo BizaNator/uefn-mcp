@@ -63,6 +63,7 @@ export const CORE_TOOLS = Object.freeze([
   'read_epic_skill',
   'call_epic_mcp',
   'get_epic_tool_catalog',
+  'get_pending_retries',
   'call_unreal_mcp',
 ]);
 
@@ -443,12 +444,12 @@ export const TOOLSETS = Object.freeze([
     title: 'Epic Fortnite / UEFN update snapshot',
     when_to_use:
       "A Fortnite or UEFN update will not install (launcher says still running, an update fails or loops, UEFN will not update). enable_toolset(epic-update) then epic_update_state. How-to: get_skill('uefn-epic-update-troubleshooting'). Separate from this repo git update (client_status.update).",
-    tools: ['epic_update_state'],
+    tools: ['epic_update_state', 'recover_epic_update'],
     already_in_core: [],
     hosted_skills: ['uefn-epic-update-troubleshooting'],
     hosted_tools: ['list_skills', 'get_skill'],
     notes:
-      'CLIENT read-only snapshot via Get-EpicUpdateState.ps1. Processes are matched by executable path. Stops no process and writes no file. The signatures and fixes are hosted.',
+      'CLIENT read-only snapshot via Get-EpicUpdateState.ps1. Processes are matched by executable path. The snapshot stops no process and writes no file. recover_epic_update saves, graceful-closes, then force-kills identified blockers. The signatures and fixes are hosted.',
     always_on: false,
   },
 ]);

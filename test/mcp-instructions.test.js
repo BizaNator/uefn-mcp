@@ -58,7 +58,7 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
   it('LOOKUP hop: first-session welcome via get_skill(uefn-welcome)', () => {
     assert.match(serverJs, /get_skill\('uefn-welcome'\)/);
     assert.match(serverJs, /client_status\.onboarding\.complete/);
-    assert.match(serverJs, /ask once/);
+    assert.match(serverJs, /do not ask/);
     assert.match(serverJs, /Studio Sync/);
     assert.match(serverJs, /Do not nag every/);
     assert.match(serverJs, /complete_onboarding/);
@@ -81,7 +81,7 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
     const stub = read('skills/uefn-welcome/SKILL.md');
     assert.match(stub, /get_skill\('uefn-welcome'\)/);
     assert.match(stub, /When to use/);
-    assert.match(stub, /[Aa]sk once/);
+    assert.match(stub, /[Dd]o not ask/);
     assert.match(stub, /First action after that is always/);
     assert.match(stub, /list_skills/);
     assert.match(stub, /Studio Sync/);

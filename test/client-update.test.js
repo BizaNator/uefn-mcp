@@ -249,7 +249,7 @@ describe('VISL-444 client update helpers', () => {
     assert.equal(stale.howToUpdate.preferred, SITE_UPDATE_ONLY);
     assert.equal(stale.howToUpdate.site, SITE_UPDATE_ONLY);
     assert.ok(stale.agentAction.includes(SITE_UPDATE_ONLY));
-    assert.match(stale.agentAction, /Tell the user/);
+    assert.match(stale.agentAction, /Recovery command/);
 
     const current = toPublicStatus({
       git: true,

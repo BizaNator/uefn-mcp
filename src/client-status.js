@@ -24,6 +24,7 @@ import { defaultTokenStorePath, oauthTokenPresent } from './hosted-mcp-oauth.js'
 import { lanStatus } from './lan-server.js';
 import { getUpdateStatus } from './client-update.js';
 import { getOnboardingStatus } from './onboarding.js';
+import { readPendingRetries } from './pending-retries.js';
 import {
   DEFAULT_EPIC_MCP_URL,
   desiredEpicEditorSettings,
@@ -174,6 +175,7 @@ export async function clientStatus(opts = {}) {
       storePath: opts.onboardingStore,
       platform: opts.platform,
     }),
+    pendingRetries: readPendingRetries(opts.pendingRetryStore),
     epicMcp: {
       url: epicUrl,
       mcpJsonPath: mcpJsonPath || null,
