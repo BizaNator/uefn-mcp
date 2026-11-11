@@ -33,6 +33,7 @@ export const COPIED_SKILLS = [
   'uefn-jev-playtesting/SKILL.md',
   'uefn-playtesting/SKILL.md',
   'uefn-production-loops/SKILL.md',
+  'uefn-python-scripting/SKILL.md',
   'uefn-level-scripting/SKILL.md',
   'uefn-scene-building/SKILL.md',
   'uefn-scene-building/uefn-building/SKILL.md',
