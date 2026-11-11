@@ -137,6 +137,12 @@ Computer-Use (`cu_*`) stays **CLIENT-only** — hosted MCP cannot drive a Window
 | `skills/uefn-scene-building/uefn-building` | HOSTED stub | `uefn-building` (grid, piece sizes, galleries; playbook only) |
 | `skills/UI` | HOSTED stub | `UI` (hosted `uefn-ui`; 42.30 Marketplace moved to `/UnrealEngine.com/Marketplace`; paid consumable recovery with `uefn-multiplayer-state`). Children: `uefn-in-island-transactions`, `uefn-ui-artist` |
 | `skills/uefn-ui-artist` | HOSTED stub | `uefn-ui-artist` (controller-first menus, HUD, prompts, toasts, overlays; hosted alias `ui-artist`; playbook only; child of `UI`). Saved-contract readback stays `skills/uefn-ui-native-authoring` |
+| `skills/uefn-characters` | HOSTED stub | `uefn-characters` (custom characters and NPCs; hosted aliases `characters`, `uefn-character-artist`, `character-artist`, `custom-characters`; playbook only). Children: `uefn-character-import`, `blender-to-uefn`, `uefn-character-animation`, `uefn-stylized-characters`, `uefn-modular-characters` |
+| `skills/uefn-character-import` | HOSTED stub | `uefn-character-import` (humanoid NPC import: skeleton, scale, facing, character blueprint, NPC definition; aliases `character-import`, `custom-npc`, `npc-import`; playbook only; child of `uefn-characters`) |
+| `skills/blender-to-uefn` | HOSTED stub | `blender-to-uefn` (Blender mesh delivery: units, axes, FBX, UVs, collision, readback; aliases `blender`, `fbx-import`, `uefn-blender`; playbook only; child of `uefn-characters`) |
+| `skills/uefn-character-animation` | HOSTED stub | `uefn-character-animation` (character clips, retarget, playback, cloth follow; aliases `character-animation`, `character-clips`, `retarget-animation`; playbook only; child of `uefn-characters`) |
+| `skills/uefn-stylized-characters` | HOSTED stub | `uefn-stylized-characters` (stylized, cartoon, and toon looks that stay cheap; aliases `stylized-characters`, `cartoon-characters`, `toon-characters`; playbook only; child of `uefn-characters`) |
+| `skills/uefn-modular-characters` | HOSTED stub | `uefn-modular-characters` (swappable body, head, garment, and accessory parts; aliases `modular-characters`, `character-parts`; playbook only; child of `uefn-characters`) |
 | `skills/uefn-in-island-transactions` | HOSTED stub | `uefn-in-island-transactions` (sell for V-Bucks / offer lifecycle; hosted aliases island-purchases, offer-validation, vbucks; playbook only; child of `UI`). Alias `in-island-transactions` (FORT-1181959) stays `uefn-epic-update-troubleshooting` |
 | `skills/uefn-creator-publishing` | HOSTED stub | `uefn-creator-publishing` (publish this island; hosted aliases creator-portal, publish-island, iarc; playbook only; child of `uefn-production-workflow`) |
 | `skills/uefn-asset-org` | HOSTED stub | `uefn-asset-org` |
@@ -654,6 +660,12 @@ uefn-mcp/
     uefn-scene-building/      # hosted stub — get_skill('uefn-scene-building'); children uefn-building, uefn-scene-graph-kits; 42.30 client OnReceive ignored and logged
     UI/                       # hosted stub — get_skill('UI'); 42.30 Marketplace path move; children uefn-in-island-transactions, uefn-ui-artist
     uefn-ui-artist/           # hosted stub — get_skill('uefn-ui-artist'); alias ui-artist; child of UI
+    uefn-characters/          # hosted stub — get_skill('uefn-characters'); aliases characters, uefn-character-artist, character-artist, custom-characters
+    uefn-character-import/    # hosted stub — get_skill('uefn-character-import'); child of uefn-characters
+    blender-to-uefn/          # hosted stub — get_skill('blender-to-uefn'); child of uefn-characters
+    uefn-character-animation/ # hosted stub — get_skill('uefn-character-animation'); child of uefn-characters
+    uefn-stylized-characters/ # hosted stub — get_skill('uefn-stylized-characters'); child of uefn-characters
+    uefn-modular-characters/  # hosted stub — get_skill('uefn-modular-characters'); child of uefn-characters
     uefn-in-island-transactions/  # hosted stub — get_skill('uefn-in-island-transactions'); child of UI
     uefn-creator-publishing/  # hosted stub — get_skill('uefn-creator-publishing'); child of uefn-production-workflow
     uefn-asset-org/           # hosted stub — get_skill('uefn-asset-org')
