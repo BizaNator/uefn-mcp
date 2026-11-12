@@ -1,6 +1,7 @@
 import { readdirSync } from 'fs';
 import { join } from 'path';
 import { CONFIG } from './config.js';
+import { modifierStackIssueFromLine } from './modifier-stack-43.js';
 
 // VerseBuild: Error: C:/GameDev/.../file.verse(55,43, 55,60): Script error 3506: Unknown member `UW_CamcorderPower` in `VhsSystem`.
 // Note: UEFN duplicates errors with slightly different formatting (extra space before colon). We deduplicate.
@@ -457,6 +458,8 @@ export function matchKnownLogIssues(line) {
   if (ambiguous) out.push(ambiguous);
   const awaitable = awaitableListenableIssue(text);
   if (awaitable) out.push(awaitable);
+  const modifierStack = modifierStackIssueFromLine(text);
+  if (modifierStack) out.push(modifierStack);
   return out;
 }
 

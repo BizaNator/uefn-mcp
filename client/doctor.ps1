@@ -577,6 +577,50 @@ if (-not (Test-Path -LiteralPath $studioScript -PathType Leaf)) {
 # END fortnite-studio-components
 
 # ---------------------------------------------------------------------------
+# BEGIN v43.10-experimental
+# Read-only. Enable Control Rigs in Verse may fail to launch. Experimental
+# Perception and Loot Pool APIs cannot publish yet. Warnings do not fail doctor.
+# ---------------------------------------------------------------------------
+if ($ProjectPath) {
+  $expScript = Join-Path (Split-Path -Parent $PSScriptRoot) 'src\experimental-release-warnings.js'
+  $nodeCmd = Get-Command node -ErrorAction SilentlyContinue
+  if ((Test-Path -LiteralPath $expScript) -and $nodeCmd) {
+    $prevEAP = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    $expRaw = $null
+    try {
+      $expRaw = & node $expScript --project $ProjectPath --json 2>$null
+    } catch {
+      $expRaw = $null
+    } finally {
+      $ErrorActionPreference = $prevEAP
+    }
+    $exp = $null
+    if ($expRaw) {
+      try { $exp = ($expRaw | Out-String).Trim() | ConvertFrom-Json } catch { $exp = $null }
+    }
+    if (-not $exp) {
+      Note 'v43.10' 'experimental scan did not return a result; skipped.'
+    } else {
+      $expWarnings = @()
+      if ($exp.warnings) { $expWarnings = @($exp.warnings) }
+      if ($expWarnings.Count -eq 0) {
+        Pass 'v43.10' 'no Enable Control Rigs in Verse, Perception, or Loot Pool warnings'
+      } else {
+        foreach ($expWarning in $expWarnings) {
+          Caution 'v43.10' ([string]$expWarning.message)
+        }
+      }
+    }
+  } else {
+    Note 'v43.10' 'experimental scan skipped (node or script missing).'
+  }
+} else {
+  Note 'v43.10' 'no project path; experimental scan skipped.'
+}
+# END v43.10-experimental
+
+# ---------------------------------------------------------------------------
 # CANARY -- the only authoritative check
 #
 # Everything above tests ARM-NESS: a port is open, a PID is right, a file exists.

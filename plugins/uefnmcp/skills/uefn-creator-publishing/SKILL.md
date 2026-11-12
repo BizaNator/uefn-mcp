@@ -1,6 +1,6 @@
 ---
 name: uefn-creator-publishing
-description: Publish this island from Creator Portal — private version through release, IARC, media specs, and tags. Hosted aliases creator-portal, publish-island, iarc. Child of uefn-production-workflow. Pointer to the hosted playbook. No CLIENT publish or upload tool.
+description: Publish this island from Creator Portal — private version through release, IARC, media specs, and tags. Hosted aliases creator-portal, publish-island, iarc. Child of uefn-production-workflow. Pointer to the hosted playbook. No CLIENT publish or upload tool. 43.10: Enable Control Rigs in Verse may fail to launch; experimental Perception and Loot Pool cannot publish yet.
 ---
 
 # Creator publishing
@@ -12,3 +12,5 @@ Call hosted MCP tools `list_skills` / `get_skill('uefn-creator-publishing')` for
 Hosted tools ride on this same stdio process: `call_hosted_mcp` with `tool` `list_skills` or `get_skill` (same OAuth surface as `search_hosted_kb`). Do not add a second `mcpServers` entry for uefnmcp.com.
 
 **Playbook only.** No CLIENT publish tool. Do not invent a release or compliance flow.
+
+**43.10:** experimental Enable Control Rigs in Verse may fail to launch. Experimental Perception and Loot Pool APIs cannot publish yet. `project_preflight` and doctor warn and do not block. Details: `get_skill('uefn-creator-publishing')` and `get_skill('uefn-epic-update-troubleshooting')`.

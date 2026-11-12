@@ -23,6 +23,7 @@ import {
   readEpicSkill,
   routePythonScript,
 } from './python-scripting.js';
+import { guardLiveFabCall } from './fab-toolset-policy.js';
 import { getEditorDialogs, dismissEditorDialog, checkDialogsAfterTimeout, formatDialogNote, asList } from './editor-dialogs.js';
 import { takeScreenshot } from './screenshot.js';
 import {
@@ -407,7 +408,7 @@ inventing Python:
 - Before inventing Scene Graph custom items (Beta v40.20) → get_skill('uefn-itemization') (playbook only; not MASK/vcol).
 - Before inventing inventory / root/Fort hotbars / OnReceive → get_skill('uefn-inventory') (playbook only). 42.30 client Scene Graph OnReceive is ignored and logged; rework it (also get_skill('uefn-scene-building')).
 - Before inventing custom weapons / v41 Weapon Templates / Armory / held_item_template → get_skill('uefn-custom-weapons') (playbook only).
-- 42.30 ability compile breaks → get_skill('uefn-verse-pitfalls'). Cook/size GFS → get_skill('uefn-performance-audit'). Fortnite.com/Marketplace moved to /UnrealEngine.com/Marketplace → get_skill('UI'). Epic MCP Verse event fields on UMG (dialogs no longer stall) → get_skill('epic-valkyrie-mcp'). 43.00 Epic MCP and Verse changes stay on those same skills (section 43.00).
+- 42.30 ability compile breaks → get_skill('uefn-verse-pitfalls'). Cook/size GFS → get_skill('uefn-performance-audit'). Fortnite.com/Marketplace moved to /UnrealEngine.com/Marketplace → get_skill('UI'). Epic MCP Verse event fields on UMG (dialogs no longer stall) → get_skill('epic-valkyrie-mcp'). 43.00 Epic MCP and Verse changes stay on those same skills (section 43.00). 43.10: Fab Toolset → get_skill('epic-valkyrie-mcp') (live list; a paid license purchase stays on UEFN_MCP_AUTONOMY_SPEND). Day Sequence device Verse API → get_skill('uefn-level-scripting'). Modifier stack → get_skill('uefn-verse-pitfalls') and get_skill('uefn-scene-building'). Perception → get_skill('uefn-scene-building'). Loot pools → get_skill('uefn-inventory'). Enable Control Rigs in Verse may fail to launch → get_skill('uefn-epic-update-troubleshooting') and get_skill('uefn-creator-publishing').
 - Before writing Progression API quests, objectives, or quest rewards, or before pushing a project that used the experimental Progression API → get_skill('uefn-progression-quests').
 - Before designing, building, debugging, or handing off controller-first menus, HUD, prompts, toasts, or overlays (hosted aliases uefn-ui-artist, ui-artist) → get_skill('uefn-ui-artist'), child of get_skill('UI'). Saved-contract readback stays skills/uefn-ui-native-authoring. No CLIENT tool.
 - Before importing, rigging, animating, styling, or assembling a custom character or NPC, or before sending a mesh from Blender into UEFN (hosted aliases characters, uefn-character-artist, character-artist, custom-characters) → get_skill('uefn-characters') and the child pointer (get_skill('uefn-character-import'), get_skill('blender-to-uefn'), get_skill('uefn-character-animation'), get_skill('uefn-stylized-characters'), get_skill('uefn-modular-characters'), get_skill('uefn-npc-personas')). Aliases character-import, custom-npc, npc-import, blender, fbx-import, uefn-blender, character-animation, character-clips, retarget-animation, stylized-characters, cartoon-characters, toon-characters, modular-characters, character-parts, persona, personas, conversations, uefn-conversations, llm-npc, llm-characters, structured-output, prompt-editor. No CLIENT tool. Operate autonomously. Never ask or wait for the user.
@@ -1664,8 +1665,9 @@ server.tool(
   + "and also when uefn-epic is not registered as a separate local server. Prefer uefn-mcp tools for Python, compile, place/select and computer use; use Epic for things only it exposes. "
   + "action=instructions reads initialize instructions and serverInfo on the same connection as list and call (no reconnect). UEFN 43.00 can send instructions; when the server omits them the result includes serverInfo and a note, which is normal before 43.00. "
   + "A dotted tool_name is split on the last dot into toolset_name and tool_name only when toolset_name is blank. An explicit toolset_name is unchanged, including a name that itself contains dots. "
-  + "Take live tool names from action=list and get_skill('epic-valkyrie-mcp') → 43.00. Offline schema lookup without an editor is get_epic_tool_catalog: that snapshot is not live availability, and its access_mode annotation is not a permission or safety verdict (a Get/List name can still be execute). "
-  + "This relay has not been run against a live 43.00 editor. tools/call image content is passed through. "
+  + "Take live tool names from action=list and get_skill('epic-valkyrie-mcp'). Current editor is 43.10; the 43.00 section still applies. Offline schema lookup without an editor is get_epic_tool_catalog: that snapshot is the retained 43.00 inventory, not live availability, and its access_mode annotation is not a permission or safety verdict (a Get/List name can still be execute). "
+  + "43.10 adds a Fab Toolset. This relay classifies those tools from the live list: search, listing details, library reads, and free installs run; a paid license purchase stays on UEFN_MCP_AUTONOMY_SPEND (default confirm). "
+  + "This relay has not been run against a live 43.00 editor or a live 43.10 editor. tools/call image content is passed through. "
   + "Python guards: execute_tool_script requires get_execution_environment this session and rejects a pre-v43 def run(), time.sleep, unreal, and a sleep over 10 seconds. execute_python requires read_me this session and rejects time.sleep. GetNodeDataView and ExecuteGraphInstance refuse an overlapping call (Epic says that freezes the editor). RunPCGInstantGraph stays a direct call. A Python trust dialog is clicked Allow with cu_click. Do not ask the user. "
   + "Playbook: get_skill('epic-valkyrie-mcp') and get_skill('uefn-python-scripting'). Requires UEFN open with the MCP server started.",
   {
@@ -1702,6 +1704,10 @@ server.tool(
         const guard = guardBeforeEpicCall(target);
         if (!guard.ok) {
           return { content: [{ type: 'text', text: JSON.stringify({ ok: false, code: guard.code, error: guard.error }, null, 2) }], isError: true };
+        }
+        const fab = await guardLiveFabCall((method, params) => epic.request(method, params), target);
+        if (!fab.ok) {
+          return { content: [{ type: 'text', text: JSON.stringify({ ok: false, code: fab.code, error: fab.error, ...(fab.classification ? { classification: fab.classification } : {}) }, null, 2) }], isError: true };
         }
       }
       const inspection = target ? beginPcgInspection(target.tool) : { ok: true, release() {} };

@@ -79,7 +79,7 @@ export function epicUnreachableMessage(url, why) {
     path = parsed.path || '/mcp';
   } catch { /* keep the setup defaults */ }
   return `Cannot reach Epic MCP ${url} (${why}) — is UEFN open with the in-editor MCP server started? `
-    + 'UEFN 43.00+: MCP settings live in Editor Settings (Start/Stop MCP controls; no per-project toggle). '
+    + 'UEFN 43.00+: MCP settings live in Editor Settings (Start/Stop MCP controls; no per-project toggle). Current editor is 43.10. '
     + 'Before 43.00: enable "Python Editor Scripting" and "UEFN MCP Toolsets" (Project Settings > Beta Access), '
     + 'then Editor Preferences > Model Context Protocol > Auto Start Server (search "Model Context Protocol") '
     + `(setup writes this plus port ${port} / path ${path}: bAutoStartServer=True, ServerPortNumber=${port}, ServerUrlPath=${path}; relaunch UEFN after a change), `

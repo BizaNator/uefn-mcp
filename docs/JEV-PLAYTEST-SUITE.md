@@ -132,7 +132,7 @@ source references/hashes; missing required grounding prevents generation.
 Call local `author_verse` (a hosted wrapper), or hosted `author_verse`, with:
 
 ```json
-{"project_id":"city","request_id":"shop-author-001","intent":"Create a Scene Graph component for the approved shop interaction using the project's current rules.","uefn_version":"43.00","architecture":"scene_graph","max_repairs":1}
+{"project_id":"city","request_id":"shop-author-001","intent":"Create a Scene Graph component for the approved shop interaction using the project's current rules.","uefn_version":"43.10","architecture":"scene_graph","max_repairs":1}
 ```
 
 Optional `files:[{path,source}]` supports at most 8 files and 64 KiB total source.
@@ -393,8 +393,8 @@ default is 8000. Client tool groups are distinct from Epic toolsets.
 | Profiling | Capture the same scenario before/after through discovered native tools; use build_performance_audit and its skill for saved traces/results. Real FPS/memory/cooked-size measurements need native data, not visual estimates. |
 | Blender / import | Version source/export manifests; iterate units/axes/pivots/materials/collision; discover receiving import schema. Retain hashes/paths, readback and validator. Blender Send to Unreal is separate tooling; UEFN support is not implied. |
 
-43.00 adds PCG, IK Retargeter, Sequencer, native profiling and Exec Python, but
-exact installed names must come from discovery. See `epic-valkyrie-mcp`,
+43.00 adds PCG, IK Retargeter, Sequencer, native profiling and Exec Python.
+43.10 adds the Fab Toolset. Exact installed names must come from discovery. See `epic-valkyrie-mcp`,
 `epic-unreal-mcp`, `uefn-production-loops` and project-specific pipelines.
 The retained 826-tool inventory contains PCG, Sequencer/ControlRig, profiling,
 Scene Capture and Python schemas; it has no tool name containing Retarget or

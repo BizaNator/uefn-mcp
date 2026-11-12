@@ -5,6 +5,7 @@ import { EpicMcpClient, assertLoopbackEpicMcpUrl } from './epic-mcp-client.js';
 import { UnrealMcpClient } from './unreal-mcp-client.js';
 import { discoverEditorCapabilities, editorDiscoveryPayload, editorDiscoveryRows, invalidateEditorCapabilities, withEditorCapabilityLock } from './editor-capabilities.js';
 import { nativeDestructiveGate } from './autonomy-policy.js';
+import { fabGateForNativeTool } from './fab-toolset-policy.js';
 
 export function canonicalJson(value) {
   if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
@@ -100,6 +101,16 @@ export function createEditorNativeToolManager(server, { engines = ['uefn', 'unre
         const live = tools.find(t => qualified(tool.toolset, t.name) === tool.tool);
         if (!live || schemaSha256(live.inputSchema) !== tool.schema_sha256) throw new Error('native_capability_schema_changed');
         nativeInputSchema(live.inputSchema).parse(args);
+        const fab = fabGateForNativeTool({
+          ...tool,
+          dispatchName: live.name,
+          description: live.description || tool.description || '',
+          annotations: live.annotations,
+          access_mode: live.annotations?.accessMode,
+        }, args);
+        if (!fab.ok) {
+          return { isError: true, content: [{ type: 'text', text: JSON.stringify({ ok: false, ...fab }) }] };
+        }
         const response = await state.client.request('tools/call', tool.toolset
           ? { name: 'call_tool', arguments: { toolset_name: tool.toolset, tool_name: tool.dispatchName, arguments: args } }
           : { name: tool.dispatchName, arguments: args });
