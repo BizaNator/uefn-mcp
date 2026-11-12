@@ -130,6 +130,22 @@ describe('summarizeCompileCheck', () => {
     assert.match(out.error, /isError: Invalid arguments .*timeout/);
   });
 
+  it('does not repeat a hosted error the client already unpacked', () => {
+    const text = JSON.stringify({ error: { code: 'tool_error', message: '8004: Internal server error' } });
+    const out = summarizeCompileCheck({
+      ok: false,
+      remote: true,
+      error: '8004: Internal server error',
+      code: 'tool_error',
+      hint: 'This looks like a transient hosted server error (5xx). Retry this call once.',
+      result: { content: [{ type: 'text', text }], structuredContent: {} },
+    });
+    assert.equal(out.ok, false);
+    assert.equal(out.error, '8004: Internal server error');
+    assert.equal(out.code, 'tool_error');
+    assert.match(out.hint, /once/);
+  });
+
   it('passes through a transport or sign-in failure', () => {
     const out = summarizeCompileCheck({ ok: false, remote: true, error: 'sign in first', hint: 'open browser' });
     assert.equal(out.ok, false);

@@ -346,6 +346,60 @@ function rpcFailure(rpc, url, extra = {}) {
   };
 }
 
+function firstHostedText(result) {
+  const content = result && Array.isArray(result.content) ? result.content : [];
+  for (const block of content) {
+    if (block && block.type === 'text' && typeof block.text === 'string') return block.text;
+  }
+  return '';
+}
+
+/** Parse `{ error: { message, code } }` from a tool text block, or return null. */
+function parseHostedErrorObject(text) {
+  const trimmed = String(text || '').trim();
+  if (!trimmed.startsWith('{')) return null;
+  let parsed;
+  try {
+    parsed = JSON.parse(trimmed);
+  } catch {
+    return null;
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+  const err = parsed.error;
+  if (!err || typeof err !== 'object' || Array.isArray(err)) return null;
+  const message = typeof err.message === 'string' ? err.message.trim() : '';
+  return {
+    message: message || (err.code != null && String(err.code).trim() ? String(err.code).trim() : 'hosted MCP tool error'),
+    code: err.code,
+  };
+}
+
+const TRANSIENT_HOSTED_ERROR = /\b5\d\d\b|internal server error|bad gateway|gateway timeout|service unavailable/i;
+
+function transientHostedHint(message, code) {
+  const numeric = typeof code === 'number' && code >= 500 && code < 600;
+  if (!numeric && !TRANSIENT_HOSTED_ERROR.test(`${message ?? ''} ${code ?? ''}`)) return undefined;
+  return 'This looks like a transient hosted server error (5xx). Retry this call once.';
+}
+
+/**
+ * A 200 tool result is still a failure when `isError` is set, or when its
+ * first text block is JSON with an `error` object (often beside an empty
+ * structuredContent). Either shape must come back as ok:false.
+ */
+function hostedToolResultFailure(result) {
+  if (!result || typeof result !== 'object' || Array.isArray(result)) return null;
+  const text = firstHostedText(result);
+  const parsed = parseHostedErrorObject(text);
+  if (result.isError !== true && !parsed) return null;
+  const message = (parsed?.message || text.trim() || 'hosted MCP tool returned isError').slice(0, 2000);
+  const failure = { error: message };
+  if (parsed && parsed.code !== undefined && parsed.code !== null) failure.code = parsed.code;
+  const hint = transientHostedHint(message, failure.code);
+  if (hint) failure.hint = hint;
+  return failure;
+}
+
 function isUnknownToolError(rpc) {
   const msg = rpc?.error?.message || '';
   const code = rpc?.error?.code;
@@ -529,16 +583,19 @@ export async function callHostedMcp(tool, args = {}, {
 
     if (!call.res.ok) return httpFailure(call.res, call.parsed, call.text, resolvedUrl, call.callId);
     if (callRpc?.error) return rpcFailure(callRpc, resolvedUrl, { tool: hostedTool, requestedTool });
-    if (callRpc?.result?.isError) {
+    const toolFailure = hostedToolResultFailure(callRpc?.result);
+    if (toolFailure) {
       return {
         ok: false,
         remote: true,
-        error: 'hosted MCP tool returned isError',
+        error: toolFailure.error,
+        ...(toolFailure.code !== undefined ? { code: toolFailure.code } : {}),
+        ...(toolFailure.hint ? { hint: toolFailure.hint } : {}),
         url: resolvedUrl,
         tool: hostedTool,
         requestedTool,
-        result: callRpc.result,
         authSource: auth.source,
+        result: callRpc.result,
         sessionId,
       };
     }
