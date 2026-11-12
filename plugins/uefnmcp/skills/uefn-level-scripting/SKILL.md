@@ -19,4 +19,4 @@ Object-typed `@editable` writes stay on this client: `bind_verse_editable_refere
 
 **Known issue (no ticket yet):** Movement Modulator **Apply Impulse** still plays VFX/SFX with *Show Movement Effects On Players* off. Details: `get_skill('uefn-level-scripting')`.
 
-**Known issue (FORT-1190867, Unconfirmed):** in 43.00 the World Outliner can drop actors to the root folder with no error. CLIENT `snapshot_outliner_folders` / `restore_outliner_folders` (scene; `dryRun` defaults true; one undo; does not create, delete, or save). Full guidance is the hosted outliner folder-loss guidance via `get_skill('uefn-level-scripting')` and `get_skill('uefn-editor-production-pitfalls')` (alias `outliner-folders`).
+Scripted dialogue trees stay the Conversation device section of this skill. LLM persona conversations (persona_component, Persona Modifier) → `get_skill('uefn-npc-personas')`, child of `get_skill('uefn-characters')`.

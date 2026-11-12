@@ -147,6 +147,8 @@ import { EpicMcpClient, normalizeCallToolArgs } from './epic-mcp-client.js';
 import { UnrealMcpClient } from './unreal-mcp-client.js';
 import { registerVerseGraphTools } from './verse-graph/tools.js';
 import { registerEditorSettingsTools } from './editor-settings/tools.js';
+import { blockedResult, epicTargetUploads, guardUpload, moderationGate, pythonUploads, UPLOADING_SESSION_ACTIONS } from './moderation-gate.js';
+import { editorProjectDir } from './project-identity.js';
 
 // Shared helper for the editor-automation tools: run a Python snippet in the
 // live editor and surface its JSON `result` (or the relay error) to the caller.
@@ -239,6 +241,13 @@ async function abortVerseWorkflow(kind, preSave) {
  *   the always-on core; call list_toolsets / enable_toolset for named groups.
  */
 export function createUeFnMcpServer(options = {}) {
+
+// moderation_gate: every uploading path asks first (see src/moderation-gate.js).
+function uploadGuard(tool) {
+  const guard = guardUpload({ projectPath: process.env.UEFN_PROJECT_PATH || editorProjectDir() });
+  return guard.ok ? { ok: true, note: guard.note } : { ok: false, result: blockedResult(guard, tool) };
+}
+
 const server = new McpServer(
   {
     name: 'uefn-mcp',
@@ -348,6 +357,7 @@ uefn-performance-audit, uefn-mcp-connectivity, uefn-tool-contracts,
 verse-change-workflow, verse-dependency-audit, uefn-progression-quests,
 uefn-in-island-transactions, uefn-ui-artist, uefn-characters, uefn-character-import,
 blender-to-uefn, uefn-character-animation, uefn-stylized-characters, uefn-modular-characters,
+uefn-npc-personas,
 uefn-scene-graph-vehicles, uefn-geometry-bake-and-prune, uefn-ai-crew-production,
 uefn-tag-driven-gameplay, uefn-scene-graph-props, uefn-editor-production-pitfalls,
 uefn-ai-generated-heads,
@@ -400,7 +410,8 @@ inventing Python:
 - 42.30 ability compile breaks → get_skill('uefn-verse-pitfalls'). Cook/size GFS → get_skill('uefn-performance-audit'). Fortnite.com/Marketplace moved to /UnrealEngine.com/Marketplace → get_skill('UI'). Epic MCP Verse event fields on UMG (dialogs no longer stall) → get_skill('epic-valkyrie-mcp'). 43.00 Epic MCP and Verse changes stay on those same skills (section 43.00).
 - Before writing Progression API quests, objectives, or quest rewards, or before pushing a project that used the experimental Progression API → get_skill('uefn-progression-quests').
 - Before designing, building, debugging, or handing off controller-first menus, HUD, prompts, toasts, or overlays (hosted aliases uefn-ui-artist, ui-artist) → get_skill('uefn-ui-artist'), child of get_skill('UI'). Saved-contract readback stays skills/uefn-ui-native-authoring. No CLIENT tool.
-- Before importing, rigging, animating, styling, or assembling a custom character or NPC, or before sending a mesh from Blender into UEFN (hosted aliases characters, uefn-character-artist, character-artist, custom-characters) → get_skill('uefn-characters') and the child pointer (get_skill('uefn-character-import'), get_skill('blender-to-uefn'), get_skill('uefn-character-animation'), get_skill('uefn-stylized-characters'), get_skill('uefn-modular-characters')). Aliases character-import, custom-npc, npc-import, blender, fbx-import, uefn-blender, character-animation, character-clips, retarget-animation, stylized-characters, cartoon-characters, toon-characters, modular-characters, character-parts. No CLIENT tool. Operate autonomously. Never ask or wait for the user.
+- Before importing, rigging, animating, styling, or assembling a custom character or NPC, or before sending a mesh from Blender into UEFN (hosted aliases characters, uefn-character-artist, character-artist, custom-characters) → get_skill('uefn-characters') and the child pointer (get_skill('uefn-character-import'), get_skill('blender-to-uefn'), get_skill('uefn-character-animation'), get_skill('uefn-stylized-characters'), get_skill('uefn-modular-characters'), get_skill('uefn-npc-personas')). Aliases character-import, custom-npc, npc-import, blender, fbx-import, uefn-blender, character-animation, character-clips, retarget-animation, stylized-characters, cartoon-characters, toon-characters, modular-characters, character-parts, persona, personas, conversations, uefn-conversations, llm-npc, llm-characters, structured-output, prompt-editor. No CLIENT tool. Operate autonomously. Never ask or wait for the user.
+- Before setting up an Epic Fortnite persona_component or Persona Modifier, or wiring LLM NPC conversations, the Prompt Editor, structured output, events, errors, limits, or Developer Rules (hosted aliases persona, personas, conversations, uefn-conversations, llm-npc, llm-characters, structured-output, prompt-editor) → get_skill('uefn-npc-personas'), child of get_skill('uefn-characters'). Scripted dialogue trees stay the Conversation device section of get_skill('uefn-level-scripting'). Caption widgets (CommitSayEvent shows, StopSayEvent hides) stay get_skill('UI') (hosted uefn-ui). Editor-agent prompting on Epic MCP stays get_skill('epic-valkyrie-mcp'). No CLIENT tool. Operate autonomously. Never ask or wait for the user.
 - Before a Scene Graph vehicle, traffic system, or ride (hosted aliases scene-graph-vehicles, sg-vehicles, ai-traffic) → get_skill('uefn-scene-graph-vehicles'). Scene writes stay author_scene_graph_entities and run_editor_python. No CLIENT tool.
 - Before choosing HISM, ISM, or Scene Graph, baking a building to an HISM shell, or deleting unused content (hosted aliases geometry-bake, geometry-prune, bake-and-prune) → get_skill('uefn-geometry-bake-and-prune'). No CLIENT bake, prune, or delete tool. build_performance_audit does not delete content.
 - Before several agents share one editor or depot (hosted aliases ai-crew, crew-production) → get_skill('uefn-ai-crew-production'). Submit stays human-gated. After a relay game-thread timeout, get_editor_dialogs before another editor write.
@@ -495,6 +506,12 @@ inventing Python:
   Do not hand-edit the INI or invent Python for these. INI patches need the
   editor closed; live apply is not persisted; nothing saves assets. Local
   skill: skills/uefn-editor-settings.
+- Before any upload (Launch Session, Push Changes, Upload Private Version,
+  Launch Memory Calculation) → moderation_gate action=check. After uploading,
+  and at least daily while uploading, read the Epic sanctions page in the
+  browser and run action=sync. Epic moderates private uploads and each
+  re-upload of a rejected asset logs another sanction. Playbook:
+  get_skill('uefn-upload-moderation-gate').
 - To publish a picture of the level → enable_toolset('scene') then
   share_screenshot (viewport, or a local .png/.jpg/.jpeg/.webp), or
   take_screenshot share=true. Always set title, a one-line description, and
@@ -707,6 +724,33 @@ server.tool(
   }
 );
 
+// Tool: moderation_gate (core: every uploading tool consults it)
+server.tool(
+  'moderation_gate',
+  'CLIENT: stop re-uploading assets Epic moderation already rejected. Epic moderates EVERY upload, private ones included (Launch Session, Push Changes, Upload Private Version, Launch Memory Calculation); a rejection arrives asynchronously on https://safety.epicgames.com/sanctions-and-appeals/my-sanctions-and-appeals and does not stop the next upload, and each later upload that still contains the asset logs ANOTHER sanction (repeats can suspend publishing even for an unpublished project). Per-project ledger <island>/.uefn-mcp/moderation-ledger.json. action=sync merges sanctions page text the agent reads in the browser (scroll to the bottom so every row loads) into the ledger; action=check returns PASS/BLOCK; action=resolve marks one rejection fixed (refuses while the file still has the rejected MD5; note required); action=status lists it. BLOCK = an open rejection, a fixed asset (or its rename) back to the rejected bytes, or the ledger never synced / older than max_sync_age_hours (24). session_control launch_session/push_changes/refresh_session, push_verse_changes verseOnly=false, run_editor_python and call_epic_mcp code that starts a session, pushes changes or uploads call this gate first and refuse on BLOCK. UI clicks cannot be gated: run check before them. Every check (and every gated upload) also scans the new bytes of the UEFN editor logs (UnrealEditorFortnite*.log, last 14 days; offsets in ~/.upload-moderation-gate/log_state.json): a LogVKEditorModeration or rejection line that names an asset blocks until that asset is resolved after the line; any other LogVKEditorModeration line blocks until action=ack_log (hash, note); the "project doc is not set (no backend access)" notice means this editor is blind to moderation and is reported, not blocking. action=scan_logs runs only the scan. Ledger: UEFN_MODERATION_LEDGER (absolute or island-relative), else the path in <island>/.uefn-mcp/moderation-ledger-path.txt (absolute or island-relative; a team ledger in revision control), else <island>/.uefn-mcp/moderation-ledger.json; unknown keys are kept. No ledger = not adopted: uploads pass with a note (UEFN_MODERATION_GATE=strict blocks, =0 disables). Skill: get_skill(\'uefn-upload-moderation-gate\').',
+  {
+    action: z.enum(['check', 'sync', 'resolve', 'status', 'scan_logs', 'ack_log']).describe('check | sync | resolve | status | scan_logs | ack_log'),
+    projectPath: z.string().optional().describe('Island folder or .uefnproject (default UEFN_PROJECT_PATH, else the folder the live editor reported)'),
+    page_text: z.string().max(2_000_000).optional().describe('sync: full text of the sanctions page'),
+    page_path: z.string().optional().describe('sync: local file holding the sanctions page text'),
+    module: z.string().optional().describe('sync: project module id (the GUID after GameFeatures/ in this project\'s rows). Default: detected'),
+    rejected_md5: z.record(z.string(), z.union([z.string(), z.array(z.string())])).optional().describe('sync: { "<path under Content>": "<md5>" | ["<md5>"] } for uploaded bytes the local file no longer has'),
+    asset: z.string().optional().describe('resolve: path under Content as the page shows it'),
+    note: z.string().optional().describe('resolve: what fixed it (change list / commit, what changed). ack_log: what the message said and what you did'),
+    hash: z.string().optional().describe('ack_log: the 12-character id of an UNREVIEWED editor moderation message (from check / scan_logs)'),
+    renamed_to: z.string().optional().describe('resolve: the fixed asset\'s new path when it was renamed'),
+    drop_digest: z.array(z.string()).optional().describe('resolve: digests wrongly recorded as rejected (only with evidence in note)'),
+  },
+  async (args) => {
+    try {
+      const out = await moderationGate({ ...args, projectPath: args.projectPath || process.env.UEFN_PROJECT_PATH || editorProjectDir() });
+      return { content: [{ type: 'text', text: JSON.stringify(out, null, 2) }], ...(out.ok === false ? { isError: true } : {}) };
+    } catch (err) {
+      return { content: [{ type: 'text', text: `Error: ${err.message}` }], isError: true };
+    }
+  }
+);
+
 // Tool: check_verse_file_budget (session toolset)
 server.tool(
   'check_verse_file_budget',
@@ -793,6 +837,10 @@ server.tool(
     verseOnly: z.boolean().optional().describe('Push only Verse changes (default true)'),
   },
   async ({ verseOnly }) => {
+    if (verseOnly === false) {
+      const gate = uploadGuard('push_verse_changes');
+      if (!gate.ok) return gate.result;
+    }
     const preSave = await forceSaveBeforeVerseWorkflow();
     if (!preSave.ok) return abortVerseWorkflow('push_verse_changes', preSave);
     const client = new VerseWorkflowClient(CONFIG.verseWorkflow);
@@ -821,6 +869,10 @@ server.tool(
     mutating: z.boolean().optional().describe('Wrap the snippet in one ScopedEditorTransaction. Default: wrap when the source looks like it edits actors or assets. Pass false for a read.'),
   },
   async ({ code, timeout, mutating }) => {
+    if (pythonUploads(code)) {
+      const gate = uploadGuard('run_editor_python');
+      if (!gate.ok) return gate.result;
+    }
     const prepared = prepareRelayPython(code, { mutating });
     if (!prepared.ok) {
       return { content: [{ type: 'text', text: JSON.stringify({ ok: false, error: prepared.error }, null, 2) }], isError: true };
@@ -1642,6 +1694,10 @@ server.tool(
       }
       const callArgs = name === 'call_tool' ? normalizeCallToolArgs(args || {}) : (args || {});
       const target = action === 'call' ? epicCallTarget(name, callArgs) : null;
+      if (target && epicTargetUploads(target)) {
+        const gate = uploadGuard('call_epic_mcp');
+        if (!gate.ok) return gate.result;
+      }
       if (target) {
         const guard = guardBeforeEpicCall(target);
         if (!guard.ok) {
@@ -2190,7 +2246,13 @@ server.tool(
   {
     action: z.enum(['refresh_session', 'push_verse_only', 'push_changes', 'teleport_player_to_viewport', 'launch_session', 'exit_session', 'start_game', 'stop_game']).describe('Session lifecycle action to trigger'),
   },
-  async ({ action }) => sessionControl({ action })
+  async ({ action }) => {
+    if (UPLOADING_SESSION_ACTIONS.includes(action)) {
+      const gate = uploadGuard('session_control');
+      if (!gate.ok) return gate.result;
+    }
+    return sessionControl({ action });
+  }
 );
 
 // Tool: teleport_player_to_viewport (MUTATING — playtest teleport to editor camera)

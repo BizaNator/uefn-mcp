@@ -47,6 +47,7 @@ Every MCP tool, skill, and `client/` script is classified here. **CLIENT** stays
 | `get_runtime_errors` | CLIENT | LogVerse from editor + Fortnite client |
 | `get_session_diagnostics` | CLIENT | Multi-source playtest triage (Verse, UEFNValidation, session tracker, crashes, disconnects, hitches + stale/age per source; Launch Session `candidate_handler_too_many_staged_files` reported with its cause and the current .verse count) |
 | `check_verse_file_budget` | CLIENT | Count staged `.verse` files (project Content + ValkyrieUploadTemp copy) against the Launch Session cap (default budget 950; measured cap between 969 and 987 (community-measured; no Epic ticket or doc)): status ok/warn/over and the 10 largest folders |
+| `moderation_gate` | CLIENT | Per-project ledger of Epic moderation rejections synced from the sanctions page; PASS/BLOCK before uploads (open rejection, fixed asset back to rejected bytes, ledger older than 24 h). `session_control` launch/push/refresh, `push_verse_changes` `verseOnly=false`, and Python / Epic calls that actually start a session, push changes, or upload refuse on BLOCK. `UEFN_MODERATION_GATE=0` disables the gate and logs that on stderr. Playbook: `get_skill('uefn-upload-moderation-gate')`. Every check also scans new editor-log lines (LogVKEditorModeration results block; the "no backend access" notice is reported). Actions check / sync / resolve / status / scan_logs / ack_log. Ledger: UEFN_MODERATION_LEDGER or the `.uefn-mcp/moderation-ledger-path.txt` pointer (team ledger), else the island ledger |
 | `get_log_tail` | CLIENT | Raw tail of editor + Fortnite client + local dedicated-server logs. Flags stale files. Cloud DS logs do not land locally. |
 | `compile_project` | CLIENT | Native Verse Workflow Server `:1962` |
 | `compile_check` | CLIENT -> HOSTED | **VISL-484** real compiler verdict with no editor: hosted uefnmcp.com runs Epic verse-lsp in the cloud. `source`, `files[]`, or local `.verse` via `paths[]`. Front end only (no island build). Metered on the uefnmcp account. |
@@ -132,18 +133,19 @@ Computer-Use (`cu_*`) stays **CLIENT-only** — hosted MCP cannot drive a Window
 | `skills/uefn-playtesting` | HOSTED stub | `uefn-playtesting` (typed visual checks, scoped runner, streams, private evidence and reports) |
 | `skills/uefn-production-loops` | HOSTED stub | `uefn-production-loops` (PCG, animation, cinematics, profiling, Blender/import and native placement loops using discovered schemas) |
 | `skills/uefn-verse-pitfalls` | HOSTED stub | `uefn-verse-pitfalls` (42.30 ability compile breaks). Cook/size GFS → `uefn-performance-audit` |
-| `skills/uefn-level-scripting` | HOSTED stub | `uefn-level-scripting` (World Outliner folder loss, FORT-1190867, alias `outliner-folders`: CLIENT `snapshot_outliner_folders` / `restore_outliner_folders`. Full guidance is the hosted outliner folder-loss guidance via `get_skill('uefn-level-scripting')` and `get_skill('uefn-editor-production-pitfalls')`) |
+| `skills/uefn-level-scripting` | HOSTED stub | `uefn-level-scripting` (programmatic level edits). Scripted dialogue trees stay here; LLM personas are `uefn-npc-personas` |
 | `skills/uefn-scene-building` | HOSTED stub | `uefn-scene-building` (Scene Graph parent; children `uefn-building`, `uefn-scene-graph-kits`; 42.30 client OnReceive ignored and logged) |
 | `skills/uefn-scene-building/uefn-scene-graph-kits` | HOSTED stub | `uefn-scene-graph-kits` (kits as entity trees, per-entity materials, keyframed motion, runtime assembly; playbook only) |
 | `skills/uefn-scene-building/uefn-building` | HOSTED stub | `uefn-building` (grid, piece sizes, galleries; playbook only) |
 | `skills/UI` | HOSTED stub | `UI` (hosted `uefn-ui`; 42.30 Marketplace moved to `/UnrealEngine.com/Marketplace`; paid consumable recovery with `uefn-multiplayer-state`). Children: `uefn-in-island-transactions`, `uefn-ui-artist` |
 | `skills/uefn-ui-artist` | HOSTED stub | `uefn-ui-artist` (controller-first menus, HUD, prompts, toasts, overlays; hosted alias `ui-artist`; playbook only; child of `UI`). Saved-contract readback stays `skills/uefn-ui-native-authoring` |
-| `skills/uefn-characters` | HOSTED stub | `uefn-characters` (custom characters and NPCs; hosted aliases `characters`, `uefn-character-artist`, `character-artist`, `custom-characters`; playbook only). Children: `uefn-character-import`, `blender-to-uefn`, `uefn-character-animation`, `uefn-stylized-characters`, `uefn-modular-characters` |
+| `skills/uefn-characters` | HOSTED stub | `uefn-characters` (custom characters and NPCs; hosted aliases `characters`, `uefn-character-artist`, `character-artist`, `custom-characters`; playbook only). Children: `uefn-character-import`, `blender-to-uefn`, `uefn-character-animation`, `uefn-stylized-characters`, `uefn-modular-characters`, `uefn-npc-personas` |
 | `skills/uefn-character-import` | HOSTED stub | `uefn-character-import` (humanoid NPC import: skeleton, scale, facing, character blueprint, NPC definition; aliases `character-import`, `custom-npc`, `npc-import`; playbook only; child of `uefn-characters`) |
 | `skills/blender-to-uefn` | HOSTED stub | `blender-to-uefn` (Blender mesh delivery: units, axes, FBX, UVs, collision, readback; aliases `blender`, `fbx-import`, `uefn-blender`; playbook only; child of `uefn-characters`) |
 | `skills/uefn-character-animation` | HOSTED stub | `uefn-character-animation` (character clips, retarget, playback, cloth follow; aliases `character-animation`, `character-clips`, `retarget-animation`; playbook only; child of `uefn-characters`) |
 | `skills/uefn-stylized-characters` | HOSTED stub | `uefn-stylized-characters` (stylized, cartoon, and toon looks that stay cheap; aliases `stylized-characters`, `cartoon-characters`, `toon-characters`; playbook only; child of `uefn-characters`) |
 | `skills/uefn-modular-characters` | HOSTED stub | `uefn-modular-characters` (swappable body, head, garment, and accessory parts; aliases `modular-characters`, `character-parts`; playbook only; child of `uefn-characters`) |
+| `skills/uefn-npc-personas` | HOSTED stub | `uefn-npc-personas` (Epic Fortnite persona_component / Persona Modifier and LLM conversations; aliases `persona`, `personas`, `conversations`, `uefn-conversations`, `llm-npc`, `llm-characters`, `structured-output`, `prompt-editor`; playbook only; child of `uefn-characters`). No CLIENT tool |
 | `skills/uefn-scene-graph-vehicles` | HOSTED stub | `uefn-scene-graph-vehicles` (Scene Graph vehicles, traffic, roads, and rides; aliases `scene-graph-vehicles`, `sg-vehicles`, `ai-traffic`; playbook only). Scene writes stay `author_scene_graph_entities` |
 | `skills/uefn-geometry-bake-and-prune` | HOSTED stub | `uefn-geometry-bake-and-prune` (HISM/ISM choice, HISM shell bake, safe prune; aliases `geometry-bake`, `geometry-prune`, `bake-and-prune`; playbook only). No CLIENT bake or delete tool |
 | `skills/uefn-ai-crew-production` | HOSTED stub | `uefn-ai-crew-production` (several agents on one editor and depot; aliases `ai-crew`, `crew-production`; playbook only). Submit stays human-gated |
@@ -152,7 +154,8 @@ Computer-Use (`cu_*`) stays **CLIENT-only** — hosted MCP cannot drive a Window
 | `skills/uefn-editor-production-pitfalls` | HOSTED stub | `uefn-editor-production-pitfalls` (editor and session failure index; aliases `editor-pitfalls`, `production-pitfalls`, `outliner-folders`; playbook only). Modals stay `get_editor_dialogs`. World Outliner folder loss (FORT-1190867): CLIENT `snapshot_outliner_folders` / `restore_outliner_folders`. Full guidance is the hosted outliner folder-loss guidance via `get_skill('uefn-level-scripting')` and `get_skill('uefn-editor-production-pitfalls')` |
 | `skills/uefn-ai-generated-heads` | HOSTED stub | `uefn-ai-generated-heads` (AI image-to-3D heads for fictional characters; aliases `ai-heads`, `generated-heads`; playbook only). No CLIENT tool |
 | `skills/uefn-in-island-transactions` | HOSTED stub | `uefn-in-island-transactions` (sell for V-Bucks / offer lifecycle; hosted aliases island-purchases, offer-validation, vbucks; playbook only; child of `UI`). Alias `in-island-transactions` (FORT-1181959) stays `uefn-epic-update-troubleshooting` |
-| `skills/uefn-creator-publishing` | HOSTED stub | `uefn-creator-publishing` (publish this island; hosted aliases creator-portal, publish-island, iarc; playbook only; child of `uefn-production-workflow`) |
+| `skills/uefn-creator-publishing` | HOSTED stub | `uefn-creator-publishing` (publish this island; hosted aliases creator-portal, publish-island, iarc, plus upload moderation `uefn-upload-moderation-gate` and `moderation-gate`; playbook only; child of `uefn-production-workflow`) |
+| `skills/uefn-upload-moderation-gate` | HOSTED stub | `uefn-upload-moderation-gate` (pointer; CLIENT `moderation_gate` stays here). Full playbook is the hosted alias of `uefn-creator-publishing`. The agent syncs the sanctions page in the browser |
 | `skills/uefn-asset-org` | HOSTED stub | `uefn-asset-org` |
 | `skills/uefn-materials` | HOSTED stub | `uefn-materials` |
 | `skills/uefn-vcol-items` | HOSTED stub | `uefn-vcol-items` (CLIENT tool: `convert_mesh_to_vcol`, optional `windOnLeaves`; no hosted converter) |
@@ -674,6 +677,7 @@ uefn-mcp/
     uefn-character-animation/ # hosted stub — get_skill('uefn-character-animation'); child of uefn-characters
     uefn-stylized-characters/ # hosted stub — get_skill('uefn-stylized-characters'); child of uefn-characters
     uefn-modular-characters/  # hosted stub — get_skill('uefn-modular-characters'); child of uefn-characters
+    uefn-npc-personas/        # hosted stub — get_skill('uefn-npc-personas'); child of uefn-characters
     uefn-scene-graph-vehicles/ # hosted stub — get_skill('uefn-scene-graph-vehicles'); aliases scene-graph-vehicles, sg-vehicles, ai-traffic
     uefn-geometry-bake-and-prune/ # hosted stub — get_skill('uefn-geometry-bake-and-prune'); no CLIENT bake or delete tool
     uefn-ai-crew-production/  # hosted stub — get_skill('uefn-ai-crew-production'); submit stays human-gated
@@ -682,7 +686,8 @@ uefn-mcp/
     uefn-editor-production-pitfalls/ # hosted stub — get_skill('uefn-editor-production-pitfalls'); modals stay get_editor_dialogs
     uefn-ai-generated-heads/  # hosted stub — get_skill('uefn-ai-generated-heads'); aliases ai-heads, generated-heads
     uefn-in-island-transactions/  # hosted stub — get_skill('uefn-in-island-transactions'); child of UI
-    uefn-creator-publishing/  # hosted stub — get_skill('uefn-creator-publishing'); child of uefn-production-workflow
+    uefn-creator-publishing/  # hosted stub — get_skill('uefn-creator-publishing'); child of uefn-production-workflow; aliases uefn-upload-moderation-gate, moderation-gate
+    uefn-upload-moderation-gate/ # hosted stub — get_skill('uefn-upload-moderation-gate'); CLIENT moderation_gate
     uefn-asset-org/           # hosted stub — get_skill('uefn-asset-org')
     uefn-materials/           # hosted stub — get_skill('uefn-materials')
     uefn-vcol-items/          # hosted stub — get_skill('uefn-vcol-items'); CLIENT convert_mesh_to_vcol (optional windOnLeaves)

@@ -702,7 +702,7 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
     assert.match(ui, /get_skill\('uefn-multiplayer-state'\)/);
     assert.match(ui, /no receipt, idempotency key, or atomic consume-and-persist API/);
     assert.doesNotMatch(ui, /ConsumeEntitlement/);
-    assert.ok(ui.split('\n').length < 30);
+    assert.ok(ui.split('\n').length < 31);
 
     for (const rel of ['skills/uefn-inventory/SKILL.md', 'skills/uefn-itemization/SKILL.md']) {
       const text = read(rel);
@@ -784,6 +784,7 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
       ['skills/uefn-character-animation/SKILL.md', 'uefn-character-animation'],
       ['skills/uefn-stylized-characters/SKILL.md', 'uefn-stylized-characters'],
       ['skills/uefn-modular-characters/SKILL.md', 'uefn-modular-characters'],
+      ['skills/uefn-npc-personas/SKILL.md', 'uefn-npc-personas'],
       ['skills/uefn-scene-graph-vehicles/SKILL.md', 'uefn-scene-graph-vehicles'],
       ['skills/uefn-geometry-bake-and-prune/SKILL.md', 'uefn-geometry-bake-and-prune'],
       ['skills/uefn-ai-crew-production/SKILL.md', 'uefn-ai-crew-production'],
@@ -828,7 +829,8 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
       assert.match(text, /list_skills/);
       assert.match(text, /Do not invent parallel flows/);
       assert.match(text, /call_hosted_mcp/);
-      assert.ok(text.split('\n').length < 30, `${rel} should stay a short stub`);
+      const lineCap = rel === 'skills/UI/SKILL.md' ? 31 : 30;
+      assert.ok(text.split('\n').length < lineCap, `${rel} should stay a short stub`);
     }
 
     const kits = read('skills/uefn-scene-building/uefn-scene-graph-kits/SKILL.md');
@@ -871,10 +873,17 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
     const ui = read('skills/UI/SKILL.md');
     assert.match(ui, /get_skill\('uefn-in-island-transactions'\)/);
     assert.match(ui, /get_skill\('uefn-ui-artist'\)/);
+    assert.match(ui, /get_skill\('uefn-npc-personas'\)/);
+    assert.match(ui, /CommitSayEvent/);
+    assert.match(ui, /StopSayEvent/);
     assert.match(ui, /ui-artist/);
     assert.match(ui, /island-purchases/);
     assert.match(ui, /Sell for V-Bucks/);
-    assert.ok(ui.split('\n').length < 30);
+    assert.ok(ui.split('\n').length < 31);
+    const level = read('skills/uefn-level-scripting/SKILL.md');
+    assert.match(level, /Conversation device/);
+    assert.match(level, /get_skill\('uefn-npc-personas'\)/);
+    assert.ok(level.split('\n').length < 30);
     const artist = read('skills/uefn-ui-artist/SKILL.md');
     assert.match(artist, /^name: uefn-ui-artist$/m);
     assert.match(artist, /When to use/);
@@ -896,9 +905,10 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
       ['uefn-character-animation', ['character-animation', 'character-clips', 'retarget-animation']],
       ['uefn-stylized-characters', ['stylized-characters', 'cartoon-characters', 'toon-characters']],
       ['uefn-modular-characters', ['modular-characters', 'character-parts']],
+      ['uefn-npc-personas', ['persona', 'personas', 'conversations', 'uefn-conversations', 'llm-npc', 'llm-characters', 'structured-output', 'prompt-editor']],
     ];
     const parent = read('skills/uefn-characters/SKILL.md');
-    for (const child of ['uefn-character-import', 'blender-to-uefn', 'uefn-character-animation', 'uefn-stylized-characters', 'uefn-modular-characters']) {
+    for (const child of ['uefn-character-import', 'blender-to-uefn', 'uefn-character-animation', 'uefn-stylized-characters', 'uefn-modular-characters', 'uefn-npc-personas']) {
       assert.match(parent, new RegExp(`get_skill\\('${child}'\\)`));
     }
     for (const [id, aliases] of characterIds) {
@@ -919,6 +929,17 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
       assert.equal(existsSync(join(ROOT, 'skills', id, 'references')), false);
       assert.ok(text.split('\n').length < 30, id);
     }
+    const personas = read('skills/uefn-npc-personas/SKILL.md');
+    assert.match(personas, /persona_component/);
+    assert.match(personas, /Persona Modifier/);
+    assert.match(personas, /Conversation device/);
+    assert.match(personas, /get_skill\('uefn-level-scripting'\)/);
+    assert.match(personas, /CommitSayEvent/);
+    assert.match(personas, /StopSayEvent/);
+    assert.match(personas, /get_skill\('UI'\)/);
+    assert.match(personas, /uefn-ui/);
+    assert.match(personas, /get_skill\('epic-valkyrie-mcp'\)/);
+    assert.doesNotMatch(personas, /server\.tool/);
     const productionIds = [
       ['uefn-scene-graph-vehicles', ['scene-graph-vehicles', 'sg-vehicles', 'ai-traffic'], /author_scene_graph_entities/],
       ['uefn-geometry-bake-and-prune', ['geometry-bake', 'geometry-prune', 'bake-and-prune'], /build_performance_audit/],
@@ -974,6 +995,7 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
       'uefn-character-animation/SKILL.md',
       'uefn-stylized-characters/SKILL.md',
       'uefn-modular-characters/SKILL.md',
+      'uefn-npc-personas/SKILL.md',
       'uefn-scene-graph-vehicles/SKILL.md',
       'uefn-geometry-bake-and-prune/SKILL.md',
       'uefn-ai-crew-production/SKILL.md',
@@ -996,6 +1018,7 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
     assert.match(serverJs, /get_skill\('uefn-character-animation'\)/);
     assert.match(serverJs, /get_skill\('uefn-stylized-characters'\)/);
     assert.match(serverJs, /get_skill\('uefn-modular-characters'\)/);
+    assert.match(serverJs, /get_skill\('uefn-npc-personas'\)/);
     for (const id of ['uefn-scene-graph-vehicles', 'uefn-geometry-bake-and-prune', 'uefn-ai-crew-production', 'uefn-tag-driven-gameplay', 'uefn-scene-graph-props', 'uefn-editor-production-pitfalls', 'uefn-ai-generated-heads']) {
       assert.match(serverJs, new RegExp(`get_skill\\('${id}'\\)`));
       assert.match(read('AGENTS.md'), new RegExp(`get_skill\\('${id}'\\)`));
@@ -1010,9 +1033,11 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
     assert.match(read('AGENTS.md'), /get_skill\('uefn-in-island-transactions'\)/);
     assert.match(read('AGENTS.md'), /get_skill\('uefn-ui-artist'\)/);
     assert.match(read('AGENTS.md'), /get_skill\('uefn-characters'\)/);
+    assert.match(read('AGENTS.md'), /get_skill\('uefn-npc-personas'\)/);
     assert.match(read('AGENTS.md'), /get_skill\('uefn-creator-publishing'\)/);
     assert.match(read('CLAUDE.md'), /get_skill\('uefn-ui-artist'\)/);
     assert.match(read('CLAUDE.md'), /get_skill\('uefn-characters'\)/);
+    assert.match(read('CLAUDE.md'), /get_skill\('uefn-npc-personas'\)/);
     assert.match(read('README.md'), /\| `skills\/uefn-ui-artist` \| HOSTED stub \|/);
     assert.match(read('README.md'), /\| `skills\/uefn-characters` \| HOSTED stub \|/);
     assert.match(read('README.md'), /\| `skills\/uefn-character-import` \| HOSTED stub \|/);
@@ -1020,20 +1045,24 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
     assert.match(read('README.md'), /\| `skills\/uefn-character-animation` \| HOSTED stub \|/);
     assert.match(read('README.md'), /\| `skills\/uefn-stylized-characters` \| HOSTED stub \|/);
     assert.match(read('README.md'), /\| `skills\/uefn-modular-characters` \| HOSTED stub \|/);
+    assert.match(read('README.md'), /\| `skills\/uefn-npc-personas` \| HOSTED stub \|/);
     assert.doesNotMatch(read('README.md'), /UI Artist playbook/);
     assert.doesNotMatch(read('README.md'), /DRAFT for hosted intake/);
     assert.match(read('scripts/print-mcp-config.mjs'), /get_skill\('uefn-in-island-transactions'\)/);
     assert.match(read('scripts/print-mcp-config.mjs'), /get_skill\('uefn-ui-artist'\)/);
     assert.match(read('scripts/print-mcp-config.mjs'), /get_skill\('uefn-characters'\)/);
+    assert.match(read('scripts/print-mcp-config.mjs'), /get_skill\('uefn-npc-personas'\)/);
     assert.match(read('scripts/print-mcp-config.mjs'), /get_skill\('uefn-creator-publishing'\)/);
     assert.match(read('src/toolsets.js'), /uefn-ui-artist/);
     assert.match(read('src/toolsets.js'), /uefn-characters/);
+    assert.match(read('src/toolsets.js'), /uefn-npc-personas/);
     assert.match(read('src/toolsets.js'), /blender-to-uefn/);
     assert.match(read('src/toolsets.js'), /uefn-in-island-transactions/);
     assert.match(read('src/toolsets.js'), /get_skill\('uefn-creator-publishing'\)/);
-    assert.doesNotMatch(read('src/error-parser.js'), /uefn-in-island-transactions|uefn-ui-artist|uefn-creator-publishing|uefn-characters|uefn-character-import|blender-to-uefn|uefn-character-animation|uefn-stylized-characters|uefn-modular-characters|uefn-scene-graph-vehicles|uefn-geometry-bake-and-prune|uefn-ai-crew-production|uefn-tag-driven-gameplay|uefn-scene-graph-props|uefn-editor-production-pitfalls|uefn-ai-generated-heads/);
+    assert.doesNotMatch(read('src/error-parser.js'), /uefn-in-island-transactions|uefn-ui-artist|uefn-creator-publishing|uefn-characters|uefn-character-import|blender-to-uefn|uefn-character-animation|uefn-stylized-characters|uefn-modular-characters|uefn-npc-personas|uefn-scene-graph-vehicles|uefn-geometry-bake-and-prune|uefn-ai-crew-production|uefn-tag-driven-gameplay|uefn-scene-graph-props|uefn-editor-production-pitfalls|uefn-ai-generated-heads/);
     assert.doesNotMatch(serverJs, /server\.tool\(\s*'[^']*ui-artist'/);
     assert.doesNotMatch(serverJs, /server\.tool\(\s*'[^']*character/);
+    assert.doesNotMatch(serverJs, /server\.tool\(\s*'[^']*persona/);
     assert.doesNotMatch(serverJs, /server\.tool\(\s*'[^']*blender/);
     assert.doesNotMatch(serverJs, /server\.tool\(\s*'publish_/);
     assert.doesNotMatch(serverJs, /server\.tool\(\s*'upload_/);
