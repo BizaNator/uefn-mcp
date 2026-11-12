@@ -70,17 +70,17 @@ export function warningsInVerse(source, file) {
   if (perception && !onlyOldDevice) {
     out.push(warning(
       'perception_experimental_43_10',
-      '43.10 experimental Scene Graph Perception (sight, hearing, touch) cannot publish yet. Warning only. Details: get_skill(\'uefn-scene-building\').',
+      '43.10 experimental Scene Graph Perception (sight, hearing, touch) cannot publish yet. Warning only. Details: get_skill(\'uefn-scene-graph-perception\'), child of get_skill(\'uefn-scene-building\').',
       file,
-      'uefn-scene-building',
+      'uefn-scene-graph-perception',
     ));
   }
   if (LOOT_TABLE.test(text) || LOOT_USING.test(text) || LOOT_TYPE.test(text)) {
     out.push(warning(
       'loot_pool_experimental_43_10',
-      '43.10 experimental Loot Pool API cannot publish yet. Warning only. Confirm names with search_digest / get_symbol. Details: get_skill(\'uefn-inventory\').',
+      '43.10 experimental Loot Pool API cannot publish yet. Warning only. Confirm names with search_digest / get_symbol. Details: get_skill(\'uefn-loot-pools\') (alias loot-pool), child of get_skill(\'uefn-inventory\').',
       file,
-      'uefn-inventory',
+      'uefn-loot-pools',
     ));
   }
   const modifier = modifierStackIssueFromLine(text);

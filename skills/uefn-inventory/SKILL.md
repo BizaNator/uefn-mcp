@@ -1,6 +1,6 @@
 ---
 name: uefn-inventory
-description: Root/Fort hotbars and OnReceive inventory, including 42.30 client-side Scene Graph OnReceive (ignored and logged) and the 43.10 experimental Loot Pool API. Use before inventing inventory, hotbars, item-receive Verse, or loot pools. Call get_skill('uefn-inventory') first. Playbook only — no CLIENT tool. Do not confuse with uefn-vcol-items (MASK vertex-color CreativeProp).
+description: Root/Fort hotbars and OnReceive inventory, including 42.30 client-side Scene Graph OnReceive (ignored and logged). 43.10 experimental Loot Pool is get_skill('uefn-loot-pools') (alias loot-pool), child of this skill. Use before inventing inventory, hotbars, or item-receive Verse. Call get_skill('uefn-inventory') first. Playbook only — no CLIENT tool. Do not confuse with uefn-vcol-items (MASK vertex-color CreativeProp).
 ---
 
 # UEFN inventory
@@ -21,4 +21,4 @@ Paid consumable recovery across full server termination (forum 2845808; no recei
 
 Not `uefn-vcol-items` — that is MASK vertex-color CreativeProp convert.
 
-**43.10:** experimental Loot Pool API (cannot publish yet), including `fort_loot_pool_*` tables, stays `get_skill('uefn-inventory')`. Confirm names with `search_digest` / `get_symbol`.
+**43.10:** experimental Loot Pool API (cannot publish yet), including `fort_loot_pool_*` tables, is `get_skill('uefn-loot-pools')` (alias `loot-pool`), child of `get_skill('uefn-inventory')`. Confirm names with `search_digest` / `get_symbol`.
