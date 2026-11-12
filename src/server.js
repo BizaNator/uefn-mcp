@@ -501,10 +501,11 @@ inventing Python:
   editor closed; live apply is not persisted; nothing saves assets. Local
   skill: skills/uefn-editor-settings.
 - Before any upload (Launch Session, Push Changes, Upload Private Version,
-  Launch Memory Calculation) → moderation_gate action=check; after uploading
-  and at least daily, sync it with the Epic sanctions page. Epic moderates
-  private uploads and each re-upload of a rejected asset logs another
-  sanction. Local skill: skills/uefn-upload-moderation-gate.
+  Launch Memory Calculation) → moderation_gate action=check. After uploading,
+  and at least daily while uploading, read the Epic sanctions page in the
+  browser and run action=sync. Epic moderates private uploads and each
+  re-upload of a rejected asset logs another sanction. Playbook:
+  get_skill('uefn-upload-moderation-gate').
 - To publish a picture of the level → enable_toolset('scene') then
   share_screenshot (viewport, or a local .png/.jpg/.jpeg/.webp), or
   take_screenshot share=true. Always set title, a one-line description, and
@@ -720,7 +721,7 @@ server.tool(
 // Tool: moderation_gate (core: every uploading tool consults it)
 server.tool(
   'moderation_gate',
-  'CLIENT: stop re-uploading assets Epic moderation already rejected. Epic moderates EVERY upload, private ones included (Launch Session, Push Changes, Upload Private Version, Launch Memory Calculation); a rejection arrives asynchronously on https://safety.epicgames.com/sanctions-and-appeals/my-sanctions-and-appeals and does not stop the next upload, and each later upload that still contains the asset logs ANOTHER sanction (repeats can suspend publishing even for an unpublished project). Per-project ledger <island>/.uefn-mcp/moderation-ledger.json. action=sync merges the sanctions page text (scroll to the bottom first, then copy the page text) into the ledger; action=check returns PASS/BLOCK; action=resolve marks one rejection fixed (refuses while the file still has the rejected MD5; note required); action=status lists it. BLOCK = an open rejection, a fixed asset (or its rename) back to the rejected bytes, or the ledger never synced / older than max_sync_age_hours (24). session_control launch_session/push_changes/refresh_session, push_verse_changes verseOnly=false, run_editor_python and call_epic_mcp code that starts a session, pushes changes or uploads call this gate first and refuse on BLOCK. UI clicks cannot be gated: run check before them. No ledger = not adopted: uploads pass with a note (UEFN_MODERATION_GATE=strict blocks, =0 disables). Skill: get_skill(\'uefn-upload-moderation-gate\').',
+  'CLIENT: stop re-uploading assets Epic moderation already rejected. Epic moderates EVERY upload, private ones included (Launch Session, Push Changes, Upload Private Version, Launch Memory Calculation); a rejection arrives asynchronously on https://safety.epicgames.com/sanctions-and-appeals/my-sanctions-and-appeals and does not stop the next upload, and each later upload that still contains the asset logs ANOTHER sanction (repeats can suspend publishing even for an unpublished project). Per-project ledger <island>/.uefn-mcp/moderation-ledger.json. action=sync merges sanctions page text the agent reads in the browser (scroll to the bottom so every row loads) into the ledger; action=check returns PASS/BLOCK; action=resolve marks one rejection fixed (refuses while the file still has the rejected MD5; note required); action=status lists it. BLOCK = an open rejection, a fixed asset (or its rename) back to the rejected bytes, or the ledger never synced / older than max_sync_age_hours (24). session_control launch_session/push_changes/refresh_session, push_verse_changes verseOnly=false, run_editor_python and call_epic_mcp code that starts a session, pushes changes or uploads call this gate first and refuse on BLOCK. UI clicks cannot be gated: run check before them. No ledger = not adopted: uploads pass with a note (UEFN_MODERATION_GATE=strict blocks, =0 disables). Skill: get_skill(\'uefn-upload-moderation-gate\').',
   {
     action: z.enum(['check', 'sync', 'resolve', 'status']).describe('check | sync | resolve | status'),
     projectPath: z.string().optional().describe('Island folder or .uefnproject (default UEFN_PROJECT_PATH, else the folder the live editor reported)'),

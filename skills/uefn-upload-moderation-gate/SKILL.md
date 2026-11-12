@@ -5,40 +5,16 @@ description: Stop re-uploading a UEFN project while Epic moderation has rejected
 
 # Upload moderation gate
 
-## Why
+`moderation_gate` is always on.
+`action=check` returns PASS or BLOCK before an upload.
+`action=sync` merges this project's sanctions-page rows into `<island>/.uefn-mcp/moderation-ledger.json`.
+`action=resolve` records one fix and refuses while that file still has the rejected MD5 (`note` required).
+`action=status` lists the ledger.
 
-Epic moderates **every** upload of a UEFN project, private ones included: Launch Session, Push Changes, Upload
-Private Version (private code), Launch Memory Calculation. Moderation is asynchronous. A rejection can arrive hours or
-a day after the upload, and it appears only on the sanctions page
-(https://safety.epicgames.com/sanctions-and-appeals/my-sanctions-and-appeals) and briefly in the editor of the
-account that uploaded. Nothing stops the next upload: **every later upload that still contains the rejected asset
-logs another sanction.** Agents that run memory tests and playtests many times a day can stack dozens of sanctions
-on one texture in a week. Repeated sanctions can suspend an account's publishing and monetization agreements and
-withhold payouts, even when the project was never published.
+The agent reads https://safety.epicgames.com/sanctions-and-appeals/my-sanctions-and-appeals in the browser, scrolls to the bottom so every row loads, and passes that text to `sync`. That page sync is a computer-use step in this session.
 
-## Workflow
+BLOCK when a rejection is open, a fixed asset or its `renamed_to` is back to the rejected bytes, or the ledger was never synced or is older than `max_sync_age_hours` (24). No ledger means the gate is not adopted and uploads pass with a note. `UEFN_MODERATION_GATE=strict` blocks with no ledger. `UEFN_MODERATION_GATE=0` (`false`, `off`, `no`) disables the gate and writes `UEFN_MODERATION_GATE=0` to stderr on every check.
 
-1. **Before any upload**: `moderation_gate` `action=check` must say PASS. The uploading tools run it for you (below).
-2. **After uploading, and at least every 24 h while you upload**: open the sanctions page signed in as the
-   uploading account, scroll to the bottom (rows load as you scroll), copy the page text, and run
-   `moderation_gate` `action=sync` with `page_text` (or `page_path`). Rows for other projects are ignored; the
-   project's module id is detected (or pass `module`). New rejections become `open`.
-3. **On a rejection**: stop uploading (the gate already blocks), fix the art (change the pixels; renaming a flagged
-   asset does not fix it), then `action=resolve` with `asset` and a `note` saying what changed. Resolve refuses
-   while the file still has the rejected bytes.
-4. `action=status` lists the ledger: `<island>/.uefn-mcp/moderation-ledger.json`.
+Enforced before editor I/O: `session_control` `launch_session`, `push_changes`, and `refresh_session`; `push_verse_changes` with `verseOnly=false`; `run_editor_python` and `call_epic_mcp` that call `StartSession`, `PushChanges`, `LaunchSession`, `UploadPrivateVersion`, `CreatePrivateVersion`, or `LaunchMemoryCalculation` (a dotted tool name or an `execute_tool` / `call_tool` argument counts; a comment or an unrelated quoted word does not). Editor menu clicks and `cu_click` / `cu_hotkey` are not hooked, so run `check` before those.
 
-**BLOCK when:** a rejection is open; a fixed asset (or its `renamed_to`) is back to the rejected MD5 (a revert, an old
-sync, a re-copy); or the ledger was never synced or is older than `max_sync_age_hours` (24).
-The rejected MD5 is the local file's when it is not newer than the verdict. If it changed since, pass the uploaded
-bytes' digest with `rejected_md5`; `drop_digest` on resolve removes a wrongly recorded one (say why in `note`).
-
-## Enforcement and what it cannot see
-
-Gated in this client: `session_control` launch_session / push_changes / refresh_session, `push_verse_changes`
-with `verseOnly=false`, `run_editor_python` code and `call_epic_mcp` calls that start a session, push changes,
-upload a private version, run a memory calculation or publish (SessionToolset StartSession / PushChanges).
-**Not hookable:** editor UI clicks (Launch Session button, Project > Launch Memory Calculation > Upload Private
-Version), `cu_click` / `cu_hotkey`, and other tools. Run `action=check` by hand before those.
-No ledger = gate not adopted: uploads pass with a note. `UEFN_MODERATION_GATE=strict` blocks without a ledger;
-`UEFN_MODERATION_GATE=0` disables the gate (logged on stderr every time).
+Full playbook: `get_skill('uefn-upload-moderation-gate')`. That id is a hosted alias of `uefn-creator-publishing`, with `moderation-gate`.

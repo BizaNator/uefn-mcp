@@ -3,11 +3,11 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdtempSync, mkdirSync, writeFileSync, utimesSync, existsSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, win32 } from 'node:path';
 
 const {
   parseSanctionsPage, parsePageDate, checkLedger, guardUpload, moderationGate, pythonUploads, epicTargetUploads,
-  UPLOADING_SESSION_ACTIONS, ledgerPath,
+  UPLOADING_SESSION_ACTIONS, ledgerPath, contentPath, OPT_OUT_LOG,
 } = await import('../src/moderation-gate.js');
 const { CORE_TOOLS } = await import('../src/toolsets.js');
 
@@ -104,6 +104,28 @@ describe('moderation_gate', () => {
     assert.ok(again.changes.some((c) => c.startsWith('REOPENED')));
   });
 
+  it('a page path that leaves the content root is not hashed', async () => {
+    writeFileSync(join(island, 'outside.uasset'), 'outside-bytes');
+    put('Tex/T_Ads.uasset', 'casino');
+    const s = await gate({ action: 'sync', page_text: page(
+      [MOD, 1, '../../../outside.uasset', 'Nov 3 2026 - 09:21 PM', 'All Bets Are Off'],
+      [MOD, 1, 'Tex/T_Ads.uasset', 'Nov 3 2026 - 09:21 PM', 'All Bets Are Off'],
+    ) });
+    const ledger = JSON.parse(readFileSync(ledgerPath({ projectPath: island, env }), 'utf8'));
+    assert.deepEqual(ledger.assets['../../../outside.uasset'].rejected_md5, []);
+    assert.deepEqual(ledger.assets['Tex/T_Ads.uasset'].rejected_md5, [md5('casino')]);
+    assert.equal(s.verdict, 'BLOCK');
+  });
+
+  it('a .uefnproject path with a trailing separator uses the island ledger', async () => {
+    put('Tex/T_Ads.uasset', 'casino');
+    await gate({ action: 'sync', page_text: page([MOD, 1, 'Tex/T_Ads.uasset', 'Nov 3 2026 - 09:21 PM', 'All Bets Are Off']) });
+    const file = join(island, 'SampleIsland.uefnproject') + '/';
+    const g = guardUpload({ projectPath: file, env, log: () => {} });
+    assert.equal(g.ok, false);
+    assert.equal(ledgerPath({ projectPath: file, env }), ledgerPath({ projectPath: island, env }));
+  });
+
   it('refuses text that is not the sanctions page', async () => {
     await assert.rejects(gate({ action: 'sync', page_text: 'Inbox (3)' }), /sanctions page/);
   });
@@ -121,8 +143,29 @@ describe('guardUpload', () => {
     assert.match(guardUpload({ env, log: () => {} }).note, /No moderation ledger/);
     assert.equal(guardUpload({ env: { ...env, UEFN_MODERATION_GATE: 'strict' }, log: () => {} }).ok, false);
     const logs = [];
-    assert.equal(guardUpload({ env: { ...env, UEFN_MODERATION_GATE: '0' }, log: (m) => logs.push(m) }).ok, true);
-    assert.match(logs[0], /DISABLED/);
+    const off = { ...env, UEFN_MODERATION_GATE: '0' };
+    assert.equal(guardUpload({ env: off, log: (m) => logs.push(m) }).ok, true);
+    assert.equal(guardUpload({ env: { ...env, UEFN_MODERATION_GATE: 'false' }, log: (m) => logs.push(m) }).ok, true);
+    assert.equal(logs.length, 2);
+    assert.ok(logs.every((line) => line === OPT_OUT_LOG));
+    assert.match(OPT_OUT_LOG, /UEFN_MODERATION_GATE=0/);
+    assert.doesNotMatch(OPT_OUT_LOG, /SampleIsland|secret|token|password/i);
+  });
+
+  it('opt-out still passes when a ledger is open or unreadable, and check logs it', async () => {
+    put('Tex/T_Ads.uasset', 'casino');
+    await gate({ action: 'sync', page_text: page([MOD, 1, 'Tex/T_Ads.uasset', 'Nov 3 2026 - 09:21 PM', 'All Bets Are Off']) }, new Date());
+    const logs = [];
+    const off = { ...env, UEFN_MODERATION_GATE: '0' };
+    const log = (m) => logs.push(m);
+    assert.equal(guardUpload({ env: off, log }).ok, true);
+    writeFileSync(ledgerPath({ projectPath: island, env }), '{broken');
+    assert.equal(guardUpload({ env: off, log }).ok, true);
+    const check = await moderationGate({ projectPath: island, env: off, action: 'check', log });
+    assert.equal(check.verdict, 'PASS');
+    assert.equal(check.disabled, true);
+    assert.equal(logs.length, 3);
+    assert.ok(logs.every((line) => line.includes('UEFN_MODERATION_GATE=0')));
   });
 
   it('an open rejection blocks the upload; an unreadable ledger fails closed', async () => {
@@ -137,22 +180,72 @@ describe('guardUpload', () => {
 });
 
 describe('upload detection', () => {
-  it('relay / Epic python that starts a session or pushes changes', () => {
+  it('calls that upload, including dotted programmatic names', () => {
+    assert.ok(pythonUploads("unreal.ToolsetRegistry.execute_tool(\n    'ValkyrieFortniteToolset.SessionToolset',\n    'StartSession',\n    '{}')"));
     assert.ok(pythonUploads("unreal.ToolsetRegistry.execute_tool('ValkyrieFortniteToolset.SessionToolset', 'StartSession', '{}')"));
-    assert.ok(pythonUploads('x("PushChanges")'));
+    assert.ok(pythonUploads("await execute_tool('ValkyrieFortniteToolset.SessionToolset.StartSession', '{}')"));
+    assert.ok(pythonUploads('await execute_tool("ValkyrieFortniteToolset.SessionToolset.PushChanges", "{}")'));
+    assert.ok(pythonUploads('session.StartSession()\n'));
+    assert.ok(pythonUploads('session.PushChanges()\n'));
     assert.ok(!pythonUploads("execute_tool('ValkyrieFortniteToolset.SessionToolset', 'StopSession', '{}')"));
+    assert.ok(!pythonUploads('session.StartGame()\n'));
+    assert.ok(!pythonUploads('session.StopSession()\n'));
     assert.ok(!pythonUploads('eal.save_asset(p)'));
   });
-  it('Epic MCP targets', () => {
+  it('does not treat a mention, a comment, or an unrelated quoted word as an upload', () => {
+    assert.ok(!pythonUploads('x("PushChanges")'));
+    assert.ok(!pythonUploads('unreal.log("Published the level")\n'));
+    assert.ok(!pythonUploads('unreal.log("publisher")\n'));
+    assert.ok(!pythonUploads('label = "pushchanges"\n'));
+    assert.ok(!pythonUploads('# never call "StartSession" from here\nunreal.log("ok")\n'));
+    assert.ok(!pythonUploads('unreal.log("execute_tool(\'ValkyrieFortniteToolset.SessionToolset.StartSession\', \'{}\')")\n'));
+    assert.ok(!pythonUploads("execute_tool('LevelToolset.Add', '{\"note\": \"StartSession\"}')\n"));
+  });
+  it('Epic MCP targets, dotted names, and CodeBlock scripts', () => {
     assert.ok(epicTargetUploads({ tool: 'StartSession' }));
     assert.ok(epicTargetUploads({ tool: 'PushChanges' }));
-    assert.ok(epicTargetUploads({ tool: 'execute_python', script: "x('StartSession')" }));
+    assert.ok(epicTargetUploads({ tool: 'ValkyrieFortniteToolset.SessionToolset.StartSession' }));
+    assert.ok(epicTargetUploads({ tool: 'execute_python', script: "await execute_tool('ValkyrieFortniteToolset.SessionToolset.PushChanges', '{}')" }));
+    assert.ok(epicTargetUploads({
+      tool: 'execute_tool_script',
+      script: '',
+      arguments: { script: { content: "async def run():\n    await execute_tool('ValkyrieFortniteToolset.SessionToolset.StartSession', '{}')\n    return {}\n", language: 'Python' } },
+    }));
     assert.ok(!epicTargetUploads({ tool: 'GetSessionStatus' }));
+    assert.ok(!epicTargetUploads({ tool: 'StartGame' }));
+    assert.ok(!epicTargetUploads({ tool: 'StopSession' }));
+    assert.ok(!epicTargetUploads({ tool: 'Publisher' }));
+    assert.ok(!epicTargetUploads({ tool: 'execute_python', script: 'unreal.log("Published the level")\n' }));
+    assert.ok(!epicTargetUploads({
+      tool: 'execute_python',
+      script: '',
+      arguments: { script: { content: 'unreal.log("Published the level")\n', language: 'Python' } },
+    }));
   });
   it('session actions that upload, and the tool is always on', () => {
     assert.deepEqual([...UPLOADING_SESSION_ACTIONS].sort(), ['launch_session', 'push_changes', 'refresh_session']);
     assert.ok(CORE_TOOLS.includes('moderation_gate'));
     assert.ok(!existsSync(join(island, '.uefn-mcp')));
+  });
+  it('windows ledger paths stay on the island and inside Content', () => {
+    assert.equal(
+      ledgerPath({ projectPath: 'C:/Game/Island.uefnproject/', env: {}, pathImpl: win32 }),
+      'C:\\Game\\.uefn-mcp\\moderation-ledger.json',
+    );
+    assert.equal(
+      ledgerPath({ projectPath: 'C:\\Game\\Island.UEFNPROJECT', env: {}, pathImpl: win32 }),
+      'C:\\Game\\.uefn-mcp\\moderation-ledger.json',
+    );
+    assert.equal(
+      ledgerPath({ projectPath: 'D:/Projects/City/', env: {}, pathImpl: win32 }),
+      'D:\\Projects\\City\\.uefn-mcp\\moderation-ledger.json',
+    );
+    const root = 'C:\\island\\Plugins\\Sample\\Content';
+    assert.equal(contentPath(root, 'Tex/T_Ads.uasset', win32), 'C:\\island\\Plugins\\Sample\\Content\\Tex\\T_Ads.uasset');
+    assert.equal(contentPath(root, 'Tex\\T_Ads.uasset', win32), 'C:\\island\\Plugins\\Sample\\Content\\Tex\\T_Ads.uasset');
+    assert.equal(contentPath(root, '..\\..\\outside.uasset', win32), '');
+    assert.equal(contentPath(root, 'D:/outside/T.uasset', win32), '');
+    assert.equal(contentPath(root, 'C:outside/T.uasset', win32), '');
   });
 });
 
@@ -176,6 +269,10 @@ describe('server wiring', () => {
         ['push_verse_changes', { verseOnly: false }],
         ['run_editor_python', { code: "unreal.ToolsetRegistry.execute_tool('ValkyrieFortniteToolset.SessionToolset', 'StartSession', '{}')" }],
         ['call_epic_mcp', { action: 'call', name: 'call_tool', arguments: { toolset_name: 'ValkyrieFortniteToolset.SessionToolset', tool_name: 'PushChanges', arguments: {} } }],
+        ['run_editor_python', { code: "await execute_tool('ValkyrieFortniteToolset.SessionToolset.StartSession', '{}')" }],
+        ['run_editor_python', { code: 'session.PushChanges()\n' }],
+        ['call_epic_mcp', { action: 'call', name: 'call_tool', arguments: { toolset_name: 'ValkyrieFortniteToolset.SessionToolset', tool_name: 'ValkyrieFortniteToolset.SessionToolset.StartSession', arguments: {} } }],
+        ['call_epic_mcp', { action: 'call', name: 'call_tool', arguments: { toolset_name: 'editor_toolset.toolsets.programmatic.ProgrammaticToolset', tool_name: 'execute_tool_script', arguments: { script: { content: "async def run():\n    await execute_tool('ValkyrieFortniteToolset.SessionToolset.PushChanges', '{}')\n    return {}\n", language: 'Python' } } } }],
       ];
       for (const [name, args] of calls) {
         const out = await client.callTool({ name, arguments: args });
