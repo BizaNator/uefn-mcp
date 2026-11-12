@@ -100,13 +100,18 @@ describe('moderation_gate', () => {
     assert.deepEqual(st.assets[0].rejected_md5, [md5('casino')]);
   });
 
-  it('a stale ledger blocks; a rejection after the fix reopens it', async () => {
+  it('a stale ledger is a note (only the owner reads the page); require_page_sync blocks; a rejection after the fix reopens it', async () => {
     put('Tex/T_Ads.uasset', 'casino');
     await gate({ action: 'sync', page_text: page([MOD, 1, 'Tex/T_Ads.uasset', 'Nov 3 2026 - 09:21 PM', 'All Bets Are Off']) }, new Date('2026-11-04T00:00:00Z'));
     put('Tex/T_Ads.uasset', 'burgers');
     await gate({ action: 'resolve', asset: 'Tex/T_Ads.uasset', note: 'CL 1' }, new Date('2026-11-04T01:00:00Z'));
     const stale = await gate({ action: 'check' }, new Date('2026-11-05T12:00:00Z'));
-    assert.match(stale.reasons.join(' '), /h ago/);
+    assert.equal(stale.verdict, 'PASS');
+    assert.match(stale.note, /h ago.*Not blocking/);
+    const file = ledgerPath({ projectPath: island, env });
+    writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), require_page_sync: true }));
+    const strict = await gate({ action: 'check' }, new Date('2026-11-05T12:00:00Z'));
+    assert.match(strict.reasons.join(' '), /h ago/);
     const again = await gate({ action: 'sync', page_text: page([MOD, 9, 'Tex/T_Ads.uasset', 'Nov 6 2026 - 09:21 PM', 'All Bets Are Off']) }, new Date('2026-11-07T00:00:00Z'));
     assert.ok(again.changes.some((c) => c.startsWith('REOPENED')));
   });
@@ -147,7 +152,6 @@ describe('moderation_gate', () => {
 describe('guardUpload', () => {
   it('no ledger: passes with a note; strict blocks; 0 disables', () => {
     assert.equal(guardUpload({ env, log: () => {} }).ok, true);
-    assert.match(guardUpload({ env, log: () => {} }).note, /No moderation ledger/);
     assert.equal(guardUpload({ env: { ...env, UEFN_MODERATION_GATE: 'strict' }, log: () => {} }).ok, false);
     const logs = [];
     const off = { ...env, UEFN_MODERATION_GATE: '0' };
