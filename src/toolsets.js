@@ -186,7 +186,7 @@ export const TOOLSETS = Object.freeze([
     id: 'skeletal',
     title: 'Skeletal mesh / animation / character',
     when_to_use:
-      "SkeletalMesh, animation, character assets. Custom characters, NPCs, Blender delivery, clips, stylized looks, and modular parts: get_skill('uefn-characters'). AI-generated fictional heads: get_skill('uefn-ai-generated-heads'). Discover installed Epic IK Retargeter and animation toolsets before choosing the workflow.",
+      "SkeletalMesh, animation, character assets. Custom characters, NPCs, Blender delivery, clips, stylized looks, and modular parts: get_skill('uefn-characters'). LLM persona conversations: get_skill('uefn-npc-personas'). AI-generated fictional heads: get_skill('uefn-ai-generated-heads'). Discover installed Epic IK Retargeter and animation toolsets before choosing the workflow.",
     tools: [],
     already_in_core: [],
     hosted_skills: [
@@ -198,6 +198,7 @@ export const TOOLSETS = Object.freeze([
       'uefn-character-animation',
       'uefn-stylized-characters',
       'uefn-modular-characters',
+      'uefn-npc-personas',
       'uefn-ai-generated-heads',
     ],
     hosted_tools: ['list_skills', 'get_skill', 'search_hosted_kb'],
@@ -271,6 +272,7 @@ export const TOOLSETS = Object.freeze([
       'uefn-character-animation',
       'uefn-stylized-characters',
       'uefn-modular-characters',
+      'uefn-npc-personas',
       'uefn-scene-graph-vehicles',
       'uefn-geometry-bake-and-prune',
       'uefn-ai-crew-production',
