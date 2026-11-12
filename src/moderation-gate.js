@@ -310,18 +310,31 @@ export async function syncLedger(ledger, pageText, { module, island, contentRoot
   return { changes, module: ledger.module, how, rows: rows.length, other_project_rows: all.length - rows.length };
 }
 
+/**
+ * Only the account that owns the island can read the sanctions page, so page freshness blocks
+ * only when asked: ledger "require_page_sync": true or UEFN_MODERATION_GATE=strict. Otherwise
+ * a stale or never-synced ledger is a note, and the editor log is the gate.
+ */
+export function requirePageSync(ledger, env = process.env) {
+  return ledger?.require_page_sync === true || String(env?.UEFN_MODERATION_GATE || '').trim().toLowerCase() === 'strict';
+}
+
+/** '' when the page sync is fresh, else why it is not. */
+export function pageSyncStaleness(ledger, { now = new Date() } = {}) {
+  const maxAge = Number(ledger?.max_sync_age_hours ?? DEFAULT_MAX_SYNC_AGE_HOURS);
+  if (!ledger?.last_page_sync) return `The moderation ledger was never synced with the sanctions page (${SANCTIONS_PAGE}).`;
+  const age = (now - new Date(ledger.last_page_sync)) / 3_600_000;
+  if (age > maxAge) return `The ledger was last synced with the sanctions page ${age.toFixed(1)} h ago (limit ${maxAge} h). Only the island owner can read that page; the owner runs moderation_gate action=sync.`;
+  return '';
+}
+
 /** Reasons to block an upload; [] = pass. */
-export function checkLedger(ledger, { now = new Date(), contentRoot } = {}) {
+export function checkLedger(ledger, { now = new Date(), contentRoot, env = process.env } = {}) {
   const root = contentRoot ?? ledger.content_root;
   const reasons = [];
-  const maxAge = Number(ledger.max_sync_age_hours ?? DEFAULT_MAX_SYNC_AGE_HOURS);
-  if (!ledger.last_page_sync) {
-    reasons.push(`The moderation ledger was never synced with the sanctions page (${SANCTIONS_PAGE}).`);
-  } else {
-    const age = (now - new Date(ledger.last_page_sync)) / 3_600_000;
-    if (age > maxAge) {
-      reasons.push(`The ledger was last synced with the sanctions page ${age.toFixed(1)} h ago (limit ${maxAge} h). Rejections arrive up to a day after an upload: read the page and run moderation_gate action=sync.`);
-    }
+  if (requirePageSync(ledger, env)) {
+    const stale = pageSyncStaleness(ledger, { now });
+    if (stale) reasons.push(stale);
   }
   for (const [rel, a] of Object.entries(ledger.assets || {}).sort()) {
     if (a.status !== 'resolved') {
@@ -520,19 +533,49 @@ export function scanLogs(state, logsDir, { now = new Date(), mount = '' } = {}) 
   return found;
 }
 
-/** Blocking reasons from the log state, given the ledger's resolutions. */
+/**
+ * Blocking reasons from the log state, given the ledger's resolutions. The editor log is the
+ * gate for every seat: the moderation module logs results in the editor of the account that
+ * uploaded, while the sanctions page is readable only by the island owner.
+ */
 export function logReasons(state, ledger) {
   const reasons = [];
   const assets = ledger?.assets || {};
   for (const [rel, r] of Object.entries(state?.rejections || {}).sort()) {
     const a = assets[rel];
     if (a && a.status === 'resolved' && time(a.resolved_at) >= time(r.last)) continue;
-    reasons.push(`EDITOR LOG moderation result names ${rel} (${r.last}): treat it as rejected. Read it on the sanctions page, sync, fix, then resolve. Line: ${(r.lines?.at(-1) || '').slice(0, 200)}`);
+    reasons.push(`EDITOR LOG moderation result names ${rel} (${r.last}): treat it as rejected and upload nothing until it is fixed. Change or remove the asset, then moderation_gate action=resolve asset=${rel} note="what changed" (no sanctions-page access needed). Line: ${(r.lines?.at(-1) || '').slice(0, 200)}`);
   }
   for (const [h, u] of Object.entries(state?.unreviewed || {}).sort()) {
-    if (!u.acked) reasons.push(`UNREVIEWED editor moderation message ${h} (${u.when}): ${String(u.line).slice(0, 200)} -- read it, sync the sanctions page, then moderation_gate action=ack_log hash=${h} note="...".`);
+    if (!u.acked) reasons.push(`UNREVIEWED editor moderation message ${h} (${u.when}): ${String(u.line).slice(0, 200)} -- read it (Message Log / notifications in the editor that logged it), then moderation_gate action=ack_log hash=${h} note="what it said, what you did".`);
   }
   return reasons;
+}
+
+/** The asset file for rel under one of the island's Content roots, or ''. */
+export function findAssetFile(island, rel, ledger) {
+  const roots = [contentRootFor(ledger || {}, island), ...contentRootsSync(island)].filter(Boolean);
+  for (const root of [...new Set(roots)]) {
+    const f = fileOrNull(root, rel);
+    if (f) return f;
+  }
+  return '';
+}
+
+/**
+ * Remember the bytes a log rejection named: the asset's MD5 when the line is first seen (read
+ * soon after the upload, so it still holds the uploaded bytes). resolve refuses while the file
+ * still has them. Returns true when the state changed.
+ */
+export function stampLogRejections(state, { island = '', ledger } = {}) {
+  let changed = false;
+  for (const [rel, r] of Object.entries(state?.rejections || {})) {
+    if (r.md5 !== undefined || !island) continue;
+    const f = findAssetFile(island, rel, ledger);
+    r.md5 = f ? md5File(f) : null;
+    changed = true;
+  }
+  return changed;
 }
 
 /**
@@ -547,17 +590,20 @@ export function lastUpload(state, { module, island = '' } = {}) {
   return mine.sort((a, b) => time(b.last) - time(a.last))[0] || null;
 }
 
-export function syncAfterUploadOptOut(env = process.env, ledger = {}) {
-  return OPT_OUT.has(String(env?.UEFN_MODERATION_SYNC_AFTER_UPLOAD ?? '').trim().toLowerCase()) || ledger?.require_sync_after_upload === false;
+const OPT_IN = new Set(['1', 'true', 'on', 'yes']);
+
+/** Off by default: only the island owner can read the sanctions page, so other seats could never clear it. */
+export function requireSyncAfterUpload(env = process.env, ledger = {}) {
+  return OPT_IN.has(String(env?.UEFN_MODERATION_SYNC_AFTER_UPLOAD ?? '').trim().toLowerCase()) || ledger?.require_sync_after_upload === true;
 }
 
 /**
- * One check of the sanctions page per upload: the project was uploaded (editor log) after the
- * last page sync, so the verdicts on that upload have not been read. An upload of any kind
- * counts, including Upload to Private Version and Launch Memory Calculation from the editor menu.
+ * Opt-in (owner seats): one check of the sanctions page per upload. Blocks when the project was
+ * uploaded (editor log) after the last page sync. Any upload counts, including Upload to Private
+ * Version and Launch Memory Calculation from the editor menu.
  */
 export function uploadReasons(state, ledger, { island = '', env = process.env } = {}) {
-  if (syncAfterUploadOptOut(env, ledger)) return [];
+  if (!requireSyncAfterUpload(env, ledger)) return [];
   const u = lastUpload(state, { module: ledger?.module, island });
   if (!u?.last) return [];
   const synced = ledger?.last_page_sync;
@@ -580,7 +626,7 @@ export function runLogScan({ env = process.env, now = new Date(), island = '' } 
 }
 
 function blindNote(state) {
-  return state?.blind ? `This editor cannot see moderation results (last "no backend access" ${state.blind.last_seen}); rejections only reach it through the sanctions page sync.` : '';
+  return state?.blind ? `This editor cannot see moderation results (last "no backend access" ${state.blind.last_seen}): its own log cannot catch a rejection of an upload made from it. The ledger (an owner page sync, or a resolve recorded from a seat whose editor logged it) is the other source.` : '';
 }
 
 /**
@@ -604,17 +650,23 @@ export function guardUpload({ projectPath, env = process.env, now = new Date(), 
   const scan = runLogScan({ env, now, island: loc.island });
   const notes = [blindNote(scan.state), scan.error ? `Editor log scan failed: ${scan.error}` : ''].filter(Boolean);
   let reasons;
+  const stamp = (ledger) => {
+    if (stampLogRejections(scan.state, { island: loc.island, ledger })) { try { saveLogState(scan.state, scan.file); } catch { /* the block stands either way */ } }
+  };
   if (!loc.file || !existsSync(loc.file)) {
+    stamp(undefined);
     reasons = [...logReasons(scan.state, {}), ...uploadReasons(scan.state, {}, { island: loc.island, env })];
-    if (!reasons.length && mode !== 'strict') {
-      notes.unshift(`No moderation ledger yet. Epic moderates private uploads; after uploading, read ${SANCTIONS_PAGE} and run moderation_gate action=sync so a rejected asset is never uploaded again (skills/uefn-upload-moderation-gate).`);
-      return { ok: true, note: notes.join(' ') };
-    }
-    if (mode === 'strict') reasons.push(`No moderation ledger${loc.file ? ` at ${loc.file}` : ' (set UEFN_PROJECT_PATH)'} and UEFN_MODERATION_GATE=strict. Read ${SANCTIONS_PAGE} and run moderation_gate action=sync before uploading.`);
+    if (!reasons.length && mode !== 'strict') return notes.length ? { ok: true, note: notes.join(' ') } : { ok: true };
+    if (mode === 'strict') reasons.push(`No moderation ledger${loc.file ? ` at ${loc.file}` : ' (set UEFN_PROJECT_PATH)'} and UEFN_MODERATION_GATE=strict. The island owner reads ${SANCTIONS_PAGE} and runs moderation_gate action=sync before uploading.`);
   } else {
     try {
       const ledger = loadLedger(loc.file);
-      reasons = [...logReasons(scan.state, ledger), ...uploadReasons(scan.state, ledger, { island: loc.island, env }), ...checkLedger(ledger, { now, contentRoot: contentRootFor(ledger, loc.island) })];
+      stamp(ledger);
+      reasons = [...logReasons(scan.state, ledger), ...uploadReasons(scan.state, ledger, { island: loc.island, env }), ...checkLedger(ledger, { now, contentRoot: contentRootFor(ledger, loc.island), env })];
+      if (!requirePageSync(ledger, env)) {
+        const stale = pageSyncStaleness(ledger, { now });
+        if (stale) notes.push(`${stale} Not blocking: the editor log is the gate.`);
+      }
     } catch (err) {
       reasons = [`The moderation ledger at ${loc.file} could not be read (${err.message}).`];
     }
@@ -821,15 +873,25 @@ export async function moderationGate({ action, projectPath, page_text, page_path
     const contentRoots = loc.island ? await projectContentRoots(loc.island) : [];
     const out = await syncLedger(ledger, text, { module, island: loc.island, contentRoots, rejectedMd5: rejected_md5, now, env });
     const saveNote = saveLedger(ledger, ledgerFile);
-    const reasons = checkLedger(ledger, { now, contentRoot: contentRootFor(ledger, loc.island) });
+    const reasons = checkLedger(ledger, { now, contentRoot: contentRootFor(ledger, loc.island), env });
     return { ok: true, ...where, ...out, verdict: reasons.length ? 'BLOCK' : 'PASS', reasons, ...(saveNote ? { note: saveNote } : {}) };
   }
   if (action === 'resolve') {
-    if (!asset) return { ok: false, error: 'asset is required (the path under Content as the page shows it).' };
+    if (!asset) return { ok: false, error: 'asset is required (the path under Content as the editor log or the page shows it).' };
+    if (!ledger.assets?.[asset]) {
+      // A rejection only the editor log knows (no sanctions-page access): adopt it with the bytes seen at detection.
+      const scan = runLogScan({ env, now, island: loc.island });
+      stampLogRejections(scan.state, { island: loc.island, ledger });
+      const r = scan.state.rejections?.[asset];
+      if (r) {
+        (ledger.assets ||= {})[asset] = { rule: 'editor log moderation result', status: 'open', first: r.first, last: r.last, seen: [], rejected_md5: r.md5 ? [r.md5] : [], note: '', source: 'editor-log', log_line: String(r.lines?.at(-1) || '').slice(0, 400) };
+        try { saveLogState(scan.state, scan.file); } catch { /* the ledger entry is what counts */ }
+      }
+    }
     const contentRoot = contentRootFor(ledger, loc.island);
     const a = resolveRejection(ledger, asset, { note, renamedTo: renamed_to, dropDigests: drop_digest || [], now, contentRoot });
     const saveNote = saveLedger(ledger, ledgerFile);
-    const reasons = checkLedger(ledger, { now, contentRoot });
+    const reasons = checkLedger(ledger, { now, contentRoot, env });
     return { ok: true, ...where, asset, fixed_md5: a.fixed_md5, verdict: reasons.length ? 'BLOCK' : 'PASS', reasons, ...(saveNote ? { note: saveNote } : {}) };
   }
   return { ok: false, error: `Unknown action ${action}. Use check, sync, resolve, status, scan_logs or ack_log.` };

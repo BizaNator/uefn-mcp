@@ -18,6 +18,7 @@ const shim = await import('../plugins/uefn-mcp/hooks/upload-gate.mjs');
 const MOD = '1a2b3c4d-5e6f-4a1b-8c2d-0123456789ab';
 const UPLOAD = `[2026.11.12-03.17.03:222][363]LogValkyrie: Module upload completed [Island](${MOD})`;
 const NOW = new Date('2026-11-12T12:00:00Z');
+const REJECT = `[2026.11.12-03.40.00:000][  1]LogVKEditorModeration: Warning: Asset ../../Plugins/GameFeatures/${MOD}/Content/Tex/T_Ads.uasset was rejected (All Bets Are Off)`;
 
 /** A project folder <root>/Island/Island.uefnproject, a log dir and a private state file. */
 function fixture({ ledger, logLines = [] } = {}) {
@@ -25,6 +26,8 @@ function fixture({ ledger, logLines = [] } = {}) {
   const island = join(root, 'Island');
   mkdirSync(join(island, '.uefn-mcp'), { recursive: true });
   writeFileSync(join(island, 'Island.uefnproject'), '{}');
+  mkdirSync(join(island, 'Content', 'Tex'), { recursive: true });
+  writeFileSync(join(island, 'Content', 'Tex', 'T_Ads.uasset'), 'casino-bytes');
   const logs = join(root, 'Logs');
   mkdirSync(logs);
   writeFileSync(join(logs, 'UnrealEditorFortnite.log'), logLines.join('\n') + '\n');
@@ -35,45 +38,61 @@ function fixture({ ledger, logLines = [] } = {}) {
 
 const ledgerAt = (sync, extra = {}) => ({ page: gate.SANCTIONS_PAGE, module: MOD, max_sync_age_hours: 24, last_page_sync: sync, assets: {}, ...extra });
 
-describe('editor log: uploads', () => {
+describe('editor log: uploads and moderation results', () => {
   it('classifies the Module upload completed line', () => {
     assert.deepEqual(gate.classifyLogLine(UPLOAD), ['upload', ['Island', MOD]]);
     assert.deepEqual(gate.classifyLogLine('[2026.11.12-03.17.03:222][363]LogValkyrie: ProjectSizeRequest for module x'), [null, null]);
   });
 
-  it('blocks the next upload until the page is synced after the last one', () => {
+  it('records uploads but does not block them by default (non-owner seats cannot read the sanctions page)', () => {
     const f = fixture({ ledger: ledgerAt('2026-11-11T20:00:00-06:00'), logLines: [UPLOAD] });
+    const g = gate.guardUpload({ projectPath: f.island, env: f.env, now: NOW, log: () => {} });
+    assert.equal(g.ok, true, g.error);
+    assert.equal(JSON.parse(readFileSync(f.env.UEFN_MODERATION_LOG_STATE, 'utf8')).uploads[MOD].count, 1);
+    const none = fixture({ logLines: [UPLOAD] });
+    assert.equal(gate.guardUpload({ projectPath: none.island, env: none.env, now: NOW, log: () => {} }).ok, true);
+  });
+
+  it('an owner seat can opt in to one page sync per upload', () => {
+    const f = fixture({ ledger: ledgerAt('2026-11-11T20:00:00-06:00', { require_sync_after_upload: true }), logLines: [UPLOAD] });
     const g = gate.guardUpload({ projectPath: f.island, env: f.env, now: NOW, log: () => {} });
     assert.equal(g.ok, false);
     assert.match(g.error, /uploaded at .* after the last sanctions-page sync/);
-    const after = fixture({ ledger: ledgerAt('2026-11-11T22:00:00-06:00'), logLines: [UPLOAD] });
-    assert.equal(gate.guardUpload({ projectPath: after.island, env: after.env, now: NOW, log: () => {} }).ok, true);
+    const env = fixture({ ledger: ledgerAt('2026-11-11T20:00:00-06:00'), logLines: [UPLOAD] });
+    assert.equal(gate.guardUpload({ projectPath: env.island, env: { ...env.env, UEFN_MODERATION_SYNC_AFTER_UPLOAD: '1' }, now: NOW, log: () => {} }).ok, false);
+    const synced = fixture({ ledger: ledgerAt('2026-11-11T22:00:00-06:00', { require_sync_after_upload: true }), logLines: [UPLOAD] });
+    assert.equal(gate.guardUpload({ projectPath: synced.island, env: synced.env, now: NOW, log: () => {} }).ok, true);
   });
 
-  it('a project with no ledger that has uploaded is blocked until its first sync (new projects)', () => {
-    const f = fixture({ logLines: [UPLOAD] });
+  it('a stale page sync is a note, not a block', () => {
+    const f = fixture({ ledger: ledgerAt('2026-11-01T00:00:00-06:00') });
+    const g = gate.guardUpload({ projectPath: f.island, env: f.env, now: NOW, log: () => {} });
+    assert.equal(g.ok, true);
+    assert.match(g.note, /Not blocking: the editor log is the gate/);
+  });
+
+  it('a moderation result in the log blocks with no ledger and no page access, until the asset changes and is resolved', async () => {
+    const f = fixture({ logLines: [UPLOAD, REJECT] });
     const g = gate.guardUpload({ projectPath: f.island, env: f.env, now: NOW, log: () => {} });
     assert.equal(g.ok, false);
-    assert.match(g.error, /has no sanctions-page sync/);
-    const fresh = fixture({});
-    assert.equal(gate.guardUpload({ projectPath: fresh.island, env: fresh.env, now: NOW, log: () => {} }).ok, true);
-  });
-
-  it('a sync clears it; the rule can be switched off', async () => {
-    const f = fixture({ logLines: [UPLOAD] });
-    const page = 'My Sanctions and Appeals\nSanction\tStatus\tStart date\tEnd date\n';
-    const r = await gate.moderationGate({ action: 'sync', projectPath: f.island, page_text: page, module: MOD, env: f.env, now: NOW, log: () => {} });
+    assert.match(g.error, /EDITOR LOG moderation result names Tex\/T_Ads\.uasset.*no sanctions-page access needed/);
+    const st = JSON.parse(readFileSync(f.env.UEFN_MODERATION_LOG_STATE, 'utf8'));
+    assert.equal(st.rejections['Tex/T_Ads.uasset'].md5, gate.md5File(join(f.island, 'Content', 'Tex', 'T_Ads.uasset')));
+    await assert.rejects(gate.moderationGate({ action: 'resolve', projectPath: f.island, asset: 'Tex/T_Ads.uasset', note: 'nothing changed', env: f.env, now: NOW }), /rejected bytes/);
+    writeFileSync(join(f.island, 'Content', 'Tex', 'T_Ads.uasset'), 'burger-bytes');
+    const r = await gate.moderationGate({ action: 'resolve', projectPath: f.island, asset: 'Tex/T_Ads.uasset', note: 'casino panel repainted', env: f.env, now: new Date('2026-11-12T13:00:00Z') });
     assert.equal(r.ok, true, JSON.stringify(r));
-    assert.equal(gate.guardUpload({ projectPath: f.island, env: f.env, now: NOW, log: () => {} }).ok, true);
-    const off = fixture({ logLines: [UPLOAD] });
-    assert.equal(gate.guardUpload({ projectPath: off.island, env: { ...off.env, UEFN_MODERATION_SYNC_AFTER_UPLOAD: '0' }, now: NOW, log: () => {} }).ok, true);
+    const ledger = JSON.parse(readFileSync(join(f.island, '.uefn-mcp', 'moderation-ledger.json'), 'utf8'));
+    assert.equal(ledger.assets['Tex/T_Ads.uasset'].source, 'editor-log');
+    assert.equal(ledger.assets['Tex/T_Ads.uasset'].status, 'resolved');
+    assert.equal(gate.guardUpload({ projectPath: f.island, env: f.env, now: new Date('2026-11-12T13:00:01Z'), log: () => {} }).ok, true);
   });
 
   it('an older state file without uploads is read again from the start once', () => {
     const f = fixture({ ledger: ledgerAt('2026-11-11T20:00:00-06:00'), logLines: [UPLOAD] });
     const size = readFileSync(join(f.logs, 'UnrealEditorFortnite.log')).length;
     writeFileSync(f.env.UEFN_MODERATION_LOG_STATE, JSON.stringify({ offsets: { 'UnrealEditorFortnite.log': size }, rejections: {}, unreviewed: {}, blind: null }));
-    assert.equal(gate.guardUpload({ projectPath: f.island, env: f.env, now: NOW, log: () => {} }).ok, false);
+    gate.guardUpload({ projectPath: f.island, env: f.env, now: NOW, log: () => {} });
     const st = JSON.parse(readFileSync(f.env.UEFN_MODERATION_LOG_STATE, 'utf8'));
     assert.equal(st.uploads[MOD].count, 1);
   });
@@ -116,7 +135,7 @@ describe('saveLedger and revision control', () => {
 });
 
 describe('upload dialogs (menu-only uploads)', () => {
-  const blocked = () => fixture({ ledger: ledgerAt('2026-11-11T20:00:00-06:00'), logLines: [UPLOAD] });
+  const blocked = () => fixture({ ledger: ledgerAt('2026-11-11T20:00:00-06:00'), logLines: [UPLOAD, REJECT] });
 
   it('refuses input while an upload dialog is open and the gate blocks', () => {
     const f = blocked();
@@ -151,7 +170,7 @@ describe('upload dialogs (menu-only uploads)', () => {
     const line = `[2026.11.12-03.17.03:222][363]LogValkyrie: Module upload completed [Island ](${MOD})`;
     assert.deepEqual(gate.classifyLogLine(line), ['upload', ['Island', MOD]]);
     const f = fixture({ logLines: [line] });
-    assert.equal(gate.guardUpload({ projectPath: f.island, env: f.env, now: NOW, log: () => {} }).ok, false);
+    assert.equal(gate.guardUpload({ projectPath: f.island, env: { ...f.env, UEFN_MODERATION_SYNC_AFTER_UPLOAD: '1' }, now: NOW, log: () => {} }).ok, false);
   });
 });
 
@@ -175,7 +194,7 @@ describe('Claude hook', () => {
   });
 
   it('denies an Epic upload and an upload-dialog click for a blocked project found from the session folder', () => {
-    const f = fixture({ ledger: ledgerAt('2026-11-11T20:00:00-06:00'), logLines: [UPLOAD] });
+    const f = fixture({ ledger: ledgerAt('2026-11-11T20:00:00-06:00'), logLines: [UPLOAD, REJECT] });
     const up = hook.decide({ tool_name: 'mcp__uefn-epic__call_tool', tool_input: { tool_name: 'StartSession' }, cwd: f.root }, { env: f.env, now: NOW });
     assert.equal(up.hookSpecificOutput.permissionDecision, 'deny');
     assert.match(up.hookSpecificOutput.permissionDecisionReason, /Project: .*Island\.uefnproject/);
