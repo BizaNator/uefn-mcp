@@ -51,6 +51,11 @@ export function isCancelKey(key) {
   return k === 'esc' || k === 'escape';
 }
 
+/** A lone Esc chord (cu_hotkey ["esc"]). A modifier plus Esc is not a cancel. */
+export function isCancelChord(keys) {
+  return Array.isArray(keys) && keys.length === 1 && isCancelKey(keys[0]);
+}
+
 export function uploadDialogs(titles) {
   return (titles || []).filter((t) => UPLOAD_WINDOW_RE.test(t) && !UPLOAD_DONE_RE.test(t));
 }

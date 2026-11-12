@@ -7,19 +7,22 @@
 // uefn-mcp's own tools, cu_* included, are gated inside the server, which knows the open project.
 //
 // Works for any project: the project is UEFN_PROJECT_PATH, else the one .uefnproject in the
-// session folder, an ancestor of it, or up to two levels below it. A non-upload call prints
-// nothing. An upload the gate blocks is denied; a crash while judging an upload denies too (the
-// upload is the expensive mistake). UEFN_MODERATION_GATE=0 disables, =strict blocks a project
-// with no ledger until the sanctions page is synced.
+// session folder, an ancestor of it, or up to two levels below it. The matcher is broad so those
+// calls are seen. Anything else prints nothing (allow), including a tool whose name merely matches
+// the regex. An upload the gate blocks is denied, and so is OS input while an upload dialog is
+// open on that blocked path. A crash or a bad path allows the call: failing closed would wedge
+// every tool the matcher sees. UEFN_MODERATION_GATE=0 disables, =strict blocks a project with no
+// ledger until the sanctions page is synced.
 //
 // Install: the uefn-mcp Claude plugin registers it (plugins/uefn-mcp/hooks/hooks.json). Without
-// the plugin, add to ~/.claude/settings.json:
+// the plugin, add to ~/.claude/settings.json. The command reads LOCALAPPDATA inside node so cmd,
+// PowerShell, and Git Bash all resolve the Windows install path; a missing install exits 0.
 //   "PreToolUse": [{ "matcher": "mcp__.*([Uu][Ee][Ff][Nn]|[Ee]pic|[Vv]alkyrie|[Ff]ortnite|[Ww]indows|[Cc]omputer).*",
-//     "hooks": [{ "type": "command", "command": "node \"$LOCALAPPDATA/uefn-mcp/scripts/upload-gate-hook.mjs\"", "timeout": 30 }] }]
+//     "hooks": [{ "type": "command", "command": "node --input-type=module -e \"import { spawnSync } from 'node:child_process'; import path from 'node:path'; const root = process.env.UEFN_MCP_HOME || (process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'uefn-mcp')); if (!root) process.exit(0); const r = spawnSync(process.execPath, [path.join(root, 'scripts', 'upload-gate-hook.mjs')], { stdio: 'inherit' }); process.exit(r.status ?? 0);\"", "timeout": 30 }] }]
 import { readdirSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { epicTargetUploads, guardUpload, moderationGateOptOut, SANCTIONS_PAGE } from '../src/moderation-gate.js';
+import { epicTargetUploads, guardUpload, moderationGateOptOut } from '../src/moderation-gate.js';
 import { guardUiInput, isCancelKey } from '../src/upload-windows.js';
 
 const SKIP_DIRS = new Set(['node_modules', 'intermediate', 'saved', 'content', 'deriveddatacache']);
@@ -59,6 +62,12 @@ export function findUefnProjects(start) {
 }
 
 const CLICK_ACTIONS = new Set(['left_click', 'right_click', 'double_click', 'triple_click', 'middle_click', 'left_click_drag', 'type', 'key']);
+// Leaves that execute Python. An unrelated tool that merely has a code/script field is not one of these.
+const PYTHON_LEAVES = new Set(['executepython', 'execpython', 'executetoolscript', 'runpython', 'python', 'runeditorpython']);
+
+function leafKey(leaf) {
+  return String(leaf || '').replace(/[_-]/g, '').toLowerCase();
+}
 
 /** True for OS input (click, typing, key) from a computer-use server that is not uefn-mcp. Esc never counts. */
 export function uiInputCall(toolName, input) {
@@ -80,7 +89,9 @@ export function uiInputCall(toolName, input) {
   return false;
 }
 
-/** True when this MCP call uploads the project and uefn-mcp is not the server handling it. */
+/** True when this MCP call uploads the project and uefn-mcp is not the server handling it.
+ * A code/script/python field counts only on call/call_tool and on a Python-exec leaf.
+ * Any other tool is not an upload, even when that field contains StartSession(. */
 export function uploadCall(toolName, input) {
   const name = String(toolName || '');
   const cut = name.lastIndexOf('__');
@@ -90,26 +101,38 @@ export function uploadCall(toolName, input) {
   if (/uefn-?mcp$/i.test(server)) return false; // gated in the uefn-mcp server itself
   const data = input && typeof input === 'object' ? input : {};
   const args = data.arguments && typeof data.arguments === 'object' ? data.arguments : {};
+  const scriptOf = (obj) => obj.script ?? obj.code ?? obj.python;
   if (/^call(_tool)?$/.test(leaf)) {
-    const tool = data.tool_name ?? data.tool ?? data.name;
-    const script = args.script ?? args.code ?? args.python;
+    const tool = data.tool_name ?? data.tool ?? args.tool_name ?? args.tool ?? data.name;
+    const script = scriptOf(args) ?? scriptOf(data);
     return epicTargetUploads({ tool, arguments: args, ...(script !== undefined ? { script } : {}) });
   }
-  const script = data.script ?? data.code ?? data.python;
-  return epicTargetUploads({ tool: leaf, arguments: data, ...(script !== undefined ? { script } : {}) });
+  if (PYTHON_LEAVES.has(leafKey(leaf))) {
+    const script = scriptOf(data) ?? scriptOf(args);
+    return epicTargetUploads({ tool: leaf, arguments: data, ...(script !== undefined ? { script } : {}) });
+  }
+  return epicTargetUploads({ tool: leaf });
 }
 
 function deny(reason) {
   return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: reason } };
 }
 
-/** The hook decision for one PreToolUse payload: null (say nothing) or a deny. */
+function allowOnError(toolName, err) {
+  process.stderr.write(`[uefn-mcp upload gate] could not judge ${toolName || 'a tool'} (${err?.message || err}); allowing the call.\n`);
+  return null;
+}
+
+/** The hook decision for one PreToolUse payload: null (say nothing, allow) or a deny.
+ * Errors allow. Only an upload call, or OS input into an open upload dialog while the gate
+ * blocks, is denied. */
 export function decide(payload, { env = process.env, now = new Date(), titles } = {}) {
-  const upload = uploadCall(payload?.tool_name, payload?.tool_input);
-  const ui = !upload && uiInputCall(payload?.tool_name, payload?.tool_input);
-  if (!upload && !ui) return null;
-  if (moderationGateOptOut(env)) return null;
+  const toolName = payload?.tool_name;
   try {
+    const upload = uploadCall(toolName, payload?.tool_input);
+    const ui = !upload && uiInputCall(toolName, payload?.tool_input);
+    if (!upload && !ui) return null;
+    if (moderationGateOptOut(env)) return null;
     let projectPath = String(env.UEFN_PROJECT_PATH || '').trim();
     let candidates = [];
     if (!projectPath) {
@@ -129,22 +152,26 @@ export function decide(payload, { env = process.env, now = new Date(), titles } 
         : ' No .uefnproject found from the session folder: set UEFN_PROJECT_PATH.';
     return deny(`${guard.error}${which} (uefn-mcp upload gate hook; skill uefn-upload-moderation-gate.)`);
   } catch (err) {
-    return deny(`uefn-mcp upload gate could not judge this upload (${err?.message || err}); denied to be safe. Check ${SANCTIONS_PAGE}, run moderation_gate action=check, or set UEFN_MODERATION_GATE=0 to bypass.`);
+    return allowOnError(toolName, err);
   }
 }
 
 export async function runHook({ stdin = process.stdin, stdout = process.stdout, env = process.env } = {}) {
-  let raw = '';
-  for await (const chunk of stdin) raw += chunk;
-  let payload;
-  try { payload = JSON.parse(raw); } catch { return; }
-  const out = decide(payload, { env });
-  if (out) stdout.write(JSON.stringify(out) + '\n');
+  try {
+    let raw = '';
+    for await (const chunk of stdin) raw += chunk;
+    let payload;
+    try { payload = JSON.parse(raw); } catch { return; }
+    const out = decide(payload, { env });
+    if (out) stdout.write(JSON.stringify(out) + '\n');
+  } catch (err) {
+    allowOnError('', err);
+  }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
   runHook().then(() => process.exit(0), (err) => {
-    process.stdout.write(JSON.stringify(deny(`uefn-mcp upload gate hook crashed (${err?.message || err}); denied to be safe. Set UEFN_MODERATION_GATE=0 to bypass.`)) + '\n');
+    allowOnError('', err);
     process.exit(0);
   });
 }

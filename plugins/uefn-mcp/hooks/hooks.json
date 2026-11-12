@@ -1,5 +1,5 @@
 {
-  "description": "uefn-mcp upload moderation gate: deny an upload sent through Epic's UEFN MCP (StartSession, PushChanges, Python that calls them) while Epic moderation has an open rejection in the project, and OS input into an open Upload to Private Version / Launch Memory Calculation dialog while the gate blocks. uefn-mcp's own tools are gated in the server.",
+  "description": "uefn-mcp upload moderation gate: deny an upload sent through Epic's UEFN MCP (StartSession, PushChanges, Python that calls them) while Epic moderation has an open rejection in the project, and OS input into an open Upload to Private Version / Launch Memory Calculation dialog while the gate blocks. The matcher only selects candidates. Any other tool is allowed, and a hook error allows the call. uefn-mcp's own tools are gated in the server.",
   "hooks": {
     "PreToolUse": [
       {

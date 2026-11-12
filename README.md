@@ -153,8 +153,8 @@ Computer-Use (`cu_*`) stays **CLIENT-only** — hosted MCP cannot drive a Window
 | `skills/uefn-editor-production-pitfalls` | HOSTED stub | `uefn-editor-production-pitfalls` (editor and session failure index; aliases `editor-pitfalls`, `production-pitfalls`; playbook only). Modals stay `get_editor_dialogs` |
 | `skills/uefn-ai-generated-heads` | HOSTED stub | `uefn-ai-generated-heads` (AI image-to-3D heads for fictional characters; aliases `ai-heads`, `generated-heads`; playbook only). No CLIENT tool |
 | `skills/uefn-in-island-transactions` | HOSTED stub | `uefn-in-island-transactions` (sell for V-Bucks / offer lifecycle; hosted aliases island-purchases, offer-validation, vbucks; playbook only; child of `UI`). Alias `in-island-transactions` (FORT-1181959) stays `uefn-epic-update-troubleshooting` |
-| `skills/uefn-creator-publishing` | HOSTED stub | `uefn-creator-publishing` (publish this island; hosted aliases creator-portal, publish-island, iarc, plus upload moderation `uefn-upload-moderation-gate` and `moderation-gate`; playbook only; child of `uefn-production-workflow`) |
-| `skills/uefn-upload-moderation-gate` | HOSTED stub | `uefn-upload-moderation-gate` (pointer; CLIENT `moderation_gate` stays here). Full playbook is the hosted alias of `uefn-creator-publishing`. The agent syncs the sanctions page in the browser |
+| `skills/uefn-creator-publishing` | HOSTED stub | `uefn-creator-publishing` (publish this island; hosted aliases creator-portal, publish-island, iarc; playbook only; child of `uefn-production-workflow`) |
+| `skills/uefn-upload-moderation-gate` | HOSTED stub | `uefn-upload-moderation-gate` (pointer; CLIENT `moderation_gate` stays here). Standalone hosted skill; aliases `moderation-gate`, `moderation_gate`. The agent syncs the sanctions page in the browser |
 | `skills/uefn-asset-org` | HOSTED stub | `uefn-asset-org` |
 | `skills/uefn-materials` | HOSTED stub | `uefn-materials` |
 | `skills/uefn-vcol-items` | HOSTED stub | `uefn-vcol-items` (CLIENT tool: `convert_mesh_to_vcol`, optional `windOnLeaves`; no hosted converter) |
@@ -685,8 +685,8 @@ uefn-mcp/
     uefn-editor-production-pitfalls/ # hosted stub — get_skill('uefn-editor-production-pitfalls'); modals stay get_editor_dialogs
     uefn-ai-generated-heads/  # hosted stub — get_skill('uefn-ai-generated-heads'); aliases ai-heads, generated-heads
     uefn-in-island-transactions/  # hosted stub — get_skill('uefn-in-island-transactions'); child of UI
-    uefn-creator-publishing/  # hosted stub — get_skill('uefn-creator-publishing'); child of uefn-production-workflow; aliases uefn-upload-moderation-gate, moderation-gate
-    uefn-upload-moderation-gate/ # hosted stub — get_skill('uefn-upload-moderation-gate'); CLIENT moderation_gate
+    uefn-creator-publishing/  # hosted stub — get_skill('uefn-creator-publishing'); child of uefn-production-workflow
+    uefn-upload-moderation-gate/ # hosted stub — get_skill('uefn-upload-moderation-gate'); standalone; aliases moderation-gate, moderation_gate
     uefn-asset-org/           # hosted stub — get_skill('uefn-asset-org')
     uefn-materials/           # hosted stub — get_skill('uefn-materials')
     uefn-vcol-items/          # hosted stub — get_skill('uefn-vcol-items'); CLIENT convert_mesh_to_vcol (optional windOnLeaves)

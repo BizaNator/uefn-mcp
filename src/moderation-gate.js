@@ -18,8 +18,10 @@
 //   2. a fixed asset (or its rename) is back to the exact bytes Epic rejected, or
 //   3. the ledger was never synced, or was synced longer ago than
 //      max_sync_age_hours (default 24), with the sanctions page.
-// No ledger at all = gate not adopted: uploads pass with a note, unless
-// UEFN_MODERATION_GATE=strict. UEFN_MODERATION_GATE=0 turns the gate off (logged).
+// No ledger and no recorded upload = gate not adopted: uploads pass with a note.
+// A recorded upload (editor log) with no later sanctions-page sync BLOCKs, ledger or not.
+// UEFN_MODERATION_GATE=strict also blocks when there is no ledger.
+// UEFN_MODERATION_GATE=0 turns the gate off (logged).
 //
 // Ledger location: UEFN_MODERATION_LEDGER (absolute, or relative to the island),
 // else the first line of <island>/.uefn-mcp/moderation-ledger-path.txt (absolute or
@@ -154,8 +156,8 @@ export function loadLedger(path) {
  * Write the ledger, keeping every key it was read with. An existing file is opened with `p4 edit`
  * first when p4 is on PATH, also when it is already writable (an allwrite client or a cleared
  * read-only bit), so a checked-in ledger is never changed without a checkout. A read-only file p4
- * did not open is made writable. The note says to check it in so every seat sees it.
- * UEFN_MODERATION_P4=0 skips p4.
+ * did not open is made writable. The note says the file is open or was made writable.
+ * Submit stays human-gated. UEFN_MODERATION_P4=0 skips p4.
  */
 export function saveLedger(ledger, ledgerFile, { spawn = spawnSync, env = process.env } = {}) {
   mkdirSync(path.dirname(ledgerFile), { recursive: true });
@@ -172,8 +174,8 @@ export function saveLedger(ledger, ledgerFile, { spawn = spawnSync, env = proces
     }
     if (!writable()) chmodSync(ledgerFile, statSync(ledgerFile).mode | 0o200);
     const name = path.basename(ledgerFile);
-    if (opened) note = `${name} is open for edit in Perforce: check it in so every seat sees it.`;
-    else if (!wasWritable) note = `${name} was read-only (revision control): it is now writable. Check it in so every seat sees it.`;
+    if (opened) note = `${name} is open for edit in Perforce. Submit stays human-gated.`;
+    else if (!wasWritable) note = `${name} was read-only (revision control) and is now writable. Submit stays human-gated.`;
   }
   writeFileSync(ledgerFile, JSON.stringify(ledger, null, 2) + '\n', 'utf8');
   return note;
@@ -439,7 +441,7 @@ function stampOf(line) {
 export function classifyLogLine(line, { mount = '' } = {}) {
   if (BLIND_RE.test(line)) return ['blind', null];
   const up = UPLOAD_LINE_RE.exec(line);
-  if (up) return ['upload', [up[1], up[2].toLowerCase()]];
+  if (up) return ['upload', [up[1].trim(), up[2].toLowerCase()]];
   const isMod = line.includes('LogVKEditorModeration');
   if (!isMod && !REJECT_WORDS.test(line)) return [null, null];
   const m = logAssetRe(mount).exec(line);
@@ -539,9 +541,9 @@ export function logReasons(state, ledger) {
  */
 export function lastUpload(state, { module, island = '' } = {}) {
   const ups = state?.uploads || {};
-  const name = island ? path.basename(island).toLowerCase() : '';
+  const name = island ? path.basename(island).trim().toLowerCase() : '';
   const mine = module ? [ups[String(module).toLowerCase()]].filter(Boolean)
-    : name ? Object.entries(ups).filter(([, u]) => String(u.project || '').toLowerCase() === name).map(([m, u]) => ({ module: m, ...u })) : [];
+    : name ? Object.entries(ups).filter(([, u]) => String(u.project || '').trim().toLowerCase() === name).map(([m, u]) => ({ module: m, ...u })) : [];
   return mine.sort((a, b) => time(b.last) - time(a.last))[0] || null;
 }
 
