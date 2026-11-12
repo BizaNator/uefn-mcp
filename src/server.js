@@ -143,6 +143,8 @@ import { EpicMcpClient, normalizeCallToolArgs } from './epic-mcp-client.js';
 import { UnrealMcpClient } from './unreal-mcp-client.js';
 import { registerVerseGraphTools } from './verse-graph/tools.js';
 import { registerEditorSettingsTools } from './editor-settings/tools.js';
+import { blockedResult, epicTargetUploads, guardUpload, moderationGate, pythonUploads, UPLOADING_SESSION_ACTIONS } from './moderation-gate.js';
+import { editorProjectDir } from './project-identity.js';
 
 // Shared helper for the editor-automation tools: run a Python snippet in the
 // live editor and surface its JSON `result` (or the relay error) to the caller.
@@ -235,6 +237,13 @@ async function abortVerseWorkflow(kind, preSave) {
  *   the always-on core; call list_toolsets / enable_toolset for named groups.
  */
 export function createUeFnMcpServer(options = {}) {
+
+// moderation_gate: every uploading path asks first (see src/moderation-gate.js).
+function uploadGuard(tool) {
+  const guard = guardUpload({ projectPath: process.env.UEFN_PROJECT_PATH || editorProjectDir() });
+  return guard.ok ? { ok: true, note: guard.note } : { ok: false, result: blockedResult(guard, tool) };
+}
+
 const server = new McpServer(
   {
     name: 'uefn-mcp',
@@ -491,6 +500,11 @@ inventing Python:
   Do not hand-edit the INI or invent Python for these. INI patches need the
   editor closed; live apply is not persisted; nothing saves assets. Local
   skill: skills/uefn-editor-settings.
+- Before any upload (Launch Session, Push Changes, Upload Private Version,
+  Launch Memory Calculation) → moderation_gate action=check; after uploading
+  and at least daily, sync it with the Epic sanctions page. Epic moderates
+  private uploads and each re-upload of a rejected asset logs another
+  sanction. Local skill: skills/uefn-upload-moderation-gate.
 - To publish a picture of the level → enable_toolset('scene') then
   share_screenshot (viewport, or a local .png/.jpg/.jpeg/.webp), or
   take_screenshot share=true. Always set title, a one-line description, and
@@ -703,6 +717,32 @@ server.tool(
   }
 );
 
+// Tool: moderation_gate (core: every uploading tool consults it)
+server.tool(
+  'moderation_gate',
+  'CLIENT: stop re-uploading assets Epic moderation already rejected. Epic moderates EVERY upload, private ones included (Launch Session, Push Changes, Upload Private Version, Launch Memory Calculation); a rejection arrives asynchronously on https://safety.epicgames.com/sanctions-and-appeals/my-sanctions-and-appeals and does not stop the next upload, and each later upload that still contains the asset logs ANOTHER sanction (repeats can suspend publishing even for an unpublished project). Per-project ledger <island>/.uefn-mcp/moderation-ledger.json. action=sync merges the sanctions page text (scroll to the bottom first, then copy the page text) into the ledger; action=check returns PASS/BLOCK; action=resolve marks one rejection fixed (refuses while the file still has the rejected MD5; note required); action=status lists it. BLOCK = an open rejection, a fixed asset (or its rename) back to the rejected bytes, or the ledger never synced / older than max_sync_age_hours (24). session_control launch_session/push_changes/refresh_session, push_verse_changes verseOnly=false, run_editor_python and call_epic_mcp code that starts a session, pushes changes or uploads call this gate first and refuse on BLOCK. UI clicks cannot be gated: run check before them. No ledger = not adopted: uploads pass with a note (UEFN_MODERATION_GATE=strict blocks, =0 disables). Skill: get_skill(\'uefn-upload-moderation-gate\').',
+  {
+    action: z.enum(['check', 'sync', 'resolve', 'status']).describe('check | sync | resolve | status'),
+    projectPath: z.string().optional().describe('Island folder or .uefnproject (default UEFN_PROJECT_PATH, else the folder the live editor reported)'),
+    page_text: z.string().max(2_000_000).optional().describe('sync: full text of the sanctions page'),
+    page_path: z.string().optional().describe('sync: local file holding the sanctions page text'),
+    module: z.string().optional().describe('sync: project module id (the GUID after GameFeatures/ in this project\'s rows). Default: detected'),
+    rejected_md5: z.record(z.string(), z.union([z.string(), z.array(z.string())])).optional().describe('sync: { "<path under Content>": "<md5>" | ["<md5>"] } for uploaded bytes the local file no longer has'),
+    asset: z.string().optional().describe('resolve: path under Content as the page shows it'),
+    note: z.string().optional().describe('resolve: what fixed it (change list / commit, what changed)'),
+    renamed_to: z.string().optional().describe('resolve: the fixed asset\'s new path when it was renamed'),
+    drop_digest: z.array(z.string()).optional().describe('resolve: digests wrongly recorded as rejected (only with evidence in note)'),
+  },
+  async (args) => {
+    try {
+      const out = await moderationGate({ ...args, projectPath: args.projectPath || process.env.UEFN_PROJECT_PATH || editorProjectDir() });
+      return { content: [{ type: 'text', text: JSON.stringify(out, null, 2) }], ...(out.ok === false ? { isError: true } : {}) };
+    } catch (err) {
+      return { content: [{ type: 'text', text: `Error: ${err.message}` }], isError: true };
+    }
+  }
+);
+
 // Tool: check_verse_file_budget (session toolset)
 server.tool(
   'check_verse_file_budget',
@@ -789,6 +829,10 @@ server.tool(
     verseOnly: z.boolean().optional().describe('Push only Verse changes (default true)'),
   },
   async ({ verseOnly }) => {
+    if (verseOnly === false) {
+      const gate = uploadGuard('push_verse_changes');
+      if (!gate.ok) return gate.result;
+    }
     const preSave = await forceSaveBeforeVerseWorkflow();
     if (!preSave.ok) return abortVerseWorkflow('push_verse_changes', preSave);
     const client = new VerseWorkflowClient(CONFIG.verseWorkflow);
@@ -817,6 +861,10 @@ server.tool(
     mutating: z.boolean().optional().describe('Wrap the snippet in one ScopedEditorTransaction. Default: wrap when the source looks like it edits actors or assets. Pass false for a read.'),
   },
   async ({ code, timeout, mutating }) => {
+    if (pythonUploads(code)) {
+      const gate = uploadGuard('run_editor_python');
+      if (!gate.ok) return gate.result;
+    }
     const prepared = prepareRelayPython(code, { mutating });
     if (!prepared.ok) {
       return { content: [{ type: 'text', text: JSON.stringify({ ok: false, error: prepared.error }, null, 2) }], isError: true };
@@ -1580,6 +1628,10 @@ server.tool(
       }
       const callArgs = name === 'call_tool' ? normalizeCallToolArgs(args || {}) : (args || {});
       const target = action === 'call' ? epicCallTarget(name, callArgs) : null;
+      if (target && epicTargetUploads(target)) {
+        const gate = uploadGuard('call_epic_mcp');
+        if (!gate.ok) return gate.result;
+      }
       if (target) {
         const guard = guardBeforeEpicCall(target);
         if (!guard.ok) {
@@ -2128,7 +2180,13 @@ server.tool(
   {
     action: z.enum(['refresh_session', 'push_verse_only', 'push_changes', 'teleport_player_to_viewport', 'launch_session', 'exit_session', 'start_game', 'stop_game']).describe('Session lifecycle action to trigger'),
   },
-  async ({ action }) => sessionControl({ action })
+  async ({ action }) => {
+    if (UPLOADING_SESSION_ACTIONS.includes(action)) {
+      const gate = uploadGuard('session_control');
+      if (!gate.ok) return gate.result;
+    }
+    return sessionControl({ action });
+  }
 );
 
 // Tool: teleport_player_to_viewport (MUTATING — playtest teleport to editor camera)

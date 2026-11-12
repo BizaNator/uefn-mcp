@@ -119,6 +119,11 @@ export function noteEditorProjectInfo(info) {
   }
 }
 
+/** Project folder the live editor last reported (get_project_info), or ''. */
+export function editorProjectDir() {
+  return editorHint?.project_dir || '';
+}
+
 export function resetProjectIdentity() {
   editorHint = null;
   cache = null;

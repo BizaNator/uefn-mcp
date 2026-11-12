@@ -366,6 +366,8 @@ After every editor write batch, before releasing the editor, and on any relay "g
 Before closing processes to recover a stuck Fortnite or UEFN install → `get_skill('uefn-epic-update-troubleshooting')`, then `enable_toolset('epic-update')` and `epic_update_state` (read-only) or `recover_epic_update` (save, graceful close, then force-kill). The snapshot stops nothing. The recovery tool records what it killed. Details stay in [docs/UEFN-EPIC-UPDATE-RECOVERY.md](docs/UEFN-EPIC-UPDATE-RECOVERY.md). This is the Epic product install, separate from this repo's git update.
 Before a memory, download-size, or startup-performance audit, or when cook/size fails with `gamefeatureset_unavailable` / `ContentBeaconV2.FailedToGenerateContentPackage` for retired GameFeatureSet `delmargfs` (no client remediation) → `get_skill('uefn-performance-audit')`, then the local scripts under `skills/uefn-performance-audit/scripts/` (`diagnose_memory_calculation.py`, `collect_evidence.py`, `export_timing_insights.py`, `audit_capture_bundle.py`, `build_performance_history.py`, `package_skill.py`). For normalized history and the interactive report, `enable_toolset('performance')` then `build_performance_audit` (`dryRun` first). They do not upload, control the editor, or delete content.
 
+Before any upload (Launch Session, Push Changes, Upload Private Version, Launch Memory Calculation) → `moderation_gate` `action=check`; after uploading and at least daily, `action=sync` with the Epic sanctions page text. Epic moderates private uploads and every re-upload of a rejected asset logs another sanction. Local skill: [skills/uefn-upload-moderation-gate](skills/uefn-upload-moderation-gate/SKILL.md).
+
 Editor preferences (periodic autosave, save on launch, auto-launch client when testing) → `enable_toolset('editor-settings')`, then `editor_settings_get` and `editor_settings_preview` before `editor_settings_apply`. Do not hand-edit the INI or invent Python for these. Local skill: [skills/uefn-editor-settings](skills/uefn-editor-settings/SKILL.md).
 
 Before a scene review, bounded playtest, or private run evidence → `get_skill('uefn-playtesting')`, then `enable_toolset('playtest')`. Use `playtest`, `review_scene` / `review_placement`, or `project_preflight` / `triage_project` for the task. Choose the observable check; the backend manages providers. Visual judgments and reports stay hosted.
@@ -417,6 +419,7 @@ nested under `skills/uefn-audio/`; the building child is nested under
 | [skills/uefn-extend-tools](skills/uefn-extend-tools/SKILL.md) | Add a CLIENT MCP tool |
 | [skills/scene-graph-author](skills/scene-graph-author/SKILL.md) | Scene Graph entities + prefab from a spec (`author_scene_graph_entities`, scene toolset). Per-instance material overrides: plain JSON only; no material-asset serializer. |
 | [skills/uefn-editor-settings](skills/uefn-editor-settings/SKILL.md) | Typed editor preferences (`editor-settings` toolset): engine default vs live vs persisted, preview / apply / restore, closed-editor INI patch, live apply not persisted |
+| [skills/uefn-upload-moderation-gate](skills/uefn-upload-moderation-gate/SKILL.md) | Block uploads while Epic moderation rejections are open or a fixed asset regresses (`moderation_gate`, always on; uploading tools call it first) |
 
 **Hosted** (stub only — `call_hosted_mcp` `list_skills` / `get_skill('<id>')`):
 
