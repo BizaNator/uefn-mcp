@@ -47,6 +47,7 @@ Every MCP tool, skill, and `client/` script is classified here. **CLIENT** stays
 | `get_runtime_errors` | CLIENT | LogVerse from editor + Fortnite client |
 | `get_session_diagnostics` | CLIENT | Multi-source playtest triage (Verse, UEFNValidation, session tracker, crashes, disconnects, hitches + stale/age per source; Launch Session `candidate_handler_too_many_staged_files` reported with its cause and the current .verse count) |
 | `check_verse_file_budget` | CLIENT | Count staged `.verse` files (project Content + ValkyrieUploadTemp copy) against the Launch Session cap (default budget 950; measured cap between 969 and 987 (community-measured; no Epic ticket or doc)): status ok/warn/over and the 10 largest folders |
+| `moderation_gate` | CLIENT | Per-project ledger of Epic moderation rejections synced from the sanctions page; PASS/BLOCK before uploads (open rejection, fixed asset back to rejected bytes, ledger older than 24 h). `session_control` launch/push/refresh, `push_verse_changes` `verseOnly=false`, and Python / Epic calls that actually start a session, push changes, or upload refuse on BLOCK. `UEFN_MODERATION_GATE=0` disables the gate and logs that on stderr. Playbook: `get_skill('uefn-upload-moderation-gate')` |
 | `get_log_tail` | CLIENT | Raw tail of editor + Fortnite client + local dedicated-server logs. Flags stale files. Cloud DS logs do not land locally. |
 | `compile_project` | CLIENT | Native Verse Workflow Server `:1962` |
 | `compile_check` | CLIENT -> HOSTED | **VISL-484** real compiler verdict with no editor: hosted uefnmcp.com runs Epic verse-lsp in the cloud. `source`, `files[]`, or local `.verse` via `paths[]`. Front end only (no island build). Metered on the uefnmcp account. |
@@ -151,7 +152,8 @@ Computer-Use (`cu_*`) stays **CLIENT-only** — hosted MCP cannot drive a Window
 | `skills/uefn-editor-production-pitfalls` | HOSTED stub | `uefn-editor-production-pitfalls` (editor and session failure index; aliases `editor-pitfalls`, `production-pitfalls`; playbook only). Modals stay `get_editor_dialogs` |
 | `skills/uefn-ai-generated-heads` | HOSTED stub | `uefn-ai-generated-heads` (AI image-to-3D heads for fictional characters; aliases `ai-heads`, `generated-heads`; playbook only). No CLIENT tool |
 | `skills/uefn-in-island-transactions` | HOSTED stub | `uefn-in-island-transactions` (sell for V-Bucks / offer lifecycle; hosted aliases island-purchases, offer-validation, vbucks; playbook only; child of `UI`). Alias `in-island-transactions` (FORT-1181959) stays `uefn-epic-update-troubleshooting` |
-| `skills/uefn-creator-publishing` | HOSTED stub | `uefn-creator-publishing` (publish this island; hosted aliases creator-portal, publish-island, iarc; playbook only; child of `uefn-production-workflow`) |
+| `skills/uefn-creator-publishing` | HOSTED stub | `uefn-creator-publishing` (publish this island; hosted aliases creator-portal, publish-island, iarc, plus upload moderation `uefn-upload-moderation-gate` and `moderation-gate`; playbook only; child of `uefn-production-workflow`) |
+| `skills/uefn-upload-moderation-gate` | HOSTED stub | `uefn-upload-moderation-gate` (pointer; CLIENT `moderation_gate` stays here). Full playbook is the hosted alias of `uefn-creator-publishing`. The agent syncs the sanctions page in the browser |
 | `skills/uefn-asset-org` | HOSTED stub | `uefn-asset-org` |
 | `skills/uefn-materials` | HOSTED stub | `uefn-materials` |
 | `skills/uefn-vcol-items` | HOSTED stub | `uefn-vcol-items` (CLIENT tool: `convert_mesh_to_vcol`, optional `windOnLeaves`; no hosted converter) |
@@ -681,7 +683,8 @@ uefn-mcp/
     uefn-editor-production-pitfalls/ # hosted stub — get_skill('uefn-editor-production-pitfalls'); modals stay get_editor_dialogs
     uefn-ai-generated-heads/  # hosted stub — get_skill('uefn-ai-generated-heads'); aliases ai-heads, generated-heads
     uefn-in-island-transactions/  # hosted stub — get_skill('uefn-in-island-transactions'); child of UI
-    uefn-creator-publishing/  # hosted stub — get_skill('uefn-creator-publishing'); child of uefn-production-workflow
+    uefn-creator-publishing/  # hosted stub — get_skill('uefn-creator-publishing'); child of uefn-production-workflow; aliases uefn-upload-moderation-gate, moderation-gate
+    uefn-upload-moderation-gate/ # hosted stub — get_skill('uefn-upload-moderation-gate'); CLIENT moderation_gate
     uefn-asset-org/           # hosted stub — get_skill('uefn-asset-org')
     uefn-materials/           # hosted stub — get_skill('uefn-materials')
     uefn-vcol-items/          # hosted stub — get_skill('uefn-vcol-items'); CLIENT convert_mesh_to_vcol (optional windOnLeaves)

@@ -65,6 +65,7 @@ export const CORE_TOOLS = Object.freeze([
   'get_epic_tool_catalog',
   'get_pending_retries',
   'call_unreal_mcp',
+  'moderation_gate',
 ]);
 
 /** Default named toolsets when UEFN_MCP_TOOLSETS is unset (stdio and LAN). */

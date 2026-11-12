@@ -76,6 +76,7 @@ const EXPECTED_TOOLS = [
   'get_runtime_errors',
   'get_session_diagnostics',
   'check_verse_file_budget',
+  'moderation_gate',
   'get_log_tail',
   'compile_project',
   'compile_check',
