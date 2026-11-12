@@ -20,9 +20,18 @@
 //      max_sync_age_hours (default 24), with the sanctions page.
 // No ledger at all = gate not adopted: uploads pass with a note, unless
 // UEFN_MODERATION_GATE=strict. UEFN_MODERATION_GATE=0 turns the gate off (logged).
+//
+// Ledger location: UEFN_MODERATION_LEDGER (absolute, or relative to the island),
+// else the first line of <island>/.uefn-mcp/moderation-ledger-path.txt (absolute or
+// relative to the island; lets a team keep one ledger in revision control), else
+// <island>/.uefn-mcp/moderation-ledger.json. Unknown keys are kept on write.
+//
+// Every check also scans the UEFN editor logs (only new bytes; see scanLogs).
 
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { accessSync, chmodSync, closeSync, constants as fsConstants, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 import path from 'node:path';
 import { stripPythonLiterals } from './python-scripting.js';
 import { listStagedModules, pickStagedModule, projectContentRoots } from './verse-file-budget.js';
@@ -38,13 +47,29 @@ const ASSET_RE = new RegExp(
   + '(?<state>[A-Za-z]+)\\s+(?<date>[A-Z][a-z]{2} \\d{1,2} \\d{4} - \\d{1,2}:\\d{2} [AP]M)'
   + '.*?regarding (?<rule>.+?) in your', 'g');
 
-/** 'Nov 7 2026 - 03:52 PM' (the viewer's local time) -> ISO string. */
+/**
+ * Local time with its UTC offset, the same text Python's datetime.astimezone().isoformat()
+ * writes ('2026-11-03T21:21:00-06:00', microseconds only when non-zero). Ledgers and the log
+ * state are shared with Python tooling, so dates use one format and compare as Dates.
+ */
+export function localIso(date) {
+  const d = date instanceof Date ? date : new Date(date);
+  const pad = (n, w = 2) => String(Math.trunc(Math.abs(n))).padStart(w, '0');
+  const off = -d.getTimezoneOffset();
+  const ms = d.getMilliseconds();
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
+    + (ms ? `.${pad(ms * 1000, 6)}` : '') + `${off >= 0 ? '+' : '-'}${pad(off / 60)}:${pad(off % 60)}`;
+}
+
+const time = (v) => (v ? new Date(v).getTime() : NaN);
+
+/** 'Nov 7 2026 - 03:52 PM' (the viewer's local time) -> local ISO string with offset. */
 export function parsePageDate(text) {
   const m = /^([A-Z][a-z]{2}) (\d{1,2}) (\d{4}) - (\d{1,2}):(\d{2}) ([AP])M$/.exec(String(text).trim());
   if (!m || !(m[1] in MONTHS)) throw new Error(`Unrecognized sanctions date: ${text}`);
   let hour = Number(m[4]) % 12;
   if (m[6] === 'P') hour += 12;
-  return new Date(Number(m[3]), MONTHS[m[1]], Number(m[2]), hour, Number(m[5])).toISOString();
+  return localIso(new Date(Number(m[3]), MONTHS[m[1]], Number(m[2]), hour, Number(m[5])));
 }
 
 /** Every UEFN asset rejection row in the sanctions page text, in page order (newest first). */
@@ -74,11 +99,30 @@ export function projectIsland(projectPath, pathImpl = path) {
   return s.toLowerCase().endsWith('.uefnproject') ? pathImpl.resolve(s, '..') : pathImpl.resolve(s);
 }
 
-export function ledgerPath({ projectPath, env = process.env, pathImpl = path } = {}) {
-  const override = String(env?.UEFN_MODERATION_LEDGER || '').trim();
-  if (override) return pathImpl.resolve(override);
+export const LEDGER_POINTER = 'moderation-ledger-path.txt';
+
+/** First non-empty, non-# line of the island's ledger pointer file, or ''. */
+function readPointer(island, pathImpl = path) {
+  if (!island) return '';
+  try {
+    const text = readFileSync(pathImpl.join(island, '.uefn-mcp', LEDGER_POINTER), 'utf8');
+    return text.split(/\r?\n/).map((l) => l.trim()).find((l) => l && !l.startsWith('#')) || '';
+  } catch { return ''; }
+}
+
+/** { file, source: 'env' | 'pointer' | 'island', island } for the project's ledger; file '' when no project. */
+export function ledgerLocation({ projectPath, env = process.env, pathImpl = path } = {}) {
   const island = projectIsland(projectPath || env?.UEFN_PROJECT_PATH || '', pathImpl);
-  return island ? pathImpl.join(island, '.uefn-mcp', 'moderation-ledger.json') : '';
+  const at = (p) => (pathImpl.isAbsolute(p) || !island ? pathImpl.resolve(p) : pathImpl.resolve(island, p));
+  const override = String(env?.UEFN_MODERATION_LEDGER || '').trim();
+  if (override) return { file: at(override), source: 'env', island };
+  const pointer = readPointer(island, pathImpl);
+  if (pointer) return { file: at(pointer), source: 'pointer', island };
+  return { file: island ? pathImpl.join(island, '.uefn-mcp', 'moderation-ledger.json') : '', source: 'island', island };
+}
+
+export function ledgerPath(opts = {}) {
+  return ledgerLocation(opts).file;
 }
 
 /**
@@ -99,16 +143,31 @@ export function contentPath(root, rel, pathImpl = path) {
 }
 
 export function emptyLedger() {
-  return { version: 1, page: SANCTIONS_PAGE, max_sync_age_hours: DEFAULT_MAX_SYNC_AGE_HOURS, module: null, content_root: null, last_page_sync: null, assets: {} };
+  return { page: SANCTIONS_PAGE, module: null, max_sync_age_hours: DEFAULT_MAX_SYNC_AGE_HOURS, last_page_sync: null, assets: {} };
 }
 
 export function loadLedger(path) {
   return JSON.parse(readFileSync(path, 'utf8'));
 }
 
-export function saveLedger(ledger, ledgerFile) {
+/**
+ * Write the ledger, keeping every key it was read with. A read-only file (a revision-control
+ * checkout) is opened with `p4 edit` when p4 is on PATH, else made writable; the returned note
+ * says to check it in so every seat sees it.
+ */
+export function saveLedger(ledger, ledgerFile, { spawn = spawnSync } = {}) {
   mkdirSync(path.dirname(ledgerFile), { recursive: true });
+  let note = '';
+  if (existsSync(ledgerFile)) {
+    const writable = () => { try { accessSync(ledgerFile, fsConstants.W_OK); return true; } catch { return false; } };
+    if (!writable()) {
+      try { spawn('p4', ['edit', ledgerFile], { timeout: 60_000, windowsHide: true }); } catch { /* no p4 */ }
+      if (!writable()) chmodSync(ledgerFile, statSync(ledgerFile).mode | 0o200);
+      note = `${path.basename(ledgerFile)} was read-only (revision control): it is now open/writable. Check it in so every seat sees it.`;
+    }
+  }
   writeFileSync(ledgerFile, JSON.stringify(ledger, null, 2) + '\n', 'utf8');
+  return note;
 }
 
 function fileOrNull(root, rel) {
@@ -152,6 +211,32 @@ function pickContentRoot(rows, contentRoots) {
   return contentRoots.find((r) => /[\\/]Plugins[\\/]/.test(r)) || contentRoots[0] || null;
 }
 
+/** Sync list of the island's Content roots (<island>/Content and each <island>/Plugins/<name>/Content). */
+export function contentRootsSync(island) {
+  if (!island) return [];
+  const roots = [];
+  const isDir = (p) => { try { return statSync(p).isDirectory(); } catch { return false; } };
+  if (isDir(path.join(island, 'Content'))) roots.push(path.join(island, 'Content'));
+  let entries = [];
+  try { entries = readdirSync(path.join(island, 'Plugins'), { withFileTypes: true }); } catch { /* none */ }
+  for (const e of entries) {
+    const c = path.join(island, 'Plugins', e.name, 'Content');
+    if (e.isDirectory() && isDir(c)) roots.push(c);
+  }
+  return roots;
+}
+
+/**
+ * The Content root the ledger's paths are relative to. A stored content_root (older
+ * island ledgers) wins; otherwise it is derived from the island at run time, so a shared
+ * ledger never carries one machine's absolute path.
+ */
+export function contentRootFor(ledger, island) {
+  if (ledger?.content_root) return ledger.content_root;
+  const rows = Object.keys(ledger?.assets || {}).map((rel) => ({ rel }));
+  return pickContentRoot(rows, contentRootsSync(island));
+}
+
 /**
  * Merge sanctions page text into the ledger. Rejected digest per asset: the local file's
  * MD5 when the file is not newer than the verdict (it still holds the uploaded bytes),
@@ -159,6 +244,7 @@ function pickContentRoot(rows, contentRoots) {
  */
 export async function syncLedger(ledger, pageText, { module, island, contentRoots = [], rejectedMd5 = {}, now = new Date(), env = process.env } = {}) {
   const all = parseSanctionsPage(pageText);
+  let how = 'ledger';
   if (!all.length && !/sanction/i.test(String(pageText))) {
     throw new Error('This does not look like the sanctions page text (no sanction rows found). Copy the whole page from ' + SANCTIONS_PAGE);
   }
@@ -168,10 +254,11 @@ export async function syncLedger(ledger, pageText, { module, island, contentRoot
       throw new Error(`Several projects appear on the page (${picked.candidates.join(', ')}). Pass module=<id> (the GUID after GameFeatures/ in this project's rows).`);
     }
     ledger.module = picked.module;
-    ledger.module_how = picked.how;
+    how = picked.how;
   }
   const rows = all.filter((r) => r.module === ledger.module);
-  if (!ledger.content_root) ledger.content_root = pickContentRoot(rows, contentRoots);
+  const root = ledger.content_root || pickContentRoot(rows, contentRoots);
+  ledger.assets ||= {};
   const changes = [];
   for (const r of rows) {
     let a = ledger.assets[r.rel];
@@ -179,19 +266,21 @@ export async function syncLedger(ledger, pageText, { module, island, contentRoot
       a = ledger.assets[r.rel] = { rule: r.rule, status: 'open', first: r.when, last: r.when, seen: [], rejected_md5: [], note: '' };
       changes.push(`NEW rejection: ${r.rel} (${r.rule})`);
     }
+    a.seen ||= [];
+    a.rejected_md5 ||= [];
     const key = `${r.version}@${r.when}`;
     if (a.seen.includes(key)) continue;
     a.seen.push(key);
-    if (r.when < a.first) a.first = r.when;
-    if (r.when > a.last) a.last = r.when;
-    const file = fileOrNull(ledger.content_root, r.rel);
+    if (!a.first || time(r.when) < time(a.first)) a.first = r.when;
+    if (!a.last || time(r.when) > time(a.last)) a.last = r.when;
+    const file = fileOrNull(root, r.rel);
     if (file && statSync(file).mtime <= new Date(r.when)) {
       const d = md5File(file);
       if (!a.rejected_md5.includes(d)) a.rejected_md5.push(d);
     } else if (!a.rejected_md5.length) {
       a.digest_note = 'Local file changed after the verdict (or is missing): pass rejected_md5 if you know the uploaded bytes.';
     }
-    if (a.status === 'resolved' && a.resolved_at && r.when > a.resolved_at) {
+    if (a.status === 'resolved' && a.resolved_at && time(r.when) > time(a.resolved_at)) {
       a.status = 'open';
       a.note = `REOPENED: rejected again at ${r.when} after it was marked fixed at ${a.resolved_at}. ${a.note || ''}`.trim();
       changes.push(`REOPENED: ${r.rel} was rejected again after its fix`);
@@ -202,15 +291,17 @@ export async function syncLedger(ledger, pageText, { module, island, contentRoot
     if (!a) continue;
     for (const d of [].concat(digests)) {
       const up = String(d).toUpperCase();
+      a.rejected_md5 ||= [];
       if (/^[0-9A-F]{32}$/.test(up) && !a.rejected_md5.includes(up)) a.rejected_md5.push(up);
     }
   }
-  ledger.last_page_sync = now.toISOString();
-  return { changes, module: ledger.module, how: ledger.module_how, rows: rows.length, other_project_rows: all.length - rows.length };
+  ledger.last_page_sync = localIso(now);
+  return { changes, module: ledger.module, how, rows: rows.length, other_project_rows: all.length - rows.length };
 }
 
 /** Reasons to block an upload; [] = pass. */
-export function checkLedger(ledger, { now = new Date() } = {}) {
+export function checkLedger(ledger, { now = new Date(), contentRoot } = {}) {
+  const root = contentRoot ?? ledger.content_root;
   const reasons = [];
   const maxAge = Number(ledger.max_sync_age_hours ?? DEFAULT_MAX_SYNC_AGE_HOURS);
   if (!ledger.last_page_sync) {
@@ -229,17 +320,19 @@ export function checkLedger(ledger, { now = new Date() } = {}) {
     const bad = new Set(a.rejected_md5 || []);
     if (!bad.size) continue;
     for (const p of [rel, a.renamed_to].filter(Boolean)) {
-      const f = fileOrNull(ledger.content_root, p);
+      const f = fileOrNull(root, p);
       if (f && bad.has(md5File(f))) reasons.push(`REGRESSED: ${p} has the exact bytes Epic rejected (${a.rule}).`);
     }
   }
   return reasons;
 }
 
-export function resolveRejection(ledger, rel, { note, renamedTo, dropDigests = [], now = new Date() } = {}) {
+export function resolveRejection(ledger, rel, { note, renamedTo, dropDigests = [], now = new Date(), contentRoot } = {}) {
+  const root = contentRoot ?? ledger.content_root;
   const a = ledger.assets?.[rel];
   if (!a) throw new Error(`No rejection recorded for ${rel}.`);
   if (!note || !String(note).trim()) throw new Error('note is required: say what fixed it (change list, commit, what changed in the art).');
+  a.rejected_md5 ||= [];
   for (const d of dropDigests) {
     const up = String(d).toUpperCase();
     const i = a.rejected_md5.indexOf(up);
@@ -247,26 +340,190 @@ export function resolveRejection(ledger, rel, { note, renamedTo, dropDigests = [
   }
   const bad = new Set(a.rejected_md5);
   for (const p of [rel, renamedTo].filter(Boolean)) {
-    const f = fileOrNull(ledger.content_root, p);
+    const f = fileOrNull(root, p);
     if (f && bad.has(md5File(f))) throw new Error(`${p} still has the rejected bytes; change or remove it first.`);
   }
   a.status = 'resolved';
-  a.resolved_at = now.toISOString();
+  a.resolved_at = localIso(now);
   if (renamedTo) a.renamed_to = renamedTo;
-  const f = fileOrNull(ledger.content_root, renamedTo || rel);
+  const f = fileOrNull(root, renamedTo || rel);
   a.fixed_md5 = f ? md5File(f) : 'REMOVED';
   a.note = String(note).trim();
   return a;
 }
 
-export function ledgerStatus(ledger) {
+export function ledgerStatus(ledger, contentRoot) {
   return {
     module: ledger.module,
-    content_root: ledger.content_root,
+    content_root: contentRoot ?? ledger.content_root ?? null,
     last_page_sync: ledger.last_page_sync,
     max_sync_age_hours: ledger.max_sync_age_hours,
-    assets: Object.entries(ledger.assets || {}).map(([rel, a]) => ({ rel, status: a.status, rule: a.rule, rows_seen: a.seen.length, first: a.first, last: a.last, rejected_md5: a.rejected_md5, note: a.note })),
+    assets: Object.entries(ledger.assets || {}).map(([rel, a]) => ({ rel, status: a.status, rule: a.rule, rows_seen: (a.seen || []).length, first: a.first, last: a.last, rejected_md5: a.rejected_md5, note: a.note })),
   };
+}
+
+// ---- Editor log scan ---------------------------------------------------------------
+// The editor's moderation module (plugin ValkyrieEditorModeration, log category
+// LogVKEditorModeration) polls the backend for the open project's moderation results
+// and shows them in the editor, but only for an account that can read the project's
+// backend doc. Elsewhere it logs, every few minutes:
+//   LogVKEditorModeration: Skipping main project '<name>' because its project doc is not set (no backend access)
+// That editor is BLIND: rejections never reach it. The exact text of a result line is not
+// known yet, so the scan is conservative:
+//   - a moderation/rejection line that names an asset opens a rejection for that asset
+//     (blocks until the ledger resolves that asset after the line's time),
+//   - any other LogVKEditorModeration line that is not the blind notice blocks as
+//     UNREVIEWED until ack_log,
+//   - the blind notice is reported and never blocks (the 24 h page sync covers it).
+// Only new bytes of each log are read; per-file offsets live in a machine-local state
+// file under the user's home (not LOCALAPPDATA, which Microsoft Store Python redirects),
+// shared with the Python gate: ~/.upload-moderation-gate/log_state.json.
+
+export const LOG_MAX_AGE_DAYS = 14;
+export const BLIND_RE = /LogVKEditorModeration: .*project doc is not set.*no backend access/;
+const STAMP_RE = /^\[(\d{4})\.(\d\d)\.(\d\d)-(\d\d)\.(\d\d)\.(\d\d)/;
+const REJECT_WORDS = /reject|violat|moderat|sanction|not allowed|prohibited|denied|community rules/i;
+const escapeRe = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/** Asset path in a log line: the sanctions-page form, or the project's mount form (/<Project>/path). */
+function logAssetRe(mount) {
+  const alt = mount ? `|/${escapeRe(mount)}/` : '';
+  return new RegExp(`(?:\\.\\./\\.\\./Plugins/GameFeatures/[0-9a-f-]{36}/Content/${alt})([A-Za-z0-9_/-]+)(?:\\.[A-Za-z0-9_]+)?`);
+}
+
+export function logStatePath(env = process.env) {
+  return String(env?.UEFN_MODERATION_LOG_STATE || '').trim() || path.join(homedir(), '.upload-moderation-gate', 'log_state.json');
+}
+
+export function editorLogDir(env = process.env) {
+  if (env?.UEFN_LOG_DIR) return env.UEFN_LOG_DIR;
+  return env?.LOCALAPPDATA ? path.join(env.LOCALAPPDATA, 'UnrealEditorFortnite', 'Saved', 'Logs') : '';
+}
+
+export function loadLogState(file) {
+  try {
+    const st = JSON.parse(readFileSync(file, 'utf8'));
+    return { offsets: {}, rejections: {}, unreviewed: {}, blind: null, ...st };
+  } catch {
+    return { offsets: {}, rejections: {}, unreviewed: {}, blind: null };
+  }
+}
+
+export function saveLogState(state, file) {
+  mkdirSync(path.dirname(file), { recursive: true });
+  writeFileSync(file, JSON.stringify(state, null, 2) + '\n', 'utf8');
+}
+
+function stampOf(line) {
+  const m = STAMP_RE.exec(line);
+  return m ? localIso(new Date(Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]))) : null;
+}
+
+/** ['blind'|'rejection'|'unreviewed'|null, asset rel (….uasset) or null]. mount = the project's content mount name. */
+export function classifyLogLine(line, { mount = '' } = {}) {
+  if (BLIND_RE.test(line)) return ['blind', null];
+  const isMod = line.includes('LogVKEditorModeration');
+  if (!isMod && !REJECT_WORDS.test(line)) return [null, null];
+  const m = logAssetRe(mount).exec(line);
+  if (m && (isMod || (line.includes('GameFeatures/') && REJECT_WORDS.test(line)))) return ['rejection', `${m[1]}.uasset`];
+  if (isMod && !line.includes('Skipping main project')) return ['unreviewed', null];
+  return [null, null];
+}
+
+const md5Text = (t) => createHash('md5').update(t, 'utf8').digest('hex');
+
+/**
+ * Read only the new bytes of each UnrealEditorFortnite*.log from the last 14 days and
+ * record what the moderation module said. Mutates state; returns [[kind, what, line]].
+ */
+export function scanLogs(state, logsDir, { now = new Date(), mount = '' } = {}) {
+  const found = [];
+  let names = [];
+  try { names = readdirSync(logsDir).filter((n) => /^UnrealEditorFortnite.*\.log$/.test(n)).sort(); } catch { return found; }
+  const cutoff = now.getTime() - LOG_MAX_AGE_DAYS * 86_400_000;
+  for (const name of names) {
+    const file = path.join(logsDir, name);
+    let st;
+    try { st = statSync(file); } catch { continue; }
+    if (!st.isFile() || st.mtimeMs < cutoff) continue;
+    let off = state.offsets[name] || 0;
+    if (off > st.size) off = 0; // rotated / rewritten
+    if (off === st.size) continue;
+    let fd;
+    try { fd = openSync(file, 'r'); } catch { continue; }
+    let carry = Buffer.alloc(0);
+    try {
+      const chunk = Buffer.alloc(8 * 1024 * 1024);
+      let pos = off;
+      while (pos < st.size) {
+        const n = readSync(fd, chunk, 0, Math.min(chunk.length, st.size - pos), pos);
+        if (n <= 0) break;
+        pos += n;
+        const buf = Buffer.concat([carry, chunk.subarray(0, n)]);
+        const lastNl = buf.lastIndexOf(10);
+        const complete = lastNl >= 0 ? buf.subarray(0, lastNl + 1) : Buffer.alloc(0);
+        carry = Buffer.from(lastNl >= 0 ? buf.subarray(lastNl + 1) : buf);
+        for (const raw of complete.toString('utf8').split(/\r?\n|\r/)) {
+          if (!raw.includes('Moderation') && !raw.includes('GameFeatures/') && !raw.includes('eject')) continue;
+          const line = raw.trim();
+          const [kind, rel] = classifyLogLine(line, { mount });
+          const when = stampOf(line) || localIso(now);
+          if (kind === 'blind') {
+            state.blind = { last_seen: when, log: name, line: line.slice(0, 300) };
+          } else if (kind === 'rejection') {
+            const r = (state.rejections[rel] ||= { first: when, lines: [] });
+            r.last = when;
+            if (r.lines.length < 5) r.lines.push(line.slice(0, 400));
+            found.push(['rejection', rel, line]);
+          } else if (kind === 'unreviewed') {
+            const h = md5Text(line).slice(0, 12);
+            if (!state.unreviewed[h]) {
+              state.unreviewed[h] = { when, log: name, line: line.slice(0, 400), acked: null };
+              found.push(['unreviewed', h, line]);
+            }
+          }
+        }
+      }
+      // A partial last line (the editor is still writing it) is read again next time.
+      state.offsets[name] = st.size - carry.length;
+    } finally {
+      closeSync(fd);
+    }
+  }
+  return found;
+}
+
+/** Blocking reasons from the log state, given the ledger's resolutions. */
+export function logReasons(state, ledger) {
+  const reasons = [];
+  const assets = ledger?.assets || {};
+  for (const [rel, r] of Object.entries(state?.rejections || {}).sort()) {
+    const a = assets[rel];
+    if (a && a.status === 'resolved' && time(a.resolved_at) >= time(r.last)) continue;
+    reasons.push(`EDITOR LOG moderation result names ${rel} (${r.last}): treat it as rejected. Read it on the sanctions page, sync, fix, then resolve. Line: ${(r.lines?.at(-1) || '').slice(0, 200)}`);
+  }
+  for (const [h, u] of Object.entries(state?.unreviewed || {}).sort()) {
+    if (!u.acked) reasons.push(`UNREVIEWED editor moderation message ${h} (${u.when}): ${String(u.line).slice(0, 200)} -- read it, sync the sanctions page, then moderation_gate action=ack_log hash=${h} note="...".`);
+  }
+  return reasons;
+}
+
+/** Scan the editor logs into the shared state file. Returns { state, found, error? }. Never throws. */
+export function runLogScan({ env = process.env, now = new Date(), island = '' } = {}) {
+  const file = logStatePath(env);
+  const state = loadLogState(file);
+  const dir = editorLogDir(env);
+  try {
+    const found = dir ? scanLogs(state, dir, { now, mount: island ? path.basename(island) : '' }) : [];
+    saveLogState(state, file);
+    return { state, found, file, dir };
+  } catch (err) {
+    return { state, found: [], file, dir, error: err.message };
+  }
+}
+
+function blindNote(state) {
+  return state?.blind ? `This editor cannot see moderation results (last "no backend access" ${state.blind.last_seen}); rejections only reach it through the sanctions page sync.` : '';
 }
 
 /**
@@ -286,24 +543,30 @@ export function guardUpload({ projectPath, env = process.env, now = new Date(), 
     return { ok: true, note: 'moderation gate disabled (UEFN_MODERATION_GATE=0)' };
   }
   const mode = String(env.UEFN_MODERATION_GATE || '').trim().toLowerCase();
-  const path = ledgerPath({ projectPath, env });
-  if (!path || !existsSync(path)) {
-    if (mode === 'strict') {
-      return { ok: false, code: 'moderation_gate', error: `No moderation ledger${path ? ` at ${path}` : ' (set UEFN_PROJECT_PATH)'} and UEFN_MODERATION_GATE=strict. Read ${SANCTIONS_PAGE} and run moderation_gate action=sync before uploading.` };
-    }
-    return { ok: true, note: `No moderation ledger yet. Epic moderates private uploads; after uploading, read ${SANCTIONS_PAGE} and run moderation_gate action=sync so a rejected asset is never uploaded again (skills/uefn-upload-moderation-gate).` };
-  }
+  const loc = ledgerLocation({ projectPath, env });
+  const scan = runLogScan({ env, now, island: loc.island });
+  const notes = [blindNote(scan.state), scan.error ? `Editor log scan failed: ${scan.error}` : ''].filter(Boolean);
   let reasons;
-  try {
-    reasons = checkLedger(loadLedger(path), { now });
-  } catch (err) {
-    reasons = [`The moderation ledger at ${path} could not be read (${err.message}).`];
+  if (!loc.file || !existsSync(loc.file)) {
+    reasons = logReasons(scan.state, {});
+    if (!reasons.length && mode !== 'strict') {
+      notes.unshift(`No moderation ledger yet. Epic moderates private uploads; after uploading, read ${SANCTIONS_PAGE} and run moderation_gate action=sync so a rejected asset is never uploaded again (skills/uefn-upload-moderation-gate).`);
+      return { ok: true, note: notes.join(' ') };
+    }
+    if (mode === 'strict') reasons.push(`No moderation ledger${loc.file ? ` at ${loc.file}` : ' (set UEFN_PROJECT_PATH)'} and UEFN_MODERATION_GATE=strict. Read ${SANCTIONS_PAGE} and run moderation_gate action=sync before uploading.`);
+  } else {
+    try {
+      const ledger = loadLedger(loc.file);
+      reasons = [...logReasons(scan.state, ledger), ...checkLedger(ledger, { now, contentRoot: contentRootFor(ledger, loc.island) })];
+    } catch (err) {
+      reasons = [`The moderation ledger at ${loc.file} could not be read (${err.message}).`];
+    }
   }
-  if (!reasons.length) return { ok: true };
+  if (!reasons.length) return notes.length ? { ok: true, note: notes.join(' ') } : { ok: true };
   return {
     ok: false,
     code: 'moderation_gate',
-    error: 'Upload blocked by moderation_gate. Each upload that still contains an asset Epic rejected logs another sanction, and repeated sanctions can suspend publishing even for an unpublished project. ' + reasons.join(' '),
+    error: 'Upload blocked by moderation_gate. Each upload that still contains an asset Epic rejected logs another sanction, and repeated sanctions can suspend publishing even for an unpublished project. ' + reasons.join(' ') + (notes.length ? ' ' + notes.join(' ') : ''),
     reasons,
   };
 }
@@ -459,40 +722,58 @@ export function blockedResult(guard, tool) {
 }
 
 /** The moderation_gate tool body. */
-export async function moderationGate({ action, projectPath, page_text, page_path, module, asset, note, renamed_to, rejected_md5, drop_digest, env = process.env, now = new Date(), log = (m) => process.stderr.write(m + '\n') } = {}) {
-  const ledgerFile = ledgerPath({ projectPath, env });
+export async function moderationGate({ action, projectPath, page_text, page_path, module, asset, note, renamed_to, rejected_md5, drop_digest, hash, env = process.env, now = new Date(), log = (m) => process.stderr.write(m + '\n') } = {}) {
+  const loc = ledgerLocation({ projectPath, env });
+  const ledgerFile = loc.file;
+  const where = { ledger: ledgerFile || null, ledger_source: loc.source };
   if (action === 'check' && moderationGateOptOut(env)) {
     const guard = guardUpload({ projectPath, env, now, log });
-    return { ok: true, verdict: 'PASS', disabled: true, ledger: ledgerFile || null, adopted: Boolean(ledgerFile && existsSync(ledgerFile)), note: guard.note };
+    return { ok: true, verdict: 'PASS', disabled: true, ...where, adopted: Boolean(ledgerFile && existsSync(ledgerFile)), note: guard.note };
+  }
+  if (action === 'scan_logs' || action === 'ack_log') {
+    const scan = runLogScan({ env, now, island: loc.island });
+    if (action === 'ack_log') {
+      const u = hash && scan.state.unreviewed?.[hash];
+      if (!u) return { ok: false, error: `No unreviewed editor moderation message ${hash || '(pass hash)'}.`, unreviewed: Object.keys(scan.state.unreviewed || {}) };
+      if (!note || !String(note).trim()) return { ok: false, error: 'note is required: what the message said and what you did (synced the page, fixed X).' };
+      u.acked = { at: localIso(now), note: String(note).trim() };
+      saveLogState(scan.state, scan.file);
+      return { ok: true, acknowledged: hash, state_file: scan.file };
+    }
+    const ledger = ledgerFile && existsSync(ledgerFile) ? loadLedger(ledgerFile) : {};
+    const reasons = logReasons(scan.state, ledger);
+    return { ok: !reasons.length, verdict: reasons.length ? 'BLOCK' : 'PASS', logs: scan.dir, state_file: scan.file, found: scan.found.map(([kind, what, line]) => ({ kind, what, line: line.slice(0, 300) })), blind: scan.state.blind || null, reasons, ...(scan.error ? { scan_error: scan.error } : {}) };
   }
   if (!ledgerFile) return { ok: false, error: 'No project. Pass projectPath (island folder or .uefnproject) or set UEFN_PROJECT_PATH.' };
   const exists = existsSync(ledgerFile);
   if (action === 'check') {
-    if (!exists) return { ok: true, ledger: ledgerFile, adopted: false, note: guardUpload({ projectPath, env, now, log: () => {} }).note };
-    const reasons = checkLedger(loadLedger(ledgerFile), { now });
-    return { ok: !reasons.length, verdict: reasons.length ? 'BLOCK' : 'PASS', ledger: ledgerFile, reasons };
+    const guard = guardUpload({ projectPath, env, now, log: () => {} });
+    if (!exists && guard.ok) return { ok: true, verdict: 'PASS', ...where, adopted: false, note: guard.note };
+    const reasons = guard.ok ? [] : guard.reasons;
+    return { ok: !reasons.length, verdict: reasons.length ? 'BLOCK' : 'PASS', ...where, reasons, ...(guard.note ? { note: guard.note } : {}) };
   }
   if (action === 'status') {
-    if (!exists) return { ok: true, ledger: ledgerFile, adopted: false };
-    return { ok: true, ledger: ledgerFile, ...ledgerStatus(loadLedger(ledgerFile)) };
+    if (!exists) return { ok: true, ...where, adopted: false };
+    const ledger = loadLedger(ledgerFile);
+    return { ok: true, ...where, ...ledgerStatus(ledger, contentRootFor(ledger, loc.island)) };
   }
   const ledger = exists ? loadLedger(ledgerFile) : emptyLedger();
   if (action === 'sync') {
     const text = page_text || (page_path ? readFileSync(page_path, 'utf8') : '');
     if (!text) return { ok: false, error: `Pass page_text (or page_path) with the full text of ${SANCTIONS_PAGE}. Scroll the page to the bottom first: rows load as you scroll.` };
-    const island = projectIsland(projectPath || env.UEFN_PROJECT_PATH || '');
-    const contentRoots = island ? await projectContentRoots(island) : [];
-    const out = await syncLedger(ledger, text, { module, island, contentRoots, rejectedMd5: rejected_md5, now, env });
-    saveLedger(ledger, ledgerFile);
-    const reasons = checkLedger(ledger, { now });
-    return { ok: true, ledger: ledgerFile, ...out, verdict: reasons.length ? 'BLOCK' : 'PASS', reasons };
+    const contentRoots = loc.island ? await projectContentRoots(loc.island) : [];
+    const out = await syncLedger(ledger, text, { module, island: loc.island, contentRoots, rejectedMd5: rejected_md5, now, env });
+    const saveNote = saveLedger(ledger, ledgerFile);
+    const reasons = checkLedger(ledger, { now, contentRoot: contentRootFor(ledger, loc.island) });
+    return { ok: true, ...where, ...out, verdict: reasons.length ? 'BLOCK' : 'PASS', reasons, ...(saveNote ? { note: saveNote } : {}) };
   }
   if (action === 'resolve') {
     if (!asset) return { ok: false, error: 'asset is required (the path under Content as the page shows it).' };
-    const a = resolveRejection(ledger, asset, { note, renamedTo: renamed_to, dropDigests: drop_digest || [], now });
-    saveLedger(ledger, ledgerFile);
-    const reasons = checkLedger(ledger, { now });
-    return { ok: true, ledger: ledgerFile, asset, fixed_md5: a.fixed_md5, verdict: reasons.length ? 'BLOCK' : 'PASS', reasons };
+    const contentRoot = contentRootFor(ledger, loc.island);
+    const a = resolveRejection(ledger, asset, { note, renamedTo: renamed_to, dropDigests: drop_digest || [], now, contentRoot });
+    const saveNote = saveLedger(ledger, ledgerFile);
+    const reasons = checkLedger(ledger, { now, contentRoot });
+    return { ok: true, ...where, asset, fixed_md5: a.fixed_md5, verdict: reasons.length ? 'BLOCK' : 'PASS', reasons, ...(saveNote ? { note: saveNote } : {}) };
   }
-  return { ok: false, error: `Unknown action ${action}. Use check, sync, resolve or status.` };
+  return { ok: false, error: `Unknown action ${action}. Use check, sync, resolve, status, scan_logs or ack_log.` };
 }

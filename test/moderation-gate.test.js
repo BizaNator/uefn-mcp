@@ -5,6 +5,11 @@ import { mkdtempSync, mkdirSync, writeFileSync, utimesSync, existsSync, readFile
 import { tmpdir } from 'node:os';
 import { join, win32 } from 'node:path';
 
+// Never touch the real editor logs or the shared ~/.upload-moderation-gate state from tests.
+const ISOLATED = mkdtempSync(join(tmpdir(), 'modgate-iso-'));
+process.env.UEFN_MODERATION_LOG_STATE = join(ISOLATED, 'log_state.json');
+process.env.UEFN_LOG_DIR = join(ISOLATED, 'Logs');
+
 const {
   parseSanctionsPage, parsePageDate, checkLedger, guardUpload, moderationGate, pythonUploads, epicTargetUploads,
   UPLOADING_SESSION_ACTIONS, ledgerPath, contentPath, OPT_OUT_LOG,
@@ -37,7 +42,8 @@ beforeEach(() => {
   content = join(island, 'Plugins', 'SampleIsland', 'Content');
   mkdirSync(content, { recursive: true });
   writeFileSync(join(island, 'SampleIsland.uefnproject'), '{}');
-  env = { UEFN_PROJECT_PATH: island, LOCALAPPDATA: mkdtempSync(join(tmpdir(), 'modgate-local-')) };
+  const local = mkdtempSync(join(tmpdir(), 'modgate-local-'));
+  env = { UEFN_PROJECT_PATH: island, LOCALAPPDATA: local, UEFN_LOG_DIR: join(local, 'Logs'), UEFN_MODERATION_LOG_STATE: join(local, 'log_state.json') };
 });
 
 const gate = (args, now = new Date('2026-11-04T12:00:00Z')) => moderationGate({ projectPath: island, env, now, ...args });
@@ -285,5 +291,153 @@ describe('server wiring', () => {
     } finally {
       if (saved === undefined) delete process.env.UEFN_PROJECT_PATH; else process.env.UEFN_PROJECT_PATH = saved;
     }
+  });
+});
+
+describe('editor log scan', async () => {
+  const mg = await import('../src/moderation-gate.js');
+  const BLIND = "[2026.11.09-02.01.00:000][  0]LogVKEditorModeration: Skipping main project 'SampleIsland' because its project doc is not set (no backend access)";
+  let logs;
+  let state;
+  let ledger;
+  const write = (...lines) => writeFileSync(join(logs, 'UnrealEditorFortnite.log'), lines.join('\n') + '\n', { flag: 'a' });
+  beforeEach(() => {
+    logs = join(mkdtempSync(join(tmpdir(), 'modgate-logs-')), 'Logs');
+    mkdirSync(logs, { recursive: true });
+    state = mg.loadLogState(join(logs, 'none.json'));
+    ledger = { module: MOD, max_sync_age_hours: 24, assets: {}, last_page_sync: mg.localIso(new Date()) };
+  });
+
+  it('the blind notice is noted, never blocking', () => {
+    write(BLIND, '[2026.11.09-02.02.00:000][  1]LogTemp: unrelated');
+    mg.scanLogs(state, logs);
+    assert.ok(state.blind);
+    assert.deepEqual(mg.logReasons(state, ledger), []);
+  });
+
+  it('a rejection line naming an asset blocks until resolved after it', () => {
+    write(`[2026.11.12-03.00.00:000][  1]LogVKEditorModeration: Warning: Asset ../../Plugins/GameFeatures/${MOD}/Content/Tex/T_Ads.uasset was rejected (All Bets Are Off)`);
+    const found = mg.scanLogs(state, logs);
+    assert.deepEqual(found[0].slice(0, 2), ['rejection', 'Tex/T_Ads.uasset']);
+    assert.ok(mg.logReasons(state, ledger).some((r) => r.includes('EDITOR LOG')));
+    ledger.assets['Tex/T_Ads.uasset'] = { status: 'resolved', rule: 'x', rejected_md5: [], seen: [], resolved_at: '2099-01-01T00:00:00+00:00' };
+    assert.deepEqual(mg.logReasons(state, ledger), []);
+    ledger.assets['Tex/T_Ads.uasset'].resolved_at = '2026-11-01T00:00:00+00:00'; // fixed BEFORE the line: still blocks
+    assert.equal(mg.logReasons(state, ledger).length, 1);
+  });
+
+  it('the project mount form is recognised', () => {
+    assert.deepEqual(
+      mg.classifyLogLine('LogVKEditorModeration: Display: /SampleIsland/ItemSystem/Posters/X/T_POSTER_X.T_POSTER_X flagged by moderation', { mount: 'SampleIsland' }),
+      ['rejection', 'ItemSystem/Posters/X/T_POSTER_X.uasset']);
+  });
+
+  it('an unknown moderation message blocks until ack', () => {
+    write('[2026.11.12-03.00.00:000][  1]LogVKEditorModeration: Received 2 moderation results for project');
+    const found = mg.scanLogs(state, logs);
+    assert.equal(found[0][0], 'unreviewed');
+    // Same 12-character id as the Python gate: md5 of the stripped line.
+    assert.equal(found[0][1], createHash('md5').update(found[0][2]).digest('hex').slice(0, 12));
+    assert.ok(mg.logReasons(state, ledger).length);
+    state.unreviewed[found[0][1]].acked = { at: 'now', note: 'read it' };
+    assert.deepEqual(mg.logReasons(state, ledger), []);
+  });
+
+  it('reads only new bytes, resets on rotation, re-reads a partial last line', () => {
+    write(BLIND);
+    mg.scanLogs(state, logs);
+    const off = state.offsets['UnrealEditorFortnite.log'];
+    assert.deepEqual(mg.scanLogs(state, logs), []);
+    assert.equal(state.offsets['UnrealEditorFortnite.log'], off);
+    writeFileSync(join(logs, 'UnrealEditorFortnite.log'), '[2026.11.12-03.00.00:000][  1]LogVKEditorModeration: new session result\n');
+    assert.equal(mg.scanLogs(state, logs)[0][0], 'unreviewed');
+    writeFileSync(join(logs, 'UnrealEditorFortnite.log'), '[2026.11.12-03.00.01:000][  1]LogVKEditorModeration: half', { flag: 'a' });
+    assert.deepEqual(mg.scanLogs(state, logs), []);
+    writeFileSync(join(logs, 'UnrealEditorFortnite.log'), ' written later\n', { flag: 'a' });
+    assert.equal(mg.scanLogs(state, logs)[0][0], 'unreviewed');
+  });
+
+  it('skips logs older than 14 days', () => {
+    write('[2026.10.01-03.00.00:000][  1]LogVKEditorModeration: stale result');
+    const old = new Date(Date.now() - 20 * 86_400_000);
+    utimesSync(join(logs, 'UnrealEditorFortnite.log'), old, old);
+    assert.deepEqual(mg.scanLogs(state, logs), []);
+  });
+
+  it('ordinary lines are ignored', () => {
+    for (const line of ['[2026.11.07-03.14.29:750][  0]LogConfig: Set CVar [[r.TSR.ShadingRejection.Flickering:1]]',
+      'LogPluginManager: Mounting Project plugin ValkyrieEditorModeration',
+      "LogGameFeatures: Display: Game feature 'LFNContentModeration' transitioned successfully."]) {
+      assert.deepEqual(mg.classifyLogLine(line), [null, null], line);
+    }
+  });
+
+  it('guardUpload scans the logs: blocks with no ledger, scan_logs and ack_log work', async () => {
+    mkdirSync(env.UEFN_LOG_DIR, { recursive: true });
+    writeFileSync(join(env.UEFN_LOG_DIR, 'UnrealEditorFortnite.log'), BLIND + '\n[2026.11.12-03.00.00:000][  1]LogVKEditorModeration: Received 1 moderation result\n');
+    const g = guardUpload({ env, log: () => {} });
+    assert.equal(g.ok, false);
+    assert.match(g.error, /UNREVIEWED/);
+    assert.match(g.error, /no backend access/);
+    const scan = await gate({ action: 'scan_logs' });
+    assert.equal(scan.verdict, 'BLOCK');
+    assert.ok(scan.blind);
+    const h = Object.keys(JSON.parse(readFileSync(env.UEFN_MODERATION_LOG_STATE, 'utf8')).unreviewed)[0];
+    assert.equal((await gate({ action: 'ack_log', hash: h })).ok, false); // note required
+    assert.equal((await gate({ action: 'ack_log', hash: h, note: 'read it; synced the page' })).ok, true);
+    const after = guardUpload({ env, log: () => {} });
+    assert.equal(after.ok, true);
+    assert.match(after.note, /cannot see moderation results/);
+  });
+});
+
+describe('external ledger', async () => {
+  const mg = await import('../src/moderation-gate.js');
+  // The schema a team ledger in revision control uses, with keys this client does not use.
+  const teamLedger = () => ({
+    ticket: 'T-1', project: 'Sample', module: MOD, sanctions_page: 'x', max_sync_age_hours: 24,
+    p4_history_prefixes: ['//depot/Old/'], last_page_sync: '2026-11-11T20:21:50.336038-06:00',
+    assets: {
+      'Tex/T_Ads.uasset': {
+        rule: 'All Bets Are Off', status: 'resolved', first: '2026-10-28T08:23:00-05:00', last: '2026-11-03T21:21:00-06:00',
+        seen: ['2482@2026-10-28T08:23:00-05:00'], rejected_md5: [md5('casino')], note: 'CL 1', resolved_at: '2026-11-11T20:22:06.585512-06:00',
+        renamed_to: 'Tex/T_New.uasset', fixed_md5: 'A3D305E94F7B6BE5F7689EFB50882A48', dropped_md5: ['FE7E5CD722A3E4B027C7BB1E6D4EC92C'], extra_field: { keep: true },
+      },
+    },
+  });
+
+  it('the pointer file (island-relative) and UEFN_MODERATION_LEDGER both redirect the ledger', () => {
+    mkdirSync(join(island, '.uefn-mcp'), { recursive: true });
+    writeFileSync(join(island, '.uefn-mcp', 'moderation-ledger-path.txt'), '# team ledger\nDocs/REJECTIONS.json\n');
+    const p = mg.ledgerLocation({ env });
+    assert.deepEqual([p.file, p.source], [join(island, 'Docs', 'REJECTIONS.json'), 'pointer']);
+    const abs = join(ISOLATED, 'elsewhere.json');
+    const e = mg.ledgerLocation({ env: { ...env, UEFN_MODERATION_LEDGER: abs } });
+    assert.deepEqual([e.file, e.source], [abs, 'env']);
+    assert.equal(mg.ledgerLocation({ env: { ...env, UEFN_MODERATION_LEDGER: 'x/l.json' } }).file, join(island, 'x', 'l.json'));
+  });
+
+  it('reads and writes the team schema losslessly and in the shared date format', async () => {
+    const file = join(island, 'Docs', 'REJECTIONS.json');
+    mkdirSync(join(island, 'Docs'), { recursive: true });
+    writeFileSync(file, JSON.stringify(teamLedger(), null, 2));
+    mkdirSync(join(island, '.uefn-mcp'), { recursive: true });
+    writeFileSync(join(island, '.uefn-mcp', 'moderation-ledger-path.txt'), 'Docs/REJECTIONS.json\n');
+    put('Tex/T_New.uasset', 'burgers');
+    put('Tex/T_Two.uasset', 'smoke');
+    const now = new Date('2026-11-12T10:00:00Z');
+    const s = await gate({ action: 'sync', page_text: page([MOD, 2900, 'Tex/T_Two.uasset', 'Nov 11 2026 - 09:00 PM', 'Alcohol & Drug References']) }, now);
+    assert.equal(s.ledger_source, 'pointer');
+    assert.deepEqual(s.changes, ['NEW rejection: Tex/T_Two.uasset (Alcohol & Drug References)']);
+    const after = JSON.parse(readFileSync(file, 'utf8'));
+    const before = teamLedger();
+    for (const k of ['ticket', 'project', 'sanctions_page', 'p4_history_prefixes', 'module']) assert.deepEqual(after[k], before[k], k);
+    assert.deepEqual(after.assets['Tex/T_Ads.uasset'], before.assets['Tex/T_Ads.uasset']);
+    assert.equal(after.content_root, undefined); // no machine path in a shared ledger
+    assert.match(after.last_page_sync, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d\d:\d\d$/);
+    assert.match(after.assets['Tex/T_Two.uasset'].seen[0], /^2900@2026-11-11T21:00:00[+-]\d\d:\d\d$/);
+    put('Tex/T_New.uasset', 'casino'); // the renamed copy is back to the rejected bytes
+    const c = await gate({ action: 'check' }, now);
+    assert.ok(c.reasons.some((r) => r.startsWith('REGRESSED: Tex/T_New')));
   });
 });
