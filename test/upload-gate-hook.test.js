@@ -284,12 +284,27 @@ describe('Windows install paths', () => {
 });
 
 describe('skill pointer', () => {
-  it('names a standalone hosted skill, not an alias of creator publishing', () => {
+  it('names a standalone hosted skill, child of creator publishing', () => {
     const text = readFileSync(new URL('../skills/uefn-upload-moderation-gate/SKILL.md', import.meta.url), 'utf8');
-    assert.match(text, /standalone skill/);
+    assert.match(text, /standalone hosted skill/);
+    assert.match(text, /child of `uefn-creator-publishing`/);
     assert.match(text, /moderation-gate/);
     assert.match(text, /moderation_gate/);
+    assert.match(text, /moderation-gate-log-scan/);
     assert.doesNotMatch(text, /alias of `uefn-creator-publishing`/);
     assert.doesNotMatch(text, /ask the user|wait for the user|tell the user/i);
+    const publishing = readFileSync(new URL('../skills/uefn-creator-publishing/SKILL.md', import.meta.url), 'utf8');
+    assert.match(publishing, /get_skill\('uefn-upload-moderation-gate'\)/);
+    assert.doesNotMatch(publishing, /alias of/);
+    for (const rel of ['../AGENTS.md', '../CLAUDE.md', '../README.md', '../src/server.js', '../src/toolsets.js']) {
+      const doc = readFileSync(new URL(rel, import.meta.url), 'utf8');
+      assert.match(doc, /uefn-upload-moderation-gate/, rel);
+      assert.doesNotMatch(doc, /alias of `uefn-creator-publishing`|Upload moderation playbook aliases|plus upload moderation/, rel);
+    }
+    for (const rel of ['../AGENTS.md', '../CLAUDE.md', '../README.md']) {
+      const doc = readFileSync(new URL(rel, import.meta.url), 'utf8');
+      assert.match(doc, /child of `uefn-creator-publishing`/, rel);
+      assert.match(doc, /moderation-gate-log-scan/, rel);
+    }
   });
 });

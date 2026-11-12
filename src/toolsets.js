@@ -256,7 +256,7 @@ export const TOOLSETS = Object.freeze([
     id: 'hosted',
     title: 'Hosted KB / playbooks',
     when_to_use:
-      "How-to, skills, lore, corpus. search_hosted_kb / call_hosted_mcp are already in core. LOOKUP ORDER is still hosted-first for how-to. Publish this island: get_skill('uefn-creator-publishing').",
+      "How-to, skills, lore, corpus. search_hosted_kb / call_hosted_mcp are already in core. LOOKUP ORDER is still hosted-first for how-to. Publish this island: get_skill('uefn-creator-publishing'). Upload moderation: get_skill('uefn-upload-moderation-gate').",
     tools: [],
     already_in_core: ['search_hosted_kb', 'call_hosted_mcp'],
     hosted_skills: [
@@ -295,6 +295,7 @@ export const TOOLSETS = Object.freeze([
       'uefn-welcome',
       'uefn-in-island-transactions',
       'uefn-creator-publishing',
+      'uefn-upload-moderation-gate',
     ],
     hosted_tools: ['list_skills', 'get_skill', 'search_lore', 'get_lore_entry', 'list_agent_types', 'write_design_doc'],
     notes:
