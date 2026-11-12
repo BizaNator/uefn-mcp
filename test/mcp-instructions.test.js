@@ -773,7 +773,9 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
       ['skills/uefn-python-scripting/SKILL.md', 'uefn-python-scripting'],
       ['skills/uefn-verse-pitfalls/SKILL.md', 'uefn-verse-pitfalls'],
       ['skills/uefn-level-scripting/SKILL.md', 'uefn-level-scripting'],
+      ['skills/uefn-day-sequence/SKILL.md', 'uefn-day-sequence'],
       ['skills/uefn-scene-building/SKILL.md', 'uefn-scene-building'],
+      ['skills/uefn-scene-graph-perception/SKILL.md', 'uefn-scene-graph-perception'],
       ['skills/uefn-scene-building/uefn-building/SKILL.md', 'uefn-building'],
       ['skills/uefn-scene-building/uefn-scene-graph-kits/SKILL.md', 'uefn-scene-graph-kits'],
       ['skills/UI/SKILL.md', 'UI'],
@@ -797,6 +799,7 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
       ['skills/uefn-vcol-items/SKILL.md', 'uefn-vcol-items'],
       ['skills/uefn-itemization/SKILL.md', 'uefn-itemization'],
       ['skills/uefn-inventory/SKILL.md', 'uefn-inventory'],
+      ['skills/uefn-loot-pools/SKILL.md', 'uefn-loot-pools'],
       ['skills/uefn-custom-weapons/SKILL.md', 'uefn-custom-weapons'],
       ['skills/uefn-verse-naming/SKILL.md', 'uefn-verse-naming'],
       ['skills/uefn-p4/SKILL.md', 'uefn-p4'],
@@ -831,6 +834,30 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
       assert.match(text, /call_hosted_mcp/);
       const lineCap = rel === 'skills/UI/SKILL.md' ? 31 : 30;
       assert.ok(text.split('\n').length < lineCap, `${rel} should stay a short stub`);
+    }
+
+    const dayParent = read('skills/uefn-level-scripting/SKILL.md');
+    assert.match(dayParent, /get_skill\('uefn-day-sequence'\)/);
+    assert.match(dayParent, /alias `day-sequence`/);
+    assert.match(dayParent, /child of `get_skill\('uefn-level-scripting'\)`/);
+    const lootParent = read('skills/uefn-inventory/SKILL.md');
+    assert.match(lootParent, /get_skill\('uefn-loot-pools'\)/);
+    assert.match(lootParent, /alias `loot-pool`/);
+    assert.match(lootParent, /child of `get_skill\('uefn-inventory'\)`/);
+    const perceptionParent = read('skills/uefn-scene-building/SKILL.md');
+    assert.match(perceptionParent, /get_skill\('uefn-scene-graph-perception'\)/);
+    assert.match(perceptionParent, /child of `get_skill\('uefn-scene-building'\)`/);
+    assert.match(perceptionParent, /get_skill\('uefn-verse-pitfalls'\)/);
+    assert.match(read('skills/epic-valkyrie-mcp/SKILL.md'), /Fab Toolset/);
+    assert.doesNotMatch(read('skills/epic-valkyrie-mcp/SKILL.md'), /uefn-day-sequence|uefn-loot-pools|uefn-scene-graph-perception/);
+    for (const rel of ['AGENTS.md', 'CLAUDE.md', 'src/server.js', 'scripts/print-mcp-config.mjs', 'README.md']) {
+      const text = read(rel);
+      assert.match(text, /get_skill\('uefn-day-sequence'\)|`uefn-day-sequence`/, rel);
+      assert.match(text, /uefn-loot-pools/, rel);
+      assert.match(text, /uefn-scene-graph-perception/, rel);
+      assert.match(text, /uefn-level-scripting/, rel);
+      assert.match(text, /uefn-inventory/, rel);
+      assert.match(text, /uefn-scene-building/, rel);
     }
 
     const kits = read('skills/uefn-scene-building/uefn-scene-graph-kits/SKILL.md');

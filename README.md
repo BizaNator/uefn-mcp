@@ -133,10 +133,13 @@ Computer-Use (`cu_*`) stays **CLIENT-only** — hosted MCP cannot drive a Window
 | `skills/uefn-playtesting` | HOSTED stub | `uefn-playtesting` (typed visual checks, scoped runner, streams, private evidence and reports) |
 | `skills/uefn-production-loops` | HOSTED stub | `uefn-production-loops` (PCG, animation, cinematics, profiling, Blender/import and native placement loops using discovered schemas) |
 | `skills/uefn-verse-pitfalls` | HOSTED stub | `uefn-verse-pitfalls` (42.30 ability compile breaks). Cook/size GFS → `uefn-performance-audit` |
-| `skills/uefn-level-scripting` | HOSTED stub | `uefn-level-scripting` (programmatic level edits). Scripted dialogue trees stay here; LLM personas are `uefn-npc-personas` |
-| `skills/uefn-scene-building` | HOSTED stub | `uefn-scene-building` (Scene Graph parent; children `uefn-building`, `uefn-scene-graph-kits`; 42.30 client OnReceive ignored and logged) |
+| `skills/uefn-level-scripting` | HOSTED stub | `uefn-level-scripting` (programmatic level edits). Scripted dialogue trees stay here; LLM personas are `uefn-npc-personas`. 43.10 Day Sequence child: `uefn-day-sequence` (alias `day-sequence`) |
+| `skills/uefn-scene-building` | HOSTED stub | `uefn-scene-building` (Scene Graph parent; children `uefn-building`, `uefn-scene-graph-kits`, `uefn-scene-graph-perception`; 42.30 client OnReceive ignored and logged). 43.10 modifier stack stays here |
 | `skills/uefn-scene-building/uefn-scene-graph-kits` | HOSTED stub | `uefn-scene-graph-kits` (kits as entity trees, per-entity materials, keyframed motion, runtime assembly; playbook only) |
 | `skills/uefn-scene-building/uefn-building` | HOSTED stub | `uefn-building` (grid, piece sizes, galleries; playbook only) |
+| `skills/uefn-day-sequence` | HOSTED stub | `uefn-day-sequence` (43.10 Day Sequence device Verse API; alias `day-sequence`; playbook only; child of `uefn-level-scripting`) |
+| `skills/uefn-loot-pools` | HOSTED stub | `uefn-loot-pools` (43.10 experimental Loot Pool API; alias `loot-pool`; cannot publish yet; playbook only; child of `uefn-inventory`) |
+| `skills/uefn-scene-graph-perception` | HOSTED stub | `uefn-scene-graph-perception` (43.10 experimental Scene Graph Perception; cannot publish yet; playbook only; child of `uefn-scene-building`) |
 | `skills/UI` | HOSTED stub | `UI` (hosted `uefn-ui`; 42.30 Marketplace moved to `/UnrealEngine.com/Marketplace`; paid consumable recovery with `uefn-multiplayer-state`). Children: `uefn-in-island-transactions`, `uefn-ui-artist` |
 | `skills/uefn-ui-artist` | HOSTED stub | `uefn-ui-artist` (controller-first menus, HUD, prompts, toasts, overlays; hosted alias `ui-artist`; playbook only; child of `UI`). Saved-contract readback stays `skills/uefn-ui-native-authoring` |
 | `skills/uefn-characters` | HOSTED stub | `uefn-characters` (custom characters and NPCs; hosted aliases `characters`, `uefn-character-artist`, `character-artist`, `custom-characters`; playbook only). Children: `uefn-character-import`, `blender-to-uefn`, `uefn-character-animation`, `uefn-stylized-characters`, `uefn-modular-characters`, `uefn-npc-personas` |
@@ -160,7 +163,7 @@ Computer-Use (`cu_*`) stays **CLIENT-only** — hosted MCP cannot drive a Window
 | `skills/uefn-materials` | HOSTED stub | `uefn-materials` |
 | `skills/uefn-vcol-items` | HOSTED stub | `uefn-vcol-items` (CLIENT tool: `convert_mesh_to_vcol`, optional `windOnLeaves`; no hosted converter) |
 | `skills/uefn-itemization` | HOSTED stub | `uefn-itemization` (playbook only) |
-| `skills/uefn-inventory` | HOSTED stub | `uefn-inventory` (42.30 client OnReceive ignored and logged; playbook only) |
+| `skills/uefn-inventory` | HOSTED stub | `uefn-inventory` (42.30 client OnReceive ignored and logged; playbook only). 43.10 Loot Pool child: `uefn-loot-pools` (alias `loot-pool`) |
 | `skills/uefn-custom-weapons` | HOSTED stub | `uefn-custom-weapons` (`held_item_template`; playbook only) |
 | `skills/uefn-verse-naming` | HOSTED stub | `uefn-verse-naming` |
 | `skills/uefn-p4` | HOSTED stub | `uefn-p4` (check-in `0xC000009C` / `0xc0000006` / packstore read is disk health; do not delete `.lore.backup`) |
@@ -673,8 +676,10 @@ uefn-mcp/
     uefn-editor-settings/     # local — editor_settings_* (registry, preview/apply/restore, INI patch rules)
     epic-valkyrie-mcp/        # hosted stub — get_skill('epic-valkyrie-mcp'); 42.30 Verse event fields to UMG
     uefn-verse-pitfalls/      # hosted stub — 42.30 ability compile breaks
-    uefn-level-scripting/     # hosted stub
-    uefn-scene-building/      # hosted stub — get_skill('uefn-scene-building'); children uefn-building, uefn-scene-graph-kits; 42.30 client OnReceive ignored and logged
+    uefn-level-scripting/     # hosted stub — 43.10 Day Sequence child uefn-day-sequence (alias day-sequence)
+    uefn-day-sequence/        # hosted stub — get_skill('uefn-day-sequence'); alias day-sequence; child of uefn-level-scripting
+    uefn-scene-building/      # hosted stub — get_skill('uefn-scene-building'); children uefn-building, uefn-scene-graph-kits, uefn-scene-graph-perception; 42.30 client OnReceive ignored and logged
+    uefn-scene-graph-perception/ # hosted stub — get_skill('uefn-scene-graph-perception'); child of uefn-scene-building
     UI/                       # hosted stub — get_skill('UI'); 42.30 Marketplace path move; children uefn-in-island-transactions, uefn-ui-artist
     uefn-ui-artist/           # hosted stub — get_skill('uefn-ui-artist'); alias ui-artist; child of UI
     uefn-characters/          # hosted stub — get_skill('uefn-characters'); aliases characters, uefn-character-artist, character-artist, custom-characters
@@ -699,6 +704,7 @@ uefn-mcp/
     uefn-vcol-items/          # hosted stub — get_skill('uefn-vcol-items'); CLIENT convert_mesh_to_vcol (optional windOnLeaves)
     uefn-itemization/         # hosted stub — get_skill('uefn-itemization'); playbook only
     uefn-inventory/           # hosted stub — get_skill('uefn-inventory'); 42.30 client OnReceive; playbook only
+    uefn-loot-pools/          # hosted stub — get_skill('uefn-loot-pools'); alias loot-pool; child of uefn-inventory
     uefn-custom-weapons/      # hosted stub — get_skill('uefn-custom-weapons'); held_item_template; playbook only
     uefn-verse-naming/        # hosted stub — get_skill('uefn-verse-naming')
     uefn-p4/                  # hosted stub — get_skill('uefn-p4')

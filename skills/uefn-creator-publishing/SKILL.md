@@ -13,4 +13,4 @@ Hosted tools ride on this same stdio process: `call_hosted_mcp` with `tool` `lis
 
 **Playbook only.** No CLIENT publish tool. Do not invent a release or compliance flow.
 
-**43.10:** experimental Enable Control Rigs in Verse may fail to launch. Experimental Perception and Loot Pool APIs cannot publish yet. `project_preflight` and doctor warn and do not block. Details: `get_skill('uefn-creator-publishing')` and `get_skill('uefn-epic-update-troubleshooting')`.
+**43.10:** experimental Enable Control Rigs in Verse may fail to launch. Experimental Perception (`get_skill('uefn-scene-graph-perception')`, child of `get_skill('uefn-scene-building')`) and Loot Pool (`get_skill('uefn-loot-pools')`, child of `get_skill('uefn-inventory')`) cannot publish yet. `project_preflight` and doctor warn and do not block. Details: `get_skill('uefn-creator-publishing')` and `get_skill('uefn-epic-update-troubleshooting')`.
