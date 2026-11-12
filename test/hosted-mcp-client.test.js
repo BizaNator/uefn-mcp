@@ -418,6 +418,143 @@ describe('hosted MCP remote client (VISL-128 / VISL-432)', () => {
     assert.equal(r.ok, false);
     assert.equal(r.status, 503);
   });
+
+  it('returns ok:false with the message when the hosted result is isError', async () => {
+    const text = JSON.stringify({ error: { code: 'tool_error', message: '8004: Internal server error' } });
+    const { fetchImpl } = mockStreamableMcp({
+      onCall: (body) => rpcResult(body.id, {
+        isError: true,
+        structuredContent: {},
+        content: [{ type: 'text', text }],
+      }),
+    });
+    const r = await callHostedMcp('get_skill', { id: 'uefn-welcome' }, {
+      url: 'https://verseisland.example/mcp',
+      key: 'uefn_sk_test',
+      fetchImpl,
+    });
+    assert.equal(r.ok, false);
+    assert.equal(r.remote, true);
+    assert.equal(r.error, '8004: Internal server error');
+    assert.equal(r.code, 'tool_error');
+    assert.match(r.hint, /retry this call once/i);
+    assert.equal(r.tool, 'get_skill');
+    assert.equal(r.requestedTool, 'get_skill');
+    assert.equal(r.url, 'https://verseisland.example/mcp');
+    assert.equal(r.authSource, 'key');
+    assert.deepEqual(r.result.structuredContent, {});
+    assert.equal(getHostedInvocationStats().lastOk, false);
+  });
+
+  it('returns ok:false when the first text block is JSON with an error object and isError is absent', async () => {
+    const text = JSON.stringify({ error: { code: 'tool_error', message: '8004: Internal server error' } });
+    const { fetchImpl } = mockStreamableMcp({
+      onCall: (body) => rpcResult(body.id, {
+        structuredContent: {},
+        content: [
+          { type: 'image', data: 'AAAA', mimeType: 'image/png' },
+          { type: 'text', text },
+        ],
+      }),
+    });
+    const r = await callHostedMcp('search_verse_api', { query: 'button' }, {
+      url: 'https://verseisland.example/mcp',
+      key: 'uefn_sk_test',
+      fetchImpl,
+    });
+    assert.equal(r.ok, false);
+    assert.equal(r.error, '8004: Internal server error');
+    assert.equal(r.code, 'tool_error');
+    assert.match(r.hint, /5xx/);
+    assert.match(r.hint, /once/);
+    assert.equal(r.tool, 'search_verse_api');
+    assert.equal(r.requestedTool, 'search_verse_api');
+    assert.equal(r.url, 'https://verseisland.example/mcp');
+    assert.equal(r.authSource, 'key');
+  });
+
+  it('uses plain isError text as the message and does not suggest a retry', async () => {
+    const { fetchImpl } = mockStreamableMcp({
+      onCall: (body) => rpcResult(body.id, {
+        isError: true,
+        structuredContent: {},
+        content: [{ type: 'text', text: 'Invalid arguments for tool compile_check: timeout: Too small' }],
+      }),
+    });
+    const r = await callHostedMcp('compile_check', { source: 'x' }, {
+      url: 'https://verseisland.example/mcp',
+      key: 'uefn_sk_test',
+      fetchImpl,
+    });
+    assert.equal(r.ok, false);
+    assert.equal(r.error, 'Invalid arguments for tool compile_check: timeout: Too small');
+    assert.equal(r.code, undefined);
+    assert.equal(r.hint, undefined);
+    assert.equal(r.tool, 'compile_check');
+    assert.equal(r.requestedTool, 'compile_check');
+    assert.equal(r.authSource, 'key');
+  });
+
+  it('leaves a normal hosted result ok:true, including a string error field', async () => {
+    const structured = { hits: [{ id: 'guide-1' }] };
+    const { fetchImpl } = mockStreamableMcp({
+      onCall: (body) => rpcResult(body.id, {
+        structuredContent: structured,
+        content: [{ type: 'text', text: JSON.stringify(structured) }],
+      }),
+    });
+    const okResult = await callHostedMcp('search_hosted_kb', { query: 'button' }, {
+      url: 'https://verseisland.example/mcp',
+      key: 'uefn_sk_test',
+      fetchImpl,
+    });
+    assert.equal(okResult.ok, true);
+    assert.equal(okResult.error, undefined);
+    assert.equal(okResult.code, undefined);
+    assert.equal(okResult.hint, undefined);
+    assert.deepEqual(okResult.result.structuredContent, structured);
+    assert.equal(okResult.result.content[0].text, JSON.stringify(structured));
+    assert.equal(okResult.tool, 'search_verse_kb');
+    assert.equal(okResult.requestedTool, 'search_hosted_kb');
+    assert.equal(okResult.url, 'https://verseisland.example/mcp');
+    assert.equal(okResult.authSource, 'key');
+
+    const stringError = mockStreamableMcp({
+      onCall: (body) => rpcResult(body.id, {
+        content: [{ type: 'text', text: JSON.stringify({ error: 'not-an-object', hits: [] }) }],
+      }),
+    });
+    const stillOk = await callHostedMcp('search_verse_api', { query: 'button' }, {
+      url: 'https://verseisland.example/mcp',
+      key: 'uefn_sk_test',
+      fetchImpl: stringError.fetchImpl,
+    });
+    assert.equal(stillOk.ok, true);
+    assert.equal(stillOk.result.content[0].text, JSON.stringify({ error: 'not-an-object', hits: [] }));
+  });
+
+  it('does not suggest a retry for a non-5xx JSON error object', async () => {
+    const text = JSON.stringify({ error: { code: 'rate_limited', message: 'Daily limit reached.' } });
+    const { fetchImpl } = mockStreamableMcp({
+      onCall: (body) => rpcResult(body.id, {
+        isError: false,
+        structuredContent: {},
+        content: [{ type: 'text', text }],
+      }),
+    });
+    const r = await callHostedMcp('compile_check', { source: 'x' }, {
+      url: 'https://verseisland.example/mcp',
+      key: 'uefn_sk_test',
+      fetchImpl,
+    });
+    assert.equal(r.ok, false);
+    assert.equal(r.error, 'Daily limit reached.');
+    assert.equal(r.code, 'rate_limited');
+    assert.equal(r.hint, undefined);
+    assert.equal(r.tool, 'compile_check');
+    assert.equal(r.url, 'https://verseisland.example/mcp');
+    assert.equal(r.authSource, 'key');
+  });
 });
 
 describe('in-process hosted invocation counters', () => {
