@@ -151,20 +151,29 @@ export function loadLedger(path) {
 }
 
 /**
- * Write the ledger, keeping every key it was read with. A read-only file (a revision-control
- * checkout) is opened with `p4 edit` when p4 is on PATH, else made writable; the returned note
- * says to check it in so every seat sees it.
+ * Write the ledger, keeping every key it was read with. An existing file is opened with `p4 edit`
+ * first when p4 is on PATH, also when it is already writable (an allwrite client or a cleared
+ * read-only bit), so a checked-in ledger is never changed without a checkout. A read-only file p4
+ * did not open is made writable. The note says to check it in so every seat sees it.
+ * UEFN_MODERATION_P4=0 skips p4.
  */
-export function saveLedger(ledger, ledgerFile, { spawn = spawnSync } = {}) {
+export function saveLedger(ledger, ledgerFile, { spawn = spawnSync, env = process.env } = {}) {
   mkdirSync(path.dirname(ledgerFile), { recursive: true });
   let note = '';
   if (existsSync(ledgerFile)) {
     const writable = () => { try { accessSync(ledgerFile, fsConstants.W_OK); return true; } catch { return false; } };
-    if (!writable()) {
-      try { spawn('p4', ['edit', ledgerFile], { timeout: 60_000, windowsHide: true }); } catch { /* no p4 */ }
-      if (!writable()) chmodSync(ledgerFile, statSync(ledgerFile).mode | 0o200);
-      note = `${path.basename(ledgerFile)} was read-only (revision control): it is now open/writable. Check it in so every seat sees it.`;
+    const wasWritable = writable();
+    let opened = false;
+    if (String(env?.UEFN_MODERATION_P4 ?? '').trim() !== '0') {
+      try {
+        const r = spawn('p4', ['edit', path.basename(ledgerFile)], { cwd: path.dirname(ledgerFile), timeout: 60_000, windowsHide: true, encoding: 'utf8' });
+        opened = /opened for edit/i.test(`${r?.stdout || ''}${r?.stderr || ''}`);
+      } catch { /* no p4 */ }
     }
+    if (!writable()) chmodSync(ledgerFile, statSync(ledgerFile).mode | 0o200);
+    const name = path.basename(ledgerFile);
+    if (opened) note = `${name} is open for edit in Perforce: check it in so every seat sees it.`;
+    else if (!wasWritable) note = `${name} was read-only (revision control): it is now writable. Check it in so every seat sees it.`;
   }
   writeFileSync(ledgerFile, JSON.stringify(ledger, null, 2) + '\n', 'utf8');
   return note;
@@ -383,6 +392,10 @@ export const LOG_MAX_AGE_DAYS = 14;
 export const BLIND_RE = /LogVKEditorModeration: .*project doc is not set.*no backend access/;
 const STAMP_RE = /^\[(\d{4})\.(\d\d)\.(\d\d)-(\d\d)\.(\d\d)\.(\d\d)/;
 const REJECT_WORDS = /reject|violat|moderat|sanction|not allowed|prohibited|denied|community rules/i;
+// Every upload Epic moderates (Upload to Private Version, Launch Memory Calculation, a session push) ends with:
+//   LogValkyrie: Module upload completed [<Project>](<module guid>)
+// The menu paths have no tool or Python API, so the log is the only record of them.
+export const UPLOAD_LINE_RE = /LogValkyrie: Module upload completed \[([^\]]*)\]\(([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\)/i;
 const escapeRe = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /** Asset path in a log line: the sanctions-page form, or the project's mount form (/<Project>/path). */
@@ -403,9 +416,12 @@ export function editorLogDir(env = process.env) {
 export function loadLogState(file) {
   try {
     const st = JSON.parse(readFileSync(file, 'utf8'));
-    return { offsets: {}, rejections: {}, unreviewed: {}, blind: null, ...st };
+    // A state written before uploads were recorded: read the logs again from the start once so
+    // uploads already in them count. Rejections and unreviewed lines are keyed, so a re-read adds nothing twice.
+    const backfill = !st.uploads;
+    return { offsets: {}, rejections: {}, unreviewed: {}, blind: null, ...st, uploads: st.uploads || {}, ...(backfill ? { offsets: {} } : {}) };
   } catch {
-    return { offsets: {}, rejections: {}, unreviewed: {}, blind: null };
+    return { offsets: {}, rejections: {}, unreviewed: {}, blind: null, uploads: {} };
   }
 }
 
@@ -419,9 +435,11 @@ function stampOf(line) {
   return m ? localIso(new Date(Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]))) : null;
 }
 
-/** ['blind'|'rejection'|'unreviewed'|null, asset rel (….uasset) or null]. mount = the project's content mount name. */
+/** ['blind'|'rejection'|'unreviewed'|'upload'|null, asset rel (….uasset) / [name, module] or null]. mount = the project's content mount name. */
 export function classifyLogLine(line, { mount = '' } = {}) {
   if (BLIND_RE.test(line)) return ['blind', null];
+  const up = UPLOAD_LINE_RE.exec(line);
+  if (up) return ['upload', [up[1], up[2].toLowerCase()]];
   const isMod = line.includes('LogVKEditorModeration');
   if (!isMod && !REJECT_WORDS.test(line)) return [null, null];
   const m = logAssetRe(mount).exec(line);
@@ -464,12 +482,19 @@ export function scanLogs(state, logsDir, { now = new Date(), mount = '' } = {}) 
         const complete = lastNl >= 0 ? buf.subarray(0, lastNl + 1) : Buffer.alloc(0);
         carry = Buffer.from(lastNl >= 0 ? buf.subarray(lastNl + 1) : buf);
         for (const raw of complete.toString('utf8').split(/\r?\n|\r/)) {
-          if (!raw.includes('Moderation') && !raw.includes('GameFeatures/') && !raw.includes('eject')) continue;
+          if (!raw.includes('Moderation') && !raw.includes('GameFeatures/') && !raw.includes('eject') && !raw.includes('Module upload completed')) continue;
           const line = raw.trim();
           const [kind, rel] = classifyLogLine(line, { mount });
           const when = stampOf(line) || localIso(now);
           if (kind === 'blind') {
             state.blind = { last_seen: when, log: name, line: line.slice(0, 300) };
+          } else if (kind === 'upload') {
+            const [project, module] = rel;
+            const u = (state.uploads ||= {})[module] ||= { project, count: 0, first: when, last: null };
+            u.project = project;
+            if (!u.last || time(when) > time(u.last)) { u.last = when; u.log = name; }
+            u.count += 1;
+            found.push(['upload', module, line]);
           } else if (kind === 'rejection') {
             const r = (state.rejections[rel] ||= { first: when, lines: [] });
             r.last = when;
@@ -506,6 +531,36 @@ export function logReasons(state, ledger) {
     if (!u.acked) reasons.push(`UNREVIEWED editor moderation message ${h} (${u.when}): ${String(u.line).slice(0, 200)} -- read it, sync the sanctions page, then moderation_gate action=ack_log hash=${h} note="...".`);
   }
   return reasons;
+}
+
+/**
+ * The latest recorded upload of this project: the ledger's module, else uploads whose project
+ * name is the island folder name. null when none is known.
+ */
+export function lastUpload(state, { module, island = '' } = {}) {
+  const ups = state?.uploads || {};
+  const name = island ? path.basename(island).toLowerCase() : '';
+  const mine = module ? [ups[String(module).toLowerCase()]].filter(Boolean)
+    : name ? Object.entries(ups).filter(([, u]) => String(u.project || '').toLowerCase() === name).map(([m, u]) => ({ module: m, ...u })) : [];
+  return mine.sort((a, b) => time(b.last) - time(a.last))[0] || null;
+}
+
+export function syncAfterUploadOptOut(env = process.env, ledger = {}) {
+  return OPT_OUT.has(String(env?.UEFN_MODERATION_SYNC_AFTER_UPLOAD ?? '').trim().toLowerCase()) || ledger?.require_sync_after_upload === false;
+}
+
+/**
+ * One check of the sanctions page per upload: the project was uploaded (editor log) after the
+ * last page sync, so the verdicts on that upload have not been read. An upload of any kind
+ * counts, including Upload to Private Version and Launch Memory Calculation from the editor menu.
+ */
+export function uploadReasons(state, ledger, { island = '', env = process.env } = {}) {
+  if (syncAfterUploadOptOut(env, ledger)) return [];
+  const u = lastUpload(state, { module: ledger?.module, island });
+  if (!u?.last) return [];
+  const synced = ledger?.last_page_sync;
+  if (synced && time(synced) >= time(u.last)) return [];
+  return [`This project was uploaded at ${u.last} (editor log: Module upload completed, ${u.count} recorded)${synced ? `, after the last sanctions-page sync at ${synced}` : ' and has no sanctions-page sync'}. Epic moderates every upload, private ones included: read ${SANCTIONS_PAGE} and run moderation_gate action=sync before the next upload.`];
 }
 
 /** Scan the editor logs into the shared state file. Returns { state, found, error? }. Never throws. */
@@ -548,7 +603,7 @@ export function guardUpload({ projectPath, env = process.env, now = new Date(), 
   const notes = [blindNote(scan.state), scan.error ? `Editor log scan failed: ${scan.error}` : ''].filter(Boolean);
   let reasons;
   if (!loc.file || !existsSync(loc.file)) {
-    reasons = logReasons(scan.state, {});
+    reasons = [...logReasons(scan.state, {}), ...uploadReasons(scan.state, {}, { island: loc.island, env })];
     if (!reasons.length && mode !== 'strict') {
       notes.unshift(`No moderation ledger yet. Epic moderates private uploads; after uploading, read ${SANCTIONS_PAGE} and run moderation_gate action=sync so a rejected asset is never uploaded again (skills/uefn-upload-moderation-gate).`);
       return { ok: true, note: notes.join(' ') };
@@ -557,7 +612,7 @@ export function guardUpload({ projectPath, env = process.env, now = new Date(), 
   } else {
     try {
       const ledger = loadLedger(loc.file);
-      reasons = [...logReasons(scan.state, ledger), ...checkLedger(ledger, { now, contentRoot: contentRootFor(ledger, loc.island) })];
+      reasons = [...logReasons(scan.state, ledger), ...uploadReasons(scan.state, ledger, { island: loc.island, env }), ...checkLedger(ledger, { now, contentRoot: contentRootFor(ledger, loc.island) })];
     } catch (err) {
       reasons = [`The moderation ledger at ${loc.file} could not be read (${err.message}).`];
     }
@@ -741,8 +796,8 @@ export async function moderationGate({ action, projectPath, page_text, page_path
       return { ok: true, acknowledged: hash, state_file: scan.file };
     }
     const ledger = ledgerFile && existsSync(ledgerFile) ? loadLedger(ledgerFile) : {};
-    const reasons = logReasons(scan.state, ledger);
-    return { ok: !reasons.length, verdict: reasons.length ? 'BLOCK' : 'PASS', logs: scan.dir, state_file: scan.file, found: scan.found.map(([kind, what, line]) => ({ kind, what, line: line.slice(0, 300) })), blind: scan.state.blind || null, reasons, ...(scan.error ? { scan_error: scan.error } : {}) };
+    const reasons = [...logReasons(scan.state, ledger), ...uploadReasons(scan.state, ledger, { island: loc.island, env })];
+    return { ok: !reasons.length, verdict: reasons.length ? 'BLOCK' : 'PASS', logs: scan.dir, last_upload: lastUpload(scan.state, { module: ledger.module, island: loc.island }), state_file: scan.file, found: scan.found.map(([kind, what, line]) => ({ kind, what, line: line.slice(0, 300) })), blind: scan.state.blind || null, reasons, ...(scan.error ? { scan_error: scan.error } : {}) };
   }
   if (!ledgerFile) return { ok: false, error: 'No project. Pass projectPath (island folder or .uefnproject) or set UEFN_PROJECT_PATH.' };
   const exists = existsSync(ledgerFile);

@@ -144,6 +144,7 @@ import { UnrealMcpClient } from './unreal-mcp-client.js';
 import { registerVerseGraphTools } from './verse-graph/tools.js';
 import { registerEditorSettingsTools } from './editor-settings/tools.js';
 import { blockedResult, epicTargetUploads, guardUpload, moderationGate, pythonUploads, UPLOADING_SESSION_ACTIONS } from './moderation-gate.js';
+import { guardUiInput, isCancelKey } from './upload-windows.js';
 import { editorProjectDir } from './project-identity.js';
 
 // Shared helper for the editor-automation tools: run a Python snippet in the
@@ -242,6 +243,13 @@ export function createUeFnMcpServer(options = {}) {
 function uploadGuard(tool) {
   const guard = guardUpload({ projectPath: process.env.UEFN_PROJECT_PATH || editorProjectDir() });
   return guard.ok ? { ok: true, note: guard.note } : { ok: false, result: blockedResult(guard, tool) };
+}
+
+// Upload to Private Version and Launch Memory Calculation are menu-only: refuse OS input into
+// their dialogs while the gate blocks (src/upload-windows.js). null = go ahead.
+function uiGuard(tool) {
+  const guard = guardUiInput({ projectPath: process.env.UEFN_PROJECT_PATH || editorProjectDir() });
+  return guard.ok ? null : blockedResult(guard, tool);
 }
 
 const server = new McpServer(
@@ -2130,7 +2138,7 @@ server.tool(
     button: z.enum(['left', 'right', 'middle']).optional().describe('Mouse button (default left)'),
     clicks: z.number().optional().describe('Number of clicks (default 1; 2 = double-click)'),
   },
-  async ({ x, y, shot, button, clicks }) => cuClick({ x, y, shot, button, clicks })
+  async ({ x, y, shot, button, clicks }) => uiGuard('cu_click') || cuClick({ x, y, shot, button, clicks })
 );
 
 // Tool: cu_move (MUTATING — OS mouse move, e.g. to reveal hover state)
@@ -2154,7 +2162,7 @@ server.tool(
     text: z.string().describe('Text to type into the focused field'),
     interval: z.number().optional().describe('Seconds between keystrokes (default 0)'),
   },
-  async ({ text, interval }) => cuType({ text, interval })
+  async ({ text, interval }) => uiGuard('cu_type') || cuType({ text, interval })
 );
 
 // Tool: cu_key (MUTATING — single key press)
@@ -2164,7 +2172,7 @@ server.tool(
   {
     name: z.string().describe('Key name, e.g. "enter", "esc", "tab", "delete", "f5", or a single character'),
   },
-  async ({ name }) => cuKey({ name })
+  async ({ name }) => (isCancelKey(name) ? null : uiGuard('cu_key')) || cuKey({ name })
 );
 
 // Tool: cu_hotkey (MUTATING — key combo)
@@ -2174,7 +2182,7 @@ server.tool(
   {
     keys: z.array(z.string()).min(1).describe('Ordered keys to chord, e.g. ["ctrl","shift","s"]'),
   },
-  async ({ keys }) => cuHotkey({ keys })
+  async ({ keys }) => uiGuard('cu_hotkey') || cuHotkey({ keys })
 );
 
 // Tool: session_control (MUTATING — session/playtest lifecycle via editor hotkeys)
