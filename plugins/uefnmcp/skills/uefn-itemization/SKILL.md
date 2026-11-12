@@ -18,3 +18,5 @@ Siblings: `get_skill('uefn-inventory')` (root/Fort hotbars / OnReceive), `get_sk
 Paid consumable recovery across full server termination (forum 2845808; no receipt, idempotency key, or atomic consume-and-persist API; do not invent one): `get_skill('UI')` (hosted `uefn-ui`) and `get_skill('uefn-multiplayer-state')`.
 
 Not `uefn-vcol-items` — that is MASK vertex-color CreativeProp convert.
+
+**43.10:** experimental Loot Pool API stays `get_skill('uefn-inventory')` (cannot publish yet).

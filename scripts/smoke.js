@@ -118,6 +118,8 @@ const EXPECTED_TOOLS = [
   'set_actor_properties',
   'duplicate_actor',
   'set_actor_folder',
+  'snapshot_outliner_folders',
+  'restore_outliner_folders',
   'inspect_verse_editable_reference',
   'bind_verse_editable_reference',
   'bind_verse_editable_reference_array',

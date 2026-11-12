@@ -7,6 +7,7 @@ import { createHash } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { boundPreflightPath } from './editor-instance-binding.js';
+import { scanExperimentalRelease } from './experimental-release-warnings.js';
 
 const execute = promisify(execFile);
 const extensions = new Set(['.verse', '.uasset', '.umap', '.uefnproject', '.uplugin']);
@@ -140,8 +141,15 @@ export async function projectPreflight(
   const mismatches = fileResults.some(f => f.expectedMatch === false || ['missing', 'refused'].includes(f.state))
     || git.expectedMatch === false || p4.files.some(f => f.expectedMatch === false || f.deletedAtHead)
     || referenceResults.some(r => r.state === 'missing' || r.deletedAtHead);
+  let experimental = { ok: true, blocks: false, warnings: [], filesScanned: 0, truncated: false };
+  try {
+    experimental = await scanExperimentalRelease(root);
+  } catch {
+    experimental = { ok: true, blocks: false, warnings: [], filesScanned: 0, truncated: false, skipped: 'scan_failed' };
+  }
   return { schemaVersion: 'uefn.project-preflight.v1', ok: !mismatches, checkedAt, projectPath: root,
+    warnings: experimental.warnings, experimentalRelease: { blocks: false, filesScanned: experimental.filesScanned, truncated: experimental.truncated, ...(experimental.skipped ? { skipped: experimental.skipped } : {}) },
     scope: 'explicit_files_and_supplied_references', files: fileResults, git, p4, references: referenceResults,
     nativeReferences, buildEvidence: evidence, nativeBuild: 'not_run', runtimeAcceptance: 'not_witnessed',
-    note: 'ok means no observed mismatch in the requested scope. Unavailable checks and caller-supplied build receipts do not establish native build, validation or runtime acceptance.' };
+    note: 'ok means no observed mismatch in the requested scope. Unavailable checks and caller-supplied build receipts do not establish native build, validation or runtime acceptance. warnings do not change ok.' };
 }

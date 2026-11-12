@@ -1,6 +1,6 @@
 ---
 name: uefn-level-scripting
-description: Edit a UEFN level from Python through the uefn-mcp relay — place devices, move actor clusters, wire Verse @editable references, and verify the changes actually reached disk. Use whenever changing actors programmatically instead of by hand in the editor, and especially before trusting that a save succeeded.
+description: Edit a UEFN level from Python through the uefn-mcp relay — place devices, move actor clusters, wire Verse @editable references, and verify the changes actually reached disk. Use whenever changing actors programmatically instead of by hand in the editor, and especially before trusting that a save succeeded. 43.10 Day Sequence device Verse API stays on this skill.
 ---
 
 # Scripting level edits in UEFN
@@ -20,3 +20,7 @@ Object-typed `@editable` writes stay on this client: `bind_verse_editable_refere
 **Known issue (no ticket yet):** Movement Modulator **Apply Impulse** still plays VFX/SFX with *Show Movement Effects On Players* off. Details: `get_skill('uefn-level-scripting')`.
 
 Scripted dialogue trees stay the Conversation device section of this skill. LLM persona conversations (persona_component, Persona Modifier) → `get_skill('uefn-npc-personas')`, child of `get_skill('uefn-characters')`.
+
+**Known issue (FORT-1190867, Unconfirmed):** in 43.00 the World Outliner can drop actors to the root folder with no error. CLIENT `snapshot_outliner_folders` / `restore_outliner_folders` (scene; `dryRun` defaults true; one undo; does not create, delete, or save). Full guidance is the hosted outliner folder-loss guidance via `get_skill('uefn-level-scripting')` and `get_skill('uefn-editor-production-pitfalls')` (alias `outliner-folders`).
+
+**43.10:** Day Sequence device Verse API (`Enable`, `Disable`, `IsEnabled`, `FadeIn`, `FadeOut`, and the day/night, sky, fog, and sunlight fields) stays `get_skill('uefn-level-scripting')`. Confirm names with `search_digest` / `get_symbol`.
