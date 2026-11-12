@@ -33,7 +33,7 @@
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { accessSync, chmodSync, closeSync, constants as fsConstants, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, statSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { homedir, hostname } from 'node:os';
 import path from 'node:path';
 import { stripPythonLiterals } from './python-scripting.js';
 import { listStagedModules, pickStagedModule, projectContentRoots } from './verse-file-budget.js';
@@ -611,7 +611,34 @@ export function uploadReasons(state, ledger, { island = '', env = process.env } 
   return [`This project was uploaded at ${u.last} (editor log: Module upload completed, ${u.count} recorded)${synced ? `, after the last sanctions-page sync at ${synced}` : ' and has no sanctions-page sync'}. Epic moderates every upload, private ones included: read ${SANCTIONS_PAGE} and run moderation_gate action=sync before the next upload.`];
 }
 
-/** Scan the editor logs into the shared state file. Returns { state, found, error? }. Never throws. */
+export const STOP_TEXT = 'STOP: tell the humans and the other agents on this project now (your team channel), stop every upload that creates a private code (Upload to Private Version, Launch Memory Calculation, Launch Session, Push Changes) on every seat, and fix the moderation issue before anything else.';
+
+/**
+ * Alert once per NEW moderation line (each log line is read once, so each fires once). The text
+ * goes to the agent in the result, and to UEFN_MODERATION_NOTIFY_CMD when set: a shell command
+ * that gets JSON { text, items, island, host } on stdin, e.g. a script that posts to the team
+ * channel with the seat's own credential. Never throws.
+ */
+export function notifyNewFindings(found, { env = process.env, island = '', spawn = spawnSync } = {}) {
+  const items = (found || []).filter(([kind]) => kind === 'rejection' || kind === 'unreviewed')
+    .map(([kind, what, line]) => ({ kind, what, line: String(line || '').slice(0, 300) }));
+  if (!items.length) return null;
+  const host = hostname();
+  const project = island ? path.basename(island) : 'the UEFN project';
+  const named = items.map((i) => (i.kind === 'rejection' ? i.what : `unreviewed message ${i.what}`)).join(', ');
+  const text = `MODERATION ALERT (${project}, ${host}): Epic moderation result in the editor log: ${named}. ${STOP_TEXT}`;
+  const cmd = String(env?.UEFN_MODERATION_NOTIFY_CMD || '').trim();
+  if (!cmd) return { text, items, sent: false, note: 'UEFN_MODERATION_NOTIFY_CMD is not set: post this alert to the team yourself.' };
+  try {
+    const r = spawn(cmd, { shell: true, input: JSON.stringify({ text, items, island, host }), encoding: 'utf8', timeout: 30_000, windowsHide: true });
+    const ok = r?.status === 0;
+    return { text, items, sent: ok, ...(ok ? {} : { note: `UEFN_MODERATION_NOTIFY_CMD failed (${r?.error?.message || `exit ${r?.status}`}): post this alert to the team yourself. ${String(r?.stderr || '').slice(0, 200)}` }) };
+  } catch (err) {
+    return { text, items, sent: false, note: `UEFN_MODERATION_NOTIFY_CMD failed (${err.message}): post this alert to the team yourself.` };
+  }
+}
+
+/** Scan the editor logs into the shared state file. Returns { state, found, alert, error? }. Never throws. */
 export function runLogScan({ env = process.env, now = new Date(), island = '' } = {}) {
   const file = logStatePath(env);
   const state = loadLogState(file);
@@ -619,7 +646,8 @@ export function runLogScan({ env = process.env, now = new Date(), island = '' } 
   try {
     const found = dir ? scanLogs(state, dir, { now, mount: island ? path.basename(island) : '' }) : [];
     saveLogState(state, file);
-    return { state, found, file, dir };
+    const alert = notifyNewFindings(found, { env, island });
+    return { state, found, file, dir, alert };
   } catch (err) {
     return { state, found: [], file, dir, error: err.message };
   }
@@ -672,11 +700,14 @@ export function guardUpload({ projectPath, env = process.env, now = new Date(), 
     }
   }
   if (!reasons.length) return notes.length ? { ok: true, note: notes.join(' ') } : { ok: true };
+  const fromLog = logReasons(scan.state, {}).length > 0;
+  if (scan.alert) notes.unshift(scan.alert.sent ? 'The team was alerted (UEFN_MODERATION_NOTIFY_CMD).' : scan.alert.note);
   return {
     ok: false,
     code: 'moderation_gate',
-    error: 'Upload blocked by moderation_gate. Each upload that still contains an asset Epic rejected logs another sanction, and repeated sanctions can suspend publishing even for an unpublished project. ' + reasons.join(' ') + (notes.length ? ' ' + notes.join(' ') : ''),
+    error: (fromLog ? `${STOP_TEXT} ` : '') + 'Upload blocked by moderation_gate. Each upload that still contains an asset Epic rejected logs another sanction, and repeated sanctions can suspend publishing even for an unpublished project. ' + reasons.join(' ') + (notes.length ? ' ' + notes.join(' ') : ''),
     reasons,
+    ...(scan.alert ? { alert: scan.alert } : {}),
   };
 }
 
@@ -851,7 +882,7 @@ export async function moderationGate({ action, projectPath, page_text, page_path
     }
     const ledger = ledgerFile && existsSync(ledgerFile) ? loadLedger(ledgerFile) : {};
     const reasons = [...logReasons(scan.state, ledger), ...uploadReasons(scan.state, ledger, { island: loc.island, env })];
-    return { ok: !reasons.length, verdict: reasons.length ? 'BLOCK' : 'PASS', logs: scan.dir, last_upload: lastUpload(scan.state, { module: ledger.module, island: loc.island }), state_file: scan.file, found: scan.found.map(([kind, what, line]) => ({ kind, what, line: line.slice(0, 300) })), blind: scan.state.blind || null, reasons, ...(scan.error ? { scan_error: scan.error } : {}) };
+    return { ok: !reasons.length, verdict: reasons.length ? 'BLOCK' : 'PASS', ...(scan.alert ? { alert: scan.alert } : {}), ...(reasons.length && logReasons(scan.state, {}).length ? { stop: STOP_TEXT } : {}), logs: scan.dir, last_upload: lastUpload(scan.state, { module: ledger.module, island: loc.island }), state_file: scan.file, found: scan.found.map(([kind, what, line]) => ({ kind, what, line: line.slice(0, 300) })), blind: scan.state.blind || null, reasons, ...(scan.error ? { scan_error: scan.error } : {}) };
   }
   if (!ledgerFile) return { ok: false, error: 'No project. Pass projectPath (island folder or .uefnproject) or set UEFN_PROJECT_PATH.' };
   const exists = existsSync(ledgerFile);

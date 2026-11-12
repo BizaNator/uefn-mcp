@@ -98,6 +98,35 @@ describe('editor log: uploads and moderation results', () => {
   });
 });
 
+describe('moderation alert', () => {
+  it('a new moderation line alerts once through UEFN_MODERATION_NOTIFY_CMD and the block says STOP', () => {
+    const f = fixture({ logLines: [REJECT] });
+    const out = join(f.root, 'alerts.jsonl');
+    const cmd = `node -e "const f=require('fs');f.appendFileSync(process.argv[1],f.readFileSync(0,'utf8')+String.fromCharCode(10))" "${out}"`;
+    const env = { ...f.env, UEFN_MODERATION_NOTIFY_CMD: cmd };
+    const g = gate.guardUpload({ projectPath: f.island, env, now: NOW, log: () => {} });
+    assert.equal(g.ok, false);
+    assert.match(g.error, /^STOP: tell the humans and the other agents/);
+    assert.equal(g.alert.sent, true, JSON.stringify(g.alert));
+    const sent = readFileSync(out, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+    assert.equal(sent.length, 1);
+    assert.match(sent[0].text, /MODERATION ALERT \(Island, .*Tex\/T_Ads\.uasset.*STOP/);
+    assert.equal(sent[0].items[0].kind, 'rejection');
+    const again = gate.guardUpload({ projectPath: f.island, env, now: NOW, log: () => {} });
+    assert.equal(again.ok, false);
+    assert.equal(again.alert, undefined, 'each log line alerts once');
+    assert.equal(readFileSync(out, 'utf8').trim().split('\n').length, 1);
+  });
+
+  it('without a notify command the agent is told to post the alert itself; uploads alone never alert', () => {
+    const f = fixture({ logLines: [REJECT] });
+    const g = gate.guardUpload({ projectPath: f.island, env: f.env, now: NOW, log: () => {} });
+    assert.equal(g.alert.sent, false);
+    assert.match(g.error, /post this alert to the team yourself/);
+    assert.equal(gate.notifyNewFindings([['upload', MOD, UPLOAD]], { env: f.env }), null);
+  });
+});
+
 describe('saveLedger and revision control', () => {
   it('opens an already-writable ledger with p4 edit before writing', () => {
     const f = fixture({ ledger: ledgerAt(null) });

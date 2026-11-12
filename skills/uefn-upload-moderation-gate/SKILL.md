@@ -17,6 +17,12 @@ description: Stop re-uploading a UEFN project while Epic moderation has rejected
 - `Skipping main project ... project doc is not set (no backend access)` means this editor cannot see moderation results. It is reported and does not block. Its own log cannot catch a rejection of an upload made from it, so the ledger (an owner page sync, or a resolve recorded on another seat) is the other source.
 - `action=scan_logs` runs only the scan.
 
+**When a moderation result appears** (a popup or notification in the editor, or a `LogVKEditorModeration` line), the agent does this first, before any other work:
+1. Tell the humans and the other agents on this project at once (team channel, and the human in this session). Each new log line triggers `UEFN_MODERATION_NOTIFY_CMD` once, if set: a shell command that gets JSON `{ text, items, island, host }` on stdin, for example a script that posts to the team channel with the seat's own credential. Without it, the BLOCK result says to post the alert yourself.
+2. Stop every upload that creates a private code on every seat: Upload to Private Version, Launch Memory Calculation, Launch Session, Push Changes. The gate already refuses them from this machine. Other machines only stop when told, because their own logs may not show the result.
+3. Fix the asset (the pixels, not the name), then `resolve` it, check in the ledger, and tell the team it is clear.
+A BLOCK caused by the log starts with that STOP text.
+
 BLOCK also when a ledger rejection is open, or a fixed asset or its `renamed_to` is back to the rejected bytes. With no ledger, uploads pass unless the log blocks. A stale or never-synced page sync is a note, not a block. The owner can make it blocking with ledger `"require_page_sync": true` or `UEFN_MODERATION_GATE=strict`; strict also blocks with no ledger. `UEFN_MODERATION_GATE=0` (`false`, `off`, `no`) disables the gate and writes `UEFN_MODERATION_GATE=0` to stderr on every check.
 
 Every upload is recorded from the log: `LogValkyrie: Module upload completed [<Project>](<module>)` ends Upload to Private Version (the private playtest code), Launch Memory Calculation and a session push alike (`scan_logs` shows `last_upload`). An owner seat can opt in to one page sync per upload (ledger `"require_sync_after_upload": true` or `UEFN_MODERATION_SYNC_AFTER_UPLOAD=1`). It is off by default because other seats could never clear it. A state file written before uploads were recorded is read again from the start once.
