@@ -32,4 +32,4 @@ Ledger location: `UEFN_MODERATION_LEDGER` (absolute, or relative to the island),
 
 Enforced before editor I/O: `session_control` `launch_session`, `push_changes`, and `refresh_session`; `push_verse_changes` with `verseOnly=false`; `run_editor_python` and `call_epic_mcp` that call `StartSession`, `PushChanges`, `LaunchSession`, `UploadPrivateVersion`, `CreatePrivateVersion`, or `LaunchMemoryCalculation` (a dotted tool name or an `execute_tool` / `call_tool` argument counts; a comment or an unrelated quoted word does not). Menu uploads are covered by the log record and the dialog guard above. A click by a human is not, so after one, sync the page before the next agent upload.
 
-Full playbook: `get_skill('uefn-upload-moderation-gate')`. That hosted id is a standalone skill. Aliases: `moderation-gate`, `moderation_gate`.
+Full playbook: `get_skill('uefn-upload-moderation-gate')`. That id is a standalone hosted skill, child of `uefn-creator-publishing`. Aliases: `moderation-gate`, `moderation_gate`, `moderation-gate-log-scan`.

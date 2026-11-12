@@ -370,7 +370,7 @@ uefn-npc-personas,
 uefn-scene-graph-vehicles, uefn-geometry-bake-and-prune, uefn-ai-crew-production,
 uefn-tag-driven-gameplay, uefn-scene-graph-props, uefn-editor-production-pitfalls,
 uefn-ai-generated-heads,
-uefn-creator-publishing, uefn-python-scripting). Local install
+uefn-creator-publishing, uefn-upload-moderation-gate, uefn-python-scripting). Local install
 skills stay in this checkout (uefn-mcp-setup, uefn-digest-search,
 uefn-extend-tools). Do not invent parallel flows.
 Project name: never type one and never use your client name (uefn-mcp, a chat
@@ -429,7 +429,7 @@ inventing Python:
 - Before an editor crash, a save that strips devices, a dirty-package trap, or a launch stall (hosted aliases editor-pitfalls, production-pitfalls) → get_skill('uefn-editor-production-pitfalls'). World Outliner folder loss (FORT-1190867, Unconfirmed; alias outliner-folders) → enable_toolset('scene') then snapshot_outliner_folders / restore_outliner_folders. Full guidance is the hosted outliner folder-loss guidance via get_skill('uefn-level-scripting') and get_skill('uefn-editor-production-pitfalls'). Modals stay get_editor_dialogs / dismiss_editor_dialog.
 - Before generating or accepting an AI image-to-3D head for a fictional or stylized character (hosted aliases ai-heads, generated-heads) → get_skill('uefn-ai-generated-heads'). Real-person likeness is out of scope. Import stays get_skill('uefn-characters').
 - Before selling for V-Bucks or an offer lifecycle (V-Bucks offers, entitlement offers, offer validation, sandbox vs live, refunds/compliance; hosted aliases island-purchases, offer-validation, vbucks) → get_skill('uefn-in-island-transactions'), child of get_skill('UI'). Alias in-island-transactions (FORT-1181959) stays get_skill('uefn-epic-update-troubleshooting').
-- Before publishing an island (Creator Portal private version through release, IARC, media specs, or tags; hosted aliases creator-portal, publish-island, iarc) → get_skill('uefn-creator-publishing'), child of get_skill('uefn-production-workflow'). No CLIENT publish or upload tool.
+- Before publishing an island (Creator Portal private version through release, IARC, media specs, or tags; hosted aliases creator-portal, publish-island, iarc) → get_skill('uefn-creator-publishing'), child of get_skill('uefn-production-workflow'). Upload moderation is the child get_skill('uefn-upload-moderation-gate'). No CLIENT publish or upload tool.
 - Before inventing Verse identifiers → get_skill('uefn-verse-naming').
 - Before writing Verse that touches player state, before a paid consumable that
   must survive full server termination (no receipt, idempotency key, or atomic
@@ -520,7 +520,7 @@ inventing Python:
   and at least daily while uploading, read the Epic sanctions page in the
   browser and run action=sync. Epic moderates private uploads and each
   re-upload of a rejected asset logs another sanction. Playbook:
-  get_skill('uefn-upload-moderation-gate').
+  get_skill('uefn-upload-moderation-gate') (standalone hosted skill, child of uefn-creator-publishing).
 - To publish a picture of the level → enable_toolset('scene') then
   share_screenshot (viewport, or a local .png/.jpg/.jpeg/.webp), or
   take_screenshot share=true. Always set title, a one-line description, and

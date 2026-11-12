@@ -1,11 +1,11 @@
 ---
 name: uefn-creator-publishing
-description: Publish this island from Creator Portal — private version through release, IARC, media specs, and tags. Hosted aliases creator-portal, publish-island, iarc. Child of uefn-production-workflow. Pointer to the hosted playbook. No CLIENT publish or upload tool. 43.10: Enable Control Rigs in Verse may fail to launch; experimental Perception and Loot Pool cannot publish yet.
+description: Publish this island from Creator Portal — private version through release, IARC, media specs, and tags. Hosted aliases creator-portal, publish-island, iarc. Child of uefn-production-workflow. Child skill: uefn-upload-moderation-gate. Pointer to the hosted playbook. No CLIENT publish or upload tool. 43.10: Enable Control Rigs in Verse may fail to launch; experimental Perception and Loot Pool cannot publish yet.
 ---
 
 # Creator publishing
 
-**When to use:** "publish this island", or before a Creator Portal private version through release, IARC, media specs, or tags. Hosted aliases `creator-portal`, `publish-island`, `iarc`. Child of `get_skill('uefn-production-workflow')`.
+**When to use:** "publish this island", or before a Creator Portal private version through release, IARC, media specs, or tags. Hosted aliases `creator-portal`, `publish-island`, `iarc`. Child of `get_skill('uefn-production-workflow')`. Upload moderation is the child `get_skill('uefn-upload-moderation-gate')`.
 
 Call hosted MCP tools `list_skills` / `get_skill('uefn-creator-publishing')` for the full playbook. Do not invent parallel flows.
 
