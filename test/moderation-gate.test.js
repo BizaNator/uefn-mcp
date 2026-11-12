@@ -9,6 +9,7 @@ import { join, win32 } from 'node:path';
 const ISOLATED = mkdtempSync(join(tmpdir(), 'modgate-iso-'));
 process.env.UEFN_MODERATION_LOG_STATE = join(ISOLATED, 'log_state.json');
 process.env.UEFN_LOG_DIR = join(ISOLATED, 'Logs');
+process.env.UEFN_MODERATION_P4 = '0'; // never run the real p4 from a test
 
 const {
   parseSanctionsPage, parsePageDate, checkLedger, guardUpload, moderationGate, pythonUploads, epicTargetUploads,
