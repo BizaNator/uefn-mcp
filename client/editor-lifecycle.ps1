@@ -18,8 +18,13 @@ function Resolve-LifecycleProject([string]$ProjectPath,[string]$EditorExe) {
   $plugins=@()
   foreach ($plugin in @($data.plugins)) {
     if ($plugin.name -notmatch '^[A-Za-z0-9_-]+$') { throw 'Project plugin name is missing or unsupported' }
-    $descriptor=Join-Path $root ("Plugins/{0}/{0}.uplugin" -f $plugin.name)
-    if (Test-Path -LiteralPath $descriptor -PathType Leaf) { $plugins+=@{name=[string]$plugin.name;path=(Get-Item -LiteralPath $descriptor).DirectoryName} }
+    # UEFN 43.10+ projects are flat (<root>/<name>.uplugin, plugins[].bIsRoot=true); older ones nest under Plugins/<name>/.
+    $flat=Join-Path $root ("{0}.uplugin" -f $plugin.name)
+    $nested=Join-Path $root ("Plugins/{0}/{0}.uplugin" -f $plugin.name)
+    $candidates=if ($plugin.bIsRoot -eq $true) { @($flat,$nested) } else { @($nested,$flat) }
+    foreach ($descriptor in $candidates) {
+      if (Test-Path -LiteralPath $descriptor -PathType Leaf) { $plugins+=@{name=[string]$plugin.name;path=(Get-Item -LiteralPath $descriptor).DirectoryName}; break }
+    }
   }
   if ($plugins.Count -eq 0) { throw 'No referenced project-local plugin descriptor found; cannot verify project identity' }
   return @{file=$item.FullName;root=$root;exe=$exe.FullName;plugins=$plugins}

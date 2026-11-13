@@ -88,6 +88,19 @@ try {
   Reset-Case; Write-Approval; $script:CensusDelayAt=7; $r=Run-Case; Check (-not $r.ok -and $r.uncertain -and $r.error -match 'deadline') 'late final readiness census claimed success'; $count++
   Reset-Case; Write-Approval; $script:NewProcessTicks='999'; $r=Run-Case; Check (-not $r.ok -and $r.uncertain -and $script:RelayCalls -eq 1 -and $script:EnableCalls -eq 0) 'reused launch PID adopted a foreign process'; $count++
   Reset-Case; Write-Approval 'close'; $script:CensusDelayAt=4; $r=Run-Case 'close'; Check (-not $r.ok -and $r.uncertain -and $r.closed -and $script:StartCalls -eq 0 -and $r.error -match 'deadline') 'late close readback claimed success'; $count++
+  # Flat UEFN 43.10 layout: <root>/<name>.uplugin beside the .uefnproject, no Plugins/ dir.
+  $flatRoot=Join-Path $script:Fixture 'flat'
+  [IO.Directory]::CreateDirectory((Join-Path $flatRoot 'Content/Python')) | Out-Null
+  foreach ($name in @('init_unreal.py','uefn_pyrelay.py')) { [IO.File]::WriteAllText((Join-Path $flatRoot "Content/Python/$name"),'fixture') }
+  $flatProject=Join-Path $flatRoot 'Flat.uefnproject'
+  [IO.File]::WriteAllText($flatProject,'{"dataSets":{"experimental":{"pythonExperimental":{"bEnablePythonForProject":true}}},"plugins":[{"name":"afbaac97-2bf2-4b5a-b9fe-7c4febe6b39f","bIsRoot":true}]}')
+  $failure=''; try { $null=Resolve-LifecycleProject $flatProject $editor } catch { $failure=$_.Exception.Message }
+  Check ($failure -match 'plugin descriptor') "flat project without descriptor was not refused: $failure"; $count++
+  [IO.File]::WriteAllText((Join-Path $flatRoot 'afbaac97-2bf2-4b5a-b9fe-7c4febe6b39f.uplugin'),'{}')
+  $resolved=Resolve-LifecycleProject $flatProject $editor
+  Check (@($resolved.plugins).Count -eq 1 -and $resolved.plugins[0].name -ceq 'afbaac97-2bf2-4b5a-b9fe-7c4febe6b39f' -and $resolved.plugins[0].path -eq (Get-Item -LiteralPath $flatRoot).FullName) "flat project plugin not resolved: $($resolved|ConvertTo-Json -Compress -Depth 4)"; $count++
+  $nestedResolved=Resolve-LifecycleProject $project $editor
+  Check (@($nestedResolved.plugins).Count -eq 1 -and $nestedResolved.plugins[0].path -eq (Get-Item -LiteralPath (Join-Path $script:Fixture 'Plugins/Project')).FullName) 'nested project plugin regressed'; $count++
   # Guard any unexpected I/O in path-rejection tests, including on Windows runners.
   function Get-Item { throw 'fixture path I/O sentinel; remote files must never be touched' }
   try {
