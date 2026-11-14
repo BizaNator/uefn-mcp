@@ -106,6 +106,8 @@ describe('VISL-450 toolset catalog', () => {
     assert.ok(TOOLSETS.find((t) => t.id === 'performance').hosted_skills.includes('uefn-geometry-bake-and-prune'));
     assert.match(skeletal.when_to_use, /get_skill\('uefn-characters'\)/);
     assert.ok(TOOLSETS.find((t) => t.id === 'ui').hosted_skills.includes('uefn-ui-artist'));
+    assert.ok(TOOLSETS.find((t) => t.id === 'ui').hosted_skills.includes('uefn-umg-ui'));
+    assert.ok(hosted.hosted_skills.includes('uefn-umg-ui'));
     assert.ok(TOOLSETS.find((t) => t.id === 'ui').hosted_skills.includes('uefn-in-island-transactions'));
     assert.ok(TOOLSETS.find((t) => t.id === 'ui').hosted_skills.includes('uefn-inventory'));
     assert.ok(TOOLSETS.find((t) => t.id === 'scene').hosted_skills.includes('uefn-itemization'));

@@ -215,7 +215,7 @@ export const TOOLSETS = Object.freeze([
     id: 'ui',
     title: 'Editor chrome / Verse UI / computer-use',
     when_to_use:
-      "Slate Details panel, menus, UMG, or anything with no API path. Verse UI patterns are hosted get_skill(UI) — LOOKUP ORDER stays hosted-first for how-to. Controller-first menus, HUD, prompts, and overlays: get_skill('uefn-ui-artist'). Sell for V-Bucks / offer lifecycle: get_skill('uefn-in-island-transactions'). Editor and session failure triage: get_skill('uefn-editor-production-pitfalls'). Modals stay get_editor_dialogs.",
+      "Slate Details panel, menus, UMG, or anything with no API path. Verse UI patterns are hosted get_skill(UI) — LOOKUP ORDER stays hosted-first for how-to. Widget Blueprints and Verse fields: get_skill('uefn-umg-ui'). Controller-first menus, HUD, prompts, and overlays: get_skill('uefn-ui-artist'). Sell for V-Bucks / offer lifecycle: get_skill('uefn-in-island-transactions'). Editor and session failure triage: get_skill('uefn-editor-production-pitfalls'). Modals stay get_editor_dialogs.",
     tools: [
       'cu_screenshot',
       'cu_click',
@@ -231,7 +231,7 @@ export const TOOLSETS = Object.freeze([
       'capture_device_details_panel',
     ],
     already_in_core: [],
-    hosted_skills: ['UI', 'uefn-ui-artist', 'uefn-in-island-transactions', 'uefn-inventory', 'uefn-loot-pools', 'uefn-itemization', 'uefn-editor-dialogs', 'uefn-editor-production-pitfalls'],
+    hosted_skills: ['UI', 'uefn-umg-ui', 'uefn-ui-artist', 'uefn-in-island-transactions', 'uefn-inventory', 'uefn-loot-pools', 'uefn-itemization', 'uefn-editor-dialogs', 'uefn-editor-production-pitfalls'],
     hosted_tools: ['list_skills', 'get_skill'],
     notes: 'cu_* drive the desktop CU bridge (:8766), not the in-editor Python relay. get_editor_dialogs / dismiss_editor_dialog list and answer editor modals without the game thread (skill uefn-editor-dialogs).',
     always_on: false,
@@ -272,6 +272,7 @@ export const TOOLSETS = Object.freeze([
       'uefn-scene-graph-kits',
       'uefn-scene-graph-perception',
       'UI',
+      'uefn-umg-ui',
       'uefn-ui-artist',
       'uefn-characters',
       'uefn-character-import',

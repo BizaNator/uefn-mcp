@@ -9,6 +9,8 @@ description: Use when designing, building, debugging, or handing off controller-
 
 **What it does not do:** the three UI systems, canvas positioning, Marketplace paths, text chat, touch-layout overrides, and paid consumables stay `get_skill('UI')`. Saved-contract readback and offline receipt audit stay in `skills/uefn-ui-native-authoring`. No CLIENT tool. Gameplay values, shaders, what to show, and audio stay with their owners.
 
+Creating or editing a Widget Blueprint or the Verse that drives it → `get_skill('uefn-umg-ui')` (Widget Blueprint first; Verse fields carry data).
+
 Call hosted MCP tools `list_skills` / `get_skill('uefn-ui-artist')` for the full playbook. Do not invent parallel flows.
 
 Hosted tools ride on this same stdio process: `call_hosted_mcp` with `tool` `list_skills` or `get_skill` (same OAuth surface as `search_hosted_kb`). Do not add a second `mcpServers` entry for uefnmcp.com.
