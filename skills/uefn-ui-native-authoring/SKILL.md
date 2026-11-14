@@ -1,6 +1,6 @@
 ---
 name: uefn-ui-native-authoring
-description: Author and diagnose UEFN native WBP UI through the existing uefn-mcp client, using scoped saved asset readback and offline MVVM receipt inspection. Use for Verse field conversions, material brushes, native action glyphs, retained async operations, and differences between screen and Scene Graph UI. Contains a standalone receipt audit script; does not replace the hosted UI playbook.
+description: Author and diagnose UEFN native WBP UI through the existing uefn-mcp client, using scoped saved asset readback and offline MVVM receipt inspection. Use for Verse field conversions, material brushes, native action glyphs, retained async operations, and differences between screen and Scene Graph UI. Contains a standalone receipt audit script; does not replace the hosted UI playbook. Widget Blueprints and Verse fields: get_skill('uefn-umg-ui').
 ---
 
 # Native UEFN UI authoring and receipts
@@ -9,7 +9,8 @@ Use this CLIENT-local skill to inspect native widget contracts and avoid the
 failure modes recorded in [native field notes](references/native-field-notes.md).
 It is self-contained for receipt analysis and the authoring checks below. For
 broader UI design or Verse API guidance, use the existing hosted `UI` skill
-through the same stdio uefn-mcp client.
+through the same stdio uefn-mcp client. The hosted Widget Blueprint and
+Verse-field playbook is `get_skill('uefn-umg-ui')` (Widget Blueprint first; Verse fields carry data).
 
 ## Establish the current contract
 
