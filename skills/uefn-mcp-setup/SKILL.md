@@ -10,6 +10,7 @@ uefn-mcp gives an agent two live channels into a **running** UEFN editor:
 
 - **`compile_project` / `push_verse_changes`** — native Verse build over the editor's
   Verse Workflow Server (TCP `127.0.0.1:1962`). No VS Code / vscode-mcp needed.
+  After the game has run, a Verse-only push can log "Pushing Verse-only changes leaked objects..." (FORT-1196365, 43.00/43.10). The tool stays successful and sets `leaked_objects: true`. Relaunch the session or do a full Push Changes. Details: `get_skill('uefn-verse-pitfalls')`.
 - **`run_editor_python`** — runs Python inside the editor (full `unreal` API) via a
   loopback relay we arm in the editor's Python console.
 - **`cu_screenshot` / `cu_click` / `cu_type` / `cu_key` / `cu_hotkey` / `cu_scroll` /

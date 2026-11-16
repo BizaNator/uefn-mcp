@@ -15,6 +15,7 @@ const {
   findLoreBackup,
   IN_ISLAND_TRANSACTION_HINT,
   LINUX_SERVER_VM_COOK_HINT,
+  SERVER_SIDE_COOK_FAILURE_HINT,
   PRODUCT_DISCOVERY_PENDING_HINT,
   VERSE_AWAITABLE_LISTENABLE_HINT,
 } = await import('../src/error-parser.js');
@@ -185,8 +186,10 @@ describe('matchKnownLogIssues linux-server-vm cook failure', () => {
       `CookJobId:${COOK_JOB_ID};${COOK_JOB_ID_2} errors.com.epicgames.cookplugin.cookfailure artifact ${ARTIFACT_ID}:linux-server-vm moduleId=${MODULE_ID}`,
     ];
     for (const line of lines) {
-      const [hit] = matchKnownLogIssues(line);
+      const hits = matchKnownLogIssues(line);
+      const [hit] = hits;
       assert.equal(hit.id, 'linux_server_vm_cook_failure');
+      assert.equal(hits.some((item) => item.id === 'server_side_cook_failure'), false);
       assert.equal(hit.skill, 'uefn-epic-update-troubleshooting');
       assert.equal(hit.hint, LINUX_SERVER_VM_COOK_HINT);
       assert.match(hit.summary, /get_skill\('uefn-epic-update-troubleshooting'\)/);
@@ -222,7 +225,11 @@ describe('matchKnownLogIssues linux-server-vm cook failure', () => {
     assert.deepEqual(matchKnownLogIssues(cookLine({ artifact: 'linux-server' })), []);
     assert.deepEqual(matchKnownLogIssues(cookLine({ artifact: 'pc' })), []);
     assert.deepEqual(matchKnownLogIssues('errors.com.epicgames.content-service.cook_failure'), []);
-    assert.deepEqual(matchKnownLogIssues('errors.com.epicgames.cookplugin.cookfailure'), []);
+    assert.equal(
+      matchKnownLogIssues('errors.com.epicgames.cookplugin.versebuildscripterror')
+        .some((hit) => hit.id === 'server_side_cook_failure'),
+      false,
+    );
     assert.deepEqual(matchKnownLogIssues('ContentBeaconV2.FailedToBuildManifestServer.Host'), []);
     assert.deepEqual(matchKnownLogIssues('FailedToBuildManifestServer linux-server-vm'), []);
     assert.deepEqual(matchKnownLogIssues('linux-server-vm'), []);
@@ -233,6 +240,67 @@ describe('matchKnownLogIssues linux-server-vm cook failure', () => {
     assert.match(tool, /linux-server-vm/);
     assert.match(tool, /Matchmaking Error 1\.7 alone does not match/);
     assert.match(tool, /publishing_with_product_discovery_pending/);
+  });
+});
+
+describe('matchKnownLogIssues publish / project-size cookplugin.cookfailure', () => {
+  const JOB = '66666666-7777-8888-9999-aaaaaaaaaaaa';
+  const JOB_2 = 'bbbbbbbb-cccc-dddd-eeee-ffffffffffff';
+  const MODULE = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
+  const PROJECT_SIZE = `[2026.11.16-15.02.03:123][ 12]LogValkyrie: Warning: Project Size failed: errors.com.epicgames.cookplugin.cookfailure (cookJobId ${JOB})`;
+  const PUBLISH = `Upload failed: errors.com.epicgames.cookplugin.cookfailure cookJobId=${JOB};${JOB_2}`;
+  const JOB_PATH = `errors.com.epicgames.cookplugin.cookfailure /api/content/v4/artifact/11111111-2222-3333-4444-555555555555/job/${JOB}/cooked-files`;
+
+  it('labels a cookplugin failure as a server-side cook and extracts job ids', () => {
+    for (const line of [PROJECT_SIZE, PUBLISH, JOB_PATH, 'errors.com.epicgames.cookplugin.cookfailure']) {
+      const [hit] = matchKnownLogIssues(line);
+      assert.equal(hit.id, 'server_side_cook_failure');
+      assert.equal(hit.skill, 'uefn-performance-audit');
+      assert.equal(hit.serverSide, true);
+      assert.equal(hit.remediation, null);
+      assert.equal(hit.hint, SERVER_SIDE_COOK_FAILURE_HINT);
+      assert.match(hit.summary, /Not a local fix/);
+      assert.match(hit.summary, /File an Epic bug/);
+      assert.match(hit.summary, /get_skill\('uefn-performance-audit'\)/);
+      assert.deepEqual(hit.signals, ['cookplugin_cookfailure']);
+    }
+    assert.deepEqual(matchKnownLogIssues(PROJECT_SIZE)[0].cookJobIds, [JOB]);
+    assert.deepEqual(matchKnownLogIssues(PUBLISH)[0].cookJobIds, [JOB, JOB_2]);
+    assert.deepEqual(matchKnownLogIssues(JOB_PATH)[0].cookJobIds, [JOB]);
+    assert.equal(matchKnownLogIssues('errors.com.epicgames.cookplugin.cookfailure')[0].cookJobIds, undefined);
+    const withModule = matchKnownLogIssues(
+      `errors.com.epicgames.cookplugin.cookfailure failed to cook module ${MODULE} (cookJobId ${JOB})`,
+    )[0];
+    assert.deepEqual(withModule.cookJobIds, [JOB]);
+    assert.equal(withModule.moduleIds, undefined);
+  });
+
+  it('does not treat a Verse script error code or a linux-server cook as this issue', () => {
+    assert.deepEqual(matchKnownLogIssues('errors.com.epicgames.cookplugin.versebuildscripterror'), []);
+    assert.deepEqual(matchKnownLogIssues('Project Size failed'), []);
+    assert.equal(
+      matchKnownLogIssues(`errors.com.epicgames.cookplugin.cookfailure linux-server-vm cookJobId ${JOB}`)
+        .some((hit) => hit.id === 'server_side_cook_failure'),
+      false,
+    );
+  });
+
+  it('merges publish cook job ids through session diagnostics', async () => {
+    touchLog('UnrealEditorFortnite.log', [PROJECT_SIZE, PUBLISH].join('\n'));
+    touchLog('UnrealRevisionControl.log', 'ok\n');
+    const d = await getSessionDiagnostics({
+      projectPath: undefined,
+      findLoreBackup: () => { throw new Error('must not scan'); },
+      verseFileBudget: () => { throw new Error('must not count'); },
+    });
+    assert.deepEqual(d.summary.knownIssues, ['server_side_cook_failure']);
+    const hit = d.knownIssues[0];
+    assert.equal(hit.skill, 'uefn-performance-audit');
+    assert.equal(hit.serverSide, true);
+    assert.equal(hit.remediation, null);
+    assert.equal(hit.hint, SERVER_SIDE_COOK_FAILURE_HINT);
+    assert.deepEqual(hit.cookJobIds, [JOB, JOB_2]);
+    assert.match(hit.summary, /Not a local fix/);
   });
 });
 

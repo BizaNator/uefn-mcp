@@ -15,4 +15,6 @@ Hosted tools ride on this same stdio process: `call_hosted_mcp` with `tool` `lis
 
 **Playbook only.** No CLIENT tool for crashes, stripped saves, or launch stalls. List and answer modals with `get_editor_dialogs` / `dismiss_editor_dialog`. Read update state with `epic_update_state` before closing processes.
 
+**Verse-only push (FORT-1196365, 43.00/43.10):** `push_verse_changes` reports `leaked_objects: true` when the push window logs `Pushing Verse-only changes leaked objects...`. Relaunch the session or do a full Push Changes. Not a failed push. Details: `get_skill('uefn-editor-production-pitfalls')` and `get_skill('uefn-verse-pitfalls')`.
+
 **World Outliner folder loss (FORT-1190867, Unconfirmed; alias `outliner-folders`):** in 43.00 the Outliner can drop actors to the root folder with no error. CLIENT `snapshot_outliner_folders` and `restore_outliner_folders` (scene; `dryRun` defaults true; one undo; does not create, delete, or save). Full guidance is the hosted outliner folder-loss guidance via `get_skill('uefn-editor-production-pitfalls')` and `get_skill('uefn-level-scripting')`.

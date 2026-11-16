@@ -20,4 +20,6 @@ Call `get_editor_dialogs` after every editor write batch, before releasing the e
 
 **Never answer** Verse Build Errors or Verse Validation Errors (`dismiss_editor_dialog` refuses them and does not close the window). It also refuses Save Content, Make Assets Private (wait; follow the returned `action`), and unknown dialogs. Read those with `get_editor_dialogs` `raise=true`, then `cu_screenshot`, and answer with `cu_click`. It cannot tick "Don't show this again" (`cu_click`). Out of scope: closing the main editor window, pressing Continue, and fixing Verse (`get_verse_errors`, then the hosted playbook).
 
+**Verse-only push (FORT-1196365):** `leaked_objects: true` on `push_verse_changes` is an editor-log warning, not a dialog and not a failed push. Relaunch the session or do a full Push Changes. Details: `get_skill('uefn-verse-pitfalls')`.
+
 `run_editor_python`, `compile_project`, and `push_verse_changes` attach this check on a timeout or failure (`dialogs`, `hint` / `dialogHint`). `UEFN_TIMEOUT_DIALOG_CHECK=0` turns that off. `UEFN_EDITOR_PANEL_TITLES` adds panel titles that are not dialogs. Shell: `powershell -NoProfile -ExecutionPolicy Bypass -File skills\uefn-editor-dialogs\scripts\editor_dialogs.ps1`

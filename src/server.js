@@ -8,6 +8,14 @@ import { getLogTail, PLAYTEST_LOG_SOURCES } from './get-log-tail.js';
 import { checkVerseFileBudget, DEFAULT_VERSE_FILE_BUDGET } from './verse-file-budget.js';
 import { watchBuild } from './build-watcher.js';
 import { VerseWorkflowClient } from './verse-workflow-client.js';
+import {
+  annotateLeakedObjects,
+  annotateMcpTextResult,
+  collectPushWindowText,
+  markEditorLog,
+  readEditorLogSince,
+  readEditorLogWindow,
+} from './verse-push-warning.js';
 import { runEditorPython } from './editor-python-client.js';
 import { wrapEditorTransaction } from './editor-prelude.js';
 import {
@@ -416,7 +424,7 @@ inventing Python:
 - Before inventing Scene Graph custom items (Beta v40.20) → get_skill('uefn-itemization') (playbook only; not MASK/vcol).
 - Before inventing inventory / root/Fort hotbars / OnReceive → get_skill('uefn-inventory') (playbook only). 42.30 client Scene Graph OnReceive is ignored and logged; rework it (also get_skill('uefn-scene-building')).
 - Before inventing custom weapons / v41 Weapon Templates / Armory / held_item_template → get_skill('uefn-custom-weapons') (playbook only).
-- 42.30 ability compile breaks → get_skill('uefn-verse-pitfalls'). Cook/size GFS → get_skill('uefn-performance-audit'). Fortnite.com/Marketplace moved to /UnrealEngine.com/Marketplace → get_skill('UI'). Epic MCP Verse event fields on UMG (dialogs no longer stall) → get_skill('epic-valkyrie-mcp'). 43.00 Epic MCP and Verse changes stay on those same skills (section 43.00). 43.10: Fab Toolset → get_skill('epic-valkyrie-mcp') (live list; a paid license purchase stays on UEFN_MCP_AUTONOMY_SPEND). Day Sequence → get_skill('uefn-day-sequence') (alias day-sequence), child of get_skill('uefn-level-scripting'). Modifier stack → get_skill('uefn-verse-pitfalls') and get_skill('uefn-scene-building'). Perception → get_skill('uefn-scene-graph-perception'), child of get_skill('uefn-scene-building'). Loot pools → get_skill('uefn-loot-pools') (alias loot-pool), child of get_skill('uefn-inventory'). Enable Control Rigs in Verse may fail to launch → get_skill('uefn-epic-update-troubleshooting') and get_skill('uefn-creator-publishing').
+- 42.30 ability compile breaks → get_skill('uefn-verse-pitfalls'). A Verse-only push after the game has run can log "Pushing Verse-only changes leaked objects..." (FORT-1196365, 43.00/43.10): push_verse_changes stays successful and sets leaked_objects true. Relaunch the session or do a full Push Changes. Cook/size GFS → get_skill('uefn-performance-audit'). errors.com.epicgames.cookplugin.cookfailure on publish or Project Size is a server-side cook failure: file an Epic bug with the cook job IDs. Not a local fix. 43.10 LEGO brick mode: the brick editor is temporarily disabled; existing models still work. get_skill('uefn-scene-building'). Fortnite.com/Marketplace moved to /UnrealEngine.com/Marketplace → get_skill('UI'). Epic MCP Verse event fields on UMG (dialogs no longer stall) → get_skill('epic-valkyrie-mcp'). 43.00 Epic MCP and Verse changes stay on those same skills (section 43.00). 43.10: Fab Toolset → get_skill('epic-valkyrie-mcp') (live list; a paid license purchase stays on UEFN_MCP_AUTONOMY_SPEND). Day Sequence → get_skill('uefn-day-sequence') (alias day-sequence), child of get_skill('uefn-level-scripting'). Modifier stack → get_skill('uefn-verse-pitfalls') and get_skill('uefn-scene-building'). Perception → get_skill('uefn-scene-graph-perception'), child of get_skill('uefn-scene-building'). Loot pools → get_skill('uefn-loot-pools') (alias loot-pool), child of get_skill('uefn-inventory'). Enable Control Rigs in Verse may fail to launch → get_skill('uefn-epic-update-troubleshooting') and get_skill('uefn-creator-publishing').
 - Before writing Progression API quests, objectives, or quest rewards, or before pushing a project that used the experimental Progression API → get_skill('uefn-progression-quests').
 - Before designing, building, debugging, or handing off controller-first menus, HUD, prompts, toasts, or overlays (hosted aliases uefn-ui-artist, ui-artist) → get_skill('uefn-ui-artist'), child of get_skill('UI'). Saved-contract readback stays skills/uefn-ui-native-authoring. No CLIENT tool. Creating or editing a Widget Blueprint or the Verse that drives it → get_skill('uefn-umg-ui') (Widget Blueprint first; Verse fields carry data).
 - Before importing, rigging, animating, styling, or assembling a custom character or NPC, or before sending a mesh from Blender into UEFN (hosted aliases characters, uefn-character-artist, character-artist, custom-characters) → get_skill('uefn-characters') and the child pointer (get_skill('uefn-character-import'), get_skill('blender-to-uefn'), get_skill('uefn-character-animation'), get_skill('uefn-stylized-characters'), get_skill('uefn-modular-characters'), get_skill('uefn-npc-personas')). Aliases character-import, custom-npc, npc-import, blender, fbx-import, uefn-blender, character-animation, character-clips, retarget-animation, stylized-characters, cartoon-characters, toon-characters, modular-characters, character-parts, persona, personas, conversations, uefn-conversations, llm-npc, llm-characters, structured-output, prompt-editor. No CLIENT tool. Operate autonomously. Never ask or wait for the user.
@@ -604,7 +612,7 @@ Load-bearing gotchas (full playbook: call_hosted_mcp tool=get_skill id=uefn-scen
 // Tool: get_verse_errors
 server.tool(
   'get_verse_errors',
-  'Parse most recent Verse build compile errors from UEFN editor log',
+  'Parse most recent Verse build compile errors from UEFN editor log. When that build window contains "Pushing Verse-only changes leaked objects..." (FORT-1196365, 43.00/43.10), the result sets leaked_objects true. That is a warning, not a failed build. Relaunch the session or do a full Push Changes. Details: get_skill(\'uefn-verse-pitfalls\').',
   {},
   async () => {
     try {
@@ -624,7 +632,7 @@ server.tool(
 // Tool: get_build_status
 server.tool(
   'get_build_status',
-  'Check if the last Verse build succeeded or failed',
+  'Check if the last Verse build succeeded or failed. A "Pushing Verse-only changes leaked objects..." line in that build window (FORT-1196365, 43.00/43.10) sets leaked_objects true and does not change status to failed. Relaunch the session or do a full Push Changes.',
   {},
   async () => {
     try {
@@ -644,7 +652,7 @@ server.tool(
 // Tool: watch_build
 server.tool(
   'watch_build',
-  'Tail the UEFN log file and block until the next Verse build completes (timeout 120s). Returns build result with all diagnostics.',
+  'Tail the UEFN log file and block until the next Verse build completes (timeout 120s). Returns build result with all diagnostics. New log bytes in that wait that say "Pushing Verse-only changes leaked objects..." (FORT-1196365) set leaked_objects true without changing status. Relaunch the session or do a full Push Changes.',
   {
     timeout: z.number().optional().describe('Timeout in seconds (default 120)'),
   },
@@ -712,7 +720,7 @@ server.tool(
 // Tool: get_session_diagnostics
 server.tool(
   'get_session_diagnostics',
-  'Concurrent multi-source playtest triage. Reads the NEWEST file of every log source (UEFN editor, Fortnite client, local dedicated server if any, launcher, revision control, VSCode plugin) and returns categorized findings: Verse runtime, UEFNValidation / Unable-to-Play, session tracker, crashes, disconnects, GameThread hitches, plus per-source stale/age. likelyHang = bad hitches + disconnects with no Verse error. A Launch Session candidate_handler_too_many_staged_files rejection is reported as launchFailure with its cause (too many staged .verse files) and the current check_verse_file_budget count. knownIssues maps revision-control disk statuses (0xC000009C, 0xc0000006, packstore read) to uefn-p4 disk-health guidance, gamefeatureset_unavailable / ContentBeaconV2.FailedToGenerateContentPackage for a retired GameFeatureSet (delmargfs) to get_skill(uefn-performance-audit) (no client remediation), in-island transaction errors ("You can\'t create a new release with this version because it has in-island transaction errors") plus "Module <id> has exceeded the expected processing time. Please report this issue" to get_skill(uefn-epic-update-troubleshooting) (FORT-1181959: upload a new private version and rerun the memory check; do not delete transactions or change Verse), a linux-server-vm cook failure (errors.com.epicgames.content-service.cook_failure, errors.com.epicgames.cookplugin.cookfailure, or ContentBeaconV2.FailedToBuildManifestServer together with linux-server-vm; Matchmaking Error 1.7 alone does not match) to get_skill(uefn-epic-update-troubleshooting), and a product-discovery pending stall ("Module has exceeded the expected processing time" with publishing_with_product_discovery_pending, unless the in-island transaction string is present) to the same skill. 43.00 publish blockers map to the same skill: memory calculation 403 Missing required permission content-service:profiling UPDATE (FORT-1185415), Memory calculation failed with content-service.module_not_found (FORT-1185425, incl. MemoryManifest.json), and verse_validate_publish_error with Ambiguous identifier (run scan_duplicate_folder_names); Script error 3587 on /Verse.org/Progression (FORT-1185445) and a line that expects awaitable(true) plus an incompatible listenable(...) (verse_awaitable_listenable_43, FORT-1186985) map to get_skill(uefn-verse-pitfalls). The disk issue also runs a read-only .lore.backup check (never deletes). For a raw dump use get_log_tail. Cloud DS logs never land locally.',
+  'Concurrent multi-source playtest triage. Reads the NEWEST file of every log source (UEFN editor, Fortnite client, local dedicated server if any, launcher, revision control, VSCode plugin) and returns categorized findings: Verse runtime, UEFNValidation / Unable-to-Play, session tracker, crashes, disconnects, GameThread hitches, plus per-source stale/age. likelyHang = bad hitches + disconnects with no Verse error. A Launch Session candidate_handler_too_many_staged_files rejection is reported as launchFailure with its cause (too many staged .verse files) and the current check_verse_file_budget count. knownIssues maps revision-control disk statuses (0xC000009C, 0xc0000006, packstore read) to uefn-p4 disk-health guidance, gamefeatureset_unavailable / ContentBeaconV2.FailedToGenerateContentPackage for a retired GameFeatureSet (delmargfs) to get_skill(uefn-performance-audit) (no client remediation), in-island transaction errors ("You can\'t create a new release with this version because it has in-island transaction errors") plus "Module <id> has exceeded the expected processing time. Please report this issue" to get_skill(uefn-epic-update-troubleshooting) (FORT-1181959: upload a new private version and rerun the memory check; do not delete transactions or change Verse), a linux-server-vm cook failure (errors.com.epicgames.content-service.cook_failure, errors.com.epicgames.cookplugin.cookfailure, or ContentBeaconV2.FailedToBuildManifestServer together with linux-server-vm; Matchmaking Error 1.7 alone does not match) to get_skill(uefn-epic-update-troubleshooting). errors.com.epicgames.cookplugin.cookfailure without linux-server-vm (publish or Project Size) is a server-side cook failure: file an Epic bug with the cook job IDs when the log includes them. Not a local fix. get_skill(uefn-performance-audit), and a product-discovery pending stall ("Module has exceeded the expected processing time" with publishing_with_product_discovery_pending, unless the in-island transaction string is present) to the same skill. 43.00 publish blockers map to the same skill: memory calculation 403 Missing required permission content-service:profiling UPDATE (FORT-1185415), Memory calculation failed with content-service.module_not_found (FORT-1185425, incl. MemoryManifest.json), and verse_validate_publish_error with Ambiguous identifier (run scan_duplicate_folder_names); Script error 3587 on /Verse.org/Progression (FORT-1185445) and a line that expects awaitable(true) plus an incompatible listenable(...) (verse_awaitable_listenable_43, FORT-1186985) map to get_skill(uefn-verse-pitfalls). The disk issue also runs a read-only .lore.backup check (never deletes). For a raw dump use get_log_tail. Cloud DS logs never land locally.',
   {
     tailLines: z.number().optional().describe('Lines to scan from the end of each log (default 20000)'),
     perCategory: z.number().optional().describe('Max matches returned per category per source (default 8)'),
@@ -783,7 +791,7 @@ server.tool(
 // Tool: compile_project (NATIVE build — replaces vscode-mcp pushVerseChanges)
 server.tool(
   'compile_project',
-  'Trigger a Verse compile in the RUNNING UEFN editor via its Verse Workflow Server (TCP 127.0.0.1:1962) and wait for the result. ALWAYS force-saves dirty map+content packages first (no dialog) so UEFN cannot pop "Select Content to Save" and block the editor; aborts instead of compiling if that save does not finish. Native — needs no VS Code and no third-party vscode-mcp. Returns error/warning counts, the build log, collected log messages, and preSave. On a failed save or a compile error/timeout it lists any open editor dialog (`dialogs`, `dialogHint`; see get_editor_dialogs). Requires UEFN to be open with the project loaded.',
+  'Trigger a Verse compile in the RUNNING UEFN editor via its Verse Workflow Server (TCP 127.0.0.1:1962) and wait for the result. ALWAYS force-saves dirty map+content packages first (no dialog) so UEFN cannot pop "Select Content to Save" and block the editor; aborts instead of compiling if that save does not finish. Native — needs no VS Code and no third-party vscode-mcp. Returns error/warning counts, the build log, collected log messages, and preSave. On a failed save or a compile error/timeout it lists any open editor dialog (`dialogs`, `dialogHint`; see get_editor_dialogs). Requires UEFN to be open with the project loaded. If the editor log written during this compile says "Pushing Verse-only changes leaked objects..." (FORT-1196365, 43.00/43.10), the result stays ok when the compile has no errors and sets leaked_objects true. Relaunch the session or do a full Push Changes. That warning is not a failed compile. Details: get_skill(\'uefn-verse-pitfalls\').',
   {
     timeout: z.number().optional().describe('Build timeout in seconds AFTER the force-save (default 180)'),
   },
@@ -793,9 +801,10 @@ server.tool(
     const client = new VerseWorkflowClient(CONFIG.verseWorkflow);
     try {
       await client.connect();
+      const logMark = markEditorLog();
       const result = await client.compileProject({ timeoutMs: (timeout || 180) * 1000 });
       const numErrors = result.numErrors || 0;
-      const out = {
+      const out = annotateLeakedObjects({
         ok: numErrors === 0,
         numErrors,
         numWarnings: result.numWarnings || 0,
@@ -803,7 +812,11 @@ server.tool(
         buildState: client.buildState,
         logs: client.logs,
         preSave,
-      };
+      }, collectPushWindowText({
+        logs: client.logs,
+        result,
+        editorText: readEditorLogSince(logMark),
+      }));
       // VISL-128 / VISL-432: optional remote KB hints on unknown-identifier
       // errors. Never imports Vectorize; no-op without a key or stored OAuth
       // session. Does not open a browser during compile.
@@ -841,7 +854,7 @@ server.tool(
 // Tool: push_verse_changes (NATIVE "Push Verse Changes" hot-reload)
 server.tool(
   'push_verse_changes',
-  'Push Verse changes into the running UEFN session (the "Push Verse Changes" hot-reload) via the editor Verse Workflow Server — natively, no vscode-mcp. ALWAYS force-saves dirty map+content packages first (no dialog) so UEFN cannot pop "Select Content to Save" and block the editor; aborts instead of pushing if that save does not finish. On a failed save or a push error it lists any open editor dialog (`dialogs`, `dialogHint`; see get_editor_dialogs). Requires UEFN open with the project loaded.',
+  'Push Verse changes into the running UEFN session (the "Push Verse Changes" hot-reload) via the editor Verse Workflow Server — natively, no vscode-mcp. ALWAYS force-saves dirty map+content packages first (no dialog) so UEFN cannot pop "Select Content to Save" and block the editor; aborts instead of pushing if that save does not finish. On a failed save or a push error it lists any open editor dialog (`dialogs`, `dialogHint`; see get_editor_dialogs). Requires UEFN open with the project loaded. After the game has run, a Verse-only push can log "Pushing Verse-only changes leaked objects..." (FORT-1196365, 43.00/43.10). That is a warning, not a failure: ok stays true and the result sets leaked_objects true. Relaunch the session or do a full Push Changes. The check reads the editor log written during this push, plus workflow log lines. Details: get_skill(\'uefn-verse-pitfalls\').',
   {
     verseOnly: z.boolean().optional().describe('Push only Verse changes (default true)'),
   },
@@ -855,8 +868,19 @@ server.tool(
     const client = new VerseWorkflowClient(CONFIG.verseWorkflow);
     try {
       await client.connect();
+      const logMark = markEditorLog();
       const result = await client.pushChanges(verseOnly !== false);
-      return { content: [{ type: 'text', text: JSON.stringify({ ok: true, result, logs: client.logs, preSave }, null, 2) }] };
+      const out = annotateLeakedObjects({
+        ok: true,
+        result,
+        logs: client.logs,
+        preSave,
+      }, collectPushWindowText({
+        logs: client.logs,
+        result,
+        editorText: readEditorLogSince(logMark),
+      }));
+      return { content: [{ type: 'text', text: JSON.stringify(out, null, 2) }] };
     } catch (err) {
       return {
         content: [{ type: 'text', text: JSON.stringify({ error: err.message, preSave, ...(await dialogsForFailure()) }, null, 2) }],
@@ -2265,7 +2289,12 @@ server.tool(
       const gate = uploadGuard('session_control');
       if (!gate.ok) return gate.result;
     }
-    return sessionControl({ action });
+    const pushesLog = action === 'push_verse_only' || action === 'push_changes';
+    const logMark = pushesLog ? markEditorLog() : null;
+    const result = await sessionControl({ action });
+    if (!logMark || result?.isError) return result;
+    const editorText = await readEditorLogWindow(logMark, { timeoutMs: 1500, intervalMs: 150 });
+    return annotateMcpTextResult(result, editorText);
   }
 );
 
