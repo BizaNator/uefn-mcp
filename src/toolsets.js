@@ -93,7 +93,7 @@ export const TOOLSETS = Object.freeze([
     id: 'verse',
     title: 'Verse compile extras + editor Python',
     when_to_use:
-      "Compile-error triage, push Verse, list compiled Verse devices, or run_editor_python. Call list_toolsets / enable_toolset before inventing Python. How-to stays hosted-first (uefn-verse-pitfalls, uefn-verse-naming). Tag-driven gameplay: get_skill('uefn-tag-driven-gameplay').",
+      "Compile-error triage, push Verse, list compiled Verse devices, or run_editor_python. Call list_toolsets / enable_toolset before inventing Python. How-to stays hosted-first (uefn-verse-pitfalls, uefn-verse-naming). A Verse-only push that logs \"Pushing Verse-only changes leaked objects...\" (FORT-1196365, 43.00/43.10) sets leaked_objects true and stays successful: relaunch the session or do a full Push Changes. get_skill('uefn-verse-pitfalls'). Tag-driven gameplay: get_skill('uefn-tag-driven-gameplay').",
     tools: [
       'get_verse_errors',
       'get_build_status',
@@ -122,7 +122,7 @@ export const TOOLSETS = Object.freeze([
     id: 'scene',
     title: 'Scene, actors, assets',
     when_to_use:
-      "Inventory/transform/delete actors, camera, props, Content Browser library ops, validation, screenshots. share_screenshot publishes a public expiring link. extract_pak_icons reads local Fortnite paks and writes icon PNGs; upload is optional. Place/select basics are already in core. Scene Graph vehicles, traffic, and rides: get_skill('uefn-scene-graph-vehicles'). Props, signs, and dressing: get_skill('uefn-scene-graph-props'). World Outliner folder loss (alias outliner-folders): snapshot_outliner_folders, then restore_outliner_folders (dryRun defaults true).",
+      "Inventory/transform/delete actors, camera, props, Content Browser library ops, validation, screenshots. share_screenshot publishes a public expiring link. extract_pak_icons reads local Fortnite paks and writes icon PNGs; upload is optional. Place/select basics are already in core. Scene Graph vehicles, traffic, and rides: get_skill('uefn-scene-graph-vehicles'). Props, signs, and dressing: get_skill('uefn-scene-graph-props'). 43.10 LEGO brick mode: the brick editor is temporarily disabled; existing models still work. get_skill('uefn-scene-building'). World Outliner folder loss (alias outliner-folders): snapshot_outliner_folders, then restore_outliner_folders (dryRun defaults true).",
     tools: [
       'list_level_actors',
       'get_actor_details',
@@ -365,7 +365,7 @@ export const TOOLSETS = Object.freeze([
     id: 'performance',
     title: 'Memory / performance evidence and reports',
     when_to_use:
-      "Publish memory, Project Size, Memory Snapshot, Spatial Profiler, Timing Insights, Primitive Stats, or A/B history. Cook/size gamefeatureset_unavailable / ContentBeaconV2.FailedToGenerateContentPackage for retired GameFeatureSet delmargfs has no client remediation. get_skill('uefn-performance-audit') first, then enable_toolset(performance) and build_performance_audit. dryRun defaults true. Profiling names come from discover_editor_capabilities. build_performance_audit does not upload; selected private files use upload_playtest_evidence. get_toolset returns check_routes. Geometry bake and prune: get_skill('uefn-geometry-bake-and-prune'). This client does not bake or delete content.",
+      "Publish memory, Project Size, Memory Snapshot, Spatial Profiler, Timing Insights, Primitive Stats, or A/B history. Cook/size gamefeatureset_unavailable / ContentBeaconV2.FailedToGenerateContentPackage for retired GameFeatureSet delmargfs has no client remediation. errors.com.epicgames.cookplugin.cookfailure on publish or Project Size is a server-side cook failure: file an Epic bug with the cook job IDs. Not a local fix. get_skill('uefn-performance-audit') first, then enable_toolset(performance) and build_performance_audit. dryRun defaults true. Profiling names come from discover_editor_capabilities. build_performance_audit does not upload; selected private files use upload_playtest_evidence. get_toolset returns check_routes. Geometry bake and prune: get_skill('uefn-geometry-bake-and-prune'). This client does not bake or delete content.",
     tools: ['build_performance_audit'],
     already_in_core: [],
     hosted_skills: ['uefn-performance-audit', 'uefn-geometry-bake-and-prune'],

@@ -2,6 +2,7 @@ import { readFileSync, statSync } from 'fs';
 import { CONFIG, SOURCES, resolveNewest, resolveNewestMeta, editorLogPath } from './config.js';
 import { describeLogMeta } from './get-log-tail.js';
 import { parseVerseBuildLine, parseRuntimeErrorLine, deduplicateErrors, matchKnownLogIssues, findLoreBackup } from './error-parser.js';
+import { leakedObjectsFromBuildLines } from './verse-push-warning.js';
 import { resolveOwnEditorLog } from './log-identity.js';
 import { checkVerseFileBudget, findTooManyStagedFiles, TOO_MANY_STAGED_FILES, TOO_MANY_STAGED_EXPLANATION } from './verse-file-budget.js';
 
@@ -112,11 +113,18 @@ export function getVerseErrors() {
     }
   }
   const stamp = parseLogTimestamp(lines[lastBlock.endIdx]);
+  const leaked = leakedObjectsFromBuildLines(lines, lastBlock.startIdx);
   return {
     errors: deduplicateErrors(errors),
     warnings: deduplicateErrors(warnings),
     buildFound: true,
     buildStatus: lastBlock.status,
+    ...(leaked ? {
+      leaked_objects: true,
+      advice: leaked.advice,
+      ticket: leaked.ticket,
+      warning: leaked,
+    } : {}),
     // FRESHNESS — the parser reports the LAST build in the log, which is not
     // necessarily a build of your current edits. A stale "success" was read as
     // a passing build on the CCA project (2026-07-22) when the real compile had
@@ -182,6 +190,12 @@ export function getBuildStatus() {
     // file write before treating `status: success` as a green build.
     buildFinishedAt: result.buildFinishedAt,
     buildAgeSeconds: result.buildAgeSeconds,
+    ...(result.leaked_objects ? {
+      leaked_objects: true,
+      advice: result.advice,
+      ticket: result.ticket,
+      warning: result.warning,
+    } : {}),
     logFile: result.logFile,
     projectName: result.projectName,
     identityProven: result.identityProven,
@@ -353,6 +367,7 @@ function mergeKnownIssues(hits) {
       if (hit.hint) row.hint = hit.hint;
       if (hit.moduleIds?.length) row.moduleIds = [...hit.moduleIds];
       if (hit.cookJobIds?.length) row.cookJobIds = [...hit.cookJobIds];
+      if (hit.serverSide === true) row.serverSide = true;
       byId.set(hit.id, row);
     } else {
       for (const signal of hit.signals || []) {
