@@ -42,7 +42,10 @@ try {
     $script:Processes=@(@{pid=88;startTimeUtcTicks=$script:NewProcessTicks;exe=$EditorExe;sessionId=4;commandLine=('"'+$EditorExe+'" "'+$Project.file+'"');name='UnrealEditorFortnite-Win64-Shipping'})
     return @{pid=88;startTimeUtcTicks='888';sessionId=4}
   }
-  function Wait-LifecyclePause { }
+  function Wait-LifecyclePause { if ($script:CloseDelayPause) { [Threading.Thread]::Sleep(20) } }
+  $script:IdleValue=600
+  function Get-LifecycleIdleSeconds { return $script:IdleValue }
+  function Stop-Process { param([int]$Id,[switch]$Force,$ErrorAction) $script:StopCalls++; $script:Processes=@() }
   function Reset-Case {
     $script:Processes=@(@{pid=77;startTimeUtcTicks='777';exe=$editor;sessionId=4;commandLine=('"'+$editor+'" "'+$project+'"');name='UnrealEditorFortnite-Win64-Shipping'})
     $script:Census=0; $script:Race=$false; $script:RelayCalls=0; $script:CloseCalls=0; $script:StartCalls=0
@@ -73,7 +76,21 @@ try {
   Reset-Case; Write-Approval 'close'; $r=Run-Case 'close'; Check ($r.ok -and $r.closed -and -not $r.launched -and $script:CloseCalls -eq 1) 'normal close success invalid'; $script:Processes=@($script:Record.expectedProcess); $r=Run-Case 'close'; Check (-not $r.ok -and $script:CloseCalls -eq 1 -and $r.error -match 'consumed') 'same approval replay was not refused'; $count++
   Reset-Case; Write-Approval; $script:Record.expectedProcess.startTimeUtcTicks=777; [IO.File]::WriteAllText($script:Approval,($script:Record|ConvertTo-Json -Depth 8)); $r=Run-Case; Check (-not $r.ok -and $script:CloseCalls -eq 0) 'numeric ticks were accepted'; $count++
   Reset-Case; Write-Approval; $script:Record.expectedProcess.pid='77'; [IO.File]::WriteAllText($script:Approval,($script:Record|ConvertTo-Json -Depth 8)); $r=Run-Case; Check (-not $r.ok -and $script:CloseCalls -eq 0) 'string PID was accepted'; $count++
-  Reset-Case; Write-Approval; $r=Invoke-EditorLifecycle -ProjectPath $project -EditorExe $editor -Action relaunch -ApprovalFile $script:Approval -OperationId ([guid]::NewGuid().ToString()) -UseScheduledTask; Check (-not $r.ok -and $script:CloseCalls -eq 0 -and $script:StartCalls -eq 0) 'scheduled task request performed effects'; $count++
+  Reset-Case; Write-Approval; $r=Invoke-EditorLifecycle -ProjectPath $project -EditorExe $editor -Action relaunch -ApprovalFile $script:Approval -OperationId ([guid]::NewGuid().ToString()) -TimeoutSec 2 -UseScheduledTask; Check ($r.ok -and $script:CloseCalls -eq 1 -and $script:StartCalls -eq 1) 'UseScheduledTask (dispatched by launch_editor) must not change in-session behaviour'; $count++
+  # BMON-1293: no approval file. The helper journals its own single-use intent.
+  function Run-NoApproval([string]$Action='relaunch',[switch]$Force,[int]$Idle=-1) { Invoke-EditorLifecycle -ProjectPath $project -EditorExe $editor -Action $Action -OperationId ([guid]::NewGuid().ToString()) -TimeoutSec 2 -RelayPort 8765 -VersePort 1962 -Force:$Force -HumanIdleSec $Idle }
+  $env:UEFN_LIFECYCLE_JOURNAL_DIR=Join-Path $script:Fixture 'journal'
+  Reset-Case; $r=Run-NoApproval; Check ($r.ok -and $r.closed -and $r.launched -and $script:CloseCalls -eq 1 -and $script:StartCalls -eq 1) "no-approval relaunch failed: $($r|ConvertTo-Json -Compress)"; Check (@(Get-ChildItem -LiteralPath $env:UEFN_LIFECYCLE_JOURNAL_DIR -Filter '*.result.json').Count -ge 1) 'no-approval outcome journal missing'; $count++
+  Reset-Case; $script:Processes=@(); $r=Run-NoApproval 'launch'; Check ($r.ok -and $r.launched -and $script:StartCalls -eq 1) 'no-approval launch failed'; $count++
+  Reset-Case; $r=Run-NoApproval 'close'; Check ($r.ok -and $r.closed -and -not $r.launched) 'no-approval close failed'; $count++
+  $script:IdleValue=5; Reset-Case; $r=Run-NoApproval; Check (-not $r.ok -and $script:CloseCalls -eq 0 -and $r.error -match 'person') 'recent human input did not block close'; $count++
+  Reset-Case; $r=Run-NoApproval -Force; Check ($r.ok -and $script:CloseCalls -eq 1) 'force did not override recent human input'; $count++
+  $script:IdleValue=$null; Reset-Case; $r=Run-NoApproval; Check ($r.ok) 'unknown idle (no desktop input info) blocked relaunch'; $count++
+  $script:IdleValue=600
+  Reset-Case; $script:Dirty=@('/Game/Unsaved'); $r=Run-NoApproval; Check (-not $r.ok -and $script:CloseCalls -eq 0) 'dirty editor closed without force'; $count++
+  Reset-Case; $script:Dirty=@('/Game/Unsaved'); $script:Listener=$false; $script:RelayReady=$true; $r=Run-NoApproval 'close' -Force; Check ($r.ok -and $r.closed -and $script:RelayCalls -eq 0) 'force did not close a dirty, relay-less editor'; $count++
+  Reset-Case; $script:CloseExit=$false; $script:StopCalls=0; $r=Run-NoApproval 'close' -Force; Check ($script:StopCalls -eq 1 -and $r.forceKilled) "force did not kill a hung editor: $($r|ConvertTo-Json -Compress)"; $count++
+  Remove-Item Env:UEFN_LIFECYCLE_JOURNAL_DIR
   Reset-Case; Write-Approval; $r=Invoke-EditorLifecycle -ProjectPath $project -EditorExe $editor -Action relaunch -ApprovalFile $script:Approval -OperationId ([guid]::NewGuid().ToString()) -WhatIfOnly; Check ($r.status -eq 'read_only_no_effects' -and $script:CloseCalls -eq 0 -and $script:RelayCalls -eq 0) 'WhatIf was not inert'; $count++
   Reset-Case; Write-Approval; $script:Listener=$false; $r=Run-Case; Check (-not $r.ok -and $script:CloseCalls -eq 0 -and $script:RelayCalls -eq 0) 'unknown relay ownership allowed close'; $count++
   Reset-Case; Write-Approval; $script:CloseAccepted=$false; $r=Run-Case; Check (-not $r.ok -and $r.uncertain -and $script:CloseCalls -eq 1 -and $script:StartCalls -eq 0) 'normal close rejection retried or launched'; $count++

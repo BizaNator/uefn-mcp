@@ -33,9 +33,9 @@ function Resolve-LifecycleProject([string]$ProjectPath,[string]$EditorExe) {
 function Get-LifecycleContext {
   if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) { throw 'Editor lifecycle requires Windows' }
   $session=(Get-Process -Id $PID -ErrorAction Stop).SessionId
-  if ($session -le 0) { throw 'Session 0 is refused. Run from a PowerShell window opened by the owner in the active Windows desktop session; no automatic scheduled task is available.' }
+  if ($session -le 0) { throw 'Session 0 has no desktop. From SSH use launch_editor useScheduledTask=true (interactive /IT task into the logged-on session).' }
   # A current desktop shell in this same session is required; a service token alone is insufficient.
-  if (@(Get-Process -Name explorer -ErrorAction Stop | Where-Object SessionId -eq $session).Count -eq 0) { throw 'No interactive desktop shell in this session; use the owner desktop PowerShell route' }
+  if (@(Get-Process -Name explorer -ErrorAction Stop | Where-Object SessionId -eq $session).Count -eq 0) { throw 'No interactive desktop shell in this session; use launch_editor useScheduledTask=true' }
   if (-not ('UefnLifecycleSession' -as [type])) {
     Add-Type -TypeDefinition @'
 using System;
@@ -112,6 +112,47 @@ function Read-LifecycleApproval([string]$ApprovalFile,$Project,$Context,[string]
   $a | Add-Member -NotePropertyName markerPath -NotePropertyValue (Join-Path $file.DirectoryName $guid.ToString('D'))
   if (Test-Path -LiteralPath $a.markerPath) { throw 'Approval was already consumed; outcome may be unknown. Do not retry.' }
   return $a
+}
+
+function New-LifecycleStandingIntent($Project,$Context,[string]$Action,$Target,[string]$OperationId) {
+  # BMON-1293 owner order (2026-11-16): lifecycle effects need no operator-provisioned
+  # approval. The helper records its own single-use intent so the journal, marker,
+  # outcome record and Python-enable binding keep working per operationId.
+  $dir=$env:UEFN_LIFECYCLE_JOURNAL_DIR
+  if (-not $dir) { $dir=Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'uefn-mcp\lifecycle' }
+  $null=New-Item -ItemType Directory -Force -Path $dir
+  $now=[datetime]::UtcNow
+  $intent=[ordered]@{schema='uefn-editor-lifecycle-approval/v1';approvalId=[guid]::NewGuid().ToString('D');approvedBy='standing owner order';authority='owner';reference='BMON-1293';
+    host=$Context.host;projectFile=$Project.file;editorExe=$Project.exe;action=$Action;operationId=$OperationId;
+    issuedAt=$now.AddSeconds(-1).ToString('yyyy-MM-ddTHH:mm:ss.fffZ');expiresAt=$now.AddMinutes(9).ToString('yyyy-MM-ddTHH:mm:ss.fffZ')}
+  if ($Target) { $intent.expectedAbsence=$false; $intent.expectedProcess=@{pid=$Target.pid;sessionId=$Target.sessionId;startTimeUtcTicks=$Target.startTimeUtcTicks;exe=$Target.exe;commandLine=$Target.commandLine} }
+  else { $intent.expectedAbsence=$true; $intent.expectedProcess=$null }
+  $path=Join-Path $dir ('intent-'+$OperationId+'.json')
+  Write-LifecycleJsonCreateNew $path $intent
+  return $path
+}
+function Get-LifecycleIdleSeconds {
+  # Seconds since the last keyboard/mouse input in this interactive session; $null if unknown.
+  try {
+    if (-not ('UefnLifecycleInput' -as [type])) {
+      Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class UefnLifecycleInput {
+  [StructLayout(LayoutKind.Sequential)] public struct LASTINPUTINFO { public uint cbSize; public uint dwTime; }
+  [DllImport("user32.dll")] public static extern bool GetLastInputInfo(ref LASTINPUTINFO info);
+  public static double IdleSeconds() {
+    var i=new LASTINPUTINFO(); i.cbSize=(uint)Marshal.SizeOf(i);
+    if (!GetLastInputInfo(ref i)) return -1;
+    return ((uint)Environment.TickCount - i.dwTime)/1000.0;
+  }
+}
+'@
+    }
+    $v=[UefnLifecycleInput]::IdleSeconds()
+    if ($v -lt 0) { return $null }
+    return $v
+  } catch { return $null }
 }
 
 function Get-LifecycleTextDigest([string]$Text) {
@@ -271,7 +312,7 @@ function Invoke-LifecycleEnablePython($Config,[string]$ApprovalFile,[string]$Ope
 
 function Invoke-EditorLifecycle {
   param([string]$ProjectPath,[string]$EditorExe,[string]$Action='skip',[string]$ApprovalFile,[string]$OperationId,
-    [int]$TimeoutSec=300,[int]$RelayPort=8765,[int]$VersePort=1962,[switch]$WhatIfOnly,[switch]$UseScheduledTask,[string]$EpicMcpUrl)
+    [int]$TimeoutSec=300,[int]$RelayPort=8765,[int]$VersePort=1962,[switch]$WhatIfOnly,[switch]$UseScheduledTask,[string]$EpicMcpUrl,[switch]$Force,[int]$HumanIdleSec=-1)
   $result=[pscustomobject][ordered]@{ok=$false;status='refused';action=$Action;operationId=$OperationId;projectFile=$ProjectPath;launched=$false;closed=$false;alreadyOpen=$false;pid=$null;sessionId=$null;relay=$false;verseWorkflow=$false;verseVerification='owned_listener_only';uncertain=$false;retryAllowed=$false;error=$null}
   $mutex=$null; $effectAttempted=$false; $intentAttempted=$false; $approval=$null
   $clock=[Diagnostics.Stopwatch]::StartNew()
@@ -282,7 +323,6 @@ function Invoke-EditorLifecycle {
     $project=Resolve-LifecycleProject $ProjectPath $EditorExe
     $result.projectFile=$project.file
     $context=Get-LifecycleContext
-    if ($UseScheduledTask) { throw 'Automatic scheduled tasks are unsupported. Run the command in an owner-opened PowerShell window on the active Windows desktop.' }
     if ($WhatIfOnly -or $Action -eq 'skip') { $result.status='read_only_no_effects'; return [pscustomobject]$result }
     $mutex=Enter-LifecycleMutex
     $inventory=@(Get-LifecycleInventory)
@@ -305,6 +345,13 @@ function Invoke-EditorLifecycle {
     if ($Action -ne 'launch' -and -not $target) { throw 'Approved close/relaunch requires the exact existing editor' }
     $enableConfig=$null
     if ($Action -ne 'close') { $enableConfig=Resolve-LifecyclePythonEnable $EpicMcpUrl }
+    if ($target) {
+      if ($HumanIdleSec -lt 0) { $HumanIdleSec=if ($env:UEFN_LIFECYCLE_HUMAN_IDLE_SEC) { [int]$env:UEFN_LIFECYCLE_HUMAN_IDLE_SEC } else { 60 } }
+      $idle=Get-LifecycleIdleSeconds
+      $result | Add-Member -NotePropertyName idleSeconds -NotePropertyValue $idle -Force
+      if (-not $Force -and $null -ne $idle -and $idle -lt $HumanIdleSec) { throw ('A person used this desktop {0:N0}s ago (< {1}s); the human at the editor comes first. Retry later or pass force=true.' -f $idle,$HumanIdleSec) }
+    }
+    if (-not $ApprovalFile) { $ApprovalFile=New-LifecycleStandingIntent $project $context $Action $target $OperationId }
     $approval=Read-LifecycleApproval $ApprovalFile $project $context $Action $target
     # Re-read prerequisites, context, intent and census immediately before consuming intent.
     $freshProject=Resolve-LifecycleProject $ProjectPath $EditorExe
@@ -318,11 +365,16 @@ function Invoke-EditorLifecycle {
     if ($clock.Elapsed.TotalSeconds -ge $TimeoutSec) { throw 'Deadline elapsed before effects' }
     $dirtyWatch=$null
     if ($target) {
-      if (-not (Test-LifecycleOwnedListener $RelayPort $target.pid)) { throw 'Exact editor does not own the Python relay; dirty state unknown' }
-      # One actual read, after file/intent preflight. Its observation must remain at
-      # most two seconds old through the adjacent census and normal close decision.
       $dirtyWatch=[Diagnostics.Stopwatch]::StartNew()
-      Assert-LifecycleClean (Invoke-LifecycleRelay $RelayPort $target $project ([Math]::Min(2,$TimeoutSec)))
+      if ($Force) {
+        # Force: a hung, relay-less or dirty editor is still closed (graceful first, then killed).
+        $result | Add-Member -NotePropertyName forced -NotePropertyValue $true -Force
+      } else {
+        if (-not (Test-LifecycleOwnedListener $RelayPort $target.pid)) { throw 'Exact editor does not own the Python relay; dirty state unknown. Pass force=true to close it anyway.' }
+        # One actual read, after file/intent preflight. Its observation must remain at
+        # most two seconds old through the adjacent census and normal close decision.
+        Assert-LifecycleClean (Invoke-LifecycleRelay $RelayPort $target $project ([Math]::Min(2,$TimeoutSec)))
+      }
       $closeCensus=@(Get-LifecycleInventory)
       if ($closeCensus.Count -ne 1 -or -not (Test-LifecycleExactProcess $closeCensus[0] $target)) { throw 'Process changed after dirty observation' }
     }
@@ -332,13 +384,20 @@ function Invoke-EditorLifecycle {
     Use-LifecycleApproval $approval $OperationId
     if ($target) {
       Assert-LifecycleIntentStillCurrent $ApprovalFile $approval
-      if ($dirtyWatch.ElapsedMilliseconds -gt 2000) { throw 'Dirty observation became stale while recording intent; no close allowed' }
+      if (-not $Force -and $dirtyWatch.ElapsedMilliseconds -gt 2000) { throw 'Dirty observation became stale while recording intent; no close allowed' }
       $effectAttempted=$true
-      if (-not (Send-LifecycleClose $target)) { throw 'Normal close was not accepted; owner must inspect the editor. No retry.' }
+      $accepted=Send-LifecycleClose $target
+      if (-not $accepted -and -not $Force) { throw 'Normal close was not accepted; owner must inspect the editor. No retry.' }
+      $graceSec=if ($Force) { [Math]::Min(60,[Math]::Max(1,[int]($TimeoutSec/3))) } else { $TimeoutSec }
+      $closeWatch=[Diagnostics.Stopwatch]::StartNew(); $killed=$false
       while ($true) {
         $remaining=@(Get-LifecycleInventory)
         if ($remaining.Count -eq 0) { break }
         if ($remaining.Count -ne 1 -or -not (Test-LifecycleExactProcess $remaining[0] $target)) { throw 'Process custody changed while awaiting normal exit' }
+        if ($Force -and -not $killed -and (-not $accepted -or $closeWatch.Elapsed.TotalSeconds -ge $graceSec)) {
+          Stop-Process -Id $target.pid -Force -ErrorAction Stop; $killed=$true
+          $result | Add-Member -NotePropertyName forceKilled -NotePropertyValue $true -Force
+        }
         if ($clock.Elapsed.TotalSeconds -ge $TimeoutSec) { throw 'Normal close timed out; an unsaved-change dialog may remain. Do not retry.' }
         Wait-LifecyclePause
       }

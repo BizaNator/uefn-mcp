@@ -317,22 +317,19 @@ before considering a later editor launch. That separately authorized manual
 installation procedure is not a fallback for an MCP timeout or lifecycle refusal.
 
 Read the [editor lifecycle contract](../../docs/EDITOR-LIFECYCLE-SAFETY.md).
-Before any launch/close/relaunch effect, the current owner or lead provisions a
-short-lived, exact-scope, one-use approval JSON. The operator sets
-`UEFN_EDITOR_LIFECYCLE_APPROVAL_FILE` on the client process; the MCP caller cannot
-supply approval as a tool argument. A direct operator invocation uses
-`client\relaunch_editor.ps1 -ApprovalFile <absolute-operator-receipt-path>`.
-`-WhatIf` is a preview, not approval. These local files record trusted operator
-intent; they do not independently authenticate the claimed owner or lead.
+Launch, close and relaunch need no approval (BMON-1293): the helper journals
+its own per-operation intent. Without `force`, a dirty/hung editor is not closed
+and recent human input (`humanIdleSec`, default 60) blocks close/relaunch. From
+SSH, `launch_editor` uses a one-shot interactive scheduled task automatically.
+For Fortnite, the launcher, P4V, Lore, URC, VS Code, Cursor and OBS use
+`dev_app` (start / stop / restart / status).
 
 `launch_editor` defaults `projectPath` to `UEFN_PROJECT_PATH`. An already-open,
 healthy selected project can be reported without a lifecycle effect.
-`ifAlreadyOpen=relaunch` requires current approval plus the exact existing
-process identity, working owned relay and known-clean dirty-state readback.
-Unknown dirty state or relay status refuses close/relaunch. A normal-close
-failure or uncertain exit stops; no force kill, process-tree sweep, automatic
-save or live Verse clearing is permitted. Do not bypass refusal with another
-shell command, setup script, scheduled task or GUI action.
+`ifAlreadyOpen=relaunch` closes the exact existing process normally after a
+clean dirty-state readback. Unknown dirty state or relay status refuses
+close/relaunch unless `force=true`, which closes normally and then kills after a
+grace period (unsaved changes may be lost). No live Verse clearing.
 
 Launch into absence needs a fresh receipt bound to confirmed absence. A PID or
 listening port is not Python success: `:8765` must return functional

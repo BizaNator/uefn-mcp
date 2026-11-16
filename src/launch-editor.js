@@ -1,12 +1,14 @@
 // Copyright (c) 2026 Biloxi Studios Inc. Licensed under the MIT License.
 //
 // launch_editor — CLIENT wrapper around client/relaunch_editor.ps1.
-// Opens only with operator-bound intent; normal close and functional relay
-// verification are owned by the Windows helper. No automatic recovery retry.
+// BMON-1293 (owner order 2026-11-16): no operator approval file. The Windows
+// helper journals its own per-operation intent, closes normally (force: then
+// kills), and verifies functional relay readiness. No automatic retry.
 
 import { spawn, spawnSync } from 'child_process';
 import { createConnection } from 'net';
-import { existsSync, readdirSync, statSync } from 'fs';
+import { existsSync, readdirSync, readFileSync, statSync, writeFileSync, rmSync } from 'fs';
+import { tmpdir } from 'os';
 import { basename, dirname, extname, join, resolve } from 'path';
 import { fileURLToPath } from 'url';
 import { CONFIG } from './config.js';
@@ -93,9 +95,11 @@ export function buildRelaunchArgs(opts) {
     '-File', opts.scriptPath, '-ProjectPath', opts.projectPath,
     '-Action', opts.action || 'launch', '-OperationId', opts.operationId];
   for (const [key, flag] of [['timeoutSec','TimeoutSec'], ['relayPort','RelayPort'],
-    ['versePort','VersePort'], ['editorExe','EditorExe'], ['approvalFile','ApprovalFile']]) {
+    ['versePort','VersePort'], ['editorExe','EditorExe'], ['approvalFile','ApprovalFile'],
+    ['humanIdleSec','HumanIdleSec']]) {
     if (opts[key] != null && opts[key] !== '') args.push('-' + flag, String(opts[key]));
   }
+  if (opts.force) args.push('-Force');
   if (opts.whatIf) args.push('-WhatIf');
   return args;
 }
@@ -149,9 +153,50 @@ function spawnCaptured(exe, args, { timeoutMs, spawnFn = spawn } = {}) {
   });
 }
 
-/** No inline Python execution, settings writes, forced close or automatic retry.
- * The Windows helper performs exact process/custody checks and journals effects.
- * Approval is provisioned by the local operator, never a tool argument.
+// SSH-driven seats run in session 0 (no desktop). Run the same helper through a
+// one-shot interactive (/IT) scheduled task in the logged-on user's session and
+// read its captured stdout back. The task is deleted afterwards.
+export function scheduledTaskWrapper({ exe, args, outFile, errFile, doneFile }) {
+  for (const value of [exe, ...args, outFile, errFile, doneFile]) {
+    if (/["%\r\n^&|<>]/.test(String(value))) throw new Error('Unsupported character in scheduled-task lifecycle argument');
+  }
+  const quoted = [exe, ...args].map((a) => `"${a}"`).join(' ');
+  return `@echo off\r\n${quoted} > "${outFile}" 2> "${errFile}"\r\necho %ERRORLEVEL% > "${doneFile}"\r\n`;
+}
+
+export async function runViaScheduledTask(exe, args, { timeoutMs, operationId, spawnSyncFn = spawnSync,
+  io = {}, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), dir = tmpdir() } = {}) {
+  const write = io.writeFileSync || writeFileSync, read = io.readFileSync || readFileSync;
+  const exists = io.existsSync || existsSync, remove = io.rmSync || rmSync;
+  const base = join(dir, `uefn-lifecycle-${operationId}`);
+  const files = { cmd: base + '.cmd', outFile: base + '.out', errFile: base + '.err', doneFile: base + '.done' };
+  const task = `uefn-mcp-lifecycle-${operationId}`;
+  write(files.cmd, scheduledTaskWrapper({ exe, args, ...files }));
+  const schtasks = (a) => spawnSyncFn('schtasks', a, { encoding: 'utf8', windowsHide: true, timeout: 30000 });
+  try {
+    const created = schtasks(['/Create', '/TN', task, '/TR', `"${files.cmd}"`, '/SC', 'ONCE', '/ST', '23:59', '/IT', '/F']);
+    if (created.status !== 0) throw new Error(`Interactive scheduled task could not be created: ${String(created.stderr || created.stdout).trim()}`);
+    const ran = schtasks(['/Run', '/TN', task]);
+    if (ran.status !== 0) throw new Error(`Interactive scheduled task could not start (is the user logged on?): ${String(ran.stderr || ran.stdout).trim()}`);
+    const deadline = Date.now() + timeoutMs;
+    while (!exists(files.doneFile)) {
+      if (Date.now() >= deadline) throw new Error('Lifecycle helper timed out in the interactive task; outcome unknown. Do not replay.');
+      await sleep(1000);
+    }
+    await sleep(200);
+    const text = (f) => (exists(f) ? String(read(f, 'utf8')) : '');
+    const code = Number.parseInt(text(files.doneFile).trim(), 10);
+    return { stdout: text(files.outFile), stderr: text(files.errFile), exitCode: Number.isFinite(code) ? code : 1, viaScheduledTask: true };
+  } finally {
+    schtasks(['/Delete', '/TN', task, '/F']);
+    for (const f of Object.values(files)) { try { remove(f, { force: true }); } catch { /* best effort */ } }
+  }
+}
+
+/** No inline Python execution, settings writes or automatic retry. No approval
+ * file: the Windows helper journals its own intent, performs process/custody
+ * checks, refuses when a person used the desktop recently (unless force), and
+ * with force closes a dirty/hung editor (graceful close, then kill).
  */
 export async function launchEditor(opts = {}) {
   const env = opts.env || process.env;
@@ -166,8 +211,11 @@ export async function launchEditor(opts = {}) {
   if (!Number.isInteger(timeoutSec) || timeoutSec < 1 || timeoutSec > 600) return refused('timeoutSec must be an integer from 1 to 600.');
   if (opts.skipRelay || !Number.isInteger(relayPort) || relayPort < 1 || relayPort > 65535
     || !Number.isInteger(versePort) || versePort < 1 || versePort > 65535) return refused('Functional relay and Verse readiness are required; skipRelay is not supported.');
-  if (opts.useScheduledTask) return refused('Run through the current approved interactive user session; automatic scheduled-task launch is not supported.');
   if ((opts.platform || process.platform) !== 'win32') return refused('launch_editor requires Windows.');
+  let viaTask = opts.useScheduledTask === true;
+  if (opts.useScheduledTask === undefined && !opts.spawn && env.UEFN_LIFECYCLE_AUTO_TASK !== '0') {
+    viaTask = readWindowsSessionId({ env, platform: 'win32' }) === 0;
+  }
   let projectFile;
   try { projectFile = resolveProjectFile(opts.projectPath || env.UEFN_PROJECT_PATH || env.UEFN_PROJECT || '', opts.io); }
   catch (err) { return refused(err.message); }
@@ -176,11 +224,15 @@ export async function launchEditor(opts = {}) {
   const exe = opts.powershell || powershellExe(env, 'win32');
   const args = buildRelaunchArgs({scriptPath, projectPath:projectFile, timeoutSec,
     relayPort, versePort, editorExe:opts.editorExe, action, operationId,
-    approvalFile:env.UEFN_EDITOR_LIFECYCLE_APPROVAL_FILE, whatIf:opts.whatIf});
+    approvalFile:env.UEFN_EDITOR_LIFECYCLE_APPROVAL_FILE, whatIf:opts.whatIf,
+    force:opts.force === true, humanIdleSec:opts.humanIdleSec});
   try {
-    const result = await spawnCaptured(exe,args,{timeoutMs:(timeoutSec+90)*1000,spawnFn:opts.spawn || spawn});
+    const timeoutMs = (timeoutSec+90)*1000;
+    const result = viaTask
+      ? await (opts.runViaScheduledTask || runViaScheduledTask)(exe, args, { timeoutMs, operationId })
+      : await spawnCaptured(exe,args,{timeoutMs,spawnFn:opts.spawn || spawn});
     return { ...parseRelaunchResult(result,{operationId,projectFile,action}), operationId,
-      project:projectNameFromFile(projectFile), projectFile };
+      project:projectNameFromFile(projectFile), projectFile, viaScheduledTask: viaTask };
   } catch (err) {
     return { ...refused(err.message), projectFile, launched:null, closed:null, uncertain:true };
   }

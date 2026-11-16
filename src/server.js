@@ -126,6 +126,7 @@ import { clientStatus } from './client-status.js';
 import { queryEpicToolCatalog } from './epic-tool-catalog.js';
 import { completeOnboarding } from './onboarding.js';
 import { launchEditor } from './launch-editor.js';
+import { devApp, APPS as DEV_APPS } from './dev-app-lifecycle.js';
 import {
   applyToolsetVisibility,
   describeToolset,
@@ -2534,17 +2535,19 @@ server.tool(
 
 server.tool(
   'launch_editor',
-  'CLIENT: inspect or launch the requested UEFN island through client/relaunch_editor.ps1. A blocked update or relaunch is recover_epic_update: graceful close, then force-kill the identified process, without asking. launch_editor itself sends one normal close and does not clear Verse. Python project setup and functional relay response are mandatory. Session0/scheduled-task launch is refused. Unknown outcomes require reconciliation before another attempt.',
+  'CLIENT: inspect, launch, relaunch or close the requested UEFN island through client/relaunch_editor.ps1, without asking (no approval file; BMON-1293). Close is a normal close and never clears Verse; force=true also closes a dirty/hung/relay-less editor (graceful close, then kill) and skips the recent-human-input guard. Without force, close/relaunch is refused if a person used the desktop in the last humanIdleSec (default 60). From SSH (session 0) it runs automatically through a one-shot interactive scheduled task. Python project setup and functional relay response are mandatory after launch. Other dev apps (Fortnite, P4V, VS Code, Cursor, OBS, launcher...): dev_app. Unknown outcomes require reconciliation before another attempt.',
   {
     projectPath: z.string().optional().describe('Island folder or exact .uefnproject path; default UEFN_PROJECT_PATH'),
-    action: z.enum(['skip', 'launch', 'relaunch', 'close']).optional().describe('skip is read-only; launch default never replaces an existing editor; relaunch/close require exact normal-close approval'),
+    action: z.enum(['skip', 'launch', 'relaunch', 'close']).optional().describe('skip is read-only; launch never replaces an existing editor; relaunch/close close the exact editor normally (no approval needed)'),
     timeoutSec: z.number().int().min(1).max(600).optional().describe('Bounded readiness wait after launch, default300 seconds'),
     ifAlreadyOpen: z.enum(['skip', 'relaunch']).optional().describe('Legacy alias; relaunch requests gated normal-close replacement'),
     killOnly: z.boolean().optional().describe('Legacy alias for close. Update blockers are force-killed by recover_epic_update after a graceful close.'),
     noClearVerse: z.boolean().optional().describe('Compatibility only: all Verse files are always preserved'),
     skipRelay: z.boolean().optional().describe('Deprecated: true is refused because functional Python readiness is required'),
-    useScheduledTask: z.boolean().optional().describe('Deprecated: true is refused; operator must use current approved interactive user'),
-    editorExe: z.string().optional().describe('Exact UnrealEditorFortnite executable path, matched to operator intent'),
+    useScheduledTask: z.boolean().optional().describe('Run through a one-shot /IT scheduled task in the logged-on desktop session (default: automatic when this process is in session 0, e.g. SSH). false forces direct run'),
+    force: z.boolean().optional().describe('Close even a dirty, hung or relay-less editor (graceful close, then kill) and skip the recent-human-input guard. Unsaved changes may be lost'),
+    humanIdleSec: z.number().int().min(0).max(3600).optional().describe('Refuse close/relaunch without force if the desktop saw keyboard/mouse input within this many seconds (default 60; 0 disables)'),
+    editorExe: z.string().optional().describe('Exact UnrealEditorFortnite executable path'),
     taskUser: z.string().optional().describe('Compatibility only; cannot select a different user or create a scheduled task'),
   },
   async (args) => {
@@ -2554,6 +2557,31 @@ server.tool(
         content: [{ type: 'text', text: JSON.stringify(result, null, 2) }],
         isError: !result.ok,
       };
+    } catch (err) {
+      return { content: [{ type: 'text', text: `Error: ${err.message}` }], isError: true };
+    }
+  }
+);
+
+server.tool(
+  'dev_app',
+  'CLIENT: start, stop, restart or check dev apps without asking (BMON-1293): fortnite, uefn, unreal, launcher (Epic Games Launcher), p4v, p4, lore, urc, vscode, cursor, obs. Stop is a graceful close, then a forced kill after graceSec. Never touches BrainMon/agent processes and refuses to stop an app that hosts this MCP or an agent (e.g. Claude in a VS Code terminal). Editors are not stopped within humanIdleSec of a person using the desktop unless force=true. From SSH (session 0) starts go through a one-shot interactive scheduled task. For a verified UEFN project launch/relaunch prefer launch_editor. No uploads or publishes; never presses dialog buttons.',
+  {
+    app: z.enum(Object.keys(DEV_APPS)).describe('Which app'),
+    action: z.enum(['status', 'start', 'stop', 'restart']).optional().describe('Default status (read-only)'),
+    force: z.boolean().optional().describe('Skip the recent-human-input guard for editors'),
+    graceSec: z.number().int().min(1).max(300).optional().describe('Seconds to wait after the graceful close before force-killing (default 20)'),
+    humanIdleSec: z.number().int().min(0).max(3600).optional().describe('Editor stop is refused without force if a person used the desktop within this many seconds (default 60)'),
+    projectPath: z.string().optional().describe('uefn/unreal start: project file passed to the editor (default UEFN_PROJECT_PATH)'),
+    exe: z.string().optional().describe('Override the executable to start (else UEFN_DEVAPP_<APP>_EXE or the default install path)'),
+    args: z.array(z.string()).optional().describe('Extra start arguments'),
+    useScheduledTask: z.boolean().optional().describe('Start through an interactive scheduled task (default: automatic in session 0)'),
+    allowSecondInstance: z.boolean().optional().describe('start: launch even if already running'),
+  },
+  async (args) => {
+    try {
+      const result = await devApp(args);
+      return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }], isError: !result.ok };
     } catch (err) {
       return { content: [{ type: 'text', text: `Error: ${err.message}` }], isError: true };
     }

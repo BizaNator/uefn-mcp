@@ -1,5 +1,40 @@
 # Editor lifecycle safety
 
+## BMON-1293 (owner order 2026-11-16): no approval needed
+
+`launch_editor` launches, relaunches and closes UEFN **without asking**. No
+approval file is required: each operation writes its own single-use intent and
+outcome journal under `%LOCALAPPDATA%\uefn-mcp\lifecycle` (override with
+`UEFN_LIFECYCLE_JOURNAL_DIR`), keyed by `operationId`. An operator-supplied
+`UEFN_EDITOR_LIFECYCLE_APPROVAL_FILE` / `-ApprovalFile` is still honoured and
+validated as before, for compatibility.
+
+Guards that stay:
+
+- Close is a normal close and never clears Verse. Without `force`, a dirty,
+  queued, relay-less or hung editor is not closed.
+- `force=true` closes it anyway: normal close, then a kill after
+  `min(60, timeoutSec/3)` seconds. Unsaved changes may be lost.
+- The human at the editor comes first: without `force`, close/relaunch is
+  refused if the desktop saw keyboard/mouse input in the last `humanIdleSec`
+  (default 60, env `UEFN_LIFECYCLE_HUMAN_IDLE_SEC`).
+- From SSH (session 0) `launch_editor` runs the helper through a one-shot
+  interactive (`/IT`) scheduled task in the logged-on user's session, reads the
+  result back and deletes the task. `useScheduledTask=false` disables this;
+  `UEFN_LIFECYCLE_AUTO_TASK=0` disables the automatic choice.
+- Functional Python relay + Verse readiness is still required after launch.
+- Other dev apps (Fortnite, Unreal, Epic Games Launcher, P4V/p4, Lore, URC,
+  VS Code, Cursor, OBS): the `dev_app` tool (start / stop / restart / status).
+  It never selects BrainMon or agent processes (node, python, claude, codex,
+  psmux/tmux, shells, sshd) and refuses to stop an app that hosts this MCP or an
+  agent. It never presses Verse build/validation dialog buttons and performs no
+  uploads or publishes.
+
+The sections below describe the original approval-file contract, which still
+applies when an approval file is supplied.
+
+## Legacy approval-file contract
+
 `launch_editor` and `client/relaunch_editor.ps1` require current owner or lead
 intent before launching, closing or relaunching UEFN. A missing relay, failed
 compile, disconnected MCP session or expired timeout is not permission to

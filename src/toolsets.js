@@ -43,6 +43,7 @@ export const CORE_TOOLS = Object.freeze([
   'stop_editor_relay',
   'complete_onboarding',
   'launch_editor',
+  'dev_app',
   'ping_editor',
   'search_digest',
   'get_symbol',
