@@ -2574,7 +2574,7 @@ server.tool(
     noClearVerse: z.boolean().optional().describe('Compatibility only: all Verse files are always preserved'),
     skipRelay: z.boolean().optional().describe('Deprecated: true is refused because functional Python readiness is required'),
     useScheduledTask: z.boolean().optional().describe('Run through a one-shot /IT scheduled task in the logged-on desktop session (default: automatic when this process is in session 0, e.g. SSH). false forces direct run'),
-    force: z.boolean().optional().describe('Close even a dirty, hung or relay-less editor (graceful close, then kill) and skip the recent-human-input guard. Unsaved changes may be lost'),
+    force: z.boolean().optional().describe('Close even a dirty, hung or relay-less editor (graceful close, then kill) and skip the recent-human-input guard. Also recovers after a launch lost custody: close/relaunch take the one editor of this exe in this session that is on this project or on no project. Unsaved changes may be lost'),
     humanIdleSec: z.number().int().min(0).max(3600).optional().describe('Refuse close/relaunch without force if the desktop saw keyboard/mouse input within this many seconds (default 60; 0 disables)'),
     editorExe: z.string().optional().describe('Exact UnrealEditorFortnite executable path'),
     taskUser: z.string().optional().describe('Compatibility only; cannot select a different user or create a scheduled task'),

@@ -40,6 +40,8 @@ try {
     $script:StartCalls++
     if ($script:StartFailure) { throw 'start outcome unknown' }
     $script:Processes=@(@{pid=88;startTimeUtcTicks=$script:NewProcessTicks;exe=$EditorExe;sessionId=4;commandLine=('"'+$EditorExe+'" "'+$Project.file+'"');name='UnrealEditorFortnite-Win64-Shipping'})
+    if ($script:StartMode -eq 'noproject') { $script:Processes[0].commandLine='"'+$EditorExe+'"' }
+    if ($script:StartMode -eq 'handoff') { $script:Processes=@(@{pid=91;startTimeUtcTicks='911';exe=$EditorExe;sessionId=4;commandLine=('"'+$EditorExe+'" -epicapp=Fortnite');name='UnrealEditorFortnite-Win64-Shipping'}) }
     return @{pid=88;startTimeUtcTicks='888';sessionId=4}
   }
   function Wait-LifecyclePause { if ($script:CloseDelayPause) { [Threading.Thread]::Sleep(20) } }
@@ -50,7 +52,7 @@ try {
     $script:Processes=@(@{pid=77;startTimeUtcTicks='777';exe=$editor;sessionId=4;commandLine=('"'+$editor+'" "'+$project+'"');name='UnrealEditorFortnite-Win64-Shipping'})
     $script:Census=0; $script:Race=$false; $script:RelayCalls=0; $script:CloseCalls=0; $script:StartCalls=0
     $script:Dirty=@(); $script:Queue=0; $script:RelayFailure=$false; $script:Listener=$true
-    $script:CloseExit=$true; $script:CloseAccepted=$true; $script:StartFailure=$false; $script:RelayReady=$true; $script:EnableCalls=0; $script:EnableFailure=$false; $script:CloseDelay=0; $script:ContextCalls=0; $script:ContextDelayAt=0; $script:ContextDelay=700; $script:CensusDelayAt=0; $script:NewProcessTicks='888'
+    $script:CloseExit=$true; $script:CloseAccepted=$true; $script:StartFailure=$false; $script:RelayReady=$true; $script:EnableCalls=0; $script:EnableFailure=$false; $script:CloseDelay=0; $script:ContextCalls=0; $script:ContextDelayAt=0; $script:ContextDelay=700; $script:CensusDelayAt=0; $script:NewProcessTicks='888'; $script:StartMode='ok'
     $script:Approval=Join-Path $script:Fixture ('approval-'+[guid]::NewGuid()+'.json')
   }
   function Write-Approval([string]$Action='relaunch') {
@@ -90,6 +92,23 @@ try {
   Reset-Case; $script:Dirty=@('/Game/Unsaved'); $r=Run-NoApproval; Check (-not $r.ok -and $script:CloseCalls -eq 0) 'dirty editor closed without force'; $count++
   Reset-Case; $script:Dirty=@('/Game/Unsaved'); $script:Listener=$false; $script:RelayReady=$true; $r=Run-NoApproval 'close' -Force; Check ($r.ok -and $r.closed -and $script:RelayCalls -eq 0) 'force did not close a dirty, relay-less editor'; $count++
   Reset-Case; $script:CloseExit=$false; $script:StopCalls=0; $r=Run-NoApproval 'close' -Force; Check ($script:StopCalls -eq 1 -and $r.forceKilled) "force did not kill a hung editor: $($r|ConvertTo-Json -Compress)"; $count++
+  # BMON-1293 EROS run: launch lost custody (editor on Home, empty command line); close must recover with force.
+  $lost=@{pid=66;startTimeUtcTicks='666';exe=$editor;sessionId=4;commandLine=('"'+$editor+'"');name='UnrealEditorFortnite-Win64-Shipping'}
+  $crash=@{pid=67;startTimeUtcTicks='667';exe='C:\x\CrashReportClientEditor.exe';sessionId=4;commandLine='"C:\x\CrashReportClientEditor.exe"';name='CrashReportClientEditor'}
+  Reset-Case; $script:Processes=@($lost); $r=Run-NoApproval 'close'; Check (-not $r.ok -and $script:CloseCalls -eq 0 -and $r.error -match 'force=true' -and @($r.census).Count -eq 1) "lost-custody close without force was not refused with a hint: $($r|ConvertTo-Json -Compress -Depth 5)"; $count++
+  Reset-Case; $script:Processes=@($lost); $r=Run-NoApproval 'close' -Force; Check ($r.ok -and $r.closed -and $r.adopted -and $r.pid -eq 66 -and $script:CloseCalls -eq 1) "force close did not recover a lost editor: $($r|ConvertTo-Json -Compress -Depth 5)"; $count++
+  Reset-Case; $script:Processes=@($lost,$crash); $script:CloseExit=$false; $script:StopCalls=0
+  function Stop-Process { param([int]$Id,[switch]$Force,$ErrorAction) $script:StopCalls++; $script:Processes=@($script:Processes | Where-Object { $_.pid -ne $Id }) }
+  $r=Run-NoApproval 'close' -Force; Check ($r.ok -and $r.closed -and $r.forceKilled -and $script:StopCalls -eq 1 -and @($script:Processes).Count -eq 1 -and $script:Processes[0].pid -eq 67) "force close with a crash reporter did not kill only the editor: $($r|ConvertTo-Json -Compress -Depth 5)"; $count++
+  function Stop-Process { param([int]$Id,[switch]$Force,$ErrorAction) $script:StopCalls++; $script:Processes=@() }
+  $other=@{pid=68;startTimeUtcTicks='668';exe=$editor;sessionId=4;commandLine=('"'+$editor+'" "C:\Other\Other.uefnproject"');name='UnrealEditorFortnite-Win64-Shipping'}
+  Reset-Case; $script:Processes=@($other); $r=Run-NoApproval 'close' -Force; Check (-not $r.ok -and $script:CloseCalls -eq 0) 'force closed an editor of a different project'; $count++
+  Reset-Case; $script:Processes=@($lost,$other); $r=Run-NoApproval 'close' -Force; Check (-not $r.ok -and $script:CloseCalls -eq 0) 'force closed one of two editors'; $count++
+  $lostOtherSession=@{pid=69;startTimeUtcTicks='669';exe=$editor;sessionId=5;commandLine=('"'+$editor+'"');name='UnrealEditorFortnite-Win64-Shipping'}
+  Reset-Case; $script:Processes=@($lostOtherSession); $r=Run-NoApproval 'close' -Force; Check (-not $r.ok -and $script:CloseCalls -eq 0) 'force closed an editor in another session'; $count++
+  Reset-Case; $script:Processes=@($lost); $r=Run-NoApproval 'relaunch' -Force; Check ($r.ok -and $r.closed -and $r.launched -and $r.adopted -and $r.pid -eq 88 -and $script:StartCalls -eq 1) "force relaunch did not recover a lost editor: $($r|ConvertTo-Json -Compress -Depth 5)"; $count++
+  Reset-Case; $script:Processes=@(); $script:StartMode='noproject'; $r=Run-NoApproval 'launch'; Check (-not $r.ok -and $r.uncertain -and $r.error -match 'without the project' -and $r.startedPid -eq 88 -and @($r.census).Count -eq 1) "editor started without the project was not diagnosed: $($r|ConvertTo-Json -Compress -Depth 5)"; $count++
+  Reset-Case; $script:Processes=@(); $script:StartMode='handoff'; $r=Run-NoApproval 'launch'; Check (-not $r.ok -and $r.uncertain -and $r.error -match 'handoff' -and $r.census[0].pid -eq 91) "launcher handoff was not diagnosed: $($r|ConvertTo-Json -Compress -Depth 5)"; $count++
   Remove-Item Env:UEFN_LIFECYCLE_JOURNAL_DIR
   Reset-Case; Write-Approval; $r=Invoke-EditorLifecycle -ProjectPath $project -EditorExe $editor -Action relaunch -ApprovalFile $script:Approval -OperationId ([guid]::NewGuid().ToString()) -WhatIfOnly; Check ($r.status -eq 'read_only_no_effects' -and $script:CloseCalls -eq 0 -and $script:RelayCalls -eq 0) 'WhatIf was not inert'; $count++
   Reset-Case; Write-Approval; $script:Listener=$false; $r=Run-Case; Check (-not $r.ok -and $script:CloseCalls -eq 0 -and $script:RelayCalls -eq 0) 'unknown relay ownership allowed close'; $count++

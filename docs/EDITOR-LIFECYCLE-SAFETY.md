@@ -15,6 +15,15 @@ Guards that stay:
   queued, relay-less or hung editor is not closed.
 - `force=true` closes it anyway: normal close, then a kill after
   `min(60, timeoutSec/3)` seconds. Unsaved changes may be lost.
+- Lost custody recovery: when a launch lost custody (the editor is on Home
+  with no project on its command line) or a crash reporter/game process is
+  left over, `close`/`relaunch` with `force=true` takes the one editor of this
+  exe in this session that is on this project or on no project. It never takes
+  an editor of another project, one of two editors, or one in another session.
+  Without `force` the refusal lists the processes (`census`).
+- A failed launch reports `census` and `startedPid`, and says whether the
+  started editor ran without the project or exited and was replaced by an
+  editor without it (an Epic launcher handoff).
 - The human at the editor comes first: without `force`, close/relaunch is
   refused if the desktop saw keyboard/mouse input in the last `humanIdleSec`
   (default 60, env `UEFN_LIFECYCLE_HUMAN_IDLE_SEC`).
