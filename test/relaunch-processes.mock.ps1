@@ -7,6 +7,36 @@ if ($errors.Count) { throw ($errors | Out-String) }
 if (-not (Test-Path -LiteralPath $CandidatePath)) { throw 'Lifecycle helper missing' }
 . $CandidatePath
 function Check($Condition,$Message) { if (-not $Condition) { throw $Message } }
+# Real census logic against fake processes (EROS 2026-11-17: a process exiting mid-census).
+$script:RealInventory=${function:Get-LifecycleInventory}
+function New-FakeProcess($Id,$Name,[bool]$ExitsOnRefresh,[bool]$Gone) {
+  $p=[pscustomobject]@{Id=$Id;ProcessName=$Name;SessionId=4;StartTime=[datetime]'2026-11-17T00:00:00Z';HasExited=$false;ExitsOnRefresh=$ExitsOnRefresh;Gone=$Gone}
+  $p | Add-Member -MemberType ScriptMethod -Name Refresh -Value { if ($this.ExitsOnRefresh -or $this.Gone) { $this.HasExited=$true } }
+  return $p
+}
+function Invoke-RealInventory($Fakes) {
+  $script:Fakes=$Fakes
+  function Get-Process { param($Name,$Id,$ErrorAction) return $script:Fakes }
+  function Get-CimInstance { param($ClassName,$Filter,$OperationTimeoutSec,$ErrorAction)
+    $id=[int]($Filter -replace '\D','')
+    $f=@($script:Fakes | Where-Object Id -eq $id)[0]
+    if ($f.Gone) { return $null }
+    return [pscustomobject]@{ExecutablePath="C:\x\$($f.ProcessName).exe";CommandLine="`"C:\x\$($f.ProcessName).exe`"";SessionId=4}
+  }
+  try { return @(& $script:RealInventory) } finally { Remove-Item Function:Get-Process,Function:Get-CimInstance }
+}
+$inv=@(Invoke-RealInventory @((New-FakeProcess 10 'UnrealEditorFortnite-Win64-Shipping' $false $false),(New-FakeProcess 11 'CrashReportClientEditor' $true $false)))
+Check ($inv.Count -eq 1 -and $inv[0].pid -eq 10) "a process exiting mid-census was not treated as absent: $($inv|ConvertTo-Json -Compress)"
+$inv=@(Invoke-RealInventory @((New-FakeProcess 11 'CrashReportClientEditor' $false $true)))
+Check ($inv.Count -eq 0) 'a process gone before its CIM read was not treated as absent'
+$failure=''; function Get-CimNull { }
+try {
+  $script:Fakes=@((New-FakeProcess 12 'UnrealEditorFortnite-Win64-Shipping' $false $false))
+  function Get-Process { param($Name,$Id,$ErrorAction) return $script:Fakes }
+  function Get-CimInstance { param($ClassName,$Filter,$OperationTimeoutSec,$ErrorAction) return $null }
+  try { $null=& $script:RealInventory } catch { $failure=$_.Exception.Message }
+} finally { Remove-Item Function:Get-Process,Function:Get-CimInstance }
+Check ($failure -match 'identity unavailable') "a live process without identity was not refused: $failure"
 $script:Fixture=Join-Path ([IO.Path]::GetTempPath()) ('uefn-lifecycle-test-'+[guid]::NewGuid())
 [IO.Directory]::CreateDirectory($script:Fixture) | Out-Null
 try {

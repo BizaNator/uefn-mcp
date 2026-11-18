@@ -35,7 +35,7 @@ $listeners=@(Get-NetTCPConnection -State Listen -LocalPort $targetData.port -Err
 $observed.Refresh()
 if($observed.HasExited -or -not $cim -or $listeners.Count -eq 0 -or @($listeners|Where-Object OwningProcess -ne $targetData.pid).Count -ne 0){throw 'Endpoint ownership unavailable'}
 @{pid=$observed.Id;startTimeUtcTicks=$observed.StartTime.ToUniversalTime().Ticks.ToString();exe=[string]$cim.ExecutablePath;sessionId=$observed.SessionId;commandLine=[string]$cim.CommandLine}|ConvertTo-Json -Compress`;
- const read=spawnSync('powershell.exe',['-NoProfile','-NonInteractive','-EncodedCommand',Buffer.from(script,'utf16le').toString('base64')],{encoding:'utf8',timeout:Math.max(1,Math.min(3000,timeoutMs)),maxBuffer:65536,windowsHide:true});
+ const read=spawnSync('powershell.exe',['-NoProfile','-NonInteractive','-EncodedCommand',Buffer.from(script,'utf16le').toString('base64')],{encoding:'utf8',timeout:Math.max(1,Math.min(10000,timeoutMs)),maxBuffer:65536,windowsHide:true});
  if(read.error||read.status!==0)throw Error('Could not revalidate exact Epic listener owner');
  const actual=JSON.parse(read.stdout);
  return actual.pid===wanted.pid&&actual.startTimeUtcTicks===wanted.startTimeUtcTicks
