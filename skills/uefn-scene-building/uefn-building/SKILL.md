@@ -18,3 +18,5 @@ Hosted tools ride on this same stdio process: `call_hosted_mcp` with `tool` `lis
 **43.10 LEGO brick mode:** the brick editor is temporarily disabled. Existing models still work. Details: `get_skill('uefn-building')` and `get_skill('uefn-scene-building')`.
 
 Placement uses existing tools: `enable_toolset('scene')` then `list_assets`, `place_prop`, `set_actor_transform`, `duplicate_actor`, `get_actor_details`, `list_level_actors`, `check_validation`, `look_at`, `take_screenshot`, `save_editor`. Read-only audits use `enable_toolset('verse')` then `run_editor_python`. Confirm `spawn_prop_result` with `get_symbol`. World Settings Editor Cell Snap has no client tool.
+
+**UEFN v43.12 Content Browser Semantic Search:** the AI toggle beside the editor search bar (blue while on) matches assets by look and kind. `list_assets` and `search_assets` stay substring and class filters. There is no scripting API for that toggle. Details: `get_skill('uefn-asset-org')` and `get_skill('uefn-building')`.

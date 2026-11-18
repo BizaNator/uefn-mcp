@@ -93,7 +93,7 @@ export const TOOLSETS = Object.freeze([
     id: 'verse',
     title: 'Verse compile extras + editor Python',
     when_to_use:
-      "Compile-error triage, push Verse, list compiled Verse devices, or run_editor_python. Call list_toolsets / enable_toolset before inventing Python. How-to stays hosted-first (uefn-verse-pitfalls, uefn-verse-naming). A Verse-only push that logs \"Pushing Verse-only changes leaked objects...\" (FORT-1196365, 43.00/43.10) sets leaked_objects true and stays successful: relaunch the session or do a full Push Changes. get_skill('uefn-verse-pitfalls'). Tag-driven gameplay: get_skill('uefn-tag-driven-gameplay').",
+      "Compile-error triage, push Verse, list compiled Verse devices, or run_editor_python. Call list_toolsets / enable_toolset before inventing Python. How-to stays hosted-first (uefn-verse-pitfalls, uefn-verse-naming). A Verse-only push that logs \"Pushing Verse-only changes leaked objects...\" (FORT-1196365, 43.00/43.10) sets leaked_objects true and stays successful: relaunch the session or do a full Push Changes. A push that changed a Scene Graph component class sets stale_components_possible and stays successful (FORT-1198903, Unconfirmed): close the Fortnite client before testing component casts. get_skill('uefn-verse-pitfalls'). NPC Spawner SpawnedEvent kill or room-clear counts: the verse lint warns (FORT-1198910, Unconfirmed); count eliminations instead. get_skill('uefn-level-scripting'). Tag-driven gameplay: get_skill('uefn-tag-driven-gameplay').",
     tools: [
       'get_verse_errors',
       'get_build_status',
@@ -122,7 +122,7 @@ export const TOOLSETS = Object.freeze([
     id: 'scene',
     title: 'Scene, actors, assets',
     when_to_use:
-      "Inventory/transform/delete actors, camera, props, Content Browser library ops, validation, screenshots. share_screenshot publishes a public expiring link. extract_pak_icons reads local Fortnite paks and writes icon PNGs; upload is optional. Place/select basics are already in core. Scene Graph vehicles, traffic, and rides: get_skill('uefn-scene-graph-vehicles'). Props, signs, and dressing: get_skill('uefn-scene-graph-props'). 43.10 LEGO brick mode: the brick editor is temporarily disabled; existing models still work. get_skill('uefn-scene-building'). World Outliner folder loss (alias outliner-folders): snapshot_outliner_folders, then restore_outliner_folders (dryRun defaults true).",
+      "Inventory/transform/delete actors, camera, props, Content Browser library ops, validation, screenshots. UEFN v43.12 Content Browser Semantic Search is the AI toggle beside the editor search bar (blue while on). search_assets and list_assets stay substring and class filters. There is no scripting API for that toggle. get_skill('uefn-asset-org'). share_screenshot publishes a public expiring link. extract_pak_icons reads local Fortnite paks and writes icon PNGs; upload is optional. Place/select basics are already in core. Scene Graph vehicles, traffic, and rides: get_skill('uefn-scene-graph-vehicles'). Props, signs, and dressing: get_skill('uefn-scene-graph-props'). 43.10 LEGO brick mode: the brick editor is temporarily disabled; existing models still work. get_skill('uefn-scene-building'). World Outliner folder loss (alias outliner-folders): snapshot_outliner_folders, then restore_outliner_folders (dryRun defaults true).",
     tools: [
       'list_level_actors',
       'get_actor_details',

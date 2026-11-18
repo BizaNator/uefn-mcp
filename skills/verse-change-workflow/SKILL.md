@@ -14,3 +14,5 @@ Call hosted MCP tools `list_skills` / `get_skill('verse-change-workflow')` for t
 Hosted tools ride on this same stdio process: `call_hosted_mcp` with `tool` `list_skills` or `get_skill`. Tool choice per step: `get_skill('uefn-tool-contracts')`.
 
 **Verse-only push (FORT-1196365, 43.00/43.10):** `push_verse_changes` reads the editor log for that push. `Pushing Verse-only changes leaked objects...` sets `leaked_objects: true` and stays successful. Relaunch the session or do a full Push Changes. Details: `get_skill('verse-change-workflow')` and `get_skill('uefn-verse-pitfalls')`.
+
+**Scene Graph component push (FORT-1198903, Unconfirmed):** `push_verse_changes` stays successful. When the push changed a component class it sets `stale_components_possible`. Components created before the push keep old code and fail casts and `FindDescendantComponents` until the Fortnite client is closed. Restart the session or close the client before testing those casts. When the changed files are not visible, the same note is on `guidance`. Details: `get_skill('uefn-verse-pitfalls')` and `get_skill('uefn-scene-building')`.

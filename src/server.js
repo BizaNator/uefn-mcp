@@ -16,6 +16,7 @@ import {
   readEditorLogSince,
   readEditorLogWindow,
 } from './verse-push-warning.js';
+import { annotateStaleComponents, annotateStaleMcpResult, evidenceFromPushText } from './stale-components.js';
 import { runEditorPython } from './editor-python-client.js';
 import { wrapEditorTransaction } from './editor-prelude.js';
 import {
@@ -418,14 +419,14 @@ inventing Python:
   get_skill FIRST (sign-in once via browser).
 - Before placing modular architecture (grid, piece sizes, galleries) → get_skill('uefn-building'), child of get_skill('uefn-scene-building'). Scene Graph prefabs, scene events, and LUF transforms stay on get_skill('uefn-scene-building'). uefn-level-scripting is the sibling for programmatic level edits.
 - Before building a kit, tower, ride or door as a Scene Graph entity tree (runtime W x D x floors assembly, per-entity materials via MI_X{}, keyframed motion, entity budgets) → get_skill('uefn-scene-graph-kits'), child of get_skill('uefn-scene-building').
-- Before inventing asset names or Content folder paths → get_skill('uefn-asset-org').
+- Before inventing asset names or Content folder paths → get_skill('uefn-asset-org'). UEFN v43.12 Content Browser Semantic Search is the AI toggle beside the editor search bar (blue while on) and matches assets by look and kind, not only the name. search_assets and list_assets stay substring and class filters. There is no scripting API for that toggle.
 - Before inventing materials / MI trees / transparency / mobile material audit → get_skill('uefn-materials').
 - Before inventing UEFN audio → get_skill('uefn-audio') and the child pointer (get_skill('uefn-audio-metasound'), get_skill('uefn-audio-attenuation'), get_skill('uefn-audio-mixer'), get_skill('uefn-audio-clips'), get_skill('uefn-audio-patchwork'), get_skill('uefn-audio-sync'), get_skill('uefn-audio-optimize'), get_skill('uefn-audio-midi')). Preset repair in the editor uses skills/uefn-audio/uefn-audio-metasound/scripts/preset_audio.py. Shrink, measure loudness, or transcribe a file with enable_toolset('audio') then optimize_audio / measure_audio_loudness / audio_to_midi.
 - Before inventing MASK/vcol CreativeProp convert → get_skill('uefn-vcol-items') / local convert_mesh_to_vcol (optional windOnLeaves). No hosted converter.
 - Before inventing Scene Graph custom items (Beta v40.20) → get_skill('uefn-itemization') (playbook only; not MASK/vcol).
 - Before inventing inventory / root/Fort hotbars / OnReceive → get_skill('uefn-inventory') (playbook only). 42.30 client Scene Graph OnReceive is ignored and logged; rework it (also get_skill('uefn-scene-building')).
 - Before inventing custom weapons / v41 Weapon Templates / Armory / held_item_template → get_skill('uefn-custom-weapons') (playbook only).
-- 42.30 ability compile breaks → get_skill('uefn-verse-pitfalls'). A Verse-only push after the game has run can log "Pushing Verse-only changes leaked objects..." (FORT-1196365, 43.00/43.10): push_verse_changes stays successful and sets leaked_objects true. Relaunch the session or do a full Push Changes. Cook/size GFS → get_skill('uefn-performance-audit'). errors.com.epicgames.cookplugin.cookfailure on publish or Project Size is a server-side cook failure: file an Epic bug with the cook job IDs. Not a local fix. 43.10 LEGO brick mode: the brick editor is temporarily disabled; existing models still work. get_skill('uefn-scene-building'). Fortnite.com/Marketplace moved to /UnrealEngine.com/Marketplace → get_skill('UI'). Epic MCP Verse event fields on UMG (dialogs no longer stall) → get_skill('epic-valkyrie-mcp'). 43.00 Epic MCP and Verse changes stay on those same skills (section 43.00). 43.10: Fab Toolset → get_skill('epic-valkyrie-mcp') (live list; a paid license purchase stays on UEFN_MCP_AUTONOMY_SPEND). Day Sequence → get_skill('uefn-day-sequence') (alias day-sequence), child of get_skill('uefn-level-scripting'). Modifier stack → get_skill('uefn-verse-pitfalls') and get_skill('uefn-scene-building'). Perception → get_skill('uefn-scene-graph-perception'), child of get_skill('uefn-scene-building'). Loot pools → get_skill('uefn-loot-pools') (alias loot-pool), child of get_skill('uefn-inventory'). Enable Control Rigs in Verse may fail to launch → get_skill('uefn-epic-update-troubleshooting') and get_skill('uefn-creator-publishing').
+- 42.30 ability compile breaks → get_skill('uefn-verse-pitfalls'). A Verse-only push after the game has run can log "Pushing Verse-only changes leaked objects..." (FORT-1196365, 43.00/43.10): push_verse_changes stays successful and sets leaked_objects true. Relaunch the session or do a full Push Changes. A push that changed a Scene Graph component class sets stale_components_possible and stays successful (FORT-1198903, Unconfirmed): components created before the push keep old code and fail casts and FindDescendantComponents until the Fortnite client is closed. Restart the session or close the client before testing those casts. When the changed files are not visible, the same note is on guidance. NPC Spawner SpawnedEvent can miss an NPC eliminated before spawning finishes (FORT-1198910, Unconfirmed). The verse lint warns when a kill or room-clear count hangs off that event; count eliminations instead. get_skill('uefn-level-scripting'). Cook/size GFS → get_skill('uefn-performance-audit'). errors.com.epicgames.cookplugin.cookfailure on publish or Project Size is a server-side cook failure: file an Epic bug with the cook job IDs. Not a local fix. 43.10 LEGO brick mode: the brick editor is temporarily disabled; existing models still work. get_skill('uefn-scene-building'). Fortnite.com/Marketplace moved to /UnrealEngine.com/Marketplace → get_skill('UI'). Epic MCP Verse event fields on UMG (dialogs no longer stall) → get_skill('epic-valkyrie-mcp'). 43.00 Epic MCP and Verse changes stay on those same skills (section 43.00). 43.10: Fab Toolset → get_skill('epic-valkyrie-mcp') (live list; a paid license purchase stays on UEFN_MCP_AUTONOMY_SPEND). Day Sequence → get_skill('uefn-day-sequence') (alias day-sequence), child of get_skill('uefn-level-scripting'). Modifier stack → get_skill('uefn-verse-pitfalls') and get_skill('uefn-scene-building'). Perception → get_skill('uefn-scene-graph-perception'), child of get_skill('uefn-scene-building'). Loot pools → get_skill('uefn-loot-pools') (alias loot-pool), child of get_skill('uefn-inventory'). Enable Control Rigs in Verse may fail to launch → get_skill('uefn-epic-update-troubleshooting') and get_skill('uefn-creator-publishing').
 - Before writing Progression API quests, objectives, or quest rewards, or before pushing a project that used the experimental Progression API → get_skill('uefn-progression-quests').
 - Before designing, building, debugging, or handing off controller-first menus, HUD, prompts, toasts, or overlays (hosted aliases uefn-ui-artist, ui-artist) → get_skill('uefn-ui-artist'), child of get_skill('UI'). Saved-contract readback stays skills/uefn-ui-native-authoring. No CLIENT tool. Creating or editing a Widget Blueprint or the Verse that drives it → get_skill('uefn-umg-ui') (Widget Blueprint first; Verse fields carry data).
 - Before importing, rigging, animating, styling, or assembling a custom character or NPC, or before sending a mesh from Blender into UEFN (hosted aliases characters, uefn-character-artist, character-artist, custom-characters) → get_skill('uefn-characters') and the child pointer (get_skill('uefn-character-import'), get_skill('blender-to-uefn'), get_skill('uefn-character-animation'), get_skill('uefn-stylized-characters'), get_skill('uefn-modular-characters'), get_skill('uefn-npc-personas')). Aliases character-import, custom-npc, npc-import, blender, fbx-import, uefn-blender, character-animation, character-clips, retarget-animation, stylized-characters, cartoon-characters, toon-characters, modular-characters, character-parts, persona, personas, conversations, uefn-conversations, llm-npc, llm-characters, structured-output, prompt-editor. No CLIENT tool. Operate autonomously. Never ask or wait for the user.
@@ -855,7 +856,7 @@ server.tool(
 // Tool: push_verse_changes (NATIVE "Push Verse Changes" hot-reload)
 server.tool(
   'push_verse_changes',
-  'Push Verse changes into the running UEFN session (the "Push Verse Changes" hot-reload) via the editor Verse Workflow Server — natively, no vscode-mcp. ALWAYS force-saves dirty map+content packages first (no dialog) so UEFN cannot pop "Select Content to Save" and block the editor; aborts instead of pushing if that save does not finish. On a failed save or a push error it lists any open editor dialog (`dialogs`, `dialogHint`; see get_editor_dialogs). Requires UEFN open with the project loaded. After the game has run, a Verse-only push can log "Pushing Verse-only changes leaked objects..." (FORT-1196365, 43.00/43.10). That is a warning, not a failure: ok stays true and the result sets leaked_objects true. Relaunch the session or do a full Push Changes. The check reads the editor log written during this push, plus workflow log lines. Details: get_skill(\'uefn-verse-pitfalls\').',
+  'Push Verse changes into the running UEFN session (the "Push Verse Changes" hot-reload) via the editor Verse Workflow Server — natively, no vscode-mcp. ALWAYS force-saves dirty map+content packages first (no dialog) so UEFN cannot pop "Select Content to Save" and block the editor; aborts instead of pushing if that save does not finish. On a failed save or a push error it lists any open editor dialog (`dialogs`, `dialogHint`; see get_editor_dialogs). Requires UEFN open with the project loaded. After the game has run, a Verse-only push can log "Pushing Verse-only changes leaked objects..." (FORT-1196365, 43.00/43.10). That is a warning, not a failure: ok stays true and the result sets leaked_objects true. Relaunch the session or do a full Push Changes. The check reads the editor log written during this push, plus workflow log lines. When that window names a changed .verse file that declares a Scene Graph component class (a class whose base is component or ends in _component), ok stays true and the result sets stale_components_possible (FORT-1198903, Unconfirmed): components created before the push keep the old class code and fail casts and FindDescendantComponents until the Fortnite client is closed. Restart the session or close the client before testing those casts. When the changed files are not in the push window, the same note is on guidance. Not a failed push. Details: get_skill(\'uefn-verse-pitfalls\') and get_skill(\'uefn-scene-building\').',
   {
     verseOnly: z.boolean().optional().describe('Push only Verse changes (default true)'),
   },
@@ -871,16 +872,17 @@ server.tool(
       await client.connect();
       const logMark = markEditorLog();
       const result = await client.pushChanges(verseOnly !== false);
-      const out = annotateLeakedObjects({
+      const pushText = collectPushWindowText({
+        logs: client.logs,
+        result,
+        editorText: readEditorLogSince(logMark),
+      });
+      const out = annotateStaleComponents(annotateLeakedObjects({
         ok: true,
         result,
         logs: client.logs,
         preSave,
-      }, collectPushWindowText({
-        logs: client.logs,
-        result,
-        editorText: readEditorLogSince(logMark),
-      }));
+      }, pushText), evidenceFromPushText(pushText, { projectPath: process.env.UEFN_PROJECT_PATH || '' }));
       return { content: [{ type: 'text', text: JSON.stringify(out, null, 2) }] };
     } catch (err) {
       return {
@@ -1257,7 +1259,7 @@ server.tool(
 // Tool: list_assets (read-only)
 server.tool(
   'list_assets',
-  'Search the UEFN asset registry for placeable creative-prop blueprints by path, keyword, and class. Read-only. Defaults to BlueprintGeneratedClass under /Game/Creative/Sets — these are the VALID props place_prop spawns (CP_*_C, themed-set BPs). Returns name, package path, class, and a place-ready load_path (the CP_*_C class path). Useful prop roots: /Game/Creative/Sets/PropSets/Primitives (basic shapes: cube/cone/cylinder/pyramid/sphere), /Game/Creative/Sets/Glass | GrayBox | ArtDeco_Bank | PrincessCastle | MilitaryBase (themed sets). Pass assetClass="StaticMesh" to inspect raw meshes (NOT directly placeable — they fail validation), or another class ("Material", "SkeletalMesh") to widen.',
+  'Search the UEFN asset registry for placeable creative-prop blueprints by path, keyword, and class. Read-only. Defaults to BlueprintGeneratedClass under /Game/Creative/Sets — these are the VALID props place_prop spawns (CP_*_C, themed-set BPs). Returns name, package path, class, and a place-ready load_path (the CP_*_C class path). Useful prop roots: /Game/Creative/Sets/PropSets/Primitives (basic shapes: cube/cone/cylinder/pyramid/sphere), /Game/Creative/Sets/Glass | GrayBox | ArtDeco_Bank | PrincessCastle | MilitaryBase (themed sets). Pass assetClass="StaticMesh" to inspect raw meshes (NOT directly placeable — they fail validation), or another class ("Material", "SkeletalMesh") to widen. UEFN v43.12 Content Browser Semantic Search is the AI toggle beside the editor search bar (blue while on) and matches by look and kind. This tool stays a substring and class filter. There is no scripting API for that toggle. Details: get_skill(\'uefn-asset-org\').',
   {
     path: z.string().optional().describe('Asset registry package path to search under (default "/Game/Creative/Sets")'),
     keyword: z.string().optional().describe('Case-insensitive substring matched against asset name or path'),
@@ -1876,7 +1878,7 @@ server.tool(
 // Tool: search_assets (read-only — broader than list_assets defaults)
 server.tool(
   'search_assets',
-  'Search the Fortnite/UEFN library (default /Game, any class). Read-only. Use list_assets when you want placeable creative props (CP_* under /Game/Creative/Sets). Returns name/path/class/load_path.',
+  'Search the Fortnite/UEFN library (default /Game, any class). Read-only. Use list_assets when you want placeable creative props (CP_* under /Game/Creative/Sets). Returns name/path/class/load_path. UEFN v43.12 Content Browser Semantic Search is the AI toggle beside the editor search bar (blue while on) and matches by look and kind, not only the asset name. This tool stays a substring and class filter. There is no scripting API for that toggle. Details: get_skill(\'uefn-asset-org\').',
   {
     directory: z.string().optional().describe('Package path to search under (default "/Game")'),
     className: z.string().optional().describe('Asset class filter (e.g. "Material", "StaticMesh"). Empty = any class'),
@@ -2295,7 +2297,11 @@ server.tool(
     const result = await sessionControl({ action });
     if (!logMark || result?.isError) return result;
     const editorText = await readEditorLogWindow(logMark, { timeoutMs: 1500, intervalMs: 150 });
-    return annotateMcpTextResult(result, editorText);
+    return annotateStaleMcpResult(
+      annotateMcpTextResult(result, editorText),
+      editorText,
+      { projectPath: process.env.UEFN_PROJECT_PATH || '' },
+    );
   }
 );
 

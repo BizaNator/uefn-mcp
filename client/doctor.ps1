@@ -604,12 +604,24 @@ if ($ProjectPath) {
     } else {
       $expWarnings = @()
       if ($exp.warnings) { $expWarnings = @($exp.warnings) }
-      if ($expWarnings.Count -eq 0) {
+      $experimentalWarnings = @()
+      $lintWarnings = @()
+      foreach ($expWarning in $expWarnings) {
+        if ([string]$expWarning.id -like 'npc_spawner_*') {
+          $lintWarnings += $expWarning
+        } else {
+          $experimentalWarnings += $expWarning
+        }
+      }
+      if ($experimentalWarnings.Count -eq 0) {
         Pass 'v43.10' 'no Enable Control Rigs in Verse, Perception, or Loot Pool warnings'
       } else {
-        foreach ($expWarning in $expWarnings) {
+        foreach ($expWarning in $experimentalWarnings) {
           Caution 'v43.10' ([string]$expWarning.message)
         }
+      }
+      foreach ($lintWarning in $lintWarnings) {
+        Caution 'verse-lint' ([string]$lintWarning.message)
       }
     }
   } else {

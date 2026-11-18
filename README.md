@@ -51,7 +51,7 @@ Every MCP tool, skill, and `client/` script is classified here. **CLIENT** stays
 | `get_log_tail` | CLIENT | Raw tail of editor + Fortnite client + local dedicated-server logs. Flags stale files. Cloud DS logs do not land locally. |
 | `compile_project` | CLIENT | Native Verse Workflow Server `:1962` |
 | `compile_check` | CLIENT -> HOSTED | **VISL-484** real compiler verdict with no editor: hosted uefnmcp.com runs Epic verse-lsp in the cloud. `source`, `files[]`, or local `.verse` via `paths[]`. Front end only (no island build). Metered on the uefnmcp account. |
-| `push_verse_changes` | CLIENT | Hot-reload via `:1962` |
+| `push_verse_changes` | CLIENT | Hot-reload via `:1962`. Stays successful. `leaked_objects` (FORT-1196365) and `stale_components_possible` (FORT-1198903, Unconfirmed, Scene Graph component class) are advisories. When the changed files are not visible, the component note is on `guidance`. |
 | `run_editor_python` | CLIENT | In-editor `unreal` API via relay. Not Epic `execute_python`. Rejects programmatic `def run()` / `async def run()` scripts and `time.sleep`. A mutating snippet is one `ScopedEditorTransaction`. A Python trust dialog is returned as a user prompt. |
 | `route_python_script` | CLIENT | Read-only router: one tool, programmatic scripting (10 second `await sleep`), or Execute Python after `read_me`. Does not execute. Playbook: `get_skill('uefn-python-scripting')`. |
 | `read_epic_skill` | CLIENT | Read-only ListSkills / GetSkills for Epic bundled AgentSkill assets (for example `Skill_PCGGraphGeneration`). Does not create or update skills. |
