@@ -260,10 +260,19 @@ function ConvertFrom-LifecycleRelayProof($Response,[string]$Nonce,$Target,$Proje
   return @{nonceVerified=$true;pid=$result.pid;pluginVerified=$true;dirtyMapPackages=$result.dirtyMapPackages;dirtyContentPackages=$result.dirtyContentPackages;queueSize=$result.queueSize}
 }
 
+function Test-LifecycleCompanion($Process) {
+  # Every UEFN launch starts its own crash reporter with -MONITOR=<editor pid>
+  # (EROS 2026-11-17). It is the editor's companion, never an independent editor.
+  return ($Process.name -like 'CrashReportClient*' -and [string]$Process.commandLine -match '(?:^|\s)-MONITOR=\d+(?=\s|$)')
+}
+function Get-LifecycleCompanions([int]$EditorPid) {
+  return @(@(Get-LifecycleInventory) | Where-Object { (Test-LifecycleCompanion $_) -and [string]$_.commandLine -match ('(?:^|\s)-MONITOR='+$EditorPid+'(?=\s|$)') })
+}
 function Get-LifecycleCensus([bool]$EditorsOnly) {
-  # Adopted (forced recovery) custody only tracks editor processes; a leftover
-  # crash reporter or game client must not block closing a lost editor.
-  $all=@(Get-LifecycleInventory)
+  # Monitoring crash reporters are companions and never count. Adopted (forced
+  # recovery) custody only tracks editor processes, so a leftover game client
+  # does not block closing a lost editor either.
+  $all=@(@(Get-LifecycleInventory) | Where-Object { -not (Test-LifecycleCompanion $_) })
   if (-not $EditorsOnly) { return $all }
   return @($all | Where-Object { $_.name -eq 'UnrealEditorFortnite-Win64-Shipping' })
 }
@@ -347,7 +356,7 @@ function Invoke-EditorLifecycle {
     $context=Get-LifecycleContext
     if ($WhatIfOnly -or $Action -eq 'skip') { $result.status='read_only_no_effects'; return [pscustomobject]$result }
     $mutex=Enter-LifecycleMutex
-    $inventory=@(Get-LifecycleInventory)
+    $inventory=@(Get-LifecycleCensus $false)
     $target=$null; $adopted=$false
     if ($inventory.Count -gt 0) {
       if ($inventory.Count -eq 1 -and (Test-LifecycleProjectProcess $inventory[0] $project $context)) {
@@ -368,7 +377,7 @@ function Invoke-EditorLifecycle {
       if (-not (Test-LifecycleOwnedListener $RelayPort $target.pid) -or -not (Test-LifecycleOwnedListener $VersePort $target.pid)) { throw 'Existing editor is not verified healthy; launch never closes an existing editor' }
       $state=Invoke-LifecycleRelay $RelayPort $target $project ([Math]::Min(10,$TimeoutSec))
       Assert-LifecycleClean $state
-      $fresh=@(Get-LifecycleInventory)
+      $fresh=@(Get-LifecycleCensus $adopted)
       if ($fresh.Count -ne 1 -or -not (Test-LifecycleExactProcess $fresh[0] $target)) { throw 'Process changed during readiness observation' }
       if ($clock.Elapsed.TotalSeconds -ge $TimeoutSec) { throw 'Operation deadline elapsed during existing editor verification' }
       $result.ok=$true; $result.alreadyOpen=$true; $result.relay=$true; $result.verseWorkflow=$true; $result.status='already_open_verified'
@@ -411,7 +420,7 @@ function Invoke-EditorLifecycle {
       if ($closeCensus.Count -ne 1 -or -not (Test-LifecycleExactProcess $closeCensus[0] $target)) { throw 'Process changed after dirty observation' }
     }
     Assert-LifecycleIntentStillCurrent $ApprovalFile $approval
-    if ($clock.Elapsed.TotalSeconds -ge $TimeoutSec -or ($dirtyWatch -and $dirtyWatch.ElapsedMilliseconds -gt 2000)) { throw 'Close observation or operation deadline is stale; no effects allowed' }
+    if ($clock.Elapsed.TotalSeconds -ge $TimeoutSec -or (-not $Force -and $dirtyWatch -and $dirtyWatch.ElapsedMilliseconds -gt 2000)) { throw 'Close observation or operation deadline is stale; no effects allowed' }
     $intentAttempted=$true
     Use-LifecycleApproval $approval $OperationId
     if ($target) {
@@ -434,6 +443,10 @@ function Invoke-EditorLifecycle {
         Wait-LifecyclePause
       }
       $result.closed=$true
+      if ($killed) {
+        # A killed editor leaves its crash reporter running (it would report a crash). Stop it too.
+        foreach ($companion in @(Get-LifecycleCompanions $target.pid)) { Stop-Process -Id $companion.pid -Force -ErrorAction SilentlyContinue }
+      }
       if ($Action -eq 'close') {
         if ($clock.Elapsed.TotalSeconds -ge $TimeoutSec) { throw 'Operation deadline elapsed before normal close readback completed' }
         $result.ok=$true; $result.status='closed_normally'; return [pscustomobject]$result

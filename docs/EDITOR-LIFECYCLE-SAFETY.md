@@ -21,6 +21,10 @@ Guards that stay:
   exe in this session that is on this project or on no project. It never takes
   an editor of another project, one of two editors, or one in another session.
   Without `force` the refusal lists the processes (`census`).
+- The crash reporter every launch starts (`CrashReportClientEditor -MONITOR=<editor pid>`)
+  is the editor's companion: it never counts as a conflicting process, and after
+  a forced kill it is stopped with the editor. A crash reporter without
+  `-MONITOR` still conflicts.
 - A failed launch reports `census` and `startedPid`, and says whether the
   started editor ran without the project or exited and was replaced by an
   editor without it (an Epic launcher handoff).
