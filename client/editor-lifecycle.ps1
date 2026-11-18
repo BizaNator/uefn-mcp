@@ -59,9 +59,11 @@ function Get-LifecycleInventory {
   $names=@('UnrealEditorFortnite-Win64-Shipping','UnrealEditor','FortniteClient-Win64-Shipping','FortniteLauncher','CrashReportClientEditor','CrashReportClient','nxcrashsrv')
   foreach ($process in @(Get-Process -ErrorAction Stop | Where-Object { $names -contains $_.ProcessName })) {
     $cim=Get-CimInstance -ClassName Win32_Process -Filter "ProcessId = $($process.Id)" -OperationTimeoutSec 3 -ErrorAction Stop
-    if (-not $cim -or -not $cim.ExecutablePath -or -not $cim.CommandLine) { throw 'Process identity unavailable; cannot establish absence or custody' }
+    # A process that exited during the census is absent, not a custody conflict
+    # (EROS 2026-11-17: the crash reporter exits a few seconds after a forced kill).
     $process.Refresh()
-    if ($process.HasExited) { throw 'Process census changed; obtain fresh custody before retrying' }
+    if ($process.HasExited) { continue }
+    if (-not $cim -or -not $cim.ExecutablePath -or -not $cim.CommandLine) { throw 'Process identity unavailable; cannot establish absence or custody' }
     $ticks=$process.StartTime.ToUniversalTime().Ticks.ToString([Globalization.CultureInfo]::InvariantCulture)
     if ([int]$cim.SessionId -ne $process.SessionId) { throw 'Process identity changed during census' }
     @{pid=$process.Id;startTimeUtcTicks=$ticks;exe=[string]$cim.ExecutablePath;sessionId=[int]$cim.SessionId;commandLine=[string]$cim.CommandLine;name=$process.ProcessName}
@@ -334,7 +336,13 @@ function Invoke-LifecycleEnablePython($Config,[string]$ApprovalFile,[string]$Ope
     $out=$process.StandardOutput.ReadToEndAsync(); $err=$process.StandardError.ReadToEndAsync()
     if (-not $process.WaitForExit($TimeoutMs)) { throw 'Python enable helper deadline elapsed; outcome unknown. Do not repeat.' }
     if (-not $out.Wait(100) -or -not $err.Wait(100)) { throw 'Python enable helper output incomplete; outcome unknown' }
-    if ($process.ExitCode -ne 0) { throw 'Python enable helper refused or failed; no repeat' }
+    if ($process.ExitCode -ne 0) {
+      # Surface the helper's own bounded reason (EROS 2026-11-17 only saw the generic text).
+      $reason=''
+      try { $reason=[string]($out.Result | ConvertFrom-Json).error } catch { $reason=([string]$err.Result).Trim() }
+      if ($reason.Length -gt 300) { $reason=$reason.Substring(0,300) }
+      throw ('Python enable helper refused or failed; no repeat: '+$reason)
+    }
     $reply=$out.Result | ConvertFrom-Json
     if (-not ($reply.ok -is [bool]) -or -not $reply.ok -or $reply.uncertain -ne $false) { throw 'Python enable result is unsuccessful or uncertain; no repeat' }
     return $reply
