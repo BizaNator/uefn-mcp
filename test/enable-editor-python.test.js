@@ -141,6 +141,25 @@ test('normal false readiness dispatches the discovered enable once, after the re
  assert.equal(r.ok,true,r.error);assert.equal(r.attempted,true);assert.equal(r.relayVerified,false);
  assert.deepEqual(toolCalls(calls).map(c=>c.params.arguments.tool_name),['IsPythonReadyForMainProject','EnablePythonForMainProject']);
 });
+for(const ready of [true,false])for(const readinessOnly of [true,false])test(`closed readiness output rejects extra keys before success or enable: ready=${ready}, readinessOnly=${readinessOnly}`,async t=>{
+ const o=fixture(t),calls=[];
+ const describedReadiness={...UEFN_4310.tools[0],outputSchema:{...UEFN_4310.tools[0].outputSchema,additionalProperties:false}};
+ const describe={...UEFN_4310,tools:[describedReadiness,UEFN_4310.tools[1]]};
+ const r=await enableEditorPython({...o,readinessOnly,fetchImpl:transport(calls,{describe,readinessReply:{returnValue:ready,unexpected:'schema-drift'}})});
+ assert.equal(r.ok,false);assert.equal(r.attempted,false);assert.equal(r.uncertain,false);assert.equal(r.relayVerified,false);
+ assert.match(r.error,/readiness.*schema/);assert.equal(readinessCalls(calls).length,1);assert.equal(mutations(calls).length,0);
+ assert.equal(existsSync(join(o.dir,id+'.python-enable')),false);
+});
+for(const closed of [true,false])for(const ready of [true,false])test(`readiness output controls preserve declared contract: closed=${closed}, ready=${ready}`,async t=>{
+ const o=fixture(t),calls=[];
+ const describedReadiness=closed?{...UEFN_4310.tools[0],outputSchema:{...UEFN_4310.tools[0].outputSchema,additionalProperties:false}}:UEFN_4310.tools[0];
+ const describe={...UEFN_4310,tools:[describedReadiness,UEFN_4310.tools[1]]};
+ const readinessReply=closed?{returnValue:ready}:{returnValue:ready,extra:'allowed by open schema'};
+ const r=await enableEditorPython({...o,fetchImpl:transport(calls,{describe,readinessReply,reply:{}})});
+ assert.equal(r.ok,true,r.error);assert.equal(r.attempted,!ready);assert.equal(r.uncertain,false);assert.equal(r.relayVerified,false);
+ assert.equal(readinessCalls(calls).length,1);assert.equal(mutations(calls).length,ready?0:1);
+ assert.equal(existsSync(join(o.dir,id+'.python-enable')),!ready);
+});
 for(const readinessReply of [{returnValue:false},{},null,[],{returnValue:null},{returnValue:'true'},{returnValue:1}])test('readiness-only never enables on false or malformed result '+JSON.stringify(readinessReply),async t=>{
  const o=fixture(t),calls=[];
  const r=await enableEditorPython({...o,readinessOnly:true,fetchImpl:transport(calls,{describe:UEFN_4310,readinessReply})});

@@ -104,7 +104,7 @@ function readinessTool(tools) {
   ||!plain(s.properties)||Object.keys(s.properties).length!==1||!plain(s.properties.returnValue)
   ||s.properties.returnValue.type!=='boolean'||!Object.keys(s.properties.returnValue).every(k=>['type','description','title'].includes(k))
   ||!(s.additionalProperties===undefined||s.additionalProperties===false))throw Error('Exact required-boolean Python-readiness schema is unavailable; operator inspection required');
- return READINESS;
+ return {tool:READINESS,closedOutput:s.additionalProperties===false};
 }
 function enableTool(tools) {
  for(const tool of TOOLS){
@@ -152,9 +152,10 @@ export async function enableEditorPython({approvalFile,operationId,url,timeoutMs
   };
   let latest=await boundary();
   if(readiness){
-   const reply=await client.callToolset(TOOLSET,readiness,{},{raw:true});
+   const reply=await client.callToolset(TOOLSET,readiness.tool,{},{raw:true});
    latest=await boundary();
    if(reply===null||typeof reply!=='object'||Array.isArray(reply)||typeof reply.returnValue!=='boolean')throw Error('Epic Python-readiness did not return a required boolean returnValue; no settings changed');
+   if(readiness.closedOutput&&Object.keys(reply).some(k=>k!=='returnValue'))throw Error('Epic Python-readiness violated its closed output schema; no settings changed');
    // This is runtime readiness only. The parent must still prove relay/PID/project.
    if(reply.returnValue)return result(true);
    if(readinessOnly)throw Error('Python runtime is not ready; readiness-only made no settings changes');
