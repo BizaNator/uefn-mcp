@@ -445,7 +445,9 @@ function Invoke-EditorLifecycle {
       $result.closed=$true
       if ($killed) {
         # A killed editor leaves its crash reporter running (it would report a crash). Stop it too.
-        foreach ($companion in @(Get-LifecycleCompanions $target.pid)) { Stop-Process -Id $companion.pid -Force -ErrorAction SilentlyContinue }
+        # Best effort: the editor is already gone, so a census race here must not turn a done close into unknown.
+        try { foreach ($companion in @(Get-LifecycleCompanions $target.pid)) { Stop-Process -Id $companion.pid -Force -ErrorAction SilentlyContinue } }
+        catch { $result | Add-Member -NotePropertyName companionCleanupError -NotePropertyValue $_.Exception.Message -Force }
       }
       if ($Action -eq 'close') {
         if ($clock.Elapsed.TotalSeconds -ge $TimeoutSec) { throw 'Operation deadline elapsed before normal close readback completed' }
