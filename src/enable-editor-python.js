@@ -1,4 +1,4 @@
-// One post-launch activation under an already-consumed local operator intent.
+// Post-launch readiness, then at most one activation under a consumed local intent.
 // Not a general MCP tool and not an authentication boundary against OS file writers.
 import {readFileSync,lstatSync,existsSync,openSync,writeFileSync,fsyncSync,closeSync} from 'node:fs';
 import {dirname,join,isAbsolute} from 'node:path';
@@ -45,6 +45,7 @@ if($observed.HasExited -or -not $cim -or $listeners.Count -eq 0 -or @($listeners
 const TOOLSET='ValkyrieToolset.ValkyriePythonToolset';
 // UEFN 43.10 renamed the tool (EROS capture 2026-11-17); older builds keep EnablePythonInUEFN.
 const TOOLS=['EnablePythonForMainProject','EnablePythonInUEFN'];
+const READINESS='IsPythonReadyForMainProject';
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 function readSmall(path) {
  const stat=lstatSync(path);
@@ -86,8 +87,28 @@ function description(result) {
  // 43.10 names the toolset under "name"; older builds used "toolset_name".
  const toolset=data.toolset_name??data.name;
  if(toolset!==TOOLSET||!Array.isArray(data.tools))throw Error(`Unexpected Epic toolset description (keys: ${Object.keys(data||{}).slice(0,8).join(',')})`);
+ return data.tools;
+}
+function readinessTool(tools) {
+ const matches=tools.filter(t=>t.name===READINESS||t.name===TOOLSET+'.'+READINESS);
+ if(matches.length>1)throw Error('Ambiguous Python-readiness tool in Epic toolset description');
+ if(!matches.length)return null;
+ const tool=matches[0],s=tool.outputSchema,input=tool.inputSchema;
+ const plain=v=>v!==null&&typeof v==='object'&&!Array.isArray(v);
+ const allowed=new Set(['type','properties','required','additionalProperties','description','title','$schema']);
+ // The captured 43.10 contract requires a boolean returnValue. Unknown schema
+ // constraints or optional/coerced results cannot authorize a success or enable.
+ if(!plain(input)||!noArguments(tool)||(input.additionalProperties!==undefined&&typeof input.additionalProperties!=='boolean')
+  ||!plain(s)||s.type!=='object'||!Object.keys(s).every(k=>allowed.has(k))
+  ||!Array.isArray(s.required)||s.required.length!==1||s.required[0]!=='returnValue'
+  ||!plain(s.properties)||Object.keys(s.properties).length!==1||!plain(s.properties.returnValue)
+  ||s.properties.returnValue.type!=='boolean'||!Object.keys(s.properties.returnValue).every(k=>['type','description','title'].includes(k))
+  ||!(s.additionalProperties===undefined||s.additionalProperties===false))throw Error('Exact required-boolean Python-readiness schema is unavailable; operator inspection required');
+ return {tool:READINESS,closedOutput:s.additionalProperties===false};
+}
+function enableTool(tools) {
  for(const tool of TOOLS){
-  const matches=data.tools.filter(t=>t.name===tool||t.name===TOOLSET+'.'+tool);
+  const matches=tools.filter(t=>t.name===tool||t.name===TOOLSET+'.'+tool);
   if(matches.length>1)throw Error('Ambiguous Python-enable tool in Epic toolset description');
   if(matches.length===1){
    if(!noArguments(matches[0]))throw Error('Exact no-argument Python-enable schema is unavailable; operator inspection required');
@@ -96,10 +117,11 @@ function description(result) {
  }
  throw Error(`No known Python-enable tool (${TOOLS.join(' / ')}) in Epic toolset description; operator inspection required`);
 }
-export async function enableEditorPython({approvalFile,operationId,url,timeoutMs=15000,fetchImpl=globalThis.fetch,verifyEndpoint=verifyLifecycleEndpoint}={}) {
+export async function enableEditorPython({approvalFile,operationId,url,timeoutMs=15000,readinessOnly=false,fetchImpl=globalThis.fetch,verifyEndpoint=verifyLifecycleEndpoint}={}) {
  let attempted=false;
  const result=(ok,error=null,uncertain=false)=>({ok,attempted,uncertain,error,operationId,relayVerified:false,retryAllowed:false});
  try {
+  if(typeof readinessOnly!=='boolean')throw Error('readinessOnly must be a boolean');
   const initial=approvalAtBoundary(approvalFile,operationId);
   if(existsSync(initial.enableMarker))throw Error('Python activation already attempted; reconcile outcome, never replay');
   const endpoint=assertLoopbackEpicMcpUrl(url);
@@ -112,13 +134,33 @@ export async function enableEditorPython({approvalFile,operationId,url,timeoutMs
   const client=new LifecycleEpicClient({url:endpoint,timeoutMs,fetchImpl:boundedFetch});
   const listed=await client.request('tools/list');
   if(!Array.isArray(listed?.tools)||!['describe_toolset','call_tool'].every(n=>listed.tools.some(t=>t.name===n)))throw Error('Required Epic discovery tools are unavailable');
-  const enable=description(await client.request('tools/call',{name:'describe_toolset',arguments:{toolset_name:TOOLSET}}));
+  const tools=description(await client.request('tools/call',{name:'describe_toolset',arguments:{toolset_name:TOOLSET}}));
+  const readiness=readinessTool(tools);
+  if(readinessOnly&&!readiness)throw Error('Python readiness-only requires IsPythonReadyForMainProject; no settings changed');
   const proof=readSmall(initial.marker+'.launched');
   if(proof.operationId!==operationId || proof.url!==endpoint)throw Error('Launched endpoint is not bound to this lifecycle operation');
-  if(!await verifyEndpoint(proof,endpoint,deadline-Date.now()))throw Error('Epic endpoint owner changed during discovery');
-  const latest=approvalAtBoundary(approvalFile,operationId);
-  if(JSON.stringify(latest.a)!==JSON.stringify(initial.a)||latest.enableMarker!==initial.enableMarker)throw Error('Approval changed during discovery');
-  if(Date.now()>=deadline)throw Error('Activation deadline elapsed before dispatch');
+  const boundary=async()=>{
+   if(JSON.stringify(readSmall(initial.marker+'.launched'))!==JSON.stringify(proof))throw Error('Launched endpoint proof changed during discovery or readiness');
+   if(Date.now()>=deadline)throw Error('Activation deadline elapsed before verification');
+   if(!await verifyEndpoint(proof,endpoint,deadline-Date.now()))throw Error('Epic endpoint owner changed during discovery or readiness');
+   if(JSON.stringify(readSmall(initial.marker+'.launched'))!==JSON.stringify(proof))throw Error('Launched endpoint proof changed during verification');
+   const latest=approvalAtBoundary(approvalFile,operationId);
+   if(JSON.stringify(latest.a)!==JSON.stringify(initial.a)||latest.enableMarker!==initial.enableMarker)throw Error('Approval changed during discovery or readiness');
+   if(existsSync(latest.enableMarker))throw Error('Python activation already attempted; reconcile outcome, never replay');
+   if(Date.now()>=deadline)throw Error('Activation deadline elapsed before success or dispatch');
+   return latest;
+  };
+  let latest=await boundary();
+  if(readiness){
+   const reply=await client.callToolset(TOOLSET,readiness.tool,{},{raw:true});
+   latest=await boundary();
+   if(reply===null||typeof reply!=='object'||Array.isArray(reply)||typeof reply.returnValue!=='boolean')throw Error('Epic Python-readiness did not return a required boolean returnValue; no settings changed');
+   if(readiness.closedOutput&&Object.keys(reply).some(k=>k!=='returnValue'))throw Error('Epic Python-readiness violated its closed output schema; no settings changed');
+   // This is runtime readiness only. The parent must still prove relay/PID/project.
+   if(reply.returnValue)return result(true);
+   if(readinessOnly)throw Error('Python runtime is not ready; readiness-only made no settings changes');
+  }
+  const enable=enableTool(tools);
   const fd=openSync(latest.enableMarker,'wx',0o600);
   try {writeFileSync(fd,JSON.stringify({operationId,approvalId:latest.a.approvalId,toolset:TOOLSET,tool:enable.tool,state:'dispatch_intent_outcome_unknown',at:new Date().toISOString()}));fsyncSync(fd);} finally {closeSync(fd);}
   attempted=true;
