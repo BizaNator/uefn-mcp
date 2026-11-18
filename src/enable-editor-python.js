@@ -43,7 +43,8 @@ if($observed.HasExited -or -not $cim -or $listeners.Count -eq 0 -or @($listeners
 }
 
 const TOOLSET='ValkyrieToolset.ValkyriePythonToolset';
-const TOOL='EnablePythonInUEFN';
+// UEFN 43.10 renamed the tool (EROS capture 2026-11-17); older builds keep EnablePythonInUEFN.
+const TOOLS=['EnablePythonForMainProject','EnablePythonInUEFN'];
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 function readSmall(path) {
  const stat=lstatSync(path);
@@ -82,9 +83,18 @@ function description(result) {
  const texts=(result?.content||[]).filter(c=>c.type==='text').map(c=>c.text);
  if(texts.length!==1)throw Error('Ambiguous Epic toolset description');
  const data=JSON.parse(texts[0]);
- if(data.toolset_name!==TOOLSET||!Array.isArray(data.tools))throw Error('Unexpected Epic toolset description');
- const matches=data.tools.filter(t=>t.name===TOOL||t.name===TOOLSET+'.'+TOOL);
- if(matches.length!==1||!noArguments(matches[0]))throw Error('Exact no-argument Python-enable schema is unavailable; operator inspection required');
+ // 43.10 names the toolset under "name"; older builds used "toolset_name".
+ const toolset=data.toolset_name??data.name;
+ if(toolset!==TOOLSET||!Array.isArray(data.tools))throw Error(`Unexpected Epic toolset description (keys: ${Object.keys(data||{}).slice(0,8).join(',')})`);
+ for(const tool of TOOLS){
+  const matches=data.tools.filter(t=>t.name===tool||t.name===TOOLSET+'.'+tool);
+  if(matches.length>1)throw Error('Ambiguous Python-enable tool in Epic toolset description');
+  if(matches.length===1){
+   if(!noArguments(matches[0]))throw Error('Exact no-argument Python-enable schema is unavailable; operator inspection required');
+   return {tool,declaresReturn:Object.hasOwn(matches[0],'outputSchema')};
+  }
+ }
+ throw Error(`No known Python-enable tool (${TOOLS.join(' / ')}) in Epic toolset description; operator inspection required`);
 }
 export async function enableEditorPython({approvalFile,operationId,url,timeoutMs=15000,fetchImpl=globalThis.fetch,verifyEndpoint=verifyLifecycleEndpoint}={}) {
  let attempted=false;
@@ -102,7 +112,7 @@ export async function enableEditorPython({approvalFile,operationId,url,timeoutMs
   const client=new LifecycleEpicClient({url:endpoint,timeoutMs,fetchImpl:boundedFetch});
   const listed=await client.request('tools/list');
   if(!Array.isArray(listed?.tools)||!['describe_toolset','call_tool'].every(n=>listed.tools.some(t=>t.name===n)))throw Error('Required Epic discovery tools are unavailable');
-  description(await client.request('tools/call',{name:'describe_toolset',arguments:{toolset_name:TOOLSET}}));
+  const enable=description(await client.request('tools/call',{name:'describe_toolset',arguments:{toolset_name:TOOLSET}}));
   const proof=readSmall(initial.marker+'.launched');
   if(proof.operationId!==operationId || proof.url!==endpoint)throw Error('Launched endpoint is not bound to this lifecycle operation');
   if(!await verifyEndpoint(proof,endpoint,deadline-Date.now()))throw Error('Epic endpoint owner changed during discovery');
@@ -110,10 +120,18 @@ export async function enableEditorPython({approvalFile,operationId,url,timeoutMs
   if(JSON.stringify(latest.a)!==JSON.stringify(initial.a)||latest.enableMarker!==initial.enableMarker)throw Error('Approval changed during discovery');
   if(Date.now()>=deadline)throw Error('Activation deadline elapsed before dispatch');
   const fd=openSync(latest.enableMarker,'wx',0o600);
-  try {writeFileSync(fd,JSON.stringify({operationId,approvalId:latest.a.approvalId,toolset:TOOLSET,tool:TOOL,state:'dispatch_intent_outcome_unknown',at:new Date().toISOString()}));fsyncSync(fd);} finally {closeSync(fd);}
+  try {writeFileSync(fd,JSON.stringify({operationId,approvalId:latest.a.approvalId,toolset:TOOLSET,tool:enable.tool,state:'dispatch_intent_outcome_unknown',at:new Date().toISOString()}));fsyncSync(fd);} finally {closeSync(fd);}
   attempted=true;
-  const returned=await client.callToolset(TOOLSET,TOOL,{});
-  if(returned!==true)throw Error('Epic Python-enable did not return explicit boolean true; outcome requires reconciliation');
+  const reply=await client.callToolset(TOOLSET,enable.tool,{},{raw:true});
+  const plain=reply!==null&&typeof reply==='object'&&!Array.isArray(reply);
+  // EnablePythonInUEFN (and any tool declaring a return) must return explicit
+  // true. 43.10's EnablePythonForMainProject declares no return: only an exact
+  // empty object {} is dispatch evidence; any other shape (null, [], or keys
+  // such as success/message) stays unknown. The parent then proves
+  // relay/PID/project before claiming readiness.
+  const noReturnContract=enable.tool==='EnablePythonForMainProject'&&!enable.declaresReturn;
+  const ok=plain&&(reply.returnValue===true||(noReturnContract&&Object.keys(reply).length===0));
+  if(!ok)throw Error('Epic Python-enable did not return explicit boolean true; outcome requires reconciliation');
   // Even success is only dispatch/return evidence. The parent must prove relay/PID/project.
   return result(true);
  }catch(error){return result(false,error.message,attempted);}

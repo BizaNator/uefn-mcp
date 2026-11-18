@@ -12,16 +12,16 @@ function fixture(t, changes={}) {
  writeFileSync(join(dir,id+'.launched'),JSON.stringify({operationId:op,url:'http://127.0.0.1:8010/mcp',process:{pid:88,startTimeUtcTicks:'888',exe:'C:\\UEFN.exe',sessionId:4,commandLine:'UEFN.exe City.uefnproject'}}));
  return {approvalFile,operationId:op,url:'http://127.0.0.1:8010/mcp',timeoutMs:1500,verifyEndpoint:()=>true,dir};
 }
-function transport(calls,{tools,missingMeta=false,enableError=false,throwEnable=false,malformed=null,returnValue=true}={}) {
+function transport(calls,{tools,describe,reply,missingMeta=false,enableError=false,throwEnable=false,malformed=null,returnValue=true}={}) {
  return async (url,opts)=>{
   const body=JSON.parse(opts.body);calls.push(body);
   let result={};
   if(body.method==='initialize')result={protocolVersion:'2025-03-26',capabilities:{},serverInfo:{name:'test',version:'0'}};
   if(body.method==='tools/list')result={tools:missingMeta?[]:[{name:'describe_toolset'},{name:'call_tool'}]};
-  if(body.method==='tools/call' && body.params.name==='describe_toolset')result={content:[{type:'text',text:JSON.stringify({toolset_name:'ValkyrieToolset.ValkyriePythonToolset',tools:tools??[{name:'EnablePythonInUEFN',inputSchema:{type:'object',properties:{},required:[]}}]})}]};
+  if(body.method==='tools/call' && body.params.name==='describe_toolset')result={content:[{type:'text',text:JSON.stringify(describe??{toolset_name:'ValkyrieToolset.ValkyriePythonToolset',tools:tools??[{name:'EnablePythonInUEFN',inputSchema:{type:'object',properties:{},required:[]}}]})}]};
   if(body.method==='tools/call' && body.params.name==='call_tool'){
    if(throwEnable)throw Error('lost after dispatch');
-   result={isError:enableError,content:[{type:'text',text:JSON.stringify(malformed==='missingReturn'?{}:{returnValue:enableError?false:returnValue})}]};
+   result={isError:enableError,content:[{type:'text',text:JSON.stringify(reply!==undefined?reply:malformed==='missingReturn'?{}:{returnValue:enableError?false:returnValue})}]};
   }
   const rpc={jsonrpc:'2.0',id:(malformed==='wrongId' && body.params?.name==='call_tool')?999:body.id,result};
   const payload=malformed==='duplicateId' && body.params?.name==='call_tool'?[rpc,{...rpc,error:{code:-32000,message:'conflicting response'}}]:rpc;
@@ -72,4 +72,41 @@ for(const inputSchema of [{type:'object',minProperties:1},{type:'object',require
 });
 for(const inputSchema of [false,null,0,''])test('explicit invalid schema cannot fall back to empty parameters '+JSON.stringify(inputSchema),async t=>{
  const o=fixture(t),calls=[];const r=await enableEditorPython({...o,fetchImpl:transport(calls,{tools:[{name:'EnablePythonInUEFN',inputSchema,parameters:[]}]})});assert.equal(r.ok,false);assert.equal(r.attempted,false);assert.equal(mutations(calls).length,0);
+});
+
+// UEFN 43.10 describe_toolset, verbatim shape captured read-only on EROS 2026-11-17 (BMON-1293).
+const UEFN_4310={name:'ValkyrieToolset.ValkyriePythonToolset',version:'1.0',description:'Enables Python for the main UEFN project.',tools:[
+ {name:'ValkyrieToolset.ValkyriePythonToolset.IsPythonReadyForMainProject',inputSchema:{type:'object'},outputSchema:{type:'object',properties:{returnValue:{type:'boolean'}},required:['returnValue']},annotations:{accessMode:'execute'}},
+ {description:'Enables the main UEFN project Python setting.',name:'ValkyrieToolset.ValkyriePythonToolset.EnablePythonForMainProject',inputSchema:{type:'object'},annotations:{accessMode:'execute'}}]};
+test('43.10 shape: name key, renamed tool, no declared return; a non-error reply is dispatch evidence',async t=>{
+ const o=fixture(t),calls=[];const r=await enableEditorPython({...o,fetchImpl:transport(calls,{describe:UEFN_4310,malformed:'missingReturn'})});
+ assert.equal(r.ok,true,r.error);assert.equal(r.relayVerified,false);assert.equal(mutations(calls).length,1);
+ assert.deepEqual(mutations(calls)[0].params.arguments,{toolset_name:'ValkyrieToolset.ValkyriePythonToolset',tool_name:'EnablePythonForMainProject',arguments:{}});
+});
+test('43.10 shape: explicit false is still a refusal',async t=>{
+ const o=fixture(t),calls=[];const r=await enableEditorPython({...o,fetchImpl:transport(calls,{describe:UEFN_4310,returnValue:false})});
+ assert.equal(r.ok,false);assert.equal(r.uncertain,true);
+});
+test('a tool that declares a return must still return explicit true',async t=>{
+ const declared={...UEFN_4310,tools:[{...UEFN_4310.tools[1],outputSchema:{type:'object'}}]};
+ const o=fixture(t),calls=[];const r=await enableEditorPython({...o,fetchImpl:transport(calls,{describe:declared,malformed:'missingReturn'})});
+ assert.equal(r.ok,false);assert.equal(r.uncertain,true);
+});
+test('a wrong toolset name or no known enable tool never dispatches',async t=>{
+ for(const describe of [{...UEFN_4310,name:'Other.Toolset'},{...UEFN_4310,tools:[UEFN_4310.tools[0]]}]){
+  const o=fixture(t),calls=[];const r=await enableEditorPython({...o,fetchImpl:transport(calls,{describe})});
+  assert.equal(r.ok,false);assert.equal(r.attempted,false);assert.equal(mutations(calls).length,0);
+ }
+});
+
+test('43.10: only an exact {} counts as dispatch evidence without a return contract',async t=>{
+ for(const reply of [null,[],{success:false,message:'refused'},{returnValue:null}]){
+  const o=fixture(t),calls=[];const r=await enableEditorPython({...o,fetchImpl:transport(calls,{describe:UEFN_4310,reply})});
+  assert.equal(r.ok,false,JSON.stringify(reply));assert.equal(r.uncertain,true);
+ }
+});
+test('with both enable tools listed, EnablePythonForMainProject is chosen',async t=>{
+ const both={...UEFN_4310,tools:[...UEFN_4310.tools,{name:'ValkyrieToolset.ValkyriePythonToolset.EnablePythonInUEFN',inputSchema:{type:'object'}}]};
+ const o=fixture(t),calls=[];const r=await enableEditorPython({...o,fetchImpl:transport(calls,{describe:both,malformed:'missingReturn'})});
+ assert.equal(r.ok,true,r.error);assert.equal(mutations(calls)[0].params.arguments.tool_name,'EnablePythonForMainProject');
 });
