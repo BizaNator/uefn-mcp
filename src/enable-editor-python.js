@@ -122,14 +122,16 @@ export async function enableEditorPython({approvalFile,operationId,url,timeoutMs
   const fd=openSync(latest.enableMarker,'wx',0o600);
   try {writeFileSync(fd,JSON.stringify({operationId,approvalId:latest.a.approvalId,toolset:TOOLSET,tool:enable.tool,state:'dispatch_intent_outcome_unknown',at:new Date().toISOString()}));fsyncSync(fd);} finally {closeSync(fd);}
   attempted=true;
-  const returned=await client.callToolset(TOOLSET,enable.tool,{});
+  const reply=await client.callToolset(TOOLSET,enable.tool,{},{raw:true});
+  const plain=reply!==null&&typeof reply==='object'&&!Array.isArray(reply);
   // EnablePythonInUEFN (and any tool declaring a return) must return explicit
-  // true. 43.10's EnablePythonForMainProject declares no return: a non-error reply without a
-  // returnValue is dispatch evidence only; false is still a refusal. The
-  // parent then proves relay/PID/project before claiming readiness.
+  // true. 43.10's EnablePythonForMainProject declares no return: only an exact
+  // empty object {} is dispatch evidence; any other shape (null, [], or keys
+  // such as success/message) stays unknown. The parent then proves
+  // relay/PID/project before claiming readiness.
   const noReturnContract=enable.tool==='EnablePythonForMainProject'&&!enable.declaresReturn;
-  if(returned!==true && !(noReturnContract && returned===undefined))
-   throw Error('Epic Python-enable did not return explicit boolean true; outcome requires reconciliation');
+  const ok=plain&&(reply.returnValue===true||(noReturnContract&&Object.keys(reply).length===0));
+  if(!ok)throw Error('Epic Python-enable did not return explicit boolean true; outcome requires reconciliation');
   // Even success is only dispatch/return evidence. The parent must prove relay/PID/project.
   return result(true);
  }catch(error){return result(false,error.message,attempted);}
