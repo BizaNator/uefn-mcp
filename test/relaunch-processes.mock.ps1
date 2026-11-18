@@ -40,6 +40,7 @@ try {
     $script:StartCalls++
     if ($script:StartFailure) { throw 'start outcome unknown' }
     $script:Processes=@(@{pid=88;startTimeUtcTicks=$script:NewProcessTicks;exe=$EditorExe;sessionId=4;commandLine=('"'+$EditorExe+'" "'+$Project.file+'"');name='UnrealEditorFortnite-Win64-Shipping'})
+    if ($script:StartMode -eq 'companion') { $script:Processes+=@(@{pid=89;startTimeUtcTicks='889';exe='C:\x\CrashReportClientEditor.exe';sessionId=4;commandLine='"C:\x\CrashReportClientEditor.exe" -MONITOR=88 -MONITORPIPE=x -RespawnedInstance';name='CrashReportClientEditor'}) }
     if ($script:StartMode -eq 'noproject') { $script:Processes[0].commandLine='"'+$EditorExe+'"' }
     if ($script:StartMode -eq 'handoff') { $script:Processes=@(@{pid=91;startTimeUtcTicks='911';exe=$EditorExe;sessionId=4;commandLine=('"'+$EditorExe+'" -epicapp=Fortnite');name='UnrealEditorFortnite-Win64-Shipping'}) }
     return @{pid=88;startTimeUtcTicks='888';sessionId=4}
@@ -109,6 +110,20 @@ try {
   Reset-Case; $script:Processes=@($lost); $r=Run-NoApproval 'relaunch' -Force; Check ($r.ok -and $r.closed -and $r.launched -and $r.adopted -and $r.pid -eq 88 -and $script:StartCalls -eq 1) "force relaunch did not recover a lost editor: $($r|ConvertTo-Json -Compress -Depth 5)"; $count++
   Reset-Case; $script:Processes=@(); $script:StartMode='noproject'; $r=Run-NoApproval 'launch'; Check (-not $r.ok -and $r.uncertain -and $r.error -match 'without the project' -and $r.startedPid -eq 88 -and @($r.census).Count -eq 1) "editor started without the project was not diagnosed: $($r|ConvertTo-Json -Compress -Depth 5)"; $count++
   Reset-Case; $script:Processes=@(); $script:StartMode='handoff'; $r=Run-NoApproval 'launch'; Check (-not $r.ok -and $r.uncertain -and $r.error -match 'handoff' -and $r.census[0].pid -eq 91) "launcher handoff was not diagnosed: $($r|ConvertTo-Json -Compress -Depth 5)"; $count++
+  # EROS 2026-11-17: every UEFN launch starts CrashReportClientEditor -MONITOR=<editor pid>; it is a companion.
+  $editorOk=@{pid=77;startTimeUtcTicks='777';exe=$editor;sessionId=4;commandLine=('"'+$editor+'" "'+$project+'"');name='UnrealEditorFortnite-Win64-Shipping'}
+  $companion=@{pid=78;startTimeUtcTicks='778';exe='C:\x\CrashReportClientEditor.exe';sessionId=4;commandLine='"C:\x\CrashReportClientEditor.exe" -MONITOR=77 -MONITORPIPE=x -RespawnedInstance';name='CrashReportClientEditor'}
+  $loneCrc=@{pid=79;startTimeUtcTicks='779';exe='C:\x\CrashReportClientEditor.exe';sessionId=4;commandLine='"C:\x\CrashReportClientEditor.exe"';name='CrashReportClientEditor'}
+  Reset-Case; $script:Processes=@(); $script:StartMode='companion'; $r=Run-NoApproval 'launch'; Check ($r.ok -and $r.launched -and $r.pid -eq 88) "launch with its crash reporter companion failed: $($r|ConvertTo-Json -Compress -Depth 5)"; $count++
+  Reset-Case; $script:Processes=@($editorOk,$companion); $r=Run-NoApproval 'close'; Check ($r.ok -and $r.closed -and $script:CloseCalls -eq 1 -and -not $r.adopted) "close with a companion crash reporter failed: $($r|ConvertTo-Json -Compress -Depth 5)"; $count++
+  Reset-Case; $script:Processes=@($editorOk,$companion); $script:StartMode='companion'; $r=Run-NoApproval 'relaunch'; Check ($r.ok -and $r.closed -and $r.launched) "relaunch with companions failed: $($r|ConvertTo-Json -Compress -Depth 5)"; $count++
+  Reset-Case; $script:Processes=@($editorOk,$loneCrc); $r=Run-NoApproval 'close'; Check (-not $r.ok -and $script:CloseCalls -eq 0) 'a crash reporter without -MONITOR was ignored'; $count++
+  Reset-Case; $script:Processes=@($editorOk,$companion); $script:CloseExit=$false; $script:StopCalls=0; $script:Stopped=@()
+  function Stop-Process { param([int]$Id,[switch]$Force,$ErrorAction) $script:StopCalls++; $script:Stopped+=$Id; $script:Processes=@($script:Processes | Where-Object { $_.pid -ne $Id }) }
+  $r=Run-NoApproval 'close' -Force; Check ($r.ok -and $r.forceKilled -and ($script:Stopped -join ',') -eq '77,78' -and @($script:Processes).Count -eq 0) "force kill left the crash reporter: $($r|ConvertTo-Json -Compress -Depth 5) stopped=$($script:Stopped -join ',')"; $count++
+  function Stop-Process { param([int]$Id,[switch]$Force,$ErrorAction) $script:StopCalls++; $script:Processes=@() }
+  # Force has no dirty observation, so a slow census must not trip the 2 s dirty-staleness guard.
+  Reset-Case; $script:Processes=@($editorOk,$companion); $script:CensusDelayAt=3; $r=Invoke-EditorLifecycle -ProjectPath $project -EditorExe $editor -Action close -OperationId ([guid]::NewGuid().ToString()) -TimeoutSec 10 -RelayPort 8765 -VersePort 1962 -Force; Check ($r.ok -and $r.closed) "slow census blocked a forced close: $($r|ConvertTo-Json -Compress -Depth 5)"; $count++
   Remove-Item Env:UEFN_LIFECYCLE_JOURNAL_DIR
   Reset-Case; Write-Approval; $r=Invoke-EditorLifecycle -ProjectPath $project -EditorExe $editor -Action relaunch -ApprovalFile $script:Approval -OperationId ([guid]::NewGuid().ToString()) -WhatIfOnly; Check ($r.status -eq 'read_only_no_effects' -and $script:CloseCalls -eq 0 -and $script:RelayCalls -eq 0) 'WhatIf was not inert'; $count++
   Reset-Case; Write-Approval; $script:Listener=$false; $r=Run-Case; Check (-not $r.ok -and $script:CloseCalls -eq 0 -and $script:RelayCalls -eq 0) 'unknown relay ownership allowed close'; $count++
