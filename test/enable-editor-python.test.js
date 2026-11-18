@@ -4,7 +4,7 @@ import {mkdtempSync,writeFileSync,readFileSync,rmSync,existsSync} from 'node:fs'
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {spawnSync} from 'node:child_process';
-import {enableEditorPython} from '../src/enable-editor-python.js';
+import {enableEditorPython,verifyLifecycleEndpoint} from '../src/enable-editor-python.js';
 const id='49c583e7-3de3-493d-96d4-28f4bdc6c56b',op='4a3ca69e-7c4b-45d2-9c54-c2d9ed53d0f3';
 function fixture(t, changes={}) {
  const dir=mkdtempSync(join(tmpdir(),'enable-python-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));
@@ -89,6 +89,28 @@ for(const inputSchema of [false,null,0,''])test('explicit invalid schema cannot 
 const UEFN_4310={name:'ValkyrieToolset.ValkyriePythonToolset',version:'1.0',description:'Enables Python for the main UEFN project.',tools:[
  {name:'ValkyrieToolset.ValkyriePythonToolset.IsPythonReadyForMainProject',inputSchema:{type:'object'},outputSchema:{type:'object',properties:{returnValue:{type:'boolean'}},required:['returnValue']},annotations:{accessMode:'execute'}},
  {description:'Enables the main UEFN project Python setting.',name:'ValkyrieToolset.ValkyriePythonToolset.EnablePythonForMainProject',inputSchema:{type:'object'},annotations:{accessMode:'execute'}}]};
+for(const [category,child] of [
+ ['timeout',{error:{code:'ETIMEDOUT'},status:null,signal:'SIGTERM'}],
+ ['output_limit',{error:{code:'ENOBUFS'},status:1}],
+ ['spawn',{error:{code:'ENOENT'},status:null}],
+ ['nonzero_exit',{status:1,stdout:JSON.stringify({schema:'uefn-epic-listener/v1',ok:false,stage:'cim'})}],
+ ['nonzero_exit',{status:1,stdout:'PRIVATE invalid child output'}],
+ ['invalid_output',{status:0,stdout:'PRIVATE invalid child output'}],
+])for(const phase of ['before-readiness','after-ready','after-not-ready'])test(`endpoint diagnostic ${category} at ${phase} blocks success and activation`,async t=>{
+ const o=fixture(t),calls=[];let queries=0;
+ const verifyEndpoint=(proof,url,timeoutMs)=>verifyLifecycleEndpoint(proof,url,timeoutMs,{platform:'win32',spawnSyncFn:()=>{
+  queries++;
+  if(phase!=='before-readiness'&&queries===1)return {status:0,stdout:JSON.stringify(proof.process)};
+  return {stderr:'PRIVATE stderr command/path/credential',...child};
+ }});
+ const r=await enableEditorPython({...o,verifyEndpoint,fetchImpl:transport(calls,{describe:UEFN_4310,readinessReply:{returnValue:phase==='after-ready'}})});
+ assert.equal(r.ok,false);assert.equal(r.attempted,false);assert.equal(r.uncertain,false);assert.equal(r.retryAllowed,false);assert.equal(r.relayVerified,false);
+ assert.equal(mutations(calls).length,0);assert.equal(readinessCalls(calls).length,phase==='before-readiness'?0:1);
+ assert.equal(queries,phase==='before-readiness'?1:2,'failed child is not retried');
+ assert.equal(existsSync(join(o.dir,id+'.python-enable')),false);
+ assert.equal(JSON.parse(r.error.slice('Could not revalidate exact Epic listener owner: '.length)).category,category);
+ assert.ok(!JSON.stringify(r).includes('PRIVATE'));
+});
 test('43.10 shape: name key, renamed tool, no declared return; a non-error reply is dispatch evidence',async t=>{
  const o=fixture(t),calls=[];const r=await enableEditorPython({...o,fetchImpl:transport(calls,{describe:UEFN_4310,malformed:'missingReturn'})});
  assert.equal(r.ok,true,r.error);assert.equal(r.relayVerified,false);assert.equal(mutations(calls).length,1);

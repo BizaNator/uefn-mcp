@@ -18,26 +18,68 @@ class LifecycleEpicClient extends EpicMcpClient {
   return out;
  }
 }
+const LISTENER_STAGES=new Set(['unknown','process','cim','listener','refresh','ownership','serialize']);
+const LISTENER_SIGNALS=new Set(['SIGTERM','SIGKILL','SIGINT','SIGBREAK','SIGABRT','SIGSEGV','SIGHUP','SIGQUIT']);
+function listenerStage(stdout) {
+ // Failure output is a tiny fixed-key receipt, never stderr or exception text.
+ if(typeof stdout!=='string'||Buffer.byteLength(stdout,'utf8')>512)return 'unknown';
+ try {
+  const receipt=JSON.parse(stdout);
+  if(receipt?.schema==='uefn-epic-listener/v1'&&receipt.ok===false&&Object.keys(receipt).length===3
+   &&LISTENER_STAGES.has(receipt.stage))return receipt.stage;
+ }catch{}
+ return 'unknown';
+}
+function listenerFailure(category,read={}) {
+ const exitCode=Number.isInteger(read.status)&&read.status>=-2147483648&&read.status<=4294967295?read.status:null;
+ const diagnostic={category,stage:listenerStage(read.stdout),exitCode,signal:LISTENER_SIGNALS.has(read.signal)?read.signal:null};
+ return Error('Could not revalidate exact Epic listener owner: '+JSON.stringify(diagnostic));
+}
+function spawnFailureCategory(error) {
+ return error?.code==='ETIMEDOUT'?'timeout':error?.code==='ENOBUFS'?'output_limit':'spawn';
+}
 // Run only inside the approved Windows operation. Query identity/listener again
 // AFTER network discovery and immediately BEFORE the single mutating MCP call.
-export function verifyLifecycleEndpoint(proof,url,timeoutMs) {
- if(process.platform!=='win32')throw Error('Endpoint custody requires Windows');
+export function verifyLifecycleEndpoint(proof,url,timeoutMs,{platform=process.platform,spawnSyncFn=spawnSync}={}) {
+ if(platform!=='win32')throw Error('Endpoint custody requires Windows');
  const wanted=proof.process;
  if(!wanted || !Number.isInteger(wanted.pid)||wanted.pid<=0 || typeof wanted.startTimeUtcTicks!=='string'
   ||!/^\d+$/.test(wanted.startTimeUtcTicks)||!Number.isInteger(wanted.sessionId)||wanted.sessionId<=0
   ||typeof wanted.exe!=='string'||!wanted.exe||typeof wanted.commandLine!=='string'||!wanted.commandLine)throw Error('Missing exact launched process identity');
  const payload=Buffer.from(JSON.stringify({pid:wanted.pid,port:Number(new URL(url).port||80)})).toString('base64');
  const script=`$ErrorActionPreference='Stop'
+$stage='unknown'
+try {
 $targetData=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${payload}'))|ConvertFrom-Json
+$stage='process'
 $observed=Get-Process -Id $targetData.pid -ErrorAction Stop
+$stage='cim'
 $cim=Get-CimInstance Win32_Process -Filter ('ProcessId = '+$targetData.pid) -OperationTimeoutSec 2 -ErrorAction Stop
+$stage='listener'
 $listeners=@(Get-NetTCPConnection -State Listen -LocalPort $targetData.port -ErrorAction Stop)
+$stage='refresh'
 $observed.Refresh()
+$stage='ownership'
 if($observed.HasExited -or -not $cim -or $listeners.Count -eq 0 -or @($listeners|Where-Object OwningProcess -ne $targetData.pid).Count -ne 0){throw 'Endpoint ownership unavailable'}
-@{pid=$observed.Id;startTimeUtcTicks=$observed.StartTime.ToUniversalTime().Ticks.ToString();exe=[string]$cim.ExecutablePath;sessionId=$observed.SessionId;commandLine=[string]$cim.CommandLine}|ConvertTo-Json -Compress`;
- const read=spawnSync('powershell.exe',['-NoProfile','-NonInteractive','-EncodedCommand',Buffer.from(script,'utf16le').toString('base64')],{encoding:'utf8',timeout:Math.max(1,Math.min(10000,timeoutMs)),maxBuffer:65536,windowsHide:true});
- if(read.error||read.status!==0)throw Error('Could not revalidate exact Epic listener owner');
- const actual=JSON.parse(read.stdout);
+$stage='serialize'
+@{pid=$observed.Id;startTimeUtcTicks=$observed.StartTime.ToUniversalTime().Ticks.ToString();exe=[string]$cim.ExecutablePath;sessionId=$observed.SessionId;commandLine=[string]$cim.CommandLine}|ConvertTo-Json -Compress
+} catch {
+ [Console]::Out.WriteLine('{"schema":"uefn-epic-listener/v1","ok":false,"stage":"'+$stage+'"}')
+ exit 1
+}`;
+ let read;
+ try {
+  read=spawnSyncFn('powershell.exe',['-NoProfile','-NonInteractive','-EncodedCommand',Buffer.from(script,'utf16le').toString('base64')],{encoding:'utf8',timeout:Math.max(1,Math.min(10000,timeoutMs)),maxBuffer:65536,windowsHide:true});
+ }catch(error){throw listenerFailure(spawnFailureCategory(error));}
+ if(read.error)throw listenerFailure(spawnFailureCategory(read.error),read);
+ if(read.status!==0)throw listenerFailure('nonzero_exit',read);
+ if(typeof read.stdout!=='string')throw listenerFailure('invalid_output',read);
+ if(Buffer.byteLength(read.stdout,'utf8')>65536)throw listenerFailure('output_limit',read);
+ let actual;
+ try {actual=JSON.parse(read.stdout);}catch{throw listenerFailure('invalid_output',read);}
+ if(!actual||!Number.isInteger(actual.pid)||typeof actual.startTimeUtcTicks!=='string'
+  ||!/^\d+$/.test(actual.startTimeUtcTicks)||typeof actual.exe!=='string'||!Number.isInteger(actual.sessionId)
+  ||typeof actual.commandLine!=='string')throw listenerFailure('invalid_output',read);
  return actual.pid===wanted.pid&&actual.startTimeUtcTicks===wanted.startTimeUtcTicks
   &&actual.exe.toLowerCase()===wanted.exe.toLowerCase()&&actual.sessionId===wanted.sessionId&&actual.commandLine===wanted.commandLine;
 }
