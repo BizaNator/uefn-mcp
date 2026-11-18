@@ -40,6 +40,19 @@ Check ($failure -match 'identity unavailable') "a live process without identity 
 $script:Fixture=Join-Path ([IO.Path]::GetTempPath()) ('uefn-lifecycle-test-'+[guid]::NewGuid())
 [IO.Directory]::CreateDirectory($script:Fixture) | Out-Null
 try {
+  # Exercise the real process/CLI boundary with an inert child that only echoes arguments.
+  $echoHelper=Join-Path $script:Fixture 'echo-helper.mjs'
+  [IO.File]::WriteAllText($echoHelper,'console.log(JSON.stringify({ok:true,uncertain:false,observed:process.argv.slice(2)}));')
+  $script:NodeCandidates=@((Get-Command node -CommandType Application | Select-Object -First 1).Source,(Join-Path $script:Fixture 'other-node'))
+  function Get-Command { param($Name,$CommandType,$ErrorAction) return @($script:NodeCandidates | ForEach-Object { [pscustomobject]@{Source=$_} }) }
+  try { $echoConfig=Resolve-LifecyclePythonEnable 'http://127.0.0.1:8010/mcp' }
+  finally { Remove-Item Function:Get-Command }
+  Check (($echoConfig.node -is [string]) -and $echoConfig.node -ceq $script:NodeCandidates[0]) 'multiple Node applications were combined or PATH precedence changed'
+  $echoConfig.helper=$echoHelper
+  foreach ($only in @($false,$true)) {
+    $echoReply=Invoke-LifecycleEnablePython $echoConfig 'fixture-intent' 'fixture-operation' 2000 -ReadinessOnly:$only
+    Check (($echoReply.observed -join '|') -ceq ('--approval-file|fixture-intent|--operation-id|fixture-operation|--url|http://127.0.0.1:8010/mcp|--timeout-ms|2000|--readiness-only|'+$only.ToString().ToLowerInvariant())) 'child CLI lost the explicit readiness-only boolean'
+  }
   $project=Join-Path $script:Fixture 'Project.uefnproject'
   $editor=Join-Path $script:Fixture 'Editor.exe'
   $verse=Join-Path $script:Fixture 'Content/Verse/scripts/_gate/owner.verse'
@@ -58,7 +71,7 @@ try {
   function Enter-LifecycleMutex { return @{fixture=$true} }
   function Exit-LifecycleMutex($Mutex) { }
   function Resolve-LifecyclePythonEnable { return @{url='http://127.0.0.1:8010/mcp';port=8010;node='fixture-node';helper='fixture-helper'} }
-  function Invoke-LifecycleEnablePython { $script:EnableCalls++; if ($script:EnableFailure) { throw 'enable outcome unknown' }; $script:RelayReady=$true; return @{ok=$true;attempted=$true;uncertain=$false} }
+  function Invoke-LifecycleEnablePython($Config,[string]$ApprovalFile,[string]$OperationId,[int]$TimeoutMs,[switch]$ReadinessOnly) { $script:ReadinessOnlyReceived=[bool]$ReadinessOnly; $script:EnableCalls++; if ($script:EnableFailure) { throw 'enable outcome unknown' }; $script:RelayReady=-not $script:NoRelayAfterReadiness; return @{ok=$true;attempted=(-not $ReadinessOnly);uncertain=$false} }
   function Test-LifecycleOwnedListener($Port,$TargetId) { if ($TargetId -eq 88 -and $Port -eq 8765) { return $script:RelayReady }; return $script:Listener }
   function Invoke-LifecycleRelay($Port,$Target,$Project,$TimeoutSec) {
     $script:RelayCalls++
@@ -83,7 +96,7 @@ try {
     $script:Processes=@(@{pid=77;startTimeUtcTicks='777';exe=$editor;sessionId=4;commandLine=('"'+$editor+'" "'+$project+'"');name='UnrealEditorFortnite-Win64-Shipping'})
     $script:Census=0; $script:Race=$false; $script:RelayCalls=0; $script:CloseCalls=0; $script:StartCalls=0
     $script:Dirty=@(); $script:Queue=0; $script:RelayFailure=$false; $script:Listener=$true
-    $script:CloseExit=$true; $script:CloseAccepted=$true; $script:StartFailure=$false; $script:RelayReady=$true; $script:EnableCalls=0; $script:EnableFailure=$false; $script:CloseDelay=0; $script:ContextCalls=0; $script:ContextDelayAt=0; $script:ContextDelay=700; $script:CensusDelayAt=0; $script:NewProcessTicks='888'; $script:StartMode='ok'
+    $script:CloseExit=$true; $script:CloseAccepted=$true; $script:StartFailure=$false; $script:RelayReady=$true; $script:EnableCalls=0; $script:EnableFailure=$false; $script:ReadinessOnlyReceived=$null; $script:NoRelayAfterReadiness=$false; $script:CloseDelay=0; $script:ContextCalls=0; $script:ContextDelayAt=0; $script:ContextDelay=700; $script:CensusDelayAt=0; $script:NewProcessTicks='888'; $script:StartMode='ok'
     $script:Approval=Join-Path $script:Fixture ('approval-'+[guid]::NewGuid()+'.json')
   }
   function Write-Approval([string]$Action='relaunch') {
@@ -91,7 +104,7 @@ try {
     if ($Action -eq 'launch') {$script:Record.expectedProcess=$null;$script:Record.expectedAbsence=$true}
     [IO.File]::WriteAllText($script:Approval,($script:Record|ConvertTo-Json -Depth 8))
   }
-  function Run-Case([string]$Action='relaunch') { Invoke-EditorLifecycle -ProjectPath $project -EditorExe $editor -Action $Action -ApprovalFile $script:Approval -OperationId ([guid]::NewGuid().ToString()) -TimeoutSec 2 -RelayPort 8765 -VersePort 1962 }
+  function Run-Case([string]$Action='relaunch',[switch]$PythonReadinessOnly) { Invoke-EditorLifecycle -ProjectPath $project -EditorExe $editor -Action $Action -ApprovalFile $script:Approval -OperationId ([guid]::NewGuid().ToString()) -TimeoutSec 2 -RelayPort 8765 -VersePort 1962 -PythonReadinessOnly:$PythonReadinessOnly }
   $count=0
   Reset-Case; $r=Run-Case 'skip'; Check ($script:CloseCalls -eq 0 -and $script:StartCalls -eq 0 -and $script:RelayCalls -eq 0) 'skip performed effects'; $count++
   Reset-Case; $r=Run-Case 'launch'; Check ($r.ok -and $r.alreadyOpen -and $script:CloseCalls -eq 0 -and $script:StartCalls -eq 0) 'healthy launch must preserve editor'; $count++
@@ -160,6 +173,9 @@ try {
   Reset-Case; Write-Approval; $script:CloseAccepted=$false; $r=Run-Case; Check (-not $r.ok -and $r.uncertain -and $script:CloseCalls -eq 1 -and $script:StartCalls -eq 0) 'normal close rejection retried or launched'; $count++
   Reset-Case; Write-Approval; $script:Record.expiresAt=[datetime]::UtcNow.AddMinutes(11).ToString('o'); [IO.File]::WriteAllText($script:Approval,($script:Record|ConvertTo-Json -Depth 8)); $r=Run-Case; Check (-not $r.ok -and $script:CloseCalls -eq 0) 'long approval accepted'; $count++
   Reset-Case; Write-Approval; $script:RelayReady=$false; $r=Run-Case; Check ($r.ok -and $script:EnableCalls -eq 1 -and $script:RelayCalls -eq 2) 'new exact process did not receive one bounded enable followed by relay proof'; $count++
+  Reset-Case; Write-Approval; $script:RelayReady=$false; $r=Run-Case -PythonReadinessOnly; Check ($r.ok -and $script:EnableCalls -eq 1 -and $script:ReadinessOnlyReceived -eq $true -and $script:RelayCalls -eq 2) 'readiness-only switch was lost or relay proof skipped'; $count++
+  Reset-Case; Write-Approval; $script:RelayReady=$false; $r=Run-Case; Check ($r.ok -and $script:ReadinessOnlyReceived -eq $false) 'default enable mode changed'; $count++
+  Reset-Case; Write-Approval; $script:RelayReady=$false; $script:NoRelayAfterReadiness=$true; $r=Run-Case -PythonReadinessOnly; Check (-not $r.ok -and $script:EnableCalls -eq 1 -and $script:RelayCalls -eq 1) 'readiness-only helper success bypassed functional relay proof or retried'; $count++
   Reset-Case; Write-Approval; $script:RelayReady=$false; $script:EnableFailure=$true; $r=Run-Case; Check (-not $r.ok -and $r.uncertain -and $script:EnableCalls -eq 1 -and $script:RelayCalls -eq 1) 'enable uncertainty retried or bypassed functional readiness'; $count++
   Reset-Case; Write-Approval; $script:Record.expiresAt=[datetime]::UtcNow.AddMilliseconds(500).ToString('o'); [IO.File]::WriteAllText($script:Approval,($script:Record|ConvertTo-Json -Depth 8)); $script:CloseDelay=700; $r=Run-Case; Check (-not $r.ok -and $r.closed -and $script:StartCalls -eq 0 -and $r.error -match 'expired') 'approval expiry during close still launched'; $count++
   Reset-Case; Write-Approval; $r=Run-Case; $journal=Join-Path $script:Fixture ($script:Record.approvalId+'.result.json'); Check (Test-Path -LiteralPath $journal) 'durable outcome journal missing'; $saved=Get-Content -LiteralPath $journal -Raw|ConvertFrom-Json; Check ($saved.result.ok -and $saved.result.operationId -ceq $r.operationId -and $saved.result.pid -eq 88) 'outcome journal did not retain exact result'; $launchRecord=Get-Content -LiteralPath (Join-Path $script:Fixture ($script:Record.approvalId+'.launched')) -Raw|ConvertFrom-Json; Check ($launchRecord.operationId -ceq $r.operationId -and $launchRecord.process.pid -eq 88 -and $launchRecord.process.startTimeUtcTicks -ceq '888') 'immutable launched process receipt missing'; $count++
