@@ -368,6 +368,9 @@ function mergeKnownIssues(hits) {
       if (hit.moduleIds?.length) row.moduleIds = [...hit.moduleIds];
       if (hit.cookJobIds?.length) row.cookJobIds = [...hit.cookJobIds];
       if (hit.serverSide === true) row.serverSide = true;
+      if (hit.classification) row.classification = hit.classification;
+      if (hit.transient === true) row.transient = true;
+      if (hit.verseFailure === false) row.verseFailure = false;
       byId.set(hit.id, row);
     } else {
       for (const signal of hit.signals || []) {
