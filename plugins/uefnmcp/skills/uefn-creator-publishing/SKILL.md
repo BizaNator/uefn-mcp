@@ -15,4 +15,6 @@ Hosted tools ride on this same stdio process: `call_hosted_mcp` with `tool` `lis
 
 **Publish / Project Size cook failure:** `errors.com.epicgames.cookplugin.cookfailure` is server-side. File an Epic bug with the cook job IDs. Not a local fix. Details: `get_skill('uefn-creator-publishing')` and `get_skill('uefn-performance-audit')`.
 
+Linux server cook failures (Epic FORT-1201205, since 21 Nov 2026) show as cook.timeout / cookplugin.cookfailure / versebuildscripterror on linux-server-vm / ServerReadyForClientsTimeout / FailedToBuildManifestServer / 'Content Download Error #2', while client cooks and edit sessions work. Treat it as a likely Epic server-side problem: don't edit Verse or re-push repeatedly. Details: `get_skill('uefn-creator-publishing')`.
+
 **43.10:** experimental Enable Control Rigs in Verse may fail to launch. Experimental Perception (`get_skill('uefn-scene-graph-perception')`, child of `get_skill('uefn-scene-building')`) and Loot Pool (`get_skill('uefn-loot-pools')`, child of `get_skill('uefn-inventory')`) cannot publish yet. `project_preflight` and doctor warn and do not block. Details: `get_skill('uefn-creator-publishing')` and `get_skill('uefn-epic-update-troubleshooting')`.
