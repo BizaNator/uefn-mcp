@@ -483,7 +483,7 @@ export const TOOLSETS = Object.freeze([
     id: 'epic-update',
     title: 'Epic Fortnite / UEFN update snapshot',
     when_to_use:
-      "A Fortnite or UEFN update will not install (launcher says still running, an update fails or loops, UEFN will not update). enable_toolset(epic-update) then epic_update_state. How-to: get_skill('uefn-epic-update-troubleshooting'). Separate from this repo git update (client_status.update).",
+      "A Fortnite or UEFN update will not install (launcher says still running, an update fails or loops, UEFN will not update). enable_toolset(epic-update) then epic_update_state. How-to: get_skill('uefn-epic-update-troubleshooting'). The new Verse VM was rolled back on 23 Nov 2026 because it can affect persistent player data. Live sessions use the previous VM, and creators need to take no action. Details: get_skill('uefn-epic-update-troubleshooting'). On mobile, an Input Trigger set to Standard Action (Fire) fires twice per tap (FORT-1202592, Needs Triage). Use a Creative Input Action or debounce. Details: get_skill('uefn-epic-update-troubleshooting'). Separate from this repo git update (client_status.update).",
     tools: ['epic_update_state', 'recover_epic_update'],
     already_in_core: [],
     hosted_skills: ['uefn-epic-update-troubleshooting'],

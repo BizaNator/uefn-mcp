@@ -1111,6 +1111,49 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
     assert.doesNotMatch(serverJs, /server\.tool\(\s*'offer_/);
   });
 
+  it('points the 23 Nov Verse VM rollback and FORT-1202592 at the hosted update skill', () => {
+    const files = [
+      'skills/uefn-epic-update-troubleshooting/SKILL.md',
+      'plugins/uefnmcp/skills/uefn-epic-update-troubleshooting/SKILL.md',
+      'skills/uefn-tool-contracts/SKILL.md',
+      'plugins/uefnmcp/skills/uefn-tool-contracts/SKILL.md',
+      'AGENTS.md',
+      'CLAUDE.md',
+      'src/server.js',
+      'src/toolsets.js',
+      'scripts/print-mcp-config.mjs',
+    ];
+    const verse = /The new Verse VM was rolled back on 23 Nov 2026 because it can affect persistent player data\. Live sessions use the previous VM, and creators need to take no action\. Details: `?get_skill\('uefn-epic-update-troubleshooting'\)`?/;
+    const input = /On mobile, an Input Trigger set to Standard Action \(Fire\) fires twice per tap \(FORT-1202592, Needs Triage\)\. Use a Creative Input Action or debounce\. Details: `?get_skill\('uefn-epic-update-troubleshooting'\)`?/;
+    assert.equal(
+      read('skills/uefn-tool-contracts/SKILL.md'),
+      read('plugins/uefnmcp/skills/uefn-tool-contracts/SKILL.md'),
+    );
+    const skill = read('skills/uefn-epic-update-troubleshooting/SKILL.md');
+    const plugin = read('plugins/uefnmcp/skills/uefn-epic-update-troubleshooting/SKILL.md');
+    assert.ok(skill.split('\n').length < 30);
+    assert.ok(plugin.split('\n').length < 30);
+    const skillVerse = skill.split('\n').find((line) => line.startsWith('**Verse VM (23 Nov 2026):**'));
+    const pluginVerse = plugin.split('\n').find((line) => line.startsWith('**Verse VM (23 Nov 2026):**'));
+    assert.equal(skillVerse, pluginVerse);
+    assert.match(skillVerse, verse);
+    const skillInput = skill.split('\n').find((line) => line.startsWith('**Input Trigger (FORT-1202592'));
+    const pluginInput = plugin.split('\n').find((line) => line.startsWith('**Input Trigger (FORT-1202592'));
+    assert.equal(skillInput, pluginInput);
+    assert.match(skillInput, input);
+    for (const rel of files) {
+      const text = read(rel);
+      assert.match(text, verse, rel);
+      assert.match(text, input, rel);
+      assert.doesNotMatch(text, /20 Nov 2026|Verse VM test window/, rel);
+      const at = text.indexOf('The new Verse VM was rolled back on 23 Nov 2026');
+      const hit = text.slice(at, at + 700);
+      assert.doesNotMatch(hit, /FORT-1201205/, rel);
+      assert.doesNotMatch(hit, /ask the user|tell the user|wait for the user/i, rel);
+      assert.doesNotMatch(hit, /[A-Za-z]:\\|GameDev|CityOfBrains/, rel);
+    }
+  });
+
   it('audio skills are hierarchical hosted pointers; preset repair stays an editor script', () => {
     const pointers = [
       ['skills/uefn-audio/SKILL.md', 'uefn-audio'],
