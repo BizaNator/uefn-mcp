@@ -1145,6 +1145,11 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
       const text = read(rel);
       assert.match(text, verse, rel);
       assert.match(text, input, rel);
+      assert.match(text, /FORT-1202789/, rel);
+      assert.match(text, /Turn Use Verse VM off/, rel);
+      assert.match(text, /record that it was done/, rel);
+      const fortAt = text.indexOf('Launch Session and Push Changes (FORT-1202789');
+      assert.doesNotMatch(text.slice(fortAt, fortAt + 600), /ask the user|tell the user|wait for the user/i, rel);
       assert.doesNotMatch(text, /20 Nov 2026|Verse VM test window/, rel);
       const at = text.indexOf('The new Verse VM was rolled back on 23 Nov 2026');
       const hit = text.slice(at, at + 700);
