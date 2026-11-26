@@ -8,6 +8,7 @@
 import { readdir, readFile, lstat } from 'node:fs/promises';
 import { join, relative, sep } from 'node:path';
 import { modifierStackIssueFromLine, MODIFIER_STACK_43_HINT, stripVerseNoise } from './modifier-stack-43.js';
+import { fortCharacterEntityRelevancyWarning } from './fort-character-entity-relevancy.js';
 
 const SKIP_DIRS = new Set([
   'saved', 'intermediate', 'deriveddatacache', 'binaries', '.git', 'node_modules', '.vs', '.idea',
@@ -87,6 +88,8 @@ export function warningsInVerse(source, file) {
   if (modifier) {
     out.push(warning('modifier_stack_43_10', MODIFIER_STACK_43_HINT, file, 'uefn-verse-pitfalls'));
   }
+  const relevancy = fortCharacterEntityRelevancyWarning(source, file);
+  if (relevancy) out.push(relevancy);
   return out;
 }
 

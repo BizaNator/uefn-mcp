@@ -365,6 +365,11 @@ function mergeKnownIssues(hits) {
       if (hit.gameFeatureSet) row.gameFeatureSet = hit.gameFeatureSet;
       if (hit.retired) row.retired = true;
       if (hit.hint) row.hint = hit.hint;
+      if (hit.also) row.also = hit.also;
+      if (hit.blocks === false) row.blocks = false;
+      if (hit.permissionGate === true) row.permissionGate = true;
+      if (hit.roleNeeded?.length) row.roleNeeded = [...hit.roleNeeded];
+      if (hit.publisherOnly) row.publisherOnly = hit.publisherOnly;
       if (hit.moduleIds?.length) row.moduleIds = [...hit.moduleIds];
       if (hit.cookJobIds?.length) row.cookJobIds = [...hit.cookJobIds];
       if (hit.serverSide === true) row.serverSide = true;

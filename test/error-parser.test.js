@@ -18,6 +18,8 @@ const {
   SERVER_SIDE_COOK_FAILURE_HINT,
   PRODUCT_DISCOVERY_PENDING_HINT,
   VERSE_AWAITABLE_LISTENABLE_HINT,
+  LORE_TEAM_PROJECT_LAUNCH_HINT,
+  LORE_TEAM_PROJECT_LAUNCH_ID,
 } = await import('../src/error-parser.js');
 const { getSessionDiagnostics } = await import('../src/log-parser.js');
 
@@ -491,6 +493,70 @@ describe('getSessionDiagnostics knownIssues', () => {
     assert.deepEqual(d.summary.knownIssues, ['product_discovery_pending_stall']);
     assert.equal(d.knownIssues[0].hint, PRODUCT_DISCOVERY_PENDING_HINT);
     assert.deepEqual(d.knownIssues[0].moduleIds, ['Verse.Economy']);
+  });
+});
+
+describe('Lore team-project Launch Session role', () => {
+  const ASK = /ask the user|tell the user|wait for the user/i;
+  const STAGE = 'LogValkyrie: Error: Failed to stage project for upload';
+  const AUTH = 'LogValkyrie: Error: Could not authenticate with Lore servers';
+  const DENY = 'LogValkyrie: Error: Not authorized to access repository';
+
+  it('classifies each phrase and ignores nearby wording', () => {
+    for (const line of [STAGE, AUTH, DENY]) {
+      const [hit] = matchKnownLogIssues(line);
+      assert.equal(hit.id, LORE_TEAM_PROJECT_LAUNCH_ID);
+      assert.equal(hit.skill, 'uefn-epic-update-troubleshooting');
+      assert.equal(hit.also, 'uefn-lore');
+      assert.equal(hit.blocks, false);
+      assert.equal(hit.permissionGate, true);
+      assert.deepEqual(hit.roleNeeded, ['Collaborator', 'Admin']);
+      assert.equal(hit.publisherOnly, 'cannot update');
+      assert.equal(hit.hint, LORE_TEAM_PROJECT_LAUNCH_HINT);
+      assert.match(hit.summary, /ValkyrieUploadTemp alone did not fix it/);
+      assert.match(hit.summary, /computer use/);
+      assert.match(hit.summary, /permission gate/i);
+      assert.match(hit.summary, /get_skill\('uefn-lore'\)/);
+      assert.match(hit.summary, /get_skill\('uefn-epic-update-troubleshooting'\)/);
+      assert.doesNotMatch(hit.summary, ASK);
+    }
+    assert.deepEqual(matchKnownLogIssues(STAGE).map((hit) => hit.signals[0]), ['failed_to_stage_project']);
+    assert.deepEqual(matchKnownLogIssues(AUTH).map((hit) => hit.signals[0]), ['lore_authenticate']);
+    assert.deepEqual(matchKnownLogIssues(DENY).map((hit) => hit.signals[0]), ['lore_not_authorized']);
+    const both = matchKnownLogIssues(`${STAGE}; ${AUTH}`);
+    assert.equal(both.length, 1);
+    assert.deepEqual(both[0].signals, ['failed_to_stage_project', 'lore_authenticate']);
+    for (const line of [
+      'Failed to stage content for upload',
+      'Could not authenticate with Epic servers',
+      'Not authorized to access the project',
+      'delete ValkyrieUploadTemp and retry',
+      'candidate_handler_too_many_staged_files',
+    ]) {
+      assert.equal(matchKnownLogIssues(line).some((hit) => hit.id === LORE_TEAM_PROJECT_LAUNCH_ID), false, line);
+    }
+  });
+
+  it('merges split log lines without a launchFailure', async () => {
+    touchLog('UnrealEditorFortnite.log', `${STAGE}\n${AUTH}\n`);
+    touchLog('UnrealRevisionControl.log', `${DENY}\n`);
+    const d = await getSessionDiagnostics({
+      projectPath: undefined,
+      findLoreBackup: () => { throw new Error('must not scan'); },
+      verseFileBudget: () => { throw new Error('must not count'); },
+    });
+    assert.deepEqual(d.summary.knownIssues, [LORE_TEAM_PROJECT_LAUNCH_ID]);
+    assert.equal(d.summary.launchFailure, undefined);
+    assert.equal(d.launchFailure, undefined);
+    assert.equal(d.summary.likelyHang, false);
+    const hit = d.knownIssues[0];
+    assert.equal(hit.blocks, false);
+    assert.equal(hit.permissionGate, true);
+    assert.deepEqual(hit.roleNeeded, ['Collaborator', 'Admin']);
+    assert.deepEqual(hit.signals.sort(), ['failed_to_stage_project', 'lore_authenticate', 'lore_not_authorized'].sort());
+    assert.match(hit.remediation, /Collaborator or Admin/);
+    assert.match(hit.remediation, /Publisher-only cannot update/);
+    assert.doesNotMatch(JSON.stringify(hit), ASK);
   });
 });
 
