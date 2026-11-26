@@ -453,7 +453,7 @@ function ambiguousPublishIssue(text) {
 
 // Lore team-project Launch Session. The three log strings are one likely
 // Creator Portal role issue. Clearing ValkyrieUploadTemp alone did not fix it.
-// Changing the role is a permission gate. This classification does not change
+// Changing the role is a policy gate. This classification does not change
 // other pass/fail results.
 export const LORE_TEAM_PROJECT_LAUNCH_ID = 'lore_team_project_launch';
 
@@ -464,7 +464,7 @@ export const LORE_TEAM_PROJECT_LAUNCH_PHRASES = [
 ];
 
 export const LORE_TEAM_PROJECT_LAUNCH_HINT =
-  'Lore team-project Launch Session: "Failed to stage project for upload", "Could not authenticate with Lore servers", or "Not authorized to access repository" is a likely Creator Portal role issue. Collaborator or Admin can update; Publisher-only cannot update. Check the role with computer use where the portal is reachable and record the role. Changing the role is a permission gate: the role needed is Collaborator or Admin. Clearing ValkyrieUploadTemp alone did not fix it. Details: get_skill(\'uefn-lore\') and get_skill(\'uefn-epic-update-troubleshooting\').';
+  'Lore team-project Launch Session: "Failed to stage project for upload", "Could not authenticate with Lore servers", or "Not authorized to access repository" is a likely Creator Portal role issue. Read the member\'s Creator Portal role and record it. Owner or Administrator is the role to report as needed. Collaborator or Publisher-only can fail Launch Session or push. Changing the role is a policy gate. Clearing ValkyrieUploadTemp alone did not fix it. Details: get_skill(\'uefn-epic-update-troubleshooting\').';
 
 export function loreTeamProjectLaunchIssue(text) {
   const signals = LORE_TEAM_PROJECT_LAUNCH_PHRASES.filter((item) => item.re.test(text)).map((item) => item.id);
@@ -472,15 +472,13 @@ export function loreTeamProjectLaunchIssue(text) {
   return {
     id: LORE_TEAM_PROJECT_LAUNCH_ID,
     skill: 'uefn-epic-update-troubleshooting',
-    also: 'uefn-lore',
     hint: LORE_TEAM_PROJECT_LAUNCH_HINT,
     summary: LORE_TEAM_PROJECT_LAUNCH_HINT,
     remediation: LORE_TEAM_PROJECT_LAUNCH_HINT,
     signals,
     blocks: false,
-    permissionGate: true,
-    roleNeeded: ['Collaborator', 'Admin'],
-    publisherOnly: 'cannot update',
+    policyGate: true,
+    roleNeeded: ['Owner', 'Administrator'],
     liveTested: false,
     line: String(text).trim(),
   };

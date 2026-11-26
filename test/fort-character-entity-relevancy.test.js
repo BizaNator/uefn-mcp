@@ -66,10 +66,11 @@ describe('FORT-1204097 fort_character GetEntity children', () => {
     assert.equal(warning.severity, 'warning');
     assert.equal(warning.ticket, FORT_CHARACTER_ENTITY_TICKET);
     assert.equal(warning.status, 'Unconfirmed');
-    assert.equal(warning.skill, 'uefn-scene-building');
+    assert.equal(warning.skill, 'uefn-scene-graph-kits');
     assert.match(warning.message, /FORT-1204097/);
     assert.match(warning.message, /Unconfirmed/);
-    assert.match(warning.message, /get_skill\('uefn-scene-building'\)/);
+    assert.match(warning.message, /get_skill\('uefn-scene-graph-kits'\)/);
+    assert.match(warning.message, /child of get_skill\('uefn-scene-building'\)/);
     assert.match(warning.message, /does not change pass or fail/);
     assert.doesNotMatch(warning.message, ASK);
     assert.equal(warningsInVerse(CHAIN, 'Content/Verse/hat.verse')[0].blocks, false);

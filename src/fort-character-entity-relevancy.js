@@ -10,7 +10,7 @@ export const FORT_CHARACTER_ENTITY_RELEVANCY_ID = 'fort_character_entity_relevan
 export const FORT_CHARACTER_ENTITY_TICKET = 'FORT-1204097';
 
 export const FORT_CHARACTER_ENTITY_RELEVANCY_HINT =
-  'FORT-1204097 (Unconfirmed): child entities parented under a fort_character GetEntity[] stop rendering on other clients after the owner leaves network relevancy for under about 7 seconds. They recover only after another absence of at least 7 seconds or a restart. Warning only; it does not change pass or fail. Details: get_skill(\'uefn-scene-building\').';
+  'FORT-1204097 (Unconfirmed): child entities parented under a fort_character GetEntity[] stop rendering on other clients after the owner leaves network relevancy for under about 7 seconds. They recover only after another absence of at least 7 seconds or a restart. Warning only; it does not change pass or fail. Details: get_skill(\'uefn-scene-graph-kits\'), child of get_skill(\'uefn-scene-building\').';
 
 // Parenting calls that attach a child under the character entity.
 export const FORT_CHARACTER_ENTITY_PARENT_OPS = ['AddEntities', 'AddEntity', 'SetParent'];
@@ -80,7 +80,7 @@ export function fortCharacterEntityRelevancyWarning(source, file) {
     blocks: false,
     file,
     message: FORT_CHARACTER_ENTITY_RELEVANCY_HINT,
-    skill: 'uefn-scene-building',
+    skill: 'uefn-scene-graph-kits',
     ticket: FORT_CHARACTER_ENTITY_TICKET,
     status: 'Unconfirmed',
     signals,
