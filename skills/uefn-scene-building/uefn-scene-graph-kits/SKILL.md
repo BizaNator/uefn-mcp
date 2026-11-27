@@ -7,7 +7,7 @@ description: Build kits, buildings, towers, rides, doors and lit props as Scene 
 
 **When to use:** a kit or building assembled from many entities (runtime or editor-time), per-entity material parameters through generated slot fields and `MI_X{}`, keyframed doors / rides / movers, scene events inside a prefab, and deferred chunked runtime builds.
 
-**Not for:** the building grid, piece sizes and galleries (`get_skill('uefn-building')`); one prefab's Details-panel override, LUF transforms and prefab basics (`get_skill('uefn-scene-building')`); material graphs (`get_skill('uefn-materials')`); per-player state (`get_skill('uefn-multiplayer-state')`).
+**Not for:** the building grid, piece sizes and galleries (`get_skill('uefn-building')`); one prefab's Details-panel override, LUF transforms and prefab basics (`get_skill('uefn-scene-building')`); material graphs (`get_skill('uefn-materials')`); per-player state (`get_skill('uefn-multiplayer-state')`). Native vehicle spawners stay `get_skill('uefn-level-scripting')`.
 
 Child of `get_skill('uefn-scene-building')`. Sibling of `get_skill('uefn-building')`.
 
