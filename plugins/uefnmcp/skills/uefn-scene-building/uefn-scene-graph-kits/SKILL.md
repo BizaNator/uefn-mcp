@@ -19,6 +19,6 @@ Client tools: confirm generated slot and parameter names with `search_digest` / 
 
 **Known issue (no ticket yet):** a far `mesh_component` reached by vehicle can stay disabled (no mesh, no collision) and `Enable()` does not restore it. Details: `get_skill('uefn-scene-graph-kits')`.
 
-**Known issue (no FORT number, Unconfirmed):** `TeleportTo` on a sports car or other vehicle spawner, then `AssignDriver` (Verse or a device binding), leaves steering dampened and speed/boost camera effects broken until the driver exits and re-enters. Details: `get_skill('uefn-scene-graph-vehicles')`.
+**Known issue (no FORT number, Unconfirmed):** `TeleportTo` on a sports car or other vehicle spawner, or on the spawned `fort_vehicle`, then `AssignDriver` (Verse or a device binding) stays `get_skill('uefn-level-scripting')` (aliases `sports-car-teleport`, `vehicle-spawner-teleport`, `assign-driver`). `project_preflight` warns and does not change pass or fail.
 
 **Large runtime spawns:** never add a whole tree with one `AddEntities` call. Build it detached, then attach it through one session-wide budget: static pieces first in batches, logic entities whole and last. A one-frame spawn of ~115-entity interiors crashed an Xbox One S. Pattern and module: `get_skill('uefn-scene-graph-kits')`, "Large runtime spawns".

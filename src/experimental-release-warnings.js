@@ -4,8 +4,9 @@
 // Enable Control Rigs in Verse may fail to launch. Experimental Perception and
 // Loot Pool APIs cannot publish yet. Modifier-stack leftovers get the same
 // non-blocking hint as the Verse error parser. Sports-car / vehicle spawner
-// TeleportTo + AssignDriver is a separate warning-only detector
-// (src/sports-car-spawner-teleport.js) forwarded from here. It does not block.
+// TeleportTo, and spawned fort_vehicle TeleportTo, followed by AssignDriver
+// is a separate warning-only detector (src/sports-car-spawner-teleport.js)
+// forwarded from here. It does not block. Details: get_skill('uefn-level-scripting').
 
 import { readdir, readFile, lstat } from 'node:fs/promises';
 import { join, relative, sep } from 'node:path';

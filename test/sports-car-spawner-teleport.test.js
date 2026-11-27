@@ -61,6 +61,25 @@ describe('sports car spawner TeleportTo then AssignDriver', () => {
     ).some((hit) => hit.receiver === 'Sedan'));
   });
 
+  it('flags fort_vehicle.TeleportTo in the same file as AssignDriver', () => {
+    const spawned = `Car : vehicle_spawner_sports_car_device = vehicle_spawner_sports_car_device{}
+Ride : fort_vehicle = fort_vehicle{}
+Ride.TeleportTo[Grid]
+Car.AssignDriver(Agent)
+`;
+    const hits = sportsCarSpawnerTeleportHits(spawned);
+    assert.ok(hits.some((hit) => hit.kind === 'fort_vehicle' && hit.receiver === 'Ride'));
+    assert.ok(sportsCarSpawnerTeleportHits(
+      'fort_vehicle.TeleportTo()\nSpawner.AssignDriver(Agent)\n',
+    ).some((hit) => hit.kind === 'fort_vehicle' && hit.receiver === 'fort_vehicle'));
+    assert.deepEqual(sportsCarSpawnerTeleportHits(
+      'Ride : fort_vehicle = fort_vehicle{}\nRide.TeleportTo[Grid]\n',
+    ), []);
+    assert.deepEqual(sportsCarSpawnerTeleportHits(
+      '<# Ride : fort_vehicle = fort_vehicle{}\nRide.TeleportTo[Grid]\nCar.AssignDriver(Agent) #>\n',
+    ), []);
+  });
+
   it('does not flag TeleportTo alone, AssignDriver alone, or unrelated code', () => {
     const typed = 'Car : vehicle_spawner_sports_car_device = vehicle_spawner_sports_car_device{}\n';
     assert.deepEqual(sportsCarSpawnerTeleportHits(`${typed}Car.TeleportTo[Spawn]\n`), []);
@@ -97,7 +116,12 @@ describe('sports car spawner TeleportTo then AssignDriver', () => {
     assert.equal(warning.message, SPORTS_CAR_SPAWNER_TELEPORT_HINT);
     assert.match(warning.message, /no FORT number/);
     assert.match(warning.message, /Unconfirmed/);
-    assert.match(warning.message, /get_skill\('uefn-scene-graph-vehicles'\)/);
+    assert.match(warning.message, /get_skill\('uefn-level-scripting'\)/);
+    assert.match(warning.message, /sports-car-teleport/);
+    assert.match(warning.message, /vehicle-spawner-teleport/);
+    assert.match(warning.message, /assign-driver/);
+    assert.match(warning.message, /fort_vehicle/);
+    assert.doesNotMatch(warning.message, /uefn-scene-graph-vehicles/);
     assert.match(warning.message, /does not change pass or fail/);
     assert.doesNotMatch(warning.message, ASK);
     assert.equal(warningsInVerse(BOTH, 'Content/Verse/race.verse')[0].blocks, false);
@@ -132,7 +156,8 @@ describe('sports car spawner TeleportTo then AssignDriver', () => {
   });
 
   it('keeps the detector in one module', async () => {
-    assert.match(SPORTS_CAR_SPAWNER_TELEPORT_HINT, /get_skill\('uefn-scene-graph-vehicles'\)/);
+    assert.match(SPORTS_CAR_SPAWNER_TELEPORT_HINT, /get_skill\('uefn-level-scripting'\)/);
+    assert.equal(SPORTS_CAR_SPAWNER_TELEPORT_SKILL, 'uefn-level-scripting');
     const marker = 'sports_car_spawner_teleport_assign_driver';
     async function walk(dir, out = []) {
       for (const entry of await readdir(dir, { withFileTypes: true })) {
