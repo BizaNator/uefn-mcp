@@ -11,6 +11,8 @@ description: Use before designing a drivable or AI vehicle, street traffic, a ro
 
 Call hosted MCP tools `list_skills` / `get_skill('uefn-scene-graph-vehicles')` for the full playbook. Do not invent parallel flows.
 
+**Known issue (no FORT number, Unconfirmed):** `TeleportTo` on a sports car or other vehicle spawner, then `AssignDriver` (Verse or a device binding), leaves steering dampened and speed/boost camera effects broken until the driver exits and re-enters. `project_preflight` warns and does not change pass or fail. Details: `get_skill('uefn-scene-graph-vehicles')`.
+
 Hosted tools ride on this same stdio process: `call_hosted_mcp` with `tool` `list_skills` or `get_skill` (same OAuth surface as `search_hosted_kb`). Do not add a second `mcpServers` entry for uefnmcp.com.
 
 **Playbook only.** No CLIENT tool. Scene writes stay the scene toolset (`author_scene_graph_entities`, `run_editor_python`). Confirm Verse with `search_digest` / `get_symbol` before writing code.
