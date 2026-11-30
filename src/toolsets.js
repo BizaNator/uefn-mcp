@@ -93,7 +93,7 @@ export const TOOLSETS = Object.freeze([
     id: 'verse',
     title: 'Verse compile extras + editor Python',
     when_to_use:
-      "Compile-error triage, push Verse, list compiled Verse devices, or run_editor_python. Call list_toolsets / enable_toolset before inventing Python. How-to stays hosted-first (uefn-verse-pitfalls, uefn-verse-naming). A Verse-only push that logs \"Pushing Verse-only changes leaked objects...\" (FORT-1196365, 43.00/43.10) sets leaked_objects true and stays successful: relaunch the session or do a full Push Changes. get_skill('uefn-verse-pitfalls'). Tag-driven gameplay: get_skill('uefn-tag-driven-gameplay').",
+      "Compile-error triage, push Verse, list compiled Verse devices, or run_editor_python. Call list_toolsets / enable_toolset before inventing Python. How-to stays hosted-first (uefn-verse-pitfalls, uefn-verse-naming). A Verse-only push that logs \"Pushing Verse-only changes leaked objects...\" (FORT-1196365, 43.00/43.10) sets leaked_objects true and stays successful: relaunch the session or do a full Push Changes. get_skill('uefn-verse-pitfalls'). An array literal of two subclasses that share a base and the same interface infers []comparable or []any (FORT-1204794, Unconfirmed). Annotating the variable as []base does not fix it. Assign the first element to a variable typed as the base, then build the array from that value. No local scan. get_skill('uefn-verse-pitfalls'). Tag-driven gameplay: get_skill('uefn-tag-driven-gameplay').",
     tools: [
       'get_verse_errors',
       'get_build_status',
@@ -260,7 +260,7 @@ export const TOOLSETS = Object.freeze([
     id: 'hosted',
     title: 'Hosted KB / playbooks',
     when_to_use:
-      "How-to, skills, lore, corpus. search_hosted_kb / call_hosted_mcp are already in core. LOOKUP ORDER is still hosted-first for how-to. Publish this island: get_skill('uefn-creator-publishing'). Upload moderation: get_skill('uefn-upload-moderation-gate').",
+      "How-to, skills, lore, corpus. search_hosted_kb / call_hosted_mcp are already in core. LOOKUP ORDER is still hosted-first for how-to. Publish this island: get_skill('uefn-creator-publishing'). UEFN 43.11: Creator Portal can block publish with \"Experimental editor setting(s)\" even when every Experimental Access option is off. Warning only. Leave those options unchanged. get_skill('uefn-creator-publishing') and get_skill('uefn-epic-update-troubleshooting'). Upload moderation: get_skill('uefn-upload-moderation-gate').",
     tools: [],
     already_in_core: ['search_hosted_kb', 'call_hosted_mcp'],
     hosted_skills: [
@@ -483,7 +483,7 @@ export const TOOLSETS = Object.freeze([
     id: 'epic-update',
     title: 'Epic Fortnite / UEFN update snapshot',
     when_to_use:
-      "A Fortnite or UEFN update will not install (launcher says still running, an update fails or loops, UEFN will not update). enable_toolset(epic-update) then epic_update_state. How-to: get_skill('uefn-epic-update-troubleshooting'). Separate from this repo git update (client_status.update).",
+      "A Fortnite or UEFN update will not install (launcher says still running, an update fails or loops, UEFN will not update). enable_toolset(epic-update) then epic_update_state. How-to: get_skill('uefn-epic-update-troubleshooting'). Separate from this repo git update (client_status.update). UEFN 43.11: Creator Portal can block publish with \"Experimental editor setting(s)\" even when every Experimental Access option is off. Warning only. Leave those options unchanged. get_skill('uefn-creator-publishing'). Watch only: Launch Session at 30% with Uploading Assets at 0 bytes ([Commit-Progress] 0/N bytes then [AwaitPushChanges], one report). No client tool.",
     tools: ['epic_update_state', 'recover_epic_update'],
     already_in_core: [],
     hosted_skills: ['uefn-epic-update-troubleshooting'],

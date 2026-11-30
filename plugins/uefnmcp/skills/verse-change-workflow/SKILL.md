@@ -14,3 +14,5 @@ Call hosted MCP tools `list_skills` / `get_skill('verse-change-workflow')` for t
 Hosted tools ride on this same stdio process: `call_hosted_mcp` with `tool` `list_skills` or `get_skill`. Tool choice per step: `get_skill('uefn-tool-contracts')`.
 
 **Verse-only push (FORT-1196365, 43.00/43.10):** `push_verse_changes` reads the editor log for that push. `Pushing Verse-only changes leaked objects...` sets `leaked_objects: true` and stays successful. Relaunch the session or do a full Push Changes. Details: `get_skill('verse-change-workflow')` and `get_skill('uefn-verse-pitfalls')`.
+
+**Array literal inference (FORT-1204794, Unconfirmed, UEFN 43.12):** two subclasses that share a base class and the same interface make `array{A, B}` infer `[]comparable` or `[]any`. A `[]base` annotation does not fix it. Assign the first element to a variable typed as the base, then build the array from that value. No local scan. Details: `get_skill('uefn-verse-pitfalls')`.
