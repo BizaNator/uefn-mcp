@@ -152,19 +152,48 @@ an invented Python flag as a fix. Diagnose a Python-disabled log or skipped
 startup script and leave automation unavailable until it is actually verified.
 Python can become enabled in the same running editor after startup. A
 Python-disabled startup line does not prove a missing launch argument or require
-another launch. Where the supported lifecycle path enables Python through Epic
-MCP, it must discover and validate the actual tool schema and exact editor
-before making one guarded in-session call. The recorded UEFN 42 tool is
-`ValkyrieToolset.ValkyriePythonToolset.EnablePythonInUEFN`, with read companion
-`IsPythonEnabledInUEFN`; its presence is not guaranteed by the engine version.
-An unavailable tool, changed schema or uncertain call outcome stops that path;
-do not guess another command,
-repeat the request or relaunch to compensate. The subsequent init/relay response
-must still be observed before reporting readiness.
-Only an explicit boolean `true` activation return is accepted by this source.
-False, missing, null or other return shapes remain failed/unknown; they are not
-silently treated as a successful void function. This response/schema contract
-still needs qualification against the intended Windows editor build.
+another launch. The lifecycle helper discovers the actual Epic tool schema and
+validates the exact editor. When `IsPythonReadyForMainProject` is available, it
+queries that tool first with `{}` and requires a declared boolean `returnValue`.
+An explicit `true` skips Enable and creates no Python-enable attempt marker;
+the helper returns `attempted:false` and `relayVerified:false`. The operation
+intent, launch proof, listener owner and deadline are checked again after this
+read before either accepting its result or dispatching Enable.
+
+For a protected project, dot-source `client/editor-lifecycle.ps1` and pass
+`-PythonReadinessOnly` to `Invoke-EditorLifecycle`. This propagates the strict
+CLI option `--readiness-only true` (helper API: `readinessOnly:true`). It never
+falls back to an Enable call: false, missing or malformed readiness, an
+unavailable tool, schema drift or a failed query stops the Python step without
+changing settings. False means the Python runtime is not ready; it does not
+mean that the project's Python flag is false. The lifecycle can still launch
+or close according to its selected action; this switch limits its Python step.
+This option is on the direct PowerShell/helper path; it is not exposed by the
+`launch_editor` tool schema. For an already-authorized launch, with the exact
+`$ProjectPath` and `$EditorExe` selected, run from the intended interactive
+Windows session in the client checkout:
+
+```powershell
+. .\client\editor-lifecycle.ps1
+Invoke-EditorLifecycle -ProjectPath $ProjectPath -EditorExe $EditorExe -Action launch `
+  -OperationId ([guid]::NewGuid().ToString('D')) -TimeoutSec 300 `
+  -EpicMcpUrl 'http://127.0.0.1:8010/mcp' -PythonReadinessOnly
+```
+
+The existing lifecycle intent and outcome journaling still apply. A false
+readiness response stops this operation; it does not retry Enable or launch.
+
+Without that switch, valid false readiness permits the usual single guarded
+Enable call. Older editors without the readiness tool retain the legacy
+enable path. UEFN 43.10's `EnablePythonForMainProject` saves the project setting
+and local preference, even when the project flag is already true, so it must
+not be called for a project whose settings must stay untouched. Its discovered
+no-return contract accepts an exact `{}` as dispatch evidence; explicit
+boolean `true` is also accepted. `EnablePythonInUEFN` and enable tools declaring
+a return require explicit boolean `true`. Other enable replies remain
+failed/unknown. Do not repeat an uncertain call or relaunch to compensate.
+The subsequent init/relay response must still be observed before reporting
+lifecycle readiness.
 
 A successful automated launch requires the selected editor in the intended
 session, a functional nonce/PID/project Python relay response (`:8765` by

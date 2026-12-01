@@ -314,14 +314,15 @@ function Resolve-LifecyclePythonEnable([string]$EpicMcpUrl) {
   if (-not $EpicMcpUrl) { $EpicMcpUrl='http://127.0.0.1:8010/mcp' }
   $uri=$null
   if (-not [uri]::TryCreate($EpicMcpUrl,[UriKind]::Absolute,[ref]$uri) -or $uri.Scheme -cne 'http' -or $uri.Host -cnotin @('127.0.0.1','localhost','[::1]') -or $uri.UserInfo -or $uri.Query -or $uri.Fragment -or $uri.AbsolutePath -cne '/mcp') { throw 'Python enable endpoint must be a credential-free loopback HTTP /mcp URL' }
-  $node=(Get-Command node -CommandType Application -ErrorAction Stop).Source
+  $node=(Get-Command node -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
   $helper=Join-Path (Split-Path -Parent $PSScriptRoot) 'scripts/enable-editor-python.mjs'
   if (-not (Test-Path -LiteralPath $helper -PathType Leaf)) { throw 'Packaged bounded Python enable helper is missing; no lifecycle effects allowed' }
   return @{url=$uri.AbsoluteUri;port=$uri.Port;node=$node;helper=$helper}
 }
-function Invoke-LifecycleEnablePython($Config,[string]$ApprovalFile,[string]$OperationId,[int]$TimeoutMs) {
+function Invoke-LifecycleEnablePython($Config,[string]$ApprovalFile,[string]$OperationId,[int]$TimeoutMs,[switch]$ReadinessOnly) {
   if ($TimeoutMs -lt 100) { throw 'No deadline remains for Python enable' }
   $args=@($Config.helper,'--approval-file',$ApprovalFile,'--operation-id',$OperationId,'--url',$Config.url,'--timeout-ms',[string]$TimeoutMs)
+  $args+=@('--readiness-only',([bool]$ReadinessOnly).ToString().ToLowerInvariant())
   $quoted=@($args | ForEach-Object {
     if ($_ -match '["\r\n]' -or $_ -match '\\$') { throw 'Unsupported helper argument quoting' }
     '"'+$_+'"'
@@ -351,7 +352,7 @@ function Invoke-LifecycleEnablePython($Config,[string]$ApprovalFile,[string]$Ope
 
 function Invoke-EditorLifecycle {
   param([string]$ProjectPath,[string]$EditorExe,[string]$Action='skip',[string]$ApprovalFile,[string]$OperationId,
-    [int]$TimeoutSec=300,[int]$RelayPort=8765,[int]$VersePort=1962,[switch]$WhatIfOnly,[switch]$UseScheduledTask,[string]$EpicMcpUrl,[switch]$Force,[int]$HumanIdleSec=-1)
+    [int]$TimeoutSec=300,[int]$RelayPort=8765,[int]$VersePort=1962,[switch]$WhatIfOnly,[switch]$UseScheduledTask,[string]$EpicMcpUrl,[switch]$Force,[int]$HumanIdleSec=-1,[switch]$PythonReadinessOnly)
   $result=[pscustomobject][ordered]@{ok=$false;status='refused';action=$Action;operationId=$OperationId;projectFile=$ProjectPath;launched=$false;closed=$false;alreadyOpen=$false;pid=$null;sessionId=$null;relay=$false;verseWorkflow=$false;verseVerification='owned_listener_only';uncertain=$false;retryAllowed=$false;error=$null}
   $mutex=$null; $effectAttempted=$false; $intentAttempted=$false; $approval=$null
   $clock=[Diagnostics.Stopwatch]::StartNew()
@@ -500,13 +501,13 @@ function Invoke-EditorLifecycle {
       $relayListening=Test-LifecycleOwnedListener $RelayPort $newId
       if ($relayListening -and (Test-LifecycleOwnedListener $VersePort $newId)) { break }
       if (-not $relayListening -and -not $enableAttempted -and (Test-LifecycleOwnedListener $enableConfig.port $newId)) {
-        # Only our exact newly started process may receive this one bounded enable.
+        # Only our exact new process may receive the bounded readiness/enable helper.
         $enableCensus=@(Get-LifecycleCensus $adopted); $enableContext=Get-LifecycleContext
         if ($enableCensus.Count -ne 1 -or -not (Test-LifecycleExactProcess $enableCensus[0] $launched) -or $enableContext.sessionId -ne $context.sessionId -or $enableContext.host -cne $context.host) { throw 'Process custody changed before Python enable' }
         Assert-LifecycleIntentStillCurrent $ApprovalFile $approval
         $enableAttempted=$true
         $enableMs=[int][Math]::Min(15000,($TimeoutSec*1000)-$clock.ElapsedMilliseconds)
-        $null=Invoke-LifecycleEnablePython $enableConfig $ApprovalFile $OperationId $enableMs
+        $null=Invoke-LifecycleEnablePython $enableConfig $ApprovalFile $OperationId $enableMs -ReadinessOnly:$PythonReadinessOnly
       }
       Wait-LifecyclePause
     }
