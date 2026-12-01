@@ -581,7 +581,8 @@ if (-not (Test-Path -LiteralPath $studioScript -PathType Leaf)) {
 # ---------------------------------------------------------------------------
 # BEGIN v43.10-experimental
 # Read-only. Enable Control Rigs in Verse may fail to launch. Experimental
-# Perception and Loot Pool APIs cannot publish yet. Warnings do not fail doctor.
+# Perception and Loot Pool APIs cannot publish yet. fort_character.GetEntity[]
+# child entities (FORT-1204097, Unconfirmed) warn and do not fail doctor.
 # ---------------------------------------------------------------------------
 if ($ProjectPath) {
   $expScript = Join-Path (Split-Path -Parent $PSScriptRoot) 'src\experimental-release-warnings.js'
@@ -614,7 +615,7 @@ if ($ProjectPath) {
         Note 'v43.10' ([string]$expWarning.message)
       }
       if ($realWarnings.Count -eq 0) {
-        Pass 'v43.10' 'no Enable Control Rigs in Verse, Perception, or Loot Pool warnings'
+        Pass 'v43.10' 'no Enable Control Rigs in Verse, Perception, Loot Pool, or fort_character GetEntity child warnings'
       } else {
         foreach ($expWarning in $realWarnings) {
           Caution 'v43.10' ([string]$expWarning.message)

@@ -16,3 +16,5 @@ Hosted tools ride on this same stdio process: `call_hosted_mcp` with `tool` `lis
 Child pointers: `get_skill('uefn-character-import')`, `get_skill('blender-to-uefn')`, `get_skill('uefn-character-animation')`, `get_skill('uefn-stylized-characters')`, `get_skill('uefn-modular-characters')`, `get_skill('uefn-npc-personas')`.
 
 **Playbook only.** Operate autonomously. Never ask the user and never wait for the user.
+
+**FORT-1204097 (Unconfirmed):** child entities parented under `fort_character.GetEntity[]` stop rendering on other clients after a short network-relevancy exit. `project_preflight` warns and does not change ok. Details: `get_skill('uefn-scene-graph-kits')`, child of `get_skill('uefn-scene-building')`.

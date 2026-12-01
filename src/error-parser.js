@@ -497,6 +497,39 @@ function ambiguousPublishIssue(text) {
   });
 }
 
+// Lore team-project Launch Session. The three log strings are one likely
+// Creator Portal role issue. Clearing ValkyrieUploadTemp alone did not fix it.
+// Changing the role is a policy gate. This classification does not change
+// other pass/fail results.
+export const LORE_TEAM_PROJECT_LAUNCH_ID = 'lore_team_project_launch';
+
+export const LORE_TEAM_PROJECT_LAUNCH_PHRASES = [
+  { id: 'failed_to_stage_project', re: /Failed to stage project for upload/i },
+  { id: 'lore_authenticate', re: /Could not authenticate with Lore servers/i },
+  { id: 'lore_not_authorized', re: /Not authorized to access repository/i },
+];
+
+export const LORE_TEAM_PROJECT_LAUNCH_HINT =
+  'Lore team-project Launch Session: "Failed to stage project for upload", "Could not authenticate with Lore servers", or "Not authorized to access repository" is a likely Creator Portal role issue. Read the member\'s Creator Portal role and record it. Owner or Administrator is the role to report as needed. Collaborator or Publisher-only can fail Launch Session or push. Changing the role is a policy gate. Clearing ValkyrieUploadTemp alone did not fix it. Details: get_skill(\'uefn-epic-update-troubleshooting\').';
+
+export function loreTeamProjectLaunchIssue(text) {
+  const signals = LORE_TEAM_PROJECT_LAUNCH_PHRASES.filter((item) => item.re.test(text)).map((item) => item.id);
+  if (!signals.length) return null;
+  return {
+    id: LORE_TEAM_PROJECT_LAUNCH_ID,
+    skill: 'uefn-epic-update-troubleshooting',
+    hint: LORE_TEAM_PROJECT_LAUNCH_HINT,
+    summary: LORE_TEAM_PROJECT_LAUNCH_HINT,
+    remediation: LORE_TEAM_PROJECT_LAUNCH_HINT,
+    signals,
+    blocks: false,
+    policyGate: true,
+    roleNeeded: ['Owner', 'Administrator'],
+    liveTested: false,
+    line: String(text).trim(),
+  };
+}
+
 /**
  * Map one log line onto a known editor/URC failure.
  * Returns [] when the line is ordinary Verse or an unrecognized error.
@@ -552,6 +585,8 @@ export function matchKnownLogIssues(line) {
   if (componentOwnership) out.push(componentOwnership);
   const modifierStack = modifierStackIssueFromLine(text);
   if (modifierStack) out.push(modifierStack);
+  const loreTeam = loreTeamProjectLaunchIssue(text);
+  if (loreTeam) out.push(loreTeam);
   return out;
 }
 
