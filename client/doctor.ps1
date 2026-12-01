@@ -604,10 +604,16 @@ if ($ProjectPath) {
     } else {
       $expWarnings = @()
       if ($exp.warnings) { $expWarnings = @($exp.warnings) }
-      if ($expWarnings.Count -eq 0) {
+      $portalId = 'experimental_editor_settings_portal_43_11'
+      $portalWarnings = @($expWarnings | Where-Object { $_.id -eq $portalId })
+      $realWarnings = @($expWarnings | Where-Object { $_.id -ne $portalId })
+      foreach ($expWarning in $portalWarnings) {
+        Note 'v43.10' ([string]$expWarning.message)
+      }
+      if ($realWarnings.Count -eq 0) {
         Pass 'v43.10' 'no Enable Control Rigs in Verse, Perception, or Loot Pool warnings'
       } else {
-        foreach ($expWarning in $expWarnings) {
+        foreach ($expWarning in $realWarnings) {
           Caution 'v43.10' ([string]$expWarning.message)
         }
       }
