@@ -19,6 +19,7 @@ export const COPIED_SKILLS = [
   'uefn-verse-pitfalls/SKILL.md',
   'uefn-verse-naming/SKILL.md',
   'uefn-asset-org/SKILL.md',
+  'uefn-asset-validation/SKILL.md',
   'uefn-materials/SKILL.md',
   'uefn-audio/SKILL.md',
   'uefn-audio/uefn-audio-metasound/SKILL.md',

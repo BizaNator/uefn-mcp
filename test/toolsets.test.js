@@ -119,6 +119,8 @@ describe('VISL-450 toolset catalog', () => {
     assert.ok(!CORE_TOOLS.includes('convert_mesh_to_vcol'));
     assert.ok(TOOLSETS.find((t) => t.id === 'scene').tools.includes('author_scene_graph_entities'));
     assert.ok(!CORE_TOOLS.includes('author_scene_graph_entities'));
+    assert.ok(TOOLSETS.find((t) => t.id === 'scene').tools.includes('audit_textures'));
+    assert.ok(TOOLSETS.find((t) => t.id === 'scene').hosted_skills.includes('uefn-asset-validation'));
     assert.ok(TOOLSETS.find((t) => t.id === 'scene').tools.includes('share_screenshot'));
     assert.ok(TOOLSETS.find((t) => t.id === 'scene').tools.includes('delete_shared_screenshot'));
     assert.ok(!CORE_TOOLS.includes('share_screenshot'));

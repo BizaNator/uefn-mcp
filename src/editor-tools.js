@@ -209,6 +209,7 @@ RESULT = {
 // ---------------------------------------------------------------------------
 // 8. check_validation — run UEFN data validation over the level's actors and
 //    report pass/fail + per-actor messages, WITHOUT the GUI build/Play step.
+//    Texture settings are audit_textures (src/texture-audit.js), not this scan.
 //    Uses FortEditorValidatorSubsystem.is_object_valid(actor, SCRIPT), which runs
 //    the registered validators on each actor (incl. FortValidator_FortExposedAssets
 //    + AssetValidator_AssetReferenceRestrictions) and returns

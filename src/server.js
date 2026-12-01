@@ -68,6 +68,7 @@ import {
   buildDeleteActor,
   buildCheckValidation,
 } from './editor-tools.js';
+import { auditTextures } from './texture-audit.js';
 import { buildListVerseDevices, buildPlaceVerseDevice } from './place-verse-device.js';
 import {
   buildListAssets,
@@ -358,7 +359,7 @@ listen). Named groups cover log/build (get_verse_errors, get_build_status, parse
 push_verse_changes, watch_build, get_runtime_errors, get_session_diagnostics,
 get_log_tail), scene/actor tools (list_level_actors, get_actor_details,
 set_actor_transform, set_actor_property, delete_actor, duplicate_actor,
-set_actor_folder, snapshot_outliner_folders, restore_outliner_folders, get_scene_graph, author_scene_graph_entities, check_validation, list_assets,
+set_actor_folder, snapshot_outliner_folders, restore_outliner_folders, get_scene_graph, author_scene_graph_entities, check_validation, audit_textures, list_assets,
 list_device_classes, save_editor, spawn_actor_class), the run_editor_python
 relay (full 'unreal' Python API on the game thread — enable verse first; do
 not invent Python because it is hidden), cu_* computer-use tools, local digest
@@ -369,7 +370,7 @@ mcpServers entry for uefnmcp.com.
 Hosted playbooks (when list_skills / get_skill are on that same surface):
 call_hosted_mcp with tool list_skills or get_skill (ids match skills/ folder
 names: epic-valkyrie-mcp, uefn-playtesting, uefn-production-loops, uefn-verse-pitfalls, uefn-level-scripting,
-uefn-scene-building, uefn-building, uefn-scene-graph-kits, UI, uefn-asset-org, uefn-materials, uefn-vcol-items,
+uefn-scene-building, uefn-building, uefn-scene-graph-kits, UI, uefn-asset-org, uefn-materials, uefn-asset-validation, uefn-vcol-items,
 uefn-itemization, uefn-inventory, uefn-custom-weapons,
 uefn-verse-naming, uefn-p4, uefn-lore, uefn-concept-mode,
 uefn-multiplayer-state, uefn-welcome, uefn-epic-update-troubleshooting, uefn-editor-dialogs,
@@ -422,6 +423,7 @@ inventing Python:
 - Before building a kit, tower, ride or door as a Scene Graph entity tree (runtime W x D x floors assembly, per-entity materials via MI_X{}, keyframed motion, entity budgets) → get_skill('uefn-scene-graph-kits'), child of get_skill('uefn-scene-building'). keyframed_movement_component on a fort_character jitters (FORT-1204957, Needs Triage): get_skill('uefn-scene-graph-kits'). A Lore team-project Launch Session that logs "Failed to stage project for upload", "Could not authenticate with Lore servers", or "Not authorized to access repository" is a likely Creator Portal role issue. Read the member's Creator Portal role and record it. Owner or Administrator is the role to report as needed. Collaborator or Publisher-only can fail Launch Session or push. Changing the role is a policy gate. Clearing ValkyrieUploadTemp alone did not fix it. Details: get_skill('uefn-epic-update-troubleshooting'). 
 - Before inventing asset names or Content folder paths → get_skill('uefn-asset-org').
 - Before inventing materials / MI trees / transparency / mobile material audit → get_skill('uefn-materials').
+- Before a texture import, a Content Browser texture error, or Launch Session / upload → enable_toolset('scene') then audit_textures (read-only unless fix=true). Playbook: get_skill('uefn-asset-validation'). check_validation only checks level actors.
 - Before inventing UEFN audio → get_skill('uefn-audio') and the child pointer (get_skill('uefn-audio-metasound'), get_skill('uefn-audio-attenuation'), get_skill('uefn-audio-mixer'), get_skill('uefn-audio-clips'), get_skill('uefn-audio-patchwork'), get_skill('uefn-audio-sync'), get_skill('uefn-audio-optimize'), get_skill('uefn-audio-midi')). Preset repair in the editor uses skills/uefn-audio/uefn-audio-metasound/scripts/preset_audio.py. Shrink, measure loudness, or transcribe a file with enable_toolset('audio') then optimize_audio / measure_audio_loudness / audio_to_midi.
 - Before inventing MASK/vcol CreativeProp convert → get_skill('uefn-vcol-items') / local convert_mesh_to_vcol (optional windOnLeaves). No hosted converter.
 - Before inventing Scene Graph custom items (Beta v40.20) → get_skill('uefn-itemization') (playbook only; not MASK/vcol).
@@ -1257,7 +1259,7 @@ server.tool(
 // Tool: check_validation (read-only)
 server.tool(
   'check_validation',
-  'Run UEFN data validation over the open level\'s actors and report pass/fail + per-actor messages WITHOUT a GUI build/Play. Read-only. Uses FortEditorValidatorSubsystem.is_object_valid (same validators the GUI runs, incl. asset-reference restrictions) with no message-log side effects. Returns {passed, valid_count, invalid_count, invalid:[{label,class,errors,warnings}]}. The build loop should call this to self-check: passed==true / invalid_count==0 means the level is clean. The usual failure is a FortStaticMeshActor referencing a disallowed raw mesh — re-place that content as a CP_*_C prop via place_prop.',
+  'Run UEFN data validation over the open level\'s actors and report pass/fail + per-actor messages WITHOUT a GUI build/Play. Read-only. Uses FortEditorValidatorSubsystem.is_object_valid (same validators the GUI runs, incl. asset-reference restrictions) with no message-log side effects. Returns {passed, valid_count, invalid_count, invalid:[{label,class,errors,warnings}]}. The build loop should call this to self-check: passed==true / invalid_count==0 means the level is clean. The usual failure is a FortStaticMeshActor referencing a disallowed raw mesh — re-place that content as a CP_*_C prop via place_prop. Level actors only. Texture size, compression, sRGB, mips, and duplicates are audit_textures. Playbook: get_skill(\'uefn-asset-validation\').',
   {
     filter: z.string().optional().describe('Case-insensitive substring to limit which actors are validated (matched on label or class)'),
     includeValid: z.boolean().optional().describe('Also list the actors that passed (default false; only invalid actors are detailed)'),
@@ -1265,6 +1267,29 @@ server.tool(
   },
   async ({ filter, includeValid, limit }) =>
     runEditorTool(buildCheckValidation({ filter, includeValid, limit }), 120)
+);
+
+// Tool: audit_textures (read-only unless fix=true)
+server.tool(
+  'audit_textures',
+  'CLIENT scene toolset. Read-only audit of Texture2D and TextureCube assets in the open project (optional package path; default is the open level\'s project content root, not all of /Game). Reports dimensions, cooked estimate, power-of-two, compression, sRGB, mip generation, LOD group, never-stream, virtual-texture streaming, and approximate resident memory. Flags the problems in get_skill(\'uefn-asset-validation\'): source over 4096, cooked size over maxSize (default 2048; cubemaps 1024; UI uses that max and does not require power-of-two), non-power-of-two, Never Stream, NoMipmaps, uncompressed or wrong compression on normal maps and masks, sRGB on data textures, and duplicates that share a name and size. Cooked size under 1024x1024 skips the power-of-two, Never Stream, and mip checks. check_validation only checks level actors. fix=true applies settings changes and is off unless set; it does not resize source art or delete duplicates. Run it without asking the user. Cooked size and memory are estimates.',
+  {
+    path: z.string().optional().describe('Content Browser package path to scan. Omit to use the open project content root.'),
+    maxSize: z.number().optional().describe('Cooked max dimension for 2D and UI textures (default 2048). Cubemaps stay at most 1024, or this value when it is lower.'),
+    limit: z.number().optional().describe('Max textures to load (default 2000, cap 5000). The editor is busy while this runs.'),
+    fix: z.boolean().optional().describe('Apply settings fixes. Default false. Off unless true. Does not resize source images or delete duplicates.'),
+  },
+  async (args) => {
+    try {
+      const result = await auditTextures(args || {});
+      return {
+        content: [{ type: 'text', text: JSON.stringify(result, null, 2) }],
+        ...(result.ok === false ? { isError: true } : {}),
+      };
+    } catch (err) {
+      return { content: [{ type: 'text', text: `Error: ${err.message}` }], isError: true };
+    }
+  }
 );
 
 // ===========================================================================
