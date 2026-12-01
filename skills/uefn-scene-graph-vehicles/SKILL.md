@@ -7,7 +7,7 @@ description: Use before designing a drivable or AI vehicle, street traffic, a ro
 
 **When to use:** custom-look vehicles, AI traffic, parked cars, and rides built as Scene Graph kits — assembly, drive logic, audio, wear and glass, far-mesh bakes, roads, and ride kits. Hosted aliases `scene-graph-vehicles`, `sg-vehicles`, and `ai-traffic`.
 
-**What it does not do:** native Fortnite vehicle spawners, parenting under `fort_vehicle`, and far meshes that vanish when a vehicle reaches them stay `get_skill('uefn-scene-graph-kits')`. Prefabs, scene events, and LUF transforms stay `get_skill('uefn-scene-building')`. MetaSounds and attenuation stay `get_skill('uefn-audio')`. Drivers and riders stay `get_skill('uefn-characters')`.
+**What it does not do:** native Fortnite vehicle spawners stay `get_skill('uefn-level-scripting')` (aliases `sports-car-teleport`, `vehicle-spawner-teleport`, `assign-driver`). Parenting under `fort_vehicle`, and far meshes that vanish when a vehicle reaches them, stay `get_skill('uefn-scene-graph-kits')`. Prefabs, scene events, and LUF transforms stay `get_skill('uefn-scene-building')`. MetaSounds and attenuation stay `get_skill('uefn-audio')`. Drivers and riders stay `get_skill('uefn-characters')`.
 
 Call hosted MCP tools `list_skills` / `get_skill('uefn-scene-graph-vehicles')` for the full playbook. Do not invent parallel flows.
 

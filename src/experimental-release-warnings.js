@@ -6,7 +6,10 @@
 // non-blocking hint as the Verse error parser. UEFN 43.11 Creator Portal can
 // report "Experimental editor setting(s)" when every Experimental Access
 // option is off; that note is attached to each .uefnproject and does not
-// change ok.
+// change ok. Sports-car / vehicle spawner TeleportTo, and spawned fort_vehicle
+// TeleportTo, followed by AssignDriver is a separate warning-only detector
+// (src/sports-car-spawner-teleport.js) forwarded from here. It does not block.
+// Details: get_skill('uefn-level-scripting').
 //
 // FORT-1204794 (Unconfirmed, UEFN 43.12) is not scanned. An array literal of
 // two subclasses that share a base and an interface infers []comparable or
@@ -19,6 +22,7 @@
 import { readdir, readFile, lstat } from 'node:fs/promises';
 import { join, relative, sep } from 'node:path';
 import { modifierStackIssueFromLine, MODIFIER_STACK_43_HINT, stripVerseNoise } from './modifier-stack-43.js';
+import { sportsCarSpawnerTeleportWarning } from './sports-car-spawner-teleport.js';
 import { fortCharacterEntityRelevancyWarning } from './fort-character-entity-relevancy.js';
 import { lintVerse } from './verse-lint.js';
 import { componentOwnershipIssueFromSource, COMPONENT_OWNERSHIP_HINT } from './component-ownership-43.js';
@@ -107,6 +111,8 @@ export function warningsInVerse(source, file) {
   if (modifier) {
     out.push(warning('modifier_stack_43_10', MODIFIER_STACK_43_HINT, file, 'uefn-verse-pitfalls'));
   }
+  const sportsCar = sportsCarSpawnerTeleportWarning(source, file);
+  if (sportsCar) out.push(sportsCar);
   const relevancy = fortCharacterEntityRelevancyWarning(source, file);
   if (relevancy) out.push(relevancy);
   out.push(...lintVerse(source, file));
