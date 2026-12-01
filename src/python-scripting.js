@@ -8,6 +8,7 @@
 import { asList } from './editor-dialogs.js';
 import { planDialogResponse } from './dialog-autonomy.js';
 import { wrapEditorTransaction } from './editor-prelude.js';
+import { guardOwnedSceneGraphAdd } from './component-ownership-43.js';
 
 /** Epic: await sleep(seconds) waits at most this long at a time. */
 export const PROGRAMMATIC_SLEEP_LIMIT_SEC = 10;
@@ -482,6 +483,8 @@ export function guardBeforeEpicCall(target) {
       warnings: ['Execute Python has no safety checks and freezes the editor until the script finishes. Keep it short.'],
     };
   }
+  const ownedComponent = guardOwnedSceneGraphAdd(target);
+  if (ownedComponent) return ownedComponent;
   return { ok: true, warnings: [] };
 }
 

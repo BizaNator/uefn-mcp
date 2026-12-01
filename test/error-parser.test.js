@@ -16,8 +16,11 @@ const {
   IN_ISLAND_TRANSACTION_HINT,
   LINUX_SERVER_VM_COOK_HINT,
   SERVER_SIDE_COOK_FAILURE_HINT,
+  VERSE_VALIDATION_BUILD_INFO_RESOLVE_HINT,
   PRODUCT_DISCOVERY_PENDING_HINT,
   VERSE_AWAITABLE_LISTENABLE_HINT,
+  LORE_TEAM_PROJECT_LAUNCH_HINT,
+  LORE_TEAM_PROJECT_LAUNCH_ID,
 } = await import('../src/error-parser.js');
 const { getSessionDiagnostics } = await import('../src/log-parser.js');
 
@@ -304,6 +307,94 @@ describe('matchKnownLogIssues publish / project-size cookplugin.cookfailure', ()
   });
 });
 
+describe('matchKnownLogIssues verse_validation_build_info_resolve_error', () => {
+  const CODE = 'errors.com.epicgames.content-service.verse_validation_build_info_resolve_error';
+  const PORTAL = `[DEP] Backend dependency returned unexpected error ${CODE}`;
+
+  it('classifies Create Release as a transient backend error, not a Verse failure', () => {
+    for (const line of [CODE, PORTAL, `Creator Portal Create Release: ${CODE}.`, CODE.toUpperCase()]) {
+      const hits = matchKnownLogIssues(line);
+      assert.equal(hits.length, 1, line);
+      const hit = hits[0];
+      assert.equal(hit.id, 'verse_validation_build_info_resolve_error');
+      assert.equal(hit.skill, 'uefn-creator-publishing');
+      assert.equal(hit.classification, 'transient_backend');
+      assert.equal(hit.transient, true);
+      assert.equal(hit.serverSide, true);
+      assert.equal(hit.verseFailure, false);
+      assert.equal(hit.remediation, 'retry_after_short_wait');
+      assert.equal(hit.hint, VERSE_VALIDATION_BUILD_INFO_RESOLVE_HINT);
+      assert.match(hit.summary, /Transient Epic content-service backend error/);
+      assert.match(hit.summary, /Not a Verse compile or validation failure/);
+      assert.match(hit.summary, /Retry Create Release after a short wait/);
+      assert.match(hit.summary, /Do not edit Verse/);
+      assert.match(hit.summary, /get_skill\('uefn-creator-publishing'\)/);
+      assert.match(hit.forum, /2858603/);
+      assert.doesNotMatch(hit.summary, /ask the user|tell the user|wait for the user/i);
+      assert.doesNotMatch(`${hit.summary}\n${hit.line}`, /\b\d{4}-\d{4}-\d{4}\b/);
+    }
+  });
+
+  it('does not treat a Verse compile line or a shorter content-service code as this error', () => {
+    for (const line of [
+      'VerseBuild: Error: Script error 3506: Unknown member',
+      'Verse validation failed',
+      'errors.com.epicgames.content-service.verse_validation',
+      'errors.com.epicgames.content-service.verse_validation_build_info_resolve',
+      `${CODE}_extra`,
+      `${CODE}2`,
+      'errors.com.epicgames.content-service.cook_failure',
+      'errors.com.epicgames.cookplugin.versebuildscripterror',
+      'errors.com.epicgames.content-service.module_not_found',
+    ]) {
+      assert.equal(
+        matchKnownLogIssues(line).some((hit) => hit.id === 'verse_validation_build_info_resolve_error'),
+        false,
+        line,
+      );
+    }
+  });
+
+  it('keeps the transient classification through session diagnostics and off the Verse buckets', async () => {
+    touchLog('UnrealEditorFortnite.log', `${PORTAL}\n`);
+    touchLog('UnrealRevisionControl.log', 'ok\n');
+    const d = await getSessionDiagnostics({
+      projectPath: undefined,
+      findLoreBackup: () => { throw new Error('must not scan'); },
+      verseFileBudget: () => { throw new Error('must not count'); },
+    });
+    assert.equal(d.summary.verseErrorLines, 0);
+    assert.equal(d.summary.validationLines, 0);
+    assert.deepEqual(d.summary.knownIssues, ['verse_validation_build_info_resolve_error']);
+    const hit = d.knownIssues[0];
+    assert.equal(hit.skill, 'uefn-creator-publishing');
+    assert.equal(hit.classification, 'transient_backend');
+    assert.equal(hit.transient, true);
+    assert.equal(hit.verseFailure, false);
+    assert.equal(hit.serverSide, true);
+    assert.equal(hit.remediation, 'retry_after_short_wait');
+    assert.equal(hit.hint, VERSE_VALIDATION_BUILD_INFO_RESOLVE_HINT);
+    assert.match(hit.summary, /get_skill\('uefn-creator-publishing'\)/);
+    assert.doesNotMatch(hit.summary, /ask the user|tell the user|wait for the user/i);
+    const tool = readFileSync(join(ROOT, 'src', 'server.js'), 'utf8');
+    assert.match(tool, new RegExp(CODE.replace(/\./g, '\\.')));
+    assert.match(tool, /transient Epic backend error/);
+    assert.match(tool, /not a Verse compile or validation failure/);
+    assert.match(tool, /retry after a short wait/i);
+    assert.match(tool, /get_skill\(uefn-creator-publishing\)/);
+    for (const rel of ['skills/uefn-creator-publishing/SKILL.md', 'plugins/uefnmcp/skills/uefn-creator-publishing/SKILL.md']) {
+      const pointer = readFileSync(join(ROOT, rel), 'utf8');
+      assert.match(pointer, new RegExp(CODE.replace(/\./g, '\\.')));
+      assert.match(pointer, /transient Epic content-service backend error/);
+      assert.match(pointer, /not a Verse compile or validation failure/);
+      assert.match(pointer, /Retry Create Release after a short wait/);
+      assert.match(pointer, /get_skill\('uefn-creator-publishing'\)/);
+      assert.doesNotMatch(pointer, /ask the user|tell the user|wait for the user/i);
+      assert.ok(pointer.split('\n').length < 30, rel);
+    }
+  });
+});
+
 describe('matchKnownLogIssues product discovery pending stall', () => {
   it('maps the processing-time sentence plus publishing_with_product_discovery_pending', () => {
     const lines = [
@@ -491,6 +582,75 @@ describe('getSessionDiagnostics knownIssues', () => {
     assert.deepEqual(d.summary.knownIssues, ['product_discovery_pending_stall']);
     assert.equal(d.knownIssues[0].hint, PRODUCT_DISCOVERY_PENDING_HINT);
     assert.deepEqual(d.knownIssues[0].moduleIds, ['Verse.Economy']);
+  });
+});
+
+describe('Lore team-project Launch Session role', () => {
+  const ASK = /ask the user|tell the user|wait for the user/i;
+  const STAGE = 'LogValkyrie: Error: Failed to stage project for upload';
+  const AUTH = 'LogValkyrie: Error: Could not authenticate with Lore servers';
+  const DENY = 'LogValkyrie: Error: Not authorized to access repository';
+
+  it('classifies each phrase and ignores nearby wording', () => {
+    for (const line of [STAGE, AUTH, DENY]) {
+      const [hit] = matchKnownLogIssues(line);
+      assert.equal(hit.id, LORE_TEAM_PROJECT_LAUNCH_ID);
+      assert.equal(hit.skill, 'uefn-epic-update-troubleshooting');
+      assert.equal(hit.also, undefined);
+      assert.equal(hit.blocks, false);
+      assert.equal(hit.policyGate, true);
+      assert.deepEqual(hit.roleNeeded, ['Owner', 'Administrator']);
+      assert.equal(hit.hint, LORE_TEAM_PROJECT_LAUNCH_HINT);
+      assert.match(hit.summary, /ValkyrieUploadTemp alone did not fix it/);
+      assert.match(hit.summary, /Read the member's Creator Portal role/);
+      assert.match(hit.summary, /Owner or Administrator is the role to report as needed/);
+      assert.match(hit.summary, /Collaborator or Publisher-only can fail Launch Session or push/);
+      assert.match(hit.summary, /policy gate/);
+      assert.doesNotMatch(hit.summary, /uefn-lore/);
+      assert.doesNotMatch(hit.summary, /Collaborator or Admin/);
+      assert.match(hit.summary, /get_skill\('uefn-epic-update-troubleshooting'\)/);
+      assert.doesNotMatch(hit.summary, ASK);
+    }
+    assert.deepEqual(matchKnownLogIssues(STAGE).map((hit) => hit.signals[0]), ['failed_to_stage_project']);
+    assert.deepEqual(matchKnownLogIssues(AUTH).map((hit) => hit.signals[0]), ['lore_authenticate']);
+    assert.deepEqual(matchKnownLogIssues(DENY).map((hit) => hit.signals[0]), ['lore_not_authorized']);
+    const both = matchKnownLogIssues(`${STAGE}; ${AUTH}`);
+    assert.equal(both.length, 1);
+    assert.deepEqual(both[0].signals, ['failed_to_stage_project', 'lore_authenticate']);
+    for (const line of [
+      'Failed to stage content for upload',
+      'Could not authenticate with Epic servers',
+      'Not authorized to access the project',
+      'delete ValkyrieUploadTemp and retry',
+      'candidate_handler_too_many_staged_files',
+    ]) {
+      assert.equal(matchKnownLogIssues(line).some((hit) => hit.id === LORE_TEAM_PROJECT_LAUNCH_ID), false, line);
+    }
+  });
+
+  it('merges split log lines without a launchFailure', async () => {
+    touchLog('UnrealEditorFortnite.log', `${STAGE}\n${AUTH}\n`);
+    touchLog('UnrealRevisionControl.log', `${DENY}\n`);
+    const d = await getSessionDiagnostics({
+      projectPath: undefined,
+      findLoreBackup: () => { throw new Error('must not scan'); },
+      verseFileBudget: () => { throw new Error('must not count'); },
+    });
+    assert.deepEqual(d.summary.knownIssues, [LORE_TEAM_PROJECT_LAUNCH_ID]);
+    assert.equal(d.summary.launchFailure, undefined);
+    assert.equal(d.launchFailure, undefined);
+    assert.equal(d.summary.likelyHang, false);
+    const hit = d.knownIssues[0];
+    assert.equal(hit.blocks, false);
+    assert.equal(hit.policyGate, true);
+    assert.equal(hit.also, undefined);
+    assert.deepEqual(hit.roleNeeded, ['Owner', 'Administrator']);
+    assert.deepEqual(hit.signals.sort(), ['failed_to_stage_project', 'lore_authenticate', 'lore_not_authorized'].sort());
+    assert.match(hit.remediation, /Owner or Administrator is the role to report as needed/);
+    assert.match(hit.remediation, /Collaborator or Publisher-only can fail Launch Session or push/);
+    assert.match(hit.remediation, /policy gate/);
+    assert.doesNotMatch(hit.remediation, /uefn-lore/);
+    assert.doesNotMatch(JSON.stringify(hit), ASK);
   });
 });
 

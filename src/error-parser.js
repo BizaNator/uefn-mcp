@@ -2,6 +2,8 @@ import { readdirSync } from 'fs';
 import { join } from 'path';
 import { CONFIG } from './config.js';
 import { modifierStackIssueFromLine } from './modifier-stack-43.js';
+import { componentOwnershipLogIssue } from './component-ownership-43.js';
+import { VERSE_AWAITABLE_EVENT_HINT, awaitableEventLogParts } from './awaitable-event-43.js';
 
 // VerseBuild: Error: C:/GameDev/.../file.verse(55,43, 55,60): Script error 3506: Unknown member `UW_CamcorderPower` in `VhsSystem`.
 // Note: UEFN duplicates errors with slightly different formatting (extra space before colon). We deduplicate.
@@ -233,6 +235,18 @@ function captureCookModuleIds(text) {
 export const SERVER_SIDE_COOK_FAILURE_HINT =
   'Server-side cook failure (errors.com.epicgames.cookplugin.cookfailure) on publish or Project Size. Not a local fix. File an Epic bug and include the cook job IDs from the log. Details: get_skill(\'uefn-performance-audit\').';
 
+// Creator Portal Create Release cannot resolve Verse build info. The code
+// looks like a Verse validation failure. It is a transient content-service
+// backend error (UEFN 43.12; Epic staff fix, reporter confirmed Nov 19, 2026).
+export const VERSE_VALIDATION_BUILD_INFO_RESOLVE_HINT =
+  'Creator Portal Create Release failed with errors.com.epicgames.content-service.verse_validation_build_info_resolve_error (UEFN 43.12). Transient Epic content-service backend error. Not a Verse compile or validation failure. Do not edit Verse. Retry Create Release after a short wait. Epic staff reported a backend fix; a reporter confirmed it resolved on Nov 19, 2026. Details: get_skill(\'uefn-creator-publishing\').';
+
+const VERSE_VALIDATION_BUILD_INFO_RESOLVE_RE =
+  /errors\.com\.epicgames\.content-service\.verse_validation_build_info_resolve_error\b/i;
+
+const VERSE_VALIDATION_BUILD_INFO_FORUM =
+  'https://forums.unrealengine.com/t/creator-portal-create-release-fails-with-verse-validation-error-on-multiple-private-versions/2858603';
+
 const COOK_JOB_PATH_RE = new RegExp(`/job/(${HEX_UUID})`, 'gi');
 const LABELED_COOK_JOB_RE = new RegExp(
   `\\b(?:cook\\s*)?job\\s*ids?\\s*[:=]\\s*["']?((?:${HEX_UUID})(?:\\s*[;,]\\s*${HEX_UUID})*)`,
@@ -246,6 +260,24 @@ function capturePublishCookJobIds(text) {
     for (const id of match[1].split(/\s*[;,]\s*/)) pushUnique(ids, id);
   }
   return ids;
+}
+
+function verseValidationBuildInfoResolveIssue(text) {
+  if (!VERSE_VALIDATION_BUILD_INFO_RESOLVE_RE.test(text)) return null;
+  return {
+    id: 'verse_validation_build_info_resolve_error',
+    skill: 'uefn-creator-publishing',
+    hint: VERSE_VALIDATION_BUILD_INFO_RESOLVE_HINT,
+    summary: VERSE_VALIDATION_BUILD_INFO_RESOLVE_HINT,
+    signals: ['verse_validation_build_info_resolve_error'],
+    classification: 'transient_backend',
+    transient: true,
+    serverSide: true,
+    verseFailure: false,
+    remediation: 'retry_after_short_wait',
+    forum: VERSE_VALIDATION_BUILD_INFO_FORUM,
+    line: text.trim(),
+  };
 }
 
 function serverSideCookFailureIssue(text) {
@@ -338,6 +370,7 @@ function normalizedQuotes(text) {
 const VERSE_PITFALL_ISSUE_IDS = new Set([
   'verse_progression_scope_3587',
   'verse_awaitable_listenable_43',
+  'verse_awaitable_event_43',
 ]);
 
 function publishBlockerIssue(id, hint, extra = {}) {
@@ -434,6 +467,19 @@ function awaitableListenableIssue(text) {
   });
 }
 
+// 43.00 Creator Portal: event(t) passed to awaitable()/awaitable(true).
+// The listenable initializer above stays separate. A function-body result of
+// type event(tuple()) is not an argument and does not match.
+function awaitableEventIssue(text) {
+  const parts = awaitableEventLogParts(text);
+  if (!parts) return null;
+  return publishBlockerIssue('verse_awaitable_event_43', VERSE_AWAITABLE_EVENT_HINT, {
+    ...parts,
+    liveTested: false,
+    ticket: 'FORT-1194342',
+  });
+}
+
 function ambiguousPublishIssue(text) {
   const t = normalizedQuotes(text);
   if (!/verse_validate_publish_error/i.test(t)) return null;
@@ -449,6 +495,39 @@ function ambiguousPublishIssue(text) {
     ...(names.length ? { identifiers: names } : {}),
     line: text.trim(),
   });
+}
+
+// Lore team-project Launch Session. The three log strings are one likely
+// Creator Portal role issue. Clearing ValkyrieUploadTemp alone did not fix it.
+// Changing the role is a policy gate. This classification does not change
+// other pass/fail results.
+export const LORE_TEAM_PROJECT_LAUNCH_ID = 'lore_team_project_launch';
+
+export const LORE_TEAM_PROJECT_LAUNCH_PHRASES = [
+  { id: 'failed_to_stage_project', re: /Failed to stage project for upload/i },
+  { id: 'lore_authenticate', re: /Could not authenticate with Lore servers/i },
+  { id: 'lore_not_authorized', re: /Not authorized to access repository/i },
+];
+
+export const LORE_TEAM_PROJECT_LAUNCH_HINT =
+  'Lore team-project Launch Session: "Failed to stage project for upload", "Could not authenticate with Lore servers", or "Not authorized to access repository" is a likely Creator Portal role issue. Read the member\'s Creator Portal role and record it. Owner or Administrator is the role to report as needed. Collaborator or Publisher-only can fail Launch Session or push. Changing the role is a policy gate. Clearing ValkyrieUploadTemp alone did not fix it. Details: get_skill(\'uefn-epic-update-troubleshooting\').';
+
+export function loreTeamProjectLaunchIssue(text) {
+  const signals = LORE_TEAM_PROJECT_LAUNCH_PHRASES.filter((item) => item.re.test(text)).map((item) => item.id);
+  if (!signals.length) return null;
+  return {
+    id: LORE_TEAM_PROJECT_LAUNCH_ID,
+    skill: 'uefn-epic-update-troubleshooting',
+    hint: LORE_TEAM_PROJECT_LAUNCH_HINT,
+    summary: LORE_TEAM_PROJECT_LAUNCH_HINT,
+    remediation: LORE_TEAM_PROJECT_LAUNCH_HINT,
+    signals,
+    blocks: false,
+    policyGate: true,
+    roleNeeded: ['Owner', 'Administrator'],
+    liveTested: false,
+    line: String(text).trim(),
+  };
 }
 
 /**
@@ -491,6 +570,8 @@ export function matchKnownLogIssues(line) {
   if (cook) out.push(cook);
   const serverCook = serverSideCookFailureIssue(text);
   if (serverCook) out.push(serverCook);
+  const buildInfo = verseValidationBuildInfoResolveIssue(text);
+  if (buildInfo) out.push(buildInfo);
   out.push(...memoryCalcIssues(text));
   const progression = progression3587Issue(text);
   if (progression) out.push(progression);
@@ -498,8 +579,14 @@ export function matchKnownLogIssues(line) {
   if (ambiguous) out.push(ambiguous);
   const awaitable = awaitableListenableIssue(text);
   if (awaitable) out.push(awaitable);
+  const awaitableEvent = awaitableEventIssue(text);
+  if (awaitableEvent) out.push(awaitableEvent);
+  const componentOwnership = componentOwnershipLogIssue(text);
+  if (componentOwnership) out.push(componentOwnership);
   const modifierStack = modifierStackIssueFromLine(text);
   if (modifierStack) out.push(modifierStack);
+  const loreTeam = loreTeamProjectLaunchIssue(text);
+  if (loreTeam) out.push(loreTeam);
   return out;
 }
 
