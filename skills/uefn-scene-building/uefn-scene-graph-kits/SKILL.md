@@ -19,6 +19,7 @@ Client tools: confirm generated slot and parameter names with `search_digest` / 
 
 **Known issue (no ticket yet):** a far `mesh_component` reached by vehicle can stay disabled (no mesh, no collision) and `Enable()` does not restore it. Details: `get_skill('uefn-scene-graph-kits')`.
 
+**Known issue (FORT-1204957, Needs Triage):** a `keyframed_movement_component` on a `fort_character` jitters during playback. Details: `get_skill('uefn-scene-graph-kits')`.
 **FORT-1204097 (Unconfirmed):** child entities parented under `fort_character.GetEntity[]` stop rendering on other clients after a short relevancy exit. `project_preflight` warns and does not change ok. Details: `get_skill('uefn-scene-graph-kits')`, child of `get_skill('uefn-scene-building')`.
 
 **Large runtime spawns:** never add a whole tree with one `AddEntities` call. Build it detached, then attach it through one session-wide budget: static pieces first in batches, logic entities whole and last. A one-frame spawn of ~115-entity interiors crashed an Xbox One S. Pattern and module: `get_skill('uefn-scene-graph-kits')`, "Large runtime spawns".

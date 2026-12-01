@@ -85,15 +85,17 @@ describe('FORT-1204097 fort_character GetEntity children', () => {
       const scanned = await scanExperimentalRelease(dir);
       assert.equal(scanned.ok, true);
       assert.equal(scanned.blocks, false);
-      assert.equal(scanned.warnings.length, 1);
-      assert.equal(scanned.warnings[0].blocks, false);
+      const scannedHit = scanned.warnings.find((warning) => warning.id === FORT_CHARACTER_ENTITY_RELEVANCY_ID);
+      assert.ok(scannedHit);
+      assert.equal(scannedHit.blocks, false);
       const preflight = await projectPreflight({ projectPath: dir, files: ['Content/main.verse'] }, {
         runCommand: async () => { throw new Error('unavailable'); },
       });
       assert.equal(preflight.ok, true);
       assert.equal(preflight.experimentalRelease.blocks, false);
-      assert.equal(preflight.warnings[0].id, FORT_CHARACTER_ENTITY_RELEVANCY_ID);
-      assert.equal(preflight.warnings[0].blocks, false);
+      const preflightHit = preflight.warnings.find((warning) => warning.id === FORT_CHARACTER_ENTITY_RELEVANCY_ID);
+      assert.ok(preflightHit);
+      assert.equal(preflightHit.blocks, false);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

@@ -1101,7 +1101,9 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
     assert.match(read('src/toolsets.js'), /blender-to-uefn/);
     assert.match(read('src/toolsets.js'), /uefn-in-island-transactions/);
     assert.match(read('src/toolsets.js'), /get_skill\('uefn-creator-publishing'\)/);
-    assert.doesNotMatch(read('src/error-parser.js'), /uefn-in-island-transactions|uefn-ui-artist|uefn-creator-publishing|uefn-characters|uefn-character-import|blender-to-uefn|uefn-character-animation|uefn-stylized-characters|uefn-modular-characters|uefn-npc-personas|uefn-scene-graph-vehicles|uefn-geometry-bake-and-prune|uefn-ai-crew-production|uefn-tag-driven-gameplay|uefn-scene-graph-props|uefn-editor-production-pitfalls|uefn-ai-generated-heads/);
+    assert.doesNotMatch(read('src/error-parser.js'), /uefn-in-island-transactions|uefn-ui-artist|uefn-characters|uefn-character-import|blender-to-uefn|uefn-character-animation|uefn-stylized-characters|uefn-modular-characters|uefn-npc-personas|uefn-scene-graph-vehicles|uefn-geometry-bake-and-prune|uefn-ai-crew-production|uefn-tag-driven-gameplay|uefn-scene-graph-props|uefn-editor-production-pitfalls|uefn-ai-generated-heads/);
+    const parser = read('src/error-parser.js');
+    assert.equal((parser.match(/uefn-creator-publishing/g) || []).length, 2);
     assert.doesNotMatch(serverJs, /server\.tool\(\s*'[^']*ui-artist'/);
     assert.doesNotMatch(serverJs, /server\.tool\(\s*'[^']*character/);
     assert.doesNotMatch(serverJs, /server\.tool\(\s*'[^']*persona/);
@@ -1110,6 +1112,93 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
     assert.doesNotMatch(serverJs, /server\.tool\(\s*'upload_/);
     assert.doesNotMatch(serverJs, /server\.tool\(\s*'offer_/);
   });
+
+  it('points Linux server cook failures (FORT-1201205) at the hosted publishing skill', () => {
+    const files = [
+      'skills/uefn-creator-publishing/SKILL.md',
+      'plugins/uefnmcp/skills/uefn-creator-publishing/SKILL.md',
+      'AGENTS.md',
+      'CLAUDE.md',
+      'src/server.js',
+      'src/toolsets.js',
+      'scripts/print-mcp-config.mjs',
+    ];
+    assert.equal(
+      read('skills/uefn-creator-publishing/SKILL.md'),
+      read('plugins/uefnmcp/skills/uefn-creator-publishing/SKILL.md'),
+    );
+    assert.ok(read('skills/uefn-creator-publishing/SKILL.md').split('\n').length < 30);
+    for (const rel of files) {
+      const text = read(rel);
+      const expected = rel === 'src/server.js' ? 2 : 1;
+      assert.equal(text.split('FORT-1201205').length - 1, expected, rel);
+      let from = 0;
+      while (from < text.length) {
+        const at = text.indexOf('Linux server cook failures (Epic FORT-1201205, since 21 Nov 2026)', from);
+        if (at < 0) break;
+        const hit = text.slice(at, at + 520);
+        assert.match(hit, /cook\.timeout \/ cookplugin\.cookfailure \/ versebuildscripterror on linux-server-vm/, rel);
+        assert.match(hit, /ServerReadyForClientsTimeout \/ FailedToBuildManifestServer/, rel);
+        assert.match(hit, /Content Download Error #2/, rel);
+        assert.match(hit, /while client cooks and edit sessions work/, rel);
+        assert.match(hit, /likely Epic server-side problem/, rel);
+        assert.match(hit, /don\\?'t edit Verse or re-push repeatedly/, rel);
+        assert.match(hit, /get_skill\(\\?'uefn-creator-publishing\\?'\)/, rel);
+        assert.doesNotMatch(hit, /ask the user|tell the user|wait for the user/i, rel);
+        assert.doesNotMatch(hit, /[A-Za-z]:\\|GameDev|CityOfBrains/, rel);
+        from = at + 1;
+      }
+    }
+  });
+
+  it('points the 23 Nov Verse VM rollback and FORT-1202592 at the hosted update skill', () => {
+    const files = [
+      'skills/uefn-epic-update-troubleshooting/SKILL.md',
+      'plugins/uefnmcp/skills/uefn-epic-update-troubleshooting/SKILL.md',
+      'skills/uefn-tool-contracts/SKILL.md',
+      'plugins/uefnmcp/skills/uefn-tool-contracts/SKILL.md',
+      'AGENTS.md',
+      'CLAUDE.md',
+      'src/server.js',
+      'src/toolsets.js',
+      'scripts/print-mcp-config.mjs',
+    ];
+    const verse = /The new Verse VM was rolled back on 23 Nov 2026 because it can affect persistent player data\. Live sessions use the previous VM, and creators need to take no action\. Details: `?get_skill\('uefn-epic-update-troubleshooting'\)`?/;
+    const input = /On mobile, an Input Trigger set to Standard Action \(Fire\) fires twice per tap \(FORT-1202592, Needs Triage\)\. Use a Creative Input Action or debounce\. Details: `?get_skill\('uefn-epic-update-troubleshooting'\)`?/;
+    assert.equal(
+      read('skills/uefn-tool-contracts/SKILL.md'),
+      read('plugins/uefnmcp/skills/uefn-tool-contracts/SKILL.md'),
+    );
+    const skill = read('skills/uefn-epic-update-troubleshooting/SKILL.md');
+    const plugin = read('plugins/uefnmcp/skills/uefn-epic-update-troubleshooting/SKILL.md');
+    assert.ok(skill.split('\n').length < 30);
+    assert.ok(plugin.split('\n').length < 30);
+    const skillVerse = skill.split('\n').find((line) => line.startsWith('**Verse VM (23 Nov 2026):**'));
+    const pluginVerse = plugin.split('\n').find((line) => line.startsWith('**Verse VM (23 Nov 2026):**'));
+    assert.equal(skillVerse, pluginVerse);
+    assert.match(skillVerse, verse);
+    const skillInput = skill.split('\n').find((line) => line.startsWith('**Input Trigger (FORT-1202592'));
+    const pluginInput = plugin.split('\n').find((line) => line.startsWith('**Input Trigger (FORT-1202592'));
+    assert.equal(skillInput, pluginInput);
+    assert.match(skillInput, input);
+    for (const rel of files) {
+      const text = read(rel);
+      assert.match(text, verse, rel);
+      assert.match(text, input, rel);
+      assert.match(text, /FORT-1202789/, rel);
+      assert.match(text, /Turn Use Verse VM off/, rel);
+      assert.match(text, /record that it was done/, rel);
+      const fortAt = text.indexOf('Launch Session and Push Changes (FORT-1202789');
+      assert.doesNotMatch(text.slice(fortAt, fortAt + 600), /ask the user|tell the user|wait for the user/i, rel);
+      assert.doesNotMatch(text, /20 Nov 2026|Verse VM test window/, rel);
+      const at = text.indexOf('The new Verse VM was rolled back on 23 Nov 2026');
+      const hit = text.slice(at, at + 700);
+      assert.doesNotMatch(hit, /FORT-1201205/, rel);
+      assert.doesNotMatch(hit, /ask the user|tell the user|wait for the user/i, rel);
+      assert.doesNotMatch(hit, /[A-Za-z]:\\|GameDev|CityOfBrains/, rel);
+    }
+  });
+
 
   it('audio skills are hierarchical hosted pointers; preset repair stays an editor script', () => {
     const pointers = [

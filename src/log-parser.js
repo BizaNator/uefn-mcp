@@ -5,6 +5,7 @@ import { parseVerseBuildLine, parseRuntimeErrorLine, deduplicateErrors, matchKno
 import { leakedObjectsFromBuildLines } from './verse-push-warning.js';
 import { resolveOwnEditorLog } from './log-identity.js';
 import { checkVerseFileBudget, findTooManyStagedFiles, TOO_MANY_STAGED_FILES, TOO_MANY_STAGED_EXPLANATION } from './verse-file-budget.js';
+import { findVerseVmBeaconIssue } from './verse-vm-beacon.js';
 
 const BUILD_START_RE = /GatherAllVersePackages\(\) took/;
 // HAZARD (pre-existing, unchanged here): `VerseBuild: SUCCESS -- Build complete.` is
@@ -283,6 +284,8 @@ export async function getSessionDiagnostics({
         }
         for (const issue of matchKnownLogIssues(line)) knownHits.push({ ...issue, source: key });
       }
+      const verseVmBeacon = findVerseVmBeaconIssue(lines);
+      if (verseVmBeacon) knownHits.push({ ...verseVmBeacon, source: key });
       const lastN = (arr) => arr.slice(-perCategory);
       return {
         key,
@@ -373,6 +376,9 @@ function mergeKnownIssues(hits) {
       if (hit.moduleIds?.length) row.moduleIds = [...hit.moduleIds];
       if (hit.cookJobIds?.length) row.cookJobIds = [...hit.cookJobIds];
       if (hit.serverSide === true) row.serverSide = true;
+      if (hit.classification) row.classification = hit.classification;
+      if (hit.transient === true) row.transient = true;
+      if (hit.verseFailure === false) row.verseFailure = false;
       byId.set(hit.id, row);
     } else {
       for (const signal of hit.signals || []) {
@@ -398,6 +404,9 @@ function mergeKnownIssues(hits) {
       }
     }
     if (hit.ticket && !row.ticket) row.ticket = hit.ticket;
+    if (hit.action && !row.action) row.action = hit.action;
+    if (typeof hit.deltaMs === 'number' && typeof row.deltaMs !== 'number') row.deltaMs = hit.deltaMs;
+    if (hit.status && !row.status) row.status = hit.status;
     if (hit.artifactId) {
       row.artifactIds = row.artifactIds || [];
       if (!row.artifactIds.includes(hit.artifactId)) row.artifactIds.push(hit.artifactId);

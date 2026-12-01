@@ -16,6 +16,7 @@ const {
   IN_ISLAND_TRANSACTION_HINT,
   LINUX_SERVER_VM_COOK_HINT,
   SERVER_SIDE_COOK_FAILURE_HINT,
+  VERSE_VALIDATION_BUILD_INFO_RESOLVE_HINT,
   PRODUCT_DISCOVERY_PENDING_HINT,
   VERSE_AWAITABLE_LISTENABLE_HINT,
   LORE_TEAM_PROJECT_LAUNCH_HINT,
@@ -303,6 +304,94 @@ describe('matchKnownLogIssues publish / project-size cookplugin.cookfailure', ()
     assert.equal(hit.hint, SERVER_SIDE_COOK_FAILURE_HINT);
     assert.deepEqual(hit.cookJobIds, [JOB, JOB_2]);
     assert.match(hit.summary, /Not a local fix/);
+  });
+});
+
+describe('matchKnownLogIssues verse_validation_build_info_resolve_error', () => {
+  const CODE = 'errors.com.epicgames.content-service.verse_validation_build_info_resolve_error';
+  const PORTAL = `[DEP] Backend dependency returned unexpected error ${CODE}`;
+
+  it('classifies Create Release as a transient backend error, not a Verse failure', () => {
+    for (const line of [CODE, PORTAL, `Creator Portal Create Release: ${CODE}.`, CODE.toUpperCase()]) {
+      const hits = matchKnownLogIssues(line);
+      assert.equal(hits.length, 1, line);
+      const hit = hits[0];
+      assert.equal(hit.id, 'verse_validation_build_info_resolve_error');
+      assert.equal(hit.skill, 'uefn-creator-publishing');
+      assert.equal(hit.classification, 'transient_backend');
+      assert.equal(hit.transient, true);
+      assert.equal(hit.serverSide, true);
+      assert.equal(hit.verseFailure, false);
+      assert.equal(hit.remediation, 'retry_after_short_wait');
+      assert.equal(hit.hint, VERSE_VALIDATION_BUILD_INFO_RESOLVE_HINT);
+      assert.match(hit.summary, /Transient Epic content-service backend error/);
+      assert.match(hit.summary, /Not a Verse compile or validation failure/);
+      assert.match(hit.summary, /Retry Create Release after a short wait/);
+      assert.match(hit.summary, /Do not edit Verse/);
+      assert.match(hit.summary, /get_skill\('uefn-creator-publishing'\)/);
+      assert.match(hit.forum, /2858603/);
+      assert.doesNotMatch(hit.summary, /ask the user|tell the user|wait for the user/i);
+      assert.doesNotMatch(`${hit.summary}\n${hit.line}`, /\b\d{4}-\d{4}-\d{4}\b/);
+    }
+  });
+
+  it('does not treat a Verse compile line or a shorter content-service code as this error', () => {
+    for (const line of [
+      'VerseBuild: Error: Script error 3506: Unknown member',
+      'Verse validation failed',
+      'errors.com.epicgames.content-service.verse_validation',
+      'errors.com.epicgames.content-service.verse_validation_build_info_resolve',
+      `${CODE}_extra`,
+      `${CODE}2`,
+      'errors.com.epicgames.content-service.cook_failure',
+      'errors.com.epicgames.cookplugin.versebuildscripterror',
+      'errors.com.epicgames.content-service.module_not_found',
+    ]) {
+      assert.equal(
+        matchKnownLogIssues(line).some((hit) => hit.id === 'verse_validation_build_info_resolve_error'),
+        false,
+        line,
+      );
+    }
+  });
+
+  it('keeps the transient classification through session diagnostics and off the Verse buckets', async () => {
+    touchLog('UnrealEditorFortnite.log', `${PORTAL}\n`);
+    touchLog('UnrealRevisionControl.log', 'ok\n');
+    const d = await getSessionDiagnostics({
+      projectPath: undefined,
+      findLoreBackup: () => { throw new Error('must not scan'); },
+      verseFileBudget: () => { throw new Error('must not count'); },
+    });
+    assert.equal(d.summary.verseErrorLines, 0);
+    assert.equal(d.summary.validationLines, 0);
+    assert.deepEqual(d.summary.knownIssues, ['verse_validation_build_info_resolve_error']);
+    const hit = d.knownIssues[0];
+    assert.equal(hit.skill, 'uefn-creator-publishing');
+    assert.equal(hit.classification, 'transient_backend');
+    assert.equal(hit.transient, true);
+    assert.equal(hit.verseFailure, false);
+    assert.equal(hit.serverSide, true);
+    assert.equal(hit.remediation, 'retry_after_short_wait');
+    assert.equal(hit.hint, VERSE_VALIDATION_BUILD_INFO_RESOLVE_HINT);
+    assert.match(hit.summary, /get_skill\('uefn-creator-publishing'\)/);
+    assert.doesNotMatch(hit.summary, /ask the user|tell the user|wait for the user/i);
+    const tool = readFileSync(join(ROOT, 'src', 'server.js'), 'utf8');
+    assert.match(tool, new RegExp(CODE.replace(/\./g, '\\.')));
+    assert.match(tool, /transient Epic backend error/);
+    assert.match(tool, /not a Verse compile or validation failure/);
+    assert.match(tool, /retry after a short wait/i);
+    assert.match(tool, /get_skill\(uefn-creator-publishing\)/);
+    for (const rel of ['skills/uefn-creator-publishing/SKILL.md', 'plugins/uefnmcp/skills/uefn-creator-publishing/SKILL.md']) {
+      const pointer = readFileSync(join(ROOT, rel), 'utf8');
+      assert.match(pointer, new RegExp(CODE.replace(/\./g, '\\.')));
+      assert.match(pointer, /transient Epic content-service backend error/);
+      assert.match(pointer, /not a Verse compile or validation failure/);
+      assert.match(pointer, /Retry Create Release after a short wait/);
+      assert.match(pointer, /get_skill\('uefn-creator-publishing'\)/);
+      assert.doesNotMatch(pointer, /ask the user|tell the user|wait for the user/i);
+      assert.ok(pointer.split('\n').length < 30, rel);
+    }
   });
 });
 

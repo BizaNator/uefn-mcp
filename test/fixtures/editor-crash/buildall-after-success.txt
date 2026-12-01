@@ -1,0 +1,7 @@
+[2026.12.01-12.00.00:000][ 10]LogModelContextProtocol: VerseToolset.VerseToolset.BuildAll
+[2026.12.01-12.00.05:000][ 40]LogVerse: VerseBuild: SUCCESS -- Build complete.
+[2026.12.01-12.00.15:000][ 55]LogWindows: Error: Background Worker #9
+Unhandled Exception: EXCEPTION_ACCESS_VIOLATION reading address 0x0000000000000008
+
+[Callstack] UnrealEditorFortnite-Engine-Win64-Shipping.dll!UnknownFunction (x8)
+[Callstack] KERNEL32.DLL!UnknownFunction
