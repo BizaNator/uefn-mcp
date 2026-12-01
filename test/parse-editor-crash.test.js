@@ -261,6 +261,8 @@ describe('Dec 1 known-issue pointers', () => {
     assert.match(loreHang, /28–37|28-37/);
     assert.match(loreHang, /autosave/);
     assert.match(loreHang, /urc-hang/);
+    assert.match(loreHang, /revision-control-hang/);
+    assert.match(loreHang, /fort-1205553/);
     assert.match(loreHang, /not Perforce/);
     assert.match(loreHang, /get_skill\('uefn-lore'\)/);
     assert.doesNotMatch(loreHang, /get_skill\('uefn-p4'\)/);
@@ -268,6 +270,8 @@ describe('Dec 1 known-issue pointers', () => {
     const p4Hang = p4.split('\n').find((line) => line.includes('FORT-1205553'));
     assert.ok(p4Hang);
     assert.match(p4Hang, /urc-hang/);
+    assert.match(p4Hang, /revision-control-hang/);
+    assert.match(p4Hang, /fort-1205553/);
     assert.match(p4Hang, /not Perforce/);
     assert.match(p4Hang, /get_skill\('uefn-lore'\)/);
     assert.doesNotMatch(p4Hang, /get_skill\('uefn-p4'\)/);
@@ -294,6 +298,8 @@ describe('Dec 1 known-issue pointers', () => {
     const contractHang = contracts.split('\n').find((line) => line.includes('FORT-1205553'));
     assert.ok(contractHang);
     assert.match(contractHang, /urc-hang/);
+    assert.match(contractHang, /revision-control-hang/);
+    assert.match(contractHang, /fort-1205553/);
     assert.match(contractHang, /get_skill\('uefn-lore'\)/);
     assert.doesNotMatch(contractHang, /get_skill\('uefn-p4'\)/);
     assert.ok(contracts.split('\n').length < 30);

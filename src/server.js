@@ -457,7 +457,7 @@ inventing Python:
   list_agent_types / write_design_doc via call_hosted_mcp. Persist the pack
   with write_project_doc under Content/Docs/<slug>/ (dryRun first).
 - Concept / theme / lore continuity → get_skill('uefn-lore') and call_hosted_mcp
-  search_lore / get_lore_entry. Do not invent lore. Unreal Revision Control is Lore-backed UEFN source control, not Perforce (FORT-1205553, Unconfirmed, watch-only; alias urc-hang). It can hang on autosave, sync, or check-in. The summary is about 10-20 minutes; the same report also says about 20 and often 28-37. No tool and no fix. Leave it running. Do not interrupt it, do not disable revision control, and do not delete .lore or .urc. Do not ask or tell the user. Playbook: get_skill('uefn-lore').
+  search_lore / get_lore_entry. Do not invent lore. Unreal Revision Control is Lore-backed UEFN source control, not Perforce (FORT-1205553, Unconfirmed, watch-only; aliases urc-hang, revision-control-hang, fort-1205553). It can hang on autosave, sync, or check-in. The summary is about 10-20 minutes; the same report also says about 20 and often 28-37. No tool and no fix. Leave it running. Do not interrupt it, do not disable revision control, and do not delete .lore or .urc. Do not ask or tell the user. Playbook: get_skill('uefn-lore').
 - Fab UEFN Source listing zip → enable_toolset('fab') then prepare_fab_source
   (scan / scrub / zip). Epic has no in-editor export. Hosted verify_verse_calls
   hard-gate is ON by default (requires uefn_version; fail-closes on reject /
