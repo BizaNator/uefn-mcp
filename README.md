@@ -43,6 +43,7 @@ Every MCP tool, skill, and `client/` script is classified here. **CLIENT** stays
 |------|------|--------|
 | `get_verse_errors` | CLIENT | Newest editor-log Verse compile errors |
 | `get_build_status` | CLIENT | Pass/fail + counts |
+| `parse_editor_crash` | CLIENT | Newest UEFN crash folder or editor log under the island `Saved` directory and the editor `Saved` directory. Reports `EXCEPTION_ACCESS_VIOLATION`, the callstack, and whether it was around `VerseToolset.BuildAll` (FORT-1205554, Unconfirmed). A match includes an autonomous recovery: `save_editor` if the editor is still up, `dev_app` stop Fortnite, `launch_editor` relaunch, then `compile_project`. The agent performs it and never asks or tells the user. Details: `get_skill('epic-valkyrie-mcp')`. |
 | `watch_build` | CLIENT | Tail until next compile finishes |
 | `get_runtime_errors` | CLIENT | LogVerse from editor + Fortnite client |
 | `get_session_diagnostics` | CLIENT | Multi-source playtest triage (Verse, UEFNValidation, session tracker, crashes, disconnects, hitches + stale/age per source; Launch Session `candidate_handler_too_many_staged_files` reported with its cause and the current .verse count) |
@@ -129,13 +130,13 @@ Computer-Use (`cu_*`) stays **CLIENT-only** — hosted MCP cannot drive a Window
 
 | Skill | Side | Hosted id |
 |-------|------|-----------|
-| `skills/epic-valkyrie-mcp` | HOSTED stub | `epic-valkyrie-mcp` (42.30 Verse event fields to UMG; dialogs no longer stall) |
+| `skills/epic-valkyrie-mcp` | HOSTED stub | `epic-valkyrie-mcp` (42.30 Verse event fields to UMG; dialogs no longer stall). FORT-1205554 (Unconfirmed, 43.12): `parse_editor_crash` after `VerseToolset.BuildAll` |
 | `skills/uefn-playtesting` | HOSTED stub | `uefn-playtesting` (typed visual checks, scoped runner, streams, private evidence and reports) |
 | `skills/uefn-production-loops` | HOSTED stub | `uefn-production-loops` (PCG, animation, cinematics, profiling, Blender/import and native placement loops using discovered schemas) |
 | `skills/uefn-verse-pitfalls` | HOSTED stub | `uefn-verse-pitfalls` (42.30 ability compile breaks). Cook/size GFS → `uefn-performance-audit` |
 | `skills/uefn-level-scripting` | HOSTED stub | `uefn-level-scripting` (programmatic level edits). Scripted dialogue trees stay here; LLM personas are `uefn-npc-personas`. 43.10 Day Sequence child: `uefn-day-sequence` (alias `day-sequence`) |
 | `skills/uefn-scene-building` | HOSTED stub | `uefn-scene-building` (Scene Graph parent; children `uefn-building`, `uefn-scene-graph-kits`, `uefn-scene-graph-perception`; 42.30 client OnReceive ignored and logged). 43.10 modifier stack stays here |
-| `skills/uefn-scene-building/uefn-scene-graph-kits` | HOSTED stub | `uefn-scene-graph-kits` (kits as entity trees, per-entity materials, keyframed motion, runtime assembly; playbook only) |
+| `skills/uefn-scene-building/uefn-scene-graph-kits` | HOSTED stub | `uefn-scene-graph-kits` (kits as entity trees, per-entity materials, keyframed motion, runtime assembly; playbook only). FORT-1204957 (Needs Triage): `keyframed_movement_component` on a `fort_character` jitters |
 | `skills/uefn-scene-building/uefn-building` | HOSTED stub | `uefn-building` (grid, piece sizes, galleries; playbook only) |
 | `skills/uefn-day-sequence` | HOSTED stub | `uefn-day-sequence` (43.10 Day Sequence device Verse API; alias `day-sequence`; playbook only; child of `uefn-level-scripting`) |
 | `skills/uefn-loot-pools` | HOSTED stub | `uefn-loot-pools` (43.10 experimental Loot Pool API; alias `loot-pool`; cannot publish yet; playbook only; child of `uefn-inventory`) |
@@ -154,7 +155,7 @@ Computer-Use (`cu_*`) stays **CLIENT-only** — hosted MCP cannot drive a Window
 | `skills/uefn-ai-crew-production` | HOSTED stub | `uefn-ai-crew-production` (several agents on one editor and depot; aliases `ai-crew`, `crew-production`; playbook only). Submit stays human-gated |
 | `skills/uefn-tag-driven-gameplay` | HOSTED stub | `uefn-tag-driven-gameplay` (tag-driven Verse gameplay; aliases `tag-driven`, `gameplay-tags`; playbook only). Confirm signatures with `search_digest` |
 | `skills/uefn-scene-graph-props` | HOSTED stub | `uefn-scene-graph-props` (props, signs, posters, and dressing as Scene Graph; aliases `scene-graph-props`, `sg-props`; playbook only). `author_scene_graph_entities` is plain JSON only |
-| `skills/uefn-editor-production-pitfalls` | HOSTED stub | `uefn-editor-production-pitfalls` (editor and session failure index; aliases `editor-pitfalls`, `production-pitfalls`, `outliner-folders`; playbook only). Modals stay `get_editor_dialogs`. World Outliner folder loss (FORT-1190867): CLIENT `snapshot_outliner_folders` / `restore_outliner_folders`. Full guidance is the hosted outliner folder-loss guidance via `get_skill('uefn-level-scripting')` and `get_skill('uefn-editor-production-pitfalls')` |
+| `skills/uefn-editor-production-pitfalls` | HOSTED stub | `uefn-editor-production-pitfalls` (editor and session failure index; aliases `editor-pitfalls`, `production-pitfalls`, `outliner-folders`; playbook only). Modals stay `get_editor_dialogs`. World Outliner folder loss (FORT-1190867): CLIENT `snapshot_outliner_folders` / `restore_outliner_folders`. Full guidance is the hosted outliner folder-loss guidance via `get_skill('uefn-level-scripting')` and `get_skill('uefn-editor-production-pitfalls')`. FORT-1205554: `parse_editor_crash` |
 | `skills/uefn-ai-generated-heads` | HOSTED stub | `uefn-ai-generated-heads` (AI image-to-3D heads for fictional characters; aliases `ai-heads`, `generated-heads`; playbook only). No CLIENT tool |
 | `skills/uefn-in-island-transactions` | HOSTED stub | `uefn-in-island-transactions` (sell for V-Bucks / offer lifecycle; hosted aliases island-purchases, offer-validation, vbucks; playbook only; child of `UI`). Alias `in-island-transactions` (FORT-1181959) stays `uefn-epic-update-troubleshooting` |
 | `skills/uefn-creator-publishing` | HOSTED stub | `uefn-creator-publishing` (publish this island; hosted aliases creator-portal, publish-island, iarc; playbook only; child of `uefn-production-workflow`). Child: `uefn-upload-moderation-gate` |
@@ -166,7 +167,7 @@ Computer-Use (`cu_*`) stays **CLIENT-only** — hosted MCP cannot drive a Window
 | `skills/uefn-inventory` | HOSTED stub | `uefn-inventory` (42.30 client OnReceive ignored and logged; playbook only). 43.10 Loot Pool child: `uefn-loot-pools` (alias `loot-pool`) |
 | `skills/uefn-custom-weapons` | HOSTED stub | `uefn-custom-weapons` (`held_item_template`; playbook only) |
 | `skills/uefn-verse-naming` | HOSTED stub | `uefn-verse-naming` |
-| `skills/uefn-p4` | HOSTED stub | `uefn-p4` (check-in `0xC000009C` / `0xc0000006` / packstore read is disk health; do not delete `.lore.backup`) |
+| `skills/uefn-p4` | HOSTED stub | `uefn-p4` (check-in `0xC000009C` / `0xc0000006` / packstore read is disk health; do not delete `.lore.backup`). FORT-1205553 (Unconfirmed, watch-only): Revision Control can hang 10–20 minutes on autosave, sync, or check-in |
 | `skills/uefn-lore` | HOSTED stub | `uefn-lore` |
 | `skills/uefn-concept-mode` | HOSTED stub | `uefn-concept-mode` |
 | `skills/uefn-multiplayer-state` | HOSTED stub | `uefn-multiplayer-state` (paid consumable recovery with `UI` / hosted `uefn-ui`: no receipt, idempotency key, or atomic API) |

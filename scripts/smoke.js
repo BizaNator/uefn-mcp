@@ -72,6 +72,7 @@ console.log('\n[2/3] Tool registration (InMemoryTransport)');
 const EXPECTED_TOOLS = [
   'get_verse_errors',
   'get_build_status',
+  'parse_editor_crash',
   'watch_build',
   'get_runtime_errors',
   'get_session_diagnostics',
