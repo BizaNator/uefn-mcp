@@ -1101,7 +1101,9 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
     assert.match(read('src/toolsets.js'), /blender-to-uefn/);
     assert.match(read('src/toolsets.js'), /uefn-in-island-transactions/);
     assert.match(read('src/toolsets.js'), /get_skill\('uefn-creator-publishing'\)/);
-    assert.doesNotMatch(read('src/error-parser.js'), /uefn-in-island-transactions|uefn-ui-artist|uefn-creator-publishing|uefn-characters|uefn-character-import|blender-to-uefn|uefn-character-animation|uefn-stylized-characters|uefn-modular-characters|uefn-npc-personas|uefn-scene-graph-vehicles|uefn-geometry-bake-and-prune|uefn-ai-crew-production|uefn-tag-driven-gameplay|uefn-scene-graph-props|uefn-editor-production-pitfalls|uefn-ai-generated-heads/);
+    assert.doesNotMatch(read('src/error-parser.js'), /uefn-in-island-transactions|uefn-ui-artist|uefn-characters|uefn-character-import|blender-to-uefn|uefn-character-animation|uefn-stylized-characters|uefn-modular-characters|uefn-npc-personas|uefn-scene-graph-vehicles|uefn-geometry-bake-and-prune|uefn-ai-crew-production|uefn-tag-driven-gameplay|uefn-scene-graph-props|uefn-editor-production-pitfalls|uefn-ai-generated-heads/);
+    const parser = read('src/error-parser.js');
+    assert.equal((parser.match(/uefn-creator-publishing/g) || []).length, 2);
     assert.doesNotMatch(serverJs, /server\.tool\(\s*'[^']*ui-artist'/);
     assert.doesNotMatch(serverJs, /server\.tool\(\s*'[^']*character/);
     assert.doesNotMatch(serverJs, /server\.tool\(\s*'[^']*persona/);
@@ -1109,6 +1111,44 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
     assert.doesNotMatch(serverJs, /server\.tool\(\s*'publish_/);
     assert.doesNotMatch(serverJs, /server\.tool\(\s*'upload_/);
     assert.doesNotMatch(serverJs, /server\.tool\(\s*'offer_/);
+  });
+
+  it('points Linux server cook failures (FORT-1201205) at the hosted publishing skill', () => {
+    const files = [
+      'skills/uefn-creator-publishing/SKILL.md',
+      'plugins/uefnmcp/skills/uefn-creator-publishing/SKILL.md',
+      'AGENTS.md',
+      'CLAUDE.md',
+      'src/server.js',
+      'src/toolsets.js',
+      'scripts/print-mcp-config.mjs',
+    ];
+    assert.equal(
+      read('skills/uefn-creator-publishing/SKILL.md'),
+      read('plugins/uefnmcp/skills/uefn-creator-publishing/SKILL.md'),
+    );
+    assert.ok(read('skills/uefn-creator-publishing/SKILL.md').split('\n').length < 30);
+    for (const rel of files) {
+      const text = read(rel);
+      const expected = rel === 'src/server.js' ? 2 : 1;
+      assert.equal(text.split('FORT-1201205').length - 1, expected, rel);
+      let from = 0;
+      while (from < text.length) {
+        const at = text.indexOf('Linux server cook failures (Epic FORT-1201205, since 21 Nov 2026)', from);
+        if (at < 0) break;
+        const hit = text.slice(at, at + 520);
+        assert.match(hit, /cook\.timeout \/ cookplugin\.cookfailure \/ versebuildscripterror on linux-server-vm/, rel);
+        assert.match(hit, /ServerReadyForClientsTimeout \/ FailedToBuildManifestServer/, rel);
+        assert.match(hit, /Content Download Error #2/, rel);
+        assert.match(hit, /while client cooks and edit sessions work/, rel);
+        assert.match(hit, /likely Epic server-side problem/, rel);
+        assert.match(hit, /don\\?'t edit Verse or re-push repeatedly/, rel);
+        assert.match(hit, /get_skill\(\\?'uefn-creator-publishing\\?'\)/, rel);
+        assert.doesNotMatch(hit, /ask the user|tell the user|wait for the user/i, rel);
+        assert.doesNotMatch(hit, /[A-Za-z]:\\|GameDev|CityOfBrains/, rel);
+        from = at + 1;
+      }
+    }
   });
 
   it('points the 23 Nov Verse VM rollback and FORT-1202592 at the hosted update skill', () => {
@@ -1158,6 +1198,7 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
       assert.doesNotMatch(hit, /[A-Za-z]:\\|GameDev|CityOfBrains/, rel);
     }
   });
+
 
   it('audio skills are hierarchical hosted pointers; preset repair stays an editor script', () => {
     const pointers = [
