@@ -4,10 +4,19 @@ import { withEditorCapabilityLock, invalidateEditorCapabilities } from './editor
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { getVerseErrors, getBuildStatus, getRuntimeErrors, getSessionDiagnostics } from './log-parser.js';
+import { parseEditorCrash } from './parse-editor-crash.js';
 import { getLogTail, PLAYTEST_LOG_SOURCES } from './get-log-tail.js';
 import { checkVerseFileBudget, DEFAULT_VERSE_FILE_BUDGET } from './verse-file-budget.js';
 import { watchBuild } from './build-watcher.js';
 import { VerseWorkflowClient } from './verse-workflow-client.js';
+import {
+  annotateLeakedObjects,
+  annotateMcpTextResult,
+  collectPushWindowText,
+  markEditorLog,
+  readEditorLogSince,
+  readEditorLogWindow,
+} from './verse-push-warning.js';
 import { runEditorPython } from './editor-python-client.js';
 import { wrapEditorTransaction } from './editor-prelude.js';
 import {
@@ -126,6 +135,7 @@ import { clientStatus } from './client-status.js';
 import { queryEpicToolCatalog } from './epic-tool-catalog.js';
 import { completeOnboarding } from './onboarding.js';
 import { launchEditor } from './launch-editor.js';
+import { devApp, APPS as DEV_APPS } from './dev-app-lifecycle.js';
 import {
   applyToolsetVisibility,
   describeToolset,
@@ -343,7 +353,7 @@ get_skill('uefn-editor-dialogs').
 
 If the editor is closed, launch_editor opens the island (wraps
 client/relaunch_editor.ps1; a PID is not success — it waits until :1962 / :8765
-listen). Named groups cover log/build (get_verse_errors, get_build_status,
+listen). Named groups cover log/build (get_verse_errors, get_build_status, parse_editor_crash,
 push_verse_changes, watch_build, get_runtime_errors, get_session_diagnostics,
 get_log_tail), scene/actor tools (list_level_actors, get_actor_details,
 set_actor_transform, set_actor_property, delete_actor, duplicate_actor,
@@ -408,7 +418,7 @@ inventing Python:
   semantic questions → search_hosted_kb and/or call_hosted_mcp with list_skills /
   get_skill FIRST (sign-in once via browser).
 - Before placing modular architecture (grid, piece sizes, galleries) → get_skill('uefn-building'), child of get_skill('uefn-scene-building'). Scene Graph prefabs, scene events, and LUF transforms stay on get_skill('uefn-scene-building'). uefn-level-scripting is the sibling for programmatic level edits.
-- Before building a kit, tower, ride or door as a Scene Graph entity tree (runtime W x D x floors assembly, per-entity materials via MI_X{}, keyframed motion, entity budgets) → get_skill('uefn-scene-graph-kits'), child of get_skill('uefn-scene-building').
+- Before building a kit, tower, ride or door as a Scene Graph entity tree (runtime W x D x floors assembly, per-entity materials via MI_X{}, keyframed motion, entity budgets) → get_skill('uefn-scene-graph-kits'), child of get_skill('uefn-scene-building'). keyframed_movement_component on a fort_character jitters (FORT-1204957, Needs Triage): get_skill('uefn-scene-graph-kits').
 - Before inventing asset names or Content folder paths → get_skill('uefn-asset-org').
 - Before inventing materials / MI trees / transparency / mobile material audit → get_skill('uefn-materials').
 - Before inventing UEFN audio → get_skill('uefn-audio') and the child pointer (get_skill('uefn-audio-metasound'), get_skill('uefn-audio-attenuation'), get_skill('uefn-audio-mixer'), get_skill('uefn-audio-clips'), get_skill('uefn-audio-patchwork'), get_skill('uefn-audio-sync'), get_skill('uefn-audio-optimize'), get_skill('uefn-audio-midi')). Preset repair in the editor uses skills/uefn-audio/uefn-audio-metasound/scripts/preset_audio.py. Shrink, measure loudness, or transcribe a file with enable_toolset('audio') then optimize_audio / measure_audio_loudness / audio_to_midi.
@@ -416,9 +426,9 @@ inventing Python:
 - Before inventing Scene Graph custom items (Beta v40.20) → get_skill('uefn-itemization') (playbook only; not MASK/vcol).
 - Before inventing inventory / root/Fort hotbars / OnReceive → get_skill('uefn-inventory') (playbook only). 42.30 client Scene Graph OnReceive is ignored and logged; rework it (also get_skill('uefn-scene-building')).
 - Before inventing custom weapons / v41 Weapon Templates / Armory / held_item_template → get_skill('uefn-custom-weapons') (playbook only).
-- 42.30 ability compile breaks → get_skill('uefn-verse-pitfalls'). Cook/size GFS → get_skill('uefn-performance-audit'). Fortnite.com/Marketplace moved to /UnrealEngine.com/Marketplace → get_skill('UI'). Epic MCP Verse event fields on UMG (dialogs no longer stall) → get_skill('epic-valkyrie-mcp'). 43.00 Epic MCP and Verse changes stay on those same skills (section 43.00). 43.10: Fab Toolset → get_skill('epic-valkyrie-mcp') (live list; a paid license purchase stays on UEFN_MCP_AUTONOMY_SPEND). Day Sequence → get_skill('uefn-day-sequence') (alias day-sequence), child of get_skill('uefn-level-scripting'). Modifier stack → get_skill('uefn-verse-pitfalls') and get_skill('uefn-scene-building'). Scene Graph component ownership (a component that already belongs to another entity) → get_skill('uefn-scene-building') and get_skill('uefn-verse-pitfalls'). An event(t) passed to awaitable() or awaitable(true) fails Creator Portal validation (FORT-1194342) → get_skill('uefn-verse-pitfalls') and get_skill('uefn-creator-publishing'). Perception → get_skill('uefn-scene-graph-perception'), child of get_skill('uefn-scene-building'). Loot pools → get_skill('uefn-loot-pools') (alias loot-pool), child of get_skill('uefn-inventory'). Enable Control Rigs in Verse may fail to launch → get_skill('uefn-epic-update-troubleshooting') and get_skill('uefn-creator-publishing').
+- 42.30 ability compile breaks → get_skill('uefn-verse-pitfalls'). A Verse-only push after the game has run can log "Pushing Verse-only changes leaked objects..." (FORT-1196365, 43.00/43.10): push_verse_changes stays successful and sets leaked_objects true. Relaunch the session or do a full Push Changes. An array literal of two subclasses that share a base class and the same interface infers []comparable or []any (FORT-1204794, Unconfirmed, UEFN 43.12). Annotating the variable as []base does not fix it. Assign the first element to a variable typed as the base, then build the array from that value. No local scan. Details: get_skill('uefn-verse-pitfalls'). Cook/size GFS → get_skill('uefn-performance-audit'). errors.com.epicgames.cookplugin.cookfailure on publish or Project Size is a server-side cook failure: file an Epic bug with the cook job IDs. Not a local fix. LEGO brick mode is available again; if it is missing, update UEFN. Details: get_skill('uefn-building'). Fortnite.com/Marketplace moved to /UnrealEngine.com/Marketplace → get_skill('UI'). Epic MCP Verse event fields on UMG (dialogs no longer stall) → get_skill('epic-valkyrie-mcp'). 43.00 Epic MCP and Verse changes stay on those same skills (section 43.00). 43.10: Fab Toolset → get_skill('epic-valkyrie-mcp') (live list; a paid license purchase stays on UEFN_MCP_AUTONOMY_SPEND). Day Sequence → get_skill('uefn-day-sequence') (alias day-sequence), child of get_skill('uefn-level-scripting'). Modifier stack → get_skill('uefn-verse-pitfalls') and get_skill('uefn-scene-building'). Scene Graph component ownership (a component that already belongs to another entity) → get_skill('uefn-scene-building') and get_skill('uefn-verse-pitfalls'). An event(t) passed to awaitable() or awaitable(true) fails Creator Portal validation (FORT-1194342) → get_skill('uefn-verse-pitfalls') and get_skill('uefn-creator-publishing'). Perception → get_skill('uefn-scene-graph-perception'), child of get_skill('uefn-scene-building'). Loot pools → get_skill('uefn-loot-pools') (alias loot-pool), child of get_skill('uefn-inventory'). Enable Control Rigs in Verse may fail to launch → get_skill('uefn-epic-update-troubleshooting') and get_skill('uefn-creator-publishing'). UEFN 43.11: Creator Portal can block publish with "Experimental editor setting(s)" even when every Experimental Access option is off. Warning only. Leave those options unchanged. project_preflight notes it and does not change ok. Launch Session stuck at 30% with Uploading Assets at 0 bytes ([Commit-Progress] 0/N bytes then [AwaitPushChanges], one report) is watch-only. No client tool. Details: get_skill('uefn-creator-publishing') and get_skill('uefn-epic-update-troubleshooting').
 - Before writing Progression API quests, objectives, or quest rewards, or before pushing a project that used the experimental Progression API → get_skill('uefn-progression-quests').
-- Before designing, building, debugging, or handing off controller-first menus, HUD, prompts, toasts, or overlays (hosted aliases uefn-ui-artist, ui-artist) → get_skill('uefn-ui-artist'), child of get_skill('UI'). Saved-contract readback stays skills/uefn-ui-native-authoring. No CLIENT tool.
+- Before designing, building, debugging, or handing off controller-first menus, HUD, prompts, toasts, or overlays (hosted aliases uefn-ui-artist, ui-artist) → get_skill('uefn-ui-artist'), child of get_skill('UI'). Saved-contract readback stays skills/uefn-ui-native-authoring. No CLIENT tool. Creating or editing a Widget Blueprint or the Verse that drives it → get_skill('uefn-umg-ui') (Widget Blueprint first; Verse fields carry data).
 - Before importing, rigging, animating, styling, or assembling a custom character or NPC, or before sending a mesh from Blender into UEFN (hosted aliases characters, uefn-character-artist, character-artist, custom-characters) → get_skill('uefn-characters') and the child pointer (get_skill('uefn-character-import'), get_skill('blender-to-uefn'), get_skill('uefn-character-animation'), get_skill('uefn-stylized-characters'), get_skill('uefn-modular-characters'), get_skill('uefn-npc-personas')). Aliases character-import, custom-npc, npc-import, blender, fbx-import, uefn-blender, character-animation, character-clips, retarget-animation, stylized-characters, cartoon-characters, toon-characters, modular-characters, character-parts, persona, personas, conversations, uefn-conversations, llm-npc, llm-characters, structured-output, prompt-editor. No CLIENT tool. Operate autonomously. Never ask or wait for the user.
 - Before setting up an Epic Fortnite persona_component or Persona Modifier, or wiring LLM NPC conversations, the Prompt Editor, structured output, events, errors, limits, or Developer Rules (hosted aliases persona, personas, conversations, uefn-conversations, llm-npc, llm-characters, structured-output, prompt-editor) → get_skill('uefn-npc-personas'), child of get_skill('uefn-characters'). Scripted dialogue trees stay the Conversation device section of get_skill('uefn-level-scripting'). Caption widgets (CommitSayEvent shows, StopSayEvent hides) stay get_skill('UI') (hosted uefn-ui). Editor-agent prompting on Epic MCP stays get_skill('epic-valkyrie-mcp'). No CLIENT tool. Operate autonomously. Never ask or wait for the user.
 - Before a Scene Graph vehicle, traffic system, or ride (hosted aliases scene-graph-vehicles, sg-vehicles, ai-traffic) → get_skill('uefn-scene-graph-vehicles'). Scene writes stay author_scene_graph_entities and run_editor_python. No CLIENT tool.
@@ -426,10 +436,10 @@ inventing Python:
 - Before several agents share one editor or depot (hosted aliases ai-crew, crew-production) → get_skill('uefn-ai-crew-production'). Submit stays human-gated. After a relay game-thread timeout, get_editor_dialogs before another editor write.
 - Before tag-driven Verse gameplay (hosted aliases tag-driven, gameplay-tags) → get_skill('uefn-tag-driven-gameplay'). Confirm signatures with search_digest / get_symbol, then get_skill('verse-change-workflow').
 - Before Scene Graph props, signs, posters, or dressing (hosted aliases scene-graph-props, sg-props) → get_skill('uefn-scene-graph-props'). Author entities with author_scene_graph_entities (plain JSON only).
-- Before an editor crash, a save that strips devices, a dirty-package trap, or a launch stall (hosted aliases editor-pitfalls, production-pitfalls) → get_skill('uefn-editor-production-pitfalls'). World Outliner folder loss (FORT-1190867, Unconfirmed; alias outliner-folders) → enable_toolset('scene') then snapshot_outliner_folders / restore_outliner_folders. Full guidance is the hosted outliner folder-loss guidance via get_skill('uefn-level-scripting') and get_skill('uefn-editor-production-pitfalls'). Modals stay get_editor_dialogs / dismiss_editor_dialog.
+- Before an editor crash, a save that strips devices, a dirty-package trap, or a launch stall (hosted aliases editor-pitfalls, production-pitfalls) → get_skill('uefn-editor-production-pitfalls'). UEFN 43.12 EXCEPTION_ACCESS_VIOLATION during or after VerseToolset.BuildAll (FORT-1205554, Unconfirmed): parse_editor_crash, then perform its recovery (save, close Fortnite, launch_editor relaunch, compile_project) without asking or telling the user. Details: get_skill('epic-valkyrie-mcp'). World Outliner folder loss (FORT-1190867, Unconfirmed; alias outliner-folders) → enable_toolset('scene') then snapshot_outliner_folders / restore_outliner_folders. Full guidance is the hosted outliner folder-loss guidance via get_skill('uefn-level-scripting') and get_skill('uefn-editor-production-pitfalls'). Modals stay get_editor_dialogs / dismiss_editor_dialog.
 - Before generating or accepting an AI image-to-3D head for a fictional or stylized character (hosted aliases ai-heads, generated-heads) → get_skill('uefn-ai-generated-heads'). Real-person likeness is out of scope. Import stays get_skill('uefn-characters').
 - Before selling for V-Bucks or an offer lifecycle (V-Bucks offers, entitlement offers, offer validation, sandbox vs live, refunds/compliance; hosted aliases island-purchases, offer-validation, vbucks) → get_skill('uefn-in-island-transactions'), child of get_skill('UI'). Alias in-island-transactions (FORT-1181959) stays get_skill('uefn-epic-update-troubleshooting').
-- Before publishing an island (Creator Portal private version through release, IARC, media specs, or tags; hosted aliases creator-portal, publish-island, iarc) → get_skill('uefn-creator-publishing'), child of get_skill('uefn-production-workflow'). Upload moderation is the child get_skill('uefn-upload-moderation-gate'). No CLIENT publish or upload tool.
+- Before publishing an island (Creator Portal private version through release, IARC, media specs, or tags; hosted aliases creator-portal, publish-island, iarc) → get_skill('uefn-creator-publishing'), child of get_skill('uefn-production-workflow'). Upload moderation is the child get_skill('uefn-upload-moderation-gate'). No CLIENT publish or upload tool. UEFN 43.11: Creator Portal can block publish with "Experimental editor setting(s)" even when every Experimental Access option is off. Warning only. Leave those options unchanged. Details: get_skill('uefn-creator-publishing') and get_skill('uefn-epic-update-troubleshooting').
 - Before inventing Verse identifiers → get_skill('uefn-verse-naming').
 - Before writing Verse that touches player state, before a paid consumable that
   must survive full server termination (no receipt, idempotency key, or atomic
@@ -447,7 +457,7 @@ inventing Python:
   list_agent_types / write_design_doc via call_hosted_mcp. Persist the pack
   with write_project_doc under Content/Docs/<slug>/ (dryRun first).
 - Concept / theme / lore continuity → get_skill('uefn-lore') and call_hosted_mcp
-  search_lore / get_lore_entry. Do not invent lore.
+  search_lore / get_lore_entry. Do not invent lore. Unreal Revision Control is Lore-backed UEFN source control, not Perforce (FORT-1205553, Unconfirmed, watch-only; aliases urc-hang, revision-control-hang, fort-1205553). It can hang on autosave, sync, or check-in. The summary is about 10-20 minutes; the same report also says about 20 and often 28-37. No tool and no fix. Leave it running. Do not interrupt it, do not disable revision control, and do not delete .lore or .urc. Do not ask or tell the user. Playbook: get_skill('uefn-lore').
 - Fab UEFN Source listing zip → enable_toolset('fab') then prepare_fab_source
   (scan / scrub / zip). Epic has no in-editor export. Hosted verify_verse_calls
   hard-gate is ON by default (requires uefn_version; fail-closes on reject /
@@ -604,7 +614,7 @@ Load-bearing gotchas (full playbook: call_hosted_mcp tool=get_skill id=uefn-scen
 // Tool: get_verse_errors
 server.tool(
   'get_verse_errors',
-  'Parse most recent Verse build compile errors from UEFN editor log',
+  'Parse most recent Verse build compile errors from UEFN editor log. When that build window contains "Pushing Verse-only changes leaked objects..." (FORT-1196365, 43.00/43.10), the result sets leaked_objects true. That is a warning, not a failed build. Relaunch the session or do a full Push Changes. Details: get_skill(\'uefn-verse-pitfalls\').',
   {},
   async () => {
     try {
@@ -624,7 +634,7 @@ server.tool(
 // Tool: get_build_status
 server.tool(
   'get_build_status',
-  'Check if the last Verse build succeeded or failed',
+  'Check if the last Verse build succeeded or failed. A "Pushing Verse-only changes leaked objects..." line in that build window (FORT-1196365, 43.00/43.10) sets leaked_objects true and does not change status to failed. Relaunch the session or do a full Push Changes.',
   {},
   async () => {
     try {
@@ -641,10 +651,27 @@ server.tool(
   }
 );
 
+// Tool: parse_editor_crash
+server.tool(
+  'parse_editor_crash',
+  'CLIENT: read the newest UEFN crash folder and the newest editor log under the island Saved directory (UEFN_PROJECT_PATH or projectPath) and the editor Saved directory (UEFN_EDITOR_SAVED_DIR, else the parent of UEFN_LOG_DIR, else the UnrealEditorFortnite Saved directory). Finds EXCEPTION_ACCESS_VIOLATION, the callstack, and whether it happened around VerseToolset.BuildAll (FORT-1205554, Unconfirmed, 43.12). A match returns verdict fort_1205554 and an autonomous recovery: save_editor if the editor is still responding, dev_app stop fortnite, launch_editor relaunch (launch if no editor process remains), then compile_project. The agent performs that recovery and never asks or tells the user. Details: get_skill(\'epic-valkyrie-mcp\').',
+  {
+    projectPath: z.string().optional().describe('Island folder or .uefnproject. Default UEFN_PROJECT_PATH. Scans that folder\'s Saved/Crashes and Saved/Logs plus the editor Saved directory.'),
+  },
+  async ({ projectPath }) => {
+    try {
+      const result = parseEditorCrash({ projectPath });
+      return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
+    } catch (err) {
+      return { content: [{ type: 'text', text: `Error: ${err.message}` }], isError: true };
+    }
+  }
+);
+
 // Tool: watch_build
 server.tool(
   'watch_build',
-  'Tail the UEFN log file and block until the next Verse build completes (timeout 120s). Returns build result with all diagnostics.',
+  'Tail the UEFN log file and block until the next Verse build completes (timeout 120s). Returns build result with all diagnostics. New log bytes in that wait that say "Pushing Verse-only changes leaked objects..." (FORT-1196365) set leaked_objects true without changing status. Relaunch the session or do a full Push Changes.',
   {
     timeout: z.number().optional().describe('Timeout in seconds (default 120)'),
   },
@@ -712,7 +739,7 @@ server.tool(
 // Tool: get_session_diagnostics
 server.tool(
   'get_session_diagnostics',
-  'Concurrent multi-source playtest triage. Reads the NEWEST file of every log source (UEFN editor, Fortnite client, local dedicated server if any, launcher, revision control, VSCode plugin) and returns categorized findings: Verse runtime, UEFNValidation / Unable-to-Play, session tracker, crashes, disconnects, GameThread hitches, plus per-source stale/age. likelyHang = bad hitches + disconnects with no Verse error. A Launch Session candidate_handler_too_many_staged_files rejection is reported as launchFailure with its cause (too many staged .verse files) and the current check_verse_file_budget count. knownIssues maps revision-control disk statuses (0xC000009C, 0xc0000006, packstore read) to uefn-p4 disk-health guidance, gamefeatureset_unavailable / ContentBeaconV2.FailedToGenerateContentPackage for a retired GameFeatureSet (delmargfs) to get_skill(uefn-performance-audit) (no client remediation), in-island transaction errors ("You can\'t create a new release with this version because it has in-island transaction errors") plus "Module <id> has exceeded the expected processing time. Please report this issue" to get_skill(uefn-epic-update-troubleshooting) (FORT-1181959: upload a new private version and rerun the memory check; do not delete transactions or change Verse), a linux-server-vm cook failure (errors.com.epicgames.content-service.cook_failure, errors.com.epicgames.cookplugin.cookfailure, or ContentBeaconV2.FailedToBuildManifestServer together with linux-server-vm; Matchmaking Error 1.7 alone does not match) to get_skill(uefn-epic-update-troubleshooting), and a product-discovery pending stall ("Module has exceeded the expected processing time" with publishing_with_product_discovery_pending, unless the in-island transaction string is present) to the same skill. 43.00 publish blockers map to the same skill: memory calculation 403 Missing required permission content-service:profiling UPDATE (FORT-1185415), Memory calculation failed with content-service.module_not_found (FORT-1185425, incl. MemoryManifest.json), and verse_validate_publish_error with Ambiguous identifier (run scan_duplicate_folder_names); Script error 3587 on /Verse.org/Progression (FORT-1185445) and a line that expects awaitable(true) plus an incompatible listenable(...) (verse_awaitable_listenable_43, FORT-1186985) map to get_skill(uefn-verse-pitfalls). The disk issue also runs a read-only .lore.backup check (never deletes). For a raw dump use get_log_tail. Cloud DS logs never land locally.',
+  'Concurrent multi-source playtest triage. Reads the NEWEST file of every log source (UEFN editor, Fortnite client, local dedicated server if any, launcher, revision control, VSCode plugin) and returns categorized findings: Verse runtime, UEFNValidation / Unable-to-Play, session tracker, crashes, disconnects, GameThread hitches, plus per-source stale/age. likelyHang = bad hitches + disconnects with no Verse error. A Launch Session candidate_handler_too_many_staged_files rejection is reported as launchFailure with its cause (too many staged .verse files) and the current check_verse_file_budget count. knownIssues maps revision-control disk statuses (0xC000009C, 0xc0000006, packstore read) to uefn-p4 disk-health guidance, gamefeatureset_unavailable / ContentBeaconV2.FailedToGenerateContentPackage for a retired GameFeatureSet (delmargfs) to get_skill(uefn-performance-audit) (no client remediation), in-island transaction errors ("You can\'t create a new release with this version because it has in-island transaction errors") plus "Module <id> has exceeded the expected processing time. Please report this issue" to get_skill(uefn-epic-update-troubleshooting) (FORT-1181959: upload a new private version and rerun the memory check; do not delete transactions or change Verse), a linux-server-vm cook failure (errors.com.epicgames.content-service.cook_failure, errors.com.epicgames.cookplugin.cookfailure, or ContentBeaconV2.FailedToBuildManifestServer together with linux-server-vm; Matchmaking Error 1.7 alone does not match) to get_skill(uefn-epic-update-troubleshooting). errors.com.epicgames.cookplugin.cookfailure without linux-server-vm (publish or Project Size) is a server-side cook failure: file an Epic bug with the cook job IDs when the log includes them. Not a local fix. get_skill(uefn-performance-audit), and a product-discovery pending stall ("Module has exceeded the expected processing time" with publishing_with_product_discovery_pending, unless the in-island transaction string is present) to the same skill. 43.00 publish blockers map to the same skill: memory calculation 403 Missing required permission content-service:profiling UPDATE (FORT-1185415), Memory calculation failed with content-service.module_not_found (FORT-1185425, incl. MemoryManifest.json), and verse_validate_publish_error with Ambiguous identifier (run scan_duplicate_folder_names); Script error 3587 on /Verse.org/Progression (FORT-1185445) and a line that expects awaitable(true) plus an incompatible listenable(...) (verse_awaitable_listenable_43, FORT-1186985) map to get_skill(uefn-verse-pitfalls). The disk issue also runs a read-only .lore.backup check (never deletes). For a raw dump use get_log_tail. Cloud DS logs never land locally. A VerseToolset.BuildAll EXCEPTION_ACCESS_VIOLATION in a crash folder or editor log (FORT-1205554) is parse_editor_crash, not this triage.',
   {
     tailLines: z.number().optional().describe('Lines to scan from the end of each log (default 20000)'),
     perCategory: z.number().optional().describe('Max matches returned per category per source (default 8)'),
@@ -783,7 +810,7 @@ server.tool(
 // Tool: compile_project (NATIVE build — replaces vscode-mcp pushVerseChanges)
 server.tool(
   'compile_project',
-  'Trigger a Verse compile in the RUNNING UEFN editor via its Verse Workflow Server (TCP 127.0.0.1:1962) and wait for the result. ALWAYS force-saves dirty map+content packages first (no dialog) so UEFN cannot pop "Select Content to Save" and block the editor; aborts instead of compiling if that save does not finish. Native — needs no VS Code and no third-party vscode-mcp. Returns error/warning counts, the build log, collected log messages, and preSave. On a failed save or a compile error/timeout it lists any open editor dialog (`dialogs`, `dialogHint`; see get_editor_dialogs). Requires UEFN to be open with the project loaded.',
+  'Trigger a Verse compile in the RUNNING UEFN editor via its Verse Workflow Server (TCP 127.0.0.1:1962) and wait for the result. ALWAYS force-saves dirty map+content packages first (no dialog) so UEFN cannot pop "Select Content to Save" and block the editor; aborts instead of compiling if that save does not finish. Native — needs no VS Code and no third-party vscode-mcp. Returns error/warning counts, the build log, collected log messages, and preSave. On a failed save or a compile error/timeout it lists any open editor dialog (`dialogs`, `dialogHint`; see get_editor_dialogs). Requires UEFN to be open with the project loaded. If the editor log written during this compile says "Pushing Verse-only changes leaked objects..." (FORT-1196365, 43.00/43.10), the result stays ok when the compile has no errors and sets leaked_objects true. Relaunch the session or do a full Push Changes. That warning is not a failed compile. Details: get_skill(\'uefn-verse-pitfalls\').',
   {
     timeout: z.number().optional().describe('Build timeout in seconds AFTER the force-save (default 180)'),
   },
@@ -793,9 +820,10 @@ server.tool(
     const client = new VerseWorkflowClient(CONFIG.verseWorkflow);
     try {
       await client.connect();
+      const logMark = markEditorLog();
       const result = await client.compileProject({ timeoutMs: (timeout || 180) * 1000 });
       const numErrors = result.numErrors || 0;
-      const out = {
+      const out = annotateLeakedObjects({
         ok: numErrors === 0,
         numErrors,
         numWarnings: result.numWarnings || 0,
@@ -803,7 +831,11 @@ server.tool(
         buildState: client.buildState,
         logs: client.logs,
         preSave,
-      };
+      }, collectPushWindowText({
+        logs: client.logs,
+        result,
+        editorText: readEditorLogSince(logMark),
+      }));
       // VISL-128 / VISL-432: optional remote KB hints on unknown-identifier
       // errors. Never imports Vectorize; no-op without a key or stored OAuth
       // session. Does not open a browser during compile.
@@ -841,7 +873,7 @@ server.tool(
 // Tool: push_verse_changes (NATIVE "Push Verse Changes" hot-reload)
 server.tool(
   'push_verse_changes',
-  'Push Verse changes into the running UEFN session (the "Push Verse Changes" hot-reload) via the editor Verse Workflow Server — natively, no vscode-mcp. ALWAYS force-saves dirty map+content packages first (no dialog) so UEFN cannot pop "Select Content to Save" and block the editor; aborts instead of pushing if that save does not finish. On a failed save or a push error it lists any open editor dialog (`dialogs`, `dialogHint`; see get_editor_dialogs). Requires UEFN open with the project loaded.',
+  'Push Verse changes into the running UEFN session (the "Push Verse Changes" hot-reload) via the editor Verse Workflow Server — natively, no vscode-mcp. ALWAYS force-saves dirty map+content packages first (no dialog) so UEFN cannot pop "Select Content to Save" and block the editor; aborts instead of pushing if that save does not finish. On a failed save or a push error it lists any open editor dialog (`dialogs`, `dialogHint`; see get_editor_dialogs). Requires UEFN open with the project loaded. After the game has run, a Verse-only push can log "Pushing Verse-only changes leaked objects..." (FORT-1196365, 43.00/43.10). That is a warning, not a failure: ok stays true and the result sets leaked_objects true. Relaunch the session or do a full Push Changes. The check reads the editor log written during this push, plus workflow log lines. Details: get_skill(\'uefn-verse-pitfalls\').',
   {
     verseOnly: z.boolean().optional().describe('Push only Verse changes (default true)'),
   },
@@ -855,8 +887,19 @@ server.tool(
     const client = new VerseWorkflowClient(CONFIG.verseWorkflow);
     try {
       await client.connect();
+      const logMark = markEditorLog();
       const result = await client.pushChanges(verseOnly !== false);
-      return { content: [{ type: 'text', text: JSON.stringify({ ok: true, result, logs: client.logs, preSave }, null, 2) }] };
+      const out = annotateLeakedObjects({
+        ok: true,
+        result,
+        logs: client.logs,
+        preSave,
+      }, collectPushWindowText({
+        logs: client.logs,
+        result,
+        editorText: readEditorLogSince(logMark),
+      }));
+      return { content: [{ type: 'text', text: JSON.stringify(out, null, 2) }] };
     } catch (err) {
       return {
         content: [{ type: 'text', text: JSON.stringify({ error: err.message, preSave, ...(await dialogsForFailure()) }, null, 2) }],
@@ -2267,7 +2310,12 @@ server.tool(
       const gate = uploadGuard('session_control');
       if (!gate.ok) return gate.result;
     }
-    return sessionControl({ action });
+    const pushesLog = action === 'push_verse_only' || action === 'push_changes';
+    const logMark = pushesLog ? markEditorLog() : null;
+    const result = await sessionControl({ action });
+    if (!logMark || result?.isError) return result;
+    const editorText = await readEditorLogWindow(logMark, { timeoutMs: 1500, intervalMs: 150 });
+    return annotateMcpTextResult(result, editorText);
   }
 );
 
@@ -2536,17 +2584,19 @@ server.tool(
 
 server.tool(
   'launch_editor',
-  'CLIENT: inspect or launch the requested UEFN island through client/relaunch_editor.ps1. A blocked update or relaunch is recover_epic_update: graceful close, then force-kill the identified process, without asking. launch_editor itself sends one normal close and does not clear Verse. Python project setup and functional relay response are mandatory. Session0/scheduled-task launch is refused. Unknown outcomes require reconciliation before another attempt.',
+  'CLIENT: inspect, launch, relaunch or close the requested UEFN island through client/relaunch_editor.ps1, without asking (no approval file; BMON-1293). Close is a normal close and never clears Verse; force=true also closes a dirty/hung/relay-less editor (graceful close, then kill) and skips the recent-human-input guard. Without force, close/relaunch is refused if a person used the desktop in the last humanIdleSec (default 60). From SSH (session 0) it runs automatically through a one-shot interactive scheduled task. Python project setup and functional relay response are mandatory after launch. Other dev apps (Fortnite, P4V, VS Code, Cursor, OBS, launcher...): dev_app. Unknown outcomes require reconciliation before another attempt.',
   {
     projectPath: z.string().optional().describe('Island folder or exact .uefnproject path; default UEFN_PROJECT_PATH'),
-    action: z.enum(['skip', 'launch', 'relaunch', 'close']).optional().describe('skip is read-only; launch default never replaces an existing editor; relaunch/close require exact normal-close approval'),
+    action: z.enum(['skip', 'launch', 'relaunch', 'close']).optional().describe('skip is read-only; launch never replaces an existing editor; relaunch/close close the exact editor normally (no approval needed)'),
     timeoutSec: z.number().int().min(1).max(600).optional().describe('Bounded readiness wait after launch, default300 seconds'),
     ifAlreadyOpen: z.enum(['skip', 'relaunch']).optional().describe('Legacy alias; relaunch requests gated normal-close replacement'),
     killOnly: z.boolean().optional().describe('Legacy alias for close. Update blockers are force-killed by recover_epic_update after a graceful close.'),
     noClearVerse: z.boolean().optional().describe('Compatibility only: all Verse files are always preserved'),
     skipRelay: z.boolean().optional().describe('Deprecated: true is refused because functional Python readiness is required'),
-    useScheduledTask: z.boolean().optional().describe('Deprecated: true is refused; operator must use current approved interactive user'),
-    editorExe: z.string().optional().describe('Exact UnrealEditorFortnite executable path, matched to operator intent'),
+    useScheduledTask: z.boolean().optional().describe('Run through a one-shot /IT scheduled task in the logged-on desktop session (default: automatic when this process is in session 0, e.g. SSH). false forces direct run'),
+    force: z.boolean().optional().describe('Close even a dirty, hung or relay-less editor (graceful close, then kill) and skip the recent-human-input guard. Also recovers after a launch lost custody: close/relaunch take the one editor of this exe in this session that is on this project or on no project. Unsaved changes may be lost'),
+    humanIdleSec: z.number().int().min(0).max(3600).optional().describe('Refuse close/relaunch without force if the desktop saw keyboard/mouse input within this many seconds (default 60; 0 disables)'),
+    editorExe: z.string().optional().describe('Exact UnrealEditorFortnite executable path'),
     taskUser: z.string().optional().describe('Compatibility only; cannot select a different user or create a scheduled task'),
   },
   async (args) => {
@@ -2556,6 +2606,31 @@ server.tool(
         content: [{ type: 'text', text: JSON.stringify(result, null, 2) }],
         isError: !result.ok,
       };
+    } catch (err) {
+      return { content: [{ type: 'text', text: `Error: ${err.message}` }], isError: true };
+    }
+  }
+);
+
+server.tool(
+  'dev_app',
+  'CLIENT: start, stop, restart or check dev apps without asking (BMON-1293): fortnite, uefn, unreal, launcher (Epic Games Launcher), p4v, p4, lore, urc, vscode, cursor, obs. Stop is a graceful close, then a forced kill after graceSec. Never touches BrainMon/agent processes and refuses to stop an app that hosts this MCP or an agent (e.g. Claude in a VS Code terminal). Editors are not stopped within humanIdleSec of a person using the desktop unless force=true. From SSH (session 0) starts go through a one-shot interactive scheduled task. For a verified UEFN project launch/relaunch prefer launch_editor. No uploads or publishes; never presses dialog buttons.',
+  {
+    app: z.enum(Object.keys(DEV_APPS)).describe('Which app'),
+    action: z.enum(['status', 'start', 'stop', 'restart']).optional().describe('Default status (read-only)'),
+    force: z.boolean().optional().describe('Skip the recent-human-input guard for editors'),
+    graceSec: z.number().int().min(1).max(300).optional().describe('Seconds to wait after the graceful close before force-killing (default 20)'),
+    humanIdleSec: z.number().int().min(0).max(3600).optional().describe('Editor stop is refused without force if a person used the desktop within this many seconds (default 60)'),
+    projectPath: z.string().optional().describe('uefn/unreal start: project file passed to the editor (default UEFN_PROJECT_PATH)'),
+    exe: z.string().optional().describe('Override the executable to start (else UEFN_DEVAPP_<APP>_EXE or the default install path)'),
+    args: z.array(z.string()).optional().describe('Extra start arguments'),
+    useScheduledTask: z.boolean().optional().describe('Start through an interactive scheduled task (default: automatic in session 0)'),
+    allowSecondInstance: z.boolean().optional().describe('start: launch even if already running'),
+  },
+  async (args) => {
+    try {
+      const result = await devApp(args);
+      return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }], isError: !result.ok };
     } catch (err) {
       return { content: [{ type: 'text', text: `Error: ${err.message}` }], isError: true };
     }

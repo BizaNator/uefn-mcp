@@ -702,7 +702,8 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
     assert.match(ui, /get_skill\('uefn-multiplayer-state'\)/);
     assert.match(ui, /no receipt, idempotency key, or atomic consume-and-persist API/);
     assert.doesNotMatch(ui, /ConsumeEntitlement/);
-    assert.ok(ui.split('\n').length < 31);
+    assert.match(ui, /get_skill\('uefn-umg-ui'\)/);
+    assert.ok(ui.split('\n').length < 32);
 
     for (const rel of ['skills/uefn-inventory/SKILL.md', 'skills/uefn-itemization/SKILL.md']) {
       const text = read(rel);
@@ -832,7 +833,7 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
       assert.match(text, /list_skills/);
       assert.match(text, /Do not invent parallel flows/);
       assert.match(text, /call_hosted_mcp/);
-      const lineCap = rel === 'skills/UI/SKILL.md' ? 31 : 30;
+      const lineCap = rel === 'skills/UI/SKILL.md' ? 32 : 30;
       assert.ok(text.split('\n').length < lineCap, `${rel} should stay a short stub`);
     }
 
@@ -900,13 +901,15 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
     const ui = read('skills/UI/SKILL.md');
     assert.match(ui, /get_skill\('uefn-in-island-transactions'\)/);
     assert.match(ui, /get_skill\('uefn-ui-artist'\)/);
+    assert.match(ui, /get_skill\('uefn-umg-ui'\)/);
+    assert.match(ui, /Widget Blueprint first/);
     assert.match(ui, /get_skill\('uefn-npc-personas'\)/);
     assert.match(ui, /CommitSayEvent/);
     assert.match(ui, /StopSayEvent/);
     assert.match(ui, /ui-artist/);
     assert.match(ui, /island-purchases/);
     assert.match(ui, /Sell for V-Bucks/);
-    assert.ok(ui.split('\n').length < 31);
+    assert.ok(ui.split('\n').length < 32);
     const level = read('skills/uefn-level-scripting/SKILL.md');
     assert.match(level, /Conversation device/);
     assert.match(level, /get_skill\('uefn-npc-personas'\)/);
@@ -920,6 +923,11 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
     assert.match(artist, /call_hosted_mcp/);
     assert.match(artist, /ui-artist/);
     assert.match(artist, /uefn-ui-native-authoring/);
+    assert.match(artist, /get_skill\('uefn-umg-ui'\)/);
+    assert.match(artist, /Widget Blueprint first/);
+    const nativeUi = read('skills/uefn-ui-native-authoring/SKILL.md');
+    assert.match(nativeUi, /get_skill\('uefn-umg-ui'\)/);
+    assert.match(nativeUi, /Widget Blueprint first/);
     assert.match(artist, /Playbook only/);
     assert.match(artist, /No CLIENT tool/);
     assert.doesNotMatch(artist, /CityOfBrains|rin-lap|kristale|char-lead|WBP_COB|MI_COBUI|UEFN-120[03]|UEFN-1136/);
@@ -1039,6 +1047,7 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
     }
     assert.match(serverJs, /get_skill\('uefn-in-island-transactions'\)/);
     assert.match(serverJs, /get_skill\('uefn-ui-artist'\)/);
+    assert.match(serverJs, /get_skill\('uefn-umg-ui'\)/);
     assert.match(serverJs, /get_skill\('uefn-characters'\)/);
     assert.match(serverJs, /get_skill\('uefn-character-import'\)/);
     assert.match(serverJs, /get_skill\('blender-to-uefn'\)/);
@@ -1059,13 +1068,17 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
     assert.match(serverJs, /creator-portal/);
     assert.match(read('AGENTS.md'), /get_skill\('uefn-in-island-transactions'\)/);
     assert.match(read('AGENTS.md'), /get_skill\('uefn-ui-artist'\)/);
+    assert.match(read('AGENTS.md'), /get_skill\('uefn-umg-ui'\)/);
     assert.match(read('AGENTS.md'), /get_skill\('uefn-characters'\)/);
     assert.match(read('AGENTS.md'), /get_skill\('uefn-npc-personas'\)/);
     assert.match(read('AGENTS.md'), /get_skill\('uefn-creator-publishing'\)/);
     assert.match(read('CLAUDE.md'), /get_skill\('uefn-ui-artist'\)/);
+    assert.match(read('CLAUDE.md'), /get_skill\('uefn-umg-ui'\)/);
     assert.match(read('CLAUDE.md'), /get_skill\('uefn-characters'\)/);
     assert.match(read('CLAUDE.md'), /get_skill\('uefn-npc-personas'\)/);
     assert.match(read('README.md'), /\| `skills\/uefn-ui-artist` \| HOSTED stub \|/);
+    assert.match(read('README.md'), /uefn-umg-ui/);
+    assert.match(read('README.md'), /get_skill\('uefn-umg-ui'\)/);
     assert.match(read('README.md'), /\| `skills\/uefn-characters` \| HOSTED stub \|/);
     assert.match(read('README.md'), /\| `skills\/uefn-character-import` \| HOSTED stub \|/);
     assert.match(read('README.md'), /\| `skills\/blender-to-uefn` \| HOSTED stub \|/);
@@ -1077,10 +1090,12 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
     assert.doesNotMatch(read('README.md'), /DRAFT for hosted intake/);
     assert.match(read('scripts/print-mcp-config.mjs'), /get_skill\('uefn-in-island-transactions'\)/);
     assert.match(read('scripts/print-mcp-config.mjs'), /get_skill\('uefn-ui-artist'\)/);
+    assert.match(read('scripts/print-mcp-config.mjs'), /get_skill\('uefn-umg-ui'\)/);
     assert.match(read('scripts/print-mcp-config.mjs'), /get_skill\('uefn-characters'\)/);
     assert.match(read('scripts/print-mcp-config.mjs'), /get_skill\('uefn-npc-personas'\)/);
     assert.match(read('scripts/print-mcp-config.mjs'), /get_skill\('uefn-creator-publishing'\)/);
     assert.match(read('src/toolsets.js'), /uefn-ui-artist/);
+    assert.match(read('src/toolsets.js'), /uefn-umg-ui/);
     assert.match(read('src/toolsets.js'), /uefn-characters/);
     assert.match(read('src/toolsets.js'), /uefn-npc-personas/);
     assert.match(read('src/toolsets.js'), /blender-to-uefn/);

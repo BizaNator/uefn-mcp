@@ -160,7 +160,7 @@ export const LINUX_SERVER_VM_COOK_HINT =
 
 const LINUX_SERVER_VM_COOK_SIGNALS = [
   { id: 'content_service_cook_failure', re: /errors\.com\.epicgames\.content-service\.cook_failure/i },
-  { id: 'cookplugin_cookfailure', re: /errors\.com\.epicgames\.cookplugin\.cookfailure/i },
+  { id: 'cookplugin_cookfailure', re: /errors\.com\.epicgames\.cookplugin\.cookfailure\b/i },
   { id: 'FailedToBuildManifestServer', re: /ContentBeaconV2\.FailedToBuildManifestServer/i },
 ];
 
@@ -228,6 +228,44 @@ function captureCookModuleIds(text) {
     for (const match of text.matchAll(new RegExp(re.source, 'gi'))) pushUnique(ids, match[1]);
   }
   return ids;
+}
+
+// publish / Project Size cook. Distinct from the linux-server-vm case: the
+// error code alone means Epic's cook failed. There is no local project fix.
+export const SERVER_SIDE_COOK_FAILURE_HINT =
+  'Server-side cook failure (errors.com.epicgames.cookplugin.cookfailure) on publish or Project Size. Not a local fix. File an Epic bug and include the cook job IDs from the log. Details: get_skill(\'uefn-performance-audit\').';
+
+const COOK_JOB_PATH_RE = new RegExp(`/job/(${HEX_UUID})`, 'gi');
+const LABELED_COOK_JOB_RE = new RegExp(
+  `\\b(?:cook\\s*)?job\\s*ids?\\s*[:=]\\s*["']?((?:${HEX_UUID})(?:\\s*[;,]\\s*${HEX_UUID})*)`,
+  'gi',
+);
+
+function capturePublishCookJobIds(text) {
+  const ids = captureCookJobIds(text);
+  for (const match of text.matchAll(new RegExp(COOK_JOB_PATH_RE.source, 'gi'))) pushUnique(ids, match[1]);
+  for (const match of text.matchAll(new RegExp(LABELED_COOK_JOB_RE.source, 'gi'))) {
+    for (const id of match[1].split(/\s*[;,]\s*/)) pushUnique(ids, id);
+  }
+  return ids;
+}
+
+function serverSideCookFailureIssue(text) {
+  if (!/errors\.com\.epicgames\.cookplugin\.cookfailure\b/i.test(text)) return null;
+  // linux-server-vm plus this code is the published-version cook issue.
+  if (linuxServerVmCookIssue(text)) return null;
+  const cookJobIds = capturePublishCookJobIds(text);
+  return {
+    id: 'server_side_cook_failure',
+    skill: 'uefn-performance-audit',
+    hint: SERVER_SIDE_COOK_FAILURE_HINT,
+    summary: SERVER_SIDE_COOK_FAILURE_HINT,
+    signals: ['cookplugin_cookfailure'],
+    serverSide: true,
+    remediation: null,
+    ...(cookJobIds.length ? { cookJobIds } : {}),
+    line: text.trim(),
+  };
 }
 
 function linuxServerVmCookIssue(text) {
@@ -467,6 +505,8 @@ export function matchKnownLogIssues(line) {
   }
   const cook = linuxServerVmCookIssue(text);
   if (cook) out.push(cook);
+  const serverCook = serverSideCookFailureIssue(text);
+  if (serverCook) out.push(serverCook);
   out.push(...memoryCalcIssues(text));
   const progression = progression3587Issue(text);
   if (progression) out.push(progression);

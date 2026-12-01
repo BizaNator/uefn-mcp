@@ -1,6 +1,6 @@
 ---
 name: uefn-building
-description: Place modular UEFN architecture on the Fortnite building grid (cell snap, piece sizes, galleries). Use before authoring or placing walls, floors, roofs, roads, or gallery props, or before auditing Building Actor snaps. Not for Scene Graph entities, custom items, materials, or inventory.
+description: Place modular UEFN architecture on the Fortnite building grid (cell snap, piece sizes, galleries). Use before authoring or placing walls, floors, roofs, roads, or gallery props, or before auditing Building Actor snaps. LEGO brick mode is available again; if it is missing, update UEFN. Details: get_skill('uefn-building'). Not for Scene Graph entities, custom items, materials, or inventory.
 ---
 
 # UEFN building (grid, pieces, galleries)
@@ -14,5 +14,7 @@ Child of `get_skill('uefn-scene-building')`. Programmatic actor edits beyond pro
 Call hosted MCP tools `list_skills` / `get_skill('uefn-building')` for the full playbook. Do not invent parallel flows.
 
 Hosted tools ride on this same stdio process: `call_hosted_mcp` with `tool` `list_skills` or `get_skill` (same OAuth surface as `search_hosted_kb`). Do not add a second `mcpServers` entry for uefnmcp.com.
+
+**LEGO brick mode:** brick mode is available again. If it is missing, update UEFN. Details: `get_skill('uefn-building')`.
 
 Placement uses existing tools: `enable_toolset('scene')` then `list_assets`, `place_prop`, `set_actor_transform`, `duplicate_actor`, `get_actor_details`, `list_level_actors`, `check_validation`, `look_at`, `take_screenshot`, `save_editor`. Read-only audits use `enable_toolset('verse')` then `run_editor_python`. Confirm `spawn_prop_result` with `get_symbol`. World Settings Editor Cell Snap has no client tool.

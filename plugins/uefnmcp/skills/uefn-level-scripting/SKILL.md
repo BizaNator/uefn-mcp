@@ -23,4 +23,6 @@ Scripted dialogue trees stay the Conversation device section of this skill. LLM 
 
 **Known issue (FORT-1190867, Unconfirmed):** in 43.00 the World Outliner can drop actors to the root folder with no error. CLIENT `snapshot_outliner_folders` / `restore_outliner_folders` (scene; `dryRun` defaults true; one undo; does not create, delete, or save). Full guidance is the hosted outliner folder-loss guidance via `get_skill('uefn-level-scripting')` and `get_skill('uefn-editor-production-pitfalls')` (alias `outliner-folders`).
 
+**Verse-only push (FORT-1196365, 43.00/43.10):** `push_verse_changes` returns `leaked_objects: true` when the editor log for that push says `Pushing Verse-only changes leaked objects...`. Relaunch the session or do a full Push Changes. Not a failed push. Details: `get_skill('uefn-verse-pitfalls')`.
+
 **43.10:** Day Sequence device Verse API (`Enable`, `Disable`, `IsEnabled`, `FadeIn`, `FadeOut`, and the day/night, sky, fog, and sunlight fields) is `get_skill('uefn-day-sequence')` (alias `day-sequence`), child of `get_skill('uefn-level-scripting')`. Confirm names with `search_digest` / `get_symbol`.

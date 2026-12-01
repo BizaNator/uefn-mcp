@@ -1,9 +1,20 @@
 // Copyright (c) 2026 Biloxi Studios Inc. Licensed under the MIT License.
 //
-// Read-only 43.10 warnings. They never block publish, launch, or preflight ok.
+// Read-only warnings. They never block publish, launch, or preflight ok.
 // Enable Control Rigs in Verse may fail to launch. Experimental Perception and
 // Loot Pool APIs cannot publish yet. Modifier-stack leftovers get the same
-// non-blocking hint as the Verse error parser.
+// non-blocking hint as the Verse error parser. UEFN 43.11 Creator Portal can
+// report "Experimental editor setting(s)" when every Experimental Access
+// option is off; that note is attached to each .uefnproject and does not
+// change ok.
+//
+// FORT-1204794 (Unconfirmed, UEFN 43.12) is not scanned. An array literal of
+// two subclasses that share a base and an interface infers []comparable or
+// []any at the use site (error 3509). The elements are values, not
+// constructors, and a class-header match cannot resolve imported interfaces
+// or engine calls such as AddComponents without Verse type resolution. A
+// heuristic would also flag arrays that compile. Pointer:
+// get_skill('uefn-verse-pitfalls').
 
 import { readdir, readFile, lstat } from 'node:fs/promises';
 import { join, relative, sep } from 'node:path';
@@ -63,6 +74,11 @@ export function controlRigVerseInText(text) {
 function warning(id, message, file, skill) {
   return { id, severity: 'warning', blocks: false, file, message, skill };
 }
+
+export const PORTAL_EXPERIMENTAL_EDITOR_SETTINGS_ID = 'experimental_editor_settings_portal_43_11';
+
+export const PORTAL_EXPERIMENTAL_EDITOR_SETTINGS_MESSAGE =
+  'UEFN 43.11: Creator Portal can block publish with "Experimental editor setting(s)" even when every Experimental Access option is off. The check does not name a setting. Warning only; it does not change ok. Leave Experimental Access options unchanged. Details: get_skill(\'uefn-creator-publishing\') and get_skill(\'uefn-epic-update-troubleshooting\').';
 
 export function warningsInVerse(source, file) {
   const text = stripVerseNoise(source);
@@ -156,6 +172,14 @@ async function walk(root, dir, state) {
           'uefn-epic-update-troubleshooting',
         ));
       }
+    }
+    if (lower.endsWith('.uefnproject')) {
+      state.warnings.push(warning(
+        PORTAL_EXPERIMENTAL_EDITOR_SETTINGS_ID,
+        PORTAL_EXPERIMENTAL_EDITOR_SETTINGS_MESSAGE,
+        rel,
+        'uefn-creator-publishing',
+      ));
     }
     if (verse) state.warnings.push(...warningsInVerse(text, rel));
   }

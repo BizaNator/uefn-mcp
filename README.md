@@ -43,6 +43,7 @@ Every MCP tool, skill, and `client/` script is classified here. **CLIENT** stays
 |------|------|--------|
 | `get_verse_errors` | CLIENT | Newest editor-log Verse compile errors |
 | `get_build_status` | CLIENT | Pass/fail + counts |
+| `parse_editor_crash` | CLIENT | Newest UEFN crash folder or editor log under the island `Saved` directory and the editor `Saved` directory. Reports `EXCEPTION_ACCESS_VIOLATION`, the callstack, and whether it was around `VerseToolset.BuildAll` (FORT-1205554, Unconfirmed). A match includes an autonomous recovery: `save_editor` if the editor is still up, `dev_app` stop Fortnite, `launch_editor` relaunch, then `compile_project`. The agent performs it and never asks or tells the user. Details: `get_skill('epic-valkyrie-mcp')`. |
 | `watch_build` | CLIENT | Tail until next compile finishes |
 | `get_runtime_errors` | CLIENT | LogVerse from editor + Fortnite client |
 | `get_session_diagnostics` | CLIENT | Multi-source playtest triage (Verse, UEFNValidation, session tracker, crashes, disconnects, hitches + stale/age per source; Launch Session `candidate_handler_too_many_staged_files` reported with its cause and the current .verse count) |
@@ -103,7 +104,7 @@ Create/spawn gap (forum [2743365](https://forums.unrealengine.com/t/unreal-mcp-f
 | `call_epic_mcp` | CLIENT | Loopback-only relay to Epic's in-editor MCP (`uefn-epic`). Setup configures Epic's server to auto-start on `127.0.0.1:8010/mcp` (Epic's documented default is `http://127.0.0.1:8000/mcp`). `action=list` / `action=call` with `name='call_tool'` and `{toolset_name, tool_name, arguments}`. Runs as part of the authenticated LAN session (no unauthenticated path). Offline names and schemas without the editor: `get_epic_tool_catalog`. Before execute, `action=list`. |
 | `get_epic_tool_catalog` | CLIENT | Core, offline read-only discovery. Search/paginate **826 exact Epic tools in 56 toolsets** observed on 43.00 CL59596594, including 25 profiling and 279 cinematics tools. `include_schemas=true` returns native input/output schemas, unmodified `access_mode` annotations and split `call_tool` descriptors. `access_mode` is not a permission or safety verdict; a Get/List name can still be `execute`. No editor calls or execution. The snapshot is not current availability or runtime proof — use `call_epic_mcp` `action=list` before execute. Complete [JSON catalog](data/epic-mcp/catalog.json), [Markdown inventory](docs/EPIC-TOOL-CATALOG.md), retained raw receipts and generator `node scripts/build-epic-tool-catalog.mjs`. The hosted and live native wrappers, automatic authoring, and playtest suite are documented in [Playtests](docs/JEV-PLAYTEST-SUITE.md). |
 | `call_unreal_mcp` | CLIENT | Same loopback-only relay for Epic's **Unreal Engine 5.8+** editor MCP (Unreal MCP plugin, server `unreal-mcp`), for PCs that run Unreal Editor next to UEFN. Default `http://127.0.0.1:8011/mcp` (Epic's default is `8000`; `8010` is UEFN's). Override with `UEFN_UNREAL_MCP_URL` or `UEFN_UNREAL_PROJECT_PATH` (reads the UE project's `.mcp.json` `unreal-mcp`, then Editor Preferences INI). Opt-in setup: `client\setup.ps1 -UnrealProjectPath <dir>` or `node scripts/configure-unreal-mcp.mjs --project <dir>`. Core; same LAN auth. Playbook: `get_skill('epic-unreal-mcp')`. |
-| `discover_editor_capabilities` `project_preflight` `triage_project` | CLIENT / HOSTED ranking | **Core** discovery/preflight; **playtest** triage. Fresh installed Epic catalog and identity-bound schema cache; bounded Git/P4/hash/receipt preflight; optional evidence-based cause ranking without repair. `project_preflight` also warns (does not block) on 43.10 experimental Enable Control Rigs in Verse, Perception, and Loot Pool. [Contracts](docs/EPIC-CAPABILITIES.md). |
+| `discover_editor_capabilities` `project_preflight` `triage_project` | CLIENT / HOSTED ranking | **Core** discovery/preflight; **playtest** triage. Fresh installed Epic catalog and identity-bound schema cache; bounded Git/P4/hash/receipt preflight; optional evidence-based cause ranking without repair. `project_preflight` also warns (does not block) on 43.10 experimental Enable Control Rigs in Verse, Perception, and Loot Pool, and adds a warning-only UEFN 43.11 note that Creator Portal can block publish with "Experimental editor setting(s)" even when every Experimental Access option is off. Leave those options unchanged. Details: `get_skill('uefn-creator-publishing')`. [Contracts](docs/EPIC-CAPABILITIES.md). |
 | `placement_probe` `review_placement` | CLIENT / HOSTED visual review | **playtest** toolset. Read-only actor/component facts and explicit native line/support/capsule traces; combined visual review keeps navigation/runtime `NOT_WITNESSED`. |
 | `list_playtest_sources` `capture_playtest_frame` `review_scene` | CLIENT / HOSTED review | **playtest** toolset. Scoped windows and configured frame-file/USB/NDI/stream sources; named references and typed visual checks. External sources have no input mapping. |
 | `list_playtest_scenarios` `playtest` `playtest_status` `stop_playtest` `upload_playtest_evidence` | CLIENT / HOSTED evidence | **playtest** toolset. Bounded asynchronous observe/control loop, private run evidence and reports. Control requires bridge v4's `window_input` capability; each input rechecks the exact foreground window and capture age. [Runnable examples](docs/JEV-PLAYTEST-SUITE.md). |
@@ -121,7 +122,7 @@ Computer-Use (`cu_*`) stays **CLIENT-only** — hosted MCP cannot drive a Window
 | `skills/uefn-mcp-setup` | CLIENT (local) | Install / Connect / doctor; [Fortnite / UEFN update recovery](docs/UEFN-EPIC-UPDATE-RECOVERY.md). Scripts under `skills/uefn-mcp-setup/scripts/`. |
 | `skills/uefn-digest-search` | CLIENT (local) | Local Fortnite/Verse/UnrealEngine/Assets SQLite + SQL. Hosted vector via `search_hosted_kb`. |
 | `skills/uefn-extend-tools` | CLIENT (local) | How to add a CLIENT `server.tool` without shipping hosted skills. |
-| `skills/uefn-ui-native-authoring` | CLIENT (local) | Native WBP saved-contract checks and offline conversion-pin receipt audit. Original client field notes; hosted `UI` remains the broader playbook. |
+| `skills/uefn-ui-native-authoring` | CLIENT (local) | Native WBP saved-contract checks and offline conversion-pin receipt audit. Original client field notes; hosted `UI` remains the broader playbook. Widget Blueprints and Verse fields: `get_skill('uefn-umg-ui')`. |
 | `skills/scene-graph-author` | CLIENT (local) | Scene Graph entity + prefab authoring from a spec (`author_scene_graph_entities`): schema, texture wrappers, the message-field limit, per-instance material overrides (plain JSON only; no material-asset serializer), failure modes. Hosted pointers: `get_skill('uefn-scene-building')`, `get_skill('uefn-materials')`, `get_skill('uefn-vcol-items')`. |
 | `skills/uefn-editor-settings` | CLIENT (local) | Typed editor preferences (`editor_settings_*`): three values (engine default, live, persisted), preview / apply / restore, closed-editor INI patch, live apply not persisted, caveats for autosave and save on launch. |
 
@@ -129,18 +130,18 @@ Computer-Use (`cu_*`) stays **CLIENT-only** — hosted MCP cannot drive a Window
 
 | Skill | Side | Hosted id |
 |-------|------|-----------|
-| `skills/epic-valkyrie-mcp` | HOSTED stub | `epic-valkyrie-mcp` (42.30 Verse event fields to UMG; dialogs no longer stall) |
+| `skills/epic-valkyrie-mcp` | HOSTED stub | `epic-valkyrie-mcp` (42.30 Verse event fields to UMG; dialogs no longer stall). FORT-1205554 (Unconfirmed, 43.12): `parse_editor_crash` after `VerseToolset.BuildAll` |
 | `skills/uefn-playtesting` | HOSTED stub | `uefn-playtesting` (typed visual checks, scoped runner, streams, private evidence and reports) |
 | `skills/uefn-production-loops` | HOSTED stub | `uefn-production-loops` (PCG, animation, cinematics, profiling, Blender/import and native placement loops using discovered schemas) |
-| `skills/uefn-verse-pitfalls` | HOSTED stub | `uefn-verse-pitfalls` (42.30 ability compile breaks). Cook/size GFS → `uefn-performance-audit` |
+| `skills/uefn-verse-pitfalls` | HOSTED stub | `uefn-verse-pitfalls` (42.30 ability compile breaks). Array literal of two subclasses that share a base and an interface infers `[]comparable` or `[]any` (FORT-1204794, Unconfirmed). No local scan. Cook/size GFS → `uefn-performance-audit` |
 | `skills/uefn-level-scripting` | HOSTED stub | `uefn-level-scripting` (programmatic level edits). Scripted dialogue trees stay here; LLM personas are `uefn-npc-personas`. 43.10 Day Sequence child: `uefn-day-sequence` (alias `day-sequence`) |
 | `skills/uefn-scene-building` | HOSTED stub | `uefn-scene-building` (Scene Graph parent; children `uefn-building`, `uefn-scene-graph-kits`, `uefn-scene-graph-perception`; 42.30 client OnReceive ignored and logged). 43.10 modifier stack stays here |
-| `skills/uefn-scene-building/uefn-scene-graph-kits` | HOSTED stub | `uefn-scene-graph-kits` (kits as entity trees, per-entity materials, keyframed motion, runtime assembly; playbook only) |
+| `skills/uefn-scene-building/uefn-scene-graph-kits` | HOSTED stub | `uefn-scene-graph-kits` (kits as entity trees, per-entity materials, keyframed motion, runtime assembly; playbook only). FORT-1204957 (Needs Triage): `keyframed_movement_component` on a `fort_character` jitters |
 | `skills/uefn-scene-building/uefn-building` | HOSTED stub | `uefn-building` (grid, piece sizes, galleries; playbook only) |
 | `skills/uefn-day-sequence` | HOSTED stub | `uefn-day-sequence` (43.10 Day Sequence device Verse API; alias `day-sequence`; playbook only; child of `uefn-level-scripting`) |
 | `skills/uefn-loot-pools` | HOSTED stub | `uefn-loot-pools` (43.10 experimental Loot Pool API; alias `loot-pool`; cannot publish yet; playbook only; child of `uefn-inventory`) |
 | `skills/uefn-scene-graph-perception` | HOSTED stub | `uefn-scene-graph-perception` (43.10 experimental Scene Graph Perception; cannot publish yet; playbook only; child of `uefn-scene-building`) |
-| `skills/UI` | HOSTED stub | `UI` (hosted `uefn-ui`; 42.30 Marketplace moved to `/UnrealEngine.com/Marketplace`; paid consumable recovery with `uefn-multiplayer-state`). Children: `uefn-in-island-transactions`, `uefn-ui-artist` |
+| `skills/UI` | HOSTED stub | `UI` (hosted `uefn-ui`; 42.30 Marketplace moved to `/UnrealEngine.com/Marketplace`; paid consumable recovery with `uefn-multiplayer-state`). Children: `uefn-in-island-transactions`, `uefn-ui-artist`, `uefn-umg-ui` |
 | `skills/uefn-ui-artist` | HOSTED stub | `uefn-ui-artist` (controller-first menus, HUD, prompts, toasts, overlays; hosted alias `ui-artist`; playbook only; child of `UI`). Saved-contract readback stays `skills/uefn-ui-native-authoring` |
 | `skills/uefn-characters` | HOSTED stub | `uefn-characters` (custom characters and NPCs; hosted aliases `characters`, `uefn-character-artist`, `character-artist`, `custom-characters`; playbook only). Children: `uefn-character-import`, `blender-to-uefn`, `uefn-character-animation`, `uefn-stylized-characters`, `uefn-modular-characters`, `uefn-npc-personas` |
 | `skills/uefn-character-import` | HOSTED stub | `uefn-character-import` (humanoid NPC import: skeleton, scale, facing, character blueprint, NPC definition; aliases `character-import`, `custom-npc`, `npc-import`; playbook only; child of `uefn-characters`) |
@@ -154,10 +155,10 @@ Computer-Use (`cu_*`) stays **CLIENT-only** — hosted MCP cannot drive a Window
 | `skills/uefn-ai-crew-production` | HOSTED stub | `uefn-ai-crew-production` (several agents on one editor and depot; aliases `ai-crew`, `crew-production`; playbook only). Submit stays human-gated |
 | `skills/uefn-tag-driven-gameplay` | HOSTED stub | `uefn-tag-driven-gameplay` (tag-driven Verse gameplay; aliases `tag-driven`, `gameplay-tags`; playbook only). Confirm signatures with `search_digest` |
 | `skills/uefn-scene-graph-props` | HOSTED stub | `uefn-scene-graph-props` (props, signs, posters, and dressing as Scene Graph; aliases `scene-graph-props`, `sg-props`; playbook only). `author_scene_graph_entities` is plain JSON only |
-| `skills/uefn-editor-production-pitfalls` | HOSTED stub | `uefn-editor-production-pitfalls` (editor and session failure index; aliases `editor-pitfalls`, `production-pitfalls`, `outliner-folders`; playbook only). Modals stay `get_editor_dialogs`. World Outliner folder loss (FORT-1190867): CLIENT `snapshot_outliner_folders` / `restore_outliner_folders`. Full guidance is the hosted outliner folder-loss guidance via `get_skill('uefn-level-scripting')` and `get_skill('uefn-editor-production-pitfalls')` |
+| `skills/uefn-editor-production-pitfalls` | HOSTED stub | `uefn-editor-production-pitfalls` (editor and session failure index; aliases `editor-pitfalls`, `production-pitfalls`, `outliner-folders`; playbook only). Modals stay `get_editor_dialogs`. World Outliner folder loss (FORT-1190867): CLIENT `snapshot_outliner_folders` / `restore_outliner_folders`. Full guidance is the hosted outliner folder-loss guidance via `get_skill('uefn-level-scripting')` and `get_skill('uefn-editor-production-pitfalls')`. FORT-1205554: `parse_editor_crash` |
 | `skills/uefn-ai-generated-heads` | HOSTED stub | `uefn-ai-generated-heads` (AI image-to-3D heads for fictional characters; aliases `ai-heads`, `generated-heads`; playbook only). No CLIENT tool |
 | `skills/uefn-in-island-transactions` | HOSTED stub | `uefn-in-island-transactions` (sell for V-Bucks / offer lifecycle; hosted aliases island-purchases, offer-validation, vbucks; playbook only; child of `UI`). Alias `in-island-transactions` (FORT-1181959) stays `uefn-epic-update-troubleshooting` |
-| `skills/uefn-creator-publishing` | HOSTED stub | `uefn-creator-publishing` (publish this island; hosted aliases creator-portal, publish-island, iarc; playbook only; child of `uefn-production-workflow`). Child: `uefn-upload-moderation-gate` |
+| `skills/uefn-creator-publishing` | HOSTED stub | `uefn-creator-publishing` (publish this island; hosted aliases creator-portal, publish-island, iarc; playbook only; child of `uefn-production-workflow`). Child: `uefn-upload-moderation-gate`. UEFN 43.11: "Experimental editor setting(s)" can block publish when every Experimental Access option is off. Warning only. Leave those options unchanged |
 | `skills/uefn-upload-moderation-gate` | HOSTED stub | `uefn-upload-moderation-gate` (pointer; CLIENT `moderation_gate` stays here). Standalone hosted skill, child of `uefn-creator-publishing`; aliases `moderation-gate`, `moderation_gate`, `moderation-gate-log-scan`. The agent syncs the sanctions page in the browser |
 | `skills/uefn-asset-org` | HOSTED stub | `uefn-asset-org` |
 | `skills/uefn-materials` | HOSTED stub | `uefn-materials` |
@@ -167,11 +168,11 @@ Computer-Use (`cu_*`) stays **CLIENT-only** — hosted MCP cannot drive a Window
 | `skills/uefn-custom-weapons` | HOSTED stub | `uefn-custom-weapons` (`held_item_template`; playbook only) |
 | `skills/uefn-verse-naming` | HOSTED stub | `uefn-verse-naming` |
 | `skills/uefn-p4` | HOSTED stub | `uefn-p4` (check-in `0xC000009C` / `0xc0000006` / packstore read is disk health; do not delete `.lore.backup`) |
-| `skills/uefn-lore` | HOSTED stub | `uefn-lore` |
+| `skills/uefn-lore` | HOSTED stub | `uefn-lore`. FORT-1205553 (Unconfirmed, watch-only; aliases `urc-hang`, `revision-control-hang`, `fort-1205553`): Unreal Revision Control is Lore-backed UEFN source control, not Perforce, and can hang on autosave, sync, or check-in. No tool and no fix. Do not disable revision control and do not delete `.lore` or `.urc`. Playbook: `get_skill('uefn-lore')` |
 | `skills/uefn-concept-mode` | HOSTED stub | `uefn-concept-mode` |
 | `skills/uefn-multiplayer-state` | HOSTED stub | `uefn-multiplayer-state` (paid consumable recovery with `UI` / hosted `uefn-ui`: no receipt, idempotency key, or atomic API) |
 | `skills/uefn-welcome` | HOSTED stub | `uefn-welcome` (first-run ask-once welcome) |
-| `skills/uefn-epic-update-troubleshooting` | HOSTED stub | `uefn-epic-update-troubleshooting` (CLIENT tool: `epic_update_state`; script `Get-EpicUpdateState.ps1`) |
+| `skills/uefn-epic-update-troubleshooting` | HOSTED stub | `uefn-epic-update-troubleshooting` (CLIENT tool: `epic_update_state`; script `Get-EpicUpdateState.ps1`). UEFN 43.11 Creator Portal "Experimental editor setting(s)" false positive. Watch only: Launch Session at 30% with Uploading Assets at 0 bytes (`[Commit-Progress] 0/N bytes` then `[AwaitPushChanges]`, one report). No client tool |
 | `skills/uefn-editor-dialogs` | HOSTED stub | `uefn-editor-dialogs` (CLIENT tools: `get_editor_dialogs`, `dismiss_editor_dialog`; script `editor_dialogs.ps1`) |
 | `skills/verse-dependency-audit` | HOSTED stub | `verse-dependency-audit` (CLIENT `graph` toolset: `verse_graph_*`; local parse, nothing uploaded) |
 | `skills/uefn-progression-quests` | HOSTED stub | `uefn-progression-quests` (Progression API quests, publishable since 43.00) |
@@ -273,7 +274,7 @@ claim that Epic's MCP has no execute-Python capability no longer applies.
 (12 November 2026) is the current editor. It adds the Fab Toolset, the Day
 Sequence device Verse API, insertion-order modifier stacks, and experimental
 Perception and Loot Pool APIs. Islands with experimental Enable Control Rigs
-in Verse may fail to launch. Exact Fab tool names come from `call_epic_mcp`
+in Verse may fail to launch. UEFN 43.11: Creator Portal can block publish with "Experimental editor setting(s)" even when every Experimental Access option is off. Warning only. Leave those options unchanged. Details: `get_skill('uefn-creator-publishing')` and `get_skill('uefn-epic-update-troubleshooting')`. An array literal of two subclasses that share a base and the same interface infers `[]comparable` or `[]any` (FORT-1204794, Unconfirmed). No local scan. Details: `get_skill('uefn-verse-pitfalls')`. Exact Fab tool names come from `call_epic_mcp`
 `action=list`. The bundled catalog below remains the 43.00 snapshot.
 
 Use `discover_editor_capabilities` to read the installed server's instructions,
@@ -675,7 +676,7 @@ uefn-mcp/
     scene-graph-author/       # local — author_scene_graph_entities spec / message limit / material override gap
     uefn-editor-settings/     # local — editor_settings_* (registry, preview/apply/restore, INI patch rules)
     epic-valkyrie-mcp/        # hosted stub — get_skill('epic-valkyrie-mcp'); 42.30 Verse event fields to UMG
-    uefn-verse-pitfalls/      # hosted stub — 42.30 ability compile breaks
+    uefn-verse-pitfalls/      # hosted stub — 42.30 ability compile breaks; FORT-1204794 array literal inference (no local scan)
     uefn-level-scripting/     # hosted stub — 43.10 Day Sequence child uefn-day-sequence (alias day-sequence)
     uefn-day-sequence/        # hosted stub — get_skill('uefn-day-sequence'); alias day-sequence; child of uefn-level-scripting
     uefn-scene-building/      # hosted stub — get_skill('uefn-scene-building'); children uefn-building, uefn-scene-graph-kits, uefn-scene-graph-perception; 42.30 client OnReceive ignored and logged
@@ -697,7 +698,7 @@ uefn-mcp/
     uefn-editor-production-pitfalls/ # hosted stub — get_skill('uefn-editor-production-pitfalls'); modals stay get_editor_dialogs
     uefn-ai-generated-heads/  # hosted stub — get_skill('uefn-ai-generated-heads'); aliases ai-heads, generated-heads
     uefn-in-island-transactions/  # hosted stub — get_skill('uefn-in-island-transactions'); child of UI
-    uefn-creator-publishing/  # hosted stub — get_skill('uefn-creator-publishing'); child of uefn-production-workflow; child skill uefn-upload-moderation-gate
+    uefn-creator-publishing/  # hosted stub — get_skill('uefn-creator-publishing'); child of uefn-production-workflow; child skill uefn-upload-moderation-gate; 43.11 Experimental editor setting(s) false positive
     uefn-upload-moderation-gate/ # hosted stub — get_skill('uefn-upload-moderation-gate'); standalone; child of uefn-creator-publishing; aliases moderation-gate, moderation_gate, moderation-gate-log-scan
     uefn-asset-org/           # hosted stub — get_skill('uefn-asset-org')
     uefn-materials/           # hosted stub — get_skill('uefn-materials')
