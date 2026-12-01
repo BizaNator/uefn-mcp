@@ -167,8 +167,8 @@ Computer-Use (`cu_*`) stays **CLIENT-only** — hosted MCP cannot drive a Window
 | `skills/uefn-inventory` | HOSTED stub | `uefn-inventory` (42.30 client OnReceive ignored and logged; playbook only). 43.10 Loot Pool child: `uefn-loot-pools` (alias `loot-pool`) |
 | `skills/uefn-custom-weapons` | HOSTED stub | `uefn-custom-weapons` (`held_item_template`; playbook only) |
 | `skills/uefn-verse-naming` | HOSTED stub | `uefn-verse-naming` |
-| `skills/uefn-p4` | HOSTED stub | `uefn-p4` (check-in `0xC000009C` / `0xc0000006` / packstore read is disk health; do not delete `.lore.backup`). FORT-1205553 (Unconfirmed, watch-only): Revision Control can hang 10–20 minutes on autosave, sync, or check-in |
-| `skills/uefn-lore` | HOSTED stub | `uefn-lore` |
+| `skills/uefn-p4` | HOSTED stub | `uefn-p4` (check-in `0xC000009C` / `0xc0000006` / packstore read is disk health; do not delete `.lore.backup`) |
+| `skills/uefn-lore` | HOSTED stub | `uefn-lore`. FORT-1205553 (Unconfirmed, watch-only; alias `urc-hang`): Unreal Revision Control is Lore-backed UEFN source control, not Perforce, and can hang on autosave, sync, or check-in. No tool and no fix. Do not disable revision control and do not delete `.lore` or `.urc`. Playbook: `get_skill('uefn-lore')` |
 | `skills/uefn-concept-mode` | HOSTED stub | `uefn-concept-mode` |
 | `skills/uefn-multiplayer-state` | HOSTED stub | `uefn-multiplayer-state` (paid consumable recovery with `UI` / hosted `uefn-ui`: no receipt, idempotency key, or atomic API) |
 | `skills/uefn-welcome` | HOSTED stub | `uefn-welcome` (first-run ask-once welcome) |

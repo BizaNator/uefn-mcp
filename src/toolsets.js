@@ -342,7 +342,7 @@ export const TOOLSETS = Object.freeze([
     id: 'p4',
     title: 'Perforce (read-only)',
     when_to_use:
-      "Depot path, opened files, where, sync preview, status. Submit stays human-gated. Playbook: get_skill(uefn-p4). A Revision Control hang of 10-20 minutes on autosave, sync, or check-in (FORT-1205553, Unconfirmed) is watch-only: leave it running. Several agents on one editor or depot: get_skill('uefn-ai-crew-production').",
+      "Depot path, opened files, where, sync preview, status. Submit stays human-gated. Playbook: get_skill(uefn-p4). Unreal Revision Control is Lore-backed UEFN source control, not Perforce. A hang on autosave, sync, or check-in (FORT-1205553, Unconfirmed, watch-only; alias urc-hang) has no tool and no fix: leave it running, do not disable revision control, and do not delete .lore or .urc. Playbook: get_skill('uefn-lore'). Several agents on one editor or depot: get_skill('uefn-ai-crew-production').",
     tools: ['p4'],
     already_in_core: [],
     hosted_skills: ['uefn-p4', 'uefn-ai-crew-production'],
