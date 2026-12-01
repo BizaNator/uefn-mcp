@@ -1101,7 +1101,9 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
     assert.match(read('src/toolsets.js'), /blender-to-uefn/);
     assert.match(read('src/toolsets.js'), /uefn-in-island-transactions/);
     assert.match(read('src/toolsets.js'), /get_skill\('uefn-creator-publishing'\)/);
-    assert.doesNotMatch(read('src/error-parser.js'), /uefn-in-island-transactions|uefn-ui-artist|uefn-creator-publishing|uefn-characters|uefn-character-import|blender-to-uefn|uefn-character-animation|uefn-stylized-characters|uefn-modular-characters|uefn-npc-personas|uefn-scene-graph-vehicles|uefn-geometry-bake-and-prune|uefn-ai-crew-production|uefn-tag-driven-gameplay|uefn-scene-graph-props|uefn-editor-production-pitfalls|uefn-ai-generated-heads/);
+    assert.doesNotMatch(read('src/error-parser.js'), /uefn-in-island-transactions|uefn-ui-artist|uefn-characters|uefn-character-import|blender-to-uefn|uefn-character-animation|uefn-stylized-characters|uefn-modular-characters|uefn-npc-personas|uefn-scene-graph-vehicles|uefn-geometry-bake-and-prune|uefn-ai-crew-production|uefn-tag-driven-gameplay|uefn-scene-graph-props|uefn-editor-production-pitfalls|uefn-ai-generated-heads/);
+    const parser = read('src/error-parser.js');
+    assert.equal((parser.match(/uefn-creator-publishing/g) || []).length, 2);
     assert.doesNotMatch(serverJs, /server\.tool\(\s*'[^']*ui-artist'/);
     assert.doesNotMatch(serverJs, /server\.tool\(\s*'[^']*character/);
     assert.doesNotMatch(serverJs, /server\.tool\(\s*'[^']*persona/);
