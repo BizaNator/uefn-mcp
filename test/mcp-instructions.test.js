@@ -1113,6 +1113,44 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
     assert.doesNotMatch(serverJs, /server\.tool\(\s*'offer_/);
   });
 
+  it('points Linux server cook failures (FORT-1201205) at the hosted publishing skill', () => {
+    const files = [
+      'skills/uefn-creator-publishing/SKILL.md',
+      'plugins/uefnmcp/skills/uefn-creator-publishing/SKILL.md',
+      'AGENTS.md',
+      'CLAUDE.md',
+      'src/server.js',
+      'src/toolsets.js',
+      'scripts/print-mcp-config.mjs',
+    ];
+    assert.equal(
+      read('skills/uefn-creator-publishing/SKILL.md'),
+      read('plugins/uefnmcp/skills/uefn-creator-publishing/SKILL.md'),
+    );
+    assert.ok(read('skills/uefn-creator-publishing/SKILL.md').split('\n').length < 30);
+    for (const rel of files) {
+      const text = read(rel);
+      const expected = rel === 'src/server.js' ? 2 : 1;
+      assert.equal(text.split('FORT-1201205').length - 1, expected, rel);
+      let from = 0;
+      while (from < text.length) {
+        const at = text.indexOf('Linux server cook failures (Epic FORT-1201205, since 21 Nov 2026)', from);
+        if (at < 0) break;
+        const hit = text.slice(at, at + 520);
+        assert.match(hit, /cook\.timeout \/ cookplugin\.cookfailure \/ versebuildscripterror on linux-server-vm/, rel);
+        assert.match(hit, /ServerReadyForClientsTimeout \/ FailedToBuildManifestServer/, rel);
+        assert.match(hit, /Content Download Error #2/, rel);
+        assert.match(hit, /while client cooks and edit sessions work/, rel);
+        assert.match(hit, /likely Epic server-side problem/, rel);
+        assert.match(hit, /don\\?'t edit Verse or re-push repeatedly/, rel);
+        assert.match(hit, /get_skill\(\\?'uefn-creator-publishing\\?'\)/, rel);
+        assert.doesNotMatch(hit, /ask the user|tell the user|wait for the user/i, rel);
+        assert.doesNotMatch(hit, /[A-Za-z]:\\|GameDev|CityOfBrains/, rel);
+        from = at + 1;
+      }
+    }
+  });
+
   it('audio skills are hierarchical hosted pointers; preset repair stays an editor script', () => {
     const pointers = [
       ['skills/uefn-audio/SKILL.md', 'uefn-audio'],
