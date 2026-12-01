@@ -23,6 +23,8 @@
    10. Fortnite_Studio launcher components (FORT-1152398). Read-only. Missing
        launcher files are info, not a fault. Playbook:
        get_skill('fortnite-studio-components')
+   11. free physical RAM under 8 GB. Warning only. Private Version creation
+       may hang at 0%. Does not fail doctor.
 
   Checks 4 and 5 verify port OWNERSHIP BY PID, not merely that something answers.
   A port answering from the wrong process is exactly the class of false-green that
@@ -629,6 +631,48 @@ if ($ProjectPath) {
   Note 'v43.10' 'no project path; experimental scan skipped.'
 }
 # END v43.10-experimental
+
+# ---------------------------------------------------------------------------
+# BEGIN low-free-ram
+# Read-only. Free physical RAM under 8 GB: Private Version creation may hang
+# at 0% with no UEFN warning. Warning only. Does not fail doctor.
+# ---------------------------------------------------------------------------
+$ramScript = Join-Path (Split-Path -Parent $PSScriptRoot) 'src\low-free-ram.js'
+$ramNode = Get-Command node -ErrorAction SilentlyContinue
+if ((Test-Path -LiteralPath $ramScript) -and $ramNode) {
+  $prevEAP = $ErrorActionPreference
+  $ErrorActionPreference = 'Continue'
+  $ramRaw = $null
+  try {
+    $ramRaw = & node $ramScript --json 2>$null
+  } catch {
+    $ramRaw = $null
+  } finally {
+    $ErrorActionPreference = $prevEAP
+  }
+  $ram = $null
+  if ($ramRaw) {
+    try { $ram = ($ramRaw | Out-String).Trim() | ConvertFrom-Json } catch { $ram = $null }
+  }
+  if (-not $ram) {
+    Note 'low-free-ram' 'free-memory check did not return a result; skipped.'
+  } elseif ($ram.skipped) {
+    Note 'low-free-ram' 'free physical RAM could not be read; skipped.'
+  } else {
+    $ramWarnings = @()
+    if ($ram.warnings) { $ramWarnings = @($ram.warnings) }
+    if ($ramWarnings.Count -eq 0) {
+      Pass 'low-free-ram' 'free physical RAM is at least 8 GB'
+    } else {
+      foreach ($ramWarning in $ramWarnings) {
+        Caution 'low-free-ram' ([string]$ramWarning.message)
+      }
+    }
+  }
+} else {
+  Note 'low-free-ram' 'free-memory check skipped (node or script missing).'
+}
+# END low-free-ram
 
 # ---------------------------------------------------------------------------
 # CANARY -- the only authoritative check

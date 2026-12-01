@@ -37,6 +37,7 @@ import { homedir, hostname } from 'node:os';
 import path from 'node:path';
 import { stripPythonLiterals } from './python-scripting.js';
 import { listStagedModules, pickStagedModule, projectContentRoots } from './verse-file-budget.js';
+import { lowFreeRamPreflight } from './low-free-ram.js';
 
 export const SANCTIONS_PAGE = 'https://safety.epicgames.com/sanctions-and-appeals/my-sanctions-and-appeals';
 export const DEFAULT_MAX_SYNC_AGE_HOURS = 24;
@@ -660,6 +661,7 @@ function blindNote(state) {
 /**
  * The upload guard every uploading tool calls first.
  * Returns { ok:true, note? } or { ok:false, code:'moderation_gate', error }.
+ * A low-free-RAM warning may be attached. It never changes ok.
  */
 const OPT_OUT = new Set(['0', 'false', 'off', 'no']);
 export const OPT_OUT_LOG = '[moderation_gate] DISABLED by UEFN_MODERATION_GATE=0; upload not checked against Epic rejections.';
@@ -668,10 +670,24 @@ export function moderationGateOptOut(env = process.env) {
   return OPT_OUT.has(String(env?.UEFN_MODERATION_GATE || '').trim().toLowerCase());
 }
 
-export function guardUpload({ projectPath, env = process.env, now = new Date(), log = (m) => process.stderr.write(m + '\n') } = {}) {
+function withLowFreeRamWarning(result, readFreeRam) {
+  let ram = { warnings: [] };
+  try {
+    ram = lowFreeRamPreflight(readFreeRam ? { readFree: readFreeRam } : {});
+  } catch {
+    ram = { warnings: [] };
+  }
+  if (!ram.warnings.length) return result;
+  const next = { ...result, warnings: [...(result.warnings || []), ...ram.warnings] };
+  if (next.ok) next.note = [next.note, ram.warnings[0].message].filter(Boolean).join(' ');
+  return next;
+}
+
+export function guardUpload({ projectPath, env = process.env, now = new Date(), log = (m) => process.stderr.write(m + '\n'), readFreeRam } = {}) {
+  const finish = (result) => withLowFreeRamWarning(result, readFreeRam);
   if (moderationGateOptOut(env)) {
     log(OPT_OUT_LOG);
-    return { ok: true, note: 'moderation gate disabled (UEFN_MODERATION_GATE=0)' };
+    return finish({ ok: true, note: 'moderation gate disabled (UEFN_MODERATION_GATE=0)' });
   }
   const mode = String(env.UEFN_MODERATION_GATE || '').trim().toLowerCase();
   const loc = ledgerLocation({ projectPath, env });
@@ -684,7 +700,7 @@ export function guardUpload({ projectPath, env = process.env, now = new Date(), 
   if (!loc.file || !existsSync(loc.file)) {
     stamp(undefined);
     reasons = [...logReasons(scan.state, {}), ...uploadReasons(scan.state, {}, { island: loc.island, env })];
-    if (!reasons.length && mode !== 'strict') return notes.length ? { ok: true, note: notes.join(' ') } : { ok: true };
+    if (!reasons.length && mode !== 'strict') return finish(notes.length ? { ok: true, note: notes.join(' ') } : { ok: true });
     if (mode === 'strict') reasons.push(`No moderation ledger${loc.file ? ` at ${loc.file}` : ' (set UEFN_PROJECT_PATH)'} and UEFN_MODERATION_GATE=strict. The island owner reads ${SANCTIONS_PAGE} and runs moderation_gate action=sync before uploading.`);
   } else {
     try {
@@ -699,16 +715,16 @@ export function guardUpload({ projectPath, env = process.env, now = new Date(), 
       reasons = [`The moderation ledger at ${loc.file} could not be read (${err.message}).`];
     }
   }
-  if (!reasons.length) return notes.length ? { ok: true, note: notes.join(' ') } : { ok: true };
+  if (!reasons.length) return finish(notes.length ? { ok: true, note: notes.join(' ') } : { ok: true });
   const fromLog = logReasons(scan.state, {}).length > 0;
   if (scan.alert) notes.unshift(scan.alert.sent ? 'The team was alerted (UEFN_MODERATION_NOTIFY_CMD).' : scan.alert.note);
-  return {
+  return finish({
     ok: false,
     code: 'moderation_gate',
     error: (fromLog ? `${STOP_TEXT} ` : '') + 'Upload blocked by moderation_gate. Each upload that still contains an asset Epic rejected logs another sanction, and repeated sanctions can suspend publishing even for an unpublished project. ' + reasons.join(' ') + (notes.length ? ' ' + notes.join(' ') : ''),
     reasons,
     ...(scan.alert ? { alert: scan.alert } : {}),
-  };
+  });
 }
 
 // Exact editor / SessionToolset commands that send the project to Epic.
@@ -862,13 +878,13 @@ export function blockedResult(guard, tool) {
 }
 
 /** The moderation_gate tool body. */
-export async function moderationGate({ action, projectPath, page_text, page_path, module, asset, note, renamed_to, rejected_md5, drop_digest, hash, env = process.env, now = new Date(), log = (m) => process.stderr.write(m + '\n') } = {}) {
+export async function moderationGate({ action, projectPath, page_text, page_path, module, asset, note, renamed_to, rejected_md5, drop_digest, hash, env = process.env, now = new Date(), log = (m) => process.stderr.write(m + '\n'), readFreeRam } = {}) {
   const loc = ledgerLocation({ projectPath, env });
   const ledgerFile = loc.file;
   const where = { ledger: ledgerFile || null, ledger_source: loc.source };
   if (action === 'check' && moderationGateOptOut(env)) {
-    const guard = guardUpload({ projectPath, env, now, log });
-    return { ok: true, verdict: 'PASS', disabled: true, ...where, adopted: Boolean(ledgerFile && existsSync(ledgerFile)), note: guard.note };
+    const guard = guardUpload({ projectPath, env, now, log, readFreeRam });
+    return { ok: true, verdict: 'PASS', disabled: true, ...where, adopted: Boolean(ledgerFile && existsSync(ledgerFile)), note: guard.note, ...(guard.warnings?.length ? { warnings: guard.warnings } : {}) };
   }
   if (action === 'scan_logs' || action === 'ack_log') {
     const scan = runLogScan({ env, now, island: loc.island });
@@ -887,10 +903,11 @@ export async function moderationGate({ action, projectPath, page_text, page_path
   if (!ledgerFile) return { ok: false, error: 'No project. Pass projectPath (island folder or .uefnproject) or set UEFN_PROJECT_PATH.' };
   const exists = existsSync(ledgerFile);
   if (action === 'check') {
-    const guard = guardUpload({ projectPath, env, now, log: () => {} });
-    if (!exists && guard.ok) return { ok: true, verdict: 'PASS', ...where, adopted: false, note: guard.note };
+    const guard = guardUpload({ projectPath, env, now, log: () => {}, readFreeRam });
+    const ram = guard.warnings?.length ? { warnings: guard.warnings } : {};
+    if (!exists && guard.ok) return { ok: true, verdict: 'PASS', ...where, adopted: false, note: guard.note, ...ram };
     const reasons = guard.ok ? [] : guard.reasons;
-    return { ok: !reasons.length, verdict: reasons.length ? 'BLOCK' : 'PASS', ...where, reasons, ...(guard.note ? { note: guard.note } : {}) };
+    return { ok: !reasons.length, verdict: reasons.length ? 'BLOCK' : 'PASS', ...where, reasons, ...(guard.note ? { note: guard.note } : {}), ...ram };
   }
   if (action === 'status') {
     if (!exists) return { ok: true, ...where, adopted: false };

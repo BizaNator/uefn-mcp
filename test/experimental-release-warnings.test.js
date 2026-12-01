@@ -43,6 +43,7 @@ describe('43.10 experimental release warnings', () => {
       await writeFile(join(dir, 'Content', 'main.verse'), 'hello');
       const result = await projectPreflight({ projectPath: dir, files: ['Content/main.verse'] }, {
         runCommand: async () => { throw new Error('unavailable'); },
+        readFreeRam: () => 16 * 1024 * 1024 * 1024,
       });
       assert.equal(result.ok, true);
       assert.equal(result.experimentalRelease.blocks, false);
