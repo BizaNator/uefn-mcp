@@ -78,7 +78,7 @@ describe('parse_editor_crash fixtures', () => {
   it('matches EXCEPTION_ACCESS_VIOLATION during VerseToolset.BuildAll and returns autonomous recovery', () => {
     const saved = join(root, 'during', 'Saved');
     const log = join(saved, 'Logs', 'UnrealEditorFortnite.log');
-    writeAt(log, readme('buildall-during.log'), T0 + 2_000);
+    writeAt(log, readme('buildall-during.txt'), T0 + 2_000);
     const result = scan(saved, join(root, 'during-editor-missing'));
     assert.equal(result.ok, true);
     assert.equal(result.verdict, 'fort_1205554');
@@ -114,7 +114,7 @@ describe('parse_editor_crash fixtures', () => {
 
   it('matches a crash about 15 seconds after a successful BuildAll', () => {
     const saved = join(root, 'after', 'Saved');
-    writeAt(join(saved, 'Logs', 'UnrealEditorFortnite.log'), readme('buildall-after-success.log'), T0 + 15_000);
+    writeAt(join(saved, 'Logs', 'UnrealEditorFortnite.log'), readme('buildall-after-success.txt'), T0 + 15_000);
     const result = scan(saved, join(root, 'after-editor-missing'));
     assert.equal(result.verdict, 'fort_1205554');
     assert.equal(result.aroundBuildAll, true);
@@ -125,7 +125,7 @@ describe('parse_editor_crash fixtures', () => {
 
   it('does not treat a BuildAll from outside the window as this signature', () => {
     const saved = join(root, 'early', 'Saved');
-    writeAt(join(saved, 'Logs', 'UnrealEditorFortnite.log'), readme('buildall-too-early.log'), T0);
+    writeAt(join(saved, 'Logs', 'UnrealEditorFortnite.log'), readme('buildall-too-early.txt'), T0);
     const result = scan(saved, join(root, 'early-editor-missing'));
     assert.equal(result.verdict, 'access_violation');
     assert.equal(result.aroundBuildAll, false);
@@ -145,8 +145,8 @@ describe('parse_editor_crash fixtures', () => {
     writeAt(join(newer, 'CrashContext.runtime-xml'), readme('CrashContext.runtime-xml'), T0 + 15_000);
     writeAt(join(newer, 'UEMinidump.dmp'), Buffer.from([0x4d, 0x5a, 0x00, 0x01]), T0 + 15_000);
     touchDir(newer, T0 + 15_000);
-    writeAt(join(editorSaved, 'Logs', 'UnrealEditorFortnite.log'), readme('editor-log-buildall.log'), T0 + 15_000);
-    writeAt(join(projectSaved, 'Logs', 'UnrealEditorFortnite_2.log'), readme('clean.log'), T0 - 3_600_000);
+    writeAt(join(editorSaved, 'Logs', 'UnrealEditorFortnite.log'), readme('editor-log-buildall.txt'), T0 + 15_000);
+    writeAt(join(projectSaved, 'Logs', 'UnrealEditorFortnite_2.log'), readme('clean.txt'), T0 - 3_600_000);
 
     const result = scan(projectSaved, editorSaved);
     assert.equal(dumpReads.length, 0);
@@ -172,7 +172,7 @@ describe('parse_editor_crash fixtures', () => {
     const now = T0 + 3 * 3_600_000;
     writeAt(join(folder, 'CrashContext.runtime-xml'), readme('CrashContext.runtime-xml'), now);
     touchDir(folder, now);
-    writeAt(join(saved, 'Logs', 'UnrealEditorFortnite.log'), readme('editor-log-buildall.log'), now);
+    writeAt(join(saved, 'Logs', 'UnrealEditorFortnite.log'), readme('editor-log-buildall.txt'), now);
     const result = scan(saved, join(root, 'unrelated-editor-missing'));
     assert.equal(result.verdict, 'access_violation');
     assert.equal(result.aroundBuildAll, false);
@@ -181,7 +181,7 @@ describe('parse_editor_crash fixtures', () => {
 
   it('reports no_matching_crash when the newest log is clean', () => {
     const saved = join(root, 'clean', 'Saved');
-    writeAt(join(saved, 'Logs', 'UnrealEditorFortnite.log'), readme('clean.log'), T0);
+    writeAt(join(saved, 'Logs', 'UnrealEditorFortnite.log'), readme('clean.txt'), T0);
     const result = scan(saved, join(root, 'clean-editor-missing'));
     assert.equal(result.verdict, 'no_matching_crash');
     assert.equal(result.exception, null);
