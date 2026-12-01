@@ -19,6 +19,7 @@
 import { readdir, readFile, lstat } from 'node:fs/promises';
 import { join, relative, sep } from 'node:path';
 import { modifierStackIssueFromLine, MODIFIER_STACK_43_HINT, stripVerseNoise } from './modifier-stack-43.js';
+import { lintVerse } from './verse-lint.js';
 import { componentOwnershipIssueFromSource, COMPONENT_OWNERSHIP_HINT } from './component-ownership-43.js';
 import { awaitableEventIssueFromSource, VERSE_AWAITABLE_EVENT_HINT } from './awaitable-event-43.js';
 
@@ -105,6 +106,7 @@ export function warningsInVerse(source, file) {
   if (modifier) {
     out.push(warning('modifier_stack_43_10', MODIFIER_STACK_43_HINT, file, 'uefn-verse-pitfalls'));
   }
+  out.push(...lintVerse(source, file));
   if (componentOwnershipIssueFromSource(text)) {
     out.push(warning('component_ownership_43_10', COMPONENT_OWNERSHIP_HINT, file, 'uefn-scene-building'));
   }

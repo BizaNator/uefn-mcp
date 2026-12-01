@@ -15,4 +15,6 @@ Hosted tools ride on this same stdio process: `call_hosted_mcp` with `tool` `lis
 
 **Verse-only push (FORT-1196365, 43.00/43.10):** `push_verse_changes` reads the editor log for that push. `Pushing Verse-only changes leaked objects...` sets `leaked_objects: true` and stays successful. Relaunch the session or do a full Push Changes. Details: `get_skill('verse-change-workflow')` and `get_skill('uefn-verse-pitfalls')`.
 
+**Scene Graph component push (FORT-1198903, Unconfirmed):** `push_verse_changes` stays successful. When the push changed a component class it sets `stale_components_possible`. Components created before the push keep old code and fail casts and `FindDescendantComponents` until the Fortnite client is closed. Restart the session or close the client before testing those casts. When the changed files are not visible, the same note is on `guidance`. Details: `get_skill('uefn-verse-pitfalls')` and `get_skill('uefn-scene-building')`.
+
 **Array literal inference (FORT-1204794, Unconfirmed, UEFN 43.12):** two subclasses that share a base class and the same interface make `array{A, B}` infer `[]comparable` or `[]any`. A `[]base` annotation does not fix it. Assign the first element to a variable typed as the base, then build the array from that value. No local scan. Details: `get_skill('uefn-verse-pitfalls')`.

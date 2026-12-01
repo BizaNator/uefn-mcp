@@ -606,7 +606,8 @@ if ($ProjectPath) {
       if ($exp.warnings) { $expWarnings = @($exp.warnings) }
       $portalId = 'experimental_editor_settings_portal_43_11'
       $portalWarnings = @($expWarnings | Where-Object { $_.id -eq $portalId })
-      $realWarnings = @($expWarnings | Where-Object { $_.id -ne $portalId })
+      $lintWarnings = @($expWarnings | Where-Object { [string]$_.id -like 'npc_spawner_*' })
+      $realWarnings = @($expWarnings | Where-Object { $_.id -ne $portalId -and ([string]$_.id -notlike 'npc_spawner_*') })
       foreach ($expWarning in $portalWarnings) {
         Note 'v43.10' ([string]$expWarning.message)
       }
@@ -616,6 +617,9 @@ if ($ProjectPath) {
         foreach ($expWarning in $realWarnings) {
           Caution 'v43.10' ([string]$expWarning.message)
         }
+      }
+      foreach ($lintWarning in $lintWarnings) {
+        Caution 'verse-lint' ([string]$lintWarning.message)
       }
     }
   } else {
