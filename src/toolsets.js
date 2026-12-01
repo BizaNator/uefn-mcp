@@ -93,10 +93,11 @@ export const TOOLSETS = Object.freeze([
     id: 'verse',
     title: 'Verse compile extras + editor Python',
     when_to_use:
-      "Compile-error triage, push Verse, list compiled Verse devices, or run_editor_python. Call list_toolsets / enable_toolset before inventing Python. How-to stays hosted-first (uefn-verse-pitfalls, uefn-verse-naming). A Verse-only push that logs \"Pushing Verse-only changes leaked objects...\" (FORT-1196365, 43.00/43.10) sets leaked_objects true and stays successful: relaunch the session or do a full Push Changes. get_skill('uefn-verse-pitfalls'). Tag-driven gameplay: get_skill('uefn-tag-driven-gameplay').",
+      "Compile-error triage, push Verse, list compiled Verse devices, or run_editor_python. Call list_toolsets / enable_toolset before inventing Python. How-to stays hosted-first (uefn-verse-pitfalls, uefn-verse-naming). A Verse-only push that logs \"Pushing Verse-only changes leaked objects...\" (FORT-1196365, 43.00/43.10) sets leaked_objects true and stays successful: relaunch the session or do a full Push Changes. A push that changed a Scene Graph component class sets stale_components_possible and stays successful (FORT-1198903, Unconfirmed): components created before the push keep old code and fail casts and FindDescendantComponents until the Fortnite client is closed. Restart the session or close the client before testing those casts. When the changed files are not visible, the same note is on guidance. NPC Spawner SpawnedEvent can miss an NPC eliminated before spawning finishes (FORT-1198910, Unconfirmed). The verse lint warns when a kill or room-clear count hangs off that event; count eliminations instead. get_skill('uefn-level-scripting'). get_skill('uefn-verse-pitfalls'). An array literal of two subclasses that share a base and the same interface infers []comparable or []any (FORT-1204794, Unconfirmed). Annotating the variable as []base does not fix it. Assign the first element to a variable typed as the base, then build the array from that value. No local scan. get_skill('uefn-verse-pitfalls'). UEFN 43.12 EXCEPTION_ACCESS_VIOLATION during or after VerseToolset.BuildAll (FORT-1205554, Unconfirmed): parse_editor_crash, then perform its recovery without asking or telling the user. Details: get_skill('epic-valkyrie-mcp'). Tag-driven gameplay: get_skill('uefn-tag-driven-gameplay').",
     tools: [
       'get_verse_errors',
       'get_build_status',
+      'parse_editor_crash',
       'watch_build',
       'push_verse_changes',
       'list_verse_devices',
@@ -104,6 +105,7 @@ export const TOOLSETS = Object.freeze([
     already_in_core: ['compile_project', 'bind_verse_editable_reference', 'bind_verse_editable_reference_array', 'inspect_verse_editable_reference', 'place_verse_device'],
     hosted_skills: [
       'uefn-verse-pitfalls',
+      'epic-valkyrie-mcp',
       'uefn-verse-naming',
       'uefn-level-scripting',
       'uefn-day-sequence',
@@ -122,7 +124,7 @@ export const TOOLSETS = Object.freeze([
     id: 'scene',
     title: 'Scene, actors, assets',
     when_to_use:
-      "Inventory/transform/delete actors, camera, props, Content Browser library ops, validation, screenshots. share_screenshot publishes a public expiring link. extract_pak_icons reads local Fortnite paks and writes icon PNGs; upload is optional. Place/select basics are already in core. Scene Graph vehicles, traffic, and rides: get_skill('uefn-scene-graph-vehicles'). Props, signs, and dressing: get_skill('uefn-scene-graph-props'). 43.10 LEGO brick mode: the brick editor is temporarily disabled; existing models still work. get_skill('uefn-scene-building'). World Outliner folder loss (alias outliner-folders): snapshot_outliner_folders, then restore_outliner_folders (dryRun defaults true).",
+      "Inventory/transform/delete actors, camera, props, Content Browser library ops, validation, screenshots. UEFN v43.12 Content Browser Semantic Search is the AI toggle beside the editor search bar (blue while on). search_assets and list_assets stay substring and class filters. There is no scripting API for that toggle. get_skill('uefn-asset-org'). share_screenshot publishes a public expiring link. extract_pak_icons reads local Fortnite paks and writes icon PNGs; upload is optional. Place/select basics are already in core. Scene Graph vehicles, traffic, and rides: get_skill('uefn-scene-graph-vehicles'). Props, signs, and dressing: get_skill('uefn-scene-graph-props'). LEGO brick mode is available again; if it is missing, update UEFN. Details: get_skill('uefn-building'). World Outliner folder loss (alias outliner-folders): snapshot_outliner_folders, then restore_outliner_folders (dryRun defaults true). keyframed_movement_component on a fort_character jitters (FORT-1204957, Needs Triage): get_skill('uefn-scene-graph-kits').",
     tools: [
       'list_level_actors',
       'get_actor_details',
@@ -260,7 +262,7 @@ export const TOOLSETS = Object.freeze([
     id: 'hosted',
     title: 'Hosted KB / playbooks',
     when_to_use:
-      "How-to, skills, lore, corpus. search_hosted_kb / call_hosted_mcp are already in core. LOOKUP ORDER is still hosted-first for how-to. Publish this island: get_skill('uefn-creator-publishing'). Upload moderation: get_skill('uefn-upload-moderation-gate').",
+      "How-to, skills, lore, corpus. search_hosted_kb / call_hosted_mcp are already in core. LOOKUP ORDER is still hosted-first for how-to. Publish this island: get_skill('uefn-creator-publishing'). UEFN 43.11: Creator Portal can block publish with \"Experimental editor setting(s)\" even when every Experimental Access option is off. Warning only. Leave those options unchanged. get_skill('uefn-creator-publishing') and get_skill('uefn-epic-update-troubleshooting'). Upload moderation: get_skill('uefn-upload-moderation-gate').",
     tools: [],
     already_in_core: ['search_hosted_kb', 'call_hosted_mcp'],
     hosted_skills: [
@@ -340,7 +342,7 @@ export const TOOLSETS = Object.freeze([
     id: 'p4',
     title: 'Perforce (read-only)',
     when_to_use:
-      "Depot path, opened files, where, sync preview, status. Submit stays human-gated. Playbook: get_skill(uefn-p4). Several agents on one editor or depot: get_skill('uefn-ai-crew-production').",
+      "Depot path, opened files, where, sync preview, status. Submit stays human-gated. Playbook: get_skill(uefn-p4). Unreal Revision Control is Lore-backed UEFN source control, not Perforce. A hang on autosave, sync, or check-in (FORT-1205553, Unconfirmed, watch-only; aliases urc-hang, revision-control-hang, fort-1205553) has no tool and no fix: leave it running, do not disable revision control, and do not delete .lore or .urc. Playbook: get_skill('uefn-lore'). Several agents on one editor or depot: get_skill('uefn-ai-crew-production').",
     tools: ['p4'],
     already_in_core: [],
     hosted_skills: ['uefn-p4', 'uefn-ai-crew-production'],
@@ -483,7 +485,7 @@ export const TOOLSETS = Object.freeze([
     id: 'epic-update',
     title: 'Epic Fortnite / UEFN update snapshot',
     when_to_use:
-      "A Fortnite or UEFN update will not install (launcher says still running, an update fails or loops, UEFN will not update). enable_toolset(epic-update) then epic_update_state. How-to: get_skill('uefn-epic-update-troubleshooting'). Separate from this repo git update (client_status.update).",
+      "A Fortnite or UEFN update will not install (launcher says still running, an update fails or loops, UEFN will not update). enable_toolset(epic-update) then epic_update_state. How-to: get_skill('uefn-epic-update-troubleshooting'). Separate from this repo git update (client_status.update). UEFN 43.11: Creator Portal can block publish with \"Experimental editor setting(s)\" even when every Experimental Access option is off. Warning only. Leave those options unchanged. get_skill('uefn-creator-publishing'). Watch only: Launch Session at 30% with Uploading Assets at 0 bytes ([Commit-Progress] 0/N bytes then [AwaitPushChanges], one report). No client tool.",
     tools: ['epic_update_state', 'recover_epic_update'],
     already_in_core: [],
     hosted_skills: ['uefn-epic-update-troubleshooting'],

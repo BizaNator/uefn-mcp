@@ -1,0 +1,5 @@
+[2026.12.01-11.00.00:000][  1]LogModelContextProtocol: VerseToolset.VerseToolset.BuildAll
+[2026.12.01-11.10.00:000][  2]LogWindows: Error: Fatal error
+Unhandled Exception: EXCEPTION_ACCESS_VIOLATION reading address 0x0000000000000000
+
+[Callstack] UnrealEditorFortnite-RHI-Win64-Shipping.dll!UnknownFunction
