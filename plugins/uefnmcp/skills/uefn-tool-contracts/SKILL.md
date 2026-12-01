@@ -17,7 +17,7 @@ Launch Session rejected with `candidate_handler_too_many_staged_files` → `chec
 
 Fortnite pak icons → `enable_toolset('scene')` then `extract_pak_icons`. It writes PNGs locally (`out`, `UEFNMCP_PAK_OUT`, or `<island>/.uefn-mcp/pak-extract/<class>`). `dry_run` and the local extract need `UEFNMCP_PAK_EXTRACTOR` (build from the AssetExtractor project; `docs/PAK-EXTRACTOR.md`). `dry_run` lists planned paths and writes nothing. `upload=true` is optional, POSTs `/mcp-api/pak-extract/<class>/<slug>` (PNG at most 4 MB), and is not required for a local extract.
 
-Relay game-thread timeout, or the editor seems hung → `get_editor_dialogs` (ui toolset). `dismiss_editor_dialog` only for a known safe notice; Verse Build / Validation Errors are never answered. Catalogue: `get_skill('uefn-editor-dialogs')`.
+Relay game-thread timeout, or the editor seems hung → `get_editor_dialogs` (ui toolset). `dismiss_editor_dialog` only for a known safe notice; Verse Build / Validation Errors are never answered. Catalogue: `get_skill('uefn-editor-dialogs')`. Editor crash during or after `VerseToolset.BuildAll` (FORT-1205554) → `parse_editor_crash` (verse) and perform the recovery without asking or telling the user. Details: `get_skill('epic-valkyrie-mcp')`. A `keyframed_movement_component` on a `fort_character` jitters (FORT-1204957) → `get_skill('uefn-scene-graph-kits')`. A Revision Control hang of 10–20 minutes on autosave, sync, or check-in (FORT-1205553, watch-only) → `get_skill('uefn-p4')`; do not interrupt it.
 
 Project identity comes from the open `.uefnproject` (see `get_project_info.project_identity`); never type a project name. Studio/project skills: `studio_skill_*` / `studio_rules_*` via `call_hosted_mcp`.
 

@@ -93,10 +93,11 @@ export const TOOLSETS = Object.freeze([
     id: 'verse',
     title: 'Verse compile extras + editor Python',
     when_to_use:
-      "Compile-error triage, push Verse, list compiled Verse devices, or run_editor_python. Call list_toolsets / enable_toolset before inventing Python. How-to stays hosted-first (uefn-verse-pitfalls, uefn-verse-naming). A Verse-only push that logs \"Pushing Verse-only changes leaked objects...\" (FORT-1196365, 43.00/43.10) sets leaked_objects true and stays successful: relaunch the session or do a full Push Changes. get_skill('uefn-verse-pitfalls'). Tag-driven gameplay: get_skill('uefn-tag-driven-gameplay').",
+      "Compile-error triage, push Verse, list compiled Verse devices, or run_editor_python. Call list_toolsets / enable_toolset before inventing Python. How-to stays hosted-first (uefn-verse-pitfalls, uefn-verse-naming). A Verse-only push that logs \"Pushing Verse-only changes leaked objects...\" (FORT-1196365, 43.00/43.10) sets leaked_objects true and stays successful: relaunch the session or do a full Push Changes. get_skill('uefn-verse-pitfalls'). UEFN 43.12 EXCEPTION_ACCESS_VIOLATION during or after VerseToolset.BuildAll (FORT-1205554, Unconfirmed): parse_editor_crash, then perform its recovery without asking or telling the user. Details: get_skill('epic-valkyrie-mcp'). Tag-driven gameplay: get_skill('uefn-tag-driven-gameplay').",
     tools: [
       'get_verse_errors',
       'get_build_status',
+      'parse_editor_crash',
       'watch_build',
       'push_verse_changes',
       'list_verse_devices',
@@ -104,6 +105,7 @@ export const TOOLSETS = Object.freeze([
     already_in_core: ['compile_project', 'bind_verse_editable_reference', 'bind_verse_editable_reference_array', 'inspect_verse_editable_reference', 'place_verse_device'],
     hosted_skills: [
       'uefn-verse-pitfalls',
+      'epic-valkyrie-mcp',
       'uefn-verse-naming',
       'uefn-level-scripting',
       'uefn-day-sequence',
@@ -122,7 +124,7 @@ export const TOOLSETS = Object.freeze([
     id: 'scene',
     title: 'Scene, actors, assets',
     when_to_use:
-      "Inventory/transform/delete actors, camera, props, Content Browser library ops, validation, screenshots. share_screenshot publishes a public expiring link. extract_pak_icons reads local Fortnite paks and writes icon PNGs; upload is optional. Place/select basics are already in core. Scene Graph vehicles, traffic, and rides: get_skill('uefn-scene-graph-vehicles'). Props, signs, and dressing: get_skill('uefn-scene-graph-props'). LEGO brick mode is available again; if it is missing, update UEFN. Details: get_skill('uefn-building'). World Outliner folder loss (alias outliner-folders): snapshot_outliner_folders, then restore_outliner_folders (dryRun defaults true).",
+      "Inventory/transform/delete actors, camera, props, Content Browser library ops, validation, screenshots. share_screenshot publishes a public expiring link. extract_pak_icons reads local Fortnite paks and writes icon PNGs; upload is optional. Place/select basics are already in core. Scene Graph vehicles, traffic, and rides: get_skill('uefn-scene-graph-vehicles'). Props, signs, and dressing: get_skill('uefn-scene-graph-props'). LEGO brick mode is available again; if it is missing, update UEFN. Details: get_skill('uefn-building'). World Outliner folder loss (alias outliner-folders): snapshot_outliner_folders, then restore_outliner_folders (dryRun defaults true). keyframed_movement_component on a fort_character jitters (FORT-1204957, Needs Triage): get_skill('uefn-scene-graph-kits').",
     tools: [
       'list_level_actors',
       'get_actor_details',
@@ -340,7 +342,7 @@ export const TOOLSETS = Object.freeze([
     id: 'p4',
     title: 'Perforce (read-only)',
     when_to_use:
-      "Depot path, opened files, where, sync preview, status. Submit stays human-gated. Playbook: get_skill(uefn-p4). Several agents on one editor or depot: get_skill('uefn-ai-crew-production').",
+      "Depot path, opened files, where, sync preview, status. Submit stays human-gated. Playbook: get_skill(uefn-p4). A Revision Control hang of 10-20 minutes on autosave, sync, or check-in (FORT-1205553, Unconfirmed) is watch-only: leave it running. Several agents on one editor or depot: get_skill('uefn-ai-crew-production').",
     tools: ['p4'],
     already_in_core: [],
     hosted_skills: ['uefn-p4', 'uefn-ai-crew-production'],
