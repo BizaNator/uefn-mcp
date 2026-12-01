@@ -237,6 +237,7 @@ describe('Dec 1 known-issue pointers', () => {
     const kits = read('skills/uefn-scene-building/uefn-scene-graph-kits/SKILL.md');
     const scene = read('skills/uefn-scene-building/SKILL.md');
     const p4 = read('skills/uefn-p4/SKILL.md');
+    const lore = read('skills/uefn-lore/SKILL.md');
     const connectivity = read('skills/uefn-mcp-connectivity/SKILL.md');
     for (const text of [epic, pitfalls, connectivity]) {
       assert.match(text, /FORT-1205554/);
@@ -253,12 +254,31 @@ describe('Dec 1 known-issue pointers', () => {
       assert.match(text, /fort_character/);
       assert.match(text, /get_skill\('uefn-scene-graph-kits'\)/);
     }
-    assert.match(p4, /FORT-1205553/);
-    assert.match(p4, /watch-only/);
-    assert.match(p4, /10–20 minutes|10-20 minutes/);
-    assert.match(p4, /autosave/);
-    assert.match(p4, /get_skill\('uefn-p4'\)/);
-    assert.match(p4, /Do not interrupt|do not interrupt/);
+    const loreHang = lore.split('\n').find((line) => line.includes('FORT-1205553'));
+    assert.ok(loreHang);
+    assert.match(loreHang, /watch-only/);
+    assert.match(loreHang, /10–20 minutes|10-20 minutes/);
+    assert.match(loreHang, /28–37|28-37/);
+    assert.match(loreHang, /autosave/);
+    assert.match(loreHang, /urc-hang/);
+    assert.match(loreHang, /revision-control-hang/);
+    assert.match(loreHang, /fort-1205553/);
+    assert.match(loreHang, /not Perforce/);
+    assert.match(loreHang, /get_skill\('uefn-lore'\)/);
+    assert.doesNotMatch(loreHang, /get_skill\('uefn-p4'\)/);
+    assert.match(loreHang, /Do not interrupt|do not interrupt/);
+    const p4Hang = p4.split('\n').find((line) => line.includes('FORT-1205553'));
+    assert.ok(p4Hang);
+    assert.match(p4Hang, /urc-hang/);
+    assert.match(p4Hang, /revision-control-hang/);
+    assert.match(p4Hang, /fort-1205553/);
+    assert.match(p4Hang, /not Perforce/);
+    assert.match(p4Hang, /get_skill\('uefn-lore'\)/);
+    assert.doesNotMatch(p4Hang, /get_skill\('uefn-p4'\)/);
+    const pluginLoreHang = read('plugins/uefnmcp/skills/uefn-lore/SKILL.md')
+      .split('\n')
+      .find((line) => line.includes('FORT-1205553'));
+    assert.equal(pluginLoreHang, loreHang);
     for (const rel of [
       'epic-valkyrie-mcp/SKILL.md',
       'uefn-editor-production-pitfalls/SKILL.md',
@@ -275,6 +295,13 @@ describe('Dec 1 known-issue pointers', () => {
     assert.match(contracts, /FORT-1205554/);
     assert.match(contracts, /FORT-1204957/);
     assert.match(contracts, /FORT-1205553/);
+    const contractHang = contracts.split('\n').find((line) => line.includes('FORT-1205553'));
+    assert.ok(contractHang);
+    assert.match(contractHang, /urc-hang/);
+    assert.match(contractHang, /revision-control-hang/);
+    assert.match(contractHang, /fort-1205553/);
+    assert.match(contractHang, /get_skill\('uefn-lore'\)/);
+    assert.doesNotMatch(contractHang, /get_skill\('uefn-p4'\)/);
     assert.ok(contracts.split('\n').length < 30);
     assert.equal(read('plugins/uefnmcp/skills/uefn-tool-contracts/SKILL.md'), contracts);
   });
