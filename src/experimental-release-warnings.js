@@ -19,6 +19,8 @@
 import { readdir, readFile, lstat } from 'node:fs/promises';
 import { join, relative, sep } from 'node:path';
 import { modifierStackIssueFromLine, MODIFIER_STACK_43_HINT, stripVerseNoise } from './modifier-stack-43.js';
+import { componentOwnershipIssueFromSource, COMPONENT_OWNERSHIP_HINT } from './component-ownership-43.js';
+import { awaitableEventIssueFromSource, VERSE_AWAITABLE_EVENT_HINT } from './awaitable-event-43.js';
 
 const SKIP_DIRS = new Set([
   'saved', 'intermediate', 'deriveddatacache', 'binaries', '.git', 'node_modules', '.vs', '.idea',
@@ -102,6 +104,12 @@ export function warningsInVerse(source, file) {
   const modifier = modifierStackIssueFromLine(text);
   if (modifier) {
     out.push(warning('modifier_stack_43_10', MODIFIER_STACK_43_HINT, file, 'uefn-verse-pitfalls'));
+  }
+  if (componentOwnershipIssueFromSource(text)) {
+    out.push(warning('component_ownership_43_10', COMPONENT_OWNERSHIP_HINT, file, 'uefn-scene-building'));
+  }
+  if (awaitableEventIssueFromSource(text)) {
+    out.push(warning('verse_awaitable_event_43', VERSE_AWAITABLE_EVENT_HINT, file, 'uefn-verse-pitfalls'));
   }
   return out;
 }

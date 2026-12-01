@@ -2,6 +2,8 @@ import { readdirSync } from 'fs';
 import { join } from 'path';
 import { CONFIG } from './config.js';
 import { modifierStackIssueFromLine } from './modifier-stack-43.js';
+import { componentOwnershipLogIssue } from './component-ownership-43.js';
+import { VERSE_AWAITABLE_EVENT_HINT, awaitableEventLogParts } from './awaitable-event-43.js';
 
 // VerseBuild: Error: C:/GameDev/.../file.verse(55,43, 55,60): Script error 3506: Unknown member `UW_CamcorderPower` in `VhsSystem`.
 // Note: UEFN duplicates errors with slightly different formatting (extra space before colon). We deduplicate.
@@ -338,6 +340,7 @@ function normalizedQuotes(text) {
 const VERSE_PITFALL_ISSUE_IDS = new Set([
   'verse_progression_scope_3587',
   'verse_awaitable_listenable_43',
+  'verse_awaitable_event_43',
 ]);
 
 function publishBlockerIssue(id, hint, extra = {}) {
@@ -434,6 +437,19 @@ function awaitableListenableIssue(text) {
   });
 }
 
+// 43.00 Creator Portal: event(t) passed to awaitable()/awaitable(true).
+// The listenable initializer above stays separate. A function-body result of
+// type event(tuple()) is not an argument and does not match.
+function awaitableEventIssue(text) {
+  const parts = awaitableEventLogParts(text);
+  if (!parts) return null;
+  return publishBlockerIssue('verse_awaitable_event_43', VERSE_AWAITABLE_EVENT_HINT, {
+    ...parts,
+    liveTested: false,
+    ticket: 'FORT-1194342',
+  });
+}
+
 function ambiguousPublishIssue(text) {
   const t = normalizedQuotes(text);
   if (!/verse_validate_publish_error/i.test(t)) return null;
@@ -498,6 +514,10 @@ export function matchKnownLogIssues(line) {
   if (ambiguous) out.push(ambiguous);
   const awaitable = awaitableListenableIssue(text);
   if (awaitable) out.push(awaitable);
+  const awaitableEvent = awaitableEventIssue(text);
+  if (awaitableEvent) out.push(awaitableEvent);
+  const componentOwnership = componentOwnershipLogIssue(text);
+  if (componentOwnership) out.push(componentOwnership);
   const modifierStack = modifierStackIssueFromLine(text);
   if (modifierStack) out.push(modifierStack);
   return out;
