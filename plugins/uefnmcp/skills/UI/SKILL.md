@@ -1,6 +1,6 @@
 ---
 name: uefn-ui
-description: UEFN UI reference - the three UI systems (Scene Graph in-world User Widgets, screen-space Verse UI, UMG User Widgets) and when to use which, plus canvas positioning, interactable widgets, material_block, Verse Fields, custom buttons, Scene Graph components/prefabs, the 42.30 Marketplace module move, 42.40 text chat channels (text_channel), and the 42.40 mobile touch-control Apply Canvas Transform setting. Use when building or debugging any UEFN UI, when Fortnite.com/Marketplace conflicts with a local Marketplace symbol, or for a paid consumable that must survive full server termination (with uefn-multiplayer-state; no receipt, idempotency key, or atomic API).
+description: UEFN UI reference - the three UI systems (Scene Graph in-world User Widgets, screen-space Verse UI, UMG User Widgets) and when to use which, plus canvas positioning, interactable widgets, material_block, Verse Fields, custom buttons, Scene Graph components/prefabs, the 42.30 Marketplace module move, 42.40 text chat channels (text_channel), and the 42.40 mobile touch-control Apply Canvas Transform setting. Use when building or debugging any UEFN UI, when Fortnite.com/Marketplace conflicts with a local Marketplace symbol, or for a paid consumable that must survive full server termination (with uefn-multiplayer-state; no receipt, idempotency key, or atomic API). FORT-1206377 (Unconfirmed): unticking Show Elimination Feed still shows joined and guard-eliminated messages. No workaround is documented.
 ---
 
 # UEFN UI
@@ -21,7 +21,7 @@ Before inventing inventory / hotbars / OnReceive → `get_skill('uefn-inventory'
 
 **42.40 mobile HUD:** Touch Control Layout Override has Apply Canvas Transform; leave it unchecked for icon-only overrides so players' own layouts stay. Details: `get_skill('UI')`.
 
-**Known issue (FORT-1174190, Needs Triage):** since 42.40 an Override Touch Widget may not apply custom positions or icons at all, whatever Apply Canvas Transform is set to. Report it as a regression; do not keep reworking the widget. Details: `get_skill('UI')`.
+**Known issue (FORT-1174190, Needs Triage):** since 42.40 an Override Touch Widget may not apply custom positions or icons at all, whatever Apply Canvas Transform is set to. Report it as a regression; do not keep reworking the widget. Details: `get_skill('UI')`. Unticking Show Elimination Feed still shows joined and guard-eliminated messages (FORT-1206377, Unconfirmed). No workaround is documented. Do not invent one. Details: `get_skill('UI')` and `get_skill('uefn-epic-update-troubleshooting')`.
 
 **Paid consumable (forum 2845808, TEST MODE):** record a pending operation before consuming the entitlement, then persist the benefit and clear that pending record together after a successful consume. A disconnect while the server stayed up recovered once. Full server termination is an open gap: no receipt, idempotency key, or atomic consume-and-persist API. Do not invent one. Details: `get_skill('UI')` (hosted `uefn-ui`) and `get_skill('uefn-multiplayer-state')`.
 Controller-first menus, HUD, prompts, toasts, and overlays (hosted aliases `uefn-ui-artist`, `ui-artist`) → `get_skill('uefn-ui-artist')`. Saved-contract readback stays `skills/uefn-ui-native-authoring`.
