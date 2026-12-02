@@ -4,7 +4,9 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import {
+  FINDING_FIX,
   auditTextures,
   buildAuditTexturesFix,
   buildAuditTexturesRead,
@@ -12,6 +14,23 @@ import {
   planTextureFixes,
   textureAuditLimits,
 } from '../src/texture-audit.js';
+
+const COMPRESSION_CODES = [
+  'ui_over_max',
+  'cooked_over_max',
+  'never_stream',
+  'no_mipmaps',
+  'wrong_compression',
+  'uncompressed',
+  'srgb_on_data',
+];
+const PACKING_CODES = [
+  'source_over_4096',
+  'not_power_of_two',
+  'duplicate_size_name',
+  'load_failed',
+  'missing_dimensions',
+];
 
 function codes(asset) {
   return asset.findings.map((finding) => finding.code);
@@ -332,6 +351,91 @@ describe('texture audit rules', () => {
     assert.deepEqual(dup[0].findings[0].matches, ['/Project/B']);
     assert.equal(dup[0].findings[0].message, 'duplicate name and size');
     assert.equal(report.assets.find((row) => row.path === '/Project/C').findings.length, 0);
+  });
+
+  it('maps every finding code to the hosted fix skill', () => {
+    assert.deepEqual(
+      Object.keys(FINDING_FIX).sort(),
+      [...COMPRESSION_CODES, ...PACKING_CODES].sort(),
+    );
+    for (const code of COMPRESSION_CODES) {
+      assert.equal(FINDING_FIX[code].fix_skill, 'uefn-texture-compression');
+      assert.match(FINDING_FIX[code].hint, /get_skill\('uefn-texture-compression'\)/);
+      assert.match(FINDING_FIX[code].hint, new RegExp(code));
+    }
+    for (const code of PACKING_CODES) {
+      assert.equal(FINDING_FIX[code].fix_skill, 'uefn-texture-channel-packing');
+      assert.match(FINDING_FIX[code].hint, /get_skill\('uefn-texture-channel-packing'\)/);
+      assert.match(FINDING_FIX[code].hint, new RegExp(code));
+    }
+    const report = evaluateTextureAudit({
+      textures: [
+        tex({
+          name: 'T_Rock_N',
+          path: '/Project/T_Rock_N',
+          width: 8192,
+          height: 1536,
+          srgb: true,
+          compression_settings: 'TC_HDR',
+          never_stream: true,
+          mip_gen_settings: 'TMGS_NoMipmaps',
+        }),
+        tex({
+          name: 'T_UI',
+          path: '/Project/T_UI',
+          width: 4096,
+          height: 4096,
+          lod_group: 'TEXTUREGROUP_UI',
+        }),
+        tex({ name: 'T_Dup', path: '/Project/DupA', width: 128, height: 128 }),
+        tex({ name: 'T_Dup', path: '/Project/DupB', width: 128, height: 128 }),
+        tex({ name: 'T_Missing', path: '/Project/T_Missing', width: 0, height: 0, srgb: false }),
+        { name: 'T_Load', path: '/Project/T_Load', class: 'Texture2D', error: 'load failed' },
+      ],
+    });
+    const seen = new Map();
+    for (const row of report.assets) {
+      for (const item of row.findings) {
+        seen.set(item.code, item);
+        assert.equal(item.code in FINDING_FIX, true);
+        assert.equal(item.fix_skill, FINDING_FIX[item.code].fix_skill);
+        assert.equal(item.hint, FINDING_FIX[item.code].hint);
+        assert.doesNotMatch(`${item.hint} ${item.message}`, /ask the user|tell the user|wait for the user/i);
+      }
+    }
+    for (const code of Object.keys(FINDING_FIX)) assert.equal(seen.has(code), true, code);
+    assert.equal(seen.get('wrong_compression').message, 'normal map compression should be Normalmap');
+    assert.equal(seen.get('not_power_of_two').message, 'not power of two');
+    assert.equal(seen.get('source_over_4096').message, 'source > 4096');
+  });
+
+  it('points the tool and the stub at the three hosted skills', () => {
+    const server = readFileSync(new URL('../src/server.js', import.meta.url), 'utf8');
+    const toolAt = server.indexOf("server.tool(\n  'audit_textures'");
+    const tool = server.slice(toolAt, toolAt + 2200);
+    const stub = readFileSync(new URL('../skills/uefn-asset-validation/SKILL.md', import.meta.url), 'utf8');
+    const plugin = readFileSync(new URL('../plugins/uefnmcp/skills/uefn-asset-validation/SKILL.md', import.meta.url), 'utf8');
+    assert.equal(plugin, stub);
+    for (const text of [tool, stub]) {
+      assert.match(text, /uefn-asset-validation/);
+      assert.match(text, /uefn-texture-compression/);
+      assert.match(text, /uefn-texture-channel-packing/);
+      assert.match(text, /BC7/);
+      assert.match(text, /BC4/);
+      assert.match(text, /BC5/);
+      assert.match(text, /channel packing/i);
+      assert.match(text, /alpha/i);
+      assert.match(text, /single channel/i);
+      assert.match(text, /atlas/);
+      assert.match(text, /image edits/i);
+      assert.doesNotMatch(text, /ask the user|tell the user|wait for the user/i);
+    }
+    assert.match(stub, /get_skill\('uefn-asset-validation'\)/);
+    assert.match(stub, /get_skill\('uefn-texture-compression'\)/);
+    assert.match(stub, /get_skill\('uefn-texture-channel-packing'\)/);
+    assert.match(stub, /audit_textures/);
+    assert.match(stub, /audit-textures/);
+    assert.ok(stub.split('\n').length < 30);
   });
 
   it('plans settings fixes only, and leaves source size and duplicates alone', () => {

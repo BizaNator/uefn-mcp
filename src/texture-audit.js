@@ -65,6 +65,71 @@ const FIXABLE = new Set([
   'uncompressed',
 ]);
 
+// Codes stay these names. The recipe for each code is hosted.
+const COMPRESSION_SKILL = 'uefn-texture-compression';
+const PACKING_SKILL = 'uefn-texture-channel-packing';
+
+export const FINDING_FIX = Object.freeze({
+  ui_over_max: {
+    fix_skill: COMPRESSION_SKILL,
+    hint: "Set max_texture_size. Recipe ui_over_max is get_skill('uefn-texture-compression').",
+  },
+  cooked_over_max: {
+    fix_skill: COMPRESSION_SKILL,
+    hint: "Raise lod_bias. Recipe cooked_over_max is get_skill('uefn-texture-compression').",
+  },
+  never_stream: {
+    fix_skill: COMPRESSION_SKILL,
+    hint: "Set never_stream false. Recipe never_stream is get_skill('uefn-texture-compression').",
+  },
+  no_mipmaps: {
+    fix_skill: COMPRESSION_SKILL,
+    hint: "Set mip generation to From Texture Group. Recipe no_mipmaps is get_skill('uefn-texture-compression').",
+  },
+  wrong_compression: {
+    fix_skill: COMPRESSION_SKILL,
+    hint: "Use TC_Normalmap or TC_Masks. BC7, BC4, and BC5 choices are get_skill('uefn-texture-compression') recipe wrong_compression.",
+  },
+  uncompressed: {
+    fix_skill: COMPRESSION_SKILL,
+    hint: "Same settings write as wrong_compression. Recipe uncompressed is get_skill('uefn-texture-compression').",
+  },
+  srgb_on_data: {
+    fix_skill: COMPRESSION_SKILL,
+    hint: "Set srgb false. Recipe srgb_on_data is get_skill('uefn-texture-compression').",
+  },
+  source_over_4096: {
+    fix_skill: PACKING_SKILL,
+    hint: "Resize the source image. Recipe source_over_4096 is get_skill('uefn-texture-channel-packing').",
+  },
+  not_power_of_two: {
+    fix_skill: PACKING_SKILL,
+    hint: "Resize to a power of two. Recipe not_power_of_two is get_skill('uefn-texture-channel-packing').",
+  },
+  duplicate_size_name: {
+    fix_skill: PACKING_SKILL,
+    hint: "Resolve the duplicate in the source. Recipe duplicate_size_name is get_skill('uefn-texture-channel-packing').",
+  },
+  load_failed: {
+    fix_skill: PACKING_SKILL,
+    hint: "The package did not load. Recipe load_failed is get_skill('uefn-texture-channel-packing').",
+  },
+  missing_dimensions: {
+    fix_skill: PACKING_SKILL,
+    hint: "Width or height is missing. Recipe missing_dimensions is get_skill('uefn-texture-channel-packing').",
+  },
+});
+
+function finding(code, fields = {}) {
+  const route = FINDING_FIX[code];
+  return {
+    code,
+    fix_skill: route.fix_skill,
+    hint: route.hint,
+    ...fields,
+  };
+}
+
 export function clampTextureLimit(limit) {
   const n = Number(limit);
   if (!Number.isFinite(n)) return DEFAULT_TEXTURE_LIMIT;
@@ -198,68 +263,64 @@ function classify(raw, limits) {
   const findings = [];
 
   if (raw?.error) {
-    findings.push({ code: 'load_failed', message: String(raw.error), fixable: false });
+    findings.push(finding('load_failed', { message: String(raw.error), fixable: false }));
   }
 
   if (width <= 0 || height <= 0) {
     if (!raw?.error) {
-      findings.push({ code: 'missing_dimensions', message: 'dimensions unavailable', fixable: false });
+      findings.push(finding('missing_dimensions', { message: 'dimensions unavailable', fixable: false }));
     }
   } else {
     if (Math.max(width, height) > limits.sourceMax) {
-      findings.push({ code: 'source_over_4096', message: 'source > 4096', fixable: false });
+      findings.push(finding('source_over_4096', { message: 'source > 4096', fixable: false }));
     }
     const area = cooked.width * cooked.height;
     if (ui) {
       if (Math.max(cooked.width, cooked.height) > limits.maxSize) {
-        findings.push({
-          code: 'ui_over_max',
+        findings.push(finding('ui_over_max', {
           message: `UI > ${limits.maxSize}`,
           fixable: true,
-        });
+        }));
       }
     } else if (area >= limits.autoPassTexels) {
       if (Math.max(cooked.width, cooked.height) > cookedLimit) {
-        findings.push({
-          code: 'cooked_over_max',
+        findings.push(finding('cooked_over_max', {
           message: `cooked ~${cooked.width}x${cooked.height} > ${cookedLimit}`,
           fixable: true,
-        });
+        }));
       }
       if (!padded && !(isPowerOfTwo(cooked.width) && isPowerOfTwo(cooked.height))) {
-        findings.push({ code: 'not_power_of_two', message: 'not power of two', fixable: true });
+        findings.push(finding('not_power_of_two', { message: 'not power of two', fixable: true }));
       }
       if (neverStream) {
-        findings.push({ code: 'never_stream', message: 'Never Stream on', fixable: true });
+        findings.push(finding('never_stream', { message: 'Never Stream on', fixable: true }));
       }
       if (noMips) {
-        findings.push({ code: 'no_mipmaps', message: 'NoMipmaps', fixable: true });
+        findings.push(finding('no_mipmaps', { message: 'NoMipmaps', fixable: true }));
       }
     }
   }
 
   if (role === 'normal' && kind !== 'normalmap' && kind !== 'unknown') {
-    findings.push({
-      code: 'wrong_compression',
+    findings.push(finding('wrong_compression', {
       message: 'normal map compression should be Normalmap',
       fixable: true,
-    });
+    }));
     if (UNCOMPRESSED.has(kind)) {
-      findings.push({ code: 'uncompressed', message: 'uncompressed compression', fixable: true });
+      findings.push(finding('uncompressed', { message: 'uncompressed compression', fixable: true }));
     }
   } else if (role === 'mask' && kind !== 'unknown' && !MASK_COMPRESSION.has(kind)) {
-    findings.push({
-      code: 'wrong_compression',
+    findings.push(finding('wrong_compression', {
       message: 'mask compression should be Masks',
       fixable: true,
-    });
+    }));
     if (UNCOMPRESSED.has(kind)) {
-      findings.push({ code: 'uncompressed', message: 'uncompressed compression', fixable: true });
+      findings.push(finding('uncompressed', { message: 'uncompressed compression', fixable: true }));
     }
   }
 
   if ((role === 'normal' || role === 'mask') && raw?.srgb === true) {
-    findings.push({ code: 'srgb_on_data', message: 'sRGB on a data texture', fixable: true });
+    findings.push(finding('srgb_on_data', { message: 'sRGB on a data texture', fixable: true }));
   }
 
   const memory = memoryEstimate(cooked.width, cooked.height, kind, hasMips, neverStream);
@@ -313,12 +374,11 @@ export function evaluateTextureAudit(payload, options = {}) {
     duplicateGroups += 1;
     const paths = list.map((asset) => asset.path);
     for (const asset of list) {
-      asset.findings.push({
-        code: 'duplicate_size_name',
+      asset.findings.push(finding('duplicate_size_name', {
         message: 'duplicate name and size',
         fixable: false,
         matches: paths.filter((p) => p !== asset.path),
-      });
+      }));
     }
   }
 
@@ -364,7 +424,7 @@ export function evaluateTextureAudit(payload, options = {}) {
       non_streaming_bytes: nonStreaming,
     },
     assets,
-    note: 'Cooked size and resident bytes are estimates (LOD bias, max texture size, compression). Confirm with Project Validation. Playbook: get_skill(\'uefn-asset-validation\').',
+    note: 'Cooked size and resident bytes are estimates (LOD bias, max texture size, compression). Confirm with Project Validation. Playbook: get_skill(\'uefn-asset-validation\'). Each finding names fix_skill. Compression (BC7, BC4, BC5) is get_skill(\'uefn-texture-compression\'). Channel packing, alpha, single channel, atlas builders, and image edits are get_skill(\'uefn-texture-channel-packing\').',
   };
 }
 
