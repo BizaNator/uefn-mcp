@@ -110,6 +110,7 @@ const EXPECTED_TOOLS = [
   'get_level_info',
   'ping_editor',
   'check_validation',
+  'audit_textures',
   'list_assets',
   'search_assets',
   'scan_duplicate_folder_names',
