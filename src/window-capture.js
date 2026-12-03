@@ -13,7 +13,20 @@ export const MAX_SIDE = 1568;
 export const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
 export const DEFAULT_JPEG_QUALITY = 85;
 // Same image name as get_editor_dialogs, the watchdog, setup.ps1 and relaunch_editor.ps1.
-export const CAPTURE_EXECUTABLES = Object.freeze({ uefn: `${EDITOR_PROCESS_NAME}.exe`, fortnite: 'FortniteClient-Win64-Shipping.exe' });
+// Owner-approved extra targets (MJ26, 2026-11-16): the tools around the editor. Must match
+// CAPTURE_TARGETS in client/uefn_cu_bridge.py. Explorer's desktop / taskbar windows are
+// refused by the bridge (window-only capture, never the desktop).
+export const CAPTURE_EXECUTABLES = Object.freeze({
+  uefn: `${EDITOR_PROCESS_NAME}.exe`,
+  fortnite: 'FortniteClient-Win64-Shipping.exe',
+  obs: 'obs64.exe',
+  p4v: 'p4v.exe',
+  lore: 'lore-desktop.exe',
+  vscode: 'Code.exe',
+  epic_launcher: 'EpicGamesLauncher.exe',
+  explorer: 'explorer.exe',
+});
+export const CAPTURE_TARGET_NAMES = Object.freeze(Object.keys(CAPTURE_EXECUTABLES));
 const EXES = CAPTURE_EXECUTABLES;
 const integer = (n, lo, hi) => Number.isSafeInteger(n) && n >= lo && n <= hi;
 const decimal = s => typeof s === 'string' && /^[1-9][0-9]{0,19}$/.test(s);

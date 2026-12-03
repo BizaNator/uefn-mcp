@@ -37,6 +37,31 @@ class ExecutableNames(unittest.TestCase):
         self.assertIn("EDITOR_PROCESS_NAME = '%s'" % UEFN_EXE[:-4], js)
 
 
+class OwnerApprovedTargets(unittest.TestCase):
+    # Literal image names (MJ26 owner list, 2026-11-16), not the constants under test.
+    EXPECTED = {'obs': 'obs64.exe', 'p4v': 'p4v.exe', 'lore': 'lore-desktop.exe', 'vscode': 'Code.exe',
+                'epic_launcher': 'EpicGamesLauncher.exe', 'explorer': 'explorer.exe'}
+
+    def test_extra_targets_are_the_owner_list(self):
+        for name, exe in self.EXPECTED.items():
+            self.assertEqual(bridge.CAPTURE_TARGETS[name], exe)
+        self.assertEqual(set(bridge.CAPTURE_TARGETS), {'uefn', 'fortnite', *self.EXPECTED})
+
+    def test_js_and_python_target_maps_match(self):
+        js = (ROOT/'src/window-capture.js').read_text(encoding='utf-8')
+        for name, exe in self.EXPECTED.items():
+            self.assertRegex(js, r"%s: '%s'" % (re.escape(name), re.escape(exe)))
+        server = (ROOT/'src/server.js').read_text(encoding='utf-8')
+        self.assertIn("z.enum(['uefn', 'fortnite', 'obs', 'p4v', 'lore', 'vscode', 'epic_launcher', 'explorer'])", server)
+
+    def test_shell_windows_are_never_targets(self):
+        self.assertTrue({'Progman', 'WorkerW', 'Shell_TrayWnd', 'Shell_SecondaryTrayWnd'} <= bridge.SHELL_WINDOW_CLASSES)
+        with patch.object(bridge, '_window_class', create=True, return_value='Shell_TrayWnd'):
+            self.assertTrue(bridge._is_shell_window(1))
+        with patch.object(bridge, '_window_class', create=True, return_value='CabinetWClass'):
+            self.assertFalse(bridge._is_shell_window(1))
+
+
 class Capture(unittest.TestCase):
     def setUp(self):
         self.w = window()
