@@ -84,16 +84,17 @@ function confirmDecode(stdout, duration) {
 const clipArgs = {
   path: z.string().max(4096).describe('Local finalized MP4, MOV, MKV or WebM path'),
   profile: z.enum(['playtest', 'social_vertical', 'trailer']).default('playtest'),
+  strictDimensions: z.boolean().default(false).describe('Enforce the selected profile’s delivery dimensions'),
   finalMixTrack: z.number().int().min(0).max(31).default(0).describe('Zero-based audio stream ordinal'),
   stems: z.array(z.object({ track: z.number().int().min(0).max(31), name: z.string().min(1).max(80) })).max(8).default([]),
   evidence: z.boolean().default(false).describe('Save a local contact sheet for manual review'),
 };
 
 export async function checkClip({
-  path, profile = 'playtest', finalMixTrack = 0, stems = [], evidence = false,
+  path, profile = 'playtest', strictDimensions = false, finalMixTrack = 0, stems = [], evidence = false,
 }, { ffprobe = 'ffprobe', ffmpeg = 'ffmpeg' } = {}) {
   const findings = [];
-  const report = { verdict: 'INDETERMINATE', profile, findings, stems: [] };
+  const report = { verdict: 'INDETERMINATE', profile, strictDimensions, findings, advisories: [], stems: [] };
   const deadline = Date.now() + 120_000;
   let evidenceDir;
   const finding = (code, detail) => findings.push({ code, detail });
@@ -130,19 +131,31 @@ export async function checkClip({
     report.audioTracks = audio.map((stream, track) => ({ track,
       codec: stream.codec_name ?? null, sampleRateHz: Number(stream.sample_rate) || null }));
     if (!width || !height || !fps || !sar || sar === 'N/A') throw new Error('Required video metadata unavailable');
-    if (profile === 'social_vertical') {
-      const rotation = displayRotation(video[0]);
-      if (rotation === null) {
-        finding('display_orientation_unverified', 'Unsupported or ambiguous display transform');
-        return report;
-      }
-      const swapAxes = rotation === 90 || rotation === 270;
-      report.video.displayRotationDegrees = rotation;
-      report.video.displayWidth = swapAxes ? height : width;
-      report.video.displayHeight = swapAxes ? width : height;
-      if (swapAxes) finding('display_orientation', 'Display rotation swaps the vertical master dimensions');
+    const rotation = displayRotation(video[0]);
+    if (rotation === null) {
+      finding('display_orientation_unverified', 'Unsupported or ambiguous display transform');
+      return report;
+    }
+    const swapAxes = rotation === 90 || rotation === 270;
+    const displayWidth = swapAxes ? height : width;
+    const displayHeight = swapAxes ? width : height;
+    Object.assign(report.video, { displayRotationDegrees: rotation, displayWidth, displayHeight });
+    const social = profile === 'social_vertical';
+    const orientationMatches = social ? displayWidth < displayHeight : displayWidth > displayHeight;
+    if (!orientationMatches) {
+      finding('display_orientation', social ? 'Expected displayed portrait video' : 'Expected displayed landscape video');
+    } else if (social && displayWidth * 16 !== displayHeight * 9) {
+      finding('aspect_ratio', 'Expected displayed 9:16 aspect ratio');
+    }
+    const belowTarget = displayWidth < config.width || displayHeight < config.height;
+    const wrongMasterSize = social && (displayWidth !== config.width || displayHeight !== config.height);
+    if (strictDimensions && (belowTarget || wrongMasterSize)) {
+      finding('dimensions', `Expected ${social ? 'exactly' : 'at least'} ${config.width}×${config.height} displayed pixels`);
+    } else if (!strictDimensions && orientationMatches && belowTarget) {
+      report.advisories.push({ code: 'dimensions', detail: `Below the ${config.width}×${config.height} delivery target` });
+    }
+    if (social) {
       if (!codec || !pixelFormat || !averageFps || !nominalFps) throw new Error('Social video encoding metadata unavailable');
-      if (width !== config.width || height !== config.height) finding('dimensions', 'Expected 1080×1920');
       const target = socialFrameRates.find(value => Math.abs(value - nominalFps) < 0.001);
       if (!target || Math.abs(averageFps - target) >= 0.001) {
         finding('frame_rate', 'Expected matching average and nominal 30/60 fps or 30000/1001 or 60000/1001');
@@ -155,7 +168,6 @@ export async function checkClip({
         if (stream.sampleRateHz !== 48000) finding('audio_sample_rate', `Track ${stream.track}: expected 48 kHz`);
       }
     } else {
-      if (width < config.width || height < config.height || width <= height) finding('dimensions', 'Unexpected size or orientation');
       if (fps < 24 || fps > 120) finding('frame_rate', 'Expected 24–120 fps');
     }
     if (sar !== '1:1') finding('sar', 'Expected square pixels');

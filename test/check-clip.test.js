@@ -25,15 +25,24 @@ test('generated recordings exercise local clip verdicts', async t => {
     return path;
   }
   const clean = make('clean', 'testsrc2=size=1280x720:rate=30', 'sine=frequency=440');
+  const small = make('small', 'testsrc2=size=640x360:rate=30', 'sine=frequency=440');
   const bad = make('bad', 'color=black:size=1280x720:rate=30', 'anullsrc');
   assert.equal((await checkClip({ path: clean })).verdict, 'INDETERMINATE');
-  for (const path of [clean, bad]) await utimes(path, new Date(0), new Date(0));
+  for (const path of [clean, bad, small]) await utimes(path, new Date(0), new Date(0));
   const opts = { finalMixTrack: 0, stems: [{ track: 1, name: 'voice' }] };
   const good = await checkClip({ ...opts, path: clean, evidence: true });
   assert.equal(good.verdict, 'PASS', JSON.stringify(good));
   t.after(() => rm(dirname(good.contactSheet), { recursive: true, force: true }));
   assert.ok((await stat(good.contactSheet)).size > 0);
   assert.equal((await checkClip({ ...opts, path: clean, profile: 'trailer' })).verdict, 'PASS');
+  for (const profile of ['playtest', 'trailer']) {
+    const capture = await checkClip({ ...opts, path: small, profile });
+    assert.equal(capture.verdict, 'PASS', JSON.stringify(capture));
+    assert.deepEqual(capture.advisories.map(finding => finding.code), ['dimensions']);
+    const target = await checkClip({ ...opts, path: small, profile, strictDimensions: true });
+    assert.equal(target.verdict, 'FAIL', JSON.stringify(target));
+    assert.deepEqual(target.findings.map(finding => finding.code), ['dimensions']);
+  }
   const fail = await checkClip({ ...opts, path: bad });
   assert.equal(fail.verdict, 'FAIL');
   assert.equal(fail.contactSheet, undefined);
@@ -70,7 +79,8 @@ test('social master delivery requirements each reject an isolated mismatch', asy
     ['fractional-30', { fps: '30000/1001' }, []],
     ['master-60', { fps: '60' }, []],
     ['fractional-60', { fps: '60000/1001' }, []],
-    ['wrong-size', { size: '720x1280' }, ['dimensions']],
+    ['smaller-portrait', { size: '720x1280' }, []],
+    ['wrong-aspect', { size: '720x1200' }, ['aspect_ratio']],
     ['wrong-fps', { fps: '24' }, ['frame_rate']],
     ['wrong-video-codec', { codec: 'mpeg4' }, ['video_codec']],
     ['wrong-pixel-format', { pixel: 'yuv444p' }, ['pixel_format']],
@@ -91,6 +101,13 @@ test('social master delivery requirements each reject an isolated mismatch', asy
     const result = await checkClip({ path, profile: 'social_vertical' });
     assert.equal(result.verdict, findings.length ? 'FAIL' : 'PASS', JSON.stringify(result));
     assert.deepEqual(result.findings.map(finding => finding.code), findings);
+    if (name === 'smaller-portrait' || name === 'master') {
+      const smaller = name === 'smaller-portrait';
+      assert.deepEqual(result.advisories.map(finding => finding.code), smaller ? ['dimensions'] : []);
+      const strict = await checkClip({ path, profile: 'social_vertical', strictDimensions: true });
+      assert.equal(strict.verdict, smaller ? 'FAIL' : 'PASS', JSON.stringify(strict));
+      assert.deepEqual(strict.findings.map(finding => finding.code), smaller ? ['dimensions'] : []);
+    }
     if (name === 'master') {
       for (const [angle, verdict, code] of [
         ['90', 'FAIL', 'display_orientation'],
