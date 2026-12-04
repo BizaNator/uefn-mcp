@@ -1,3 +1,4 @@
+import { registerCheckClip } from './check-clip.js';
 import { createEditorNativeToolManager } from './epic-native-tools.js';
 import { registerPlaytestClientTools } from './playtest-tools.js';
 import { withEditorCapabilityLock, invalidateEditorCapabilities } from './editor-capabilities.js';
@@ -2872,6 +2873,7 @@ server.tool(
 
 // Verse graph (graph toolset, off by default). Local parser + SQLite; no upload.
 registerPlaytestClientTools(server);
+if (options.localClipInspection) registerCheckClip(server);
 registerVerseGraphTools(server, {
   runEditor: (code) => runEditorPython(code, { timeoutMs: 60_000 }),
 });
