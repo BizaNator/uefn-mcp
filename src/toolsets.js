@@ -419,12 +419,12 @@ export const TOOLSETS = Object.freeze([
   {
     id: 'playtest',
     title: 'Playtesting, scene review and evidence',
-    when_to_use: 'Run a bounded game scenario, judge layout/reference/UI, review capture streams, upload private evidence and generate a hosted report. Preflight and Epic capability discovery are core. Cinematic and level checks use discover_editor_capabilities, then upload_playtest_evidence. get_toolset returns check_routes.',
-    tools: ['playtest', 'review_scene', 'placement_probe', 'review_placement', 'run_playtest', 'playtest_status', 'stop_playtest', 'list_playtest_sources', 'capture_playtest_frame', 'list_playtest_scenarios', 'upload_playtest_evidence', 'triage_project'],
+    when_to_use: 'Run a bounded game scenario, judge layout/reference/UI, review capture streams, upload private evidence and generate a hosted report, or QA a finalized local recording with check_clip. Preflight and Epic capability discovery are core. Cinematic and level checks use discover_editor_capabilities, then upload_playtest_evidence. get_toolset returns check_routes. Recording playbook: get_skill(uefn-recording).',
+    tools: ['playtest', 'review_scene', 'placement_probe', 'review_placement', 'run_playtest', 'playtest_status', 'stop_playtest', 'list_playtest_sources', 'capture_playtest_frame', 'list_playtest_scenarios', 'upload_playtest_evidence', 'triage_project', 'check_clip'],
     already_in_core: ['discover_editor_capabilities', 'project_preflight'],
-    hosted_skills: ['uefn-playtesting', 'uefn-production-loops'],
+    hosted_skills: ['uefn-playtesting', 'uefn-production-loops', 'uefn-recording'],
     hosted_tools: ['visual_review', 'judge_state', 'list_visual_checks', 'playtest_run_list', 'playtest_report_get'],
-    notes: 'Use playtest for bounded runs; run_playtest is a deprecated compatibility alias to the same runner. Private project evidence and reports; local deterministic bounded input. No editor-wide playtest lock. Stream inputs require a separately verified window mapping. PASS requires deterministic evidence; reports do not upgrade outcomes. Do not auto-execute destructive native tools. The offline catalog is not live availability.',
+    notes: 'Use playtest for bounded runs; run_playtest is a deprecated compatibility alias to the same runner. Private project evidence and reports; local deterministic bounded input. No editor-wide playtest lock. Stream inputs require a separately verified window mapping. PASS requires deterministic evidence; reports do not upgrade outcomes. Do not auto-execute destructive native tools. The offline catalog is not live availability. check_clip is stdio-only finalized-recording QA (PASS/FAIL/INDETERMINATE). A server that did not register it (no localClipInspection, including LAN) still enables the group and reports that name under missing.',
     always_on: false,
   },
   {

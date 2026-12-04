@@ -125,6 +125,16 @@ describe('VISL-450 toolset catalog', () => {
     assert.ok(TOOLSETS.find((t) => t.id === 'scene').tools.includes('delete_shared_screenshot'));
     assert.ok(!CORE_TOOLS.includes('share_screenshot'));
     assert.ok(!CORE_TOOLS.includes('delete_shared_screenshot'));
+    const playtest = TOOLSETS.find((t) => t.id === 'playtest');
+    assert.ok(playtest.tools.includes('check_clip'));
+    assert.equal(TOOLSETS.filter((t) => t.tools.includes('check_clip')).length, 1);
+    assert.ok(!CORE_TOOLS.includes('check_clip'));
+    assert.ok(playtest.hosted_skills.includes('uefn-recording'));
+    assert.match(playtest.when_to_use, /check_clip/);
+    assert.match(playtest.when_to_use, /finalized local recording/);
+    assert.match(playtest.notes, /check_clip/);
+    assert.match(playtest.notes, /finalized-recording/);
+    assert.match(playtest.notes, /missing/);
   });
 
   it('parseToolsetBoot reads options and env', () => {
@@ -286,7 +296,12 @@ describe('VISL-450 MCP enable (SDK RegisteredTool)', () => {
     const { client: allClient, server: allServer } = await connectServer({ toolsets: 'all' });
     try {
       const names = (await allClient.listTools()).tools.map((t) => t.name);
+      // check_clip is catalogued on playtest but registered only with localClipInspection.
       for (const name of classifiedToolNames()) {
+        if (name === 'check_clip') {
+          assert.ok(!names.includes(name), 'LAN/default all-mode must not list stdio-only check_clip');
+          continue;
+        }
         assert.ok(names.includes(name), `all-mode missing ${name}`);
       }
       assert.deepEqual(unclassifiedRegisteredTools(allServer), []);
@@ -326,6 +341,45 @@ describe('VISL-450 MCP enable (SDK RegisteredTool)', () => {
     } finally {
       await client.close();
     }
+  });
+
+  it('check_clip is disabled by default and enable_toolset(playtest) turns it on only when registered', async () => {
+    const { client, server } = await connectServer({
+      localClipInspection: true,
+      toolsets: ['verse', 'scene', 'session', 'ui'],
+    });
+    try {
+      assert.equal(server._registeredTools.check_clip.enabled, false);
+      const before = (await client.listTools()).tools.map((t) => t.name);
+      assert.ok(!before.includes('check_clip'), 'default visibility must hide check_clip');
+      const enabled = parseText(await client.callTool({ name: 'enable_toolset', arguments: { id: 'playtest' } }));
+      assert.equal(enabled.ok, true);
+      assert.ok(enabled.newly_enabled.includes('check_clip'));
+      assert.deepEqual(enabled.missing, []);
+      assert.equal(server._registeredTools.check_clip.enabled, true);
+      const after = (await client.listTools()).tools.map((t) => t.name);
+      assert.ok(after.includes('check_clip'));
+    } finally {
+      await client.close();
+    }
+
+    const lan = createUeFnMcpServer();
+    const missing = enableToolsetOnServer(lan, 'playtest');
+    assert.equal(missing.ok, true);
+    assert.deepEqual(missing.missing, ['check_clip']);
+    assert.ok(!missing.newly_enabled.includes('check_clip'));
+    assert.equal(lan._registeredTools.check_clip, undefined);
+  });
+
+  it('every stdio-registered tool belongs to core or a toolset', () => {
+    const server = createUeFnMcpServer({ localClipInspection: true });
+    const meta = new Set(['list_toolsets', 'get_toolset', 'enable_toolset']);
+    const classified = classifiedToolNames();
+    const stray = Object.entries(server._registeredTools)
+      .filter(([name, tool]) => !classified.has(name) && tool?._meta?.['uefn.native.generated'] !== true && !meta.has(name))
+      .map(([name]) => name)
+      .sort();
+    assert.deepEqual(stray, []);
   });
 
   it('enableToolsetOnServer is the same helper the MCP tool uses', () => {

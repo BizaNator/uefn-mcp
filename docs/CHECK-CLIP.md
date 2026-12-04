@@ -1,10 +1,16 @@
 # Check a finalized recording locally
 
-`check_clip` is available in the stdio UEFNMCP client when `ffmpeg` and
-`ffprobe` are on its PATH. It takes a local MP4, MOV, MKV or WebM. Let the
-recorder finish before calling it. Audio track ordinals start at zero and count
-only audio streams. The final mix defaults to audio track zero. Declare each
-stem that must have signal.
+`check_clip` is a stdio-only tool in the `playtest` toolset. Default
+visibility leaves it disabled until `enable_toolset` with id `playtest`.
+The LAN server and any build created without `localClipInspection` do not
+register the tool. `enable_toolset('playtest')` still succeeds there and lists
+`check_clip` under `missing`. The recording playbook is
+`get_skill('uefn-recording')`.
+
+It runs when `ffmpeg` and `ffprobe` are on the client PATH. It takes a local
+MP4, MOV, MKV or WebM. Let the recorder finish before calling it. Audio track
+ordinals start at zero and count only audio streams. The final mix defaults to
+audio track zero. Declare each stem that must have signal.
 
 ```json
 {
