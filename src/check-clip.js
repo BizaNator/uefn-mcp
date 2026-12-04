@@ -8,9 +8,10 @@ import { z } from 'zod';
 const exec = promisify(execFile);
 const profiles = {
   playtest: { width: 1280, height: 720, maxSeconds: 3600, minLufs: -30, maxLufs: -10 },
-  social_vertical: { width: 720, height: 1280, maxSeconds: 180, minLufs: -20, maxLufs: -12 },
+  social_vertical: { width: 1080, height: 1920, maxSeconds: 180, minLufs: -20, maxLufs: -12 },
   trailer: { width: 1280, height: 720, maxSeconds: 600, minLufs: -24, maxLufs: -12 },
 };
+const socialFrameRates = [30, 60, 30000 / 1001, 60000 / 1001];
 const inputOptions = ['-protocol_whitelist', 'file', '-format_whitelist', 'mov,matroska,webm'];
 const number = '(-?\\d+(?:\\.\\d+)?|-?inf)';
 
@@ -81,7 +82,7 @@ export async function checkClip({
       throw new Error('Recording must be a finalized, stable local regular file');
     }
     const probe = await run(ffprobe, ['-v', 'error', ...inputOptions, '-show_entries',
-      'format=duration:stream=codec_type,width,height,sample_aspect_ratio,avg_frame_rate,r_frame_rate,duration:stream_disposition=attached_pic',
+      'format=duration:stream=codec_type,codec_name,pix_fmt,sample_rate,width,height,sample_aspect_ratio,avg_frame_rate,r_frame_rate,duration:stream_disposition=attached_pic',
       '-of', 'json', local], deadline);
     if (probe.stderr.trim()) throw new Error('Probe reported a media error');
     const meta = JSON.parse(probe.stdout);
@@ -95,14 +96,34 @@ export async function checkClip({
       return { ...report, verdict: 'FAIL' };
     }
     if (video.length !== 1) throw new Error('Expected exactly one video stream');
-    const { width, height, sample_aspect_ratio: sar } = video[0];
-    const fps = rate(video[0].avg_frame_rate) ?? rate(video[0].r_frame_rate);
-    report.video = { width, height, sar: sar ?? null, fps, durationSeconds: duration };
+    const { width, height, sample_aspect_ratio: sar, codec_name: codec, pix_fmt: pixelFormat } = video[0];
+    const averageFps = rate(video[0].avg_frame_rate);
+    const nominalFps = rate(video[0].r_frame_rate);
+    const fps = averageFps ?? nominalFps;
+    report.video = { width, height, sar: sar ?? null, fps, codec: codec ?? null,
+      pixelFormat: pixelFormat ?? null, durationSeconds: duration };
+    report.audioTracks = audio.map((stream, track) => ({ track,
+      codec: stream.codec_name ?? null, sampleRateHz: Number(stream.sample_rate) || null }));
     if (!width || !height || !fps || !sar || sar === 'N/A') throw new Error('Required video metadata unavailable');
-    if (width < config.width || height < config.height || (profile === 'social_vertical' && width * 16 !== height * 9) ||
-        (profile !== 'social_vertical' && width <= height)) finding('dimensions', 'Unexpected size or orientation');
+    if (profile === 'social_vertical') {
+      if (!codec || !pixelFormat || !averageFps || !nominalFps) throw new Error('Social video encoding metadata unavailable');
+      if (width !== config.width || height !== config.height) finding('dimensions', 'Expected 1080×1920');
+      const target = socialFrameRates.find(value => Math.abs(value - nominalFps) < 0.001);
+      if (!target || Math.abs(averageFps - target) >= 0.001) {
+        finding('frame_rate', 'Expected matching average and nominal 30/60 fps or 30000/1001 or 60000/1001');
+      }
+      if (codec !== 'h264') finding('video_codec', 'Expected H.264');
+      if (pixelFormat !== 'yuv420p') finding('pixel_format', 'Expected yuv420p');
+      for (const stream of report.audioTracks) {
+        if (!stream.codec || !stream.sampleRateHz) throw new Error('Social audio encoding metadata unavailable');
+        if (stream.codec !== 'aac') finding('audio_codec', `Track ${stream.track}: expected AAC`);
+        if (stream.sampleRateHz !== 48000) finding('audio_sample_rate', `Track ${stream.track}: expected 48 kHz`);
+      }
+    } else {
+      if (width < config.width || height < config.height || width <= height) finding('dimensions', 'Unexpected size or orientation');
+      if (fps < 24 || fps > 120) finding('frame_rate', 'Expected 24–120 fps');
+    }
     if (sar !== '1:1') finding('sar', 'Expected square pixels');
-    if (fps < 24 || fps > 120) finding('frame_rate', 'Expected 24–120 fps');
     if (duration < 2) finding('duration', 'Expected at least 2 seconds');
 
     const decode = ['-nostdin', '-nostats', '-hide_banner', '-xerror', '-progress', 'pipe:1', ...inputOptions, '-i', local];

@@ -26,15 +26,13 @@ test('generated recordings exercise local clip verdicts', async t => {
   }
   const clean = make('clean', 'testsrc2=size=1280x720:rate=30', 'sine=frequency=440');
   const bad = make('bad', 'color=black:size=1280x720:rate=30', 'anullsrc');
-  const vertical = make('vertical', 'testsrc2=size=720x1280:rate=30', 'sine=frequency=440');
   assert.equal((await checkClip({ path: clean })).verdict, 'INDETERMINATE');
-  for (const path of [clean, bad, vertical]) await utimes(path, new Date(0), new Date(0));
+  for (const path of [clean, bad]) await utimes(path, new Date(0), new Date(0));
   const opts = { finalMixTrack: 0, stems: [{ track: 1, name: 'voice' }] };
   const good = await checkClip({ ...opts, path: clean, evidence: true });
   assert.equal(good.verdict, 'PASS', JSON.stringify(good));
   t.after(() => rm(dirname(good.contactSheet), { recursive: true, force: true }));
   assert.ok((await stat(good.contactSheet)).size > 0);
-  assert.equal((await checkClip({ ...opts, path: vertical, profile: 'social_vertical' })).verdict, 'PASS');
   assert.equal((await checkClip({ ...opts, path: clean, profile: 'trailer' })).verdict, 'PASS');
   const fail = await checkClip({ ...opts, path: bad });
   assert.equal(fail.verdict, 'FAIL');
@@ -54,4 +52,44 @@ test('generated recordings exercise local clip verdicts', async t => {
 test('check_clip is exposed only by the stdio client', () => {
   assert.ok(createUeFnMcpServer({ localClipInspection: true })._registeredTools.check_clip);
   assert.equal(createUeFnMcpServer()._registeredTools.check_clip, undefined);
+});
+
+test('social master delivery requirements each reject an isolated mismatch', async t => {
+  try {
+    for (const bin of ['ffmpeg', 'ffprobe']) execFileSync(bin, ['-version']);
+  } catch (err) {
+    if (err.code === 'ENOENT') return t.skip('FFmpeg and ffprobe required');
+    throw err;
+  }
+  const encoders = execFileSync('ffmpeg', ['-hide_banner', '-encoders'], { encoding: 'utf8' });
+  if (!/\blibx264\b/.test(encoders)) return t.skip('FFmpeg with libx264 required');
+  const dir = await mkdtemp(join(tmpdir(), 'clip-social-fixtures-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const cases = [
+    ['master', {}, []],
+    ['fractional-30', { fps: '30000/1001' }, []],
+    ['master-60', { fps: '60' }, []],
+    ['fractional-60', { fps: '60000/1001' }, []],
+    ['wrong-size', { size: '720x1280' }, ['dimensions']],
+    ['wrong-fps', { fps: '24' }, ['frame_rate']],
+    ['wrong-video-codec', { codec: 'mpeg4' }, ['video_codec']],
+    ['wrong-pixel-format', { pixel: 'yuv444p' }, ['pixel_format']],
+    ['wrong-audio-codec', { audioCodec: 'alac' }, ['audio_codec']],
+    ['wrong-audio-rate', { audioRate: '44100' }, ['audio_sample_rate']],
+  ];
+  for (const [name, options, findings] of cases) await t.test(name, async () => {
+    const { size = '1080x1920', fps = '30', codec = 'libx264', pixel = 'yuv420p',
+      audioCodec = 'aac', audioRate = '48000' } = options;
+    const path = join(dir, name + '.mp4');
+    execFileSync('ffmpeg', ['-v', 'error', '-filter_threads', '1',
+      '-f', 'lavfi', '-i', `testsrc2=size=${size}:rate=${fps}`,
+      '-f', 'lavfi', '-i', `sine=frequency=880:sample_rate=${audioRate}`,
+      '-af', 'volume=6dB', '-t', '3', '-c:v', codec, '-pix_fmt', pixel,
+      '-threads:v', '2', ...(codec === 'libx264' ? ['-preset', 'ultrafast'] : []),
+      '-c:a', audioCodec, path]);
+    await utimes(path, new Date(0), new Date(0));
+    const result = await checkClip({ path, profile: 'social_vertical' });
+    assert.equal(result.verdict, findings.length ? 'FAIL' : 'PASS', JSON.stringify(result));
+    assert.deepEqual(result.findings.map(finding => finding.code), findings);
+  });
 });
