@@ -1,6 +1,6 @@
 ---
 name: uefn-p4
-description: Epic/Perforce (P4) workflows for UEFN — depot paths, workspace sync, checkout/edit, submit hygiene, stream/branch notes, a missing .uefnproject (lore.exe revision sync/restore), 43.00 failed-open safety, and check-in crashes (0xC000009C, 0xc0000006, packstore read) that are disk health. Use before depot/sync/checkout work or a revision-control check-in crash. Submit stays human-gated. Do not delete .lore.backup.
+description: Epic/Perforce (P4) workflows for UEFN — depot paths, workspace sync, checkout/edit, submit hygiene, stream/branch notes, a missing .uefnproject (lore.exe revision sync/restore), 43.00 failed-open safety, and check-in crashes (0xC000009C, 0xc0000006, packstore read) that are disk health. Use before depot/sync/checkout work or a revision-control check-in crash. Submit stays human-gated. Do not delete .lore.backup. Repository not found on every new project (aliases lore-repository-not-found, urc-repository-not-found) is this skill, not the revision-control hang.
 ---
 
 # UEFN Perforce (P4)
@@ -20,3 +20,5 @@ Read-only local wrappers: `p4` (`info`, `opened`, `where`, `sync-preview` = `p4 
 **Check-in crash (forum 2845194, Epic staff 2026-10-28):** crashes since Oct 24 are Windows `STATUS_DEVICE_DATA_ERROR` (`0xC000009C`). The same report's `Unhandled Exception: 0xc0000006` (`STATUS_IN_PAGE_ERROR`) and `Failed reading from packstore file` are that disk-read class. Back up unchecked work to another drive, check drive health, run `chkdsk /r`, move projects, re-download from revision control, and copy changes back. A project `.lore.backup` is revision-control content; deleting it is human-gated (this client only warns). Details: `get_skill('uefn-p4')`.
 
 **Known issue (FORT-1205553, Unconfirmed, watch-only):** Unreal Revision Control is Lore-backed UEFN source control, not Perforce. No tool and no fix. Leave it running. Do not interrupt it, do not disable revision control, and do not delete `.lore` or `.urc`. Playbook: `get_skill('uefn-lore')` (aliases `urc-hang`, `revision-control-hang`, `fort-1205553`).
+
+**Unconfirmed (no FORT number; aliases `lore-repository-not-found`, `urc-repository-not-found`; forum https://forums.unrealengine.com/t/2876753; UEFN 43.12):** every new project created with Lore checked can fail Revision Control connect with "Repository not found" while the editor title shows the same repository id. This is not the FORT-1205553 hang. A fresh sign-in is not a repair. Do not invent lore.exe flags. lore.exe revision sync then lore.exe revision restore stays the missing .uefnproject recovery, not this error. Do not move or delete .lore or .urc. No client repair. Not tested in a live UEFN editor. Details: `get_skill('uefn-p4')`.

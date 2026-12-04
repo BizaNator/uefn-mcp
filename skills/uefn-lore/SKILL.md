@@ -1,6 +1,6 @@
 ---
 name: uefn-lore
-description: Fortnite / island lore, characters, factions, and continuity. Use when designing modes, themes, or GDDs — look up via hosted search_lore / get_lore_entry. Do not invent lore.
+description: Fortnite / island lore, characters, factions, and continuity. Use when designing modes, themes, or GDDs — look up via hosted search_lore / get_lore_entry. Do not invent lore. Repository not found on every new project (aliases lore-repository-not-found, urc-repository-not-found) is get_skill('uefn-p4'), not the revision-control hang.
 ---
 
 # UEFN lore
@@ -14,3 +14,5 @@ Hosted tools ride on this same stdio process: `call_hosted_mcp` with `tool` `lis
 LoreGUI is Biloxi's Lore VCS desktop GUI. A local lore-mcp may still exist on the workstation. Hosted `search_lore` / `get_lore_entry` are public docs + verseisland knowledge cards allowlist — not a LoreGUI search API.
 
 **Known issue (FORT-1205553, Unconfirmed, watch-only; aliases `urc-hang`, `revision-control-hang`, `fort-1205553`):** Unreal Revision Control is Lore-backed UEFN source control, not Perforce. It can hang on autosave, sync, or check-in. The summary is about 10–20 minutes; the same report also says about 20 and often 28–37. No tool and no fix. Leave it running. Do not interrupt it, do not disable revision control, and do not delete `.lore` or `.urc`. Do not ask or tell the user. Playbook: `get_skill('uefn-lore')`.
+
+**Repository not found (aliases `lore-repository-not-found`, `urc-repository-not-found`; forum https://forums.unrealengine.com/t/2876753):** Unconfirmed. Every new project created with Lore checked can fail Revision Control connect with "Repository not found" while the editor title shows the same repository id. This is not the FORT-1205553 hang. A fresh sign-in is not a repair. No client repair. Do not move or delete .lore or .urc. Not tested in a live UEFN editor. Details: `get_skill('uefn-p4')`.
