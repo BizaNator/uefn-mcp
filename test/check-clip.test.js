@@ -91,5 +91,23 @@ test('social master delivery requirements each reject an isolated mismatch', asy
     const result = await checkClip({ path, profile: 'social_vertical' });
     assert.equal(result.verdict, findings.length ? 'FAIL' : 'PASS', JSON.stringify(result));
     assert.deepEqual(result.findings.map(finding => finding.code), findings);
+    if (name === 'master') {
+      for (const [angle, verdict, code] of [
+        ['90', 'FAIL', 'display_orientation'],
+        ['45', 'INDETERMINATE', 'display_orientation_unverified'],
+      ]) {
+        const rotated = join(dir, `rotation-${angle}.mp4`);
+        execFileSync('ffmpeg', ['-v', 'error', '-display_rotation:v:0', angle,
+          '-i', path, '-map', '0', '-c', 'copy', rotated]);
+        await utimes(rotated, new Date(0), new Date(0));
+        const result = await checkClip({ path: rotated, profile: 'social_vertical' });
+        assert.equal(result.verdict, verdict, JSON.stringify(result));
+        assert.ok(result.findings.some(finding => finding.code === code));
+        if (angle === '90') {
+          assert.equal(result.video.displayWidth, 1920);
+          assert.equal(result.video.displayHeight, 1080);
+        }
+      }
+    }
   });
 });

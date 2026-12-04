@@ -24,7 +24,9 @@ stem that must have signal.
 
 Social masters require H.264 with yuv420p and AAC audio at 48 kHz on every
 audio track. Average and nominal frame rates must match one of 30, 60,
-30000/1001 or 60000/1001 fps. Playtest and trailer accept 24–120 fps.
+30000/1001 or 60000/1001 fps. The display transform must preserve the
+portrait dimensions. Unsupported transforms leave orientation unverified.
+Playtest and trailer accept 24–120 fps.
 
 All profiles expect square pixels, at least two seconds of media,
 at most −1 dBTP mix true peak, and a peak above −60 dBFS on each declared stem.

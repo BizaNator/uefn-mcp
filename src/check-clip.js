@@ -26,6 +26,31 @@ function rate(value) {
   return b > 0 && a > 0 ? a / b : null;
 }
 
+// FFmpeg's display matrix uses 16.16 entries and a 2.30 homogeneous scale.
+const displayRotations = new Map([
+  ['65536,0,0,0,65536,0,0,0,1073741824', 0],
+  ['0,-65536,0,65536,0,0,0,0,1073741824', 90],
+  ['-65536,0,0,0,-65536,0,0,0,1073741824', 180],
+  ['0,65536,0,-65536,0,0,0,0,1073741824', 270],
+]);
+
+function displayRotation(stream) {
+  const matrices = (stream.side_data_list ?? []).filter(side => side.side_data_type === 'Display Matrix');
+  const normalize = value => ((Number(value) % 360) + 360) % 360;
+  const tag = stream.tags?.rotate;
+  if (!matrices.length) return tag === undefined || normalize(tag) === 0 ? 0 : null;
+  if (matrices.length !== 1) return null;
+  const side = matrices[0];
+  const rows = side.displaymatrix?.trim().split(/\r?\n/);
+  if (rows?.length !== 3) return null;
+  const entries = rows.map(row => row.match(/^\s*[0-9a-f]+:\s+(-?\d+)\s+(-?\d+)\s+(-?\d+)\s*$/i)?.slice(1));
+  if (entries.some(row => !row)) return null;
+  const rotation = displayRotations.get(entries.flat().join(','));
+  if (rotation === undefined || normalize(side.rotation) !== rotation ||
+      (tag !== undefined && normalize(tag) !== rotation)) return null;
+  return rotation;
+}
+
 function intervals(log, code, startKey, endKey, end) {
   const result = [];
   let start;
@@ -82,7 +107,7 @@ export async function checkClip({
       throw new Error('Recording must be a finalized, stable local regular file');
     }
     const probe = await run(ffprobe, ['-v', 'error', ...inputOptions, '-show_entries',
-      'format=duration:stream=codec_type,codec_name,pix_fmt,sample_rate,width,height,sample_aspect_ratio,avg_frame_rate,r_frame_rate,duration:stream_disposition=attached_pic',
+      'format=duration:stream=codec_type,codec_name,pix_fmt,sample_rate,width,height,sample_aspect_ratio,avg_frame_rate,r_frame_rate,duration:stream_disposition=attached_pic:stream_side_data=side_data_type,displaymatrix,rotation:stream_tags=rotate',
       '-of', 'json', local], deadline);
     if (probe.stderr.trim()) throw new Error('Probe reported a media error');
     const meta = JSON.parse(probe.stdout);
@@ -106,6 +131,16 @@ export async function checkClip({
       codec: stream.codec_name ?? null, sampleRateHz: Number(stream.sample_rate) || null }));
     if (!width || !height || !fps || !sar || sar === 'N/A') throw new Error('Required video metadata unavailable');
     if (profile === 'social_vertical') {
+      const rotation = displayRotation(video[0]);
+      if (rotation === null) {
+        finding('display_orientation_unverified', 'Unsupported or ambiguous display transform');
+        return report;
+      }
+      const swapAxes = rotation === 90 || rotation === 270;
+      report.video.displayRotationDegrees = rotation;
+      report.video.displayWidth = swapAxes ? height : width;
+      report.video.displayHeight = swapAxes ? width : height;
+      if (swapAxes) finding('display_orientation', 'Display rotation swaps the vertical master dimensions');
       if (!codec || !pixelFormat || !averageFps || !nominalFps) throw new Error('Social video encoding metadata unavailable');
       if (width !== config.width || height !== config.height) finding('dimensions', 'Expected 1080×1920');
       const target = socialFrameRates.find(value => Math.abs(value - nominalFps) < 0.001);
