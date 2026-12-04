@@ -16,16 +16,17 @@ stem that must have signal.
 }
 ```
 
-| Profile | Frame | Maximum length | Integrated mix |
+| Profile | Strict delivery dimensions | Maximum length | Integrated mix |
 | --- | --- | --- | --- |
-| playtest | Landscape, at least 1280×720 | 60 minutes | −30 to −10 LUFS |
-| social_vertical | Exactly 1080×1920 | 3 minutes | −20 to −12 LUFS |
-| trailer | Landscape, at least 1280×720 | 10 minutes | −24 to −12 LUFS |
+| playtest | Displayed landscape, at least 1280×720 | 60 minutes | −30 to −10 LUFS |
+| social_vertical | Exactly 1080×1920 displayed | 3 minutes | −20 to −12 LUFS |
+| trailer | Displayed landscape, at least 1280×720 | 10 minutes | −24 to −12 LUFS |
 
-Social masters require H.264 with yuv420p and AAC audio at 48 kHz on every
+By default, lower resolution is reported in `advisories` and does not fail an otherwise valid capture. Pass `"strictDimensions": true` to enforce the selected profile’s delivery dimensions.
+
+Social captures require displayed portrait 9:16, regardless of resolution. They require H.264 with yuv420p and AAC audio at 48 kHz on every
 audio track. Average and nominal frame rates must match one of 30, 60,
-30000/1001 or 60000/1001 fps. The display transform must preserve the
-portrait dimensions. Unsupported transforms leave orientation unverified.
+30000/1001 or 60000/1001 fps. Playtest and trailer require displayed landscape. Unsupported display transforms leave orientation unverified.
 Playtest and trailer accept 24–120 fps.
 
 All profiles expect square pixels, at least two seconds of media,
