@@ -1,0 +1,189 @@
+import { execFile } from 'node:child_process';
+import { mkdtemp, realpath, rm, stat } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { extname, join } from 'node:path';
+import { promisify } from 'node:util';
+import { z } from 'zod';
+
+const exec = promisify(execFile);
+const profiles = {
+  playtest: { width: 1280, height: 720, maxSeconds: 3600, minLufs: -30, maxLufs: -10 },
+  social_vertical: { width: 720, height: 1280, maxSeconds: 180, minLufs: -20, maxLufs: -12 },
+  trailer: { width: 1280, height: 720, maxSeconds: 600, minLufs: -24, maxLufs: -12 },
+};
+const inputOptions = ['-protocol_whitelist', 'file', '-format_whitelist', 'mov,matroska,webm'];
+const number = '(-?\\d+(?:\\.\\d+)?|-?inf)';
+
+function metric(log, expression) {
+  const value = log.match(expression)?.[1];
+  if (value === undefined) throw new Error('FFmpeg did not report a required metric');
+  return value === '-inf' ? -Infinity : value === 'inf' ? Infinity : Number(value);
+}
+
+function rate(value) {
+  const [a, b] = String(value).split('/').map(Number);
+  return b > 0 && a > 0 ? a / b : null;
+}
+
+function intervals(log, code, startKey, endKey, end) {
+  const result = [];
+  let start;
+  for (const match of log.matchAll(new RegExp(`(${startKey}|${endKey}):\\s*${number}`, 'g'))) {
+    const time = Math.max(0, Number(match[2]));
+    if (match[1] === startKey) start = time;
+    else if (start !== undefined) {
+      result.push({ code, startSeconds: start, endSeconds: time });
+      start = undefined;
+    }
+  }
+  if (start !== undefined && end - start >= 1) result.push({ code, startSeconds: start, endSeconds: end });
+  return result;
+}
+
+async function run(bin, args, deadline) {
+  const timeout = deadline - Date.now();
+  if (timeout <= 0) throw new Error('Inspection time budget exhausted');
+  return exec(bin, args, { timeout, windowsHide: true, maxBuffer: 4 * 1024 * 1024, killSignal: 'SIGKILL' });
+}
+
+function confirmDecode(stdout, duration) {
+  const times = [...stdout.matchAll(/^out_time_us=(\d+)$/gm)];
+  const decoded = Number(times.at(-1)?.[1]) / 1e6;
+  if (!stdout.includes('progress=end') || !Number.isFinite(decoded) ||
+      decoded < duration - Math.max(0.25, duration * 0.002)) {
+    throw new Error('Decoded stream did not reach its declared end');
+  }
+}
+
+const clipArgs = {
+  path: z.string().max(4096).describe('Local finalized MP4, MOV, MKV or WebM path'),
+  profile: z.enum(['playtest', 'social_vertical', 'trailer']).default('playtest'),
+  finalMixTrack: z.number().int().min(0).max(31).default(0).describe('Zero-based audio stream ordinal'),
+  stems: z.array(z.object({ track: z.number().int().min(0).max(31), name: z.string().min(1).max(80) })).max(8).default([]),
+  evidence: z.boolean().default(false).describe('Save a local contact sheet for manual review'),
+};
+
+export async function checkClip({
+  path, profile = 'playtest', finalMixTrack = 0, stems = [], evidence = false,
+}, { ffprobe = 'ffprobe', ffmpeg = 'ffmpeg' } = {}) {
+  const findings = [];
+  const report = { verdict: 'INDETERMINATE', profile, findings, stems: [] };
+  const deadline = Date.now() + 120_000;
+  let evidenceDir;
+  const finding = (code, detail) => findings.push({ code, detail });
+  try {
+    if (/^(?:[/\\]{2})/.test(path)) throw new Error('Network recording paths are unsupported');
+    const local = await realpath(path);
+    if (/^(?:[/\\]{2})/.test(local)) throw new Error('Network recording paths are unsupported');
+    if (!/^\.(?:mp4|mov|mkv|webm)$/i.test(extname(local))) throw new Error('Unsupported recording file type');
+    const first = await stat(local);
+    if (!first.isFile() || !first.size || Date.now() - first.mtimeMs < 2000) {
+      throw new Error('Recording must be a finalized, stable local regular file');
+    }
+    const probe = await run(ffprobe, ['-v', 'error', ...inputOptions, '-show_entries',
+      'format=duration:stream=codec_type,width,height,sample_aspect_ratio,avg_frame_rate,r_frame_rate,duration:stream_disposition=attached_pic',
+      '-of', 'json', local], deadline);
+    if (probe.stderr.trim()) throw new Error('Probe reported a media error');
+    const meta = JSON.parse(probe.stdout);
+    const duration = Number(meta.format?.duration);
+    const video = meta.streams?.filter(s => s.codec_type === 'video' && !s.disposition?.attached_pic) ?? [];
+    const audio = meta.streams?.filter(s => s.codec_type === 'audio') ?? [];
+    const config = profiles[profile];
+    if (!Number.isFinite(duration) || duration <= 0) throw new Error('Recording duration unavailable');
+    if (duration > config.maxSeconds) {
+      finding('duration', `Profile limit is ${config.maxSeconds}s`);
+      return { ...report, verdict: 'FAIL' };
+    }
+    if (video.length !== 1) throw new Error('Expected exactly one video stream');
+    const { width, height, sample_aspect_ratio: sar } = video[0];
+    const fps = rate(video[0].avg_frame_rate) ?? rate(video[0].r_frame_rate);
+    report.video = { width, height, sar: sar ?? null, fps, durationSeconds: duration };
+    if (!width || !height || !fps || !sar || sar === 'N/A') throw new Error('Required video metadata unavailable');
+    if (width < config.width || height < config.height || (profile === 'social_vertical' && width * 16 !== height * 9) ||
+        (profile !== 'social_vertical' && width <= height)) finding('dimensions', 'Unexpected size or orientation');
+    if (sar !== '1:1') finding('sar', 'Expected square pixels');
+    if (fps < 24 || fps > 120) finding('frame_rate', 'Expected 24–120 fps');
+    if (duration < 2) finding('duration', 'Expected at least 2 seconds');
+
+    const decode = ['-nostdin', '-nostats', '-hide_banner', '-xerror', '-progress', 'pipe:1', ...inputOptions, '-i', local];
+    const inspectVideo = async filter => {
+      const result = await run(ffmpeg, [...decode, '-map', '0:V:0', '-vf', filter, '-f', 'null', '-'], deadline);
+      confirmDecode(result.stdout, duration);
+      return result.stderr;
+    };
+    const videoLog = await inspectVideo('blackdetect=d=1:pix_th=0.02,freezedetect=n=-50dB:d=1');
+    findings.push(...intervals(videoLog, 'black', 'black_start', 'black_end', duration),
+      ...intervals(videoLog, 'frozen', 'freeze_start', 'freeze_end', duration));
+    const darkLog = await inspectVideo('blackdetect=d=1:pix_th=0.20');
+    findings.push(...intervals(darkLog, 'dark', 'black_start', 'black_end', duration));
+
+    const inspectAudio = async (track, filter) => {
+      const result = await run(ffmpeg, [...decode, '-map', `0:a:${track}`, '-af', filter, '-f', 'null', '-'], deadline);
+      confirmDecode(result.stdout, duration);
+      return result.stderr;
+    };
+    if (!audio[finalMixTrack]) finding('mix_missing', 'Declared final mix track is absent');
+    else {
+      const log = await inspectAudio(finalMixTrack, 'loudnorm=print_format=json,aresample=48000');
+      const lufs = metric(log, new RegExp(`"input_i"\\s*:\\s*"${number}"`));
+      const peak = metric(log, new RegExp(`"input_tp"\\s*:\\s*"${number}"`));
+      report.mix = { track: finalMixTrack, integratedLufs: Number.isFinite(lufs) ? lufs : null,
+        truePeakDbtp: Number.isFinite(peak) ? peak : null };
+      if (lufs < config.minLufs || lufs > config.maxLufs) finding('mix_loudness', `Expected ${config.minLufs} to ${config.maxLufs} LUFS`);
+      if (peak > -1) finding('mix_peak', 'Expected at most -1 dBTP');
+    }
+    for (const stem of stems) {
+      if (!audio[stem.track]) {
+        finding('stem_missing', `${stem.name}: audio track ${stem.track} is absent`);
+        continue;
+      }
+      const log = await inspectAudio(stem.track, 'volumedetect');
+      const peak = metric(log, new RegExp(`max_volume:\\s*${number} dB`));
+      report.stems.push({ ...stem, peakDbfs: Number.isFinite(peak) ? peak : null });
+      if (peak <= -60) finding('stem_silent', `${stem.name}: peak at or below -60 dBFS`);
+    }
+    if (evidence) {
+      evidenceDir = await mkdtemp(join(tmpdir(), 'uefn-clip-'));
+      const sheet = join(evidenceDir, 'contact-sheet.jpg');
+      await run(ffmpeg, ['-nostdin', '-v', 'error', '-xerror', ...inputOptions, '-i', local,
+        '-map', '0:V:0', '-vf', `fps=${8 / duration},scale=320:-2,tile=4x2`,
+        '-frames:v', '1', '-threads', '1', sheet], deadline);
+      if (!(await stat(sheet)).size) throw new Error('Contact sheet was not produced');
+      report.contactSheet = sheet;
+    }
+    const last = await stat(local);
+    if (first.size !== last.size || first.mtimeMs !== last.mtimeMs || first.ino !== last.ino) {
+      throw new Error('Recording changed during inspection');
+    }
+    report.verdict = findings.length ? 'FAIL' : 'PASS';
+  } catch (err) {
+    if (evidenceDir) await rm(evidenceDir, { recursive: true, force: true }).catch(() => {});
+    delete report.contactSheet;
+    const detail = err.code === 'ENOENT' ? 'Recording or FFmpeg dependency not found'
+      : err.cmd ? 'FFmpeg or ffprobe failed or exceeded the inspection budget' : err.message;
+    finding('inspection_incomplete', detail);
+  }
+  return report;
+}
+
+export function registerCheckClip(server) {
+  let running = false;
+  server.registerTool('check_clip', {
+    description: 'Inspect a finalized local recording with FFmpeg and ffprobe. Optional local contact sheet for human HUD review. Returns PASS, FAIL or INDETERMINATE.',
+    inputSchema: clipArgs,
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+  }, async args => {
+    if (running) {
+      const result = { verdict: 'INDETERMINATE', profile: args.profile,
+        findings: [{ code: 'inspection_busy', detail: 'A clip inspection is already running' }] };
+      return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result };
+    }
+    running = true;
+    try {
+      const result = await checkClip(args);
+      return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result };
+    } finally {
+      running = false;
+    }
+  });
+}
