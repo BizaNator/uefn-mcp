@@ -298,7 +298,15 @@ FString UMutableGraphLibrary::DescribeSkeletalMesh(USkeletalMesh* Mesh)
 				O->SetNumberField(TEXT("tris_checked"), (double)TriTotal);
 				O->SetNumberField(TEXT("tris_flat_shaded"), (double)TriFlat);
 				O->SetNumberField(TEXT("tris_degenerate"), (double)TriDegenerate);
-				O->SetNumberField(TEXT("flat_fraction"), TriTotal ? double(TriFlat) / double(TriTotal - TriDegenerate) : 0.0);
+				const int64 Nondegenerate = TriTotal - TriDegenerate;
+				if (Nondegenerate > 0)
+				{
+					O->SetNumberField(TEXT("flat_fraction"), double(TriFlat) / Nondegenerate);
+				}
+				else
+				{
+					O->SetField(TEXT("flat_fraction"), MakeShared<FJsonValueNull>());
+				}
 				// Attribute fingerprints: are UV channels / vertex colours / weights preserved through generate+bake?
 				{
 					TSet<uint32> FullTuples, ColorSet; TArray<TSet<uint32>> UVSets; UVSets.SetNum(MAX_TEXCOORDS);
