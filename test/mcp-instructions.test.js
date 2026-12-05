@@ -784,6 +784,7 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
       ['skills/uefn-characters/SKILL.md', 'uefn-characters'],
       ['skills/uefn-character-import/SKILL.md', 'uefn-character-import'],
       ['skills/blender-to-uefn/SKILL.md', 'blender-to-uefn'],
+      ['skills/blender-character-interchange/SKILL.md', 'blender-character-interchange'],
       ['skills/uefn-character-animation/SKILL.md', 'uefn-character-animation'],
       ['skills/uefn-stylized-characters/SKILL.md', 'uefn-stylized-characters'],
       ['skills/uefn-modular-characters/SKILL.md', 'uefn-modular-characters'],
@@ -944,7 +945,7 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
       ['uefn-npc-personas', ['persona', 'personas', 'conversations', 'uefn-conversations', 'llm-npc', 'llm-characters', 'structured-output', 'prompt-editor']],
     ];
     const parent = read('skills/uefn-characters/SKILL.md');
-    for (const child of ['uefn-character-import', 'blender-to-uefn', 'uefn-character-animation', 'uefn-stylized-characters', 'uefn-modular-characters', 'uefn-npc-personas']) {
+    for (const child of ['uefn-character-import', 'blender-to-uefn', 'blender-character-interchange', 'uefn-character-animation', 'uefn-stylized-characters', 'uefn-modular-characters', 'uefn-npc-personas']) {
       assert.match(parent, new RegExp(`get_skill\\('${child}'\\)`));
     }
     for (const [id, aliases] of characterIds) {
@@ -955,7 +956,34 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
       assert.match(text, new RegExp(`get_skill\\('${id}'\\)`));
       assert.match(text, /call_hosted_mcp/);
       assert.match(text, /Playbook only/);
-      assert.match(text, /No CLIENT tool/);
+      if (id === 'blender-to-uefn') {
+        assert.doesNotMatch(text, /No CLIENT tool/);
+        assert.match(text, /not MCP tools/);
+        assert.match(text, /no editor connection/);
+        assert.match(text, /get_skill\('blender-character-interchange'\)/);
+        for (const file of [
+          'scripts/export_uefn_fbx.py',
+          'scripts/export_character.py',
+          'scripts/inspect_fbx.py',
+          'scripts/inspect_character.py',
+          'scripts/check_logo_uv.py',
+          'scripts/render_preview.py',
+          'scripts/run_blender_jobs.py',
+          'data/device-rest-cm.csv',
+          'data/arkit-map.csv',
+          'examples/',
+        ]) assert.match(text, new RegExp(file.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+      } else {
+        assert.match(text, /No CLIENT tool/);
+      }
+      if (id === 'uefn-modular-characters') {
+        assert.match(text, /MutableLabTools/);
+        assert.match(text, /stock Unreal Editor only, not UEFN/);
+        assert.match(text, /Bake output is migrated into UEFN/);
+        assert.match(text, /scripts\/build_example\.py/);
+        assert.match(text, /scripts\/check_modular_parts\.py/);
+        assert.match(text, /not MCP tools/);
+      }
       assert.match(text, /Operate autonomously/);
       assert.match(text, /Never ask the user/);
       assert.match(text, /never wait for the user/);
@@ -965,6 +993,19 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
       assert.equal(existsSync(join(ROOT, 'skills', id, 'references')), false);
       assert.ok(text.split('\n').length < 30, id);
     }
+    const interchange = read('skills/blender-character-interchange/SKILL.md');
+    assert.match(interchange, /^name: blender-character-interchange$/m);
+    assert.match(interchange, /When to use/);
+    assert.match(interchange, /What it does not do/);
+    assert.match(interchange, /get_skill\('blender-character-interchange'\)/);
+    assert.match(interchange, /get_skill\('blender-to-uefn'\)/);
+    assert.match(interchange, /call_hosted_mcp/);
+    assert.match(interchange, /Playbook only/);
+    assert.match(interchange, /No CLIENT tool/);
+    assert.match(interchange, /device-rest-cm\.csv/);
+    assert.match(interchange, /arkit-map\.csv/);
+    assert.doesNotMatch(interchange, /CityOfBrains|Biloxi|VerseIsland|studio's|source studio|GameDev|references\//);
+    assert.ok(interchange.split('\n').length < 30);
     const personas = read('skills/uefn-npc-personas/SKILL.md');
     assert.match(personas, /persona_component/);
     assert.match(personas, /Persona Modifier/);
@@ -1028,6 +1069,7 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
       'uefn-characters/SKILL.md',
       'uefn-character-import/SKILL.md',
       'blender-to-uefn/SKILL.md',
+      'blender-character-interchange/SKILL.md',
       'uefn-character-animation/SKILL.md',
       'uefn-stylized-characters/SKILL.md',
       'uefn-modular-characters/SKILL.md',
@@ -1052,6 +1094,7 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
     assert.match(serverJs, /get_skill\('uefn-characters'\)/);
     assert.match(serverJs, /get_skill\('uefn-character-import'\)/);
     assert.match(serverJs, /get_skill\('blender-to-uefn'\)/);
+    assert.match(serverJs, /get_skill\('blender-character-interchange'\)/);
     assert.match(serverJs, /get_skill\('uefn-character-animation'\)/);
     assert.match(serverJs, /get_skill\('uefn-stylized-characters'\)/);
     assert.match(serverJs, /get_skill\('uefn-modular-characters'\)/);
@@ -1083,6 +1126,7 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
     assert.match(read('README.md'), /\| `skills\/uefn-characters` \| HOSTED stub \|/);
     assert.match(read('README.md'), /\| `skills\/uefn-character-import` \| HOSTED stub \|/);
     assert.match(read('README.md'), /\| `skills\/blender-to-uefn` \| HOSTED stub \|/);
+    assert.match(read('README.md'), /\| `skills\/blender-character-interchange` \| HOSTED stub \|/);
     assert.match(read('README.md'), /\| `skills\/uefn-character-animation` \| HOSTED stub \|/);
     assert.match(read('README.md'), /\| `skills\/uefn-stylized-characters` \| HOSTED stub \|/);
     assert.match(read('README.md'), /\| `skills\/uefn-modular-characters` \| HOSTED stub \|/);
@@ -1100,6 +1144,10 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
     assert.match(read('src/toolsets.js'), /uefn-characters/);
     assert.match(read('src/toolsets.js'), /uefn-npc-personas/);
     assert.match(read('src/toolsets.js'), /blender-to-uefn/);
+    assert.match(read('src/toolsets.js'), /blender-character-interchange/);
+    assert.match(read('AGENTS.md'), /get_skill\('blender-character-interchange'\)/);
+    assert.match(read('CLAUDE.md'), /get_skill\('blender-character-interchange'\)/);
+    assert.match(read('scripts/print-mcp-config.mjs'), /get_skill\('blender-character-interchange'\)/);
     assert.match(read('src/toolsets.js'), /uefn-in-island-transactions/);
     assert.match(read('src/toolsets.js'), /get_skill\('uefn-creator-publishing'\)/);
     assert.doesNotMatch(read('src/error-parser.js'), /uefn-in-island-transactions|uefn-ui-artist|uefn-characters|uefn-character-import|blender-to-uefn|uefn-character-animation|uefn-stylized-characters|uefn-modular-characters|uefn-npc-personas|uefn-scene-graph-vehicles|uefn-geometry-bake-and-prune|uefn-ai-crew-production|uefn-tag-driven-gameplay|uefn-scene-graph-props|uefn-editor-production-pitfalls|uefn-ai-generated-heads/);
