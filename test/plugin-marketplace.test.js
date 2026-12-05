@@ -46,6 +46,7 @@ export const COPIED_SKILLS = [
   'uefn-characters/SKILL.md',
   'uefn-character-import/SKILL.md',
   'blender-to-uefn/SKILL.md',
+  'blender-character-interchange/SKILL.md',
   'uefn-character-animation/SKILL.md',
   'uefn-stylized-characters/SKILL.md',
   'uefn-modular-characters/SKILL.md',

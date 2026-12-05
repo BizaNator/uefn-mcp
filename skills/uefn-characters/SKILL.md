@@ -13,7 +13,7 @@ Call hosted MCP tools `list_skills` / `get_skill('uefn-characters')` for the ful
 
 Hosted tools ride on this same stdio process: `call_hosted_mcp` with `tool` `list_skills` or `get_skill` (same OAuth surface as `search_hosted_kb`). Do not add a second `mcpServers` entry for uefnmcp.com.
 
-Child pointers: `get_skill('uefn-character-import')`, `get_skill('blender-to-uefn')`, `get_skill('uefn-character-animation')`, `get_skill('uefn-stylized-characters')`, `get_skill('uefn-modular-characters')`, `get_skill('uefn-npc-personas')`.
+Child pointers: `get_skill('uefn-character-import')`, `get_skill('blender-to-uefn')`, `get_skill('uefn-character-animation')`, `get_skill('uefn-stylized-characters')`, `get_skill('uefn-modular-characters')`, `get_skill('uefn-npc-personas')`. Fortnite skeleton and ARKit morphs: `get_skill('blender-character-interchange')`, child of `get_skill('blender-to-uefn')`.
 
 **Playbook only.** Operate autonomously. Never ask the user and never wait for the user.
 
