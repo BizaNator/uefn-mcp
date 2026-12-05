@@ -247,6 +247,18 @@ const VERSE_VALIDATION_BUILD_INFO_RESOLVE_RE =
 const VERSE_VALIDATION_BUILD_INFO_FORUM =
   'https://forums.unrealengine.com/t/creator-portal-create-release-fails-with-verse-validation-error-on-multiple-private-versions/2858603';
 
+// Private-version publish dies in Verse validation with a cook heartbeat
+// timeout. The editor can have no Verse errors. The failure is Epic's
+// cook/validation backend (FORT-1206359, Unconfirmed, escalated by Epic).
+export const COOKPLUGIN_HEARTBEAT_TIMEOUT_HINT =
+  'Private-version publish fails Verse validation with errors.com.epicgames.cookplugin.heartbeattimeout every time, even with no Verse errors in the editor (FORT-1206359, Unconfirmed, escalated by Epic). Epic-side cook/validation backend failure. Not caused by Verse code. Retry once and record the evidence. Do not edit Verse. Details: get_skill(\'uefn-creator-publishing\') and get_skill(\'uefn-epic-update-troubleshooting\').';
+
+const COOKPLUGIN_HEARTBEAT_TIMEOUT_RE =
+  /errors\.com\.epicgames\.cookplugin\.heartbeattimeout\b/i;
+
+const COOKPLUGIN_HEARTBEAT_TIMEOUT_FORUM =
+  'https://forums.unrealengine.com/t/2876033';
+
 const COOK_JOB_PATH_RE = new RegExp(`/job/(${HEX_UUID})`, 'gi');
 const LABELED_COOK_JOB_RE = new RegExp(
   `\\b(?:cook\\s*)?job\\s*ids?\\s*[:=]\\s*["']?((?:${HEX_UUID})(?:\\s*[;,]\\s*${HEX_UUID})*)`,
@@ -276,6 +288,26 @@ function verseValidationBuildInfoResolveIssue(text) {
     verseFailure: false,
     remediation: 'retry_after_short_wait',
     forum: VERSE_VALIDATION_BUILD_INFO_FORUM,
+    line: text.trim(),
+  };
+}
+
+function cookpluginHeartbeatTimeoutIssue(text) {
+  if (!COOKPLUGIN_HEARTBEAT_TIMEOUT_RE.test(text)) return null;
+  return {
+    id: 'cookplugin_heartbeattimeout',
+    skill: 'uefn-creator-publishing',
+    also: 'uefn-epic-update-troubleshooting',
+    hint: COOKPLUGIN_HEARTBEAT_TIMEOUT_HINT,
+    summary: COOKPLUGIN_HEARTBEAT_TIMEOUT_HINT,
+    signals: ['cookplugin_heartbeattimeout'],
+    classification: 'epic_cook_validation_backend',
+    serverSide: true,
+    verseFailure: false,
+    remediation: 'retry_once_record_evidence',
+    ticket: 'FORT-1206359',
+    status: 'Unconfirmed',
+    forum: COOKPLUGIN_HEARTBEAT_TIMEOUT_FORUM,
     line: text.trim(),
   };
 }
@@ -572,6 +604,8 @@ export function matchKnownLogIssues(line) {
   if (serverCook) out.push(serverCook);
   const buildInfo = verseValidationBuildInfoResolveIssue(text);
   if (buildInfo) out.push(buildInfo);
+  const heartbeat = cookpluginHeartbeatTimeoutIssue(text);
+  if (heartbeat) out.push(heartbeat);
   out.push(...memoryCalcIssues(text));
   const progression = progression3587Issue(text);
   if (progression) out.push(progression);
