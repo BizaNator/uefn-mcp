@@ -368,6 +368,36 @@ bool UMutableBuildLibrary::AdvancedCopyPackages(const TMap<FString, FString>& So
 	return Tools.AdvancedCopyPackages(Flat, /*bForceAutosave*/ false, bCopyOverAllDestinationOverlaps, nullptr, EMessageSeverity::Info);
 }
 
+namespace
+{
+	// The archive can follow references into inner objects. Record the object
+	// that owns each reference before its first write, even during that traversal.
+	class FUndoableReferenceReplacement final : public FArchiveReplaceObjectRef<UObject>
+	{
+	public:
+		FUndoableReferenceReplacement(UObject* Root, const TMap<UObject*, UObject*>& Map)
+			: FArchiveReplaceObjectRef(Root, Map, EArchiveReplaceObjectFlags::IgnoreOuterRef |
+				EArchiveReplaceObjectFlags::IgnoreArchetypeRef | EArchiveReplaceObjectFlags::DelayStart)
+		{
+			SerializeSearchObject();
+		}
+
+		using FArchiveReplaceObjectRef::operator<<;
+		FArchive& operator<<(UObject*& Reference) override
+		{
+			if (Reference && ReplacementMap.Contains(Reference) && !Recorded.Contains(SerializingObject))
+			{
+				SerializingObject->Modify();
+				Recorded.Add(SerializingObject);
+			}
+			return FArchiveReplaceObjectRef::operator<<(Reference);
+		}
+
+	private:
+		TSet<UObject*> Recorded;
+	};
+}
+
 int32 UMutableBuildLibrary::ReplaceObjectReferences(const TArray<UObject*>& Roots, const TArray<UObject*>& From, const TArray<UObject*>& To, bool bIncludeInnerObjects)
 {
 	TMap<UObject*, UObject*> Map;
@@ -389,10 +419,9 @@ int32 UMutableBuildLibrary::ReplaceObjectReferences(const TArray<UObject*>& Root
 	{
 		if (!O || Seen.Contains(O)) continue;
 		Seen.Add(O);
-		FArchiveReplaceObjectRef<UObject> Ar(O, Map, EArchiveReplaceObjectFlags::IgnoreOuterRef | EArchiveReplaceObjectFlags::IgnoreArchetypeRef);
+		FUndoableReferenceReplacement Ar(O, Map);
 		if (Ar.GetCount() > 0)
 		{
-			O->Modify();
 			O->MarkPackageDirty();
 			Count += Ar.GetCount();
 		}

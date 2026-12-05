@@ -144,10 +144,23 @@ def collect_assets(args):
     pool = bpy.data.collections[args.collection].all_objects if args.collection else bpy.context.scene.objects
     meshes = [o for o in pool if o.type == "MESH"]
     base = [o for o in meshes if not o.name.startswith(("UCX_", "UBX_", "USP_", "UCP_")) and o.name.startswith("SM_") and not re.search(r"_LOD\d+$", o.name)]
+    # Match the longest complete mesh name, even if its owner is outside the
+    # selected collection. Legacy hulls may use descriptive suffixes.
+    hulls = {a.name: [] for a in base}
+    owners = hulls.keys() | {o.name for o in bpy.context.scene.objects
+                             if o.type == "MESH" and o.name.startswith("SM_")
+                             and not re.search(r"_LOD\d+$", o.name)}
+    for hull in meshes:
+        if hull.name.startswith("UCX_"):
+            owner = hull.name[4:]
+            while owner and owner not in owners:
+                owner = owner.rpartition("_")[0]
+            if owner in hulls:
+                hulls[owner].append(hull)
     assets = {}
     for a in base:
-        ucx = [o for o in meshes if o.name.startswith(f"UCX_{a.name}_") or o.name == f"UCX_{a.name}"]
-        lod = [o for o in meshes if o.name.startswith(f"{a.name}_LOD") and o.name.rsplit("_LOD", 1)[1].isdigit()]
+        ucx = hulls[a.name]
+        lod = [o for o in meshes if re.fullmatch(re.escape(a.name) + r"_LOD\d+", o.name)]
         assets[a.name] = {"asset": a, "ucx": ucx, "lod": lod}
     return assets
 
@@ -167,6 +180,11 @@ def export_one(name, parts, out_dir, mirror):
             evaluated = original.evaluated_get(deps)
             mesh = bpy.data.meshes.new_from_object(
                 evaluated, preserve_all_data_layers=True, depsgraph=deps)
+            # new_from_object copies mesh data; OBJECT-linked slots live on the
+            # evaluated object. Resolve those overrides on the private export mesh.
+            for index, slot in enumerate(evaluated.material_slots):
+                if slot.link == "OBJECT":
+                    mesh.materials[index] = slot.material
             transform = reflection @ offset @ evaluated.matrix_world
             mesh.transform(transform)
             if transform.to_3x3().determinant() < 0:
