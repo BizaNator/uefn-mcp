@@ -11,7 +11,7 @@ description: Use when matching a Blender armature to a Fortnite character, choos
 
 ## Height and scale target
 
-Use Epic’s **192 cm** player reference for environment blockout. Match the destination bind pose for skinning and retargeting. The Fab mannequin measures **165.57 cm** foot to head at rest. Measure a custom character on its own mesh at its intended scale. The local reference includes the FBX hash, vertex bounds and Player eye-joint measurements. Standing player collision and camera dimensions are unverified. [Epic’s World Scaling guidance](https://dev.epicgames.com/documentation/en-us/fortnite/fortniteready-assets-best-practices-in-fortnite) · [Measurement record](https://github.com/BizaNator/uefn-mcp/blob/main/skills/blender-to-uefn/data/character-height.json)
+Use Epic’s **192 cm** player reference for environment blockout. Match the destination bind pose for skinning and retargeting. The Fab mannequin measures **165.57 cm** foot to head at rest. Measure a custom character on its own mesh at its intended scale. The local reference at `skills/blender-to-uefn/data/character-height.json` includes the FBX hash, vertex bounds and Player eye-joint measurements. Standing player collision and camera dimensions are unverified. [Epic’s World Scaling guidance](https://dev.epicgames.com/documentation/en-us/fortnite/fortniteready-assets-best-practices-in-fortnite)
 
 Rest positions: `skills/blender-to-uefn/data/device-rest-cm.csv`. ARKit curve-to-morph rows: `skills/blender-to-uefn/data/arkit-map.csv`.
 
