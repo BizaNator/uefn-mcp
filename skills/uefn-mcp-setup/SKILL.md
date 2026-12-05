@@ -66,7 +66,7 @@ LAN session (`http://<editor-pc>:8767/mcp`; no unauthenticated path):
 `UEFN_EPIC_MCP_URL`, or island `.mcp.json`) fails before any request with
 `Epic MCP URL must be loopback`; if Epic's server is off, the error says how to
 turn it on. Use uefn-mcp for Python, compile,
-place/select, playtest and computer use. Playbook: `get_skill('epic-valkyrie-mcp')`.
+place/select, playtest and computer use. Playbook: `get_skill('epic-uefn-mcp')`.
 
 ## 1. Install the server (ONE stdio server — includes cloud grounding)
 - Ensure Node 18+ is installed (`node --version`). This repo is **private**; the
@@ -150,7 +150,7 @@ merged, not wiped.
 Setup configures Epic's server to auto-start on **`127.0.0.1:8010/mcp`**
 (Epic's documented default is `http://127.0.0.1:8000/mcp`; port 8000 is a
 common squat — see
-[skills/epic-valkyrie-mcp/SKILL.md](../epic-valkyrie-mcp/SKILL.md)). Override with
+[skills/epic-uefn-mcp/SKILL.md](../epic-uefn-mcp/SKILL.md)). Override with
 `-EpicMcpUrl` / `--epic-url` (loopback only). Setup merge-writes
 `EditorPerProjectUserSettings.ini` (`bAutoStartServer=True`, `ServerPortNumber`,
 `ServerUrlPath=/mcp`) so Editor Preferences → Plugins → Model Context Protocol

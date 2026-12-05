@@ -294,7 +294,7 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
     assert.match(inventory, /get_skill\('uefn-scene-building'\)/);
     assert.match(scene, /get_skill\('uefn-inventory'\)/);
 
-    const epic = read('skills/epic-valkyrie-mcp/SKILL.md');
+    const epic = read('skills/epic-uefn-mcp/SKILL.md');
     assert.match(epic, /Verse event field/);
     assert.match(epic, /UMG/);
     assert.match(epic, /no longer stall MCP/);
@@ -306,7 +306,7 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
       'skills/UI/SKILL.md',
       'skills/uefn-inventory/SKILL.md',
       'skills/uefn-scene-building/SKILL.md',
-      'skills/epic-valkyrie-mcp/SKILL.md',
+      'skills/epic-uefn-mcp/SKILL.md',
     ]) {
       assert.doesNotMatch(read(rel), named, rel);
     }
@@ -768,7 +768,7 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
 
   it('hosted playbook stubs point at list_skills / get_skill by folder id', () => {
     const hosted = [
-      ['skills/epic-valkyrie-mcp/SKILL.md', 'epic-valkyrie-mcp'],
+      ['skills/epic-uefn-mcp/SKILL.md', 'epic-uefn-mcp'],
       ['skills/uefn-playtesting/SKILL.md', 'uefn-playtesting'],
       ['skills/uefn-production-loops/SKILL.md', 'uefn-production-loops'],
       ['skills/uefn-python-scripting/SKILL.md', 'uefn-python-scripting'],
@@ -850,8 +850,8 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
     assert.match(perceptionParent, /get_skill\('uefn-scene-graph-perception'\)/);
     assert.match(perceptionParent, /child of `get_skill\('uefn-scene-building'\)`/);
     assert.match(perceptionParent, /get_skill\('uefn-verse-pitfalls'\)/);
-    assert.match(read('skills/epic-valkyrie-mcp/SKILL.md'), /Fab Toolset/);
-    assert.doesNotMatch(read('skills/epic-valkyrie-mcp/SKILL.md'), /uefn-day-sequence|uefn-loot-pools|uefn-scene-graph-perception/);
+    assert.match(read('skills/epic-uefn-mcp/SKILL.md'), /Fab Toolset/);
+    assert.doesNotMatch(read('skills/epic-uefn-mcp/SKILL.md'), /uefn-day-sequence|uefn-loot-pools|uefn-scene-graph-perception/);
     for (const rel of ['AGENTS.md', 'CLAUDE.md', 'src/server.js', 'scripts/print-mcp-config.mjs', 'README.md']) {
       const text = read(rel);
       assert.match(text, /get_skill\('uefn-day-sequence'\)|`uefn-day-sequence`/, rel);
@@ -974,7 +974,7 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
     assert.match(personas, /StopSayEvent/);
     assert.match(personas, /get_skill\('UI'\)/);
     assert.match(personas, /uefn-ui/);
-    assert.match(personas, /get_skill\('epic-valkyrie-mcp'\)/);
+    assert.match(personas, /get_skill\('epic-uefn-mcp'\)/);
     assert.doesNotMatch(personas, /server\.tool/);
     const productionIds = [
       ['uefn-scene-graph-vehicles', ['scene-graph-vehicles', 'sg-vehicles', 'ai-traffic'], /author_scene_graph_entities/],

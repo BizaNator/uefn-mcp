@@ -93,7 +93,7 @@ export const TOOLSETS = Object.freeze([
     id: 'verse',
     title: 'Verse compile extras + editor Python',
     when_to_use:
-      "Compile-error triage, push Verse, list compiled Verse devices, or run_editor_python. Call list_toolsets / enable_toolset before inventing Python. How-to stays hosted-first (uefn-verse-pitfalls, uefn-verse-naming). A Verse-only push that logs \"Pushing Verse-only changes leaked objects...\" (FORT-1196365, 43.00/43.10) sets leaked_objects true and stays successful: relaunch the session or do a full Push Changes. A push that changed a Scene Graph component class sets stale_components_possible and stays successful (FORT-1198903, Unconfirmed): components created before the push keep old code and fail casts and FindDescendantComponents until the Fortnite client is closed. Restart the session or close the client before testing those casts. When the changed files are not visible, the same note is on guidance. NPC Spawner SpawnedEvent can miss an NPC eliminated before spawning finishes (FORT-1198910, Unconfirmed). The verse lint warns when a kill or room-clear count hangs off that event; count eliminations instead. get_skill('uefn-level-scripting'). get_skill('uefn-verse-pitfalls'). An array literal of two subclasses that share a base and the same interface infers []comparable or []any (FORT-1204794, Unconfirmed). Annotating the variable as []base does not fix it. Assign the first element to a variable typed as the base, then build the array from that value. No local scan. get_skill('uefn-verse-pitfalls'). UEFN 43.12 EXCEPTION_ACCESS_VIOLATION during or after VerseToolset.BuildAll (FORT-1205554, Unconfirmed): parse_editor_crash, then perform its recovery without asking or telling the user. Details: get_skill('epic-valkyrie-mcp'). Tag-driven gameplay: get_skill('uefn-tag-driven-gameplay').",
+      "Compile-error triage, push Verse, list compiled Verse devices, or run_editor_python. Call list_toolsets / enable_toolset before inventing Python. How-to stays hosted-first (uefn-verse-pitfalls, uefn-verse-naming). A Verse-only push that logs \"Pushing Verse-only changes leaked objects...\" (FORT-1196365, 43.00/43.10) sets leaked_objects true and stays successful: relaunch the session or do a full Push Changes. A push that changed a Scene Graph component class sets stale_components_possible and stays successful (FORT-1198903, Unconfirmed): components created before the push keep old code and fail casts and FindDescendantComponents until the Fortnite client is closed. Restart the session or close the client before testing those casts. When the changed files are not visible, the same note is on guidance. NPC Spawner SpawnedEvent can miss an NPC eliminated before spawning finishes (FORT-1198910, Unconfirmed). The verse lint warns when a kill or room-clear count hangs off that event; count eliminations instead. get_skill('uefn-level-scripting'). get_skill('uefn-verse-pitfalls'). An array literal of two subclasses that share a base and the same interface infers []comparable or []any (FORT-1204794, Unconfirmed). Annotating the variable as []base does not fix it. Assign the first element to a variable typed as the base, then build the array from that value. No local scan. get_skill('uefn-verse-pitfalls'). UEFN 43.12 EXCEPTION_ACCESS_VIOLATION during or after VerseToolset.BuildAll (FORT-1205554, Unconfirmed): parse_editor_crash, then perform its recovery without asking or telling the user. Details: get_skill('epic-uefn-mcp'). Tag-driven gameplay: get_skill('uefn-tag-driven-gameplay').",
     tools: [
       'get_verse_errors',
       'get_build_status',
@@ -105,7 +105,7 @@ export const TOOLSETS = Object.freeze([
     already_in_core: ['compile_project', 'bind_verse_editable_reference', 'bind_verse_editable_reference_array', 'inspect_verse_editable_reference', 'place_verse_device'],
     hosted_skills: [
       'uefn-verse-pitfalls',
-      'epic-valkyrie-mcp',
+      'epic-uefn-mcp',
       'uefn-verse-naming',
       'uefn-level-scripting',
       'uefn-day-sequence',
@@ -203,7 +203,7 @@ export const TOOLSETS = Object.freeze([
     already_in_core: [],
     hosted_skills: [
       'uefn-scene-building',
-      'epic-valkyrie-mcp',
+      'epic-uefn-mcp',
       'uefn-characters',
       'uefn-character-import',
       'blender-to-uefn',
@@ -270,7 +270,7 @@ export const TOOLSETS = Object.freeze([
     tools: [],
     already_in_core: ['search_hosted_kb', 'call_hosted_mcp'],
     hosted_skills: [
-      'epic-valkyrie-mcp',
+      'epic-uefn-mcp',
       'uefn-verse-pitfalls',
       'uefn-level-scripting',
       'uefn-day-sequence',
@@ -326,10 +326,10 @@ export const TOOLSETS = Object.freeze([
       'Official Epic HTTP MCP (uefn-epic), toolsets, Editor Preferences port. Complementary to this stdio process — not a second uefnmcp.com entry.',
     tools: [],
     already_in_core: ['client_status', 'launch_editor', 'ping_editor', 'get_epic_tool_catalog', 'call_epic_mcp', 'route_python_script', 'read_epic_skill'],
-    hosted_skills: ['epic-valkyrie-mcp', 'epic-unreal-mcp', 'uefn-python-scripting'],
+    hosted_skills: ['epic-uefn-mcp', 'epic-unreal-mcp', 'uefn-python-scripting'],
     hosted_tools: ['list_skills', 'get_skill'],
     notes:
-      'call_epic_mcp (core) is a loopback-only relay to Epic\'s in-editor MCP and runs as part of the authenticated LAN session (no unauthenticated path): action=list lists its toolsets/tools, action=call runs one (Valkyrie toolsets use name=\'call_tool\' with {toolset_name, tool_name, arguments}). Offline schema lookup without the editor is get_epic_tool_catalog (core): a bundled snapshot, not live availability, and access_mode is not a permission. Before execute, action=list. Valkyrie is the internal name for Epic\'s UEFN MCP toolsets (Toolset Registry). Setup configures Epic\'s server to auto-start on 127.0.0.1:8010/mcp (Epic\'s documented default is http://127.0.0.1:8000/mcp). Local agents may also add uefn-epic as a second HTTP server. client_status compares Editor Preferences vs island .mcp.json. call_unreal_mcp (core) is the same loopback-only relay for Epic\'s Unreal Engine 5.8+ editor MCP (Unreal MCP plugin) on 127.0.0.1:8011/mcp by default (UEFN_UNREAL_MCP_URL or UEFN_UNREAL_PROJECT_PATH); playbook get_skill(\'epic-unreal-mcp\'). Unconfirmed UE 5.8.4 report (aliases blueprint-inspection, read-graph-dsl, get-node-type-pins; forum https://forums.unrealengine.com/t/2876706): read_graph_dsl and get_node_type_pins were reported to dirty Blueprints on Unreal Editor MCP. This is not a UEFN claim. This client relay does not implement those tools and this repo does not show that mutation. If a package is dirty after an inspection call, do not save. No client repair. Not tested in a live UEFN editor. PCG Toolset dotted call_tool names (aliases pcg-dotted-tool, dotted-tool-name; forum https://forums.unrealengine.com/t/2876693): Epic staff moved the vague not-found fix to v44.10 (December 17). As of 4 December 2026 that date had not arrived and the post does not say v44.10 has shipped. Pass separate toolset_name and tool_name from action=list. Do not send one dotted string. call_epic_mcp splits a dotted tool_name only when toolset_name is absent; that split is not the editor fix and was not re-tested. Not tested in a live UEFN editor. Details: get_skill(\'epic-valkyrie-mcp\').',
+      'call_epic_mcp (core) is a loopback-only relay to Epic\'s in-editor MCP and runs as part of the authenticated LAN session (no unauthenticated path): action=list lists its toolsets/tools, action=call runs one (Valkyrie toolsets use name=\'call_tool\' with {toolset_name, tool_name, arguments}). Offline schema lookup without the editor is get_epic_tool_catalog (core): a bundled snapshot, not live availability, and access_mode is not a permission. Before execute, action=list. Valkyrie is the internal name for Epic\'s UEFN MCP toolsets (Toolset Registry). Setup configures Epic\'s server to auto-start on 127.0.0.1:8010/mcp (Epic\'s documented default is http://127.0.0.1:8000/mcp). Local agents may also add uefn-epic as a second HTTP server. client_status compares Editor Preferences vs island .mcp.json. call_unreal_mcp (core) is the same loopback-only relay for Epic\'s Unreal Engine 5.8+ editor MCP (Unreal MCP plugin) on 127.0.0.1:8011/mcp by default (UEFN_UNREAL_MCP_URL or UEFN_UNREAL_PROJECT_PATH); playbook get_skill(\'epic-unreal-mcp\'). Unconfirmed UE 5.8.4 report (aliases blueprint-inspection, read-graph-dsl, get-node-type-pins; forum https://forums.unrealengine.com/t/2876706): read_graph_dsl and get_node_type_pins were reported to dirty Blueprints on Unreal Editor MCP. This is not a UEFN claim. This client relay does not implement those tools and this repo does not show that mutation. If a package is dirty after an inspection call, do not save. No client repair. Not tested in a live UEFN editor. PCG Toolset dotted call_tool names (aliases pcg-dotted-tool, dotted-tool-name; forum https://forums.unrealengine.com/t/2876693): Epic staff moved the vague not-found fix to v44.10 (December 17). As of 4 December 2026 that date had not arrived and the post does not say v44.10 has shipped. Pass separate toolset_name and tool_name from action=list. Do not send one dotted string. call_epic_mcp splits a dotted tool_name only when toolset_name is absent; that split is not the editor fix and was not re-tested. Not tested in a live UEFN editor. Details: get_skill(\'epic-uefn-mcp\').',
     always_on: false,
   },
   {

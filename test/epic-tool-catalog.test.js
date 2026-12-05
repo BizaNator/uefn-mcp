@@ -116,8 +116,8 @@ describe('exact Epic registry catalog', () => {
 
 describe('offline discovery pointers', () => {
   it('points call_epic_mcp, the client skill, and the README at the catalog without a live editor', () => {
-    const skill = readFileSync(new URL('../skills/epic-valkyrie-mcp/SKILL.md', import.meta.url), 'utf8');
-    const plugin = readFileSync(new URL('../plugins/uefnmcp/skills/epic-valkyrie-mcp/SKILL.md', import.meta.url), 'utf8');
+    const skill = readFileSync(new URL('../skills/epic-uefn-mcp/SKILL.md', import.meta.url), 'utf8');
+    const plugin = readFileSync(new URL('../plugins/uefnmcp/skills/epic-uefn-mcp/SKILL.md', import.meta.url), 'utf8');
     const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8');
     const contracts = readFileSync(new URL('../skills/uefn-tool-contracts/SKILL.md', import.meta.url), 'utf8');
     assert.equal(plugin, skill);

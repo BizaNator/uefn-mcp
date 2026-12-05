@@ -7,7 +7,7 @@ export const EVIDENCE_UPLOAD_KINDS = Object.freeze([
 ]);
 
 export const CHECK_ROUTE_SKILL_IDS = Object.freeze([
-  'uefn-playtesting', 'uefn-production-loops', 'uefn-performance-audit', 'epic-valkyrie-mcp',
+  'uefn-playtesting', 'uefn-production-loops', 'uefn-performance-audit', 'epic-uefn-mcp',
 ]);
 
 const execution = Object.freeze({
@@ -104,7 +104,7 @@ export const STUDIO_CHECK_ROUTES = Object.freeze({
     note: 'Call discover_editor_capabilities before native tools. Level checks use local placement probes and hosted visual packs. Native bounds are not navigation or gameplay proof. Upload selected private evidence after the run exists.',
   }),
   cinematic: Object.freeze({
-    skills: Object.freeze(['uefn-production-loops', 'uefn-playtesting', 'epic-valkyrie-mcp']),
+    skills: Object.freeze(['uefn-production-loops', 'uefn-playtesting', 'epic-uefn-mcp']),
     toolsets: Object.freeze(['playtest']),
     discovery: Object.freeze({ tool: 'discover_editor_capabilities', engine: 'uefn', query: 'sequenc' }),
     aliases: aliasesFor('cinematic'),

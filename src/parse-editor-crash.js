@@ -18,7 +18,7 @@ export const MAX_SCANNED = 20;
 
 export const BUILDALL_CRASH_TICKET = 'FORT-1205554';
 export const BUILDALL_CRASH_FORUM = 'https://forums.unrealengine.com/t/2875364';
-export const BUILDALL_CRASH_SKILL = 'epic-valkyrie-mcp';
+export const BUILDALL_CRASH_SKILL = 'epic-uefn-mcp';
 
 const ACCESS_RE = /EXCEPTION_ACCESS_VIOLATION/i;
 const BUILD_ALL_RE = /VerseToolset(?:\.VerseToolset)?\.BuildAll\b/i;
@@ -262,7 +262,7 @@ export function buildAllCrashRecovery() {
         order: 4,
         action: 'retry_build',
         tool: 'compile_project',
-        note: 'Retry the Verse build after the editor is back. Hosted guidance: get_skill(\'epic-valkyrie-mcp\').',
+        note: 'Retry the Verse build after the editor is back. Hosted guidance: get_skill(\'epic-uefn-mcp\').',
       },
     ],
     skill: `get_skill('${BUILDALL_CRASH_SKILL}')`,

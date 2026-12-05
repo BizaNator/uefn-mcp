@@ -394,7 +394,7 @@ default is 8000. Client tool groups are distinct from Epic toolsets.
 | Blender / import | Version source/export manifests; iterate units/axes/pivots/materials/collision; discover receiving import schema. Retain hashes/paths, readback and validator. Blender Send to Unreal is separate tooling; UEFN support is not implied. |
 
 43.00 adds PCG, IK Retargeter, Sequencer, native profiling and Exec Python.
-43.10 adds the Fab Toolset. Exact installed names must come from discovery. See `epic-valkyrie-mcp`,
+43.10 adds the Fab Toolset. Exact installed names must come from discovery. See `epic-uefn-mcp`,
 `epic-unreal-mcp`, `uefn-production-loops` and project-specific pipelines.
 The retained 826-tool inventory contains PCG, Sequencer/ControlRig, profiling,
 Scene Capture and Python schemas; it has no tool name containing Retarget or

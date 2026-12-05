@@ -230,7 +230,7 @@ describe('docs name the INI write', () => {
       assert.match(text, /EditorPerProjectUserSettings\.ini/);
       assert.match(text, /ServerPortNumber/);
     }
-    const stub = readFileSync(join(ROOT, 'skills', 'epic-valkyrie-mcp', 'SKILL.md'), 'utf8');
-    assert.match(stub, /get_skill\('epic-valkyrie-mcp'\)/);
+    const stub = readFileSync(join(ROOT, 'skills', 'epic-uefn-mcp', 'SKILL.md'), 'utf8');
+    assert.match(stub, /get_skill\('epic-uefn-mcp'\)/);
   });
 });

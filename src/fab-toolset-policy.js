@@ -76,7 +76,7 @@ export function fabSpendDecision(classification, env = process.env) {
   };
 }
 
-export const FAB_SPEND_ERROR = 'Paid Fab license purchase stays on UEFN_MCP_AUTONOMY_SPEND (confirm). Set UEFN_MCP_AUTONOMY_SPEND=autonomous to run it. get_skill(\'epic-valkyrie-mcp\').';
+export const FAB_SPEND_ERROR = 'Paid Fab license purchase stays on UEFN_MCP_AUTONOMY_SPEND (confirm). Set UEFN_MCP_AUTONOMY_SPEND=autonomous to run it. get_skill(\'epic-uefn-mcp\').';
 
 /** Gate a tool already returned by the live describe/list. */
 export function fabGateForNativeTool(tool, args, env = process.env) {
@@ -161,7 +161,7 @@ export async function guardLiveFabCall(request, target, env = process.env) {
       ok: false,
       applies: true,
       code: 'fab_live_list_unavailable',
-      error: `Fab toolset call was not classified because the live Epic tool list could not be read (${error?.message || 'unavailable'}). get_skill('epic-valkyrie-mcp').`,
+      error: `Fab toolset call was not classified because the live Epic tool list could not be read (${error?.message || 'unavailable'}). get_skill('epic-uefn-mcp').`,
     };
   }
   const live = findLiveFabTool(index, target);
@@ -170,7 +170,7 @@ export async function guardLiveFabCall(request, target, env = process.env) {
       ok: false,
       applies: true,
       code: 'fab_tool_not_in_live_list',
-      error: 'That call names a Fab toolset, and the live Epic tool list does not include that tool. Take the name from action=list. get_skill(\'epic-valkyrie-mcp\').',
+      error: 'That call names a Fab toolset, and the live Epic tool list does not include that tool. Take the name from action=list. get_skill(\'epic-uefn-mcp\').',
     };
   }
   const classification = classifyFabLiveTool(live, target?.arguments);

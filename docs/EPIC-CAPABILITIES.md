@@ -56,7 +56,7 @@ Epic's 43.00 release adds PCG, native profiling, Sequencer, IK Retargeter and
 other workflows. 43.10 (12 November 2026) is the current editor and adds a Fab
 Toolset. Their exact installed schemas must come from discovery,
 not names guessed from release-note headings. See the hosted
-`get_skill('epic-valkyrie-mcp')` and `get_skill('epic-unreal-mcp')` playbooks.
+`get_skill('epic-uefn-mcp')` and `get_skill('epic-unreal-mcp')` playbooks.
 For PCG read the editor's `Skill_PCGGraphGeneration` and current example
 graphs. For profiling retain captures, then use `build_performance_audit`.
 The project-local character pipeline still owns the source skeletons.

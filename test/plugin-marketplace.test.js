@@ -30,6 +30,7 @@ export const COPIED_SKILLS = [
   'uefn-audio/uefn-audio-sync/SKILL.md',
   'uefn-audio/uefn-audio-optimize/SKILL.md',
   'uefn-audio/uefn-audio-midi/SKILL.md',
+  'epic-uefn-mcp/SKILL.md',
   'epic-valkyrie-mcp/SKILL.md',
   'epic-unreal-mcp/SKILL.md',
   'uefn-jev-playtesting/SKILL.md',

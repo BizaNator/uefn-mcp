@@ -87,7 +87,7 @@ describe('parse_editor_crash fixtures', () => {
     assert.equal(result.ticket, 'FORT-1205554');
     assert.equal(result.status, 'Unconfirmed');
     assert.equal(result.forum, 'https://forums.unrealengine.com/t/2875364');
-    assert.equal(result.skill, "get_skill('epic-valkyrie-mcp')");
+    assert.equal(result.skill, "get_skill('epic-uefn-mcp')");
     assert.equal(result.buildAll.how, 'timestamp');
     assert.equal(result.buildAll.deltaMs, 2_000);
     assert.match(result.buildAll.line, /VerseToolset\.VerseToolset\.BuildAll/);
@@ -232,7 +232,7 @@ describe('Dec 1 known-issue pointers', () => {
   const read = (rel) => readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8');
 
   it('points the BuildAll crash, the keyframed jitter, and the revision-control hang at hosted skills', () => {
-    const epic = read('skills/epic-valkyrie-mcp/SKILL.md');
+    const epic = read('skills/epic-uefn-mcp/SKILL.md');
     const pitfalls = read('skills/uefn-editor-production-pitfalls/SKILL.md');
     const kits = read('skills/uefn-scene-building/uefn-scene-graph-kits/SKILL.md');
     const scene = read('skills/uefn-scene-building/SKILL.md');
@@ -244,7 +244,7 @@ describe('Dec 1 known-issue pointers', () => {
       assert.match(text, /EXCEPTION_ACCESS_VIOLATION/);
       assert.match(text, /VerseToolset\.BuildAll/);
       assert.match(text, /parse_editor_crash/);
-      assert.match(text, /get_skill\('epic-valkyrie-mcp'\)/);
+      assert.match(text, /get_skill\('epic-uefn-mcp'\)/);
       assert.match(text, /never ask or tell the user|Never ask the user and never tell the user|never asks or tells the user/);
     }
     assert.match(pitfalls, /No CLIENT tool/);
@@ -280,7 +280,7 @@ describe('Dec 1 known-issue pointers', () => {
       .find((line) => line.includes('FORT-1205553'));
     assert.equal(pluginLoreHang, loreHang);
     for (const rel of [
-      'epic-valkyrie-mcp/SKILL.md',
+      'epic-uefn-mcp/SKILL.md',
       'uefn-editor-production-pitfalls/SKILL.md',
       'uefn-scene-building/uefn-scene-graph-kits/SKILL.md',
       'uefn-scene-building/SKILL.md',
