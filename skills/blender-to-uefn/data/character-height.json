@@ -1,0 +1,42 @@
+{
+  "units": "cm",
+  "world_scale": {
+    "source": "https://dev.epicgames.com/documentation/en-us/fortnite/fortniteready-assets-best-practices-in-fortnite",
+    "quotation": "Player characters in Fortnite are 192 cm tall.",
+    "context": "World Scaling advice for architecture and furniture."
+  },
+  "mesh_measurement": {
+    "source": "https://www.fab.com/listings/18699cc7-9054-4f98-a667-6424fc5920e8",
+    "file": "skm_uefn_mannequin.FBX",
+    "sha256": "0e5769fdf6e0b703785e6c849669ef5d0f04614440bdab492c79d989c9d45e95",
+    "blender": "5.1.2",
+    "mesh": "SKM_UEFN_Mannequin.001",
+    "frame": "Rest basis vertices, Blender world Z, object transform applied.",
+    "min_z_cm": -0.007644295692443848,
+    "max_z_cm": 165.56626558303833,
+    "span_cm": 165.57390987873077,
+    "extremal_vertex_groups": {
+      "lowest": "foot_r",
+      "highest": "head"
+    }
+  },
+  "skeleton_measurement": {
+    "asset": "/Game/Characters/Player/Male/Male_Avg_Base/Fortnite_M_Avg_Player_Skeleton.Fortnite_M_Avg_Player_Skeleton",
+    "engine": "6.0.0-57819926+++Fortnite+Release-42.10",
+    "capture_sha256": "376d89e8d89efa6f24354f5b736ec0e0e24aa57d76d40d3efd62b39bfcba4e4a",
+    "frame": "AnimPose reference pose, Unreal component-space Z above rig origin.",
+    "joint_z_cm": {
+      "root": 0.0,
+      "l_eyeball": 156.5849163441084,
+      "r_eyeball": 156.58450903267197,
+      "camera": 0.0
+    }
+  },
+  "runtime_measurements": {
+    "status": "Unmeasured. The reference captures describe skeletal assets. They contain no standing player pawn capsule or active camera sample.",
+    "standing_scaled_capsule_half_height_cm": null,
+    "standing_scaled_capsule_radius_cm": null,
+    "standing_aim_origin_above_floor_cm": null,
+    "rendered_camera_above_floor_cm": null
+  }
+}
