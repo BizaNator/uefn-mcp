@@ -70,6 +70,7 @@ export const COPIED_SKILLS = [
   'uefn-epic-update-troubleshooting/SKILL.md',
   'uefn-editor-dialogs/SKILL.md',
   'uefn-performance-audit/SKILL.md',
+  'uefn-voice-lines/SKILL.md',
   'uefn-mcp-connectivity/SKILL.md',
   'verse-dependency-audit/SKILL.md',
   'uefn-progression-quests/SKILL.md',
