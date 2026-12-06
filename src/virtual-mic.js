@@ -11,8 +11,8 @@ import { isAbsolute, join, relative, resolve, dirname, sep } from 'path';
 import { fileURLToPath } from 'url';
 import { z } from 'zod';
 import { decodePowerShellOutput, powershellExe } from './epic-update-state.js';
-import { resolveHostedAccessToken, resolveHostedMcpUrl } from './hosted-mcp-client.js';
-import { CLIP_ID_RE, redactSecrets, resolveVoiceClipUrl } from './voice-clip.js';
+import { resolveHostedMcpUrl } from './hosted-mcp-client.js';
+import { redactSecrets, voiceClipUrl } from './voice-clip.js';
 
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), '..', 'client', 'play-to-device.ps1');
 
@@ -24,7 +24,7 @@ export const MAX_CLIP_MS = 180_000;
 
 export const LIST_AUDIO_DEVICES_DESCRIPTION = 'CLIENT read-only: list Windows playback and capture audio device names so a seat can see whether a virtual cable is present. Does not install a driver and does not change the Windows default device, microphone selection, or Fortnite settings. This client cannot detect a live public party voice channel. Use a private edit session. enable_toolset(playtest). Other operating systems return unsupported_platform.';
 
-export const PLAY_CLIP_DESCRIPTION = 'CLIENT: play one wav into exactly one named Windows playback device so a game on this machine can hear it as microphone input. source is a clip_id from hosted generate_voice (resolved with get_voice_clip), an https URL on the uefnmcp host, or a wav path inside the workspace. device is required and is the playback name, for example CABLE Input (VB-Audio Virtual Cable); there is no default. gain_db is -12 to +6, default 0. wait defaults to true and returns after the clip finishes. The result includes played, device, started_at, ended_at, and duration_ms. A name that is not a playback device returns device_not_found and the device names it sees, and plays nothing. Installs nothing, changes no default device, microphone, or game setting, records nothing, and presses no keys. This client cannot detect a live public party voice channel. Use a private edit session. enable_toolset(playtest). Other operating systems return unsupported_platform.';
+export const PLAY_CLIP_DESCRIPTION = 'CLIENT: play one wav into exactly one named Windows playback device so a game on this machine can hear it as microphone input. source is a clip_id from hosted generate_voice (https://shots.uefnmcp.com/voice/<clip_id>.wav), an https /voice/ wav on the uefnmcp host or its shots host, or a wav path inside the workspace. device is required and is the playback name, for example CABLE Input (VB-Audio Virtual Cable); there is no default. gain_db is -12 to +6, default 0. wait defaults to true and returns after the clip finishes. The result includes played, device, started_at, ended_at, and duration_ms. A name that is not a playback device returns device_not_found and the device names it sees, and plays nothing. A missing clip returns clip_not_found. Installs nothing, changes no default device, microphone, or game setting, records nothing, and presses no keys. This client cannot detect a live public party voice channel. Use a private edit session. enable_toolset(playtest). Other operating systems return unsupported_platform.';
 
 const FORBIDDEN_ARG = /^(?:-Command|-EncodedCommand|-c)$/i;
 
@@ -42,7 +42,7 @@ export function classifySource(source) {
   const value = String(source ?? '').trim();
   if (!value) return { kind: 'invalid', value };
   if (/^[a-z][a-z0-9+.-]*:\/\//i.test(value)) return { kind: 'url', value };
-  if (CLIP_ID_RE.test(value)) return { kind: 'clip_id', value };
+  if (value.startsWith('vc_') && !/[\\/]/.test(value) && !/\.wav$/i.test(value)) return { kind: 'clip_id', value };
   return { kind: 'path', value };
 }
 
@@ -164,7 +164,13 @@ export function assertHostedClipUrl(value, hostedUrl) {
     return failure({ code: 'invalid_url', error: 'Clip URL must not include credentials.' });
   }
   if (url.protocol !== 'https:') {
-    return failure({ code: 'https_required', error: 'Clip URL must be https on the uefnmcp host.' });
+    return failure({ code: 'https_required', error: 'Clip URL must be https on the uefnmcp host or its shots host.' });
+  }
+  if (url.search || url.hash) {
+    return failure({ code: 'invalid_url', error: 'Clip URL must be a /voice/ wav with no query or fragment.' });
+  }
+  if (!/^\/voice\/[^/]+\.wav$/.test(url.pathname)) {
+    return failure({ code: 'invalid_url', error: 'Clip URL must be a /voice/ wav.' });
   }
   let allowed;
   try {
@@ -176,8 +182,10 @@ export function assertHostedClipUrl(value, hostedUrl) {
   } catch {
     return failure({ code: 'hosted_disabled', error: 'HOSTED_MCP_URL is not configured.' });
   }
-  if (url.host !== allowed.host) {
-    return failure({ code: 'host_not_allowed', error: 'Clip downloads are only allowed from the uefnmcp host.' });
+  const shotsHost = allowed.port ? `shots.${allowed.hostname}:${allowed.port}` : `shots.${allowed.hostname}`;
+  const host = url.host.toLowerCase();
+  if (host !== allowed.host.toLowerCase() && host !== shotsHost.toLowerCase()) {
+    return failure({ code: 'host_not_allowed', error: 'Clip downloads are only allowed from the uefnmcp host or its shots host.' });
   }
   return { ok: true, url: url.toString() };
 }
@@ -285,19 +293,9 @@ async function readLimited(res) {
   return { ok: true, buffer };
 }
 
-async function downloadHostedWav(url, deps) {
+async function fetchClipBytes(url, deps, hopsLeft) {
   const checked = assertHostedClipUrl(url, deps.hostedUrl);
   if (!checked.ok) return checked;
-  const resolveToken = deps.resolveToken || resolveHostedAccessToken;
-  let auth;
-  try {
-    auth = await resolveToken({ url: deps.hostedUrl });
-  } catch (err) {
-    return failure({ code: 'hosted_auth', error: redactSecrets(err?.message || 'Hosted sign-in failed.') });
-  }
-  if (!auth?.ok || !auth.token) {
-    return failure({ code: 'hosted_auth', error: 'Hosted clip download needs the existing uefnmcp sign-in.' });
-  }
   const fetchImpl = deps.fetchImpl || globalThis.fetch;
   if (typeof fetchImpl !== 'function') {
     return failure({ code: 'download_failed', error: 'fetch is not available in this runtime.' });
@@ -307,7 +305,7 @@ async function downloadHostedWav(url, deps) {
     res = await fetchImpl(checked.url, {
       method: 'GET',
       redirect: 'manual',
-      headers: { authorization: `Bearer ${auth.token}`, accept: 'audio/wav, application/octet-stream;q=0.9' },
+      headers: { accept: 'audio/wav, application/octet-stream;q=0.9' },
       signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(60_000) : undefined,
     });
   } catch (err) {
@@ -315,7 +313,20 @@ async function downloadHostedWav(url, deps) {
   }
   const status = Number(res?.status || 0);
   if (status >= 300 && status < 400) {
-    return failure({ code: 'redirect_refused', error: 'Clip download refused a redirect.' });
+    let next;
+    try {
+      next = new URL(headerValue(res.headers, 'location') || '', checked.url);
+    } catch {
+      return failure({ code: 'redirect_refused', error: 'Clip download refused a redirect.' });
+    }
+    const allowed = assertHostedClipUrl(next.toString(), deps.hostedUrl);
+    if (!allowed.ok || hopsLeft < 1) {
+      return failure({ code: 'redirect_refused', error: 'Clip download refused a redirect off the allowed hosts.' });
+    }
+    return fetchClipBytes(allowed.url, deps, hopsLeft - 1);
+  }
+  if (status === 404) {
+    return failure({ code: 'clip_not_found', error: 'The clip was not found. It may have expired or been deleted.' });
   }
   if (status === 401 || status === 403) {
     return failure({ code: 'hosted_auth', error: 'Hosted clip download was not authorized.' });
@@ -327,7 +338,11 @@ async function downloadHostedWav(url, deps) {
   if (Number.isFinite(length) && length > MAX_CLIP_BYTES) {
     return failure({ code: 'clip_too_large', error: 'Clip is larger than 32 MB.' });
   }
-  const body = await readLimited(res);
+  return readLimited(res);
+}
+
+async function downloadHostedWav(url, deps) {
+  const body = await fetchClipBytes(url, deps, 1);
   if (!body.ok) return body;
   const dir = await mkdtemp(join(tmpdir(), 'uefn-mic-'));
   const path = join(dir, 'clip.wav');
@@ -374,7 +389,7 @@ async function resolveLocalWav(source, root) {
 async function resolveSource(source, deps) {
   const kind = classifySource(source);
   if (kind.kind === 'clip_id') {
-    const clip = await resolveVoiceClipUrl(kind.value, deps);
+    const clip = voiceClipUrl(kind.value);
     if (!clip.ok) return failure(clip);
     return downloadHostedWav(clip.url, deps);
   }
@@ -723,7 +738,7 @@ export function registerVirtualMicTools(server, deps = {}) {
     'play_clip_to_virtual_mic',
     PLAY_CLIP_DESCRIPTION,
     {
-      source: z.string().min(1).max(4096).describe('clip_id from generate_voice, an https URL on the uefnmcp host, or a wav path inside the workspace'),
+      source: z.string().min(1).max(4096).describe('clip_id from generate_voice, an https /voice/ wav on the uefnmcp host or shots.uefnmcp.com, or a wav path inside the workspace'),
       device: z.string().min(1).max(200).describe('Required playback device name. There is no default.'),
       gain_db: z.number().min(GAIN_DB_MIN).max(GAIN_DB_MAX).optional().describe('Gain in dB from -12 to +6. Default 0.'),
       wait: z.boolean().optional().describe('Return after playback finishes. Default true.'),

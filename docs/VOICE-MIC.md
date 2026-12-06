@@ -15,12 +15,11 @@ the tool can see, and nothing is played.
 
 `source` is one of:
 
-- a `clip_id` such as `vc_01HXYZTEST`, resolved by the hosted `get_voice_clip` tool
-- an `https` URL on the configured uefnmcp host
+- a `clip_id` from `generate_voice`, `vc_` plus 26 Crockford base32 characters, fetched from `https://shots.uefnmcp.com/voice/<clip_id>.wav`. `vc_01HJKMNPQRSTVWXY23456789AB` is the shape. Any other id returns `invalid_clip_id`
+- an `https` URL whose host is the configured uefnmcp host or `shots.` plus that host, whose path is `/voice/<name>.wav`, with no credentials
 - a `.wav` path inside the workspace (`UEFN_PROJECT_PATH`, otherwise the process directory)
 
-Hosted bytes are downloaded with the existing hosted sign-in. The key is not
-written to the tool result or a log. Redirects are refused. `gain_db` is -12 to
+The clip GET sends no authorization header. A 404 returns `clip_not_found` and plays nothing. A redirect is followed only when the next URL is still an allowed `/voice/` wav. A redirect off those hosts, including a look-alike such as `shots.uefnmcp.com.evil.test`, is refused. `gain_db` is -12 to
 +6 and defaults to 0. Sample values are clamped to 16-bit PCM. `wait` defaults
 to true and the result then includes real `started_at` and `ended_at` timestamps
 plus `duration_ms`, so a caller can line them up with a game log.

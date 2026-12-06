@@ -523,7 +523,7 @@ src/prepare-fab-source.js  Fab UEFN Source scan / scrub / zip (verify_verse_call
 src/digest-db.js         Node wrapper → client/local_digest_db.py
 src/audio-convert.js     Node wrapper → client/audio_convert.py
 src/virtual-mic.js       list_audio_devices / play_clip_to_virtual_mic (one named Windows playback device)
-src/voice-clip.js        hosted get_voice_clip URL lookup for a clip_id
+src/voice-clip.js        clip_id to https://shots.uefnmcp.com/voice/<clip_id>.wav
 client/play-to-device.ps1  named-device playback; changes no Windows or game setting
 src/epic-update-state.js Node wrapper → Get-EpicUpdateState.ps1 (read-only)
 src/hosted-mcp-client.js Streamable HTTP *client* to uefnmcp.com
