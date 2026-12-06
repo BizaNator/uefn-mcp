@@ -24,7 +24,7 @@ import {
 } from '../src/virtual-mic.js';
 
 const CABLE = 'CABLE Input (VB-Audio Virtual Cable)';
-const CLIP = 'vc_01HJKMNPQRSTVWXY23456789AB';
+const CLIP = 'vc_2QBXKQ3FFWKGSWS6PR7E35PU4I';
 const HOSTED = 'https://uefnmcp.com/mcp';
 const KEY = 'uefn_sk_testkeyvalue';
 const BANNED = /\b(EROS|HYDRA|BEAR|BRAINZ|PocketTTS|BizaNator|brandon-lap)\b/i;
@@ -296,7 +296,20 @@ describe('virtual mic playback', () => {
         assert.equal(init.redirect, 'manual');
         assert.equal(init.headers.authorization, undefined);
         assert.equal(Object.keys(init.headers).join(','), 'accept');
-        return { ok: true, status: 200, headers: { get: () => null }, arrayBuffer: async () => asArrayBuffer(bytes) };
+        return {
+          ok: true,
+          status: 200,
+          headers: {
+            get: (name) => {
+              const key = String(name).toLowerCase();
+              if (key === 'content-type') return 'audio/wav';
+              if (key === 'x-machine-made') return 'true';
+              if (key === 'cache-control') return 'no-store';
+              return null;
+            },
+          },
+          arrayBuffer: async () => asArrayBuffer(bytes),
+        };
       },
     });
     assert.equal(result.played, true);
@@ -311,7 +324,12 @@ describe('virtual mic playback', () => {
     });
     assert.equal(badId.code, 'invalid_clip_id');
     assert.equal(badId.played, false);
-    assert.equal(voiceClipUrl('vc_01HJKMNPQRSTVWXY23456789AI').code, 'invalid_clip_id');
+    assert.equal(voiceClipUrl(CLIP.toLowerCase()).code, 'invalid_clip_id');
+    assert.equal(voiceClipUrl(`${CLIP}A`).code, 'invalid_clip_id');
+    const playedWav = parseWav(bytes);
+    assert.equal(playedWav.bitsPerSample, 16);
+    assert.equal(playedWav.channels, 1);
+    assert.equal(playedWav.sampleRate, 48000);
     for (const host of ['uefnmcp.com', 'shots.uefnmcp.com']) {
       const allowed = assertHostedClipUrl(`https://${host}/voice/${CLIP}.wav`, HOSTED);
       assert.equal(allowed.ok, true, host);

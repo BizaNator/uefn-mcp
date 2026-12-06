@@ -15,7 +15,7 @@ the tool can see, and nothing is played.
 
 `source` is one of:
 
-- a `clip_id` from `generate_voice`, `vc_` plus 26 Crockford base32 characters, fetched from `https://shots.uefnmcp.com/voice/<clip_id>.wav`. `vc_01HJKMNPQRSTVWXY23456789AB` is the shape. Any other id returns `invalid_clip_id`
+- a `clip_id` from `generate_voice`, `vc_` plus 26 letters A-Z or digits, fetched from `https://shots.uefnmcp.com/voice/<clip_id>.wav`. `vc_2QBXKQ3FFWKGSWS6PR7E35PU4I` is a live id. Any other id returns `invalid_clip_id`
 - an `https` URL whose host is the configured uefnmcp host or `shots.` plus that host, whose path is `/voice/<name>.wav`, with no credentials
 - a `.wav` path inside the workspace (`UEFN_PROJECT_PATH`, otherwise the process directory)
 
