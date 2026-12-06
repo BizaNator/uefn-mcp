@@ -1,0 +1,442 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import { lintPs1Source } from '../scripts/check-ps1-parse.mjs';
+import { createUeFnMcpServer } from '../src/server.js';
+import { enableToolsetOnServer, TOOLSETS } from '../src/toolsets.js';
+import { extractVoiceClipUrl, redactSecrets } from '../src/voice-clip.js';
+import {
+  applyGainPcm16,
+  assertHostedClipUrl,
+  buildDeviceScriptArgs,
+  createPlaySlot,
+  encodePcm16Wav,
+  listAudioDevices,
+  parseScriptResult,
+  parseWav,
+  PARTY_NOTICE,
+  playClipToVirtualMic,
+  PLAY_CLIP_DESCRIPTION,
+} from '../src/virtual-mic.js';
+
+const CABLE = 'CABLE Input (VB-Audio Virtual Cable)';
+const KEY = 'uefn_sk_testkeyvalue';
+const BANNED = /\b(EROS|HYDRA|BEAR|BRAINZ|PocketTTS|BizaNator|brandon-lap)\b/i;
+const SETTINGS = [/SetDefaultEndpoint/, /IPolicyConfig/, /AudioEndpointVolume/, /SendKeys/, /keybd_event/, /CustomVoiceChat/, /Registry::/, /Set-ItemProperty/];
+
+function wav(samples = new Int16Array([1000, -1000, 0]), sampleRate = 48000, channels = 1) {
+  return encodePcm16Wav({ sampleRate, channels, samples });
+}
+
+function asArrayBuffer(buf) {
+  return buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
+}
+
+function deviceList() {
+  return {
+    playback: [
+      { name: CABLE, id: 'cable-in' },
+      { name: 'Speakers', id: 'spk' },
+    ],
+    capture: [{ name: 'CABLE Output (VB-Audio Virtual Cable)', id: 'cable-out' }],
+  };
+}
+
+function harness(play) {
+  const calls = [];
+  const audio = {
+    platform: 'win32',
+    async listDevices() {
+      calls.push('list');
+      return deviceList();
+    },
+    async play(req) {
+      calls.push('play');
+      if (play) return play(req);
+      return {
+        started_at: '2026-12-06T23:00:00.000Z',
+        done: Promise.resolve({ ended_at: '2026-12-06T23:00:01.960Z' }),
+      };
+    },
+  };
+  const forbidden = ['setDefaultDevice', 'setMicrophone', 'writeRegistry', 'sendKeys', 'record', 'setEndpointVolume', 'setDefaultEndpoint'];
+  const guarded = new Proxy(audio, {
+    get(target, prop, receiver) {
+      if (forbidden.includes(prop)) throw new Error(`settings call ${String(prop)}`);
+      const value = Reflect.get(target, prop, receiver);
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
+  return { calls, audio: guarded };
+}
+
+describe('virtual mic playback', () => {
+  it('parses 16-bit PCM wavs, including a chunk before data', () => {
+    const samples = new Int16Array([1000, -2000, 3000, -4000]);
+    const encoded = wav(samples);
+    const parsed = parseWav(encoded);
+    assert.equal(parsed.sampleRate, 48000);
+    assert.equal(parsed.channels, 1);
+    assert.equal(parsed.bitsPerSample, 16);
+    assert.equal(parsed.frames, 4);
+    assert.deepEqual([...parsed.samples], [...samples]);
+    const junk = Buffer.alloc(12);
+    junk.write('JUNK', 0);
+    junk.writeUInt32LE(4, 4);
+    junk.write('pad!', 8);
+    const withJunk = Buffer.concat([encoded.subarray(0, 36), junk, encoded.subarray(36)]);
+    assert.deepEqual([...parseWav(withJunk).samples], [...samples]);
+    const truncated = Buffer.from(encoded);
+    truncated.writeUInt32LE(encoded.readUInt32LE(40) + 8, 40);
+    assert.throws(() => parseWav(truncated), /truncated/);
+    assert.throws(() => parseWav(Buffer.from('not a wav')), /PCM wav/);
+    const stereo = wav(new Int16Array([1, 2, 3, 4]), 48000, 2);
+    const stereoParsed = parseWav(stereo);
+    assert.equal(stereoParsed.channels, 2);
+    assert.equal(stereoParsed.frames, 2);
+    assert.equal(parseWav(wav(new Int16Array(480))).durationMs, 10);
+  });
+
+  it('clamps amplified 16-bit samples and leaves unity gain unchanged', () => {
+    const peaked = applyGainPcm16(Int16Array.from([32767, -32768, 20000, -20000]), 6);
+    assert.equal(peaked[0], 32767);
+    assert.equal(peaked[1], -32768);
+    assert.equal(peaked[2], 32767);
+    assert.equal(peaked[3], -32768);
+    const quiet = applyGainPcm16(Int16Array.from([1000]), -12);
+    assert.equal(quiet[0], Math.round(1000 * 10 ** (-12 / 20)));
+    assert.deepEqual([...applyGainPcm16(Int16Array.from([1000, -1000]), 0)], [1000, -1000]);
+  });
+
+  it('rejects bad arguments before touching audio', async () => {
+    const { calls, audio } = harness();
+    for (const [args, code] of [
+      [{ device: CABLE }, 'source_required'],
+      [{ source: 'line.wav' }, 'device_required'],
+      [{ source: 'line.wav', device: CABLE, gain_db: 7 }, 'invalid_gain'],
+      [{ source: 'line.wav', device: CABLE, gain_db: -13 }, 'invalid_gain'],
+      [{ source: 'line.wav', device: CABLE, gain_db: Number.NaN }, 'invalid_gain'],
+      [{ source: 'line.wav', device: 'bad\nname' }, 'device_invalid'],
+      [{ source: 'line.wav', device: CABLE, wait: 'yes' }, 'invalid_wait'],
+    ]) {
+      const result = await playClipToVirtualMic(args, { audio });
+      assert.equal(result.code, code, JSON.stringify(result));
+      assert.equal(result.played, false);
+      assert.equal(result.notice, PARTY_NOTICE);
+    }
+    assert.deepEqual(calls, []);
+  });
+
+  it('returns device_not_found and does not play or download', async () => {
+    const { calls, audio } = harness();
+    let fetched = false;
+    const result = await playClipToVirtualMic({
+      source: 'https://uefnmcp.com/voice/vc_01HXYZTEST.wav',
+      device: 'Missing Device',
+    }, {
+      audio,
+      hostedUrl: 'https://uefnmcp.com/mcp',
+      fetchImpl: async () => { fetched = true; throw new Error('download'); },
+    });
+    assert.equal(result.code, 'device_not_found');
+    assert.equal(result.played, false);
+    assert.deepEqual(result.devices.playback, [CABLE, 'Speakers']);
+    assert.deepEqual(result.devices.capture, ['CABLE Output (VB-Audio Virtual Cable)']);
+    assert.equal(fetched, false);
+    assert.deepEqual(calls, ['list']);
+    const duplicate = await playClipToVirtualMic({ source: 'line.wav', device: 'Speakers' }, {
+      audio: {
+        platform: 'win32',
+        async listDevices() { return { playback: [{ name: 'Speakers', id: 'a' }, { name: 'Speakers', id: 'b' }], capture: [] }; },
+        async play() { throw new Error('played'); },
+      },
+    });
+    assert.equal(duplicate.code, 'device_not_found');
+    assert.equal(duplicate.played, false);
+  });
+
+  it('reports real start and end timestamps and the measured duration', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'uefn-mic-time-'));
+    try {
+      const path = join(dir, 'line.wav');
+      await writeFile(path, wav(new Int16Array(48)));
+      const { audio } = harness();
+      const result = await playClipToVirtualMic({ source: path, device: CABLE, wait: true }, { audio, workspace: dir });
+      assert.equal(result.played, true);
+      assert.equal(result.ok, true);
+      assert.equal(result.device, CABLE);
+      assert.equal(result.started_at, '2026-12-06T23:00:00.000Z');
+      assert.equal(result.ended_at, '2026-12-06T23:00:01.960Z');
+      assert.equal(result.duration_ms, 1960);
+      assert.equal(result.notice, PARTY_NOTICE);
+      const folded = await playClipToVirtualMic({ source: path, device: CABLE.toLowerCase() }, { audio, workspace: dir });
+      assert.equal(folded.device, CABLE);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('writes clamped gain into a temp wav and leaves the source file unchanged', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'uefn-mic-gain-'));
+    try {
+      const path = join(dir, 'line.wav');
+      const original = wav(Int16Array.from([32767, 1000]));
+      await writeFile(path, original);
+      let played;
+      const { calls, audio } = harness(async (req) => {
+        played = parseWav(await readFile(req.path));
+        assert.notEqual(req.path, path);
+        return {
+          started_at: '2026-12-06T23:00:00.000Z',
+          done: Promise.resolve({ ended_at: '2026-12-06T23:00:00.010Z' }),
+        };
+      });
+      const loud = await playClipToVirtualMic({ source: path, device: CABLE, gain_db: 6 }, { audio, workspace: dir });
+      assert.equal(loud.played, true);
+      assert.equal(played.samples[0], 32767);
+      assert.equal(played.samples[1], Math.min(32767, Math.round(1000 * 10 ** (6 / 20))));
+      assert.deepEqual([...(await readFile(path))], [...original]);
+      let quietSample;
+      await playClipToVirtualMic({ source: path, device: CABLE, gain_db: -12 }, {
+        audio: {
+          platform: 'win32',
+          listDevices: audio.listDevices,
+          async play(req) {
+            quietSample = parseWav(await readFile(req.path)).samples[1];
+            return {
+              started_at: '2026-12-06T23:00:00.000Z',
+              done: Promise.resolve({ ended_at: '2026-12-06T23:00:00.010Z' }),
+            };
+          },
+        },
+        workspace: dir,
+      });
+      assert.equal(quietSample, Math.round(1000 * 10 ** (-12 / 20)));
+      assert.ok(calls.includes('play'));
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('keeps a second play out until the first clip finishes when wait is false', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'uefn-mic-wait-'));
+    const slot = createPlaySlot();
+    let finish;
+    let plays = 0;
+    try {
+      const path = join(dir, 'line.wav');
+      await writeFile(path, wav(new Int16Array(480)));
+      const audio = {
+        platform: 'win32',
+        async listDevices() { return deviceList(); },
+        async play() {
+          plays += 1;
+          return { started_at: '2026-12-06T23:00:00.000Z', done: new Promise((resolve) => { finish = resolve; }) };
+        },
+      };
+      const first = await playClipToVirtualMic({ source: path, device: CABLE, wait: false }, { audio, workspace: dir, slot });
+      assert.equal(first.played, true);
+      assert.equal(first.ended_at, null);
+      assert.equal(first.duration_ms, 10);
+      assert.equal(slot.busy, true);
+      const second = await playClipToVirtualMic({ source: path, device: CABLE, wait: false }, { audio, workspace: dir, slot });
+      assert.equal(second.code, 'playback_busy');
+      assert.equal(second.played, false);
+      assert.equal(plays, 1);
+      finish({ ended_at: null });
+      await new Promise((resolve) => setImmediate(resolve));
+      assert.equal(slot.busy, false);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('refuses paths outside the workspace, including a symlink', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'uefn-mic-root-'));
+    const outside = await mkdtemp(join(tmpdir(), 'uefn-mic-out-'));
+    try {
+      const workspace = join(root, 'project');
+      await writeFile(join(outside, 'secret.wav'), wav());
+      const { mkdir } = await import('node:fs/promises');
+      await mkdir(workspace);
+      await symlink(join(outside, 'secret.wav'), join(workspace, 'link.wav'));
+      const { audio } = harness();
+      const escaped = await playClipToVirtualMic({ source: join('..', '..', 'secret.wav'), device: CABLE }, { audio, workspace });
+      assert.equal(escaped.played, false);
+      assert.equal(escaped.code, 'path_outside_workspace');
+      const linked = await playClipToVirtualMic({ source: 'link.wav', device: CABLE }, { audio, workspace });
+      assert.equal(linked.code, 'path_outside_workspace');
+      assert.equal(linked.played, false);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+      await rm(outside, { recursive: true, force: true });
+    }
+  });
+
+  it('resolves a clip id through get_voice_clip and downloads only from the uefnmcp host', async () => {
+    const hosted = [];
+    const { calls, audio } = harness();
+    const bytes = wav();
+    const result = await playClipToVirtualMic({ source: 'vc_01HXYZTEST', device: CABLE }, {
+      audio,
+      hostedUrl: 'https://uefnmcp.com/mcp',
+      callHosted: async (tool, args) => {
+        hosted.push({ tool, args });
+        return { ok: true, result: { content: [{ type: 'text', text: JSON.stringify({ url: 'https://uefnmcp.com/voice/vc_01HXYZTEST.wav', clip_id: 'vc_01HXYZTEST' }) }] } };
+      },
+      resolveToken: async () => ({ ok: true, token: KEY }),
+      fetchImpl: async (url, init) => {
+        assert.equal(url, 'https://uefnmcp.com/voice/vc_01HXYZTEST.wav');
+        assert.equal(init.redirect, 'manual');
+        assert.equal(init.headers.authorization, `Bearer ${KEY}`);
+        return { ok: true, status: 200, headers: { get: () => null }, arrayBuffer: async () => asArrayBuffer(bytes) };
+      },
+    });
+    assert.equal(result.played, true);
+    assert.deepEqual(hosted, [{ tool: 'get_voice_clip', args: { clip_id: 'vc_01HXYZTEST' } }]);
+    assert.equal(calls.includes('play'), true);
+    assert.doesNotMatch(JSON.stringify(result), new RegExp(KEY));
+    const missing = await playClipToVirtualMic({ source: 'vc_01HXYZTEST', device: CABLE }, {
+      audio,
+      callHosted: async () => ({ ok: false, error: `missing ${KEY}` }),
+      fetchImpl: async () => { throw new Error('should not download'); },
+    });
+    assert.equal(missing.code, 'voice_clip_unavailable');
+    assert.equal(missing.played, false);
+    assert.match(missing.error, /\[REDACTED\]/);
+    assert.doesNotMatch(JSON.stringify(missing), new RegExp(KEY));
+    const foreign = await playClipToVirtualMic({ source: 'https://example.test/clip.wav', device: CABLE }, {
+      audio,
+      hostedUrl: 'https://uefnmcp.com/mcp',
+      fetchImpl: async () => { throw new Error('should not download'); },
+    });
+    assert.equal(foreign.code, 'host_not_allowed');
+    assert.equal(foreign.played, false);
+    const redirected = await playClipToVirtualMic({ source: 'https://uefnmcp.com/voice/clip.wav', device: CABLE }, {
+      audio,
+      hostedUrl: 'https://uefnmcp.com/mcp',
+      resolveToken: async () => ({ ok: true, token: KEY }),
+      fetchImpl: async () => ({ ok: false, status: 302, headers: { get: () => 'https://example.test/clip.wav' } }),
+    });
+    assert.equal(redirected.code, 'redirect_refused');
+    assert.equal(redirected.played, false);
+    assert.doesNotMatch(JSON.stringify(redirected), /example\.test|uefn_sk_/);
+  });
+
+  it('returns unsupported_platform without listing or playing', async () => {
+    const listed = await listAudioDevices();
+    assert.equal(listed.code, 'unsupported_platform');
+    assert.match(listed.error, /Windows/);
+    const played = await playClipToVirtualMic({ source: 'line.wav', device: CABLE }, {
+      audio: {
+        platform: 'linux',
+        async listDevices() { throw new Error('listed'); },
+        async play() { throw new Error('played'); },
+      },
+    });
+    assert.equal(played.code, 'unsupported_platform');
+    assert.equal(played.played, false);
+  });
+
+  it('surfaces a player device_not_found without claiming the clip played', async () => {
+    const { audio } = harness(async () => {
+      const err = new Error('missing');
+      err.result = { code: 'device_not_found', devices: { playback: ['Speakers'], capture: [] } };
+      throw err;
+    });
+    const dir = await mkdtemp(join(tmpdir(), 'uefn-mic-race-'));
+    try {
+      const path = join(dir, 'line.wav');
+      await writeFile(path, wav());
+      const result = await playClipToVirtualMic({ source: path, device: CABLE }, { audio, workspace: dir });
+      assert.equal(result.played, false);
+      assert.equal(result.code, 'device_not_found');
+      assert.deepEqual(result.devices.playback, ['Speakers']);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('builds a script command that only runs the device script', () => {
+    const play = buildDeviceScriptArgs({
+      scriptPath: 'client/play-to-device.ps1',
+      action: 'Play',
+      device: CABLE,
+      wavPath: 'C:\\clips\\line.wav',
+      maxMs: 5000,
+      wait: true,
+    });
+    assert.deepEqual(play.slice(0, 7), ['-NoProfile', '-NonInteractive', '-STA', '-ExecutionPolicy', 'Bypass', '-File', 'client/play-to-device.ps1']);
+    assert.equal(play.includes('-Command'), false);
+    assert.equal(play.includes('-EncodedCommand'), false);
+    assert.ok(play.includes('-Wait'));
+    const list = buildDeviceScriptArgs({ scriptPath: 'client/play-to-device.ps1', action: 'List' });
+    assert.equal(list.includes('-Wait'), false);
+    assert.equal(list.includes(CABLE), false);
+    assert.deepEqual(parseScriptResult('noise\n{"ok":true,"playback":[]}\n'), { ok: true, playback: [] });
+    assert.equal(assertHostedClipUrl('https://user:pw@uefnmcp.com/a.wav', 'https://uefnmcp.com/mcp').code, 'invalid_url');
+    assert.equal(assertHostedClipUrl('http://uefnmcp.com/a.wav', 'https://uefnmcp.com/mcp').code, 'https_required');
+    assert.equal(extractVoiceClipUrl({ structuredContent: { clip: { url: 'https://uefnmcp.com/voice/a.wav' } } }), 'https://uefnmcp.com/voice/a.wav');
+    assert.equal(redactSecrets(`Bearer ${KEY} and ${KEY}`).includes(KEY), false);
+  });
+
+  it('does not call settings APIs from the Windows script or the client module', async () => {
+    const script = await readFile(new URL('../client/play-to-device.ps1', import.meta.url), 'utf8');
+    const source = await readFile(new URL('../src/virtual-mic.js', import.meta.url), 'utf8');
+    assert.deepEqual(lintPs1Source(script, 'client/play-to-device.ps1'), []);
+    for (const pattern of SETTINGS) {
+      assert.doesNotMatch(script, pattern, pattern);
+      assert.doesNotMatch(source, pattern, pattern);
+    }
+    assert.match(script, /AudioDevice/);
+    assert.doesNotMatch(script, /console\./);
+    assert.doesNotMatch(source, /console\./);
+    assert.match(PLAY_CLIP_DESCRIPTION, /cannot detect a live public party voice channel/);
+    const skill = await readFile(new URL('../skills/uefn-voice-lines/SKILL.md', import.meta.url), 'utf8');
+    const plugin = await readFile(new URL('../plugins/uefnmcp/skills/uefn-voice-lines/SKILL.md', import.meta.url), 'utf8');
+    const docs = await readFile(new URL('../docs/VOICE-MIC.md', import.meta.url), 'utf8');
+    assert.equal(plugin, skill);
+    assert.ok(skill.split('\n').length < 30);
+    assert.match(skill, /docs\/VOICE-MIC\.md/);
+    assert.match(docs, /cannot detect a live public party voice channel/);
+    for (const text of [skill, docs, script, source]) assert.doesNotMatch(text, BANNED);
+  });
+
+  it('registers both tools on playtest and keeps check_clip stdio-only', async () => {
+    const playtest = TOOLSETS.find((entry) => entry.id === 'playtest');
+    const clip = playtest.tools.indexOf('check_clip');
+    assert.equal(playtest.tools[clip + 1], 'list_audio_devices');
+    assert.equal(playtest.tools[clip + 2], 'play_clip_to_virtual_mic');
+    assert.ok(playtest.hosted_skills.includes('uefn-voice-lines'));
+    assert.ok(playtest.hosted_skills.includes('uefn-audio-routing'));
+    const server = createUeFnMcpServer({ nativeDiscovery: false });
+    assert.ok(server._registeredTools.list_audio_devices);
+    assert.ok(server._registeredTools.play_clip_to_virtual_mic);
+    const enabled = enableToolsetOnServer(server, 'playtest');
+    assert.equal(enabled.ok, true);
+    assert.deepEqual(enabled.missing, ['check_clip']);
+    assert.ok(enabled.newly_enabled.includes('list_audio_devices'));
+    assert.ok(enabled.newly_enabled.includes('play_clip_to_virtual_mic'));
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: 'virtual-mic-test', version: '0' }, { capabilities: {} });
+    await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+    try {
+      const listed = await client.callTool({ name: 'play_clip_to_virtual_mic', arguments: { source: 'vc_01HXYZTEST', device: CABLE } });
+      const body = JSON.parse(listed.content[0].text);
+      assert.equal(body.code, 'unsupported_platform');
+      assert.equal(body.played, false);
+      assert.equal(listed.isError, true);
+      const names = (await client.listTools()).tools.map((tool) => tool.name);
+      const described = (await client.listTools()).tools.find((tool) => tool.name === 'play_clip_to_virtual_mic');
+      assert.ok(names.includes('list_audio_devices'));
+      assert.match(described.description, /cannot detect a live public party voice channel/);
+      assert.match(described.description, /no default/);
+    } finally {
+      await client.close();
+    }
+  });
+});
