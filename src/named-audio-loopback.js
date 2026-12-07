@@ -172,7 +172,11 @@ export async function probeNamedAudioLoopback(args = {}, deps = {}) {
     const source = join(scratch, 'probe.wav');
     await writeFile(source, makeProbeWav());
     const playback = await playClipToVirtualMic({ source, device: playbackDevice, wait: true }, {
-      ...deviceDeps, workspace: scratch, maxPlaybackMs: 10000, expectedDeviceId: render.id,
+      ...deviceDeps,
+      workspace: scratch,
+      maxPlaybackMs: 4500,
+      playbackReportTimeoutMs: 20000,
+      expectedDeviceId: render.id,
       async beforePlayback() {
         capture = (deps.startCapture || startCapture)(id, executable);
         const ready = await capture.ready;

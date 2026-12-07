@@ -63,11 +63,12 @@ function fakeRoute({ playback = playback_device, capture = [capture_device], rea
           capture: capture.map((name, i) => ({ name, id: `capture-device-${i}` })),
         };
       },
-      async play({ device, path, wait, maxMs, expectedDeviceId }) {
+      async play({ device, path, wait, maxMs, reportTimeoutMs, expectedDeviceId }) {
         calls.push('play');
         assert.equal(device, playback);
         assert.equal(wait, true);
-        assert.equal(maxMs, 10000);
+        assert.equal(maxMs, 4500);
+        assert.equal(reportTimeoutMs, 20000);
         assert.equal(expectedDeviceId, renderId);
         assert.deepEqual(await readFile(path), makeProbeWav());
         const started_at = '2026-12-07T22:40:00.000Z';

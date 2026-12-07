@@ -440,7 +440,7 @@ async function preparePlaybackWav(source, gainDb) {
   };
 }
 
-function createLineReader(child) {
+export function createLineReader(child) {
   const chunks = [];
   let emitted = 0;
   const lines = [];
@@ -449,6 +449,10 @@ function createLineReader(child) {
   const push = (line) => {
     if (waiting.length) waiting.shift().resolve(line);
     else lines.push(line);
+  };
+  const finish = (error) => {
+    failed = error;
+    while (waiting.length) waiting.shift().reject(error);
   };
   const pump = () => {
     const text = decodePowerShellOutput(Buffer.concat(chunks)).replace(/\r/g, '');
@@ -471,23 +475,24 @@ function createLineReader(child) {
     const text = decodePowerShellOutput(Buffer.concat(chunks)).replace(/\r/g, '');
     const tail = text.slice(emitted).trim();
     if (tail) push(tail);
+    finish(new Error('audio device script closed before sending a result'));
   });
-  child.on('error', (err) => {
-    failed = err;
-    while (waiting.length) waiting.shift().reject(err);
-  });
+  child.on('error', finish);
   return {
     next(timeoutMs) {
       if (failed && !lines.length) return Promise.reject(failed);
       if (lines.length) return Promise.resolve(lines.shift());
       return new Promise((resolveNext, rejectNext) => {
         const timer = setTimeout(() => {
-          rejectNext(new Error('audio device script produced no result'));
+          const position = waiting.indexOf(waiter);
+          if (position >= 0) waiting.splice(position, 1);
+          rejectNext(new Error('audio device script timed out waiting for a result'));
         }, timeoutMs);
-        waiting.push({
+        const waiter = {
           resolve: (line) => { clearTimeout(timer); resolveNext(line); },
           reject: (err) => { clearTimeout(timer); rejectNext(err); },
-        });
+        };
+        waiting.push(waiter);
       });
     },
   };
@@ -536,7 +541,7 @@ async function listDevicesWithScript(timeoutMs = 30_000) {
   return parsed;
 }
 
-function playWithScript({ device, path, wait, maxMs, expectedDeviceId }) {
+function playWithScript({ device, path, wait, maxMs, expectedDeviceId, reportTimeoutMs }) {
   if (!existsSync(SCRIPT)) return Promise.reject(new Error('audio device script is not installed'));
   const args = buildDeviceScriptArgs({ scriptPath: SCRIPT, action: 'Play', device, wavPath: path, maxMs, wait, expectedDeviceId });
   const exe = powershellExe();
@@ -552,7 +557,7 @@ function playWithScript({ device, path, wait, maxMs, expectedDeviceId }) {
     let stderr = '';
     let settled = false;
     let closed = null;
-    const budget = Math.min(200_000, Math.max(5_000, Number(maxMs) || 30_000));
+    const budget = Math.min(200_000, Math.max(5_000, Number(reportTimeoutMs ?? maxMs) || 30_000));
     const timer = setTimeout(() => {
       try { child.kill(); } catch { /* already gone */ }
       if (!settled) {
@@ -669,6 +674,7 @@ export async function playClipToVirtualMic(args = {}, deps = {}) {
       device: match.device.name,
       deviceId: match.device.id,
       ...(deps.expectedDeviceId !== undefined ? { expectedDeviceId: deps.expectedDeviceId } : {}),
+      ...(deps.playbackReportTimeoutMs !== undefined ? { reportTimeoutMs: deps.playbackReportTimeoutMs } : {}),
       path: prepared.path,
       wait: validation.wait,
       maxMs: Math.min(deps.maxPlaybackMs ?? 200_000, prepared.durationMs + 20_000),
