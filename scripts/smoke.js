@@ -187,6 +187,7 @@ const EXPECTED_TOOLS = [
   'check_clip',
   'list_audio_devices',
   'play_clip_to_virtual_mic',
+  'check_virtual_mic_loopback',
   'complete_onboarding',
   'list_toolsets',
   'get_toolset',

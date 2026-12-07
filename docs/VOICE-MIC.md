@@ -34,3 +34,28 @@ microphone selection, or game settings, do not record, and do not press keys.
 Talk keys stay with the existing screen-control tools.
 
 This client cannot detect a live public party voice channel. Use a private edit session.
+
+## Check the named cable with a synthetic signal
+
+On the local Windows stdio client, enable `playtest`, run `list_audio_devices`,
+and call `check_virtual_mic_loopback` with both exact endpoint names.
+
+```json
+{
+  "playback_device": "CABLE Input (VB-Audio Virtual Cable)",
+  "capture_device": "CABLE Output (VB-Audio Virtual Cable)"
+}
+```
+
+The probe needs an existing, idle standard VB-Audio Virtual Cable and a
+DirectShow-capable FFmpeg. Close game and voice sessions before running it.
+The probe selects the unique named cable output from DirectShow's device list
+and checks for a quiet pre-roll before playing a generated three-tone signal
+through the existing player. It keeps up to 12 seconds of the cable signal
+in memory and returns only the detection result. Windows and DirectShow must
+both report a unique endpoint. The final Windows playback lookup checks the
+same render endpoint ID. The probe and the in-process playback tool share one
+slot. [FFmpeg DirectShow device documentation](https://ffmpeg.org/ffmpeg-devices.html#dshow)
+
+Success confirms that the test signal crossed the named cable on that host.
+The game's selected microphone and persona workflow need their own witness.

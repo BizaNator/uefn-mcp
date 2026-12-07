@@ -1,5 +1,6 @@
 import { registerCheckClip } from './check-clip.js';
-import { registerVirtualMicTools } from './virtual-mic.js';
+import { createPlaySlot, registerVirtualMicTools } from './virtual-mic.js';
+import { registerNamedAudioLoopback } from './named-audio-loopback.js';
 import { createEditorNativeToolManager } from './epic-native-tools.js';
 import { registerPlaytestClientTools } from './playtest-tools.js';
 import { withEditorCapabilityLock, invalidateEditorCapabilities } from './editor-capabilities.js';
@@ -250,6 +251,9 @@ async function abortVerseWorkflow(kind, preSave) {
     isError: true,
   };
 }
+
+// Stdio and all LAN sessions in this process share the physical playback route.
+const micPlayback = { slot: createPlaySlot() };
 
 /** Build the stdio MCP server. Exported so smoke tests register the real surface.
  * @param {{ toolsets?: 'all' | string | string[] }} [options]
@@ -2874,8 +2878,11 @@ server.tool(
 
 // Verse graph (graph toolset, off by default). Local parser + SQLite; no upload.
 registerPlaytestClientTools(server, { localClipInspection: options.localClipInspection });
-registerVirtualMicTools(server);
-if (options.localClipInspection) registerCheckClip(server);
+registerVirtualMicTools(server, micPlayback);
+if (options.localClipInspection) {
+  registerCheckClip(server);
+  registerNamedAudioLoopback(server, micPlayback);
+}
 registerVerseGraphTools(server, {
   runEditor: (code) => runEditorPython(code, { timeoutMs: 60_000 }),
 });
