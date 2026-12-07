@@ -31,3 +31,13 @@ test('public task descriptions do not present backend models as user choices', (
     assert.doesNotMatch(tool.description, /\b(?:Jev|TypeSafe|Sol)\b/i, name);
   }
 });
+
+test('review_scene advertises local concept references and optional HUD comparison', () => {
+  const tool = registeredTools().get('review_scene');
+  assert.match(tool.description, /concept_match/);
+  assert.match(tool.description, /stdio/);
+  assert.equal(tool.schema.reference_path.safeParse('concept.jpg').success, true);
+  assert.equal(tool.schema.reference_path.safeParse('').success, false);
+  assert.deepEqual(tool.schema.kind.unwrap().options, ['scene', 'hud']);
+  assert.ok(tool.schema.reference_source);
+});
