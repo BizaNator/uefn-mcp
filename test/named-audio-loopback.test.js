@@ -10,6 +10,7 @@ import {
 import { createPlaySlot } from '../src/virtual-mic.js';
 
 const playback_device = 'CABLE Input (VB-Audio Virtual Cable)';
+const sixteenChannelPlayback = 'CABLE In 16 Ch (VB-Audio Virtual Cable)';
 const capture_device = 'CABLE Output (VB-Audio Virtual Cable)';
 const args = { playback_device, capture_device };
 const renderId = 'render-device-a';
@@ -19,6 +20,7 @@ const transcript = `[dshow @ 1234] "${capture_device}" (audio)
 
 test('only one exact DirectShow audio endpoint can supply the capture identifier', () => {
   assert.equal(selectDshowCapture(transcript, capture_device), alternative);
+  assert.equal(selectDshowCapture(transcript.replaceAll('[dshow @', '[in#0 @'), capture_device), alternative);
   assert.equal(selectDshowCapture(`${transcript}\n${transcript}`, capture_device), null);
   assert.equal(selectDshowCapture(transcript.replace('(audio)', '(video)'), capture_device), null);
   assert.equal(selectDshowCapture(transcript.replace('wave_', 'audio:wave_'), capture_device), null);
@@ -47,7 +49,7 @@ test('the detector distinguishes the delayed synthetic signal from silence and a
   assert.equal(detectProbe(reversed), false);
 });
 
-function fakeRoute({ capture = [capture_device], ready = 'ready', signal = makeProbeWav().subarray(44), played = true } = {}) {
+function fakeRoute({ playback = playback_device, capture = [capture_device], ready = 'ready', signal = makeProbeWav().subarray(44), played = true } = {}) {
   const calls = [];
   const slot = createPlaySlot();
   const deps = {
@@ -57,13 +59,13 @@ function fakeRoute({ capture = [capture_device], ready = 'ready', signal = makeP
       async listDevices() {
         calls.push('list');
         return {
-          playback: [{ name: playback_device, id: renderId }],
+          playback: [{ name: playback, id: renderId }],
           capture: capture.map((name, i) => ({ name, id: `capture-device-${i}` })),
         };
       },
       async play({ device, path, wait, maxMs, expectedDeviceId }) {
         calls.push('play');
-        assert.equal(device, playback_device);
+        assert.equal(device, playback);
         assert.equal(wait, true);
         assert.equal(maxMs, 5000);
         assert.equal(expectedDeviceId, renderId);
@@ -122,6 +124,9 @@ test('probe refuses other inputs and duplicate endpoints before capture or playb
   const { deps, calls, slot } = fakeRoute();
   assert.equal((await probeNamedAudioLoopback({ ...args, capture_device: 'Microphone' }, deps)).code, 'unsupported_pair');
   assert.equal((await probeNamedAudioLoopback({ ...args, capture_device: undefined }, deps)).code, 'unsupported_pair');
+  assert.equal((await probeNamedAudioLoopback({
+    ...args, playback_device: 'Speakers (VB-Audio Virtual Cable)',
+  }, deps)).code, 'unsupported_pair');
   assert.deepEqual(calls, []);
   const duplicate = fakeRoute({ capture: [capture_device, capture_device.toLowerCase()] });
   assert.equal((await probeNamedAudioLoopback(args, duplicate.deps)).code, 'device_not_unique');
@@ -135,6 +140,12 @@ test('probe refuses other inputs and duplicate endpoints before capture or playb
   assert.equal((await probeNamedAudioLoopback(args, deps)).code, 'playback_busy');
   assert.deepEqual(calls, []);
   slot.leave();
+});
+
+test('probe accepts the explicit 16-channel cable input with the same exact capture endpoint', async () => {
+  const { deps } = fakeRoute({ playback: sixteenChannelPlayback });
+  const result = await probeNamedAudioLoopback({ playback_device: sixteenChannelPlayback, capture_device }, deps);
+  assert.deepEqual(result, { ok: true, detected: true, playback_device: sixteenChannelPlayback, capture_device });
 });
 
 test('active or stalled capture and failed playback produce no success or retained capture', async () => {

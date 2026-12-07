@@ -6,7 +6,10 @@ import { promisify } from 'node:util';
 import { z } from 'zod';
 import { encodePcm16Wav, listAudioDevices, playClipToVirtualMic } from './virtual-mic.js';
 
-const CABLE_PLAYBACK = 'CABLE Input (VB-Audio Virtual Cable)';
+const CABLE_PLAYBACKS = [
+  'CABLE Input (VB-Audio Virtual Cable)',
+  'CABLE In 16 Ch (VB-Audio Virtual Cable)',
+];
 const CABLE_CAPTURE = 'CABLE Output (VB-Audio Virtual Cable)';
 const SAMPLE_RATE = 16000;
 const CAPTURE_SECONDS = 12;
@@ -70,7 +73,7 @@ export function selectDshowCapture(stderr, wanted) {
   const matches = [];
   let pending;
   for (const line of String(stderr).split(/\r?\n/)) {
-    const log = /^\[dshow @ [^\]]+\]\s+(.*)$/.exec(line)?.[1]?.trim();
+    const log = /^\[(?:dshow|in#\d+) @ [^\]]+\]\s+(.*)$/.exec(line)?.[1]?.trim();
     if (!log) continue;
     const listed = /^"([^"]+)"\s+\((audio|video|none)\)$/.exec(log);
     if (listed) {
@@ -144,8 +147,9 @@ export async function probeNamedAudioLoopback(args = {}, deps = {}) {
   if ((deps.audio?.platform ?? process.platform) !== 'win32') {
     return fail('unsupported_platform', 'The virtual cable probe needs Windows and a DirectShow-capable FFmpeg.');
   }
-  if (args.playback_device !== CABLE_PLAYBACK || args.capture_device !== CABLE_CAPTURE) {
-    return fail('unsupported_pair', 'Explicitly name both endpoints of the standard VB-Audio Virtual Cable.');
+  const playbackDevice = args.playback_device;
+  if (!CABLE_PLAYBACKS.includes(playbackDevice) || args.capture_device !== CABLE_CAPTURE) {
+    return fail('unsupported_pair', 'Explicitly name an allowed VB-Audio Virtual Cable input and the exact cable output.');
   }
   const { slot, audio } = deps;
   if (slot && !slot.tryEnter()) return fail('playback_busy', 'The local playback slot is in use.');
@@ -157,7 +161,7 @@ export async function probeNamedAudioLoopback(args = {}, deps = {}) {
   try {
     const discovery = await listAudioDevices({ ...deviceDeps, includeDeviceIds: true });
     if (!discovery.ok) return fail(discovery.code, 'Windows audio endpoints could not be enumerated.');
-    const render = uniqueDevice(discovery.devices.playback, CABLE_PLAYBACK);
+    const render = uniqueDevice(discovery.devices.playback, playbackDevice);
     if (!render || !uniqueDevice(discovery.devices.capture, CABLE_CAPTURE)) {
       return fail('device_not_unique', 'Both named cable endpoints must appear exactly once in Windows.');
     }
@@ -172,14 +176,14 @@ export async function probeNamedAudioLoopback(args = {}, deps = {}) {
     if (ready === 'active') return fail('capture_already_active', 'The virtual cable carried audio before the probe.');
     if (ready !== 'ready') return fail('capture_unavailable', 'The named capture endpoint did not deliver a quiet pre-roll.');
 
-    const playback = await playClipToVirtualMic({ source, device: CABLE_PLAYBACK, wait: true }, {
+    const playback = await playClipToVirtualMic({ source, device: playbackDevice, wait: true }, {
       ...deviceDeps, workspace: scratch, maxPlaybackMs: 5000, expectedDeviceId: render.id,
     });
     if (!playback.ok) return fail(playback.code, 'The synthetic signal did not finish on the named playback device.');
     const result = await capture.done;
     if (!result.ok) return fail('capture_unavailable', 'The bounded capture failed.');
     if (!detectProbe(result.pcm)) return fail('signal_not_detected', 'The capture did not contain the ordered probe tones.');
-    return { ok: true, detected: true, playback_device: CABLE_PLAYBACK, capture_device: CABLE_CAPTURE };
+    return { ok: true, detected: true, playback_device: playbackDevice, capture_device: CABLE_CAPTURE };
   } catch {
     return fail('capture_unavailable', 'Could not run the named virtual cable probe.');
   } finally {
@@ -201,7 +205,7 @@ export function registerNamedAudioLoopback(server, deps) {
     'check_virtual_mic_loopback',
     'Local Windows playtest probe. Detect a generated test signal sent through the standard named VB-Audio Virtual Cable. Returns detection only. Use a dedicated idle cable with game and voice sessions closed.',
     {
-      playback_device: z.literal(CABLE_PLAYBACK),
+      playback_device: z.enum(CABLE_PLAYBACKS),
       capture_device: z.literal(CABLE_CAPTURE),
     },
     async (args) => {
