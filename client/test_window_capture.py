@@ -278,4 +278,58 @@ class WorkerClosure(unittest.TestCase):
             pid=int(pidfile.read_text())
             with self.assertRaises(ProcessLookupError): os.kill(pid,0)
 
+
+class VideoCapture(unittest.TestCase):
+    def setUp(self):
+        self.identity = window(rect=[0, 0, 640, 360])
+        self.request = {"target": "uefn", "window": {key: self.identity[key] for key in ("hwnd", "pid", "process_started")},
+                        "width": 640, "height": 360, "seconds": 2}
+        self.frames = []
+        self.now = 0
+
+    def sleep(self, delay):
+        self.now += delay
+
+    def write(self, pixels):
+        self.frames.append(len(pixels))
+
+    def flush(self):
+        pass
+
+    def test_streams_the_exact_window_at_bounded_frame_count(self):
+        pixels = bytes(640 * 360 * 4)
+        with patch.object(bridge, '_capture_window_identity', return_value=self.identity, create=True), \
+             patch.object(bridge, '_capture_window_pixels_native', return_value=(pixels, 640, 360, 1, 'full_content'), create=True) as paint:
+            bridge._record_window_frames(self.request, self, lambda: self.now, self.sleep)
+        self.assertEqual(self.frames, [len(pixels)] * 60)
+        self.assertEqual(paint.call_count, 60)
+        paint.assert_called_with(self.identity, [0, 0, 640, 360], bridge.CAPTURE_DEFAULT_EDGE)
+        self.assertAlmostEqual(self.now, 59 / 30)
+
+    def test_process_change_before_frame_write_refuses(self):
+        other = dict(self.identity, process_started='124')
+        with patch.object(bridge, '_capture_window_identity', side_effect=[self.identity, self.identity, other], create=True), \
+             patch.object(bridge, '_capture_window_pixels_native', return_value=(b'', 640, 360, 1, 'full_content'), create=True):
+            with self.assertRaisesRegex(ValueError, 'window_identity_changed'):
+                bridge._record_window_frames(self.request, self)
+        self.assertEqual(self.frames, [])
+
+    def test_slower_frames_preserve_media_wall_time(self):
+        pixels = bytes(640 * 360 * 4)
+        def paint(*_):
+            self.now += 0.05
+            return pixels, 640, 360, 1, 'full_content'
+        with patch.object(bridge, '_capture_window_identity', return_value=self.identity, create=True), \
+             patch.object(bridge, '_capture_window_pixels_native', side_effect=paint, create=True) as calls:
+            bridge._record_window_frames(self.request, self, lambda: self.now, self.sleep)
+        self.assertEqual(len(self.frames), 60)
+        self.assertLess(calls.call_count, 60)
+        self.assertLess(self.now, 2.1)
+
+    def test_video_selector_requires_all_identity_pins(self):
+        del self.request['window']['pid']
+        with patch.object(bridge, '_capture_window_identity', side_effect=AssertionError('unexpected OS capture'), create=True):
+            with self.assertRaisesRegex(ValueError, 'invalid_video_target'):
+                bridge._record_window_frames(self.request, self)
+
 if __name__ == '__main__': unittest.main()

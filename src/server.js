@@ -2873,7 +2873,7 @@ server.tool(
 );
 
 // Verse graph (graph toolset, off by default). Local parser + SQLite; no upload.
-registerPlaytestClientTools(server);
+registerPlaytestClientTools(server, { localClipInspection: options.localClipInspection });
 registerVirtualMicTools(server);
 if (options.localClipInspection) registerCheckClip(server);
 registerVerseGraphTools(server, {

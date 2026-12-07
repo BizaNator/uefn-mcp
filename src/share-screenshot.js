@@ -9,6 +9,7 @@ import { extname } from 'path';
 import { readFile, stat } from 'fs/promises';
 import { takeScreenshot } from './screenshot.js';
 import { resolveHostedAccessToken, resolveHostedMcpUrl, hostedMcpConfigured } from './hosted-mcp-client.js';
+import { readCheckedPlaytestVideo } from './check-clip.js';
 
 export const MAX_SHARE_BYTES = 10 * 1024 * 1024;
 export const SHARE_API_PATH = '/mcp-api/shares';
@@ -214,7 +215,7 @@ async function hostedAuth(opts) {
   return auth;
 }
 
-async function hostedFetch(url, { method, token, body, contentType, fetchImpl, timeoutMs }) {
+async function hostedFetch(url, { method, token, body, contentType, contentLength, fetchImpl, timeoutMs, signal }) {
   const impl = fetchImpl || globalThis.fetch;
   if (typeof impl !== 'function') return localError('network', 'fetch is not available in this runtime');
   const ac = new AbortController();
@@ -226,11 +227,12 @@ async function hostedFetch(url, { method, token, body, contentType, fetchImpl, t
       Accept: 'application/json',
     };
     if (contentType) headers['Content-Type'] = contentType;
+    if (contentLength !== undefined) headers['Content-Length'] = String(contentLength);
     const res = await impl(url, {
       method,
       headers,
       body,
-      signal: ac.signal,
+      signal: signal ? AbortSignal.any([ac.signal, signal]) : ac.signal,
       redirect: 'manual',
     });
     const parsed = await readResponseJson(res);
@@ -321,6 +323,34 @@ export async function shareScreenshot(input = {}, opts = {}) {
     return { ok: false, status: res.status, error: { code: 'bad_response', message: 'share response missing id or url' } };
   }
   return share;
+}
+
+/** Explicit, public clip sharing. Private run evidence uses a separate route. */
+export async function sharePlaytestClip(input, opts = {}) {
+  const collection = sharesCollectionUrl(opts.url, {
+    title: input.title, source: 'path', studio_gallery: input.studio_gallery, project_id: input.project_id, org_id: input.org_id,
+  });
+  if (!collection) return localError('hosted_disabled', 'Hosted MCP URL is not configured (HOSTED_MCP_URL).');
+  const endpoint = new URL(collection);
+  if (input.pin === true) endpoint.searchParams.set('pin', 'true');
+  if (input.poster_id) endpoint.searchParams.set('poster_id', input.poster_id);
+  const clip = await readCheckedPlaytestVideo(input.path, input.sha256, { signal: opts.signal });
+  const auth = await hostedAuth(opts);
+  if (!auth.ok) return auth;
+  opts.signal?.throwIfAborted();
+  const posted = await hostedFetch(endpoint.toString(), {
+    method: 'POST', token: auth.token, body: clip.bytes, contentType: 'video/mp4', contentLength: clip.bytes.length,
+    fetchImpl: opts.fetchImpl, timeoutMs: opts.timeoutMs, signal: opts.signal,
+  });
+  if (!posted.ok) return posted;
+  const { res, body } = posted;
+  if (!res.ok) return { ok: false, status: res.status, error: parseErrorBody(res.status, body) };
+  const share = pickShare(body, { ...clip.check.video, local_path: clip.path });
+  if (!share || body.media_kind !== 'video' || body.bytes !== clip.bytes.length || !body.playback_url) {
+    return { ok: false, status: res.status, error: { code: 'bad_response', message: 'Video share receipt could not be verified. Reconcile before retrying.' } };
+  }
+  return { ...share, media_kind: 'video', bytes: body.bytes, sha256: input.sha256,
+    playback_url: String(body.playback_url), poster_url: body.poster_url ? String(body.poster_url) : null };
 }
 
 /**
