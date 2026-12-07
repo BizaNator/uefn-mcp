@@ -341,7 +341,7 @@ export const TOOLSETS = Object.freeze([
       'Concept, theme, or GDD. Hosted-first: get_skill(uefn-concept-mode) then list_agent_types / write_design_doc. Persist the markdown pack with write_project_doc under Content/Docs/<slug>/ (dryRun first).',
     tools: ['write_project_doc'],
     already_in_core: ['search_hosted_kb', 'call_hosted_mcp'],
-    hosted_skills: ['uefn-concept-mode', 'uefn-lore'],
+    hosted_skills: ['uefn-concept-mode', 'uefn-concept-loop', 'uefn-lore'],
     hosted_tools: ['list_skills', 'get_skill', 'list_agent_types', 'write_design_doc', 'search_lore', 'get_lore_entry'],
     notes:
       'write_project_doc is the local persist half. Hosted MCP does not write the island. Prefer dryRun. Do not invent lore — get_skill(uefn-lore).',
