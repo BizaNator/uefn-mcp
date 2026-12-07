@@ -47,8 +47,9 @@ and call `check_virtual_mic_loopback` with both exact endpoint names.
 }
 ```
 
-If Windows lists `CABLE In 16 Ch (VB-Audio Virtual Cable)` instead, use
-that exact playback name and the same `CABLE Output` capture name.
+If Windows lists `CABLE In 16 Ch (VB-Audio Virtual Cable)` or
+`Speakers (VB-Audio Virtual Cable)` instead, use that exact playback name and
+the same `CABLE Output` capture name.
 The probe needs an existing, idle VB-Audio Virtual Cable and a
 DirectShow-capable FFmpeg. Close game and voice sessions before running it.
 The probe selects the unique named cable output from DirectShow's device list

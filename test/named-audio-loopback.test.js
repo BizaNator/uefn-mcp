@@ -11,6 +11,7 @@ import { createPlaySlot } from '../src/virtual-mic.js';
 
 const playback_device = 'CABLE Input (VB-Audio Virtual Cable)';
 const sixteenChannelPlayback = 'CABLE In 16 Ch (VB-Audio Virtual Cable)';
+const cableSpeakersPlayback = 'Speakers (VB-Audio Virtual Cable)';
 const capture_device = 'CABLE Output (VB-Audio Virtual Cable)';
 const args = { playback_device, capture_device };
 const renderId = 'render-device-a';
@@ -126,7 +127,7 @@ test('probe refuses other inputs and duplicate endpoints before capture or playb
   assert.equal((await probeNamedAudioLoopback({ ...args, capture_device: 'Microphone' }, deps)).code, 'unsupported_pair');
   assert.equal((await probeNamedAudioLoopback({ ...args, capture_device: undefined }, deps)).code, 'unsupported_pair');
   assert.equal((await probeNamedAudioLoopback({
-    ...args, playback_device: 'Speakers (VB-Audio Virtual Cable)',
+    ...args, playback_device: 'Speakers',
   }, deps)).code, 'unsupported_pair');
   assert.deepEqual(calls, []);
   const duplicate = fakeRoute({ capture: [capture_device, capture_device.toLowerCase()] });
@@ -147,6 +148,14 @@ test('probe accepts the explicit 16-channel cable input with the same exact capt
   const { deps } = fakeRoute({ playback: sixteenChannelPlayback });
   const result = await probeNamedAudioLoopback({ playback_device: sixteenChannelPlayback, capture_device }, deps);
   assert.deepEqual(result, { ok: true, detected: true, playback_device: sixteenChannelPlayback, capture_device });
+});
+
+test('probe accepts the full VB-Audio Speakers name with the same exact capture endpoint', async () => {
+  const { deps, calls, slot } = fakeRoute({ playback: cableSpeakersPlayback });
+  const result = await probeNamedAudioLoopback({ playback_device: cableSpeakersPlayback, capture_device }, deps);
+  assert.deepEqual(result, { ok: true, detected: true, playback_device: cableSpeakersPlayback, capture_device });
+  assert.deepEqual(calls, ['list', 'discover', 'list', 'capture', 'play', 'stop']);
+  assert.equal(slot.busy, false);
 });
 
 test('active or stalled capture and failed playback produce no success or retained capture', async () => {

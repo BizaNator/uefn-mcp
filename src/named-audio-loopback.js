@@ -9,6 +9,7 @@ import { encodePcm16Wav, listAudioDevices, playClipToVirtualMic } from './virtua
 const CABLE_PLAYBACKS = [
   'CABLE Input (VB-Audio Virtual Cable)',
   'CABLE In 16 Ch (VB-Audio Virtual Cable)',
+  'Speakers (VB-Audio Virtual Cable)',
 ];
 const CABLE_CAPTURE = 'CABLE Output (VB-Audio Virtual Cable)';
 const SAMPLE_RATE = 16000;
