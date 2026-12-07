@@ -6,10 +6,11 @@
   Uses the built-in Windows media player in shared mode. It selects the device
   the caller names. It does not change the default playback device, endpoint
   volume, microphone selection, or any application setting. It does not record
-  and it does not send key input. The process exits when the clip ends.
+  and it does not send key input. With -Wait, the process reports playback
+  only after the clip ends. A media failure, a buffering stall, or the wait
+  deadline is not reported as played.
 #>
 param(
-  [Parameter(Mandatory = $true)]
   [ValidateSet('List', 'Play')]
   [string]$Action,
   [string]$Device = '',
@@ -122,11 +123,162 @@ function Write-Failure([string]$Code, [string]$Message) {
   Write-Json ('{"ok":false,"played":false,"code":"' + $Code + '","error":"' + (Json-Escape (Clip-Text $Message 400)) + '"}')
 }
 
+function Test-PlaybackActive([string]$State) {
+  return $State -eq 'Playing' -or $State -eq 'Opening' -or $State -eq 'Buffering'
+}
+
+# Wait outcome for -Wait. Completion is MediaEnded or a state that has left
+# Opening/Buffering/Playing at the natural end. Failure wins over the clock.
+# Opening or Buffering that stops advancing, or is still in that state at the
+# deadline, is a stall. Any other deadline is a timeout. played is true only
+# for completion.
+function Resolve-PlaybackWait {
+  param(
+    [string]$State = '',
+    [bool]$TimedOut = $false,
+    [bool]$MediaEnded = $false,
+    [string]$FailureMessage = '',
+    [long]$PositionTicks = 0,
+    [long]$DurationTicks = 0,
+    [bool]$DurationKnown = $false,
+    [double]$StallMs = 0,
+    [int]$StallLimitMs = 8000,
+    [string]$StartedAt = '',
+    [string]$ObservedAt = ''
+  )
+  $reachedEnd = $false
+  if ($DurationKnown -and $DurationTicks -gt 0) {
+    $slop = [long]5000000
+    $target = $DurationTicks - $slop
+    if ($target -lt 0) { $target = [long]0 }
+    if ($PositionTicks -ge $target) { $reachedEnd = $true }
+  }
+  $buffering = $State -eq 'Buffering' -or $State -eq 'Opening'
+  $stalled = $buffering -and $StallMs -ge $StallLimitMs
+  if ($FailureMessage) {
+    return @{
+      kind = 'failed'
+      ok = $false
+      played = $false
+      code = 'playback_failed'
+      error = $FailureMessage
+      started_at = $StartedAt
+      ended_at = $null
+      state = $State
+    }
+  }
+  if ($MediaEnded -or ((-not (Test-PlaybackActive $State)) -and ($State -eq 'None' -or $reachedEnd))) {
+    return @{
+      kind = 'completed'
+      ok = $true
+      played = $true
+      code = $null
+      error = $null
+      started_at = $StartedAt
+      ended_at = $ObservedAt
+      state = $State
+    }
+  }
+  if ($stalled -or ($TimedOut -and $buffering)) {
+    return @{
+      kind = 'stalled'
+      ok = $false
+      played = $false
+      code = 'playback_stalled'
+      error = 'Playback stalled before the clip ended.'
+      started_at = $StartedAt
+      ended_at = $null
+      state = $State
+    }
+  }
+  if ($TimedOut) {
+    return @{
+      kind = 'timeout'
+      ok = $false
+      played = $false
+      code = 'playback_timeout'
+      error = 'Playback did not finish before the wait deadline.'
+      started_at = $StartedAt
+      ended_at = $null
+      state = $State
+    }
+  }
+  return @{
+    kind = 'continue'
+    ok = $false
+    played = $false
+    code = $null
+    error = $null
+    started_at = $StartedAt
+    ended_at = $null
+    state = $State
+  }
+}
+
+function Format-PlaybackJson($Result) {
+  if ($Result.played -eq $true -and $Result.ok -eq $true) {
+    return '{"ok":true,"played":true,"started_at":"' + (Json-Escape ([string]$Result.started_at)) + '","ended_at":"' + (Json-Escape ([string]$Result.ended_at)) + '"}'
+  }
+  $code = [string]$Result.code
+  if (-not $code) { $code = 'playback_failed' }
+  $errorText = [string]$Result.error
+  if (-not $errorText) { $errorText = 'Playback did not finish.' }
+  return '{"ok":false,"played":false,"code":"' + (Json-Escape $code) + '","error":"' + (Json-Escape (Clip-Text $errorText 400)) + '","started_at":"' + (Json-Escape ([string]$Result.started_at)) + '","ended_at":null,"state":"' + (Json-Escape ([string]$Result.state)) + '"}'
+}
+
+function Get-PlaybackSample($Player) {
+  $state = ''
+  $position = [long]0
+  $duration = [long]0
+  $known = $false
+  try { $state = [string]$Player.PlaybackSession.PlaybackState } catch {}
+  try { $position = [long]$Player.PlaybackSession.Position.Ticks } catch {}
+  try {
+    $natural = $Player.PlaybackSession.NaturalDuration
+    $ticks = [long]$natural.Ticks
+    if ($ticks -gt 0) {
+      $duration = $ticks
+      $known = $true
+    }
+  } catch {}
+  return @{ State = $state; PositionTicks = $position; DurationTicks = $duration; DurationKnown = $known }
+}
+
+function Wait-Playback($Player, [string]$StartedAt, [DateTime]$EndLimit) {
+  $lastTicks = [long]-1
+  $lastMove = [DateTime]::UtcNow
+  $decision = $null
+  while ($true) {
+    $timedOut = [DateTime]::UtcNow -ge $EndLimit
+    $sample = Get-PlaybackSample $Player
+    $stallMs = ([DateTime]::UtcNow - $lastMove).TotalMilliseconds
+    if ($sample.PositionTicks -gt $lastTicks) {
+      $lastTicks = [long]$sample.PositionTicks
+      $lastMove = [DateTime]::UtcNow
+      $stallMs = 0
+    }
+    $failure = ''
+    if ($script:PlaybackWatch.Failure) { $failure = [string]$script:PlaybackWatch.Failure }
+    $decision = Resolve-PlaybackWait -State $sample.State -TimedOut $timedOut -MediaEnded ([bool]$script:PlaybackWatch.Ended) -FailureMessage $failure -PositionTicks $sample.PositionTicks -DurationTicks $sample.DurationTicks -DurationKnown ([bool]$sample.DurationKnown) -StallMs $stallMs -StartedAt $StartedAt -ObservedAt (Format-Utc ([DateTime]::UtcNow))
+    if ($decision.kind -ne 'continue') { return $decision }
+    if ($timedOut) {
+      return (Resolve-PlaybackWait -State $sample.State -TimedOut $true -MediaEnded ([bool]$script:PlaybackWatch.Ended) -FailureMessage $failure -PositionTicks $sample.PositionTicks -DurationTicks $sample.DurationTicks -DurationKnown ([bool]$sample.DurationKnown) -StallMs $stallMs -StartedAt $StartedAt -ObservedAt (Format-Utc ([DateTime]::UtcNow)))
+    }
+    Start-Sleep -Milliseconds 20
+  }
+}
+
+# Definitions above are safe to dot-source. The entry point runs only when executed.
+if ($MyInvocation.InvocationName -ne '.') {
 $player = $null
 $reported = $false
 $started = $null
-$ended = $null
+$outcome = $null
 try {
+  if ($Action -ne 'List' -and $Action -ne 'Play') {
+    Write-Failure 'invalid_action' 'Action must be List or Play.'
+    $reported = $true
+  } else {
   Add-Type -AssemblyName System.Runtime.WindowsRuntime | Out-Null
   $null = [Windows.Devices.Enumeration.DeviceInformation, Windows.Devices.Enumeration, ContentType=WindowsRuntime]
   $null = [Windows.Media.Devices.MediaDevice, Windows.Media.Devices, ContentType=WindowsRuntime]
@@ -156,15 +308,31 @@ try {
       $fileType = [Windows.Storage.StorageFile, Windows.Storage, ContentType=WindowsRuntime]
       $file = Await-WinRt ([Windows.Storage.StorageFile]::GetFileFromPathAsync($WavPath)) $fileType
       $player.Source = [Windows.Media.Core.MediaSource]::CreateFromStorageFile($file)
+      $script:PlaybackWatch = @{ Failure = $null; Ended = $false }
+      try {
+        $player.add_MediaFailed({
+          param($Sender, $EventArgs)
+          $message = 'Playback failed.'
+          try {
+            if ($EventArgs.ErrorMessage) { $message = [string]$EventArgs.ErrorMessage }
+          } catch {}
+          $script:PlaybackWatch.Failure = $message
+        })
+      } catch {}
+      try {
+        $player.add_MediaEnded({ $script:PlaybackWatch.Ended = $true })
+      } catch {}
       $player.Play()
 
       $startLimit = [DateTime]::UtcNow.AddSeconds(10)
       $playing = $false
       while ([DateTime]::UtcNow -lt $startLimit) {
+        if ($script:PlaybackWatch.Failure) { throw [string]$script:PlaybackWatch.Failure }
         $state = [string]$player.PlaybackSession.PlaybackState
         if ($state -eq 'Playing') { $playing = $true; break }
         Start-Sleep -Milliseconds 20
       }
+      if ($script:PlaybackWatch.Failure) { throw [string]$script:PlaybackWatch.Failure }
       if (-not $playing) { throw 'Playback did not start on the named device.' }
       $started = Format-Utc ([DateTime]::UtcNow)
 
@@ -176,13 +344,17 @@ try {
       if ($MaxMs -lt 1000) { $MaxMs = 1000 }
       if ($MaxMs -gt 200000) { $MaxMs = 200000 }
       $endLimit = [DateTime]::UtcNow.AddMilliseconds($MaxMs)
-      while ([DateTime]::UtcNow -lt $endLimit) {
-        $state = [string]$player.PlaybackSession.PlaybackState
-        if ($state -ne 'Playing' -and $state -ne 'Opening' -and $state -ne 'Buffering') { break }
-        Start-Sleep -Milliseconds 20
+      if ($Wait) {
+        $outcome = Wait-Playback $player $started $endLimit
+      } else {
+        while ([DateTime]::UtcNow -lt $endLimit) {
+          $state = [string]$player.PlaybackSession.PlaybackState
+          if ($state -ne 'Playing' -and $state -ne 'Opening' -and $state -ne 'Buffering') { break }
+          Start-Sleep -Milliseconds 20
+        }
       }
-      $ended = Format-Utc ([DateTime]::UtcNow)
     }
+  }
   }
 } catch {
   if (-not $reported) {
@@ -198,7 +370,8 @@ try {
   }
 }
 
-if ($Wait -and -not $reported -and $started) {
-  Write-Json ('{"ok":true,"played":true,"started_at":"' + (Json-Escape $started) + '","ended_at":"' + (Json-Escape $ended) + '"}')
+if (-not $reported -and $outcome) {
+  Write-Json (Format-PlaybackJson $outcome)
 }
 exit 0
+}

@@ -8,7 +8,7 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { lintPs1Source } from '../scripts/check-ps1-parse.mjs';
 import { createUeFnMcpServer } from '../src/server.js';
 import { enableToolsetOnServer, TOOLSETS } from '../src/toolsets.js';
-import { redactSecrets, voiceClipUrl } from '../src/voice-clip.js';
+import { CLIP_ID_RE, redactSecrets, voiceClipUrl } from '../src/voice-clip.js';
 import {
   applyGainPcm16,
   assertHostedClipUrl,
@@ -389,6 +389,84 @@ describe('virtual mic playback', () => {
     assert.deepEqual(followed, [shot.url, `https://uefnmcp.com/voice/${CLIP}.wav`]);
   });
 
+  it('accepts a hosted base32 clip id, including I and U, and rejects 0, 1, 8, and 9', async () => {
+    assert.equal(String(CLIP_ID_RE), '/^vc_[A-Z2-7]{26}$/');
+    assert.match(CLIP, /I/);
+    assert.match(CLIP, /U/);
+    assert.equal(CLIP.slice(3).length, 26);
+    const { calls, audio } = harness();
+    const fetched = [];
+    const bytes = wav();
+    const accepted = await playClipToVirtualMic({ source: CLIP, device: CABLE }, {
+      audio,
+      hostedUrl: HOSTED,
+      fetchImpl: async (url, init) => {
+        fetched.push(url);
+        assert.equal(init.headers.authorization, undefined);
+        return { ok: true, status: 200, headers: { get: () => null }, arrayBuffer: async () => asArrayBuffer(bytes) };
+      },
+    });
+    assert.equal(accepted.ok, true);
+    assert.equal(accepted.played, true);
+    assert.deepEqual(fetched, [`https://shots.uefnmcp.com/voice/${CLIP}.wav`]);
+    assert.equal(calls.includes('play'), true);
+    const letters = 'vc_ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+    assert.match(letters, /I/);
+    assert.match(letters, /U/);
+    const letterClip = await playClipToVirtualMic({ source: letters, device: CABLE }, {
+      audio,
+      hostedUrl: HOSTED,
+      fetchImpl: async (url) => {
+        fetched.push(url);
+        return { ok: true, status: 200, headers: { get: () => null }, arrayBuffer: async () => asArrayBuffer(bytes) };
+      },
+    });
+    assert.equal(letterClip.played, true);
+    assert.equal(fetched.at(-1), `https://shots.uefnmcp.com/voice/${letters}.wav`);
+    for (const digit of ['0', '1', '8', '9']) {
+      const id = `vc_${'A'.repeat(25)}${digit}`;
+      assert.equal(id.length, 29);
+      assert.match(id, /^vc_[0-9A-Z]{26}$/);
+      let downloaded = false;
+      const rejected = await playClipToVirtualMic({ source: id, device: CABLE }, {
+        audio,
+        hostedUrl: HOSTED,
+        fetchImpl: async () => { downloaded = true; throw new Error('should not download'); },
+      });
+      assert.equal(rejected.code, 'invalid_clip_id', id);
+      assert.equal(rejected.played, false);
+      assert.equal(rejected.ok, false);
+      assert.equal(downloaded, false);
+      assert.equal(voiceClipUrl(id).code, 'invalid_clip_id');
+    }
+  });
+
+  it('keeps a wait failure, stall, or timeout from being reported as played', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'uefn-mic-wait-outcome-'));
+    try {
+      const path = join(dir, 'line.wav');
+      await writeFile(path, wav());
+      for (const code of ['playback_failed', 'playback_stalled', 'playback_timeout']) {
+        const audio = {
+          platform: 'win32',
+          async listDevices() { return deviceList(); },
+          async play() {
+            const err = new Error('Playback did not finish.');
+            err.result = { ok: false, played: false, code, ended_at: '2026-12-06T23:00:01.960Z' };
+            throw err;
+          },
+        };
+        const result = await playClipToVirtualMic({ source: path, device: CABLE, wait: true }, { audio, workspace: dir });
+        assert.equal(result.ok, false, code);
+        assert.equal(result.played, false, code);
+        assert.equal(result.code, code);
+        assert.equal(result.ended_at, undefined);
+      }
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
   it('returns unsupported_platform without listing or playing', async () => {
     const listed = await listAudioDevices();
     assert.equal(listed.code, 'unsupported_platform');
@@ -456,6 +534,14 @@ describe('virtual mic playback', () => {
       assert.doesNotMatch(source, pattern, pattern);
     }
     assert.match(script, /AudioDevice/);
+    assert.match(script, /Resolve-PlaybackWait/);
+    assert.match(script, /\$outcome = Wait-Playback/);
+    assert.match(script, /Format-PlaybackJson \$outcome/);
+    assert.match(script, /PositionTicks -gt \$lastTicks/);
+    assert.match(script, /playback_stalled/);
+    assert.match(script, /playback_timeout/);
+    assert.match(script, /playback_failed/);
+    assert.doesNotMatch(script, /if \(\$Wait -and -not \$reported -and \$started\)/);
     assert.doesNotMatch(script, /console\./);
     assert.doesNotMatch(source, /console\./);
     assert.match(PLAY_CLIP_DESCRIPTION, /cannot detect a live public party voice channel/);
