@@ -2,23 +2,46 @@ import { randomUUID, createHash } from 'node:crypto';
 import { hostname, homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { mkdir, writeFile, rename, readFile, stat, open } from 'node:fs/promises';
+import { isDeepStrictEqual } from 'node:util';
 import { currentCaller } from './request-context.js';
 import { callBridge } from './cu-bridge-client.js';
 import { capturePlaytestFrame } from './playtest-capture.js';
 import { readLocalReference } from './playtest-reference.js';
 import { MAX_IMAGE_BYTES } from './window-capture.js';
 import { PlaytestHostedClient, redactEvidence } from './playtest-hosted.js';
-import { validateScenario, decideStep, guardedBox, playtestLimits } from './playtest-rules.js';
+import { validateScenario, decideStep, guardedBox, playtestLimits, usesPoint } from './playtest-rules.js';
 import { builtInScenario } from './playtest-scenarios.js';
 import { startLogCollection, collectPlaytestEvidence } from './playtest-evidence.js';
 import { assertBoundCapture, assertRunProject, projectCaptureWindow, refusal } from './editor-instance-binding.js';
 
 const runs = new Map();
 let startingControl = false;
+const INPUT_CAPTURE_MAX_AGE_MS = 3000;
 const owner = () => currentCaller()?.uid || 'local-stdio';
 const wait = ms => new Promise(r => setTimeout(r, ms));
 const base = () => process.env.UEFN_PLAYTEST_STATE_DIR || join(process.env.UEFN_PROJECT_PATH || homedir(), '.uefn-mcp', 'playtests');
-function captureFresh(out, maximum = 5000) { const at = Date.parse(out?.captured_at); return Number.isFinite(at) && at <= Date.now() + 1000 && Date.now() - at <= maximum; }
+function captureFresh(out, maximum = 5000, started = Infinity) {
+  const at = Date.parse(out?.captured_at), now = Date.now();
+  return Number.isFinite(at) && at <= now + 1000 && now - Math.min(at, started) <= maximum;
+}
+
+function assertMatchingInputCapture(judged, refreshed, window) {
+  const before = judged.out, after = refreshed?.out;
+  if (!after?.shot || after.shot === before.shot) throw new Error('fresh_window_required_for_input');
+  if (!isDeepStrictEqual(window, projectCaptureWindow(after.window))) throw new Error('input_recapture_window_changed');
+  if (!before.window?.rect || !before.roi || !before.origin || !Number.isFinite(before.scale)
+    || !isDeepStrictEqual(before.window.rect, after.window.rect)
+    || !['width', 'height', 'roi', 'origin', 'scale'].every(key => isDeepStrictEqual(before[key], after[key]))) {
+    throw new Error('input_recapture_geometry_changed');
+  }
+  // Compare the exact judged bytes and the scoped capture PNG before JPEG
+  // compression so encoding cannot mask a change in the captured pixels.
+  if (judged.mimeType !== refreshed.mimeType || !['image', 'png'].every(key =>
+    Buffer.isBuffer(judged[key]) && Buffer.isBuffer(refreshed[key]) && judged[key].equals(refreshed[key]))) {
+    throw new Error('input_recapture_image_changed');
+  }
+}
+
 const safeId = id => { if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(id)) throw new Error('invalid_run_id'); return id; };
 const jsonBytes = value => Buffer.byteLength(JSON.stringify(value));
 const errorText = error => String(redactEvidence(error?.message || error)).slice(0, 1000);
@@ -29,6 +52,13 @@ const snapshot = r => redactEvidence({ run_id: r.run_id, client_id: r.client_id,
 function acceptRevision(r, receipt) {
   const revision = (receipt?.run || receipt)?.revision;
   if (Number.isInteger(revision)) r.revision = Math.max(r.revision, revision);
+}
+
+async function hostedStopRequested(r) {
+  const result = await r.hosted.call('playtest_run_get', { ...r.scope, run_id: r.run_id });
+  const remote = result.run || result;
+  acceptRevision(r, remote);
+  return remote.stop_requested;
 }
 function mutate(r, operation) {
   const next = r.mutations.then(operation);
@@ -193,8 +223,16 @@ async function startPlaytest(args, deps) {
   if ([...runs.values()].some(r => r.state === 'running' && r.mode === 'control' && mode === 'control')) throw new Error('local_input_runner_already_active');
   const bridge = deps.bridge || callBridge;
   if (mode === 'control') {
-    const health = await bridge({ cmd: 'ping' });
+    const actions = new Set(Object.values(scenario.states).flatMap(state => state.rules.map(rule => rule.action?.type)));
+    const gamepad = actions.has('gamepad');
+    const health = await bridge(gamepad ? { cmd: 'ping', probe_gamepad: true } : { cmd: 'ping' });
     if (!health?.capabilities?.window_input) throw new Error('scoped_window_input_bridge_required: update the local bridge');
+    for (const type of ['mouse_hold', 'ptt']) {
+      if (actions.has(type) && !health.capabilities[type]) throw new Error(`${type}_bridge_required: update the local bridge`);
+    }
+    if (gamepad && health.gamepad?.available !== true) {
+      throw new Error(`gamepad_unavailable: ${health.gamepad?.reason || 'probe_not_supported'}; choose a keyboard/mouse scenario or use a supported Windows seat`);
+    }
   }
   const hosted = deps.hosted || new PlaytestHostedClient();
   const client_id = args.client_id || `uefn-mcp-${hostname()}`;
@@ -222,16 +260,13 @@ async function startPlaytest(args, deps) {
 
 async function execute(r, args, scenario, limits, starts, deps) {
   const capture = deps.capture || capturePlaytestFrame, started = Date.now();
+  const deadline = started + limits.max_seconds * 1000;
+  const canSendInput = () => !r.stop && Date.now() < deadline;
   await update(r, { lifecycle: 'running', event: { type: 'started', source: r.source, editor_lock: false } });
   let previousHash, unchanged = 0, lastRule = '', repeated = 0, window;
-  for (; r.steps < limits.max_steps && Date.now() - started < limits.max_seconds * 1000; ) {
+  for (; r.steps < limits.max_steps && Date.now() < deadline; ) {
     if (r.stop) { r.outcome = 'STOPPED'; r.reason = 'local_stop'; break; }
-    if (r.steps % 5 === 0) {
-      const remoteResult = await r.hosted.call('playtest_run_get', { ...r.scope, run_id: r.run_id });
-      const remote = remoteResult.run || remoteResult;
-      acceptRevision(r, remote);
-      if (remote.stop_requested) { r.outcome = 'STOPPED'; r.reason = 'hosted_stop'; break; }
-    }
+    if (r.steps % 5 === 0 && await hostedStopRequested(r)) { r.outcome = 'STOPPED'; r.reason = 'hosted_stop'; break; }
     const tick = Date.now();
     const frame = await capture({ source: r.source, window: window || projectCaptureWindow(deps.boundWindow) }); r.lastFrame = frame;
     if (deps.editorBinding) assertBoundCapture(frame, deps.editorBinding, r.source);
@@ -245,7 +280,7 @@ async function execute(r, args, scenario, limits, starts, deps) {
       runner_disconnect: { type: 'noul', instructions: 'Does @image:frame show a disconnected or crashed game?' },
     };
     const box_gates = { ...state?.box_gates };
-    for (const rule of state?.rules || []) if (rule.action?.type === 'click') box_gates[rule.action.box] = { presence: rule.action.presence };
+    for (const rule of state?.rules || []) if (usesPoint(rule.action?.type)) box_gates[rule.action.box] = { presence: rule.action.presence };
     const judged = await r.hosted.call('visual_review', { ...r.scope, request_id: `${r.run_id}-${r.steps}`, images: [{ id: 'frame', role: 'current', format: frame.mimeType === 'image/jpeg' ? 'jpeg' : 'png', data_base64: frame.image.toString('base64') }], questions, box_gates, checks: scenario ? [] : (args.checks || ['gameplay']), target: args.target });
     if (r.stop) { r.outcome = 'STOPPED'; r.reason = 'local_stop'; break; }
     const answers = judged.answers;
@@ -279,15 +314,41 @@ async function execute(r, args, scenario, limits, starts, deps) {
         const action = { ...rule.action };
         if (action.type === 'wait') await wait(action.ms);
         else {
-          if (!window || !frame.out.shot || !captureFresh(frame.out, 3000)) throw new Error('fresh_window_required_for_input');
-          if (action.type === 'click') {
+          if (!window || !frame.out.shot) throw new Error('fresh_window_required_for_input');
+          if (usesPoint(action.type)) {
             const center = guardedBox(answers[action.box], answers[action.presence]);
-            action.x = Math.round(center.x * frame.out.width); action.y = Math.round(center.y * frame.out.height); delete action.box; delete action.presence;
+            action.x = Math.round(center.x * frame.out.width);
+            action.y = Math.round(center.y * frame.out.height);
+            delete action.box; delete action.presence;
           }
-          if (r.stop || Date.now() - started >= limits.max_seconds * 1000) { r.outcome = r.stop ? 'STOPPED' : 'NOT_WITNESSED'; r.reason = 'stopped_before_input'; break; }
-          const receipt = await deps.bridge({ cmd: 'window_input', shot: frame.out.shot, window, action, max_age_ms: 3000 });
+          let inputFrame = frame, inputCaptureStarted = tick;
+          if (!captureFresh(frame.out, INPUT_CAPTURE_MAX_AGE_MS, tick) && canSendInput()) {
+            // Check for a hosted stop before refreshing so dispatch needs no
+            // network round trip after taking the new shot.
+            if (await hostedStopRequested(r)) { r.outcome = 'STOPPED'; r.reason = 'hosted_stop'; break; }
+            if (canSendInput()) {
+              const judgedWindow = projectCaptureWindow(frame.out.window);
+              if (!judgedWindow || Object.keys(judgedWindow).length !== 3 || !isDeepStrictEqual(judgedWindow, window)) {
+                throw new Error('fresh_window_required_for_input');
+              }
+              inputCaptureStarted = Date.now();
+              try {
+                inputFrame = await capture({ source: r.source, window: judgedWindow });
+              } catch (error) {
+                if (canSendInput()) throw error;
+              }
+              if (canSendInput()) {
+                if (deps.editorBinding) assertBoundCapture(inputFrame, deps.editorBinding, r.source);
+                assertMatchingInputCapture(frame, inputFrame, judgedWindow);
+              }
+            }
+          }
+          if (!canSendInput()) { r.outcome = r.stop ? 'STOPPED' : 'NOT_WITNESSED'; r.reason = 'stopped_before_input'; break; }
+          if (!captureFresh(inputFrame.out, INPUT_CAPTURE_MAX_AGE_MS, inputCaptureStarted)) throw new Error('fresh_window_required_for_input');
+          const receipt = await deps.bridge({ cmd: 'window_input', shot: inputFrame.out.shot, window, action, max_age_ms: INPUT_CAPTURE_MAX_AGE_MS });
           if (!receipt?.ok) throw new Error(`scoped_input_refused: ${receipt?.error || 'unknown'}`);
-          r.inputs++; queueEvent(r, { type: 'input', step: r.steps, action, receipt });
+          const recapture = inputFrame === frame ? {} : { recapture: { shot: inputFrame.out.shot, captured_at: inputFrame.out.captured_at, image_sha256: inputFrame.out.sha256 } };
+          r.inputs++; queueEvent(r, { type: 'input', step: r.steps, action, receipt, ...recapture });
         }
       }
       if (rule.next && rule.next !== r.scenarioState) { await saveFrame(r, frame, 'transition'); r.scenarioState = rule.next; }

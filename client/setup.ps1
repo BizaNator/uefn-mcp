@@ -37,7 +37,7 @@
   ProjectPath. The runtime scripts NO LONGER depend on this -- see -SharedScripts.
 
 .PARAMETER SharedScripts
-  Additionally drop uefn_pyrelay.py + uefn_cu_bridge.py into the SHARED SCRIPT ROOT
+  Additionally copy the relay, CU bridge and gamepad adapter into the SHARED SCRIPT ROOT
   (see -SharedScriptsRoot) for a fleet-shared copy several projects can share.
   Purely additive: the in-project copies are installed either way and still win.
 
@@ -260,18 +260,19 @@ if ($PSCmdlet.ShouldProcess($python, "pip install pillow")) {
 }
 
 # ---------------------------------------------------------------------------
-# Deploy ALL THREE runtime scripts into <Project>\Content\Python\
+# Deploy the runtime scripts into <Project>\Content\Python\
 #
 # This is what makes the project self-contained. init_unreal.py resolves the
 # relay and the bridge as: env override -> in-project -> pipeline root, so
-# installing all three side by side means the installer writes exactly the paths
+# installing the scripts side by side means the installer writes exactly the paths
 # the hook reads. No shared drive, no env var, and no coincidence required.
 # ---------------------------------------------------------------------------
 Step "Deploy relay + CU bridge + init_unreal into <Project>\Content\Python\"
 
 $pyDir = Join-Path $ProjectPath 'Content\Python'
 
-$scripts = @('uefn_pyrelay.py', 'uefn_cu_bridge.py', 'init_unreal.py')
+$runtimeScripts = @('uefn_pyrelay.py', 'uefn_virtual_gamepad.py', 'uefn_cu_bridge.py')
+$scripts = $runtimeScripts + 'init_unreal.py'
 foreach ($name in $scripts) {
   if (-not (Test-Path -LiteralPath (Join-Path $ClientDir $name))) {
     throw "missing source script: $(Join-Path $ClientDir $name)"
@@ -319,9 +320,9 @@ if (-not $SharedScripts) {
       Warn "$sd is not a real local/mapped volume - it is session-scoped and will NOT resolve from agent shells. Use a real local path or a UNC."
     }
   }
-  if ($PSCmdlet.ShouldProcess($SharedScriptsRoot, "mirror uefn_pyrelay.py, uefn_cu_bridge.py")) {
+  if ($PSCmdlet.ShouldProcess($SharedScriptsRoot, "mirror $($runtimeScripts -join ', ')")) {
     New-Item -ItemType Directory -Force -Path $SharedScriptsRoot | Out-Null
-    foreach ($name in @('uefn_pyrelay.py', 'uefn_cu_bridge.py')) {
+    foreach ($name in $runtimeScripts) {
       Copy-Item -LiteralPath (Join-Path $ClientDir $name) -Destination (Join-Path $SharedScriptsRoot $name) -Force
       Ok "mirrored $name -> $SharedScriptsRoot"
     }
@@ -329,7 +330,7 @@ if (-not $SharedScripts) {
       Info "set UEFN_PIPELINE_ROOT=$SharedScriptsRoot on this box so the hook searches here"
     }
   } else {
-    Info "(WhatIf) would mirror uefn_pyrelay.py + uefn_cu_bridge.py -> $SharedScriptsRoot"
+    Info "(WhatIf) would mirror $($runtimeScripts -join ', ') -> $SharedScriptsRoot"
   }
 }
 
@@ -631,7 +632,7 @@ Write-Host ((@(
   ('    CU_BRIDGE_HOST=127.0.0.1       CU_BRIDGE_PORT=' + $CuPort),
   '',
   ('  Scripts deployed to: ' + $pyDir),
-  '    uefn_pyrelay.py / uefn_cu_bridge.py / init_unreal.py  (in-project = self-contained)',
+  '    uefn_pyrelay.py / uefn_cu_bridge.py / uefn_virtual_gamepad.py / init_unreal.py',
   '',
   '  Not connecting? Tell the agent to load hosted get_skill(''uefn-mcp-connectivity'') FIRST: it maps the three',
   '    layers (this client, uefnmcp.com, Epic''s UEFN MCP) and walks a fix for each (client_status, doctor, /lan-status).',

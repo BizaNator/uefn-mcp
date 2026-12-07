@@ -136,11 +136,11 @@ The installer is **idempotent** (safe to re-run). It:
 1. Resolves + validates the project, the `.uefnproject`, the pipeline root, and the editor exe.
 2. Finds a standalone Python (+ `pythonw`). The Computer-Use bridge needs **no packages** (any
    Python 3 runs it); `pillow` is installed only because `capture_device_icons` uses it.
-3. Deploys **all three** runtime scripts — `uefn_pyrelay.py`, `uefn_cu_bridge.py` and
-   `init_unreal.py` — into `<ProjectPath>\Content\Python\`. The project becomes
+3. Deploys `uefn_pyrelay.py`, `uefn_cu_bridge.py`, `uefn_virtual_gamepad.py` and
+   `init_unreal.py` into `<ProjectPath>\Content\Python\`. The project becomes
    self-contained: it carries everything needed to arm itself, and the scripts are visible
    to agent tooling. See [Script resolution](#script-resolution-and-the-a-trap).
-4. With `-SharedScripts`, *additionally* mirrors the relay + bridge into the pipeline root
+4. With `-SharedScripts`, *additionally* mirrors the relay, bridge and gamepad adapter into the pipeline root
    for a fleet-shared copy. Purely additive — the in-project copies still win.
 5. Sets `pythonExperimental.bEnablePythonForProject = true` **and**
    `toolsets.bEnableToolsetsForProject = true` in the `.uefnproject` (JSON edit,
