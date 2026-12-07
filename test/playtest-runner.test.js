@@ -162,6 +162,56 @@ test('missing target cannot trigger a click despite a returned Box', async () =>
   assert.equal(h.inputs.length, 0);
 });
 
+const actionScenario = action => ({ name: 'Bounded input', initial: 'act', states: {
+  act: { questions: action.type === 'mouse_hold'
+      ? { present: { type: 'noul' }, button: { type: 'box', instructions: 'Find the button in @image:frame.' } } : {},
+    rules: [{ action, next: 'done' }] },
+  done: { questions: {}, rules: [{ outcome: 'OBSERVED' }] },
+} });
+
+test('mouse holds use the same companion presence and window proof as clicks', async () => {
+  const action = { type: 'mouse_hold', button: 'right', box: 'button', presence: 'present', ms: 250 };
+  for (const present of [false, true]) {
+    const h = harness({ present });
+    const { bridge } = h.deps;
+    h.deps.bridge = async request => request.cmd === 'ping'
+      ? { capabilities: { window_input: true, mouse_hold: true } } : bridge(request);
+    await runPlaytest({ project_id: 'fixture-project', mode: 'control', scenario: actionScenario(action), limits, report: false }, h.deps);
+    const result = await completed(h.id);
+    if (!present) {
+      assert.match(result.reason, /target_presence_uncertain/);
+      assert.deepEqual(h.inputs, []);
+    } else {
+      assert.equal(result.outcome, 'OBSERVED');
+      assert.equal(h.inputs[0].shot, 'fixture-shot');
+      assert.deepEqual(h.inputs[0].action, { type: 'mouse_hold', button: 'right', ms: 250, x: 56, y: 84 });
+    }
+  }
+});
+
+test('gamepad transport must be available before a control run can send input', async () => {
+  const action = { type: 'gamepad', state: { buttons: ['dpad_right'] }, ms: 200 };
+  for (const available of [false, true]) {
+    const h = harness();
+    const { bridge } = h.deps;
+    h.deps.bridge = async request => request.cmd === 'ping' && request.probe_gamepad
+      ? { capabilities: { window_input: true }, gamepad: { available, reason: 'vigem_bus_unavailable' } } : bridge(request);
+    const run = runPlaytest({ project_id: 'fixture-project', mode: 'control', scenario: actionScenario(action), limits, report: false }, h.deps);
+    if (!available) {
+      await assert.rejects(run, /gamepad_unavailable: vigem_bus_unavailable/);
+      assert.equal(h.calls.length, 0);
+      assert.deepEqual(h.inputs, []);
+    } else {
+      await run;
+      const result = await completed(h.id);
+      assert.equal(result.outcome, 'OBSERVED', result.reason);
+      assert.equal(h.inputs.length, 1);
+      assert.equal(h.inputs[0].cmd, 'window_input');
+      assert.deepEqual(h.inputs[0].action, action);
+    }
+  }
+});
+
 test('PASS requires a new deterministic log witness, not a historical matching line', async () => {
   const log = join(directory, 'mission.log');
   await writeFile(log, 'MISSION_DONE\n');

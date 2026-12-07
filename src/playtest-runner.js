@@ -8,7 +8,7 @@ import { capturePlaytestFrame } from './playtest-capture.js';
 import { readLocalReference } from './playtest-reference.js';
 import { MAX_IMAGE_BYTES } from './window-capture.js';
 import { PlaytestHostedClient, redactEvidence } from './playtest-hosted.js';
-import { validateScenario, decideStep, guardedBox, playtestLimits } from './playtest-rules.js';
+import { validateScenario, decideStep, guardedBox, playtestLimits, usesPoint } from './playtest-rules.js';
 import { builtInScenario } from './playtest-scenarios.js';
 import { startLogCollection, collectPlaytestEvidence } from './playtest-evidence.js';
 import { assertBoundCapture, assertRunProject, projectCaptureWindow, refusal } from './editor-instance-binding.js';
@@ -193,8 +193,16 @@ async function startPlaytest(args, deps) {
   if ([...runs.values()].some(r => r.state === 'running' && r.mode === 'control' && mode === 'control')) throw new Error('local_input_runner_already_active');
   const bridge = deps.bridge || callBridge;
   if (mode === 'control') {
-    const health = await bridge({ cmd: 'ping' });
+    const actions = new Set(Object.values(scenario.states).flatMap(state => state.rules.map(rule => rule.action?.type)));
+    const gamepad = actions.has('gamepad');
+    const health = await bridge(gamepad ? { cmd: 'ping', probe_gamepad: true } : { cmd: 'ping' });
     if (!health?.capabilities?.window_input) throw new Error('scoped_window_input_bridge_required: update the local bridge');
+    for (const type of ['mouse_hold', 'ptt']) {
+      if (actions.has(type) && !health.capabilities[type]) throw new Error(`${type}_bridge_required: update the local bridge`);
+    }
+    if (gamepad && health.gamepad?.available !== true) {
+      throw new Error(`gamepad_unavailable: ${health.gamepad?.reason || 'probe_not_supported'}; choose a keyboard/mouse scenario or use a supported Windows seat`);
+    }
   }
   const hosted = deps.hosted || new PlaytestHostedClient();
   const client_id = args.client_id || `uefn-mcp-${hostname()}`;
@@ -245,7 +253,7 @@ async function execute(r, args, scenario, limits, starts, deps) {
       runner_disconnect: { type: 'noul', instructions: 'Does @image:frame show a disconnected or crashed game?' },
     };
     const box_gates = { ...state?.box_gates };
-    for (const rule of state?.rules || []) if (rule.action?.type === 'click') box_gates[rule.action.box] = { presence: rule.action.presence };
+    for (const rule of state?.rules || []) if (usesPoint(rule.action?.type)) box_gates[rule.action.box] = { presence: rule.action.presence };
     const judged = await r.hosted.call('visual_review', { ...r.scope, request_id: `${r.run_id}-${r.steps}`, images: [{ id: 'frame', role: 'current', format: frame.mimeType === 'image/jpeg' ? 'jpeg' : 'png', data_base64: frame.image.toString('base64') }], questions, box_gates, checks: scenario ? [] : (args.checks || ['gameplay']), target: args.target });
     if (r.stop) { r.outcome = 'STOPPED'; r.reason = 'local_stop'; break; }
     const answers = judged.answers;
@@ -280,9 +288,11 @@ async function execute(r, args, scenario, limits, starts, deps) {
         if (action.type === 'wait') await wait(action.ms);
         else {
           if (!window || !frame.out.shot || !captureFresh(frame.out, 3000)) throw new Error('fresh_window_required_for_input');
-          if (action.type === 'click') {
+          if (usesPoint(action.type)) {
             const center = guardedBox(answers[action.box], answers[action.presence]);
-            action.x = Math.round(center.x * frame.out.width); action.y = Math.round(center.y * frame.out.height); delete action.box; delete action.presence;
+            action.x = Math.round(center.x * frame.out.width);
+            action.y = Math.round(center.y * frame.out.height);
+            delete action.box; delete action.presence;
           }
           if (r.stop || Date.now() - started >= limits.max_seconds * 1000) { r.outcome = r.stop ? 'STOPPED' : 'NOT_WITNESSED'; r.reason = 'stopped_before_input'; break; }
           const receipt = await deps.bridge({ cmd: 'window_input', shot: frame.out.shot, window, action, max_age_ms: 3000 });

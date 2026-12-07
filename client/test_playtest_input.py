@@ -1,8 +1,10 @@
 """Atomic playtest input contracts on inert OS doubles; never touches a desktop."""
 import copy
+from contextlib import contextmanager
 import unittest
 from unittest.mock import patch
 import uefn_cu_bridge as bridge
+import uefn_virtual_gamepad as gamepad
 
 
 class ScopedInput(unittest.TestCase):
@@ -11,6 +13,7 @@ class ScopedInput(unittest.TestCase):
                              executable='FortniteClient-Win64-Shipping.exe',
                              rect=[-100, 50, 800, 600], owner_chain=[])
         self.events, self.clock, self.foreground = [], 10.0, '101'
+        self.cursor = (0, 0)
         self.patches = []
         doubles = {
             '_SCOPED_SHOT_INPUT': {},
@@ -23,7 +26,8 @@ class ScopedInput(unittest.TestCase):
             'key_event': lambda vk, up=False: self.events.append(('key', vk, up)),
             'unicode_event': lambda unit, up=False: self.events.append(('text', unit, up)),
             '_mouse': lambda flags: self.events.append(('mouse', flags)),
-            'move_abs': lambda x, y: self.events.append(('move', x, y)),
+            'move_abs': self.move,
+            'cursor_pos': lambda: self.cursor,
         }
         for name, value in doubles.items():
             p = patch.object(bridge, name, value, create=True); p.start(); self.patches.append(p)
@@ -41,6 +45,10 @@ class ScopedInput(unittest.TestCase):
 
     def sleep(self, seconds):
         self.clock += seconds
+
+    def move(self, x, y):
+        self.cursor = (x, y)
+        self.events.append(('move', x, y))
 
     def call(self, action, **kw):
         return bridge._run_one(dict(cmd='window_input', shot='fixture',
@@ -73,6 +81,116 @@ class ScopedInput(unittest.TestCase):
             out = self.call({'type': 'hold', 'key': 'w', 'ms': 1000})
         self.assertFalse(out['ok'], out)
         self.assertEqual(self.events, [('key', 87, False), ('key', 87, True)])
+
+    def test_mouse_hold_releases_when_the_point_is_occluded(self):
+        hit = ['101']
+
+        def occlude(seconds):
+            self.sleep(seconds)
+            hit[0] = '999'
+
+        with patch.object(bridge, '_input_window_at_point_root', lambda x, y: hit[0]), \
+             patch.object(bridge.time, 'sleep', occlude):
+            out = self.call({'type': 'mouse_hold', 'x': 50, 'y': 25, 'button': 'right', 'ms': 500})
+        self.assertEqual(out.get('error'), 'input_point_occluded')
+        self.assertEqual(self.events, [('move', 0, 100), ('mouse', 8), ('mouse', 16)])
+
+    def test_mouse_hold_refuses_when_cursor_cannot_reach_the_guarded_point(self):
+        with patch.object(bridge, 'move_abs', lambda x, y: None):
+            out = self.call({'type': 'mouse_hold', 'x': 50, 'y': 25, 'button': 'right', 'ms': 500})
+        self.assertEqual(out.get('error'), 'input_cursor_moved')
+        self.assertEqual(self.events, [])
+
+    def test_ptt_uses_the_bounded_key_hold(self):
+        out = self.call({'type': 'ptt', 'key': 'v', 'ms': 500})
+        self.assertTrue(out['ok'], out)
+        self.assertAlmostEqual(self.clock, 10.5)
+        self.assertEqual(self.events, [('key', 86, False), ('key', 86, True)])
+
+    def test_gamepad_focus_loss_neutralizes_and_removes_the_target(self):
+        @contextmanager
+        def target():
+            self.events.append('attach')
+            try:
+                yield lambda report: self.events.append(bytes(report).hex())
+            finally:
+                self.events.append('remove')
+
+        def interrupt(seconds):
+            self.sleep(seconds)
+            self.foreground = '999'
+
+        with patch.object(gamepad, 'x360_target', target), \
+             patch.object(bridge, '_gamepad_worker', bridge._dispatch_gamepad), \
+             patch.object(bridge.time, 'sleep', interrupt):
+            out = self.call({'type': 'gamepad', 'state': {'buttons': ['dpad_right', 'a'],
+                            'left_trigger': 255, 'right_stick': [-32768, 32767]}, 'ms': 500})
+        self.assertEqual(out.get('error'), 'window_focus_changed')
+        self.assertEqual(self.events, ['attach', '0810ff00000000000080ff7f', '00'*12, 'remove'])
+
+    def test_gamepad_validates_the_report_before_connecting(self):
+        for state in ({'buttons': ['dpad_left', 'dpad_right']}, {'left_trigger': True},
+                      {'left_stick': [0, 32768]}, {'path': 'arbitrary.dll'}):
+            out = self.call({'type': 'gamepad', 'state': state, 'ms': 500})
+            self.assertEqual(out.get('error'), 'invalid_gamepad_state', state)
+            self.assertEqual(self.events, [])
+
+    def test_gamepad_attach_cannot_reuse_an_aged_capture(self):
+        @contextmanager
+        def target():
+            self.clock += 4
+            self.events.append('attach')
+            try:
+                yield lambda report: self.events.append(bytes(report))
+            finally:
+                self.events.append('remove')
+
+        with patch.object(gamepad, 'x360_target', target), patch.object(bridge, '_gamepad_worker', bridge._dispatch_gamepad):
+            out = self.call({'type': 'gamepad', 'state': {'buttons': ['a']}, 'ms': 100})
+        self.assertEqual(out.get('error'), 'shot_stale')
+        self.assertEqual(self.events, ['attach', 'remove'])
+
+    def test_gamepad_update_error_attempts_neutral_before_detach(self):
+        @contextmanager
+        def target():
+            def send(report):
+                self.events.append(report.buttons)
+                if report.buttons:
+                    raise RuntimeError('vigem_update_failed')
+
+            try:
+                yield send
+            finally:
+                self.events.append('remove')
+
+        with patch.object(gamepad, 'x360_target', target), patch.object(bridge, '_gamepad_worker', bridge._dispatch_gamepad):
+            out = self.call({'type': 'gamepad', 'state': {'buttons': ['a']}, 'ms': 100})
+        self.assertEqual(out.get('outcome'), 'partial_or_unknown')
+        self.assertEqual(self.events, [0x1000, 0, 'remove'])
+
+    def test_gamepad_worker_timeout_is_unknown_and_consumes_the_shot(self):
+        class StalledWorker:
+            def wait(worker, timeout):
+                self.assertEqual(timeout, 6)
+                raise bridge.subprocess.TimeoutExpired('--gamepad-once', timeout)
+
+            def kill(worker):
+                self.events.append('kill')
+
+            def poll(worker):
+                return None
+
+        action = {'type': 'gamepad', 'state': {'buttons': ['a']}, 'ms': 100}
+        with patch.object(bridge, '_GAMEPAD_PENDING', None), \
+             patch.object(bridge.subprocess, 'Popen', return_value=StalledWorker()) as worker:
+            out = self.call(action)
+            self.assertEqual(out.get('error'), 'gamepad_worker_timeout')
+            self.assertEqual(out.get('outcome'), 'partial_or_unknown')
+            self.assertEqual(self.call(action).get('error'), 'shot_stale')
+            with self.assertRaisesRegex(RuntimeError, 'gamepad_worker_termination_pending'):
+                bridge._gamepad_worker({})
+            self.assertEqual(worker.call_count, 1)
+            self.assertEqual(self.events, ['kill'])
 
     def test_limits_reject_hotkeys_text_controls_and_outside_capture(self):
         for action in [{'type': 'key', 'key': 'win'}, {'type': 'key', 'key': 'alt'},

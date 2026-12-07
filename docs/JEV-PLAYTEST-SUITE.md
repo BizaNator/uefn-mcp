@@ -310,7 +310,10 @@ model-selected tool names are not actions.
 |---|---|
 | click | `box` question ID, `presence` Noul ID; code uses guarded box center. |
 | key | One allowlisted `key`. |
-| hold | `key`, integer `ms` 1–2000; guaranteed key-up, focus guard every 50 ms. |
+| hold | `key`, integer `ms` 1–2000. The bridge attempts key-up in `finally` and rechecks focus during the hold. |
+| ptt | The game's configured push-to-talk `key`, integer `ms` 1–2000. Uses the same guarded key hold. |
+| mouse_hold | `box`, `presence`, `button` (`left`, `right` or `middle`) and integer `ms` 1–2000. Uses the guarded box center and rechecks the hit target during the hold. |
+| gamepad | Xbox 360 report `state` and integer `ms` 1–2000. Requires a working local ViGEm transport. |
 | text | 1–128 printable characters in `text`; guard per character. |
 | wait | Integer `ms` 0–2000. |
 | close_client | None. Normal WM_CLOSE to Fortnite only. |
@@ -319,9 +322,44 @@ Scenario keys: `w a s d e f r q x c v b m i`, digits, `tab`, `escape`, `enter`,
 `space`, arrows and `shift`. Extra fields and Ctrl/Alt/Win chords are rejected.
 Every input consumes a capture <=3000 ms old with exact HWND/PID/process-start,
 unchanged geometry and matching foreground root. Clicks must be in capture bounds
-and hit the same window. Focus is never stolen. Windows lacks atomic
+and hit the same window. Mouse holds use the same point checks. Focus is never stolen. Windows lacks atomic
 foreground-plus-input dispatch; repeated guards reduce the race, and an error
 after dispatch can have a partial effect. Never retry on the consumed shot.
+
+### Windows virtual gamepad
+
+Use `playtest` in `control` mode on a physical Windows seat with an existing
+ViGEmBus installation. The bridge uses the ViGEm client DLL from `vgamepad` if
+that package is already present in the bridge Python environment. Set
+`UEFN_VIGEM_CLIENT_DLL` in the bridge's environment to use a specific installed
+DLL by absolute path. Project setup copies the Python adapter alongside the
+bridge. Driver and DLL provisioning remain part of fleet setup.
+
+A control scenario that declares `gamepad` checks the bus before opening a
+hosted run. `gamepad_unavailable` includes the reason and leaves the caller free
+to select an explicit keyboard/mouse scenario. The support check opens and
+closes a bus connection without creating a controller. During an action, the
+bridge attaches a temporary controller, rechecks capture age and window guards,
+then holds one report. Cleanup sends a neutral report, removes the target and
+disconnects. The ViGEm worker has a six-second timeout and owns its bus handle.
+The bridge reports a timed-out action as `partial_or_unknown` and refuses a
+new gamepad request while worker termination is pending. XInput reports
+are visible system-wide during the action. A local
+receipt records transport dispatch, and the game's response needs its own witness.
+
+For example, a D-pad right hold can open Talk on a game with that binding.
+
+```json
+{"type":"gamepad","state":{"buttons":["dpad_right"]},"ms":600}
+```
+
+`state` accepts `buttons` (`a`, `b`, `x`, `y`, `lb`, `rb`, `ls`, `rs`, `start`,
+`back`, `dpad_up`, `dpad_down`, `dpad_left`, `dpad_right`), `left_stick` and
+`right_stick` as signed integer `[x,y]` pairs (`-32768`–`32767`), and
+`left_trigger` and `right_trigger` as integers (`0`–`255`). Omitted controls are
+neutral. Opposite directions on one D-pad axis are rejected. For voice checks,
+PTT dispatch and named-device clip playback need a receiving-client recording
+to establish audible delivery.
 
 | Limit | Default | Range |
 |---|---:|---:|
@@ -403,14 +441,14 @@ separate DCC/import pipeline.
 
 For mobile, use Epic's [Mobile Preview Session](https://dev.epicgames.com/documentation/fortnite/mobile-preview-session-in-unreal-editor-for-fortnite?lang=en-US)
 workflow and discover any installed native controls. Record preview mode/device
-profile and compare UI/framing with matching reference captures. A virtual
-controller is **not installed or witnessed by this suite**; external video
-capture does not inject touch/gamepad input. Do not call a desktop screenshot
-proof of mobile-device execution or performance.
+profile and compare UI/framing with matching reference captures. External video
+capture sources are observe-only. Use a physical mobile-device witness for
+mobile execution and performance.
 Epic limits Mobile Preview to Live Edit; it cannot launch published/private
 islands. Its cooked PC data does not establish physical-device memory/performance.
-Mouse clicks emulate touch buttons and WASD is supported; the current runner has
-no drag or virtual-gamepad action.
+On a scoped PC window, use mouse clicks for on-screen touch buttons or WASD for
+movement. The virtual gamepad requires that the scoped playtest window remain
+in the foreground.
 
 ## Private evidence and report lifecycle
 
