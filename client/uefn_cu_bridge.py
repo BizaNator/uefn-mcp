@@ -850,6 +850,71 @@ def _capture_child_main():
     return 0
 
 
+def _record_window_frames(req, output, clock=time.monotonic, sleep=time.sleep):
+    """Write bounded BGRA frames from one pinned Window into the encoder pipe."""
+    if not isinstance(req, dict) or set(req) != {"target", "window", "width", "height", "seconds"}:
+        raise ValueError("invalid_video_request")
+    target, selector = req["target"], req["window"]
+    if not isinstance(target, str) or target not in CAPTURE_TARGETS or set(_selector(selector)) != {"hwnd", "pid", "process_started"}:
+        raise ValueError("invalid_video_target")
+    if not _integer(req["seconds"], 2, 120):
+        raise ValueError("invalid_video_duration")
+    identity = _capture_window_identity(selector["hwnd"])
+    if any(identity.get(key) != value for key, value in selector.items()) or identity["executable"].lower() != CAPTURE_TARGETS[target].lower():
+        raise ValueError("window_identity_changed")
+    rect = identity["rect"]
+    if len(rect) != 4 or not all(_integer(x, -100000, 100000) for x in rect) or min(rect[2:]) < 1 or _area(identity) > MAX_CAPTURE_PIXELS:
+        raise ValueError("invalid_window_bounds")
+    roi = [0, 0, *rect[2:]]
+    _, width, height = window_capture_size(*rect[2:], CAPTURE_DEFAULT_EDGE)
+    if req["width"] != width or req["height"] != height:
+        raise ValueError("window_geometry_changed")
+
+    fps = 30
+    started = clock()
+    frame, total = 0, req["seconds"] * fps
+    previous = None
+    while frame < total:
+        due = started + frame / fps
+        delay = due - clock()
+        if delay > 0:
+            sleep(delay)
+        if _capture_window_identity(selector["hwnd"]) != identity:
+            raise ValueError("window_identity_changed")
+        pixels, w, h, _, mode = _capture_window_pixels_native(identity, roi, CAPTURE_DEFAULT_EDGE)
+        if _capture_window_identity(selector["hwnd"]) != identity:
+            raise ValueError("window_identity_changed")
+        if (w, h) != (width, height) or len(pixels) != width * height * 4 or mode not in PRINT_MODES:
+            raise ValueError("invalid_capture_pixels")
+        observed = clock()
+        if observed - due > 0.5:
+            raise ValueError("window_video_frame_deadline")
+        # Keep wall time and the fixed-rate pipe aligned when a paint takes
+        # longer than one slot. The previous frame belongs to the same window.
+        slot = min(total - 1, max(frame, int((observed - started) * fps)))
+        for _ in range(slot - frame):
+            output.write(previous if previous is not None else pixels)
+        output.write(pixels)
+        previous = pixels
+        frame = slot + 1
+    output.flush()
+
+
+def _record_window_child_main():
+    try:
+        if not _WIN or desktop_problem():
+            raise ValueError("window_unavailable")
+        data = sys.stdin.buffer.readline(4097)
+        if len(data) > 4096:
+            raise ValueError("invalid_video_request")
+        _record_window_frames(json.loads(data), sys.stdout.buffer)
+        return 0
+    except (ValueError, OSError, RuntimeError) as exc:
+        code = str(exc)
+        sys.stderr.write(code + "\n" if code.isascii() and code.isidentifier() else "window_video_capture_failed\n")
+        return 1
+
+
 def _do_screenshot(req):
     # Old clients use desktop coordinates: do not silently reinterpret those as ROI.
     raise ValueError("scoped_capture_required")
@@ -1269,4 +1334,6 @@ def main():
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--window-capture-video"]:
+        sys.exit(_record_window_child_main())
     sys.exit(_capture_child_main() if sys.argv[1:] == ["--window-capture-once"] else main())

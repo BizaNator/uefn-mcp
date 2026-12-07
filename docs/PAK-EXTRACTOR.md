@@ -27,7 +27,7 @@ Expected names the client looks for, in order:
 
 The client spawns the program with an argument array (no shell string):
 
-- `--class` — `device`, `character`, `item`, or `prop`
+- `--class` — `device`, `character`, `item`, `prop`, or `sidekick`
 - `--paks` — the `FortniteGame/Content/Paks` directory (`UEFNMCP_FORTNITE_PAKS`, or that folder under `UEFNMCP_FORTNITE_DIR` / the `UEFN_EDITOR_EXE` install)
 - `--out` — local directory
 - `--limit` — optional integer from 1 to 500

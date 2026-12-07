@@ -1,11 +1,12 @@
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, rm, writeFile, appendFile, readFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, rm, writeFile, appendFile, readFile, truncate } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID, createHash } from 'node:crypto';
-import { runPlaytest, playtestStatus, stopPlaytest } from '../src/playtest-runner.js';
+import { reviewScene, runPlaytest, playtestStatus, stopPlaytest } from '../src/playtest-runner.js';
 import { runWithCaller } from '../src/request-context.js';
+import { encodeJpeg } from '../src/capture-image.js';
 
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAARgAAAEYAQAAAACv9dQhAAAATklEQVR42u3ZoQ3AMAADwU8X6f47RkpJigqKI52pD5l6rH5zxTAMwzAMwzBMVWtnfpr7rWzIMAzDMAzDMAzDMMzpZvgQGYZhGIZhGKaqB4heFTaRz7VhAAAAAElFTkSuQmCC', 'base64');
 let directory, previousDirectory;
@@ -15,6 +16,84 @@ const limits = { max_steps: 2, max_seconds: 2, settle_ms: 0 };
 function frame(captured_at = new Date().toISOString()) {
   return { image: png, mimeType: 'image/png', out: { ok: true, source: 'fortnite', captured_at, width: 280, height: 280, sha256: createHash('sha256').update(png).digest('hex'), shot: 'fixture-shot', window: { hwnd: '42', pid: 99, process_started: 'fixture-start' } } };
 }
+test('review_scene sends a local image as the concept reference without its path', async () => {
+  const jpeg = encodeJpeg(Buffer.alloc(280 * 280 * 3, 64), 280, 280);
+  for (const [ext, format, bytes] of [['png', 'png', png], ['jpg', 'jpeg', jpeg]]) {
+    const reference = join(directory, `private-concept.${ext}`);
+    await writeFile(reference, bytes);
+    let captures = 0;
+    const concept_match = { advisory_only: true, dimensions: [], differences: [], next_action: { message: 'Example.' } };
+    const result = await reviewScene({ project_id: 'project', reference_path: reference, kind: 'hud', request_id: `compare-${ext}` }, {
+      capture: async ({ source }) => { captures++; assert.equal(source, 'uefn'); return frame(); },
+      hosted: { call: async (name, args) => {
+        assert.equal(name, 'visual_review');
+        assert.equal(args.request_id, `compare-${ext}`);
+        assert.deepEqual(args.checks, ['concept_match']);
+        assert.equal(args.kind, 'hud');
+        assert.deepEqual(args.images.map(({ id, role, format }) => ({ id, role, format })), [
+          { id: 'frame', role: 'current', format: 'png' }, { id: 'reference', role: 'reference', format },
+        ]);
+        assert.deepEqual(Buffer.from(args.images[1].data_base64, 'base64'), bytes);
+        assert.ok(!JSON.stringify(args).includes('private-concept'));
+        return { status: 'reviewed', concept_match };
+      } },
+    });
+    assert.equal(captures, 1);
+    assert.deepEqual(result.concept_match, concept_match);
+    assert.ok(!JSON.stringify(result).includes('private-concept'));
+  }
+});
+
+test('review_scene refuses malformed, oversized, ambiguous, and remote local references before inference', async () => {
+  const valid = join(directory, 'valid.png');
+  const malformed = join(directory, 'bad.png');
+  const mismatched = join(directory, 'png-masquerading-as-jpeg.jpg');
+  const oversized = join(directory, 'oversized.png');
+  await Promise.all([writeFile(valid, png), writeFile(malformed, png.subarray(0, 30)), writeFile(mismatched, png), writeFile(oversized, png)]);
+  await truncate(oversized, 8 * 1024 * 1024 + 1);
+  let captures = 0, calls = 0;
+  const deps = { capture: async () => { captures++; return frame(); }, hosted: { call: async () => { calls++; return {}; } } };
+  const input = { project_id: 'project' };
+  await assert.rejects(reviewScene({ ...input, reference_path: malformed }, deps), /reference_image_invalid/);
+  await assert.rejects(reviewScene({ ...input, reference_path: mismatched }, deps), /reference_image_invalid/);
+  await assert.rejects(reviewScene({ ...input, reference_path: oversized }, deps), /reference_image_too_large/);
+  await assert.rejects(reviewScene({ ...input, reference_path: 'https://example.com/concept.png' }, deps), /reference_path_invalid/);
+  await assert.rejects(reviewScene({ ...input, reference_path: join(directory, 'missing.png') }, deps), error => {
+    assert.equal(error.message, 'reference_file_unavailable');
+    return true;
+  });
+  await assert.rejects(reviewScene({ ...input, reference_path: valid, reference_source: 'ref' }, deps), /reference_path_or_reference_source/);
+  await assert.rejects(runWithCaller({ uid: 'remote' }, () => reviewScene({ ...input, reference_path: valid }, deps)), /reference_path_requires_local_stdio/);
+  await assert.rejects(reviewScene({ ...input, reference_path: valid }, { ...deps, editorBinding: {} }), /reference_path_requires_local_stdio/);
+  assert.deepEqual([captures, calls], [0, 0]);
+});
+
+test('review_scene keeps configured reference capture and its legacy default check', async () => {
+  const sources = [];
+  const deps = {
+    capture: async ({ source }) => { sources.push(source); return frame(); },
+    hosted: { call: async (_name, args) => {
+      assert.deepEqual(args.checks, ['layout']);
+      assert.deepEqual(args.images.map(i => i.role), ['current', 'reference']);
+      assert.equal(args.kind, undefined);
+      return {};
+    } },
+  };
+  await reviewScene({ project_id: 'project', reference_source: 'configured-reference' }, deps);
+  assert.deepEqual(sources, ['uefn', 'configured-reference']);
+});
+
+test('review_scene bounds the combined input bytes before hosted review', async () => {
+  const reference = join(directory, 'small.png');
+  await writeFile(reference, png);
+  let calls = 0;
+  await assert.rejects(reviewScene({ project_id: 'project', reference_path: reference }, {
+    capture: async () => ({ ...frame(), image: Buffer.alloc(8 * 1024 * 1024) }),
+    hosted: { call: async () => { calls++; } },
+  }), /reference_images_exceed_review_limit/);
+  assert.equal(calls, 0);
+});
+
 function harness({ present = true, beforeCapture, capturedAt, judge, id = `fixture-${randomUUID()}`, beforeStop, beforeUpload, replayed = false } = {}) {
   const calls = [], inputs = [], uploads = [], ordering = [];
   let revision = 0;

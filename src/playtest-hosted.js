@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { readFile, stat } from 'node:fs/promises';
 import { basename, extname } from 'node:path';
 import { MCP_ACCEPT, MCP_PROTOCOL_VERSION, parseMcpHttpBody, pickJsonRpcResponse, resolveHostedAccessToken, resolveHostedMcpUrl } from './hosted-mcp-client.js';
+import { MAX_PLAYTEST_VIDEO_BYTES, readCheckedPlaytestVideo } from './check-clip.js';
 
 export function redactEvidence(value) {
   if (typeof value === 'string') return value
@@ -58,14 +59,21 @@ export class PlaytestHostedClient {
     await this.connect();
     return unwrapHostedResult(await this.#post({ jsonrpc: '2.0', id: this.id++, method: 'tools/call', params: { name, arguments: args } }));
   }
-  async upload(scope, { bytes, filename, kind = 'screenshot', contentType = 'application/octet-stream' }) {
+  async upload(scope, { bytes, filename, kind = 'screenshot', contentType = 'application/octet-stream', signal }) {
+    signal?.throwIfAborted();
+    const video = kind === 'video';
+    if (video !== (contentType === 'video/mp4')) throw new Error('evidence_video_type_mismatch');
+    const maxBytes = video ? MAX_PLAYTEST_VIDEO_BYTES : 16 * 1024 * 1024;
+    if (!Buffer.isBuffer(bytes) || !bytes.length || bytes.length > maxBytes) throw new Error('evidence_size_invalid');
     await this.connect();
-    if (!Buffer.isBuffer(bytes) || !bytes.length || bytes.length > 16 * 1024 * 1024) throw new Error('evidence_size_invalid');
     const sha256 = createHash('sha256').update(bytes).digest('hex');
     const url = new URL('/mcp-api/playtests/evidence', this.url);
     for (const [k, v] of Object.entries({ ...scope, filename: basename(filename), kind, sha256 })) if (v !== undefined) url.searchParams.set(k, String(v));
-    const res = await this.fetch(url, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(this.timeoutMs),
-      headers: { Authorization: `Bearer ${this.#token}`, 'Content-Type': contentType }, body: bytes });
+    signal?.throwIfAborted();
+    const timeout = AbortSignal.timeout(this.timeoutMs);
+    const res = await this.fetch(url, { method: 'POST', redirect: 'error', signal: signal ? AbortSignal.any([timeout, signal]) : timeout,
+      headers: { Authorization: `Bearer ${this.#token}`, 'Content-Type': contentType,
+        ...(video ? { 'Content-Length': String(bytes.length) } : {}) }, body: bytes });
     if (!res.ok) throw new Error(`evidence_upload_http_${res.status}`);
     const data = await res.json();
     if (data?.error) throw new Error('evidence_upload_failed');
@@ -84,8 +92,15 @@ export function evidenceUploadReceipt(body, sentSha256) {
   return { ...body, revision: body.revision, evidence: { ...evidence } };
 }
 
-export async function uploadPlaytestEvidence({ project_id, org_id, run_id, client_id, path, kind = 'client_log' }, deps = {}) {
+export async function uploadPlaytestEvidence({ project_id, org_id, run_id, client_id, path, kind = 'client_log', sha256 }, deps = {}) {
   if (!path || /(^|[\\/])\.(?:env|ssh|aws|brainmon|typesafe)|(?:token|credential|secret|password)/i.test(path)) throw new Error('private_credential_path_refused');
+  const scope = { project_id, org_id, run_id, client_id };
+  if (kind === 'video') {
+    const clip = await readCheckedPlaytestVideo(path, sha256, { signal: deps.signal });
+    return (deps.hosted || new PlaytestHostedClient()).upload(scope, {
+      bytes: clip.bytes, filename: basename(path), kind, contentType: 'video/mp4', signal: deps.signal,
+    });
+  }
   const types = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.json': 'application/json', '.log': 'text/plain', '.txt': 'text/plain', '.csv': 'text/csv', '.utrace': 'application/octet-stream' };
   const contentType = types[extname(path).toLowerCase()];
   if (!contentType) throw new Error('unsupported_evidence_type');
@@ -97,5 +112,5 @@ export async function uploadPlaytestEvidence({ project_id, org_id, run_id, clien
     else bytes = Buffer.from(redactEvidence(bytes.toString('utf8')));
     if (bytes.length > 256 * 1024) throw new Error('text_evidence_exceeds_256k');
   }
-  return (deps.hosted || new PlaytestHostedClient()).upload({ project_id, org_id, run_id, client_id }, { bytes, filename: basename(path), kind, contentType });
+  return (deps.hosted || new PlaytestHostedClient()).upload(scope, { bytes, filename: basename(path), kind, contentType });
 }

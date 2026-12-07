@@ -25,9 +25,9 @@ test('generated recordings exercise local clip verdicts', async t => {
     return path;
   }
   const clean = make('clean', 'testsrc2=size=1280x720:rate=30', 'sine=frequency=440');
+  assert.equal((await checkClip({ path: clean })).verdict, 'INDETERMINATE');
   const small = make('small', 'testsrc2=size=640x360:rate=30', 'sine=frequency=440');
   const bad = make('bad', 'color=black:size=1280x720:rate=30', 'anullsrc');
-  assert.equal((await checkClip({ path: clean })).verdict, 'INDETERMINATE');
   for (const path of [clean, bad, small]) await utimes(path, new Date(0), new Date(0));
   const opts = { finalMixTrack: 0, stems: [{ track: 1, name: 'voice' }] };
   const good = await checkClip({ ...opts, path: clean, evidence: true });

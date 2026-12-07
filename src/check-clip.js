@@ -1,11 +1,13 @@
 import { execFile } from 'node:child_process';
-import { mkdtemp, realpath, rm, stat } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { mkdtemp, open, realpath, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { extname, join } from 'node:path';
 import { promisify } from 'node:util';
 import { z } from 'zod';
 
 const exec = promisify(execFile);
+export const MAX_PLAYTEST_VIDEO_BYTES = 100 * 1024 * 1024;
 const profiles = {
   playtest: { width: 1280, height: 720, maxSeconds: 3600, minLufs: -30, maxLufs: -10 },
   social_vertical: { width: 1080, height: 1920, maxSeconds: 180, minLufs: -20, maxLufs: -12 },
@@ -66,10 +68,10 @@ function intervals(log, code, startKey, endKey, end) {
   return result;
 }
 
-async function run(bin, args, deadline) {
+async function run(bin, args, deadline, signal) {
   const timeout = deadline - Date.now();
   if (timeout <= 0) throw new Error('Inspection time budget exhausted');
-  return exec(bin, args, { timeout, windowsHide: true, maxBuffer: 4 * 1024 * 1024, killSignal: 'SIGKILL' });
+  return exec(bin, args, { timeout, signal, windowsHide: true, maxBuffer: 4 * 1024 * 1024, killSignal: 'SIGKILL' });
 }
 
 function confirmDecode(stdout, duration) {
@@ -85,14 +87,15 @@ const clipArgs = {
   path: z.string().max(4096).describe('Local finalized MP4, MOV, MKV or WebM path'),
   profile: z.enum(['playtest', 'social_vertical', 'trailer']).default('playtest'),
   strictDimensions: z.boolean().default(false).describe('Enforce the selected profile’s delivery dimensions'),
+  allowVideoOnly: z.boolean().default(false).describe('Allow a playtest clip with no audio streams. Other profiles require a final mix.'),
   finalMixTrack: z.number().int().min(0).max(31).default(0).describe('Zero-based audio stream ordinal'),
   stems: z.array(z.object({ track: z.number().int().min(0).max(31), name: z.string().min(1).max(80) })).max(8).default([]),
   evidence: z.boolean().default(false).describe('Save a local contact sheet for manual review'),
 };
 
 export async function checkClip({
-  path, profile = 'playtest', strictDimensions = false, finalMixTrack = 0, stems = [], evidence = false,
-}, { ffprobe = 'ffprobe', ffmpeg = 'ffmpeg' } = {}) {
+  path, profile = 'playtest', strictDimensions = false, finalMixTrack = 0, stems = [], evidence = false, allowVideoOnly = false,
+}, { ffprobe = 'ffprobe', ffmpeg = 'ffmpeg', freshlyFinalized = false, signal } = {}) {
   const findings = [];
   const report = { verdict: 'INDETERMINATE', profile, strictDimensions, findings, advisories: [], stems: [] };
   const deadline = Date.now() + 120_000;
@@ -104,12 +107,12 @@ export async function checkClip({
     if (/^(?:[/\\]{2})/.test(local)) throw new Error('Network recording paths are unsupported');
     if (!/^\.(?:mp4|mov|mkv|webm)$/i.test(extname(local))) throw new Error('Unsupported recording file type');
     const first = await stat(local);
-    if (!first.isFile() || !first.size || Date.now() - first.mtimeMs < 2000) {
+    if (!first.isFile() || !first.size || (!freshlyFinalized && Date.now() - first.mtimeMs < 2000)) {
       throw new Error('Recording must be a finalized, stable local regular file');
     }
     const probe = await run(ffprobe, ['-v', 'error', ...inputOptions, '-show_entries',
       'format=duration:stream=codec_type,codec_name,pix_fmt,sample_rate,width,height,sample_aspect_ratio,avg_frame_rate,r_frame_rate,duration:stream_disposition=attached_pic:stream_side_data=side_data_type,displaymatrix,rotation:stream_tags=rotate',
-      '-of', 'json', local], deadline);
+      '-of', 'json', local], deadline, signal);
     if (probe.stderr.trim()) throw new Error('Probe reported a media error');
     const meta = JSON.parse(probe.stdout);
     const duration = Number(meta.format?.duration);
@@ -175,7 +178,7 @@ export async function checkClip({
 
     const decode = ['-nostdin', '-nostats', '-hide_banner', '-xerror', '-progress', 'pipe:1', ...inputOptions, '-i', local];
     const inspectVideo = async filter => {
-      const result = await run(ffmpeg, [...decode, '-map', '0:V:0', '-vf', filter, '-f', 'null', '-'], deadline);
+      const result = await run(ffmpeg, [...decode, '-map', '0:V:0', '-vf', filter, '-f', 'null', '-'], deadline, signal);
       confirmDecode(result.stdout, duration);
       return result.stderr;
     };
@@ -186,12 +189,11 @@ export async function checkClip({
     findings.push(...intervals(darkLog, 'dark', 'black_start', 'black_end', duration));
 
     const inspectAudio = async (track, filter) => {
-      const result = await run(ffmpeg, [...decode, '-map', `0:a:${track}`, '-af', filter, '-f', 'null', '-'], deadline);
+      const result = await run(ffmpeg, [...decode, '-map', `0:a:${track}`, '-af', filter, '-f', 'null', '-'], deadline, signal);
       confirmDecode(result.stdout, duration);
       return result.stderr;
     };
-    if (!audio[finalMixTrack]) finding('mix_missing', 'Declared final mix track is absent');
-    else {
+    if (audio[finalMixTrack]) {
       const log = await inspectAudio(finalMixTrack, 'loudnorm=print_format=json,aresample=48000');
       const lufs = metric(log, new RegExp(`"input_i"\\s*:\\s*"${number}"`));
       const peak = metric(log, new RegExp(`"input_tp"\\s*:\\s*"${number}"`));
@@ -199,6 +201,10 @@ export async function checkClip({
         truePeakDbtp: Number.isFinite(peak) ? peak : null };
       if (lufs < config.minLufs || lufs > config.maxLufs) finding('mix_loudness', `Expected ${config.minLufs} to ${config.maxLufs} LUFS`);
       if (peak > -1) finding('mix_peak', 'Expected at most -1 dBTP');
+    } else if (allowVideoOnly && profile === 'playtest' && audio.length === 0) {
+      report.advisories.push({ code: 'video_only', detail: 'No audio streams in this playtest recording' });
+    } else {
+      finding('mix_missing', 'Declared final mix track is absent');
     }
     for (const stem of stems) {
       if (!audio[stem.track]) {
@@ -215,7 +221,7 @@ export async function checkClip({
       const sheet = join(evidenceDir, 'contact-sheet.jpg');
       await run(ffmpeg, ['-nostdin', '-v', 'error', '-xerror', ...inputOptions, '-i', local,
         '-map', '0:V:0', '-vf', `fps=${8 / duration},scale=320:-2,tile=4x2`,
-        '-frames:v', '1', '-threads', '1', sheet], deadline);
+        '-frames:v', '1', '-threads', '1', sheet], deadline, signal);
       if (!(await stat(sheet)).size) throw new Error('Contact sheet was not produced');
       report.contactSheet = sheet;
     }
@@ -232,6 +238,45 @@ export async function checkClip({
     finding('inspection_incomplete', detail);
   }
   return report;
+}
+
+/** Load exactly the approved local H.264 MP4 bytes before a network upload. */
+export async function readCheckedPlaytestVideo(path, sha256, { env = process.env, signal } = {}) {
+  signal?.throwIfAborted();
+  if (typeof path !== 'string' || /^(?:[/\\]{2})/.test(path) || !/^[a-f0-9]{64}$/.test(sha256)) {
+    throw new Error('A local MP4 and its SHA-256 checksum are required');
+  }
+  const local = await realpath(path);
+  if (/^(?:[/\\]{2})/.test(local) || extname(local).toLowerCase() !== '.mp4') throw new Error('Expected a local MP4');
+  const file = await open(local, 'r');
+  try {
+    const before = await file.stat();
+    if (!before.isFile() || before.size < 16 || before.size > MAX_PLAYTEST_VIDEO_BYTES) throw new Error('Playtest video size is outside the upload limit');
+    const bytes = Buffer.allocUnsafe(before.size);
+    let offset = 0;
+    while (offset < bytes.length) {
+      signal?.throwIfAborted();
+      const { bytesRead } = await file.read(bytes, offset, bytes.length - offset, offset);
+      if (!bytesRead) throw new Error('Playtest video changed during upload preparation');
+      offset += bytesRead;
+    }
+    if (bytes.toString('ascii', 4, 8) !== 'ftyp') throw new Error('Expected an MP4 file type box');
+    if (createHash('sha256').update(bytes).digest('hex') !== sha256) throw new Error('Playtest video checksum changed');
+    const check = await checkClip({ path: local, allowVideoOnly: true }, {
+      ffmpeg: env.UEFN_PLAYTEST_FFMPEG || 'ffmpeg', ffprobe: env.UEFN_PLAYTEST_FFPROBE || 'ffprobe', freshlyFinalized: true, signal,
+    });
+    signal?.throwIfAborted();
+    if (check.verdict !== 'PASS' || check.video.codec !== 'h264' || check.video.durationSeconds > 120.05) {
+      throw new Error(`Playtest video must pass check_clip as a bounded H.264 MP4 (${check.verdict})`);
+    }
+    const after = await stat(local);
+    if (after.size !== before.size || after.mtimeMs !== before.mtimeMs || after.ino !== before.ino) {
+      throw new Error('Playtest video changed during upload preparation');
+    }
+    return { path: local, bytes, check };
+  } finally {
+    await file.close();
+  }
 }
 
 export function registerCheckClip(server) {

@@ -5,6 +5,8 @@ import { mkdir, writeFile, rename, readFile, stat, open } from 'node:fs/promises
 import { currentCaller } from './request-context.js';
 import { callBridge } from './cu-bridge-client.js';
 import { capturePlaytestFrame } from './playtest-capture.js';
+import { readLocalReference } from './playtest-reference.js';
+import { MAX_IMAGE_BYTES } from './window-capture.js';
 import { PlaytestHostedClient, redactEvidence } from './playtest-hosted.js';
 import { validateScenario, decideStep, guardedBox, playtestLimits } from './playtest-rules.js';
 import { builtInScenario } from './playtest-scenarios.js';
@@ -139,15 +141,22 @@ export async function reviewScene(args = {}, deps = {}) {
   const hosted = deps.hosted || new PlaytestHostedClient();
   const source = args.source || 'uefn';
   if (deps.editorBinding && source !== 'uefn') throw refusal('capture_not_bound_to_editor');
+  const hasReferencePath = args.reference_path !== undefined;
+  if (hasReferencePath && (currentCaller() || deps.editorBinding)) throw new Error('reference_path_requires_local_stdio');
+  if (hasReferencePath && args.reference_source) throw new Error('supply_reference_path_or_reference_source');
   if (deps.editorBinding && ['uefn', 'fortnite'].includes(args.reference_source)) throw refusal('capture_not_bound_to_editor');
+  const localReference = hasReferencePath ? await readLocalReference(args.reference_path) : null;
   const frame = await (deps.capture || capturePlaytestFrame)({ source, window: projectCaptureWindow(deps.boundWindow) || args.window });
   if (deps.editorBinding) assertBoundCapture(frame, deps.editorBinding, source);
   const images = [{ id: 'frame', role: 'current', format: frame.mimeType === 'image/jpeg' ? 'jpeg' : 'png', data_base64: frame.image.toString('base64') }];
-  if (args.reference_source) {
+  if (localReference) {
+    if (frame.image.length + localReference.bytes.length > MAX_IMAGE_BYTES) throw new Error('reference_images_exceed_review_limit');
+    images.push({ id: 'reference', role: 'reference', format: localReference.format, data_base64: localReference.bytes.toString('base64') });
+  } else if (args.reference_source) {
     const ref = await (deps.capture || capturePlaytestFrame)({ source: args.reference_source });
     images.push({ id: 'reference', role: 'reference', format: ref.mimeType === 'image/jpeg' ? 'jpeg' : 'png', data_base64: ref.image.toString('base64') });
   }
-  const result = await hosted.call('visual_review', { project_id: args.project_id, org_id: args.org_id, request_id: args.request_id || randomUUID(), images, checks: args.checks || ['layout'], target: args.target, questions: args.questions, box_gates: args.box_gates, thresholds: args.thresholds, metrics: args.metrics, context: redactEvidence(args.context || {}) });
+  const result = await hosted.call('visual_review', { project_id: args.project_id, org_id: args.org_id, request_id: args.request_id || randomUUID(), images, checks: args.checks ?? (localReference ? ['concept_match'] : ['layout']), kind: args.kind, target: args.target, questions: args.questions, box_gates: args.box_gates, thresholds: args.thresholds, metrics: args.metrics, context: redactEvidence(args.context || {}) });
   return { ...result, capture: frame.out };
 }
 

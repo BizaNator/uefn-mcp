@@ -6,15 +6,21 @@ import { discoverEditorCapabilities } from './editor-capabilities.js';
 import { projectPreflight } from './project-preflight.js';
 import { PlaytestHostedClient, redactEvidence, uploadPlaytestEvidence } from './playtest-hosted.js';
 import { capturePlaytestFrame, listPlaytestSources } from './playtest-capture.js';
+import { registerPlaytestRecord } from './playtest-record.js';
+import { sharePlaytestClip } from './share-screenshot.js';
 import { runPlaytest, playtestStatus, stopPlaytest, reviewScene } from './playtest-runner.js';
+import { MAX_REFERENCE_PATH_LENGTH, REVIEW_KINDS } from './playtest-reference.js';
 import { placementProbe, reviewPlacement } from './placement-review.js';
 import { SCENARIO_NAMES, builtInScenario } from './playtest-scenarios.js';
 import { boundPreflightPath } from './editor-instance-binding.js';
 
 const object = z.record(z.string(), z.unknown());
 const scope = { project_id: z.string().min(1), org_id: z.string().optional() };
+const sha256 = z.string().regex(/^[a-f0-9]{64}$/).describe('Exact SHA-256 from record_playtest_clip');
+const evidenceKinds = ['screenshot','editor_log','client_log','server_log','performance','memory','code','lore','deterministic','other'];
 const result = value => ({ isError: value?.ok === false, content: [{ type: 'text', text: JSON.stringify(value, null, 2) }] });
 const guarded = fn => async args => { try { return result(await fn(args)); } catch (error) { return { isError: true, content: [{ type: 'text', text: `Error: ${redactEvidence(error.message)}` }] }; } };
+const guardedWithSignal = fn => (args, extra) => guarded(input => fn(input, { signal: extra?.signal }))(args);
 
 export async function triageProject(args, deps = {}) {
   const scoped = deps.editorBinding ? { ...args, projectPath: boundPreflightPath(args.projectPath, deps.editorBinding) } : args;
@@ -32,7 +38,7 @@ export async function triageProject(args, deps = {}) {
   return { preflight, judgment, ranked, proof: 'Relevance ranking only; measurements and receipts remain authoritative.' };
 }
 
-export function registerPlaytestClientTools(server) {
+export function registerPlaytestClientTools(server, { localClipInspection = false } = {}) {
   const authorSchema = { ...scope, intent: z.string().min(1).max(6000), uefn_version: z.string().max(80), request_id: z.string().optional(), files: z.array(z.object({ path: z.string(), source: z.string().max(65536) })).max(8).optional() };
   server.tool('author_verse', 'CLIENT + HOSTED: automatically gather vector knowledge and project/core skills/rules, generate Scene Graph-first Verse, verify APIs, and run cloud compilation with at most two compiler-guided repairs. Returns source and the exact front-end verdict. No local files or editor changes; no model retry on uncertain transport.', { ...authorSchema, architecture: z.enum(['scene_graph','device']).optional(), max_repairs: z.number().int().min(0).max(2).optional() }, guarded(authorVerse));
   server.tool('build_scene_graph', 'CLIENT MUTATING: automatically ground an explicit bounded Scene Graph spec, discover installed Entity tools, check supplied Verse in the cloud, then create entities/components with duplicate checks and readbacks. dry_run only plans. Does not install returned source or replace native BuildAll/validator.', { ...authorSchema, spec: object, dry_run: z.boolean().optional(), epic_url: z.string().optional() }, guarded(buildSceneGraph));
@@ -53,15 +59,29 @@ export function registerPlaytestClientTools(server) {
     try { const frame = await capturePlaytestFrame(args); return { content: [{ type: 'text', text: JSON.stringify(frame.out) }, { type: 'image', data: frame.image.toString('base64'), mimeType: frame.mimeType }] }; }
     catch (error) { return { isError: true, content: [{ type: 'text', text: `Error: ${redactEvidence(error.message)}` }] }; }
   });
+  if (localClipInspection) {
+    registerPlaytestRecord(server);
+    server.tool('share_playtest_clip', 'Explicitly publish a checked MP4 as a public share and optionally file it into a named Studio gallery. Returns a share ID even when gallery filing fails. For private run evidence, use upload_playtest_evidence with kind=video.', {
+      ...scope, path: z.string().min(1).max(4096), sha256, title: z.string().max(200).optional(),
+      studio_gallery: z.string().min(1).max(200).optional(), pin: z.boolean().optional(),
+      poster_path: z.string().min(1).max(4096).optional().describe('Local PNG, JPEG or WebP to attach to the created share'),
+      poster_sha256: sha256.optional().describe('Exact poster SHA-256 when poster_path is given'),
+      poster_id: z.string().min(1).max(128).optional().describe('Existing image share ID for the poster'),
+    }, guardedWithSignal(sharePlaytestClip));
+  }
   server.tool('list_playtest_scenarios', 'CLIENT: list executable built-in bounded scenario recipes, or inspect one with its typed questions and code rules. Custom scenarios use the same finite contract.', { name: z.enum(SCENARIO_NAMES).optional(), target: z.string().optional(), code: z.string().optional() }, guarded(args => ({ scenarios: SCENARIO_NAMES, ...(args.name ? { definition: builtInScenario(args.name, args) } : {}) })));
-  server.tool('review_scene', 'CLIENT + HOSTED: capture and review a scene for visual layout, reference match, UI readability, contact/obstruction suspicion and custom checks. Returns raw probabilities and native-proof requirements; does not infer collision/Nav validity from pixels.', { ...scope, source: z.string().optional(), window: object.optional(), reference_source: z.string().optional(), checks: z.array(z.string()).max(12).optional(), questions: object.optional(), box_gates: object.optional(), thresholds: object.optional(), metrics: z.array(object).optional(), target: z.string().optional(), context: object.optional(), request_id: z.string().optional() }, guarded(reviewScene));
+  server.tool('review_scene', 'CLIENT + HOSTED: capture and review a scene for visual layout, reference match, UI readability, contact/obstruction suspicion and custom checks. A reference_path supplied via local stdio reads a local PNG/JPEG and defaults to concept_match. Use reference_path or reference_source, and set kind=hud to also compare HUD placement. Returns raw probabilities and native-proof requirements; does not infer collision/Nav validity from pixels.', { ...scope, source: z.string().optional(), window: object.optional(), reference_source: z.string().optional(), reference_path: z.string().min(1).max(MAX_REFERENCE_PATH_LENGTH).optional().describe('Local stdio only. Path to a still PNG or JPEG between 280 and 1568 pixels per side.'), kind: z.enum(REVIEW_KINDS).optional(), checks: z.array(z.string()).max(12).optional(), questions: object.optional(), box_gates: object.optional(), thresholds: object.optional(), metrics: z.array(object).optional(), target: z.string().optional(), context: object.optional(), request_id: z.string().optional() }, guarded(reviewScene));
   const playtestSchema = {
-    ...scope, scenario: z.union([z.enum(SCENARIO_NAMES), object]).optional(), mode: z.enum(['observe', 'control']).optional(), source: z.string().optional(), target: z.string().optional(), code: z.string().regex(/^\d{4}-\d{4}-\d{4}$/).optional(), witness: object.optional(), limits: object.optional(), metadata: object.optional(), agent: z.string().optional(), client_id: z.string().optional(), request_id: z.string().optional(), checks: z.array(z.string()).optional(), report: z.boolean().optional(), collect_logs: z.boolean().optional(), preflight: z.object(preflightSchema).optional(), attachments: z.array(z.object({ path: z.string(), kind: z.enum(['screenshot','editor_log','client_log','server_log','performance','memory','code','lore','deterministic','other']) })).max(16).optional(),
+    ...scope, scenario: z.union([z.enum(SCENARIO_NAMES), object]).optional(), mode: z.enum(['observe', 'control']).optional(), source: z.string().optional(), target: z.string().optional(), code: z.string().regex(/^\d{4}-\d{4}-\d{4}$/).optional(), witness: object.optional(), limits: object.optional(), metadata: object.optional(), agent: z.string().optional(), client_id: z.string().optional(), request_id: z.string().optional(), checks: z.array(z.string()).optional(), report: z.boolean().optional(), collect_logs: z.boolean().optional(), preflight: z.object(preflightSchema).optional(), attachments: z.array(z.object({ path: z.string(), kind: z.enum(evidenceKinds) })).max(16).optional(),
   };
   const playtestHandler = guarded(runPlaytest);
   server.tool('playtest', 'CLIENT MUTATING in control mode: start a short asynchronous playtest and immediately return run_id. Publishes private evidence and queues a report. Observe mode captures and checks; control mode also allows bounded input. Editor API work continues; no editor-wide play lock. Each input requires a fresh exact-window capture, foreground identity and bounded action. Call playtest_status/stop_playtest. Existing owner permission covers declared party/session recovery; sign-in remains owner-only.', playtestSchema, playtestHandler);
   server.tool('run_playtest', 'DEPRECATED compatibility alias for playtest. Uses the same runner, inputs and behavior. Use playtest for new calls; observe/control select whether bounded input is allowed.', playtestSchema, playtestHandler);
   server.tool('playtest_status', 'CLIENT read-only: current bounded run progress, exact outcome, evidence and report status. A restarted runner is interrupted, never silently resumed.', { run_id: z.string() }, guarded(playtestStatus));
   server.tool('stop_playtest', 'CLIENT: request stop of your local runner and record it hosted. Stops between bounded operations; request acknowledgement is not final stopped proof.', { run_id: z.string(), reason: z.string().optional() }, guarded(stopPlaytest));
-  server.tool('upload_playtest_evidence', 'CLIENT + HOSTED: upload a selected screenshot, log, trace or JSON receipt into a private project run. Text is redacted and bounded; original/source hash should be included in metadata when a derived file is uploaded. No public sharing or provider keys.', { ...scope, run_id: z.string(), client_id: z.string(), path: z.string(), kind: z.enum(['screenshot','editor_log','client_log','server_log','performance','memory','code','lore','deterministic','other']).optional() }, guarded(uploadPlaytestEvidence));
+  server.tool('upload_playtest_evidence', 'CLIENT + HOSTED: upload a selected screenshot, log, trace or JSON receipt into a private project run. The local stdio client also accepts kind=video for a checked MP4 and its exact sha256. Text is redacted and bounded.', {
+    ...scope, run_id: z.string(), client_id: z.string(), path: z.string(),
+    kind: z.enum(localClipInspection ? [...evidenceKinds, 'video'] : evidenceKinds).optional(),
+    ...(localClipInspection ? { sha256: sha256.optional() } : {}),
+  }, guardedWithSignal(uploadPlaytestEvidence));
 }
