@@ -5,9 +5,7 @@ description: Epic Verse style (PascalCase members) plus @editable Categories/Too
 
 # Verse naming
 
-**When to use:** before inventing Verse identifiers (modules, types, functions, files). Follow Epic Verse style (PascalCase members) and put Categories + ToolTip on every config `@editable`.
-
-For learner-facing Verse, put the attribute above the field on its own line. Indent the editor metadata under the attribute and align the field with the attribute. Declare the category and tip as localized `message` values at module scope. For a small lesson they can live in the device file. For a larger project they can share a messages file in the same module.
+Use PascalCase for Verse members. Give each configurable field its own `@editable` block above the declaration. Define its category and tooltip as localized messages at module scope.
 
 ```verse
 using { /Fortnite.com/Devices }
