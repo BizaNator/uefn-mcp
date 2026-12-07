@@ -169,6 +169,114 @@ const actionScenario = action => ({ name: 'Bounded input', initial: 'act', state
   done: { questions: {}, rules: [{ outcome: 'OBSERVED' }] },
 } });
 
+function slowJudgment(t, onRecapture = () => {}, { captureMs = 0, judgeMs = 4000 } = {}) {
+  let now = Date.now();
+  t.mock.method(Date, 'now', () => now);
+  const h = harness({ judge: async () => {
+    now += judgeMs;
+    return { status: 'reviewed', answers: {} };
+  } });
+  const captures = [];
+  h.deps.capture = async request => {
+    captures.push(request);
+    now += captureMs;
+    const result = frame(new Date(now).toISOString());
+    result.png = png;
+    result.out.roi = result.out.window.rect = [0, 0, 280, 280];
+    result.out.origin = [0, 0];
+    result.out.scale = 1;
+    if (captures.length === 2) {
+      result.out.shot = 'refreshed-shot';
+      await onRecapture(result, h.id, ms => { now += ms; });
+    }
+    return result;
+  };
+  return { ...h, captures };
+}
+
+const slowJudgmentArgs = { project_id: 'fixture-project', mode: 'control',
+  scenario: actionScenario({ type: 'key', key: 'w' }), limits: { ...limits, max_steps: 1, max_seconds: 10 }, report: false };
+
+test('slow judgment dispatches once from a fresh shot of the exact judged frame', async t => {
+  const h = slowJudgment(t);
+  await runPlaytest(slowJudgmentArgs, h.deps);
+  const result = await completed(h.id);
+  const window = { hwnd: '42', pid: 99, process_started: 'fixture-start' };
+  assert.deepEqual(h.captures, [{ source: 'fortnite', window: undefined }, { source: 'fortnite', window }]);
+  assert.equal(h.calls.filter(call => call.name === 'visual_review').length, 1);
+  assert.deepEqual(h.inputs, [{ cmd: 'window_input', shot: 'refreshed-shot', window, action: { type: 'key', key: 'w' }, max_age_ms: 3000 }]);
+  assert.equal(result.inputs, 1, result.reason);
+  const events = h.calls.flatMap(call => call.args.event?.events || []);
+  const observation = events.find(event => event.type === 'observation');
+  const dispatch = events.find(event => event.type === 'input');
+  assert.equal(dispatch.recapture.shot, 'refreshed-shot');
+  assert.equal(dispatch.recapture.image_sha256, observation.image_sha256);
+  assert.equal(Date.parse(dispatch.recapture.captured_at) - Date.parse(observation.captured_at), 4000);
+});
+
+for (const [change, mutate, reason] of [
+  ['judged image bytes', f => { f.image = Buffer.from('changed'); }, 'input_recapture_image_changed'],
+  ['native image bytes', f => { f.png = Buffer.from('changed'); }, 'input_recapture_image_changed'],
+  ['HWND', f => { f.out.window.hwnd = '43'; }, 'input_recapture_window_changed'],
+  ['PID', f => { f.out.window.pid++; }, 'input_recapture_window_changed'],
+  ['process start', f => { f.out.window.process_started += '-new'; }, 'input_recapture_window_changed'],
+  ['window rectangle', f => { f.out.window.rect = [1, 0, 280, 280]; }, 'input_recapture_geometry_changed'],
+  ['capture dimensions', f => { f.out.width++; }, 'input_recapture_geometry_changed'],
+  ['capture timestamp', f => { f.out.captured_at = new Date(Date.now() - 3001).toISOString(); }, 'fresh_window_required_for_input'],
+  ['shot ID reused', f => { f.out.shot = 'fixture-shot'; }, 'fresh_window_required_for_input'],
+]) {
+  test(`slow judgment refuses to dispatch with changed ${change}`, async t => {
+    const h = slowJudgment(t, mutate);
+    await runPlaytest(slowJudgmentArgs, h.deps);
+    const result = await completed(h.id);
+    assert.equal(h.captures.length, 2);
+    assert.equal(result.reason, reason);
+    assert.deepEqual(h.inputs, []);
+  });
+}
+
+test('local stop during exact-frame recapture prevents the pending input', async t => {
+  const h = slowJudgment(t, (_frame, run_id) => stopPlaytest({ run_id }));
+  await runPlaytest(slowJudgmentArgs, h.deps);
+  assert.equal((await completed(h.id)).outcome, 'STOPPED');
+  assert.equal(h.captures.length, 2);
+  assert.deepEqual(h.inputs, []);
+});
+
+test('hosted stop during slow judgment prevents the exact-frame recapture', async t => {
+  const h = slowJudgment(t);
+  const call = h.deps.hosted.call;
+  h.deps.hosted.call = async (name, args) => {
+    const result = await call(name, args);
+    if (name === 'playtest_run_get' && h.calls.some(entry => entry.name === 'visual_review')) result.run.stop_requested = true;
+    return result;
+  };
+  await runPlaytest(slowJudgmentArgs, h.deps);
+  const result = await completed(h.id);
+  assert.equal(result.outcome, 'STOPPED');
+  assert.equal(result.reason, 'hosted_stop');
+  assert.equal(h.captures.length, 1);
+  assert.deepEqual(h.inputs, []);
+});
+
+test('input freshness includes elapsed capture time before the bridge stamps the frame', async t => {
+  const h = slowJudgment(t, undefined, { captureMs: 1200, judgeMs: 2000 });
+  await runPlaytest(slowJudgmentArgs, h.deps);
+  const result = await completed(h.id);
+  assert.equal(h.captures.length, 2);
+  assert.equal(result.inputs, 1, result.reason);
+  assert.equal(h.inputs[0].shot, 'refreshed-shot');
+});
+
+test('run deadline during exact-frame recapture prevents the pending input', async t => {
+  const h = slowJudgment(t, (_frame, _id, advance) => advance(6000));
+  await runPlaytest(slowJudgmentArgs, h.deps);
+  const result = await completed(h.id);
+  assert.equal(result.reason, 'stopped_before_input');
+  assert.equal(h.captures.length, 2);
+  assert.deepEqual(h.inputs, []);
+});
+
 test('mouse holds use the same companion presence and window proof as clicks', async () => {
   const action = { type: 'mouse_hold', button: 'right', box: 'button', presence: 'present', ms: 250 };
   for (const present of [false, true]) {
