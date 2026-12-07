@@ -86,3 +86,44 @@ test('checked MP4 uploads privately with exact bytes and separately to the expli
   assert.equal(share.studio_error, 'gallery ref failed');
   assert.equal(share.sha256, clip.sha256);
 });
+
+test('merged video receipt distinguishes media bytes and updates the existing share poster', async t => {
+  const clip = await recording(t);
+  if (!clip) return;
+  const posterPath = join(clip.path, '..', 'poster.jpg');
+  execFileSync('ffmpeg', ['-v', 'error', '-i', clip.path, '-frames:v', '1', '-threads:v', '1', posterPath]);
+  const poster = await readFile(posterPath);
+  const posterSha256 = createHash('sha256').update(poster).digest('hex');
+  const id = 'A'.repeat(26);
+  const mediaUrl = `https://shots.uefnmcp.com/${id}.mp4`;
+  const posterUrl = `https://shots.uefnmcp.com/${id}.webp`;
+  const calls = [];
+  const args = { path: clip.path, sha256: clip.sha256, project_id: 'island', studio_gallery: 'Review clips',
+    poster_path: posterPath, poster_sha256: posterSha256 };
+  const share = await sharePlaytestClip(args, {
+    url: 'https://preview.test/mcp', key: 'fixture', async fetchImpl(input, init) {
+      const url = new URL(input);
+      assert.equal(url.origin, 'https://preview.test');
+      calls.push(init.method);
+      if (init.method === 'POST') {
+        assert.equal(url.pathname, '/mcp-api/shares');
+        return Response.json({ id, media_kind: 'video', url: mediaUrl, video_url: mediaUrl, poster_url: posterUrl,
+          video_bytes: clip.bytes.length, bytes: clip.bytes.length + 64, poster: 'generic',
+          poster_upload_url: `https://other.test/mcp-api/shares/${id}/poster` });
+      }
+      assert.equal(url.pathname, `/mcp-api/shares/${id}/poster`);
+      assert.equal(new Headers(init.headers).get('content-length'), String(poster.length));
+      assert.equal(new Headers(init.headers).get('content-type'), 'image/jpeg');
+      assert.deepEqual(init.body, poster);
+      return Response.json({ error: { code: 'poster_refused', message: 'fixture refusal' } }, { status: 422 });
+    },
+  });
+  assert.deepEqual(calls, ['POST', 'PUT']);
+  assert.equal(share.ok, true);
+  assert.equal(share.id, id);
+  assert.equal(share.bytes, clip.bytes.length);
+  assert.equal(share.playback_url, mediaUrl);
+  assert.equal(share.poster_url, posterUrl);
+  assert.equal(share.poster, 'generic');
+  assert.equal(share.poster_error.code, 'poster_refused');
+});

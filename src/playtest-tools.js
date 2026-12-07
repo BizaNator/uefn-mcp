@@ -63,6 +63,8 @@ export function registerPlaytestClientTools(server, { localClipInspection = fals
     server.tool('share_playtest_clip', 'Explicitly publish a checked MP4 as a public share and optionally file it into a named Studio gallery. Returns a share ID even when gallery filing fails. For private run evidence, use upload_playtest_evidence with kind=video.', {
       ...scope, path: z.string().min(1).max(4096), sha256, title: z.string().max(200).optional(),
       studio_gallery: z.string().min(1).max(200).optional(), pin: z.boolean().optional(),
+      poster_path: z.string().min(1).max(4096).optional().describe('Local PNG, JPEG or WebP to attach to the created share'),
+      poster_sha256: sha256.optional().describe('Exact poster SHA-256 when poster_path is given'),
       poster_id: z.string().min(1).max(128).optional().describe('Existing image share ID for the poster'),
     }, guardedWithSignal(sharePlaytestClip));
   }

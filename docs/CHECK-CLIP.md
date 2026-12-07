@@ -41,10 +41,14 @@ For private run evidence, call `upload_playtest_evidence` with `kind: "video"`,
 the clip `path` and `sha256`, and the same `org_id`, `project_id`, `run_id`, and
 `client_id` as the run. It checks the exact MP4 again and returns a private
 evidence ID. An explicit `share_playtest_clip` call creates a public share. It
-accepts `path`, `sha256`, `project_id`, optional `org_id`, `studio_gallery`, and
-an existing image share `poster_id`. If the receipt has `studio_error`, use its
-existing share ID to retry gallery filing. Both upload actions require the
-corresponding hosted video endpoint. Recording and checking are local.
+accepts `path`, `sha256`, `project_id`, optional `org_id`, and `studio_gallery`.
+To attach the recording's poster, pass its `poster_path` and `poster_sha256`.
+The client creates the video share first and uses that share ID for the poster
+update. The receipt includes `video_url` and `playback_url` for the MP4 and
+`poster_url` for the image. A `poster_error` leaves the existing share and its
+generic poster available. If the receipt has `studio_error`, use its existing
+share ID to retry gallery filing. Both upload actions require the corresponding
+hosted video endpoint. Recording and checking are local.
 
 ## Inspect a finalized clip
 

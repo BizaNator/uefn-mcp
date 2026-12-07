@@ -5,6 +5,7 @@
 // same bearer as search_hosted_kb / call_hosted_mcp. This process does not
 // hold R2 or Cloudflare credentials.
 
+import { createHash } from 'node:crypto';
 import { extname } from 'path';
 import { readFile, stat } from 'fs/promises';
 import { takeScreenshot } from './screenshot.js';
@@ -332,9 +333,20 @@ export async function sharePlaytestClip(input, opts = {}) {
   });
   if (!collection) return localError('hosted_disabled', 'Hosted MCP URL is not configured (HOSTED_MCP_URL).');
   const endpoint = new URL(collection);
-  if (input.pin === true) endpoint.searchParams.set('pin', 'true');
+  if (input.pin === true) endpoint.searchParams.set('pin', '1');
+  if (input.poster_id && input.poster_path) return localError('bad_poster', 'Choose one poster source');
   if (input.poster_id) endpoint.searchParams.set('poster_id', input.poster_id);
   const clip = await readCheckedPlaytestVideo(input.path, input.sha256, { signal: opts.signal });
+  let poster;
+  if (input.poster_path) {
+    if (!/^[a-f0-9]{64}$/.test(input.poster_sha256)) return localError('bad_poster', 'Supply the exact poster SHA-256');
+    if (/^[/\\]{2}/.test(input.poster_path)) return localError('bad_poster', 'A local poster is required');
+    poster = await loadPathImage(input.poster_path);
+    if (!poster.ok) return poster;
+    if (createHash('sha256').update(poster.buf).digest('hex') !== input.poster_sha256) {
+      return localError('bad_poster', 'Poster SHA-256 does not match');
+    }
+  }
   const auth = await hostedAuth(opts);
   if (!auth.ok) return auth;
   opts.signal?.throwIfAborted();
@@ -346,11 +358,31 @@ export async function sharePlaytestClip(input, opts = {}) {
   const { res, body } = posted;
   if (!res.ok) return { ok: false, status: res.status, error: parseErrorBody(res.status, body) };
   const share = pickShare(body, { ...clip.check.video, local_path: clip.path });
-  if (!share || body.media_kind !== 'video' || body.bytes !== clip.bytes.length || !body.playback_url) {
+  const playback = body?.video_url ?? body?.playback_url;
+  const bytes = body?.video_bytes ?? body?.bytes;
+  if (!share || body.media_kind !== 'video' || bytes !== clip.bytes.length || typeof playback !== 'string' || !playback) {
     return { ok: false, status: res.status, error: { code: 'bad_response', message: 'Video share receipt could not be verified. Reconcile before retrying.' } };
   }
-  return { ...share, media_kind: 'video', bytes: body.bytes, sha256: input.sha256,
-    playback_url: String(body.playback_url), poster_url: body.poster_url ? String(body.poster_url) : null };
+  const receipt = { ...share, media_kind: 'video', bytes, video_bytes: bytes, sha256: input.sha256,
+    width: clip.check.video.width, height: clip.check.video.height,
+    playback_url: playback, video_url: playback, poster_url: body.poster_url ? String(body.poster_url) : null,
+    ...(body.poster ? { poster: body.poster } : {}) };
+  if (!poster) {
+    if (input.poster_id && body.poster === 'generic') receipt.poster_error = { code: 'poster_path_required', message: 'This share accepts a local poster by PUT' };
+    return receipt;
+  }
+  if (!body.poster_upload_url || !/^[A-Z2-7]{26}$/.test(share.id)) {
+    return { ...receipt, poster_error: { code: 'poster_endpoint_unavailable', message: 'Video uploaded. The host supplied no usable poster route.' } };
+  }
+  // The link only advertises support. Use the configured Worker origin for credentials.
+  const put = await hostedFetch(`${shareResourceUrl(opts.url, share.id)}/poster`, {
+    method: 'PUT', token: auth.token, body: poster.buf, contentType: poster.contentType, contentLength: poster.buf.length,
+    fetchImpl: opts.fetchImpl, timeoutMs: opts.timeoutMs, signal: opts.signal,
+  });
+  if (!put.ok) return { ...receipt, poster_error: put.error };
+  if (!put.res.ok) return { ...receipt, poster_error: parseErrorBody(put.res.status, put.body) };
+  if (put.body?.poster !== 'client') return { ...receipt, poster_error: { code: 'bad_poster_response', message: 'Poster update was not confirmed' } };
+  return { ...receipt, poster: 'client', poster_url: put.body.poster_url ?? receipt.poster_url };
 }
 
 /**
