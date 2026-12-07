@@ -325,6 +325,21 @@ SSH, `launch_editor` uses a one-shot interactive scheduled task automatically.
 For Fortnite, the launcher, P4V, Lore, URC, VS Code, Cursor and OBS use
 `dev_app` (start / stop / restart / status).
 
+**First launch on a new seat: Epic sign-in.** `launch_editor` starts the editor
+exe directly. On a seat whose editor has never been started by the Epic launcher
+there is no cached Epic token, so the editor falls back to the device-code flow
+(log: `DeviceCodePollTask ... epicgames.com/activate?userCode=...`) and waits for a
+person. `launch_editor` then reports an unknown outcome and `doctor` reports
+`epic-login` FAIL. To make the seat unattended, close that editor and start UEFN
+once through the signed-in Epic launcher, which passes an exchange code:
+`com.epicgames.launcher://apps/fn%3A1e8bda5cfbb641b9a9aea8bd62285f73%3AFortnite_Studio?action=launch&silent=true`
+(from SSH, run it through an interactive scheduled task, as `dev_app` does). The log
+shows `LoginWithType FLoginWithExchangeCode`. Later direct launches, including
+`launch_editor`, log `FLoginWithPersistentRefreshToken` and need no person. The
+launcher must already be signed in; that sign-in stays a person's step. Verified on
+two Hyper-V seats (UEFN 44.00, December 2026). If the launcher opens the UEFN
+library page instead of starting it, press Launch there once.
+
 `launch_editor` defaults `projectPath` to `UEFN_PROJECT_PATH`. An already-open,
 healthy selected project can be reported without a lifecycle effect.
 `ifAlreadyOpen=relaunch` closes the exact existing process normally after a

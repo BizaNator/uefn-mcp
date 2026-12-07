@@ -377,6 +377,18 @@ if (-not (Test-Path -LiteralPath $LogDir -PathType Container)) {
     catch { Caution 'init-unreal' ("could not read {0}: {1}" -f $log.Name, $_.Exception.Message) }
 
     if ($null -ne $content) {
+      # Epic sign-in. A seat whose editor has never been started by the Epic launcher has no cached
+      # Epic refresh token, so a direct exe launch (launch_editor, relaunch_editor.ps1) falls back to
+      # the EOS device-code flow: the editor polls epicgames.com/activate and waits for a person.
+      # One launcher-mediated start (exchange code) caches the token; later direct launches log
+      # 'LoginWithType FLoginWithPersistentRefreshToken'. Seen on two Hyper-V seats, UEFN 44.00.
+      $lastDeviceCode = $content.LastIndexOf('DeviceCodePollTask')
+      $lastLoggedIn = [Math]::Max($content.LastIndexOf('LoginStatus=[LoggedIn]'), $content.LastIndexOf('Verify access token succeeded'))
+      if ($lastDeviceCode -ge 0 -and $lastDeviceCode -gt $lastLoggedIn) {
+        Fault 'epic-login' ("{0}: the editor is waiting on an Epic device-code sign-in (no cached Epic token on this seat). Close it, then start UEFN once from the signed-in Epic launcher: com.epicgames.launcher://apps/fn%3A1e8bda5cfbb641b9a9aea8bd62285f73%3AFortnite_Studio?action=launch&silent=true (from SSH, through an interactive scheduled task). After that, launch_editor signs in without a person. See skills/uefn-mcp-setup section 6." -f $log.Name)
+      } elseif ($content -match 'FLoginWithPersistentRefreshToken|FLoginWithExchangeCode') {
+        Pass 'epic-login' ("editor signed in to Epic ({0})" -f $(if ($content -match 'FLoginWithPersistentRefreshToken') { 'cached refresh token' } else { 'launcher exchange code' }))
+      }
       $initLines = @($content -split "`r?`n" | Where-Object { $_ -match 'init_unreal:' })
       if ($initLines.Count -eq 0) {
         # FORT-1143572 (UEFN 42.x, fix targeted for 43.00): with UEFN MCP Toolsets on,
