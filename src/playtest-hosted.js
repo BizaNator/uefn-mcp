@@ -58,14 +58,15 @@ export class PlaytestHostedClient {
     await this.connect();
     return unwrapHostedResult(await this.#post({ jsonrpc: '2.0', id: this.id++, method: 'tools/call', params: { name, arguments: args } }));
   }
-  async upload(scope, { bytes, filename, kind = 'screenshot', contentType = 'application/octet-stream' }) {
+  async upload(scope, { bytes, filename, kind = 'screenshot', contentType = 'application/octet-stream', maxBytes = 16 * 1024 * 1024, timeoutMs }) {
+    // Size first: an oversized clip never opens a hosted session.
+    if (!Buffer.isBuffer(bytes) || !bytes.length || bytes.length > maxBytes) throw new Error('evidence_size_invalid');
     await this.connect();
-    if (!Buffer.isBuffer(bytes) || !bytes.length || bytes.length > 16 * 1024 * 1024) throw new Error('evidence_size_invalid');
     const sha256 = createHash('sha256').update(bytes).digest('hex');
     const url = new URL('/mcp-api/playtests/evidence', this.url);
     for (const [k, v] of Object.entries({ ...scope, filename: basename(filename), kind, sha256 })) if (v !== undefined) url.searchParams.set(k, String(v));
-    const res = await this.fetch(url, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(this.timeoutMs),
-      headers: { Authorization: `Bearer ${this.#token}`, 'Content-Type': contentType }, body: bytes });
+    const res = await this.fetch(url, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(timeoutMs || this.timeoutMs),
+      headers: { Authorization: `Bearer ${this.#token}`, 'Content-Type': contentType, 'Content-Length': String(bytes.length) }, body: bytes });
     if (!res.ok) throw new Error(`evidence_upload_http_${res.status}`);
     const data = await res.json();
     if (data?.error) throw new Error('evidence_upload_failed');

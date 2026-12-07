@@ -6,6 +6,8 @@ import { discoverEditorCapabilities } from './editor-capabilities.js';
 import { projectPreflight } from './project-preflight.js';
 import { PlaytestHostedClient, redactEvidence, uploadPlaytestEvidence } from './playtest-hosted.js';
 import { capturePlaytestFrame, listPlaytestSources } from './playtest-capture.js';
+import { recordPlaytestClip } from './playtest-record.js';
+import { readFile } from 'node:fs/promises';
 import { runPlaytest, playtestStatus, stopPlaytest, reviewScene } from './playtest-runner.js';
 import { placementProbe, reviewPlacement } from './placement-review.js';
 import { SCENARIO_NAMES, builtInScenario } from './playtest-scenarios.js';
@@ -52,6 +54,24 @@ export function registerPlaytestClientTools(server) {
   server.tool('capture_playtest_frame', 'CLIENT read-only: capture one scoped window or configured stream without focusing or closing anything. External streams have no input mapping.', { source: z.string().optional(), window: object.optional() }, async args => {
     try { const frame = await capturePlaytestFrame(args); return { content: [{ type: 'text', text: JSON.stringify(frame.out) }, { type: 'image', data: frame.image.toString('base64'), mimeType: frame.mimeType }] }; }
     catch (error) { return { isError: true, content: [{ type: 'text', text: `Error: ${redactEvidence(error.message)}` }] }; }
+  });
+  let recording = false;
+  server.tool('record_playtest_clip', 'CLIENT: record the scoped Fortnite or UEFN game window with ffmpeg gdigrab for seconds (default 30, max 120) to an H.264 yuv420p MP4 with faststart. Does not focus, close or move any window. Runs check_clip, returns path, duration, size, sha256 and a PNG poster frame. upload=true posts the clip as a video share (title, tags, gallery, studio_gallery with org_id/project_id, pin) and then its poster; with run_id it is also private playtest evidence kind=video. Size is checked before upload (100 MB). Video only, no audio. Needs ffmpeg on PATH.', {
+    source: z.enum(['fortnite', 'uefn']).optional(), window: object.optional(), window_title: z.string().max(256).optional(),
+    seconds: z.number().positive().optional(), fps: z.number().int().optional(), output_path: z.string().max(4096).optional(), contact_sheet: z.boolean().optional(),
+    upload: z.boolean().optional(), title: z.string().max(200).optional(), description: z.string().max(2000).optional(), tags: z.union([z.array(z.string()).max(10), z.string()]).optional(),
+    gallery: z.string().optional(), gallery_id: z.string().optional(), studio_gallery: z.string().optional(), org_id: z.string().optional(), project_id: z.string().optional(), project_name: z.string().optional(),
+    pin: z.boolean().optional(), run_id: z.string().optional(), client_id: z.string().optional(),
+  }, async args => {
+    if (recording) return { isError: true, content: [{ type: 'text', text: 'Error: recording_busy: a clip is already recording' }] };
+    recording = true;
+    try {
+      const out = await recordPlaytestClip(args);
+      const content = [{ type: 'text', text: JSON.stringify(out, null, 2) }];
+      if (out.poster?.ok && out.poster.bytes <= 2 * 1024 * 1024) content.push({ type: 'image', data: (await readFile(out.poster.path)).toString('base64'), mimeType: 'image/png' });
+      return { isError: out.upload?.ok === false, content };
+    } catch (error) { return { isError: true, content: [{ type: 'text', text: `Error: ${redactEvidence(error.message)}` }] }; }
+    finally { recording = false; }
   });
   server.tool('list_playtest_scenarios', 'CLIENT: list executable built-in bounded scenario recipes, or inspect one with its typed questions and code rules. Custom scenarios use the same finite contract.', { name: z.enum(SCENARIO_NAMES).optional(), target: z.string().optional(), code: z.string().optional() }, guarded(args => ({ scenarios: SCENARIO_NAMES, ...(args.name ? { definition: builtInScenario(args.name, args) } : {}) })));
   server.tool('review_scene', 'CLIENT + HOSTED: capture and review a scene for visual layout, reference match, UI readability, contact/obstruction suspicion and custom checks. Returns raw probabilities and native-proof requirements; does not infer collision/Nav validity from pixels.', { ...scope, source: z.string().optional(), window: object.optional(), reference_source: z.string().optional(), checks: z.array(z.string()).max(12).optional(), questions: object.optional(), box_gates: object.optional(), thresholds: object.optional(), metrics: z.array(object).optional(), target: z.string().optional(), context: object.optional(), request_id: z.string().optional() }, guarded(reviewScene));

@@ -29,7 +29,7 @@ export function contentTypeForImagePath(filePath) {
 }
 
 /** Origin of HOSTED_MCP_URL (default https://uefnmcp.com/mcp) plus /mcp-api/shares. */
-export function sharesCollectionUrl(hostedUrl, { title, source, description, tags, gallery, project_id, project_name, org_id, studio_gallery } = {}) {
+export function sharesCollectionUrl(hostedUrl, { title, source, description, tags, gallery, gallery_id, project_id, project_name, org_id, studio_gallery, pin } = {}) {
   const resolved = resolveHostedMcpUrl(hostedUrl);
   if (!hostedMcpConfigured(resolved)) return null;
   let origin;
@@ -53,6 +53,8 @@ export function sharesCollectionUrl(hostedUrl, { title, source, description, tag
   setText('project_name', project_name);
   setText('org_id', org_id);
   setText('studio_gallery', studio_gallery);
+  setText('gallery_id', gallery_id);
+  if (pin === true) url.searchParams.set('pin', '1');
   for (const tag of normalizeTagList(tags)) url.searchParams.append('tag', tag);
   return url.toString();
 }
@@ -214,7 +216,7 @@ async function hostedAuth(opts) {
   return auth;
 }
 
-async function hostedFetch(url, { method, token, body, contentType, fetchImpl, timeoutMs }) {
+async function hostedFetch(url, { method, token, body, contentType, headers: extraHeaders, fetchImpl, timeoutMs }) {
   const impl = fetchImpl || globalThis.fetch;
   if (typeof impl !== 'function') return localError('network', 'fetch is not available in this runtime');
   const ac = new AbortController();
@@ -226,6 +228,7 @@ async function hostedFetch(url, { method, token, body, contentType, fetchImpl, t
       Accept: 'application/json',
     };
     if (contentType) headers['Content-Type'] = contentType;
+    if (extraHeaders) Object.assign(headers, extraHeaders);
     const res = await impl(url, {
       method,
       headers,
@@ -321,6 +324,130 @@ export async function shareScreenshot(input = {}, opts = {}) {
     return { ok: false, status: res.status, error: { code: 'bad_response', message: 'share response missing id or url' } };
   }
   return share;
+}
+
+/** Hosted cap for one video share (POST /mcp-api/shares with Content-Type video/mp4). */
+export const MAX_VIDEO_SHARE_BYTES = 104_857_600;
+/** Hosted cap for a video share poster (PUT /mcp-api/shares/:id/poster). */
+export const MAX_POSTER_BYTES = 10 * 1024 * 1024;
+
+/** True when bytes start with an MP4 ftyp box (QuickTime "qt  " brand excluded). */
+export function isMp4Head(buf) {
+  if (!Buffer.isBuffer(buf) || buf.length < 12) return false;
+  const size = buf.readUInt32BE(0);
+  return size >= 8 && buf.toString('latin1', 4, 8) === 'ftyp' && buf.toString('latin1', 8, 12) !== 'qt  ';
+}
+
+function pickVideoShare(body, fallback) {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return null;
+  const url = body.video_url || body.url;
+  if (!url || !body.id) return null;
+  const text = (v) => (v == null || v === '' ? null : String(v));
+  return {
+    ok: true,
+    id: String(body.id),
+    media_kind: text(body.media_kind) || 'video',
+    url: String(url),
+    video_url: String(url),
+    poster_url: text(body.poster_url),
+    thumb_url: text(body.thumb_url),
+    page_url: text(body.page_url),
+    video_bytes: finiteNumber(body.video_bytes) ?? fallback.bytes,
+    expires_at: text(body.expires_at),
+    poster_upload_url: text(body.poster_upload_url),
+    title: body.title ?? null,
+    tags: Array.isArray(body.tags) ? body.tags.map(String) : [],
+    gallery_id: body.gallery_id ?? null,
+    studio: body.studio ?? null,
+    studio_error: body.studio_error ?? null,
+    local_path: fallback.local_path,
+  };
+}
+
+/**
+ * POST one finished MP4 to /mcp-api/shares as a video share.
+ * input: { buf, local_path, title, description, tags, gallery, gallery_id,
+ *   project_id, project_name, org_id, studio_gallery, pin }.
+ * The size and ftyp checks run before any network call. Sends an exact
+ * Content-Length; the hosted API returns 411 without it.
+ */
+export async function shareVideo(input = {}, opts = {}) {
+  const buf = input.buf;
+  if (!Buffer.isBuffer(buf) || buf.length === 0) return localError('bad_path', 'video is empty');
+  if (buf.length > MAX_VIDEO_SHARE_BYTES) {
+    return localError('too_large', `video is ${buf.length} bytes; limit is ${MAX_VIDEO_SHARE_BYTES}`);
+  }
+  if (!isMp4Head(buf)) return localError('unsupported_type', 'only MP4 video (ftyp box) can be shared');
+  const endpoint = sharesCollectionUrl(opts.url, {
+    title: input.title,
+    source: input.source || 'playtest_clip',
+    description: input.description,
+    tags: input.tags,
+    gallery: input.gallery,
+    gallery_id: input.gallery_id,
+    project_id: input.project_id,
+    project_name: input.project_name,
+    org_id: input.org_id,
+    studio_gallery: input.studio_gallery,
+    pin: input.pin,
+  });
+  if (!endpoint) return localError('hosted_disabled', 'Hosted MCP URL is not configured (HOSTED_MCP_URL).');
+  const auth = await hostedAuth(opts);
+  if (!auth.ok) return auth;
+  const posted = await hostedFetch(endpoint, {
+    method: 'POST',
+    token: auth.token,
+    body: buf,
+    contentType: 'video/mp4',
+    headers: { 'Content-Length': String(buf.length) },
+    fetchImpl: opts.fetchImpl,
+    timeoutMs: opts.timeoutMs ?? 300_000,
+  });
+  if (!posted.ok) return posted;
+  const { res, body } = posted;
+  if (res.status < 200 || res.status >= 300) {
+    return { ok: false, status: res.status, error: parseErrorBody(res.status, body) };
+  }
+  const share = pickVideoShare(body, { bytes: buf.length, local_path: input.local_path || null });
+  if (!share) {
+    return { ok: false, status: res.status, error: { code: 'bad_response', message: 'video share response missing id or url' } };
+  }
+  return share;
+}
+
+/**
+ * PUT /mcp-api/shares/:id/poster. Always built from the configured hosted
+ * origin (the bearer is never sent to a URL taken from a response).
+ */
+export async function uploadSharePoster(id, buf, contentType, opts = {}) {
+  const clean = normalizeShareId(id);
+  if (!clean) return localError('bad_id', 'share id is required');
+  if (!['image/png', 'image/jpeg', 'image/webp'].includes(contentType)) {
+    return localError('bad_extension', 'poster must be PNG, JPEG or WebP');
+  }
+  if (!Buffer.isBuffer(buf) || buf.length === 0) return localError('bad_path', 'poster is empty');
+  if (buf.length > MAX_POSTER_BYTES) {
+    return localError('too_large', `poster is ${buf.length} bytes; limit is ${MAX_POSTER_BYTES}`);
+  }
+  const base = shareResourceUrl(opts.url, clean);
+  if (!base) return localError('hosted_disabled', 'Hosted MCP URL is not configured (HOSTED_MCP_URL).');
+  const auth = await hostedAuth(opts);
+  if (!auth.ok) return auth;
+  const put = await hostedFetch(`${base}/poster`, {
+    method: 'PUT',
+    token: auth.token,
+    body: buf,
+    contentType,
+    headers: { 'Content-Length': String(buf.length) },
+    fetchImpl: opts.fetchImpl,
+    timeoutMs: opts.timeoutMs,
+  });
+  if (!put.ok) return put;
+  const { res, body } = put;
+  if (res.status < 200 || res.status >= 300) {
+    return { ok: false, status: res.status, error: parseErrorBody(res.status, body) };
+  }
+  return { ok: true, id: clean, status: res.status, poster_url: body?.poster_url ?? null, poster: body?.poster ?? null };
 }
 
 /**

@@ -183,7 +183,7 @@ const EXPECTED_TOOLS = [
   'author_verse', 'build_scene_graph', 'start_editor_relay', 'editor_relay_status', 'stop_editor_relay',
   'placement_probe', 'review_placement',
   'playtest', 'review_scene', 'run_playtest', 'playtest_status', 'stop_playtest',
-  'list_playtest_sources', 'capture_playtest_frame', 'list_playtest_scenarios', 'upload_playtest_evidence',
+  'list_playtest_sources', 'capture_playtest_frame', 'record_playtest_clip', 'list_playtest_scenarios', 'upload_playtest_evidence',
   'check_clip',
   'list_audio_devices',
   'play_clip_to_virtual_mic',
