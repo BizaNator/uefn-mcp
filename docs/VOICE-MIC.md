@@ -50,7 +50,7 @@ and call `check_virtual_mic_loopback` with both exact endpoint names.
 The probe needs an existing, idle standard VB-Audio Virtual Cable and a
 DirectShow-capable FFmpeg. Close game and voice sessions before running it.
 The probe selects the unique named cable output from DirectShow's device list
-and checks for a quiet pre-roll before playing a generated three-tone signal
+and checks for a quiet pre-roll before playing a 2.6-second low-volume three-tone signal
 through the existing player. It keeps up to 12 seconds of the cable signal
 in memory and returns only the detection result. Windows and DirectShow must
 both report a unique endpoint. The final Windows playback lookup checks the

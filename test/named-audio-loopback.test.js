@@ -32,6 +32,7 @@ test('only one exact DirectShow audio endpoint can supply the capture identifier
 
 test('the detector distinguishes the delayed synthetic signal from silence and a steady tone', () => {
   const signal = makeProbeWav().subarray(44);
+  assert.equal(signal.length / (2 * 16000), 2.6);
   assert.equal(detectProbe(Buffer.concat([Buffer.alloc(3842), signal, Buffer.alloc(3200)])), true);
   assert.equal(detectProbe(Buffer.alloc(signal.length)), false);
   const steady = Buffer.alloc(signal.length);

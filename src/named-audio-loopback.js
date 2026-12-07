@@ -13,8 +13,8 @@ const CAPTURE_SECONDS = 12;
 const CAPTURE_BYTES = SAMPLE_RATE * 2 * CAPTURE_SECONDS;
 const WINDOW = 1280; // 80 ms
 const HOP = 320; // 20 ms
-const TONE = 2880; // 180 ms
-const SPACING = 3840; // 240 ms
+const TONE = 11520; // 720 ms
+const SPACING = 12800; // 800 ms
 const FREQUENCIES = [925, 1475, 1825];
 const DSHOW_ID = /^@device_(?:cm|pnp)_[^:"\r\n\0]{1,1000}$/i;
 const runFile = promisify(execFile);
@@ -30,7 +30,7 @@ export function makeProbeWav() {
     for (let i = 0; i < TONE; i++) {
       const envelope = Math.min(1, i / 128, (TONE - 1 - i) / 128);
       const phase = 2 * Math.PI * frequency * i / SAMPLE_RATE;
-      samples[lead + marker * SPACING + i] = Math.round(4096 * envelope * Math.sin(phase));
+      samples[lead + marker * SPACING + i] = Math.round(2048 * envelope * Math.sin(phase));
     }
   }
   return encodePcm16Wav({ sampleRate: SAMPLE_RATE, channels: 1, samples });
