@@ -67,7 +67,7 @@ function fakeRoute({ playback = playback_device, capture = [capture_device], rea
         calls.push('play');
         assert.equal(device, playback);
         assert.equal(wait, true);
-        assert.equal(maxMs, 5000);
+        assert.equal(maxMs, 10000);
         assert.equal(expectedDeviceId, renderId);
         assert.deepEqual(await readFile(path), makeProbeWav());
         const started_at = '2026-12-07T22:40:00.000Z';
@@ -98,7 +98,7 @@ test('probe reuses named playback, returns detection only, and releases its shar
   const { deps, calls, slot } = fakeRoute();
   const result = await probeNamedAudioLoopback(args, deps);
   assert.deepEqual(result, { ok: true, detected: true, playback_device, capture_device });
-  assert.deepEqual(calls, ['list', 'discover', 'capture', 'list', 'play', 'stop']);
+  assert.deepEqual(calls, ['list', 'discover', 'list', 'capture', 'play', 'stop']);
   assert.equal(slot.busy, false);
 });
 
@@ -116,7 +116,7 @@ test('probe refuses a replaced or newly ambiguous render endpoint before play', 
     };
     const result = await probeNamedAudioLoopback(args, deps);
     assert.equal(result.code, 'device_not_found');
-    assert.deepEqual(calls, ['list', 'discover', 'capture', 'list', 'stop']);
+    assert.deepEqual(calls, ['list', 'discover', 'list']);
   }
 });
 

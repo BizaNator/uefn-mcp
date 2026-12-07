@@ -155,7 +155,7 @@ export async function probeNamedAudioLoopback(args = {}, deps = {}) {
   if (slot && !slot.tryEnter()) return fail('playback_busy', 'The local playback slot is in use.');
 
   const executable = deps.ffmpeg || process.env.UEFN_PLAYTEST_FFMPEG || 'ffmpeg';
-  const deviceDeps = { audio, deviceListTimeoutMs: 5000 };
+  const deviceDeps = { audio, deviceListTimeoutMs: 12000 };
   let capture;
   let scratch;
   try {
@@ -171,15 +171,17 @@ export async function probeNamedAudioLoopback(args = {}, deps = {}) {
     scratch = await mkdtemp(join(tmpdir(), 'uefn-mic-probe-'));
     const source = join(scratch, 'probe.wav');
     await writeFile(source, makeProbeWav());
-    capture = (deps.startCapture || startCapture)(id, executable);
-    const ready = await capture.ready;
-    if (ready === 'active') return fail('capture_already_active', 'The virtual cable carried audio before the probe.');
-    if (ready !== 'ready') return fail('capture_unavailable', 'The named capture endpoint did not deliver a quiet pre-roll.');
-
     const playback = await playClipToVirtualMic({ source, device: playbackDevice, wait: true }, {
-      ...deviceDeps, workspace: scratch, maxPlaybackMs: 5000, expectedDeviceId: render.id,
+      ...deviceDeps, workspace: scratch, maxPlaybackMs: 10000, expectedDeviceId: render.id,
+      async beforePlayback() {
+        capture = (deps.startCapture || startCapture)(id, executable);
+        const ready = await capture.ready;
+        if (ready === 'active') return fail('capture_already_active', 'The virtual cable carried audio before the probe.');
+        if (ready !== 'ready') return fail('capture_unavailable', 'The named capture endpoint did not deliver a quiet pre-roll.');
+        return { ok: true };
+      },
     });
-    if (!playback.ok) return fail(playback.code, 'The synthetic signal did not finish on the named playback device.');
+    if (!playback.ok) return fail(playback.code, playback.error);
     const result = await capture.done;
     if (!result.ok) return fail('capture_unavailable', 'The bounded capture failed.');
     if (!detectProbe(result.pcm)) return fail('signal_not_detected', 'The capture did not contain the ordered probe tones.');

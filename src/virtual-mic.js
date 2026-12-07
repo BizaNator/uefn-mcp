@@ -661,6 +661,10 @@ export async function playClipToVirtualMic(args = {}, deps = {}) {
     const prepared = await preparePlaybackWav(source, validation.gainDb);
     if (!prepared.ok) return prepared;
     if (prepared.cleanup) cleanups.push(prepared.cleanup);
+    if (deps.beforePlayback) {
+      const readiness = await deps.beforePlayback();
+      if (!readiness.ok) return failure(readiness);
+    }
     const session = await audio.play({
       device: match.device.name,
       deviceId: match.device.id,
