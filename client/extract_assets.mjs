@@ -28,7 +28,7 @@ In the hosted repository that project is hydra/ (the AssetExtractor there).
 There is no download URL and no machine path to copy.
 
 The build must accept this argv and print one JSON object on stdout:
-  --class device|character|item|prop
+  --class device|character|item|prop|sidekick
   --paks <FortniteGame/Content/Paks>
   --out <directory>
   --limit <1-500>          optional

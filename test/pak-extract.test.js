@@ -2,7 +2,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'http';
 import { spawn } from 'child_process';
-import { chmodSync, existsSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'fs';
+import { chmodSync, existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { dirname, join, resolve } from 'path';
 import { fileURLToPath } from 'url';
@@ -467,6 +467,29 @@ describe('extract_pak_icons upload', () => {
 });
 
 describe('extract_pak_icons local extract', () => {
+  it('accepts Sidekick and writes an icon locally without uploading', async (t) => {
+    const dir = mkdtempSync(join(tmpdir(), 'pak-sidekick-'));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const result = await extractPakIcons({ class: 'sidekick' }, {
+      extractorPath: '/opt/extractor/AssetExtractor',
+      paksDir: '/opt/paks',
+      outDir: dir,
+      url: 'https://uefnmcp.com/mcp',
+      key: KEY,
+      spawnImpl: async (spec) => {
+        assert.equal(spec.args[spec.args.indexOf('--class') + 1], 'sidekick');
+        const file = join(spec.outDir, 'bonesy.png');
+        writeFileSync(file, PNG);
+        return listing([{ slug: 'bonesy', source: '/Textures/Icons/Pets/Bonesy', png: file }]);
+      },
+      fetchImpl: () => { assert.fail('local extraction must not contact hosted ingress'); },
+    });
+    assert.equal(result.ok, true, JSON.stringify(result.errors));
+    assert.equal(result.extracted[0].key, 'pak-extract/sidekick/bonesy.png');
+    assert.deepEqual(result.uploaded, []);
+    assert.deepEqual(readFileSync(join(dir, 'bonesy.png')), PNG);
+  });
+
   it('writes pngs and does not upload when upload is omitted, even with a key', async () => {
     let fetched = false;
     const dir = mkdtempSync(join(tmpdir(), 'pak-local-'));
@@ -748,6 +771,7 @@ describe('extract_pak_icons registration', () => {
       assert.match(tool.description, /local PNG/i);
       assert.match(tool.description, /skeletons/);
       assert.equal(tool.inputSchema.properties.class.enum.includes('device'), true);
+      assert.equal(tool.inputSchema.properties.class.enum.includes('sidekick'), true);
       assert.equal(tool.inputSchema.properties.upload.type, 'boolean');
       assert.equal(tool.inputSchema.properties.out.type, 'string');
       assert.equal(tool.inputSchema.required.includes('class'), true);
