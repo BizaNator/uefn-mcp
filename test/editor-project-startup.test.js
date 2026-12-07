@@ -19,13 +19,13 @@ function fixture(t) {
 test('updates only startup preferences and backs up the original bytes', t => {
   const opts = fixture(t);
   mkdirSync(dirname(opts.iniPath), { recursive: true });
-  const original = Buffer.from(`\ufeff${valkyrie}\r\nValkyrieLoadAtStartupMostRecentProject=HomeScreen\r\nLastProjectFileName=\r\nbStartupWithLastProject=False\r\n; Grüße\r\n[Other]\nLastProjectFileName=Untouched\n`);
+  const original = Buffer.from(`\ufeff${valkyrie}\r\nValkyrieLoadAtStartupMostRecentProject=HomeScreen\r\nLastProjectFileName=\r\n; Grüße\r\n[EditorStartup]\r\nbStartupWithLastProject=False\r\n[Other]\nLastProjectFileName=Untouched\n`);
   writeFileSync(opts.iniPath, original);
 
   const result = configureEditorProjectStartup(opts);
   assert.equal(result.changed, true);
   assert.deepEqual(readFileSync(result.backupPath), original);
-  assert.match(readFileSync(opts.iniPath, 'utf8'), /^\ufeff\[\/Script\/ValkyrieEditor\.ValkyrieEditorConfig\]\r\nValkyrieLoadAtStartupMostRecentProject=LastProject\r\nLastProjectFileName=D:\/Islands\/New Island é\/New Island\.uefnproject\r\nbStartupWithLastProject=True\r\n; Grüße\r\n/m);
+  assert.match(readFileSync(opts.iniPath, 'utf8'), /^\ufeff\[\/Script\/ValkyrieEditor\.ValkyrieEditorConfig\]\r\nValkyrieLoadAtStartupMostRecentProject=LastProject\r\nLastProjectFileName=D:\/Islands\/New Island é\/New Island\.uefnproject\r\n; Grüße\r\n\[EditorStartup\]\r\nbStartupWithLastProject=True\r\nValkyrieLoadAtStartupMostRecentProject=LastProject\r\n/m);
   assert.match(readFileSync(opts.iniPath, 'utf8'), /\[Other\]\nLastProjectFileName=Untouched\n/);
   assert.equal(configureEditorProjectStartup(opts).changed, false);
 });
@@ -37,8 +37,16 @@ test('creates the project startup settings when the per-user INI is absent', t =
   assert.equal(result.backupPath, null);
   const text = readFileSync(opts.iniPath, 'utf8');
   assert.match(text, /ValkyrieLoadAtStartupMostRecentProject=LastProject\r\n/);
-  assert.match(text, /bStartupWithLastProject=True\r\n/);
+  assert.match(text, /\[EditorStartup\]\r\nbStartupWithLastProject=True\r\n/);
   assert.ok(text.includes('LastProjectFileName=D:/Islands/New Island é/New Island.uefnproject\r\n'));
+});
+
+test('updates the startup enum when an existing profile stores it under EditorStartup', t => {
+  const opts = fixture(t);
+  mkdirSync(dirname(opts.iniPath), { recursive: true });
+  writeFileSync(opts.iniPath, '[EditorStartup]\r\nValkyrieLoadAtStartupMostRecentProject=HomeScreen\r\nbStartupWithLastProject=False\r\n');
+  configureEditorProjectStartup(opts);
+  assert.match(readFileSync(opts.iniPath, 'utf8'), /\[EditorStartup\]\r\nValkyrieLoadAtStartupMostRecentProject=LastProject\r\nbStartupWithLastProject=True\r\n/);
 });
 
 test('refuses ambiguous startup keys without changing the user INI', t => {

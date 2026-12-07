@@ -8,6 +8,7 @@ import { applyPatch, binaryToBuffer, bufferToBinary } from './editor-settings/in
 import { DEFAULT_INI_RELATIVE } from './editor-settings/registry.js';
 
 const VALKYRIE_SECTION = '/Script/ValkyrieEditor.ValkyrieEditorConfig';
+const EDITOR_STARTUP_SECTION = 'EditorStartup';
 
 function readIni(path) {
   try {
@@ -30,7 +31,8 @@ export function configureEditorProjectStartup({ localAppData, projectFile, opera
   const { text } = applyPatch(previous, [
     { section: VALKYRIE_SECTION, key: 'ValkyrieLoadAtStartupMostRecentProject', raw: 'LastProject' },
     { section: VALKYRIE_SECTION, key: 'LastProjectFileName', raw: Buffer.from(projectFile.replaceAll('\\', '/')).toString('latin1') },
-    { section: VALKYRIE_SECTION, key: 'bStartupWithLastProject', raw: 'True' },
+    { section: EDITOR_STARTUP_SECTION, key: 'bStartupWithLastProject', raw: 'True' },
+    { section: EDITOR_STARTUP_SECTION, key: 'ValkyrieLoadAtStartupMostRecentProject', raw: 'LastProject' },
   ]);
   if (text === previous) return { iniPath, changed: false, backupPath: null };
 

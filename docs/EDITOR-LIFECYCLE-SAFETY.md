@@ -49,9 +49,10 @@ For launch or relaunch, finish the usual project arming first, including for
 new projects. Once the editor is absent, the lifecycle helper sets the
 requested project in the interactive user's `EditorPerProjectUserSettings.ini`
 under `%LOCALAPPDATA%\UnrealEditorFortnite\Saved\Config\WindowsEditor`. It sets
-`ValkyrieLoadAtStartupMostRecentProject=LastProject`,
-`bStartupWithLastProject=True`, and `LastProjectFileName` in
-`[/Script/ValkyrieEditor.ValkyrieEditorConfig]`. An edited existing INI gets an
+`ValkyrieLoadAtStartupMostRecentProject=LastProject` and the requested
+`LastProjectFileName` in `[/Script/ValkyrieEditor.ValkyrieEditorConfig]`.
+It also sets `bStartupWithLastProject=True` and the startup mode in
+`[EditorStartup]`. An edited existing INI gets an
 exact backup at `.bak-<operationId>`, recorded in the result's `projectStartup`.
 UEFN can rewrite this file at exit, so the patch runs after shutdown and before
 the direct launch with `-ValkyrieProject`. The exact project's relay and owned
@@ -67,10 +68,31 @@ launches with that user's medium-integrity desktop token. It verifies the new
 process token before editor automation. Use `existingIntegrityLevel` and
 `launchedIntegrityLevel` in the result when checking the replacement.
 
-Launch Session is a separate action. `session_control` sends a hotkey to an
-interactive editor with loaded bindings and keyboard focus. Confirm progress or
-connection using the UEFN session log or Session Inspector. A headless Launch
-Session path remains unverified.
+## Start a session without desktop input
+
+Start with the project open and Epic's in-editor MCP server running. Use
+`call_epic_mcp` with `action: "list"` to verify `StartSession` and
+`GetSessionStatus` in `ValkyrieFortniteToolset.SessionToolset`. To start, use the
+client's existing guarded call with the live tool's arguments:
+
+```json
+{
+  "action": "call",
+  "name": "call_tool",
+  "arguments": {
+    "toolset_name": "ValkyrieFortniteToolset.SessionToolset",
+    "tool_name": "StartSession",
+    "arguments": {}
+  }
+}
+```
+
+Confirm session progress with `GetSessionStatus`, `GetGameState`, or the fresh
+UEFN log. DEV-EROS called `StartSession` through the Python relay on 44.00 and
+observed a connected beacon, content distribution and `PreGame`. The session
+later disconnected without a Fortnite client. The editor and server still
+have to be running. The existing `session_control` hotkey route needs keyboard
+focus and loaded bindings.
 
 The sections below describe the original approval-file contract, which still
 applies when an approval file is supplied.
