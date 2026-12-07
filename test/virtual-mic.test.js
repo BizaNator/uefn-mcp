@@ -536,6 +536,8 @@ describe('virtual mic playback', () => {
     assert.match(script, /AudioDevice/);
     assert.match(script, /Resolve-PlaybackWait/);
     assert.match(script, /\$outcome = Wait-Playback/);
+    assert.match(script, /\$null = \$player\.add_MediaFailed\(/);
+    assert.match(script, /\$null = \$player\.add_MediaEnded\(/);
     assert.match(script, /Format-PlaybackJson \$outcome/);
     assert.match(script, /PositionTicks -gt \$lastTicks/);
     assert.match(script, /playback_stalled/);

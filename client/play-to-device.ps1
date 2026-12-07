@@ -316,7 +316,7 @@ try {
       $player.Source = [Windows.Media.Core.MediaSource]::CreateFromStorageFile($file)
       $script:PlaybackWatch = @{ Failure = $null; Ended = $false }
       try {
-        $player.add_MediaFailed({
+        $null = $player.add_MediaFailed({
           param($Sender, $EventArgs)
           $message = 'Playback failed.'
           try {
@@ -326,7 +326,7 @@ try {
         })
       } catch {}
       try {
-        $player.add_MediaEnded({ $script:PlaybackWatch.Ended = $true })
+        $null = $player.add_MediaEnded({ $script:PlaybackWatch.Ended = $true })
       } catch {}
       $player.Play()
 
