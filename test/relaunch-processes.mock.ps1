@@ -73,14 +73,31 @@ try {
   function Resolve-LifecyclePythonEnable { return @{url='http://127.0.0.1:8010/mcp';port=8010;node='fixture-node';helper='fixture-helper'} }
   function Invoke-LifecycleEnablePython($Config,[string]$ApprovalFile,[string]$OperationId,[int]$TimeoutMs,[switch]$ReadinessOnly) { $script:ReadinessOnlyReceived=[bool]$ReadinessOnly; $script:EnableCalls++; if ($script:EnableFailure) { throw 'enable outcome unknown' }; $script:RelayReady=-not $script:NoRelayAfterReadiness; return @{ok=$true;attempted=(-not $ReadinessOnly);uncertain=$false} }
   function Test-LifecycleOwnedListener($Port,$TargetId) { if ($TargetId -eq 88 -and $Port -eq 8765) { return $script:RelayReady }; return $script:Listener }
+  function Get-LifecycleProcessToken([int]$ProcessId) {
+    if ($ProcessId -eq $PID) { return $script:ControllerToken }
+    if ($ProcessId -eq 88) { return $script:StartedToken }
+    return $script:TargetToken
+  }
+  function Get-LifecycleLaunchProfile($Context,$Controller) {
+    if ($script:DesktopMismatch) { throw 'Desktop belongs to another Windows user' }
+    return @{localAppData=$script:Fixture;useDesktopToken=$Controller.Elevated;userSid=$Controller.UserSid;sessionId=$Context.sessionId}
+  }
+  function Set-LifecycleProjectStartup($Project,$Profile,$Config,[string]$OperationId) {
+    $script:IniCalls++
+    if (@($script:Processes | Where-Object name -eq 'UnrealEditorFortnite-Win64-Shipping').Count -gt 0) { throw 'INI written before editor exit' }
+    if ($script:IniFailure) { throw 'startup INI write failed' }
+    if ($script:IniRace) { $script:Processes=@($other) }
+    return @{iniPath='fixture.ini';changed=$true;backupPath='fixture.ini.bak'}
+  }
   function Invoke-LifecycleRelay($Port,$Target,$Project,$TimeoutSec) {
     $script:RelayCalls++
     if ($script:RelayFailure) { throw 'relay request timed out; do not resend' }
     return @{nonceVerified=$true;pid=$Target.pid;pluginVerified=$true;dirtyMapPackages=@($script:Dirty);dirtyContentPackages=@();queueSize=$script:Queue}
   }
   function Send-LifecycleClose($Target) { $script:CloseCalls++; if ($script:CloseDelay) { [Threading.Thread]::Sleep($script:CloseDelay) }; if ($script:CloseExit) { $script:Processes=@() }; return $script:CloseAccepted }
-  function Start-LifecycleProcess($Project,$EditorExe) {
+  function Start-LifecycleProcess($Project,$EditorExe,$Profile) {
     $script:StartCalls++
+    $script:UsedDesktopToken=$Profile.useDesktopToken
     if ($script:StartFailure) { throw 'start outcome unknown' }
     $script:Processes=@(@{pid=88;startTimeUtcTicks=$script:NewProcessTicks;exe=$EditorExe;sessionId=4;commandLine=('"'+$EditorExe+'" "'+$Project.file+'"');name='UnrealEditorFortnite-Win64-Shipping'})
     if ($script:StartMode -eq 'companion') { $script:Processes+=@(@{pid=89;startTimeUtcTicks='889';exe='C:\x\CrashReportClientEditor.exe';sessionId=4;commandLine='"C:\x\CrashReportClientEditor.exe" -MONITOR=88 -MONITORPIPE=x -RespawnedInstance';name='CrashReportClientEditor'}) }
@@ -98,6 +115,9 @@ try {
     $script:Dirty=@(); $script:Queue=0; $script:RelayFailure=$false; $script:Listener=$true
     $script:CloseExit=$true; $script:CloseAccepted=$true; $script:StartFailure=$false; $script:RelayReady=$true; $script:EnableCalls=0; $script:EnableFailure=$false; $script:ReadinessOnlyReceived=$null; $script:NoRelayAfterReadiness=$false; $script:CloseDelay=0; $script:ContextCalls=0; $script:ContextDelayAt=0; $script:ContextDelay=700; $script:CensusDelayAt=0; $script:NewProcessTicks='888'; $script:StartMode='ok'
     $script:Approval=Join-Path $script:Fixture ('approval-'+[guid]::NewGuid()+'.json')
+    $script:IniCalls=0; $script:IniFailure=$false; $script:IniRace=$false; $script:UsedDesktopToken=$false; $script:DesktopMismatch=$false
+    $script:ControllerToken=@{UserSid='fixture-user';IntegrityLevel=0x2000;SessionId=4;Elevated=$false}
+    $script:TargetToken=$script:ControllerToken.Clone(); $script:StartedToken=$script:ControllerToken.Clone()
   }
   function Write-Approval([string]$Action='relaunch') {
     $script:Record=@{schema='uefn-editor-lifecycle-approval/v1';approvalId=[guid]::NewGuid().ToString();approvedBy='fixture owner';authority='owner';reference='fixture only';host='fixture-host';projectFile=$project;editorExe=$editor;action=$Action;issuedAt=[datetime]::UtcNow.AddSeconds(-1).ToString('o');expiresAt=[datetime]::UtcNow.AddMinutes(5).ToString('o');expectedProcess=$script:Processes[0];expectedAbsence=$false}
@@ -128,6 +148,15 @@ try {
   $env:UEFN_LIFECYCLE_JOURNAL_DIR=Join-Path $script:Fixture 'journal'
   Reset-Case; $r=Run-NoApproval; Check ($r.ok -and $r.closed -and $r.launched -and $script:CloseCalls -eq 1 -and $script:StartCalls -eq 1) "no-approval relaunch failed: $($r|ConvertTo-Json -Compress)"; Check (@(Get-ChildItem -LiteralPath $env:UEFN_LIFECYCLE_JOURNAL_DIR -Filter '*.result.json').Count -ge 1) 'no-approval outcome journal missing'; $count++
   Reset-Case; $script:Processes=@(); $r=Run-NoApproval 'launch'; Check ($r.ok -and $r.launched -and $script:StartCalls -eq 1) 'no-approval launch failed'; $count++
+  Reset-Case; $r=Run-NoApproval; Check ($r.ok -and $r.closed -and $script:IniCalls -eq 1 -and $r.projectStartup.backupPath -eq 'fixture.ini.bak' -and $r.launchedIntegrityLevel -eq 0x2000) 'relaunch did not merge startup preferences after exit and report verified editor integrity'; $count++
+  Reset-Case; $r=Run-NoApproval 'close'; Check ($r.ok -and $script:IniCalls -eq 0) 'close wrote startup preferences'; $count++
+  Reset-Case; $r=Run-NoApproval 'launch'; Check ($r.ok -and $r.alreadyOpen -and $script:IniCalls -eq 0) 'already-open observation wrote startup preferences'; $count++
+  Reset-Case; $script:IniFailure=$true; $r=Run-NoApproval; Check (-not $r.ok -and $r.closed -and $script:StartCalls -eq 0 -and $r.error -match 'startup INI write failed') 'INI failure allowed an editor launch'; $count++
+  Reset-Case; $script:TargetToken.UserSid='different-user'; $r=Run-NoApproval -Force; Check (-not $r.ok -and $script:CloseCalls -eq 0 -and $script:IniCalls -eq 0 -and $r.error -match 'another Windows user') 'force touched another user editor'; $count++
+  Reset-Case; $script:TargetToken.IntegrityLevel=0x3000; $script:TargetToken.Elevated=$true; $r=Run-NoApproval -Force; Check (-not $r.ok -and $r.existingElevated -and $script:CloseCalls -eq 0 -and $script:IniCalls -eq 0) 'medium controller tried to close an elevated editor'; $count++
+  Reset-Case; $script:ControllerToken.IntegrityLevel=0x3000; $script:ControllerToken.Elevated=$true; $script:TargetToken=$script:ControllerToken.Clone(); $r=Run-NoApproval; Check ($r.ok -and $r.existingElevated -and $script:UsedDesktopToken -and -not $r.launchedElevated) 'elevated controller did not relaunch through a verified medium desktop token'; $count++
+  Reset-Case; $script:DesktopMismatch=$true; $r=Run-NoApproval; Check (-not $r.ok -and $script:CloseCalls -eq 0 -and $script:IniCalls -eq 0) 'desktop identity mismatch was discovered after effects'; $count++
+  Reset-Case; $script:StartedToken.IntegrityLevel=0x3000; $script:StartedToken.Elevated=$true; $r=Run-NoApproval; Check (-not $r.ok -and $r.launched -and $r.launchedElevated -and $script:EnableCalls -eq 0 -and $script:RelayCalls -eq 1) 'unexpected elevated launch received editor automation'; $count++
   Reset-Case; $r=Run-NoApproval 'close'; Check ($r.ok -and $r.closed -and -not $r.launched) 'no-approval close failed'; $count++
   $script:IdleValue=5; Reset-Case; $r=Run-NoApproval; Check (-not $r.ok -and $script:CloseCalls -eq 0 -and $r.error -match 'person') 'recent human input did not block close'; $count++
   Reset-Case; $r=Run-NoApproval -Force; Check ($r.ok -and $script:CloseCalls -eq 1) 'force did not override recent human input'; $count++
@@ -146,6 +175,7 @@ try {
   $r=Run-NoApproval 'close' -Force; Check ($r.ok -and $r.closed -and $r.forceKilled -and $script:StopCalls -eq 1 -and @($script:Processes).Count -eq 1 -and $script:Processes[0].pid -eq 67) "force close with a crash reporter did not kill only the editor: $($r|ConvertTo-Json -Compress -Depth 5)"; $count++
   function Stop-Process { param([int]$Id,[switch]$Force,$ErrorAction) $script:StopCalls++; $script:Processes=@() }
   $other=@{pid=68;startTimeUtcTicks='668';exe=$editor;sessionId=4;commandLine=('"'+$editor+'" "C:\Other\Other.uefnproject"');name='UnrealEditorFortnite-Win64-Shipping'}
+  Reset-Case; $script:IniRace=$true; $r=Run-NoApproval; Check (-not $r.ok -and $r.closed -and $script:IniCalls -eq 1 -and $script:StartCalls -eq 0) 'a foreign editor that appeared during the INI write was overlapped'; $count++
   Reset-Case; $script:Processes=@($other); $r=Run-NoApproval 'close' -Force; Check (-not $r.ok -and $script:CloseCalls -eq 0) 'force closed an editor of a different project'; $count++
   Reset-Case; $script:Processes=@($lost,$other); $r=Run-NoApproval 'close' -Force; Check (-not $r.ok -and $script:CloseCalls -eq 0) 'force closed one of two editors'; $count++
   $lostOtherSession=@{pid=69;startTimeUtcTicks='669';exe=$editor;sessionId=5;commandLine=('"'+$editor+'"');name='UnrealEditorFortnite-Win64-Shipping'}
@@ -198,6 +228,11 @@ try {
   Check (@($resolved.plugins).Count -eq 1 -and $resolved.plugins[0].name -ceq 'afbaac97-2bf2-4b5a-b9fe-7c4febe6b39f' -and $resolved.plugins[0].path -eq (Get-Item -LiteralPath $flatRoot).FullName) "flat project plugin not resolved: $($resolved|ConvertTo-Json -Compress -Depth 4)"; $count++
   $nestedResolved=Resolve-LifecycleProject $project $editor
   Check (@($nestedResolved.plugins).Count -eq 1 -and $nestedResolved.plugins[0].path -eq (Get-Item -LiteralPath (Join-Path $script:Fixture 'Plugins/Project')).FullName) 'nested project plugin regressed'; $count++
+  $spacedProject=@{file=(Join-Path $script:Fixture 'My New Project.uefnproject');exe=$editor}
+  $named=@{name='UnrealEditorFortnite-Win64-Shipping';exe=$editor;sessionId=4;commandLine=('"'+$editor+'" -ValkyrieProject="'+$spacedProject.file+'"')}
+  Check (Test-LifecycleProjectProcess $named $spacedProject @{sessionId=4}) 'documented -ValkyrieProject argument lost custody of a project path with spaces'; $count++
+  $named.commandLine+=' "C:\Other\Other.uefnproject"'
+  Check (-not (Test-LifecycleProjectProcess $named $spacedProject @{sessionId=4})) 'conflicting project arguments were accepted as custody'; $count++
   # Guard any unexpected I/O in path-rejection tests, including on Windows runners.
   function Get-Item { throw 'fixture path I/O sentinel; remote files must never be touched' }
   try {

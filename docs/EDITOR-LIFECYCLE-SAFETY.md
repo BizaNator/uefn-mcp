@@ -32,7 +32,7 @@ Guards that stay:
   refused if the desktop saw keyboard/mouse input in the last `humanIdleSec`
   (default 60, env `UEFN_LIFECYCLE_HUMAN_IDLE_SEC`).
 - From SSH (session 0) `launch_editor` runs the helper through a one-shot
-  interactive (`/IT`) scheduled task in the logged-on user's session, reads the
+  interactive (`/IT`, `/RL LIMITED`) scheduled task in the logged-on user's session, reads the
   result back and deletes the task. `useScheduledTask=false` disables this;
   `UEFN_LIFECYCLE_AUTO_TASK=0` disables the automatic choice.
 - Functional Python relay + Verse readiness is still required after launch.
@@ -42,6 +42,35 @@ Guards that stay:
   psmux/tmux, shells, sshd) and refuses to stop an app that hosts this MCP or an
   agent. It never presses Verse build/validation dialog buttons and performs no
   uploads or publishes.
+
+## Opening the requested project on UEFN 44.00
+
+For launch or relaunch, finish the usual project arming first, including for
+new projects. Once the editor is absent, the lifecycle helper sets the
+requested project in the interactive user's `EditorPerProjectUserSettings.ini`
+under `%LOCALAPPDATA%\UnrealEditorFortnite\Saved\Config\WindowsEditor`. It sets
+`ValkyrieLoadAtStartupMostRecentProject=LastProject`,
+`bStartupWithLastProject=True`, and `LastProjectFileName` in
+`[/Script/ValkyrieEditor.ValkyrieEditorConfig]`. An edited existing INI gets an
+exact backup at `.bak-<operationId>`, recorded in the result's `projectStartup`.
+UEFN can rewrite this file at exit, so the patch runs after shutdown and before
+the direct launch with `-ValkyrieProject`. The exact project's relay and owned
+Verse listener must respond before `projectOpenVerified` is true. For native
+verification, check the fresh UEFN log for the requested `Opening project` path
+and completion of `OpenProject_FinalizeAndLoadMap`.
+
+The helper reads the editor's Windows token for its exact owner, session and
+integrity level. If a medium controller encounters a higher-integrity editor,
+run the relaunch from an elevated controller for the same signed-in user in the
+same desktop session. The controller applies the usual close safeguards, then
+launches with that user's medium-integrity desktop token. It verifies the new
+process token before editor automation. Use `existingIntegrityLevel` and
+`launchedIntegrityLevel` in the result when checking the replacement.
+
+Launch Session is a separate action. `session_control` sends a hotkey to an
+interactive editor with loaded bindings and keyboard focus. Confirm progress or
+connection using the UEFN session log or Session Inspector. A headless Launch
+Session path remains unverified.
 
 The sections below describe the original approval-file contract, which still
 applies when an approval file is supplied.
