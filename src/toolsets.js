@@ -241,7 +241,7 @@ export const TOOLSETS = Object.freeze([
     already_in_core: [],
     hosted_skills: ['UI', 'uefn-umg-ui', 'uefn-ui-artist', 'uefn-in-island-transactions', 'uefn-inventory', 'uefn-loot-pools', 'uefn-itemization', 'uefn-editor-dialogs', 'uefn-editor-production-pitfalls'],
     hosted_tools: ['list_skills', 'get_skill'],
-    notes: 'cu_* drive the desktop CU bridge (:8766), not the in-editor Python relay. get_editor_dialogs / dismiss_editor_dialog list and answer editor modals without the game thread (skill uefn-editor-dialogs).',
+    notes: 'cu_screenshot captures exact UEFN and Fortnite windows through the CU bridge (:8766). Capture a floating editor popup with dialogs[].selector, then pass its fresh shot to cu_click. For standalone Epic Games Launcher, check client_status.computerUse.fallback. Reacquire the editor with a fresh target=uefn shot after either transition. get_editor_dialogs / dismiss_editor_dialog handle editor modals (skill uefn-editor-dialogs).',
     always_on: false,
   },
   {

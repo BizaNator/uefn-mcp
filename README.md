@@ -113,7 +113,25 @@ Create/spawn gap (forum [2743365](https://forums.unrealengine.com/t/unreal-mcp-f
 | `list_audio_devices` | CLIENT | **playtest** toolset. Windows playback and capture device names, so a seat can see whether a virtual cable is present. Does not install a driver or change the default device. This client cannot detect a live public party voice channel. [Contract](docs/VOICE-MIC.md). |
 | `play_clip_to_virtual_mic` | CLIENT | **playtest** toolset. Play one wav into exactly one named Windows playback device. `source` is a `clip_id` from hosted `generate_voice` (`https://shots.uefnmcp.com/voice/<clip_id>.wav`), an https `/voice/` wav on the uefnmcp host or its `shots.` host, or a wav inside the workspace. `device` is required. `gain_db` is -12 to +6 (default 0). `wait` defaults to true. Returns `played`, `device`, `started_at`, `ended_at`, and `duration_ms`. An unknown device returns `device_not_found` and the names it sees, and plays nothing. A missing clip returns `clip_not_found`. The clip GET sends no authorization header. Installs nothing, changes no default device, microphone, or game setting, records nothing, and presses no keys. This client cannot detect a live public party voice channel. [Contract](docs/VOICE-MIC.md). |
 
-Capture now requires **bridge v3**: `cu_screenshot` captures the main UEFN editor window (`UnrealEditorFortnite-Win64-Shipping.exe`) by default, or `target="fortnite"`, with `PrintWindow` `PW_RENDERFULLCONTENT` so GPU viewports render. An open dialog does not make it refuse; the process's other windows come back in `dialogs`, and `window={hwnd}` (from `dialogs` or `get_editor_dialogs`) captures one, optionally pinned by PID and process creation time. Ambiguous (two editors), minimized, unavailable, changed, near-black or flat captures refuse. `roi` is window-local and requires a prior scoped `shot`; legacy `region`/`monitor` and native-size requests refuse. There is no desktop fallback, focus or restore. Timeout diagnostics use the same rule. See [the capture contract](docs/BMON-1242-window-capture.md).
+`cu_screenshot` captures the main UEFN editor window (`UnrealEditorFortnite-Win64-Shipping.exe`) by default, or `target="fortnite"`, with `PrintWindow` `PW_RENDERFULLCONTENT`. An ambiguous, minimized, unavailable, changed, near-black or flat window refuses. `roi` is window-local and requires a prior scoped `shot`. Monitor and desktop requests refuse. See [the capture contract](docs/BMON-1242-window-capture.md).
+
+For a floating **Session Options** popup, take a main editor shot to list
+`dialogs` without raising them. Pass the popup's `dialogs[].selector` as
+`window` to capture it. Use its new `shot` and image coordinates with `cu_click`.
+Scoped clicks require bridge v6 and a shot no more than three seconds old.
+The bridge rechecks the exact window and point, and takes a window-only pixel
+readback after pointer movement and before clicking an owned editor popup.
+If hover changes the popup, take a new shot at the settled pointer position.
+Use one click per popup shot.
+
+For a standalone **Epic Games Launcher** window, `client_status.computerUse.fallback`
+reports the installed skill's declared name, aliases and resolved `SKILL.md`
+path. Look for `fleet-computer-use` or `studio_computeruse`. For a managed path,
+set `UEFN_MCP_COMPUTER_USE_SKILL_PATH` to the installed `SKILL.md` absolute path.
+Use the skill's scoped Launcher window operation. If discovery reports
+unavailable, report its reason. After the popup closes or Launcher hands focus
+back, discard the old coordinates and call a fresh `cu_screenshot` with only
+`target: "uefn"` to reacquire the current editor.
 
 Computer-Use (`cu_*`) stays **CLIENT-only** — hosted MCP cannot drive a Windows desktop, so do not invent a hosted Worker / remote-desktop path. The bridge is stdlib-only (ctypes; no pyautogui). A listening `:8766` is not enough: `client_status.cuBridge.usable` (and doctor `bridge-usable`) is the real check; `version` / `stale` say whether setup has replaced an old v1/v2 process. `cu_screenshot` downscales (default `max_edge` 1280) and returns a **shot** id — pass that `shot` with any click/move/scroll/drag coords you read off the image. After `install.ps1 -UpdateOnly`, re-run `client\setup.ps1 -ProjectPath <island>` and relaunch UEFN so `init_unreal` swaps a live stale bridge.
 

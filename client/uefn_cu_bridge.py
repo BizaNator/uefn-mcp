@@ -31,6 +31,7 @@
 #     window_screenshot {target?, window?, roi?, shot?, max_edge?, capture_timeout?}
 #                                       -> exact-window PNG + identity, digest, scale, origin, shot,
 #                                          print_mode, dialogs (other windows of the same process)
+#     window_click {shot, x, y, window?, button?, clicks?} -> guarded scoped screenshot click
 #     screenshot                        -> scoped_capture_required (legacy desktop requests refuse)
 #     click      {x, y, button?, clicks?, interval?, shot?}
 #     move       {x, y, duration?, shot?}
@@ -71,7 +72,7 @@ import zlib
 
 # Bumped whenever behaviour changes. init_unreal.py replaces a running bridge whose
 # version is lower than the deployed script's, and doctor.ps1 / client_status report it.
-BRIDGE_VERSION = 5
+BRIDGE_VERSION = 6
 
 HOST = "127.0.0.1"
 PORT = int(os.environ.get("CU_BRIDGE_PORT") or 8766)
@@ -405,6 +406,27 @@ if _WIN:
         hwnd = _proto(user32, "WindowFromPoint", wt.HWND, wt.POINT)(wt.POINT(x, y))
         return str(int(GetAncestor(hwnd, 2) or 0))
 
+    class GUITHREADINFO(ctypes.Structure):
+        _fields_ = [("cbSize", wt.DWORD), ("flags", wt.DWORD)] + [
+            (name, wt.HWND) for name in ("hwndActive", "hwndFocus", "hwndCapture", "hwndMenuOwner", "hwndMoveSize", "hwndCaret")
+        ] + [("rcCaret", wt.RECT)]
+
+    def _input_mouse_capture_root():
+        info = GUITHREADINFO(cbSize=ctypes.sizeof(GUITHREADINFO))
+        get_info = _proto(user32, "GetGUIThreadInfo", wt.BOOL, wt.DWORD, ctypes.POINTER(GUITHREADINFO))
+        if not get_info(0, ctypes.byref(info)):
+            raise ValueError("input_capture_unavailable")
+        if not info.hwndCapture:
+            return None
+        root = GetAncestor(info.hwndCapture, 2)
+        if not root:
+            raise ValueError("input_capture_unavailable")
+        return str(int(root))
+
+    def _input_mouse_buttons_down():
+        state = _proto(user32, "GetAsyncKeyState", ctypes.c_short, ctypes.c_int)
+        return any(state(vk) & 0x8000 for vk in (1, 2, 4, 5, 6))
+
     def _input_modifiers_down():
         state = _proto(user32, "GetAsyncKeyState", ctypes.c_short, ctypes.c_int)
         return any(state(vk) & 0x8000 for vk in (0x10, 0x11, 0x12, 0x5B, 0x5C))
@@ -668,7 +690,7 @@ def _button(req):
 def _do_ping(req):
     out = {"ok": True, "pong": True, "version": BRIDGE_VERSION, "backend": "native", "pid": os.getpid(),
            "python": "%d.%d.%d" % sys.version_info[:3],
-           "capabilities": {"window_input": 1, "mouse_hold": True, "ptt": True}}
+           "capabilities": {"window_input": 1, "window_click": 1, "mouse_hold": True, "ptt": True}}
     probe_gamepad = req.get("probe_gamepad") is True
     if not _WIN:
         out.update(usable=False, problem="the bridge only runs on Windows", screen=None)
@@ -775,11 +797,15 @@ def _other_windows(windows, main):
     """Other windows of the captured process, so a caller sees open dialogs and
     can capture one with window={hwnd}."""
     out = []
-    for identity, title in windows:
-        if identity["hwnd"] == main["hwnd"] or identity["pid"] != main["pid"]:
+    # Keep the named owned menu discoverable even if the process has many panels.
+    ranked = sorted(windows, key=lambda row: not (row[0]["owner_chain"] and (row[1] or "").strip().casefold() == "session options"))
+    for identity, title in ranked:
+        if (identity["hwnd"] == main["hwnd"] or identity["pid"] != main["pid"]
+                or identity["process_started"] != main["process_started"]):
             continue
         out.append({"hwnd": identity["hwnd"], "rect": list(identity["rect"]),
-                    "owned": bool(identity["owner_chain"]), "title": (title or "")[:128]})
+                    "owned": bool(identity["owner_chain"]), "title": (title or "")[:128],
+                    "selector": {k: identity[k] for k in ("hwnd", "pid", "process_started")}})
         if len(out) >= MAX_REPORTED_DIALOGS:
             break
     return out
@@ -993,16 +1019,17 @@ def _do_window_screenshot(req):
         raise ValueError("capture_output_too_large")
     x, y = rect[0] + roi[0], rect[1] + roi[1]
     sid = _SHOTS.add(x, y, scale, sid="w" + uuid.uuid4().hex)
+    digest = hashlib.sha256(data).hexdigest()
     _SCOPED_SHOTS[sid] = identity
     _SCOPED_SHOT_INPUT[sid] = {"captured_monotonic": captured_monotonic,
-                              "width": ow, "height": oh, "target": target}
+                              "width": ow, "height": oh, "target": target, "roi": roi, "edge": edge, "sha256": digest}
     while len(_SCOPED_SHOTS) > 64:
         expired = next(iter(_SCOPED_SHOTS))
         del _SCOPED_SHOTS[expired]
         _SCOPED_SHOT_INPUT.pop(expired, None)
     return {"ok": True, "capture_version": 1, "target": target, "window": identity, "roi": roi,
             "backend": "printwindow", "captured_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
-            "sha256": hashlib.sha256(data).hexdigest(), "format": "png", "width": ow, "height": oh, "bytes": len(data),
+            "sha256": digest, "format": "png", "width": ow, "height": oh, "bytes": len(data),
             "scale": round(scale, 6), "origin": [x, y], "shot": sid, "print_mode": print_mode,
             "dialogs": _other_windows(windows, identity), "base64": base64.b64encode(data).decode("ascii")}
 
@@ -1019,14 +1046,15 @@ def _require_input_fresh(captured, max_age):
         raise ValueError("shot_stale")
 
 
-def _guard_input_window(identity):
+def _guard_input_window(identity, allow_owner_foreground=False):
     hwnd, executable = identity["hwnd"], identity["executable"]
     current = _capture_window_identity(hwnd)
     if current.get("executable", "").lower() == executable.lower():
         current["executable"] = executable
     if current != identity:
         raise ValueError("window_identity_changed")
-    if _input_foreground_root() != hwnd:
+    foreground = _input_foreground_root()
+    if foreground != hwnd and not (allow_owner_foreground and foreground in identity["owner_chain"]):
         raise ValueError("window_focus_changed")
 
 
@@ -1262,7 +1290,104 @@ def _do_window_input(req):
             "action": kind, "shot": sid, "window": selector}
 
 
+def _do_window_click(req):
+    """Bind cu_click to one recent scoped screenshot. No activation or retry."""
+    if set(req) - {"cmd", "shot", "window", "x", "y", "button", "clicks"}:
+        raise ValueError("invalid_window_click")
+    sid = req.get("shot")
+    if not isinstance(sid, str) or sid not in _SCOPED_SHOTS or sid not in _SCOPED_SHOT_INPUT:
+        raise ValueError("shot_stale")
+    identity, shot = _SCOPED_SHOTS[sid], _SCOPED_SHOT_INPUT[sid]
+    selector = {k: identity[k] for k in ("hwnd", "pid", "process_started")}
+    if "window" in req and _selector(req["window"]) != selector:
+        raise ValueError("window_identity_changed")
+    target = shot["target"]
+    if CAPTURE_TARGETS.get(target) != identity["executable"]:
+        raise ValueError("window_target_mismatch")
+    owned_popup = target == "uefn" and bool(identity["owner_chain"])
+    if target == "uefn":
+        # An observation of another window in this process supersedes an older
+        # click shot. Returning from a popup needs a freshly captured editor.
+        for newer_sid in reversed(_SCOPED_SHOTS):
+            if newer_sid == sid:
+                break
+            newer = _SCOPED_SHOTS[newer_sid]
+            if (newer["pid"], newer["process_started"]) == (identity["pid"], identity["process_started"]) and newer["hwnd"] != identity["hwnd"]:
+                raise ValueError("shot_stale")
+    if not _integer(req.get("x"), 0, shot["width"] - 1) or not _integer(req.get("y"), 0, shot["height"] - 1):
+        raise ValueError("input_outside_capture")
+    clicks = req.get("clicks", 1)
+    if not _integer(clicks, 1, 1 if owned_popup else 10):
+        raise ValueError("invalid_click_count")
+    name, (down, up) = _button(req)
+    x, y, width, height = identity["rect"]
+    px, py = _SHOTS.to_screen(sid, req["x"], req["y"])
+    rx, ry, rw, rh = shot["roi"]
+    # Rounding a downscaled or enlarged edge can otherwise land one pixel
+    # past the observed crop, even though it is still inside the window.
+    pos = (min(x + rx + rw - 1, max(x + rx, px)), min(y + ry + rh - 1, max(y + ry, py)))
+    if not x <= pos[0] < x + width or not y <= pos[1] < y + height:
+        raise ValueError("input_outside_window")
+    def require_fresh():
+        _require_input_fresh(shot["captured_monotonic"], 3000)
+
+    def guard():
+        _guard_input_window(identity, allow_owner_foreground=owned_popup)
+        capture_root = _input_mouse_capture_root()
+        if capture_root is not None and capture_root != selector["hwnd"]:
+            raise ValueError("input_mouse_captured_elsewhere")
+        if _input_mouse_buttons_down():
+            raise ValueError("external_mouse_button_held")
+        if _input_modifiers_down():
+            raise ValueError("external_modifier_held")
+        if _input_window_at_point_root(*pos) != selector["hwnd"]:
+            raise ValueError("input_point_occluded")
+
+    require_fresh()
+    guard()
+    del _SCOPED_SHOT_INPUT[sid]
+    attempted = False
+
+    def guard_cursor():
+        guard()
+        if cursor_pos() != pos:
+            raise ValueError("input_cursor_moved")
+
+    try:
+        move_abs(*pos)
+        time.sleep(0.03)
+        if owned_popup:
+            # Verify after settling the pointer: entering a popup can repaint
+            # its controls without changing the HWND or its bounds.
+            guard_cursor()
+            remaining = shot["captured_monotonic"] + 3 - time.monotonic()
+            if remaining <= 0:
+                raise ValueError("shot_stale")
+            pixels, w, h, _, _ = _capture_window_pixels(identity, shot["roi"], shot["edge"], remaining)
+            if (w, h) != (shot["width"], shot["height"]) or hashlib.sha256(encode_png(pixels, w, h)).hexdigest() != shot["sha256"]:
+                raise ValueError("window_pixels_changed")
+        for index in range(clicks):
+            if index:
+                time.sleep(0.05)
+            guard_cursor()
+            require_fresh()
+            attempted = True
+            try:
+                _mouse(down)
+                time.sleep(0.03)
+            finally:
+                _mouse(up)
+    except (ValueError, RuntimeError) as exc:
+        outcome = "partial_or_unknown" if attempted else "input_refused"
+        return {"ok": False, "error": str(exc), "outcome": outcome, "shot": sid, "window": selector}
+    return {"ok": True, "outcome": "input_sent", "shot": sid, "window": selector,
+            "clicked": list(pos), "button": name, "clicks": clicks}
+
+
 def _do_click(req):
+    identity = _SCOPED_SHOTS.get(req.get("shot"))
+    if identity and identity["executable"] == UEFN_EDITOR_EXE and identity["owner_chain"]:
+        raise ValueError("owned_window_requires_scoped_click")
     name, (down, up) = _button(req)
     clicks = max(1, int(req.get("clicks", 1)))
     interval = float(req.get("interval", 0.0))
@@ -1395,11 +1520,12 @@ def _do_quit(req):
 
 _DISPATCH = {
     "window_input": _do_window_input,
+    "window_click": _do_window_click,
     "ping": _do_ping, "screenshot": _do_screenshot, "window_screenshot": _do_window_screenshot, "click": _do_click, "move": _do_move, "drag": _do_drag,
     "scroll": _do_scroll, "type": _do_type, "key": _do_key, "hotkey": _do_hotkey, "position": _do_position,
     "quit": _do_quit,
 }
-_NEEDS_DESKTOP = {"screenshot", "window_screenshot", "window_input", "click", "move", "drag", "scroll", "type", "key", "hotkey", "position"}
+_NEEDS_DESKTOP = {"screenshot", "window_screenshot", "window_input", "window_click", "click", "move", "drag", "scroll", "type", "key", "hotkey", "position"}
 _LOCK = threading.Lock()  # one mouse, one keyboard: never interleave two requests
 
 

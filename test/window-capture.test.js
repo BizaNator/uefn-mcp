@@ -125,3 +125,49 @@ test('dialog hwnd from get_editor_dialogs is an exact selector; dialogs are repo
  out=await cu.cuScreenshot();assert.equal(out.isError,false);
  assert.deepEqual(JSON.parse(out.content[0].text).dialogs,[{hwnd:'203',rect:[400,400,654,300],owned:true,title:'Save Content'}]);
 });
+
+test('MCP discovery, popup capture and click use exact pins, then reacquire the editor', async () => {
+ const {Client} = await import('@modelcontextprotocol/sdk/client/index.js');
+ const {InMemoryTransport} = await import('@modelcontextprotocol/sdk/inMemory.js');
+ const {createUeFnMcpServer} = await import('../src/server.js');
+ const mcp = createUeFnMcpServer({toolsets:'core,ui'});
+ const [ct,st] = InMemoryTransport.createLinkedPair();
+ const client = new Client({name:'popup-fixture',version:'1'},{capabilities:{}});
+ await Promise.all([mcp.connect(st),client.connect(ct)]);
+ const popup = {...identity, hwnd:'203', owner_chain:['101']};
+ const selector = {hwnd:'203',pid:42,process_started:'123'};
+ const target = {hwnd:'203',rect:popup.rect,owned:true,title:'Session Options',selector};
+ let editor = identity;
+ seen = [];
+ reply = req => req.cmd === 'window_click'
+   ? {ok:true,outcome:'input_sent'} : req.window
+     ? {...good(),window:popup,shot:'w-popup'}
+     : {...good(),window:editor,shot:'w-editor',dialogs:[target]};
+ try {
+   const call = (name, args = {}) => client.callTool({name,arguments:args});
+   const first = JSON.parse((await call('cu_screenshot')).content[0].text);
+   assert.deepEqual(first.dialogs[0].selector, selector);
+   const shot = JSON.parse((await call('cu_screenshot', {window:first.dialogs[0].selector})).content[0].text);
+   assert.equal(shot.window.hwnd, '203');
+   assert.equal((await call('cu_click', {x:12,y:14,shot:shot.shot,window:selector})).isError, false);
+   assert.deepEqual(seen.at(-1), {cmd:'window_click',x:12,y:14,shot:'w-popup',window:selector,button:'left',clicks:1});
+   reply = () => ({...good(),shot:'w-after-popup'});
+   assert.equal(JSON.parse((await call('cu_screenshot')).content[0].text).shot, 'w-after-popup');
+   assert.equal(seen.at(-1).window, undefined);
+   // Returning from an external Launcher uses current editor discovery and a fresh shot.
+   editor = {...identity,hwnd:'301',pid:43,process_started:'124'};
+   reply = () => ({...good(),window:editor,shot:'w-return'});
+   const returned = JSON.parse((await call('cu_screenshot')).content[0].text);
+   assert.equal(returned.shot, 'w-return');
+   assert.equal(returned.window.hwnd, '301');
+   assert.equal(seen.at(-1).window, undefined);
+ } finally { await client.close(); await mcp.close(); }
+});
+
+test('scoped clicks refuse on an older bridge without retrying through legacy click', async () => {
+ seen = [];
+ reply = () => ({ok:false,error:'unknown cmd'});
+ const result = await cu.cuClick({x:2,y:4,shot:'w-popup'});
+ assert.equal(result.isError, true);
+ assert.deepEqual(seen.map(req => req.cmd), ['window_click']);
+});

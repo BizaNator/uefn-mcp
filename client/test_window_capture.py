@@ -84,6 +84,7 @@ class Capture(unittest.TestCase):
         self.assertTrue(out['ok'], out); self.assertEqual(out['window']['hwnd'], '101')
         self.assertEqual([(d['hwnd'], d['owned'], d['title']) for d in out['dialogs']],
                          [('202', False, 'Message Log'), ('203', True, 'Save Content')])
+        self.assertEqual(out['dialogs'][1]['selector'], {'hwnd': '203', 'pid': 42, 'process_started': '123'})
     def test_untitled_single_process_prefers_strictly_largest_window(self):
         big, small = window('101', rect=[0, 0, 2000, 1000]), window('202', rect=[0, 0, 600, 200])
         for w in (big, small): w['executable'] = 'FortniteClient-Win64-Shipping.exe'

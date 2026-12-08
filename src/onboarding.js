@@ -74,6 +74,11 @@ export function getOnboardingStatus(opts = {}) {
   return {
     complete,
     suggested: [...ONBOARDING_SUGGESTED],
+    windowRecovery: {
+      popup: 'Inspect Session Options without raising it. Use cu_screenshot, capture dialogs[].selector as window, then pass the popup shot and image coordinates to cu_click.',
+      launcher: 'Check client_status.computerUse.fallback for the installed window-only Epic Games Launcher skill. Use its reported name and skillPath. Report the discovery reason if unavailable.',
+      returnToEditor: 'After the popup closes or the Launcher returns focus, take a fresh cu_screenshot with target=uefn. Use the new shot and coordinates for editor input.',
+    },
     playbook: `get_skill('${WELCOME_SKILL}')`,
     store,
     howToComplete: complete ? null : 'complete_onboarding',

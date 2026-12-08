@@ -413,6 +413,10 @@ inventing Python:
   iex "& { $(irm https://uefnmcp.com/install.ps1) } -UpdateOnly"
   Do not invent a different update path. Do not recommend gh repo sync .
   After a successful auto-pull, reconnect/reload so the new code loads.
+- For a floating Session Options window, use cu_screenshot and capture its listed
+  dialogs[].selector directly. For a standalone Epic Games Launcher, read
+  client_status.computerUse.fallback for the installed window-only skill.
+  After either transition, reacquire the editor with a fresh target=uefn shot.
 - First session (or when client_status.onboarding.complete is false): do not ask
   what to build. Infer wire-the-editor when a project path is set; otherwise use
   that default and continue. First action is always
@@ -2249,16 +2253,17 @@ server.tool(
 );
 
 // Tool: cu_screenshot (CLIENT, strict exact-window capture)
+const cuWindowSelector = z.object({
+  hwnd: z.union([z.string().regex(/^[1-9][0-9]{0,19}$/), z.number().int().positive()]),
+  pid: z.number().int().min(1).max(4294967295).optional(),
+  process_started: z.string().regex(/^[1-9][0-9]{0,19}$/).optional(),
+}).strict();
 server.tool(
   'cu_screenshot',
-  'CLIENT: capture only an exact UEFN or Fortnite window (PrintWindow PW_RENDERFULLCONTENT, so GPU viewports render). Default target uefn picks the main editor window: an open dialog never makes it refuse; other windows of that process come back in `dialogs` (hwnd, rect, owned, title). To capture a dialog, pass window={hwnd} from `dialogs` or get_editor_dialogs. No monitor, desktop, focus, restore or fallback; a black or flat capture refuses (window_capture_blank). Requires scoped bridge v3; old bridges refuse. Returns one bounded PNG (or format=jpeg) plus window identity, shot id, origin and scale. For a crop, supply roi in window-local physical pixels and the previous shot. max_edge (default 1280) is clamped so both sides stay within 280-1568 px where the aspect ratio allows (supported image range); small windows are scaled up. Pass the returned shot with image coordinates to existing input tools; this observation does not authorize input. Prefer Epic capture APIs where their current schema supports the task.',
+  'CLIENT: capture only an exact UEFN or Fortnite window through PrintWindow. Default target=uefn captures the main editor and lists its other windows in dialogs without raising them. For a floating Session Options popup, pass dialogs[].selector as window and use that new shot for a guarded cu_click. After the popup closes or the standalone Epic Games Launcher returns focus, take a fresh target=uefn shot without the previous window selector or shot. For Launcher recovery check client_status.computerUse.fallback for the installed window-only skill. Monitor and desktop requests and black or flat captures refuse. Returns one bounded PNG or JPEG, window identity, shot, origin and scale. A crop requires a prior shot and a window-local ROI.',
   {
     target: z.enum(['uefn', 'fortnite']).optional(),
-    window: z.object({
-      hwnd: z.union([z.string().regex(/^[1-9][0-9]{0,19}$/), z.number().int().positive()]),
-      pid: z.number().int().min(1).max(4294967295).optional(),
-      process_started: z.string().regex(/^[1-9][0-9]{0,19}$/).optional(),
-    }).strict().optional().describe('Exact window: hwnd (as get_editor_dialogs or a prior shot returned it), optionally pinned to pid / process_started; no title matching. Owned dialogs allowed.'),
+    window: cuWindowSelector.optional().describe('Exact window selector. Copy dialogs[].selector for an owned popup.'),
     roi: z.array(z.number().int().nonnegative()).length(4).optional().describe('Window-local [x,y,width,height], requires previous shot'),
     shot: z.string().max(81).optional(),
     // Retained schema names reject old inputs explicitly rather than silently dropping them.
@@ -2276,15 +2281,16 @@ server.tool(
 // Tool: cu_click (MUTATING — OS mouse click)
 server.tool(
   'cu_click',
-  'Click the mouse on the UEFN editor host via the Computer-Use bridge. MUTATING — injects a real OS click into the live desktop. Use to operate the Slate editor chrome (buttons, menus, Details-panel widgets) that has no API. Locate the target with cu_screenshot first and pass its shot id with the x/y you read off the image. Supports left/right/middle button and multi-click (e.g. clicks=2 for double-click).',
+  'CLIENT MUTATING: click a control using x/y from its fresh cu_screenshot and pass the shot id. Scoped clicks require bridge v6 and check the captured window identity, geometry, foreground and point. An owned editor popup requires unchanged captured pixels and one click per shot. Reacquire the editor after a popup or Launcher transition. Supports left/right/middle and up to ten scoped clicks for other windows. Omitting the shot retains legacy absolute coordinates for existing callers.',
   {
     x: z.number().describe('X pixel: in the screenshot named by shot, or an absolute desktop pixel when shot is omitted'),
     y: z.number().describe('Y pixel: in the screenshot named by shot, or an absolute desktop pixel when shot is omitted'),
-    shot: z.string().optional().describe('Shot id from the cu_screenshot the coordinates were read off. Required whenever that screenshot was downscaled or cropped (it says so); omit for absolute desktop pixels'),
+    shot: z.string().optional().describe('Fresh shot from cu_screenshot. Use the popup shot for popup clicks.'),
+    window: cuWindowSelector.optional().describe('Optional HWND/PID/process-start pins from the same screenshot.'),
     button: z.enum(['left', 'right', 'middle']).optional().describe('Mouse button (default left)'),
     clicks: z.number().optional().describe('Number of clicks (default 1; 2 = double-click)'),
   },
-  async ({ x, y, shot, button, clicks }) => uiGuard('cu_click') || cuClick({ x, y, shot, button, clicks })
+  async ({ x, y, shot, window, button, clicks }) => uiGuard('cu_click') || cuClick({ x, y, shot, window, button, clicks })
 );
 
 // Tool: cu_move (MUTATING — OS mouse move, e.g. to reveal hover state)
