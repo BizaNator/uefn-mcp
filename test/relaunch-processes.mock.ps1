@@ -66,6 +66,15 @@ try {
   [IO.File]::WriteAllText((Join-Path $script:Fixture 'Plugins/Project/Project.uplugin'),'{}')
   $projectJson='{"dataSets":{"experimental":{"pythonExperimental":{"bEnablePythonForProject":true}}},"plugins":[{"name":"Project","bIsRoot":true}]}'
   [IO.File]::WriteAllText($project,$projectJson)
+  $spacedProject=Join-Path $script:Fixture 'Project with spaces.uefnproject'
+  [IO.File]::WriteAllText($spacedProject,$projectJson)
+  $startupProbe=@{file=$spacedProject}
+  $startupProfile=@{localAppData=$script:Fixture}
+  $startupId=[guid]::NewGuid().ToString('D')
+  $prepared=Set-LifecycleProjectStartup $startupProbe $startupProfile $echoConfig $startupId
+  Check ($prepared.changed -and $prepared.previousSha256 -ceq 'absent' -and (Test-Path -LiteralPath $prepared.iniPath)) 'startup helper CLI did not handle a spaced path'
+  $resolved=Complete-LifecycleProjectStartup $startupProbe $startupProfile $echoConfig $startupId $prepared 'rollback'
+  Check ($resolved.status -ceq 'restored' -and -not (Test-Path -LiteralPath $prepared.iniPath)) 'startup rollback CLI did not restore original absence'
   function Get-LifecycleContext { $script:ContextCalls++; if ($script:ContextDelayAt -eq $script:ContextCalls) { [Threading.Thread]::Sleep($script:ContextDelay) }; return @{ host='fixture-host'; sessionId=4 } }
   function Get-LifecycleInventory { $script:Census++; if ($script:CensusDelayAt -eq $script:Census) { [Threading.Thread]::Sleep(2100) }; if ($script:Race -and $script:Census -gt 1) { return @(@{pid=77;startTimeUtcTicks='999';exe=$editor;sessionId=4;commandLine=('"'+$editor+'" "'+$project+'"');name='UnrealEditorFortnite-Win64-Shipping'}) }; return $script:Processes }
   function Enter-LifecycleMutex { return @{fixture=$true} }
@@ -87,7 +96,12 @@ try {
     if (@($script:Processes | Where-Object name -eq 'UnrealEditorFortnite-Win64-Shipping').Count -gt 0) { throw 'INI written before editor exit' }
     if ($script:IniFailure) { throw 'startup INI write failed' }
     if ($script:IniRace) { $script:Processes=@($other) }
-    return @{iniPath='fixture.ini';changed=$true;backupPath='fixture.ini.bak'}
+    return @{iniPath='fixture.ini';changed=$true;backupPath='fixture.ini.bak';previousSha256=('a'*64)}
+  }
+  function Complete-LifecycleProjectStartup($Project,$Profile,$Config,[string]$OperationId,$Receipt,[string]$Disposition) {
+    $script:IniDisposition=$Disposition
+    if ($script:RollbackFailure) { throw 'startup preferences changed outside the operation' }
+    return @{status=$(if ($Disposition -eq 'verified') {'verified'} else {'restored'});backupPath=$null}
   }
   function Invoke-LifecycleRelay($Port,$Target,$Project,$TimeoutSec) {
     $script:RelayCalls++
@@ -115,7 +129,7 @@ try {
     $script:Dirty=@(); $script:Queue=0; $script:RelayFailure=$false; $script:Listener=$true
     $script:CloseExit=$true; $script:CloseAccepted=$true; $script:StartFailure=$false; $script:RelayReady=$true; $script:EnableCalls=0; $script:EnableFailure=$false; $script:ReadinessOnlyReceived=$null; $script:NoRelayAfterReadiness=$false; $script:CloseDelay=0; $script:ContextCalls=0; $script:ContextDelayAt=0; $script:ContextDelay=700; $script:CensusDelayAt=0; $script:NewProcessTicks='888'; $script:StartMode='ok'
     $script:Approval=Join-Path $script:Fixture ('approval-'+[guid]::NewGuid()+'.json')
-    $script:IniCalls=0; $script:IniFailure=$false; $script:IniRace=$false; $script:UsedDesktopToken=$false; $script:DesktopMismatch=$false
+    $script:IniCalls=0; $script:IniFailure=$false; $script:IniRace=$false; $script:UsedDesktopToken=$false; $script:DesktopMismatch=$false; $script:IniDisposition=$null; $script:RollbackFailure=$false
     $script:ControllerToken=@{UserSid='fixture-user';IntegrityLevel=0x2000;SessionId=4;Elevated=$false}
     $script:TargetToken=$script:ControllerToken.Clone(); $script:StartedToken=$script:ControllerToken.Clone()
   }
@@ -138,7 +152,7 @@ try {
   Reset-Case; $script:Processes=@(); Write-Approval 'launch'; $r=Run-Case 'launch'; Check ($r.ok -and $r.launched -and -not $r.closed -and $script:StartCalls -eq 1) 'approved absence launch failed'; $r=Run-Case 'relaunch'; Check (-not $r.ok -and $script:CloseCalls -eq 0) 'approval replay accepted'; $count++
   Reset-Case; Write-Approval; $script:Record.expiresAt=[datetime]::UtcNow.AddSeconds(-1).ToString('o'); [IO.File]::WriteAllText($script:Approval,($script:Record|ConvertTo-Json -Depth 8)); $r=Run-Case; Check (-not $r.ok -and $script:CloseCalls -eq 0) 'expired approval closed'; $count++
   Reset-Case; Write-Approval; [IO.File]::WriteAllText($project,'{}'); $r=Run-Case; Check (-not $r.ok -and $script:CloseCalls -eq 0) 'missing Python prerequisite closed'; [IO.File]::WriteAllText($project,$projectJson); $count++
-  Reset-Case; Write-Approval; $script:StartFailure=$true; $r=Run-Case; Check (-not $r.ok -and $r.uncertain -and $script:StartCalls -eq 1 -and $script:CloseCalls -eq 1) 'start uncertainty retried or claimed success'; $count++
+  Reset-Case; Write-Approval; $script:StartFailure=$true; $r=Run-Case; Check (-not $r.ok -and $r.uncertain -and $script:StartCalls -eq 1 -and $script:CloseCalls -eq 1 -and $script:IniDisposition -eq 'rollback' -and $r.projectStartup.status -eq 'restored') 'start uncertainty retried, claimed success or left startup preferences patched'; $count++
   Reset-Case; Write-Approval 'close'; $r=Run-Case 'close'; Check ($r.ok -and $r.closed -and -not $r.launched -and $script:CloseCalls -eq 1) 'normal close success invalid'; $script:Processes=@($script:Record.expectedProcess); $r=Run-Case 'close'; Check (-not $r.ok -and $script:CloseCalls -eq 1 -and $r.error -match 'consumed') 'same approval replay was not refused'; $count++
   Reset-Case; Write-Approval; $script:Record.expectedProcess.startTimeUtcTicks=777; [IO.File]::WriteAllText($script:Approval,($script:Record|ConvertTo-Json -Depth 8)); $r=Run-Case; Check (-not $r.ok -and $script:CloseCalls -eq 0) 'numeric ticks were accepted'; $count++
   Reset-Case; Write-Approval; $script:Record.expectedProcess.pid='77'; [IO.File]::WriteAllText($script:Approval,($script:Record|ConvertTo-Json -Depth 8)); $r=Run-Case; Check (-not $r.ok -and $script:CloseCalls -eq 0) 'string PID was accepted'; $count++
@@ -148,7 +162,7 @@ try {
   $env:UEFN_LIFECYCLE_JOURNAL_DIR=Join-Path $script:Fixture 'journal'
   Reset-Case; $r=Run-NoApproval; Check ($r.ok -and $r.closed -and $r.launched -and $script:CloseCalls -eq 1 -and $script:StartCalls -eq 1) "no-approval relaunch failed: $($r|ConvertTo-Json -Compress)"; Check (@(Get-ChildItem -LiteralPath $env:UEFN_LIFECYCLE_JOURNAL_DIR -Filter '*.result.json').Count -ge 1) 'no-approval outcome journal missing'; $count++
   Reset-Case; $script:Processes=@(); $r=Run-NoApproval 'launch'; Check ($r.ok -and $r.launched -and $script:StartCalls -eq 1) 'no-approval launch failed'; $count++
-  Reset-Case; $r=Run-NoApproval; Check ($r.ok -and $r.closed -and $script:IniCalls -eq 1 -and $r.projectStartup.backupPath -eq 'fixture.ini.bak' -and $r.launchedIntegrityLevel -eq 0x2000) 'relaunch did not merge startup preferences after exit and report verified editor integrity'; $count++
+  Reset-Case; $r=Run-NoApproval; Check ($r.ok -and $r.closed -and $script:IniCalls -eq 1 -and $script:IniDisposition -eq 'verified' -and $r.projectStartup.status -eq 'verified' -and $null -eq $r.projectStartup.backupPath -and $r.launchedIntegrityLevel -eq 0x2000) 'relaunch did not clean the startup backup after verifying editor integrity'; $count++
   Reset-Case; $r=Run-NoApproval 'close'; Check ($r.ok -and $script:IniCalls -eq 0) 'close wrote startup preferences'; $count++
   Reset-Case; $r=Run-NoApproval 'launch'; Check ($r.ok -and $r.alreadyOpen -and $script:IniCalls -eq 0) 'already-open observation wrote startup preferences'; $count++
   Reset-Case; $script:IniFailure=$true; $r=Run-NoApproval; Check (-not $r.ok -and $r.closed -and $script:StartCalls -eq 0 -and $r.error -match 'startup INI write failed') 'INI failure allowed an editor launch'; $count++
@@ -175,7 +189,8 @@ try {
   $r=Run-NoApproval 'close' -Force; Check ($r.ok -and $r.closed -and $r.forceKilled -and $script:StopCalls -eq 1 -and @($script:Processes).Count -eq 1 -and $script:Processes[0].pid -eq 67) "force close with a crash reporter did not kill only the editor: $($r|ConvertTo-Json -Compress -Depth 5)"; $count++
   function Stop-Process { param([int]$Id,[switch]$Force,$ErrorAction) $script:StopCalls++; $script:Processes=@() }
   $other=@{pid=68;startTimeUtcTicks='668';exe=$editor;sessionId=4;commandLine=('"'+$editor+'" "C:\Other\Other.uefnproject"');name='UnrealEditorFortnite-Win64-Shipping'}
-  Reset-Case; $script:IniRace=$true; $r=Run-NoApproval; Check (-not $r.ok -and $r.closed -and $script:IniCalls -eq 1 -and $script:StartCalls -eq 0) 'a foreign editor that appeared during the INI write was overlapped'; $count++
+  Reset-Case; $script:IniRace=$true; $r=Run-NoApproval; Check (-not $r.ok -and $r.closed -and $script:IniCalls -eq 1 -and $script:StartCalls -eq 0 -and $r.projectStartup.status -eq 'restored') 'a foreign editor overlapped the launch or prevented a safe INI rollback'; $count++
+  Reset-Case; $script:IniRace=$true; $script:RollbackFailure=$true; $r=Run-NoApproval; Check (-not $r.ok -and $r.uncertain -and $r.projectStartup.status -eq 'rollback_failed' -and $r.projectStartup.backupPath -eq 'fixture.ini.bak' -and $r.error -match 'custody' -and $r.error -match 'rollback') 'rollback failure lost the original launch error or recovery backup'; $count++
   Reset-Case; $script:Processes=@($other); $r=Run-NoApproval 'close' -Force; Check (-not $r.ok -and $script:CloseCalls -eq 0) 'force closed an editor of a different project'; $count++
   Reset-Case; $script:Processes=@($lost,$other); $r=Run-NoApproval 'close' -Force; Check (-not $r.ok -and $script:CloseCalls -eq 0) 'force closed one of two editors'; $count++
   $lostOtherSession=@{pid=69;startTimeUtcTicks='669';exe=$editor;sessionId=5;commandLine=('"'+$editor+'"');name='UnrealEditorFortnite-Win64-Shipping'}
@@ -206,7 +221,7 @@ try {
   Reset-Case; Write-Approval; $script:RelayReady=$false; $r=Run-Case -PythonReadinessOnly; Check ($r.ok -and $script:EnableCalls -eq 1 -and $script:ReadinessOnlyReceived -eq $true -and $script:RelayCalls -eq 2) 'readiness-only switch was lost or relay proof skipped'; $count++
   Reset-Case; Write-Approval; $script:RelayReady=$false; $r=Run-Case; Check ($r.ok -and $script:ReadinessOnlyReceived -eq $false) 'default enable mode changed'; $count++
   Reset-Case; Write-Approval; $script:RelayReady=$false; $script:NoRelayAfterReadiness=$true; $r=Run-Case -PythonReadinessOnly; Check (-not $r.ok -and $script:EnableCalls -eq 1 -and $script:RelayCalls -eq 1) 'readiness-only helper success bypassed functional relay proof or retried'; $count++
-  Reset-Case; Write-Approval; $script:RelayReady=$false; $script:EnableFailure=$true; $r=Run-Case; Check (-not $r.ok -and $r.uncertain -and $script:EnableCalls -eq 1 -and $script:RelayCalls -eq 1) 'enable uncertainty retried or bypassed functional readiness'; $count++
+  Reset-Case; Write-Approval; $script:RelayReady=$false; $script:EnableFailure=$true; $r=Run-Case; Check (-not $r.ok -and $r.uncertain -and $script:EnableCalls -eq 1 -and $script:RelayCalls -eq 1 -and $r.projectStartup.status -eq 'restored') 'enable uncertainty retried, bypassed functional readiness or left the INI changed'; $count++
   Reset-Case; Write-Approval; $script:Record.expiresAt=[datetime]::UtcNow.AddMilliseconds(500).ToString('o'); [IO.File]::WriteAllText($script:Approval,($script:Record|ConvertTo-Json -Depth 8)); $script:CloseDelay=700; $r=Run-Case; Check (-not $r.ok -and $r.closed -and $script:StartCalls -eq 0 -and $r.error -match 'expired') 'approval expiry during close still launched'; $count++
   Reset-Case; Write-Approval; $r=Run-Case; $journal=Join-Path $script:Fixture ($script:Record.approvalId+'.result.json'); Check (Test-Path -LiteralPath $journal) 'durable outcome journal missing'; $saved=Get-Content -LiteralPath $journal -Raw|ConvertFrom-Json; Check ($saved.result.ok -and $saved.result.operationId -ceq $r.operationId -and $saved.result.pid -eq 88) 'outcome journal did not retain exact result'; $launchRecord=Get-Content -LiteralPath (Join-Path $script:Fixture ($script:Record.approvalId+'.launched')) -Raw|ConvertFrom-Json; Check ($launchRecord.operationId -ceq $r.operationId -and $launchRecord.process.pid -eq 88 -and $launchRecord.process.startTimeUtcTicks -ceq '888') 'immutable launched process receipt missing'; $count++
   Reset-Case; Write-Approval; [IO.File]::WriteAllText((Join-Path $script:Fixture ($script:Record.approvalId+'.result.json')),'existing receipt must survive'); $r=Run-Case; Check (-not $r.ok -and $r.uncertain -and $r.error -match 'journal') 'journal failure claimed success'; $count++

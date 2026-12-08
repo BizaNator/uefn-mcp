@@ -52,18 +52,27 @@ under `%LOCALAPPDATA%\UnrealEditorFortnite\Saved\Config\WindowsEditor`. It sets
 `ValkyrieLoadAtStartupMostRecentProject=LastProject` and the requested
 `LastProjectFileName` in `[/Script/ValkyrieEditor.ValkyrieEditorConfig]`.
 It also sets `bStartupWithLastProject=True` and the startup mode in
-`[EditorStartup]`. An edited existing INI gets an
-exact backup at `.bak-<operationId>`, recorded in the result's `projectStartup`.
-UEFN can rewrite this file at exit, so the patch runs after shutdown and before
-the direct launch with `-ValkyrieProject`. The exact project's relay and owned
-Verse listener must respond before `projectOpenVerified` is true. For native
+`[EditorStartup]`. The helper backs up an existing INI at `.bak-<operationId>`
+before editing. UEFN can rewrite this file at exit, so the patch runs after
+shutdown and before the direct launch with `-ValkyrieProject`. The exact
+project's relay and owned Verse listener must respond before
+`projectOpenVerified` is true. For native
 verification, check the fresh UEFN log for the requested `Opening project` path
 and completion of `OpenProject_FinalizeAndLoadMap`.
 
+The helper removes its backup after a verified launch. If launch or readiness
+is unsuccessful or uncertain, the helper restores the previous startup settings
+and removes the consumed backup. It removes an INI it created when it can
+confirm the file is still the one it wrote. Rollback preserves unrelated edits.
+If a startup setting changed again, `projectStartup` reports `rollback_failed`
+and keeps any existing backup for recovery.
+
 The helper reads the editor's Windows token for its exact owner, session and
 integrity level. If a medium controller encounters a higher-integrity editor,
-run the relaunch from an elevated controller for the same signed-in user in the
-same desktop session. The controller applies the usual close safeguards, then
+run the helper from an elevated shell for the same signed-in user in the active
+desktop session. SSH and Session 0 use `useScheduledTask=true`, which dispatches
+a `/RL LIMITED` task. Elevated-editor recovery requires the interactive shell.
+The controller applies the usual close safeguards, then
 launches with that user's medium-integrity desktop token. It verifies the new
 process token before editor automation. Use `existingIntegrityLevel` and
 `launchedIntegrityLevel` in the result when checking the replacement.
@@ -88,7 +97,7 @@ client's existing guarded call with the live tool's arguments:
 ```
 
 Confirm session progress with `GetSessionStatus`, `GetGameState`, or the fresh
-UEFN log. DEV-EROS called `StartSession` through the Python relay on 44.00 and
+UEFN log. A native 44.00 run called `StartSession` through the Python relay and
 observed a connected beacon, content distribution and `PreGame`. The session
 later disconnected without a Fortnite client. The editor and server still
 have to be running. The existing `session_control` hotkey route needs keyboard

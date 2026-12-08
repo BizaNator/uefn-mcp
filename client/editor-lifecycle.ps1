@@ -333,8 +333,16 @@ function Set-LifecycleProjectStartup($Project,$Profile,$Config,[string]$Operatio
   $output=& $Config.node $Config.startupHelper $Profile.localAppData $Project.file $OperationId
   if ($LASTEXITCODE -ne 0) { throw 'Could not prepare the desktop user startup INI; no editor was launched' }
   $receipt=$output | ConvertFrom-Json -ErrorAction Stop
-  if (-not $receipt.iniPath -or -not ($receipt.changed -is [bool])) { throw 'Editor startup INI helper result is invalid' }
+  if (-not $receipt.iniPath -or -not ($receipt.changed -is [bool]) -or ($receipt.changed -and $receipt.previousSha256 -cnotmatch '^(absent|[0-9a-f]{64})$')) { throw 'Editor startup INI helper result is invalid' }
   return $receipt
+}
+function Complete-LifecycleProjectStartup($Project,$Profile,$Config,[string]$OperationId,$Receipt,[string]$Disposition) {
+  $output=& $Config.node $Config.startupHelper $Profile.localAppData $Project.file $OperationId $Disposition $Receipt.previousSha256
+  if ($LASTEXITCODE -ne 0) { throw 'Editor startup INI disposition failed; inspect the startup receipt and any retained backup' }
+  $resolved=$output | ConvertFrom-Json -ErrorAction Stop
+  $expected=if ($Disposition -ceq 'verified') { 'verified' } else { 'restored' }
+  if ($resolved.status -cne $expected -or $null -ne $resolved.backupPath) { throw 'Editor startup INI disposition result is invalid' }
+  return $resolved
 }
 function Start-LifecycleProcess($Project,[string]$EditorExe,$Profile) {
   # No universal UEFN Python launch flag is verified. Project flag/init are mandatory;
@@ -584,6 +592,19 @@ function Invoke-EditorLifecycle {
     $result.uncertain=$effectAttempted
     if ($effectAttempted) { $result.status='outcome_unknown_do_not_retry' }
   } finally {
+    if ($result.projectStartup -and $result.projectStartup.changed) {
+      $startup=$result.projectStartup
+      $disposition=if ($result.ok -and $result.projectOpenVerified) { 'verified' } else { 'rollback' }
+      try {
+        $resolved=Complete-LifecycleProjectStartup $project $launchProfile $enableConfig $OperationId $startup $disposition
+        $result.projectStartup=[pscustomobject]@{iniPath=$startup.iniPath;changed=$true;backupPath=$resolved.backupPath;status=$resolved.status}
+      } catch {
+        $status=if ($disposition -ceq 'verified') { 'cleanup_failed' } else { 'rollback_failed' }
+        $detail=$_.Exception.Message
+        $result.projectStartup=[pscustomobject]@{iniPath=$startup.iniPath;changed=$true;backupPath=$startup.backupPath;status=$status;error=$detail}
+        if ($disposition -ceq 'rollback') { $result.error+=' Startup INI rollback could not be confirmed: '+$detail }
+      }
+    }
     try { Exit-LifecycleMutex $mutex } catch { $result.ok=$false; $result.uncertain=$true; $result.status='outcome_unknown_do_not_retry'; $result.error='Lifecycle mutex release failed: '+$_.Exception.Message }
     if ($intentAttempted) {
       try { Write-LifecycleOutcomeJournal $approval $result }
