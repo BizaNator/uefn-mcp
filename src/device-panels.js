@@ -23,6 +23,7 @@ import { runEditorPython } from './editor-python-client.js';
 import { callBridge } from './cu-bridge-client.js';
 import { loadNasConfig, nasOptional } from './nas.js';
 import { CONFIG } from './config.js';
+import { SAFE_ACTORS_PY } from './safe-actors.js';
 
 const STAGE = process.env.DEVICE_PANEL_STAGE || join(CONFIG.stageRoot, 'device-panels');
 
@@ -84,11 +85,14 @@ function buildDeleteByPath({ path }) {
   const p = JSON.stringify(path);
   return `
 import unreal
+${SAFE_ACTORS_PY}
 EAS = unreal.get_editor_subsystem(unreal.EditorActorSubsystem)
-_target = None
-for _a in EAS.get_all_level_actors():
-    if _a.get_path_name() == ${p}:
-        _target = _a; break
+# Resolve by object path: no whole-level enumeration (UEFN 44.00 crash, FORT-1209377).
+_target = _uefn_find_actor_by_path(${p})
+if _target is None:
+    for _a in _uefn_level_actors():
+        if _a.get_path_name() == ${p}:
+            _target = _a; break
 RESULT = {"deleted": bool(EAS.destroy_actor(_target)) if _target else False}
 `;
 }
