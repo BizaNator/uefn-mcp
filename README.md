@@ -152,6 +152,7 @@ Computer-Use (`cu_*`) stays **CLIENT-only** — hosted MCP cannot drive a Window
 | `skills/uefn-character-import` | HOSTED stub | `uefn-character-import` (humanoid NPC import: skeleton, scale, facing, character blueprint, NPC definition; aliases `character-import`, `custom-npc`, `npc-import`; playbook only; child of `uefn-characters`) |
 | `skills/blender-to-uefn` | HOSTED stub | `blender-to-uefn` (Blender mesh delivery: units, axes, FBX, UVs, collision, readback; aliases `blender`, `fbx-import`, `uefn-blender`; playbook only; child of `uefn-characters`). Local headless Blender files in `scripts/`, `data/`, and `examples/` (not MCP tools). Child: `blender-character-interchange` |
 | `skills/blender-character-interchange` | HOSTED stub | `blender-character-interchange` (Fortnite skeleton choice, coordinate frames, sampled actions, ARKit morph mapping; playbook only; child of `blender-to-uefn`; `data/device-rest-cm.csv`, `data/arkit-map.csv`) |
+| `skills/uefn-canvas` | HOSTED stub | UEFN Canvas cards, generated props, and custom outfits. `get_skill('uefn-canvas')` |
 | `skills/uefn-character-animation` | HOSTED stub | `uefn-character-animation` (character clips, retarget, playback, cloth follow; aliases `character-animation`, `character-clips`, `retarget-animation`; playbook only; child of `uefn-characters`) |
 | `skills/uefn-stylized-characters` | HOSTED stub | `uefn-stylized-characters` (stylized, cartoon, and toon looks that stay cheap; aliases `stylized-characters`, `cartoon-characters`, `toon-characters`; playbook only; child of `uefn-characters`) |
 | `skills/uefn-modular-characters` | HOSTED stub | `uefn-modular-characters` (swappable body, head, garment, and accessory parts; aliases `modular-characters`, `character-parts`; playbook only; child of `uefn-characters`). MutableLabTools is stock Unreal Editor only, not UEFN; bake output is migrated into UEFN |
@@ -165,6 +166,7 @@ Computer-Use (`cu_*`) stays **CLIENT-only** — hosted MCP cannot drive a Window
 | `skills/uefn-ai-generated-heads` | HOSTED stub | `uefn-ai-generated-heads` (AI image-to-3D heads for fictional characters; aliases `ai-heads`, `generated-heads`; playbook only). No CLIENT tool |
 | `skills/uefn-in-island-transactions` | HOSTED stub | `uefn-in-island-transactions` (sell for V-Bucks / offer lifecycle; hosted aliases island-purchases, offer-validation, vbucks; playbook only; child of `UI`). Alias `in-island-transactions` (FORT-1181959) stays `uefn-epic-update-troubleshooting` |
 | `skills/uefn-creator-publishing` | HOSTED stub | `uefn-creator-publishing` (publish this island; hosted aliases creator-portal, publish-island, iarc; playbook only; child of `uefn-production-workflow`). Child: `uefn-upload-moderation-gate`. UEFN 43.11: "Experimental editor setting(s)" can block publish when every Experimental Access option is off. Warning only. Leave those options unchanged |
+| `skills/uefn-island-metrics` | HOSTED stub | Diagnose an island's weakest metric. `get_skill('uefn-island-metrics')` |
 | `skills/uefn-upload-moderation-gate` | HOSTED stub | `uefn-upload-moderation-gate` (pointer; CLIENT `moderation_gate` stays here). Standalone hosted skill, child of `uefn-creator-publishing`; aliases `moderation-gate`, `moderation_gate`, `moderation-gate-log-scan`. The agent syncs the sanctions page in the browser |
 | `skills/uefn-asset-org` | HOSTED stub | `uefn-asset-org` |
 | `skills/uefn-materials` | HOSTED stub | `uefn-materials` |
@@ -695,6 +697,7 @@ uefn-mcp/
     uefn-character-import/    # hosted stub — get_skill('uefn-character-import'); child of uefn-characters
     blender-to-uefn/          # hosted stub — get_skill('blender-to-uefn'); child of uefn-characters; local scripts/, data/, examples/
     blender-character-interchange/ # hosted stub — get_skill('blender-character-interchange'); child of blender-to-uefn
+    uefn-canvas/             # hosted stub — get_skill('uefn-canvas')
     uefn-character-animation/ # hosted stub — get_skill('uefn-character-animation'); child of uefn-characters
     uefn-stylized-characters/ # hosted stub — get_skill('uefn-stylized-characters'); child of uefn-characters
     uefn-modular-characters/  # hosted stub — get_skill('uefn-modular-characters'); child of uefn-characters; MutableLabTools is stock Unreal Editor only
@@ -708,6 +711,7 @@ uefn-mcp/
     uefn-ai-generated-heads/  # hosted stub — get_skill('uefn-ai-generated-heads'); aliases ai-heads, generated-heads
     uefn-in-island-transactions/  # hosted stub — get_skill('uefn-in-island-transactions'); child of UI
     uefn-creator-publishing/  # hosted stub — get_skill('uefn-creator-publishing'); child of uefn-production-workflow; child skill uefn-upload-moderation-gate; 43.11 Experimental editor setting(s) false positive
+    uefn-island-metrics/     # hosted stub — get_skill('uefn-island-metrics')
     uefn-upload-moderation-gate/ # hosted stub — get_skill('uefn-upload-moderation-gate'); standalone; child of uefn-creator-publishing; aliases moderation-gate, moderation_gate, moderation-gate-log-scan
     uefn-asset-org/           # hosted stub — get_skill('uefn-asset-org')
     uefn-materials/           # hosted stub — get_skill('uefn-materials')
