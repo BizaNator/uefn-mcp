@@ -6,6 +6,16 @@ function Check($Condition, $Message) {
   if (-not $Condition) { throw $Message }
 }
 
+$cableName = 'CABLE Input (VB-Audio Virtual Cable)'
+$render = [pscustomobject]@{ Name = $cableName; Id = 'render-a' }
+$replacement = [pscustomobject]@{ Name = $cableName; Id = 'render-b' }
+$duplicate = [pscustomobject]@{ Name = $cableName.ToLowerInvariant(); Id = 'render-c' }
+Check ((Select-Device @($render) $cableName 'render-a').Id -ceq 'render-a') 'pinned render endpoint did not resolve'
+Check ($null -eq (Select-Device @($replacement) $cableName 'render-a')) 'render endpoint changed at the final lookup'
+Check ($null -eq (Select-Device @($render, $duplicate) $cableName 'render-a')) 'ambiguous render name passed final lookup'
+Check ($null -eq (Select-Device @($duplicate) $cableName 'render-c')) 'case-folded render name passed final lookup'
+Check ((Select-Device @($duplicate) $cableName).Id -ceq 'render-c') 'ordinary playback lost case-folded lookup'
+
 $started = '2026-12-06T23:00:00.000Z'
 $ended = '2026-12-06T23:00:01.960Z'
 

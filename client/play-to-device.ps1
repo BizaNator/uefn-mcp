@@ -14,6 +14,7 @@ param(
   [ValidateSet('List', 'Play')]
   [string]$Action,
   [string]$Device = '',
+  [string]$ExpectedDeviceId = '',
   [string]$WavPath = '',
   [int]$MaxMs = 30000,
   [switch]$Wait
@@ -104,7 +105,7 @@ function Json-Names($Devices) {
   return '[' + [string]::Join(',', $parts.ToArray()) + ']'
 }
 
-function Select-Device($Devices, [string]$Wanted) {
+function Select-Device($Devices, [string]$Wanted, [string]$EndpointId = '') {
   $exact = @()
   $folded = @()
   $needle = $Wanted.ToLowerInvariant()
@@ -113,6 +114,11 @@ function Select-Device($Devices, [string]$Wanted) {
     $name = [string]$item.Name
     if ($name -eq $Wanted) { $exact += $item }
     if ($name.ToLowerInvariant() -eq $needle) { $folded += $item }
+  }
+  if ($EndpointId) {
+    if ($folded.Count -eq 1 -and ([string]$folded[0].Name -ceq $Wanted) -and
+        ([string]$folded[0].Id -ceq $EndpointId)) { return $folded[0] }
+    return $null
   }
   if ($exact.Count -eq 1) { return $exact[0] }
   if ($exact.Count -eq 0 -and $folded.Count -eq 1) { return $folded[0] }
@@ -291,7 +297,7 @@ try {
   } else {
     $wanted = $Device.Trim()
     $chosen = $null
-    if ($wanted) { $chosen = Select-Device $render $wanted }
+    if ($wanted) { $chosen = Select-Device $render $wanted $ExpectedDeviceId }
     if (-not $chosen) {
       Write-Json ('{"ok":false,"played":false,"code":"device_not_found","error":"No playback device matched the requested name.","devices":{"playback":' + (Json-Names $render) + ',"capture":' + (Json-Names $capture) + '}}')
       $reported = $true
@@ -310,7 +316,7 @@ try {
       $player.Source = [Windows.Media.Core.MediaSource]::CreateFromStorageFile($file)
       $script:PlaybackWatch = @{ Failure = $null; Ended = $false }
       try {
-        $player.add_MediaFailed({
+        $null = $player.add_MediaFailed({
           param($Sender, $EventArgs)
           $message = 'Playback failed.'
           try {
@@ -320,7 +326,7 @@ try {
         })
       } catch {}
       try {
-        $player.add_MediaEnded({ $script:PlaybackWatch.Ended = $true })
+        $null = $player.add_MediaEnded({ $script:PlaybackWatch.Ended = $true })
       } catch {}
       $player.Play()
 

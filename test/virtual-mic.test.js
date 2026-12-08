@@ -1,8 +1,10 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
 import { mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { PassThrough } from 'node:stream';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { lintPs1Source } from '../scripts/check-ps1-parse.mjs';
@@ -13,6 +15,7 @@ import {
   applyGainPcm16,
   assertHostedClipUrl,
   buildDeviceScriptArgs,
+  createLineReader,
   createPlaySlot,
   encodePcm16Wav,
   listAudioDevices,
@@ -77,6 +80,25 @@ function harness(play) {
 }
 
 describe('virtual mic playback', () => {
+  it('distinguishes closed stdout from the deadline and accepts final JSON without a newline', async () => {
+    function reader() {
+      const child = new EventEmitter();
+      child.stdout = new PassThrough();
+      return { stdout: child.stdout, input: createLineReader(child) };
+    }
+    const closed = reader();
+    const pending = closed.input.next(100);
+    closed.stdout.end();
+    await assert.rejects(pending, /closed before sending a result/);
+    const quiet = reader();
+    await assert.rejects(quiet.input.next(5), /timed out waiting for a result/);
+    quiet.stdout.end();
+    const complete = reader();
+    const finalLine = complete.input.next(100);
+    complete.stdout.end('{"ok":false,"code":"playback_failed"}');
+    assert.equal(await finalLine, '{"ok":false,"code":"playback_failed"}');
+  });
+
   it('parses 16-bit PCM wavs, including a chunk before data', () => {
     const samples = new Int16Array([1000, -2000, 3000, -4000]);
     const encoded = wav(samples);
@@ -536,6 +558,8 @@ describe('virtual mic playback', () => {
     assert.match(script, /AudioDevice/);
     assert.match(script, /Resolve-PlaybackWait/);
     assert.match(script, /\$outcome = Wait-Playback/);
+    assert.match(script, /\$null = \$player\.add_MediaFailed\(/);
+    assert.match(script, /\$null = \$player\.add_MediaEnded\(/);
     assert.match(script, /Format-PlaybackJson \$outcome/);
     assert.match(script, /PositionTicks -gt \$lastTicks/);
     assert.match(script, /playback_stalled/);
@@ -574,7 +598,7 @@ describe('virtual mic playback', () => {
     assert.ok(server._registeredTools.play_clip_to_virtual_mic);
     const enabled = enableToolsetOnServer(server, 'playtest');
     assert.equal(enabled.ok, true);
-    assert.deepEqual(enabled.missing, ['record_playtest_clip', 'share_playtest_clip', 'check_clip']);
+    assert.deepEqual(enabled.missing, ['record_playtest_clip', 'share_playtest_clip', 'check_clip', 'check_virtual_mic_loopback']);
     assert.ok(enabled.newly_enabled.includes('list_audio_devices'));
     assert.ok(enabled.newly_enabled.includes('play_clip_to_virtual_mic'));
     const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();

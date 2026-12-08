@@ -209,13 +209,17 @@ export function normalizeTimestamp(value) {
   return new Date(ms).toISOString();
 }
 
-export function matchPlaybackDevice(wanted, devices) {
+export function matchPlaybackDevice(wanted, devices, expectedDeviceId) {
   const name = String(wanted || '').trim();
   const playback = devices?.playback || [];
   const exact = playback.filter((device) => device.name === name);
-  if (exact.length === 1) return { ok: true, device: exact[0] };
   const folded = name.toLowerCase();
   const ci = playback.filter((device) => String(device.name).toLowerCase() === folded);
+  if (expectedDeviceId !== undefined) {
+    return ci.length === 1 && exact.length === 1 && exact[0].id === expectedDeviceId ?
+      { ok: true, device: exact[0] } : { ok: false };
+  }
+  if (exact.length === 1) return { ok: true, device: exact[0] };
   if (exact.length === 0 && ci.length === 1) return { ok: true, device: ci[0] };
   return { ok: false };
 }
@@ -237,13 +241,18 @@ function deviceNames(devices) {
   };
 }
 
-export function buildDeviceScriptArgs({ scriptPath, action, device, wavPath, maxMs, wait } = {}) {
+export function buildDeviceScriptArgs({ scriptPath, action, device, wavPath, maxMs, wait, expectedDeviceId } = {}) {
   if (action !== 'List' && action !== 'Play') throw new Error('audio action must be List or Play');
   if (!scriptPath) throw new Error('scriptPath is required');
   const args = ['-NoProfile', '-NonInteractive', '-STA', '-ExecutionPolicy', 'Bypass', '-File', scriptPath, '-Action', action];
   if (action === 'Play') {
     if (!device || !wavPath) throw new Error('Play requires a device and a wav path');
     args.push('-Device', device, '-WavPath', wavPath);
+    if (expectedDeviceId !== undefined) {
+      if (typeof expectedDeviceId !== 'string' || !expectedDeviceId || expectedDeviceId.length > 1024 ||
+          /^-|[\r\n\0]/.test(expectedDeviceId)) throw new Error('Invalid playback device ID.');
+      args.push('-ExpectedDeviceId', expectedDeviceId);
+    }
     if (maxMs != null) args.push('-MaxMs', String(maxMs));
     if (wait) args.push('-Wait');
   }
@@ -431,7 +440,7 @@ async function preparePlaybackWav(source, gainDb) {
   };
 }
 
-function createLineReader(child) {
+export function createLineReader(child) {
   const chunks = [];
   let emitted = 0;
   const lines = [];
@@ -440,6 +449,10 @@ function createLineReader(child) {
   const push = (line) => {
     if (waiting.length) waiting.shift().resolve(line);
     else lines.push(line);
+  };
+  const finish = (error) => {
+    failed = error;
+    while (waiting.length) waiting.shift().reject(error);
   };
   const pump = () => {
     const text = decodePowerShellOutput(Buffer.concat(chunks)).replace(/\r/g, '');
@@ -462,23 +475,24 @@ function createLineReader(child) {
     const text = decodePowerShellOutput(Buffer.concat(chunks)).replace(/\r/g, '');
     const tail = text.slice(emitted).trim();
     if (tail) push(tail);
+    finish(new Error('audio device script closed before sending a result'));
   });
-  child.on('error', (err) => {
-    failed = err;
-    while (waiting.length) waiting.shift().reject(err);
-  });
+  child.on('error', finish);
   return {
     next(timeoutMs) {
       if (failed && !lines.length) return Promise.reject(failed);
       if (lines.length) return Promise.resolve(lines.shift());
       return new Promise((resolveNext, rejectNext) => {
         const timer = setTimeout(() => {
-          rejectNext(new Error('audio device script produced no result'));
+          const position = waiting.indexOf(waiter);
+          if (position >= 0) waiting.splice(position, 1);
+          rejectNext(new Error('audio device script timed out waiting for a result'));
         }, timeoutMs);
-        waiting.push({
+        const waiter = {
           resolve: (line) => { clearTimeout(timer); resolveNext(line); },
           reject: (err) => { clearTimeout(timer); rejectNext(err); },
-        });
+        };
+        waiting.push(waiter);
       });
     },
   };
@@ -517,9 +531,9 @@ function runToEnd(args, timeoutMs) {
   });
 }
 
-async function listDevicesWithScript() {
+async function listDevicesWithScript(timeoutMs = 30_000) {
   if (!existsSync(SCRIPT)) throw new Error('audio device script is not installed');
-  const result = await runToEnd(buildDeviceScriptArgs({ scriptPath: SCRIPT, action: 'List' }), 30_000);
+  const result = await runToEnd(buildDeviceScriptArgs({ scriptPath: SCRIPT, action: 'List' }), timeoutMs);
   const parsed = parseScriptResult(result.stdout);
   if (!parsed?.ok) {
     throw new Error(redactSecrets(parsed?.error || result.stderr || 'device list failed'));
@@ -527,9 +541,9 @@ async function listDevicesWithScript() {
   return parsed;
 }
 
-function playWithScript({ device, path, wait, maxMs }) {
+function playWithScript({ device, path, wait, maxMs, expectedDeviceId, reportTimeoutMs }) {
   if (!existsSync(SCRIPT)) return Promise.reject(new Error('audio device script is not installed'));
-  const args = buildDeviceScriptArgs({ scriptPath: SCRIPT, action: 'Play', device, wavPath: path, maxMs, wait });
+  const args = buildDeviceScriptArgs({ scriptPath: SCRIPT, action: 'Play', device, wavPath: path, maxMs, wait, expectedDeviceId });
   const exe = powershellExe();
   return new Promise((resolvePlay, rejectPlay) => {
     let child;
@@ -543,7 +557,7 @@ function playWithScript({ device, path, wait, maxMs }) {
     let stderr = '';
     let settled = false;
     let closed = null;
-    const budget = Math.min(200_000, Math.max(5_000, Number(maxMs) || 30_000));
+    const budget = Math.min(200_000, Math.max(5_000, Number(reportTimeoutMs ?? maxMs) || 30_000));
     const timer = setTimeout(() => {
       try { child.kill(); } catch { /* already gone */ }
       if (!settled) {
@@ -592,20 +606,20 @@ function playWithScript({ device, path, wait, maxMs }) {
   });
 }
 
-function defaultAudio() {
+function defaultAudio({ deviceListTimeoutMs } = {}) {
   return {
     platform: process.platform,
-    listDevices: listDevicesWithScript,
+    listDevices: () => listDevicesWithScript(deviceListTimeoutMs),
     play: playWithScript,
   };
 }
 
 export async function listAudioDevices(deps = {}) {
-  const audio = deps.audio || defaultAudio();
+  const audio = deps.audio || defaultAudio(deps);
   if (audio.platform !== 'win32') return failure({ code: 'unsupported_platform', error: unsupported(audio.platform) });
   try {
     const devices = normalizeDevices(await audio.listDevices());
-    return { ok: true, playback: deviceNames(devices).playback, capture: deviceNames(devices).capture, notice: PARTY_NOTICE };
+    return { ok: true, ...deviceNames(devices), notice: PARTY_NOTICE, ...(deps.includeDeviceIds ? { devices } : {}) };
   } catch (err) {
     return failure({ code: 'device_list_failed', error: redactSecrets(err?.message || 'device list failed') });
   }
@@ -614,7 +628,7 @@ export async function listAudioDevices(deps = {}) {
 export async function playClipToVirtualMic(args = {}, deps = {}) {
   const validation = validatePlayArgs(args);
   if (!validation.ok) return validation;
-  const audio = deps.audio || defaultAudio();
+  const audio = deps.audio || defaultAudio(deps);
   if (audio.platform !== 'win32') return failure({ code: 'unsupported_platform', error: unsupported(audio.platform) });
   let devices;
   try {
@@ -622,7 +636,7 @@ export async function playClipToVirtualMic(args = {}, deps = {}) {
   } catch (err) {
     return failure({ code: 'device_list_failed', error: redactSecrets(err?.message || 'device list failed') });
   }
-  const match = matchPlaybackDevice(validation.device, devices);
+  const match = matchPlaybackDevice(validation.device, devices, deps.expectedDeviceId);
   if (!match.ok) {
     return failure({
       code: 'device_not_found',
@@ -652,12 +666,18 @@ export async function playClipToVirtualMic(args = {}, deps = {}) {
     const prepared = await preparePlaybackWav(source, validation.gainDb);
     if (!prepared.ok) return prepared;
     if (prepared.cleanup) cleanups.push(prepared.cleanup);
+    if (deps.beforePlayback) {
+      const readiness = await deps.beforePlayback();
+      if (!readiness.ok) return failure(readiness);
+    }
     const session = await audio.play({
       device: match.device.name,
       deviceId: match.device.id,
+      ...(deps.expectedDeviceId !== undefined ? { expectedDeviceId: deps.expectedDeviceId } : {}),
+      ...(deps.playbackReportTimeoutMs !== undefined ? { reportTimeoutMs: deps.playbackReportTimeoutMs } : {}),
       path: prepared.path,
       wait: validation.wait,
-      maxMs: Math.min(200_000, prepared.durationMs + 20_000),
+      maxMs: Math.min(deps.maxPlaybackMs ?? 200_000, prepared.durationMs + 20_000),
     });
     const started_at = normalizeTimestamp(session?.started_at);
     if (!started_at) {
