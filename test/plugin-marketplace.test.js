@@ -47,6 +47,7 @@ export const COPIED_SKILLS = [
   'uefn-character-import/SKILL.md',
   'blender-to-uefn/SKILL.md',
   'blender-character-interchange/SKILL.md',
+  'uefn-canvas/SKILL.md',
   'uefn-character-animation/SKILL.md',
   'uefn-stylized-characters/SKILL.md',
   'uefn-modular-characters/SKILL.md',
@@ -76,6 +77,7 @@ export const COPIED_SKILLS = [
   'uefn-progression-quests/SKILL.md',
   'uefn-in-island-transactions/SKILL.md',
   'uefn-creator-publishing/SKILL.md',
+  'uefn-island-metrics/SKILL.md',
   'uefn-performance-audit/references/PERFORMANCE_AUDIT_EXPORT_SCHEMA.md',
 ];
 

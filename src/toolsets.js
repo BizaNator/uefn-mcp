@@ -198,7 +198,7 @@ export const TOOLSETS = Object.freeze([
     id: 'skeletal',
     title: 'Skeletal mesh / animation / character',
     when_to_use:
-      "SkeletalMesh, animation, character assets. Custom characters, NPCs, Blender delivery, clips, stylized looks, and modular parts: get_skill('uefn-characters'). Fortnite skeleton choice and ARKit morphs: get_skill('blender-character-interchange'), child of get_skill('blender-to-uefn'). LLM persona conversations: get_skill('uefn-npc-personas'). AI-generated fictional heads: get_skill('uefn-ai-generated-heads'). Discover installed Epic IK Retargeter and animation toolsets before choosing the workflow.",
+      "SkeletalMesh, animation, character assets. Custom characters, NPCs, Blender delivery, clips, stylized looks, and modular parts: get_skill('uefn-characters'). Fortnite skeleton choice and ARKit morphs: get_skill('blender-character-interchange'), child of get_skill('blender-to-uefn'). Canvas cards, props, and custom outfits: get_skill('uefn-canvas'). LLM persona conversations: get_skill('uefn-npc-personas'). AI-generated fictional heads: get_skill('uefn-ai-generated-heads'). Discover installed Epic IK Retargeter and animation toolsets before choosing the workflow.",
     tools: [],
     already_in_core: [],
     hosted_skills: [
@@ -208,6 +208,7 @@ export const TOOLSETS = Object.freeze([
       'uefn-character-import',
       'blender-to-uefn',
       'blender-character-interchange',
+      'uefn-canvas',
       'uefn-character-animation',
       'uefn-stylized-characters',
       'uefn-modular-characters',
@@ -267,7 +268,7 @@ export const TOOLSETS = Object.freeze([
     id: 'hosted',
     title: 'Hosted KB / playbooks',
     when_to_use:
-      "How-to, skills, lore, corpus. search_hosted_kb / call_hosted_mcp are already in core. LOOKUP ORDER is still hosted-first for how-to. Publish this island: get_skill('uefn-creator-publishing'). UEFN 43.11: Creator Portal can block publish with \"Experimental editor setting(s)\" even when every Experimental Access option is off. Warning only. Leave those options unchanged. get_skill('uefn-creator-publishing') and get_skill('uefn-epic-update-troubleshooting'). Upload moderation: get_skill('uefn-upload-moderation-gate').",
+      "How-to, skills, lore, corpus. search_hosted_kb / call_hosted_mcp are already in core. LOOKUP ORDER is still hosted-first for how-to. Publish this island: get_skill('uefn-creator-publishing'). Diagnose an island's weakest metric: get_skill('uefn-island-metrics'). UEFN 43.11: Creator Portal can block publish with \"Experimental editor setting(s)\" even when every Experimental Access option is off. Warning only. Leave those options unchanged. get_skill('uefn-creator-publishing') and get_skill('uefn-epic-update-troubleshooting'). Upload moderation: get_skill('uefn-upload-moderation-gate').",
     tools: [],
     already_in_core: ['search_hosted_kb', 'call_hosted_mcp'],
     hosted_skills: [
@@ -286,6 +287,7 @@ export const TOOLSETS = Object.freeze([
       'uefn-character-import',
       'blender-to-uefn',
       'blender-character-interchange',
+      'uefn-canvas',
       'uefn-character-animation',
       'uefn-stylized-characters',
       'uefn-modular-characters',
@@ -314,6 +316,7 @@ export const TOOLSETS = Object.freeze([
       'uefn-welcome',
       'uefn-in-island-transactions',
       'uefn-creator-publishing',
+      'uefn-island-metrics',
       'uefn-upload-moderation-gate',
     ],
     hosted_tools: ['list_skills', 'get_skill', 'search_lore', 'get_lore_entry', 'list_agent_types', 'write_design_doc'],

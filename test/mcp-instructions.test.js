@@ -1094,6 +1094,15 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
     assert.match(serverJs, /get_skill\('uefn-characters'\)/);
     assert.match(serverJs, /get_skill\('uefn-character-import'\)/);
     assert.match(serverJs, /get_skill\('blender-to-uefn'\)/);
+    for (const id of ['uefn-canvas', 'uefn-island-metrics']) {
+      const pointer = `get_skill('${id}')`;
+      for (const rel of ['src/server.js', 'AGENTS.md', 'README.md', `skills/${id}/SKILL.md`]) {
+        assert.ok(read(rel).includes(pointer), `${rel} should point to ${id}`);
+      }
+      const stub = read(`skills/${id}/SKILL.md`);
+      assert.ok(stub.split('\n').length < 15, id);
+      assert.match(stub, /call_hosted_mcp/);
+    }
     assert.match(serverJs, /get_skill\('blender-character-interchange'\)/);
     assert.match(serverJs, /get_skill\('uefn-character-animation'\)/);
     assert.match(serverJs, /get_skill\('uefn-stylized-characters'\)/);
