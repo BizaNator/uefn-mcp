@@ -637,6 +637,7 @@ npm run smoke:offline       # syntax + tool registration only
 | `UEFN_PROJECT_PATH` | | Island folder that contains the `.uefnproject` |
 | `UEFN_CONTENT_ROOT` | `<island>/Content` | Epic-enforced authored / import root — never the island root |
 | `UEFN_PROJECT_NAME` | | Assets digest project key (island folder basename) |
+| `UEFN_EPIC_TEAM` / `UEFN_EPIC_TEAM_NAME` | read from the editor log (`in team [...]`) | UEFN team sent with the project identity, for example for a Perforce crew whose seats each own a copy. A hint only: the hosted side files nothing by team until it can verify team membership. |
 | `VERSE_WORKFLOW_HOST` / `PORT` | `127.0.0.1` / `1962` | Verse Workflow Server |
 | `UEFN_RELAY_HOST` / `PORT` | `127.0.0.1` / `8765` | In-editor Python relay |
 | `CU_BRIDGE_HOST` / `PORT` | `127.0.0.1` / `8766` | Computer-Use bridge |
