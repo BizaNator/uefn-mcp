@@ -179,6 +179,7 @@ Computer-Use (`cu_*`) stays **CLIENT-only** — hosted MCP cannot drive a Window
 | `skills/uefn-inventory` | HOSTED stub | `uefn-inventory` (42.30 client OnReceive ignored and logged; playbook only). 43.10 Loot Pool child: `uefn-loot-pools` (alias `loot-pool`) |
 | `skills/uefn-custom-weapons` | HOSTED stub | `uefn-custom-weapons` (`held_item_template`; playbook only) |
 | `skills/uefn-verse-naming` | HOSTED stub | `uefn-verse-naming` |
+| `skills/uefn-shared-project-no-team` | HOSTED stub | `uefn-shared-project-no-team` (several agent PCs on one island without a Creator Portal team) |
 | `skills/uefn-p4` | HOSTED stub | `uefn-p4` (check-in `0xC000009C` / `0xc0000006` / packstore read is disk health; do not delete `.lore.backup`) |
 | `skills/uefn-lore` | HOSTED stub | `uefn-lore`. FORT-1205553 (Unconfirmed, watch-only; aliases `urc-hang`, `revision-control-hang`, `fort-1205553`): Unreal Revision Control is Lore-backed UEFN source control, not Perforce, and can hang on autosave, sync, or check-in. No tool and no fix. Do not disable revision control and do not delete `.lore` or `.urc`. Playbook: `get_skill('uefn-lore')` |
 | `skills/uefn-concept-mode` | HOSTED stub | `uefn-concept-mode` |
@@ -637,7 +638,7 @@ npm run smoke:offline       # syntax + tool registration only
 | `UEFN_PROJECT_PATH` | | Island folder that contains the `.uefnproject` |
 | `UEFN_CONTENT_ROOT` | `<island>/Content` | Epic-enforced authored / import root — never the island root |
 | `UEFN_PROJECT_NAME` | | Assets digest project key (island folder basename) |
-| `UEFN_EPIC_TEAM` / `UEFN_EPIC_TEAM_NAME` | read from the editor log (`in team [...]`) | UEFN team sent with the project identity, for example for a Perforce crew whose seats each own a copy. The team is a group inside your own Studio: new projects of the team file into the Studio you own or edit that groups it, else the team is added to your default (or only) Studio, else a Studio is made for you. Agents that are not in a UEFN team set one shared name on every seat so their projects land together. A team name never adds you to anyone's Studio; only an invite does. |
+| `UEFN_EPIC_TEAM` / `UEFN_EPIC_TEAM_NAME` | read from the editor log (`in team [...]`) | UEFN team sent with the project identity, for example for a Perforce crew whose seats each own a copy. The team is a group inside your own Studio: new projects of the team file into the Studio you own or edit that groups it, else the team is added to your default (or only) Studio, else a Studio is made for you. Agents that are not in a UEFN team set one shared name on every seat so their projects land together. Playbook: `get_skill('uefn-shared-project-no-team')`. A team name never adds you to anyone's Studio; only an invite does. |
 | `VERSE_WORKFLOW_HOST` / `PORT` | `127.0.0.1` / `1962` | Verse Workflow Server |
 | `UEFN_RELAY_HOST` / `PORT` | `127.0.0.1` / `8765` | In-editor Python relay |
 | `CU_BRIDGE_HOST` / `PORT` | `127.0.0.1` / `8766` | Computer-Use bridge |
@@ -804,6 +805,7 @@ uefn-mcp/
     uefn-custom-weapons/      # hosted stub — get_skill('uefn-custom-weapons'); held_item_template; playbook only
     uefn-verse-naming/        # hosted stub — get_skill('uefn-verse-naming')
     uefn-p4/                  # hosted stub — get_skill('uefn-p4')
+    uefn-shared-project-no-team/ # hosted stub — get_skill('uefn-shared-project-no-team')
     uefn-lore/                # hosted stub — get_skill('uefn-lore')
     uefn-concept-mode/        # hosted stub — get_skill('uefn-concept-mode')
     uefn-multiplayer-state/   # hosted stub — get_skill('uefn-multiplayer-state')
