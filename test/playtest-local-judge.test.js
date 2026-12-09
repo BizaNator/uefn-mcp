@@ -12,11 +12,11 @@ import { registerPlaytestClientTools } from '../src/playtest-tools.js';
 
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAARgAAAEYAQAAAACv9dQhAAAATklEQVR42u3ZoQ3AMAADwU8X6f47RkpJigqKI52pD5l6rH5zxTAMwzAMwzBMVWtnfpr7rWzIMAzDMAzDMAzDMMzpZvgQGYZhGIZhGKaqB4heFTaRz7VhAAAAAElFTkSuQmCC', 'base64');
 const frame = () => ({ image: png, mimeType: 'image/png', out: { ok: true, source: 'fortnite', captured_at: new Date().toISOString(), width: 280, height: 280, sha256: createHash('sha256').update(png).digest('hex'), shot: `shot-${randomUUID()}`, window: { hwnd: '42', pid: 99, process_started: 'fixture-start' } } });
-// Direct vLLM listing (what qwen3.8-27b on BRAINZ :8205 returns) vs the routing gateway's cards.
+// Direct vLLM listing (what the qwen3.8-27b direct engine on :8205 returns) vs the routing gateway's cards.
 const DIRECT_CARD = { id: 'qwen3.8-27b', object: 'model', owned_by: 'vllm-frontend-rs', root: '/model' };
 const GATEWAY_LOCAL_CARD = { id: 'qwen3.8-27b', available: true, routes_offbox: false, supports_vision: true, supports_tools: true };
 const GATEWAY_OFFBOX_CARD = { id: 'qwen3.6-vl', owned_by: 'provider-chain', available: true, routes_offbox: true, offbox_tiers: ['alibaba'], supports_vision: true };
-const env = (model = 'qwen3.8-27b', extra = {}) => ({ UEFN_PLAYTEST_LOCAL_JUDGE_URL: 'http://10.15.0.20:8205/v1/', UEFN_PLAYTEST_LOCAL_JUDGE_PINNED_URL: 'http://10.15.0.20:8205/v1', UEFN_PLAYTEST_LOCAL_JUDGE_MODEL: model, ...extra });
+const env = (model = 'qwen3.8-27b', extra = {}) => ({ UEFN_PLAYTEST_LOCAL_JUDGE_URL: 'http://192.168.1.50:8205/v1/', UEFN_PLAYTEST_LOCAL_JUDGE_PINNED_URL: 'http://192.168.1.50:8205/v1', UEFN_PLAYTEST_LOCAL_JUDGE_MODEL: model, ...extra });
 const pinned = url => ({ UEFN_PLAYTEST_LOCAL_JUDGE_URL: url, UEFN_PLAYTEST_LOCAL_JUDGE_PINNED_URL: url });
 const IMG = [{ id: 'frame', role: 'current', format: 'png', data_base64: 'AA==' }];
 
@@ -71,9 +71,9 @@ test('a passed judge argument cannot select or override the configured judge', a
 // ---------- item 2: local route trust ----------
 test('gateway URL must be loopback, private, link-local or allow-listed', () => {
   assert.equal(localJudgeConfig({}).url, 'http://127.0.0.1:8205/v1', 'default is the direct backend, not the :7077 gateway');
-  for (const ok of ['http://10.15.0.20:7077/v1', 'http://192.168.1.4:7077/v1', 'http://172.20.0.1/v1', 'http://localhost:7077/v1', 'http://[::1]:7077/v1', 'http://169.254.1.1/v1']) assert.doesNotThrow(() => localJudgeConfig({ UEFN_PLAYTEST_LOCAL_JUDGE_URL: ok }), ok);
-  for (const bad of ['https://api.example.com/v1', 'http://8.8.8.8/v1', 'http://brainz.lan:7077/v1', 'http://172.32.0.1/v1']) assert.throws(() => localJudgeConfig({ UEFN_PLAYTEST_LOCAL_JUDGE_URL: bad }), /local_judge_host_not_local/, bad);
-  assert.doesNotThrow(() => localJudgeConfig({ UEFN_PLAYTEST_LOCAL_JUDGE_URL: 'http://brainz.lan:7077/v1', UEFN_PLAYTEST_LOCAL_JUDGE_HOSTS: 'brainz.lan' }));
+  for (const ok of ['http://192.168.1.50:7077/v1', 'http://192.168.1.4:7077/v1', 'http://172.20.0.1/v1', 'http://localhost:7077/v1', 'http://[::1]:7077/v1', 'http://169.254.1.1/v1']) assert.doesNotThrow(() => localJudgeConfig({ UEFN_PLAYTEST_LOCAL_JUDGE_URL: ok }), ok);
+  for (const bad of ['https://api.example.com/v1', 'http://8.8.8.8/v1', 'http://judge-box.lan:7077/v1', 'http://172.32.0.1/v1']) assert.throws(() => localJudgeConfig({ UEFN_PLAYTEST_LOCAL_JUDGE_URL: bad }), /local_judge_host_not_local/, bad);
+  assert.doesNotThrow(() => localJudgeConfig({ UEFN_PLAYTEST_LOCAL_JUDGE_URL: 'http://judge-box.lan:7077/v1', UEFN_PLAYTEST_LOCAL_JUDGE_HOSTS: 'judge-box.lan' }));
   assert.throws(() => localJudgeConfig({ UEFN_PLAYTEST_LOCAL_JUDGE_URL: 'file:///etc/passwd' }), /local_judge_url_invalid/);
   assert.throws(() => localJudgeConfig({ UEFN_PLAYTEST_LOCAL_JUDGE_URL: 'http://u:p@127.0.0.1/v1' }), /local_judge_url_invalid/);
 });
