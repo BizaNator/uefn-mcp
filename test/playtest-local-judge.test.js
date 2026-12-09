@@ -554,3 +554,25 @@ test('benchmark integration: REAL LocalVisualJudge over a pinned loopback vLLM-s
     assert.equal(Number.isFinite(done.step_timings[0].probe_ms) && Number.isFinite(done.step_timings[0].model_request_ms), true);
   } finally { await new Promise(r => server.close(r)); }
 });
+
+test('benchmark timings: a THROWING recapture keeps its measured recapture_ms and stops before input', async () => {
+  const h = benchHarness(benchAnswers({ done: 0.01 }), { judgeDelayMs: 3100 });
+  let n = 0; h.deps.capture = async () => { n++; if (n === 2) { await new Promise(r => setTimeout(r, 80)); throw new Error('capture_window_lost'); } return geo(png); };
+  const st = await runPlaytest(BENCH_ARGS, h.deps); const done = await completedSlow(st.run_id);
+  assert.equal(done.inputs, 0); assert.equal(h.inputs.length, 0); assert.match(done.reason || '', /capture_window_lost/);
+  const t = done.step_timings.at(-1);
+  assert.equal(t.phase, 'pre_press'); assert.match(t.reason, /capture_window_lost/);
+  assert.equal(t.recapture_ms >= 75 && t.recapture_ms < 1000, true, `recapture_ms=${t.recapture_ms}`);
+  assert.equal(t.pre_press_ms < 75, true, `pre_press_ms=${t.pre_press_ms} must exclude the recapture`);
+});
+
+test('benchmark timings: a hosted stop after judging and before the recapture records the attempted step', async () => {
+  const h = benchHarness(benchAnswers({ done: 0.01 }), { judgeDelayMs: 3100 });
+  const call = h.deps.hosted.call;
+  h.deps.hosted.call = async (name, args) => (name === 'playtest_run_get' && h.judged.length >= 1) ? { run: { lifecycle: 'running', revision: 0, stop_requested: true } } : call(name, args);
+  const st = await runPlaytest(BENCH_ARGS, h.deps); const done = await completedSlow(st.run_id);
+  assert.equal(done.outcome, 'STOPPED'); assert.equal(done.reason, 'hosted_stop'); assert.equal(done.inputs, 0); assert.equal(h.inputs.length, 0);
+  assert.equal(done.step_timings.length > 0, true);
+  const t = done.step_timings.at(-1);
+  assert.equal(t.reason, 'hosted_stop'); assert.equal(t.phase, 'pre_press'); assert.equal(t.model_decision_ms >= 3000, true); assert.equal(t.input_ms, 0);
+});

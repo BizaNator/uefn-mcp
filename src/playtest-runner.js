@@ -404,6 +404,8 @@ async function execute(r, args, scenario, limits, starts, deps) {
           queueEvent(r, { type: 'terminal', outcome: r.outcome, reason: r.reason }); break;
         }
         const prePressStarted = Date.now(); let recaptureMs = 0, inputStarted = null;
+        // Early exits before input (hosted stop, local stop, deadline) still record the attempted step.
+        const benchStop = reason => { if (r.benchmark) r.stepTimings.push({ step: r.steps, action: action.type === 'key' || action.type === 'hold' ? `${action.type}:${action.key}` : action.type, phase: 'pre_press', reason, ...modelPhases, pre_press_ms: Date.now() - prePressStarted - recaptureMs, recapture_ms: recaptureMs, input_ms: 0 }); };
         if (action.type === 'wait') await wait(action.ms);
         else try {
           if (!window || !frame.out.shot) throw new Error('fresh_window_required_for_input');
@@ -417,7 +419,7 @@ async function execute(r, args, scenario, limits, starts, deps) {
           if (!captureFresh(frame.out, INPUT_CAPTURE_MAX_AGE_MS, tick) && canSendInput()) {
             // Check for a hosted stop before refreshing so dispatch needs no
             // network round trip after taking the new shot.
-            if (await hostedStopRequested(r)) { r.outcome = 'STOPPED'; r.reason = 'hosted_stop'; break; }
+            if (await hostedStopRequested(r)) { r.outcome = 'STOPPED'; r.reason = 'hosted_stop'; benchStop('hosted_stop'); break; }
             if (canSendInput()) {
               const judgedWindow = projectCaptureWindow(frame.out.window);
               if (!judgedWindow || Object.keys(judgedWindow).length !== 3 || !isDeepStrictEqual(judgedWindow, window)) {
@@ -428,15 +430,17 @@ async function execute(r, args, scenario, limits, starts, deps) {
                 inputFrame = await capture({ source: r.source, window: judgedWindow });
               } catch (error) {
                 if (canSendInput()) throw error;
+              } finally {
+                // Measured even when the recapture throws, so pre_press_ms never absorbs it.
+                recaptureMs = Date.now() - inputCaptureStarted;
               }
-              recaptureMs = Date.now() - inputCaptureStarted;
               if (canSendInput()) {
                 if (deps.editorBinding) assertBoundCapture(inputFrame, deps.editorBinding, r.source);
                 assertMatchingInputCapture(frame, inputFrame, judgedWindow);
               }
             }
           }
-          if (!canSendInput()) { r.outcome = r.stop ? 'STOPPED' : 'NOT_WITNESSED'; r.reason = 'stopped_before_input'; break; }
+          if (!canSendInput()) { r.outcome = r.stop ? 'STOPPED' : 'NOT_WITNESSED'; r.reason = 'stopped_before_input'; benchStop('stopped_before_input'); break; }
           if (!captureFresh(inputFrame.out, INPUT_CAPTURE_MAX_AGE_MS, inputCaptureStarted)) throw new Error('fresh_window_required_for_input');
           inputStarted = Date.now(); const prePressMs = inputStarted - prePressStarted - recaptureMs;
           const receipt = await deps.bridge({ cmd: 'window_input', shot: inputFrame.out.shot, window, action, max_age_ms: INPUT_CAPTURE_MAX_AGE_MS });

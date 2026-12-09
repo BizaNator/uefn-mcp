@@ -303,12 +303,12 @@ All of these still apply:
   `calibrated:false`, and run metadata and events carry `judge:"local"` and
   `benchmark:true` (`judge_advisory:false`);
 - per-step timings in the input events and in `playtest_status.step_timings`,
-  including refused and timed-out steps (with `phase` and `reason` for the
+  including refused, timed-out and early-stopped steps such as `hosted_stop` (with `phase` and `reason` for the
   phase reached). The phases are disjoint:
   - `model_decision_ms`: the whole judge call. Within it, `probe_ms` is the
     route probe and `model_request_ms` the inference;
   - `pre_press_ms`: freshness and identity checks, excluding `recapture_ms`;
-  - `recapture_ms`: the single exact-frame recapture;
+  - `recapture_ms`: the single exact-frame recapture (measured even when that capture throws);
   - `input_ms`: bridge dispatch.
 
 An unavailable or mismatched route, an invalid choice, a judge timeout or a
