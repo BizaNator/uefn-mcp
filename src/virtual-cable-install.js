@@ -164,7 +164,7 @@ export async function installVirtualAudioCable(args = {}, deps = {}) {
       }
       await installer.sleep(deps.listIntervalMs ?? 4000);
     }
-    return { ok: true, installed: true, already_present: false, devices_visible: false, reboot_required: true, signer: signature.subject, pack_url: url, note: 'The installer finished but Windows does not list the cable yet. Restart the host, then call list_audio_devices.' };
+    return { ok: true, installed: true, already_present: false, devices_visible: false, reboot_required: true, signer: signature.subject, pack_url: url, note: 'The installer finished but Windows does not list the cable yet. The devices appear after a Windows restart. A restart is for whoever runs this host to do or allow: do not restart it from here. Call list_audio_devices after the restart.' };
   } finally {
     installing = false;
     if (dir) await rm(dir, { recursive: true, force: true }).catch(() => {});

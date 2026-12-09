@@ -64,9 +64,10 @@ Otherwise it:
    prompt. Declining it returns `elevation_declined`. Windows can also show
    its own driver trust prompt on a first install.
 5. Lists devices again for about 20 seconds. `devices_visible: true` returns
-   the two names. Otherwise `reboot_required: true`: restart the host, then
-   call `list_audio_devices`. VB-Audio recommends a restart after installing
-   either way.
+   the two names. Otherwise `reboot_required: true`: the devices appear
+   after a Windows restart. The tool never restarts the host. A restart is
+   for whoever runs that host to do or allow. Call `list_audio_devices`
+   after it. VB-Audio recommends a restart after installing either way.
 
 `dry_run: true` returns the URL, installer name and arguments, and downloads
 nothing. Only a 64-bit Windows host is supported (`unsupported_platform`,
