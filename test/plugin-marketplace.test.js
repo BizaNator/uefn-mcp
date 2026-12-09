@@ -75,6 +75,7 @@ export const COPIED_SKILLS = [
   'uefn-validation-loops/SKILL.md',
   'uefn-reports/SKILL.md',
   'uefn-voice-loop-test/SKILL.md',
+  'uefn-agent-messaging/SKILL.md',
   'uefn-mcp-connectivity/SKILL.md',
   'verse-dependency-audit/SKILL.md',
   'uefn-progression-quests/SKILL.md',
