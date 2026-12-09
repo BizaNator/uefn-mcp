@@ -21,10 +21,31 @@ stop_blender_relay({})
 | `UEFN_HOSTED_BLENDER_RELAY=1` | Start the connector with the stdio process. Off by default. |
 | `UEFN_HOSTED_BLENDER_PROJECT_ID` | Project for autostart. Falls back to `UEFN_HOSTED_PROJECT_ID`. |
 | `UEFN_HOSTED_BLENDER_MACHINE_ID` | Machine id. Default `<hostname>:blender`. |
-| `UEFN_BLENDER_PATH` | Blender executable. Then `BLENDER_PATH`, then `PATH`. |
-| `UEFN_BLENDER_WORK_DIR` | Work folder. Default `~/.uefn-mcp/blender-work`. Jobs go in `jobs/<call id>/out`. |
-| `UEFN_BLENDER_ROOTS` | Extra folders inputs may be read from, separated like `PATH`. |
+| `UEFN_BLENDER_PATH` | Blender executable. Then `BLENDER_PATH`, then `PATH`, then the usual install folder. |
+| `UEFN_BLENDER_WORK_DIR` | Work folder. Default `%USERPROFILE%\.uefn-mcp\blender-work` (`~/.uefn-mcp/blender-work` elsewhere). Jobs go in `jobs/<call id>/out`. |
+| `UEFN_BLENDER_ROOTS` | Extra folders inputs may be read from, separated like `PATH` (`;` on Windows, `:` elsewhere). |
 | `UEFN_BLENDER_SCRIPT_DIR` | Folder of your own `.py` scripts to expose as `run_owner_script`. |
+
+### Windows
+
+The Blender installer does not put `blender.exe` on `PATH`. The connector looks
+in `C:\Program Files\Blender Foundation\Blender <version>\` and takes the
+newest, then the Steam install folder. Set `UEFN_BLENDER_PATH` only to pin a
+different one. It must be the `.exe`: a `.cmd` or `.bat` wrapper is refused,
+because the connector never starts a shell.
+
+In the client's `mcpServers` entry:
+
+```json
+"env": {
+  "UEFN_HOSTED_BLENDER_RELAY": "1",
+  "UEFN_HOSTED_PROJECT_ID": "<project id>",
+  "UEFN_BLENDER_ROOTS": "D:\\Art\\Exports;D:\\Art\\Source"
+}
+```
+
+Paths in results are scrubbed in every Windows spelling (either slash, doubled
+backslashes, any letter case).
 
 ## Tools (toolset `UEFNMCP.Blender`)
 

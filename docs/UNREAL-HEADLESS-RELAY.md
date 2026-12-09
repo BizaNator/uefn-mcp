@@ -36,23 +36,55 @@ A layout newer than the ones this reader was checked against (object version
 ## Headless relay
 
 ```
-start_unreal_headless_relay({ project_id, org_id?, machine_id?, unreal_cmd?, uproject?, work_dir? })
+start_unreal_headless_relay({ project_id, org_id?, machine_id?, unreal_cmd?, unreal_version?, uproject?, work_dir? })
 unreal_headless_relay_status({})
 stop_unreal_headless_relay({})
 ```
 
 | Variable | Effect |
 |---|---|
-| `UEFN_UNREAL_CMD` | `UnrealEditor-Cmd` to run. Required. Point it at the engine version the destination loads, or at your own wrapper that takes the same arguments. |
+| `UEFN_UNREAL_CMD` | `UnrealEditor-Cmd` to run. Required on Linux and macOS. On Windows it is optional: see below. Point it at the engine version the destination loads. Elsewhere it may be your own wrapper that takes the same arguments. |
+| `UEFN_UNREAL_VERSION` | Windows: which installed engine to use, for example `5.8`. Needed when more than one is installed. |
 | `UEFN_UNREAL_UPROJECT` | The source `.uproject`. Required. |
 | `UEFN_UNREAL_EXTRA_ARGS` | Extra `-flags` for every run (DDC, disabled plugins). |
-| `UEFN_UNREAL_WORK_DIR` | Work folder. Default `~/.uefn-mcp/unreal-headless-work`. |
-| `UEFN_UNREAL_ROOTS` | Extra folders inputs may be read from, separated like `PATH`. |
+| `UEFN_UNREAL_WORK_DIR` | Work folder. Default `%USERPROFILE%\.uefn-mcp\unreal-headless-work` (`~/.uefn-mcp/unreal-headless-work` elsewhere). No spaces anywhere in the path. |
+| `UEFN_UNREAL_ROOTS` | Extra folders inputs may be read from, separated like `PATH` (`;` on Windows, `:` elsewhere). |
 | `UEFN_UNREAL_SCRIPT_DIR` | Folder of your own `.py` scripts to expose as `run_owner_script`. |
 | `UEFN_UNREAL_ALLOW_SAVE_ALL=1` | Allow owner scripts that call `save_directory(..., only_if_is_dirty=False)`. |
 | `UEFN_HOSTED_UNREAL_HEADLESS_RELAY=1` | Start the connector with the stdio process. Off by default. |
 | `UEFN_HOSTED_UNREAL_HEADLESS_PROJECT_ID` | Project for autostart. Falls back to `UEFN_HOSTED_PROJECT_ID`. |
 | `UEFN_HOSTED_UNREAL_HEADLESS_MACHINE_ID` | Machine id. Default `<hostname>:unreal-headless`. |
+
+### Windows
+
+- **Engine.** With no `UEFN_UNREAL_CMD`, the connector reads the Epic launcher's
+  install list and `C:\Program Files\Epic Games\UE_<version>`. One install is
+  used as found. With several, start fails with `unreal_version_required` and
+  the versions it found: pass `unreal_version` or set `UEFN_UNREAL_VERSION`. It
+  never guesses, because a package saved by the wrong engine is the failure
+  this tool exists to stop.
+- **Spaces.** The commandlet cuts `-script=` and `-abslog=` at a space. A Windows
+  user folder often has one (`C:\Users\First Last`). Start then fails with
+  `unreal-headless_work_dir_has_whitespace`. Set a short folder with no spaces,
+  for example `C:\uefn-work`. The owner script folder has the same rule. The
+  engine and the `.uproject` may have spaces.
+- **Short paths.** Keep the work folder short. Migrated packages keep their
+  content path under it, and Windows tools still fail past 260 characters.
+- **Executable.** `UEFN_UNREAL_CMD` must be `UnrealEditor-Cmd.exe`. A `.cmd` or
+  `.bat` wrapper is refused, because the connector never starts a shell. Put
+  extra flags in `UEFN_UNREAL_EXTRA_ARGS` instead.
+
+In the client's `mcpServers` entry:
+
+```json
+"env": {
+  "UEFN_HOSTED_UNREAL_HEADLESS_RELAY": "1",
+  "UEFN_HOSTED_PROJECT_ID": "<project id>",
+  "UEFN_UNREAL_UPROJECT": "D:\\Projects\\Source\\Source.uproject",
+  "UEFN_UNREAL_VERSION": "5.8",
+  "UEFN_UNREAL_WORK_DIR": "C:\\uefn-work"
+}
+```
 
 ### Tools (toolset `UEFNMCP.UnrealHeadless`)
 
@@ -75,7 +107,7 @@ editor relay. Do not copy `.uasset` files into a project by hand.
 - `migrate_to_staging` also needs at least one staged package and a clean header
   check.
 - One Unreal process per work folder, one job at a time, never replayed.
-- A script path with a space is refused (the commandlet splits it).
+- A script path with a space is refused (the commandlet splits it). The bundled migrate script is copied into the work folder for each run, so the client itself may be installed anywhere.
 - Results name paths relative to the work folder.
 
 Not checked by the connector: another Unreal process started outside it on the
