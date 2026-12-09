@@ -141,7 +141,7 @@ Hosted stubs (`call_hosted_mcp` `list_skills` / `get_skill('<folder>')`):
 - [skills/uefn-audio/uefn-audio-clips](skills/uefn-audio/uefn-audio-clips/SKILL.md) — audio clips (`get_skill('uefn-audio-clips')`; playbook only)
 - [skills/uefn-audio/uefn-audio-patchwork](skills/uefn-audio/uefn-audio-patchwork/SKILL.md) — Patchwork audio (`get_skill('uefn-audio-patchwork')`; playbook only)
 - [skills/uefn-audio/uefn-audio-sync](skills/uefn-audio/uefn-audio-sync/SKILL.md) — audio sync (`get_skill('uefn-audio-sync')`; playbook only)
-- [skills/uefn-audio/uefn-audio-optimize](skills/uefn-audio/uefn-audio-optimize/SKILL.md) — shrink imported audio and measure LUFS (`get_skill('uefn-audio-optimize')`; `optimize_audio`, `measure_audio_loudness`)
+- [skills/uefn-audio/uefn-audio-optimize](skills/uefn-audio/uefn-audio-optimize/SKILL.md) — shrink imported audio, find silence, loops and fake stereo, and measure LUFS (`get_skill('uefn-audio-optimize')`; `analyze_audio`, `optimize_audio`, `measure_audio_loudness`; studio `auto_optimize` decides whether agents apply fixes or wait)
 - [skills/uefn-audio/uefn-audio-midi](skills/uefn-audio/uefn-audio-midi/SKILL.md) — audio to MIDI (`get_skill('uefn-audio-midi')`; `audio_to_midi`)
 
 Editor lifecycle: `launch_editor` launches/relaunches/closes without an approval file (BMON-1293); it uses a normal close (force: then kill) and does not clear Verse. `dev_app` starts/stops/restarts Fortnite, the launcher, P4V, Lore, URC, VS Code, Cursor and OBS without asking and never touches BrainMon/agent processes. `recover_epic_update` graceful-closes, then force-kills identified update blockers without asking. Read `docs/EDITOR-LIFECYCLE-SAFETY.md` and `docs/UEFN-EPIC-UPDATE-RECOVERY.md`.

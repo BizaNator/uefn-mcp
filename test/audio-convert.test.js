@@ -6,7 +6,7 @@ import { tmpdir } from 'os';
 import { join, dirname } from 'path';
 import { mkdtempSync } from 'fs';
 import { fileURLToPath } from 'url';
-import { optimizeAudio, measureAudioLoudness, audioToMidi } from '../src/audio-convert.js';
+import { optimizeAudio, analyzeAudio, measureAudioLoudness, audioToMidi } from '../src/audio-convert.js';
 import { TOOLSETS, CORE_TOOLS } from '../src/toolsets.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -75,7 +75,9 @@ describe('audio convert tools', () => {
     assert.match(read('scripts/smoke.js'), /'audio_to_midi'/);
     const audio = TOOLSETS.find((t) => t.id === 'audio');
     assert.ok(audio);
-    assert.deepEqual(audio.tools, ['optimize_audio', 'measure_audio_loudness', 'audio_to_midi']);
+    assert.deepEqual(audio.tools, ['optimize_audio', 'analyze_audio', 'measure_audio_loudness', 'audio_to_midi']);
+    assert.match(read('src/server.js'), /server\.tool\(\s*'analyze_audio'/);
+    assert.match(read('scripts/smoke.js'), /'analyze_audio'/);
     assert.ok(audio.hosted_skills.includes('uefn-audio-optimize'));
     assert.ok(audio.hosted_skills.includes('uefn-audio-midi'));
     assert.ok(!CORE_TOOLS.includes('optimize_audio'));
@@ -210,5 +212,52 @@ describe('audio convert tools', () => {
     });
     assert.equal(refused.ok, false);
     assert.match(refused.error, /Content\/Verse/);
+  });
+});
+
+describe('analyze_audio and the trim / loop fixes', () => {
+  function writeLoop(path) {
+    const code = `
+import sys, numpy as np, soundfile as sf
+sr = 48000
+rng = np.random.default_rng(1)
+pat = np.concatenate([0.3 * rng.standard_normal(sr), 0.4 * np.sin(2 * np.pi * 330 * np.arange(sr * 2) / sr), 0.2 * np.sin(2 * np.pi * 880 * np.arange(sr) / sr)])
+x = np.concatenate([np.zeros(int(sr * 1.5)), np.tile(pat, 5), np.zeros(sr * 2)]).astype(np.float32)
+sf.write(sys.argv[1], np.column_stack([x, x]), sr, subtype='PCM_24')
+`;
+    const r = spawnSync(py, ['-c', code, path], { encoding: 'utf8' });
+    if (r.status !== 0) throw new Error(r.stderr || r.stdout);
+  }
+
+  it('finds edge silence, a 4 s loop and fake stereo, and the apply arguments shrink it', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'uefn-analyze-'));
+    const src = join(dir, 'bed.wav');
+    writeLoop(src);
+    const a = await analyzeAudio({ inputPath: src });
+    assert.equal(a.ok, true);
+    assert.equal(a.silence.leading_s, 1.5);
+    assert.equal(a.silence.trailing_s, 2);
+    assert.equal(a.stereo.mono_safe, true);
+    assert.equal(a.loop.found, true);
+    assert.equal(a.loop.period_s, 4);
+    assert.deepEqual(a.recommendations.map((r) => r.id), ['trim_silence', 'loop', 'mono', 'bit_depth']);
+    assert.ok(a.cooked_pcm_bytes_after < a.cooked_pcm_bytes_now / 10);
+    assert.deepEqual(a.apply, { mono: true, sampleRate: 48000, trimSilence: true, loopSeconds: 4, bitDepth: 16 });
+    const out = join(dir, 'bed.loop.wav');
+    const o = await optimizeAudio({ inputPath: src, outputPath: out, ...a.apply });
+    assert.equal(o.ok, true);
+    assert.deepEqual(o.applied, ['trim_silence', 'loop', 'mono', 'bit_depth']);
+    assert.equal(o.loop.length_s, 4);
+    assert.deepEqual(readWav(out), { channels: 1, sample_rate: 48000, subtype: 'PCM_16' });
+  });
+
+  it('real stereo noise gets no recommendations; a bad purpose is refused', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'uefn-analyze-'));
+    const src = join(dir, 'tone.wav');
+    writeTone(src, { stereo: true, seconds: 1 });
+    const a = await analyzeAudio({ inputPath: src, purpose: 'voice' });
+    assert.equal(a.ok, true);
+    assert.ok(a.recommendations.some((r) => r.id === 'mono'));
+    await assert.rejects(analyzeAudio({ inputPath: src, purpose: 'podcast' }), /purpose/);
   });
 });

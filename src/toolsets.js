@@ -405,8 +405,8 @@ export const TOOLSETS = Object.freeze([
     id: 'audio',
     title: 'Imported audio convert',
     when_to_use:
-      'Shrink a file before UEFN import, measure integrated LUFS and true peak, or transcribe audio to MIDI for Song Sync, a Patchwork player, or a drum device. enable_toolset(audio) then optimize_audio / measure_audio_loudness / audio_to_midi. How-to: get_skill(uefn-audio-optimize) / get_skill(uefn-audio-midi).',
-    tools: ['optimize_audio', 'measure_audio_loudness', 'audio_to_midi'],
+      'Shrink a file before UEFN import, measure integrated LUFS and true peak, or transcribe audio to MIDI for Song Sync, a Patchwork player, or a drum device. enable_toolset(audio) then analyze_audio (read-only size checks: silence, loops, fake stereo, sample rate) / optimize_audio / measure_audio_loudness / audio_to_midi. How-to: get_skill(uefn-audio-optimize) / get_skill(uefn-audio-midi).',
+    tools: ['optimize_audio', 'analyze_audio', 'measure_audio_loudness', 'audio_to_midi'],
     already_in_core: [],
     hosted_skills: [
       'uefn-audio',
