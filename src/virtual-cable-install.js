@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { z } from 'zod';
-import { powershellExe } from './epic-update-state.js';
+import { powershellExe, windowsPowerShellEnv } from './epic-update-state.js';
 import { listAudioDevices } from './virtual-mic.js';
 
 const runFile = promisify(execFile);
@@ -49,7 +49,7 @@ export function findCable(devices) {
 
 async function powershell(script, env, timeout) {
   const { stdout } = await runFile(powershellExe(), ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script], {
-    env: { ...process.env, ...env }, windowsHide: true, timeout, maxBuffer: 1024 * 1024,
+    env: windowsPowerShellEnv(process.env, env), windowsHide: true, timeout, maxBuffer: 1024 * 1024,
   });
   return String(stdout).trim();
 }

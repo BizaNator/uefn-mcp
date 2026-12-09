@@ -160,3 +160,14 @@ test('only local stdio clients register the opt-in installer', () => {
   assert.equal(local._registeredTools.install_virtual_audio_cable.enabled, false);
   assert.equal(createUeFnMcpServer({ toolsets: 'all' })._registeredTools.install_virtual_audio_cable, undefined);
 });
+
+test('Windows PowerShell children never inherit a PowerShell 7 module path', async () => {
+  const { windowsPowerShellEnv } = await import('../src/epic-update-state.js');
+  const base = { Path: 'C:/Windows', PSModulePath: 'C:/Program Files/PowerShell/7/Modules', psmodulepath: 'x', KEEP: '1' };
+  const env = windowsPowerShellEnv(base, { UEFN_VBC_EXE: 'C:/tmp/setup.exe', PSMODULEPATH: 'y' });
+  assert.equal(Object.keys(env).some((key) => key.toLowerCase() === 'psmodulepath'), false);
+  assert.equal(env.UEFN_VBC_EXE, 'C:/tmp/setup.exe');
+  assert.equal(env.KEEP, '1');
+  assert.equal(env.Path, 'C:/Windows');
+  assert.equal(base.PSModulePath, 'C:/Program Files/PowerShell/7/Modules', 'the caller environment is not changed');
+});

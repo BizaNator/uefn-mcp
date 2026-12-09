@@ -10,7 +10,7 @@ import { tmpdir } from 'os';
 import { isAbsolute, join, relative, resolve, dirname, sep } from 'path';
 import { fileURLToPath } from 'url';
 import { z } from 'zod';
-import { decodePowerShellOutput, powershellExe } from './epic-update-state.js';
+import { decodePowerShellOutput, powershellExe, windowsPowerShellEnv } from './epic-update-state.js';
 import { resolveHostedMcpUrl } from './hosted-mcp-client.js';
 import { redactSecrets, voiceClipUrl } from './voice-clip.js';
 
@@ -503,7 +503,7 @@ function runToEnd(args, timeoutMs) {
   return new Promise((resolveRun, rejectRun) => {
     let child;
     try {
-      child = spawn(exe, args, { windowsHide: true });
+      child = spawn(exe, args, { windowsHide: true, env: windowsPowerShellEnv() });
     } catch (err) {
       rejectRun(err);
       return;
@@ -548,7 +548,7 @@ function playWithScript({ device, path, wait, maxMs, expectedDeviceId, reportTim
   return new Promise((resolvePlay, rejectPlay) => {
     let child;
     try {
-      child = spawn(exe, args, { windowsHide: true });
+      child = spawn(exe, args, { windowsHide: true, env: windowsPowerShellEnv() });
     } catch (err) {
       rejectPlay(err);
       return;

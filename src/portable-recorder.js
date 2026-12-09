@@ -15,7 +15,7 @@ import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { promisify } from 'node:util';
 import { z } from 'zod';
-import { powershellExe } from './epic-update-state.js';
+import { powershellExe, windowsPowerShellEnv } from './epic-update-state.js';
 import { connectObs, OBS_STATUS } from './obs-websocket.js';
 import { CAPTURE_EXECUTABLES } from './window-capture.js';
 
@@ -190,7 +190,7 @@ const trackMap = enabled => Object.fromEntries(Array.from({ length: TRACK_COUNT 
 
 async function powershell(script, env, timeout) {
   const { stdout } = await runFile(powershellExe(), ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script], {
-    env: { ...process.env, ...env }, windowsHide: true, timeout, maxBuffer: 1024 * 1024,
+    env: windowsPowerShellEnv(process.env, env), windowsHide: true, timeout, maxBuffer: 1024 * 1024,
   });
   return String(stdout).trim();
 }
