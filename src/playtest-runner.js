@@ -164,7 +164,11 @@ async function saveFrame(r, frame, label) {
   const extension = frame.mimeType === 'image/jpeg' ? 'jpg' : 'png';
   const filename = `${String(r.steps).padStart(4, '0')}-${label}.${extension}`;
   await writeFile(join(r.dir, filename), frame.image);
-  return upload(r, { ...r.scope, run_id: r.run_id, client_id: r.client_id, captured_at: frame.out.captured_at }, { bytes: frame.image, filename, kind: 'screenshot', contentType: frame.mimeType });
+  const eligible = r.rememberEditorFrame && r.verifiedEditorFrame === frame;
+  const captured_at = eligible ? new Date(frame.out.captured_at).toISOString() : frame.out.captured_at;
+  const receipt = await upload(r, { captured_at }, { bytes: frame.image, filename, kind: 'screenshot', contentType: frame.mimeType });
+  if (eligible) r.rememberEditorFrame({ frame, evidence: receipt.evidence, scope: r.scope, run_id: r.run_id, client_id: r.client_id, captured_at });
+  return receipt;
 }
 
 export async function reviewScene(args = {}, deps = {}) {
@@ -251,6 +255,7 @@ async function startPlaytest(args, deps) {
   if (prior) return { run_id: id, ...prior, local_execution: 'not_replayed' };
   const r = { run_id: id, client_id, scope, hosted, owner: owner(), dir, state: 'running', mode, source, scenarioState: scenario?.initial, outcome: null, steps: 0, inputs: 0, revision: remote.revision ?? 0, started_at: new Date().toISOString(), evidence: [], timings: [], stop: false, dashboard_url: remote.dashboard_url || created.dashboard_url,
     mutations: Promise.resolve(), logStart, events: [], eventBytes: 0, omittedEvents: 0, omittedFrames: 0, savedFrames: new WeakSet(), savedFrameCount: 0, evidenceBytes: 0, evidenceMetadataBytes: 0, evidenceWarnings: [] };
+  if (deps.editorBinding && source === 'uefn' && mode === 'observe') r.rememberEditorFrame = deps.rememberEditorFrame;
   runs.set(id, r); await persist(r);
   r.task = execute(r, args, scenario, limits, starts, { ...deps, bridge })
     .then(() => finish(r, args, deps), error => finish(r, args, deps, error))
@@ -292,6 +297,7 @@ async function execute(r, args, scenario, limits, starts, deps) {
     queueEvent(r, event, localArtifact);
     if (answers.runner_login?.noul >= 0.7) { r.outcome = 'NOT_WITNESSED'; r.reason = 'owner_sign_in_required'; break; }
     if (answers.runner_disconnect?.noul >= 0.8) { r.outcome = 'NOT_WITNESSED'; r.reason = 'client_disconnected'; break; }
+    if (r.rememberEditorFrame) r.verifiedEditorFrame = frame;
     if (scenario) {
       const decision = decideStep(state, answers);
       if (decision.kind === 'review') { r.outcome = 'CONTROLLER_REVIEW'; r.reason = decision.reason; break; }
