@@ -198,31 +198,61 @@ Hosted `judge_state` supports text-only Noul/Choice/Score with project scope,
 request ID, context and questions. Local `triage_project` uses it to rank measured
 preflight causes, without repair or promotion of model relevance into fact.
 
-## Local judge (judge: "local")
+## Local judge (client config `UEFN_PLAYTEST_JUDGE=local`)
 
-`playtest`, `run_playtest` and `review_scene` accept `judge:"local"` (or local
-env `UEFN_PLAYTEST_JUDGE=local`). Frames then go to this machine's configured
-OpenAI-compatible vision model instead of hosted `visual_review`. Run records and
-events still go to the hosted run; frames do not go to the judge provider.
+The local judge is selected **only** by client configuration. No tool argument
+selects or overrides it; hosted `visual_review` stays the default.
 
 | Local environment | Default |
 |---|---|
+| `UEFN_PLAYTEST_JUDGE` | `hosted` (`local` opts in) |
 | `UEFN_PLAYTEST_LOCAL_JUDGE_URL` | `http://127.0.0.1:7077/v1` |
 | `UEFN_PLAYTEST_LOCAL_JUDGE_MODEL` | `qwen3.8-27b` |
+| `UEFN_PLAYTEST_LOCAL_JUDGE_HOSTS` | empty; extra allowed host names, comma-separated |
 
-The endpoint and model are read from the local environment only, never from tool
-arguments. Before any frame is sent, `GET /models` must list the exact model with
-`available:true`, `routes_offbox:false`, no `offbox_tiers` and `supports_vision:true`.
-Otherwise the call is refused (`local_judge_model_refused:<reason>`) and a `playtest`
-run is refused before its hosted run record is created. A reply served by a
-different model id is refused.
+**Route trust.**
+- The URL host must be loopback, RFC 1918, link-local or ULA, or be listed in `UEFN_PLAYTEST_LOCAL_JUDGE_HOSTS`. Public hosts and unlisted names are refused. URLs with credentials, a query or a fragment are refused.
+- Before any capture or hosted run record, `GET /models` must list the exact model with `available:true`, `routes_offbox:false`, no `offbox_tiers` and `supports_vision:true`. This listing check is cached for 60 s.
+- After each reply, the response is discarded and the call refused if any of these hold:
+  - the gateway reports `x-sb-backend-used` for another backend;
+  - the gateway reports `x-sb-resolved-fallback-reason`;
+  - the body reports another model.
 
-The same typed questions apply (noul/choice/score/box; a box needs a presence
-noul). Requests use `temperature:0` and `chat_template_kwargs.enable_thinking:false`.
-Answers are shaped like `visual_review` answers but carry `calibrated:false`:
-tune thresholds on a labelled set before trusting them. Missing or malformed
-answers are omitted, never invented, so rules fall through to CONTROLLER_REVIEW.
-Named check packs (`checks` without typed questions) remain hosted-only.
+**Residual trust.**
+- The StudioBrain gateway (:7077) has no request-time "local only" or "no fallback" switch. `routes_offbox` is a listing-time description of the configured chain.
+- The client therefore trusts the gateway operator's routing. The per-response headers detect a fallback only **after** the frame was processed, and they are absent on gateways that do not send them.
+- Pin an exact model id that has no off-box chain. Never use a chain alias.
+
+**Media stays local for the whole run.**
+- In local mode the runner uploads no frames, logs, preflight reports, runner-error receipts or attachments.
+- Everything that would have been uploaded is written under `<run dir>/local-media/`, with a local receipt `{id:"local:<sha>", retained:"local", local_path, sha256, bytes, kind}`.
+- The explicit `upload_playtest_evidence` and `share_playtest_clip` tools are separate deliberate calls and are unchanged.
+
+**What still leaves the client in local mode** (hosted run bookkeeping):
+1. `playtest_run_create`:
+   - project/org scope, `client_id`, `request_id`, scenario name, limits;
+   - `metadata`: caller `metadata`, `scenario_definition` (including question text), mode, source, island code, hostname, agent name, client version, `judge:"local"`, `media:"retained_locally"`, `judge_calibrated:false`, `judge_advisory:true`.
+2. `playtest_run_update` (every 5 steps and at the end):
+   - lifecycle and outcome, reason, metrics (steps, inputs, per-step ms);
+   - observation events: step, state, frame SHA-256, capture time, model id, served backend, `calibrated`/`advisory`/status flags, answer values, invalid answer ids/reasons, `checks_run`/`checks_unsupported`;
+   - the evidence manifest: source, status, `local:` ids;
+   - evidence warnings and omitted counts.
+3. `playtest_run_get` stop polls and `playtest_run_stop`, including the stop reason.
+4. `playtest_report_generate`, unless `report:false`. The report is built from the metadata above only, with no media.
+
+**Local answers are advisory.**
+- `mode:"control"` is refused before capture or run creation.
+- The runner records observations only. Local answers never drive rule transitions, `box` click targets, input, or the runner's login/disconnect stops.
+- A run ends `OBSERVED`, or `CONTROLLER_REVIEW` when any answer is invalid. `PASS` stays tied to an independent native witness and cannot come from a local answer.
+- Validation is strict. Missing, non-numeric or out-of-range values are rejected; so are a choice that does not cover exactly the declared options, does not sum to 1 (±0.02) or ties, a rubric of the wrong length, and a box without a presence value or with invalid geometry. Nothing is clamped or renormalised: a partial `{"world":0.6}` is rejected, not turned into confidence 1.
+- Receipts carry `calibrated:false` and `advisory:true`.
+- Requests use `temperature:0` and `chat_template_kwargs.enable_thinking:false`.
+
+**Unsupported checks are explicit.**
+- Local mode answers **typed questions only** (noul/choice/score/box; a box needs a presence noul).
+- `playtest` needs a scenario object whose initial state has typed questions. Those questions are asked each step, and rules and transitions are not applied.
+- The default observe flow (named `gameplay` pack) and `review_scene` with only named checks (`layout`, `concept_match`, ...) are refused **before capture** with `local_judge_requires_typed_questions: unsupported checks [...]`.
+- Results and observation events report `checks_run` (typed question ids) and `checks_unsupported` (named packs that were not evaluated).
 
 ## Check packs, references and sampled frames
 

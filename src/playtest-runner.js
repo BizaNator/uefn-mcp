@@ -9,7 +9,7 @@ import { capturePlaytestFrame } from './playtest-capture.js';
 import { readLocalReference } from './playtest-reference.js';
 import { MAX_IMAGE_BYTES } from './window-capture.js';
 import { PlaytestHostedClient, redactEvidence } from './playtest-hosted.js';
-import { playtestJudge } from './playtest-local-judge.js';
+import { playtestJudge, judgeMode, assertLocalQuestions, localCheckPlan } from './playtest-local-judge.js';
 import { validateScenario, decideStep, guardedBox, playtestLimits, usesPoint } from './playtest-rules.js';
 import { builtInScenario } from './playtest-scenarios.js';
 import { startLogCollection, collectPlaytestEvidence } from './playtest-evidence.js';
@@ -106,7 +106,22 @@ function queueEvent(r, event, local_artifact) {
   r.eventBytes += bytes; r.events.push(bounded);
 }
 
+// Local judge mode keeps media on this machine: frames, logs, receipts and
+// attachments are written under <run dir>/local-media and never uploaded.
+async function retainLocally(r, value) {
+  if (r.evidence.length >= 40 || r.evidenceBytes + value.bytes.length > 112 * 1024 * 1024) throw new Error('local_evidence_budget_reached');
+  r.evidenceBytes += value.bytes.length;
+  const dir = join(r.dir, 'local-media');
+  await mkdir(dir, { recursive: true });
+  const name = `${String(r.evidence.length).padStart(3, '0')}-${String(value.filename || 'evidence').replace(/[^\w.-]/g, '_').slice(0, 96)}`;
+  await writeFile(join(dir, name), value.bytes);
+  const item = { id: `local:${createHash('sha256').update(value.bytes).digest('hex').slice(0, 24)}`, retained: 'local', local_path: join('local-media', name), kind: value.kind, bytes: value.bytes.length, sha256: createHash('sha256').update(value.bytes).digest('hex') };
+  r.evidence.push(item);
+  return { evidence: item };
+}
+
 async function upload(r, scope, value) {
+  if (r.mediaLocal) return retainLocally(r, value);
   return mutate(r, async () => {
     const text = value.contentType?.startsWith('text/') || value.contentType === 'application/json';
     const estimated = 1200 + (text ? jsonBytes(value.bytes.toString('utf8').slice(0, 12000)) : 0);
@@ -170,7 +185,13 @@ async function saveFrame(r, frame, label) {
 
 export async function reviewScene(args = {}, deps = {}) {
   const hosted = deps.hosted || new PlaytestHostedClient();
-  const judge = playtestJudge(args.judge, hosted, deps);
+  const judge = playtestJudge(hosted, deps);
+  const checks = args.checks ?? (args.reference_path !== undefined ? ['concept_match'] : ['layout']);
+  if (judge.kind === 'local') {
+    // Refuse before any capture: local judging answers typed questions only.
+    assertLocalQuestions(args.questions, checks);
+    await judge.ready();
+  }
   const source = args.source || 'uefn';
   if (deps.editorBinding && source !== 'uefn') throw refusal('capture_not_bound_to_editor');
   const hasReferencePath = args.reference_path !== undefined;
@@ -188,8 +209,8 @@ export async function reviewScene(args = {}, deps = {}) {
     const ref = await (deps.capture || capturePlaytestFrame)({ source: args.reference_source });
     images.push({ id: 'reference', role: 'reference', format: ref.mimeType === 'image/jpeg' ? 'jpeg' : 'png', data_base64: ref.image.toString('base64') });
   }
-  const result = await judge.review({ project_id: args.project_id, org_id: args.org_id, request_id: args.request_id || randomUUID(), images, checks: args.checks ?? (localReference ? ['concept_match'] : ['layout']), kind: args.kind, target: args.target, questions: args.questions, box_gates: args.box_gates, thresholds: args.thresholds, metrics: args.metrics, context: redactEvidence(args.context || {}) });
-  return { ...result, capture: frame.out };
+  const result = await judge.review({ project_id: args.project_id, org_id: args.org_id, request_id: args.request_id || randomUUID(), images, checks, kind: args.kind, target: args.target, questions: args.questions, box_gates: args.box_gates, thresholds: args.thresholds, metrics: args.metrics, context: redactEvidence(args.context || {}) });
+  return { ...result, ...(judge.kind === 'local' ? localCheckPlan({ questions: args.questions, checks }) : {}), capture: frame.out };
 }
 
 export async function runPlaytest(args, deps = {}) {
@@ -202,6 +223,17 @@ export async function runPlaytest(args, deps = {}) {
 
 async function startPlaytest(args, deps) {
   if (!args?.project_id) throw new Error('project_id_required');
+  // Judge selection is client configuration only (UEFN_PLAYTEST_JUDGE); no tool argument selects it.
+  const judgeKind = judgeMode(deps.env || process.env);
+  if (judgeKind === 'local') {
+    // Local answers are advisory: observe only, typed questions only, gateway checked,
+    // all before any capture or hosted run record.
+    if ((args.mode || 'observe') !== 'observe') throw new Error('local_judge_observe_only: control mode is refused while UEFN_PLAYTEST_JUDGE=local');
+    const recipe0 = typeof args.scenario === 'object' ? args.scenario : builtInScenario(args.scenario || 'observe', args);
+    const scenario0 = recipe0 ? validateScenario(recipe0) : null;
+    assertLocalQuestions(scenario0?.states[scenario0.initial]?.questions, args.checks ?? (scenario0 ? [] : ['gameplay']));
+    await playtestJudge(deps.hosted || {}, deps).ready();
+  }
   if (deps.editorBinding) {
     if (args.source !== undefined && args.source !== 'uefn') throw refusal('capture_not_bound_to_editor');
     const frame = await (deps.capture || capturePlaytestFrame)({ source: 'uefn', window: projectCaptureWindow(deps.boundWindow) });
@@ -220,8 +252,7 @@ async function startPlaytest(args, deps) {
   if (limits.max_steps > 500) throw new Error('hosted_limit_max_steps_500');
   if (scenario && jsonBytes(scenario) > 16000) throw new Error('scenario_definition_exceeds_16k');
   if (args.attachments !== undefined && (!Array.isArray(args.attachments) || args.attachments.length > 16 || args.attachments.some(a => !a || Object.keys(a).some(k => !['path', 'kind'].includes(k)) || typeof a.path !== 'string' || a.path.length > 4096 || (a.kind !== undefined && (typeof a.kind !== 'string' || a.kind.length > 64))))) throw new Error('invalid_playtest_attachments');
-  const judgeKind = playtestJudge(args.judge, null, deps).kind;
-  const metadata = redactEvidence({ ...args.metadata, scenario_definition: scenario, mode, source, judge: judgeKind, island_code: args.code, hostname: hostname(), agent: args.agent || process.env.BRAINMON_AGENT_NAME || process.env.AGENT_NAME || null, client_version: '1.0.0' });
+  const metadata = redactEvidence({ ...args.metadata, scenario_definition: scenario, mode, source, judge: judgeKind, ...(judgeKind === 'local' ? { media: 'retained_locally', judge_calibrated: false, judge_advisory: true } : {}), island_code: args.code, hostname: hostname(), agent: args.agent || process.env.BRAINMON_AGENT_NAME || process.env.AGENT_NAME || null, client_version: '1.0.0' });
   if (jsonBytes(metadata) > 24000) throw new Error('playtest_metadata_exceeds_24k');
   if ([...runs.values()].some(r => r.state === 'running' && r.mode === 'control' && mode === 'control')) throw new Error('local_input_runner_already_active');
   const bridge = deps.bridge || callBridge;
@@ -238,9 +269,7 @@ async function startPlaytest(args, deps) {
     }
   }
   const hosted = deps.hosted || new PlaytestHostedClient();
-  const judge = playtestJudge(args.judge, hosted, deps);
-  // Refuse an off-box or unavailable local model before a run record exists.
-  await judge.ready();
+  const judge = playtestJudge(hosted, deps);
   const client_id = args.client_id || `uefn-mcp-${hostname()}`;
   const scope = { project_id: args.project_id, ...(args.org_id ? { org_id: args.org_id } : {}) };
   const request_id = args.request_id || randomUUID();
@@ -255,7 +284,7 @@ async function startPlaytest(args, deps) {
   if (created.replayed || remote.lifecycle !== 'queued') return { ...remote, local_execution: 'not_replayed' };
   const dir = join(base(), id), prior = await claimExecution(dir, scope);
   if (prior) return { run_id: id, ...prior, local_execution: 'not_replayed' };
-  const r = { run_id: id, client_id, scope, hosted, judge, owner: owner(), dir, state: 'running', mode, source, scenarioState: scenario?.initial, outcome: null, steps: 0, inputs: 0, revision: remote.revision ?? 0, started_at: new Date().toISOString(), evidence: [], timings: [], stop: false, dashboard_url: remote.dashboard_url || created.dashboard_url,
+  const r = { run_id: id, client_id, scope, hosted, judge, mediaLocal: judge.kind === 'local', owner: owner(), dir, state: 'running', mode, source, scenarioState: scenario?.initial, outcome: null, steps: 0, inputs: 0, revision: remote.revision ?? 0, started_at: new Date().toISOString(), evidence: [], timings: [], stop: false, dashboard_url: remote.dashboard_url || created.dashboard_url,
     mutations: Promise.resolve(), logStart, events: [], eventBytes: 0, omittedEvents: 0, omittedFrames: 0, savedFrames: new WeakSet(), savedFrameCount: 0, evidenceBytes: 0, evidenceMetadataBytes: 0, evidenceWarnings: [] };
   runs.set(id, r); await persist(r);
   r.task = execute(r, args, scenario, limits, starts, { ...deps, bridge })
@@ -290,6 +319,22 @@ async function execute(r, args, scenario, limits, starts, deps) {
     const judged = await r.judge.review({ ...r.scope, request_id: `${r.run_id}-${r.steps}`, images: [{ id: 'frame', role: 'current', format: frame.mimeType === 'image/jpeg' ? 'jpeg' : 'png', data_base64: frame.image.toString('base64') }], questions, box_gates, checks: scenario ? [] : (args.checks || ['gameplay']), target: args.target });
     if (r.stop) { r.outcome = 'STOPPED'; r.reason = 'local_stop'; break; }
     const answers = judged.answers;
+    if (r.judge.kind === 'local') {
+      // Advisory observation only: never applied to runner stops, rule transitions or input.
+      r.steps++; r.timings.push(Date.now() - tick);
+      const event = { type: 'observation', step: r.steps, state: r.scenarioState, image_sha256: frame.out.sha256, captured_at: frame.out.captured_at, model: judged.model, served_backend: judged.served_backend, calibrated: false, advisory: true, status: judged.status, answers, invalid: judged.invalid, checks_run: judged.checks_run, checks_unsupported: judged.checks_unsupported };
+      const localArtifact = `${String(r.steps).padStart(4, '0')}-observation.json`;
+      await writeFile(join(r.dir, localArtifact), JSON.stringify(redactEvidence(event)));
+      queueEvent(r, event, localArtifact);
+      if (judged.status !== 'reviewed') { r.outcome = 'CONTROLLER_REVIEW'; r.reason = `${judged.reason || 'local_answers_invalid'}:${(judged.invalid || []).map(i => `${i.id}=${i.reason}`).join(',').slice(0, 400)}`; break; }
+      if (r.steps === 1) await saveFrame(r, frame, 'start');
+      if (r.steps % 5 === 0) {
+        if (r.events.length) { await update(r, { event: { type: 'batch', events: r.events }, metrics: { steps: r.steps, inputs: r.inputs } }); r.events = []; }
+        await persist(r);
+      }
+      await wait(limits.settle_ms);
+      continue;
+    }
     if (!answers || judged.status === 'error') throw new Error('jev_no_completed_judgment');
     r.steps++; r.timings.push(Date.now() - tick);
     const event = { type: 'observation', step: r.steps, state: r.scenarioState, image_sha256: frame.out.sha256, captured_at: frame.out.captured_at, model: judged.model, answers, interpretation: judged.observations };
