@@ -1,0 +1,16 @@
+---
+name: uefn-voice-loop-test
+description: Use when a feature listens to the player's microphone or speaks back and has to be tested without a person talking. Hosted playbook is get_skill('uefn-voice-loop-test').
+---
+
+# Test voice in and voice out
+
+**When to use:** a persona, a voice command, or voice chat needs a known line fed into the game microphone, with the input side and the output side both recorded and compared.
+
+Call `list_skills` / `get_skill('uefn-voice-loop-test')`. Making the line is `get_skill('uefn-voice-lines')`. Routing is `get_skill('uefn-audio-routing')`. The report is `get_skill('uefn-reports')`, kind `voice_loop`. Do not invent parallel flows.
+
+**CLIENT tools:** `enable_toolset('playtest')`, then `list_audio_devices`. When no VB-Audio Virtual Cable is listed, `install_virtual_audio_cable` downloads the vendor driver pack, checks the installer signature, and runs it elevated (one Windows administrator prompt). `reboot_required: true` means restart the host before the devices appear. Then `check_virtual_mic_loopback` and `play_clip_to_virtual_mic`.
+
+The tools change no default device, microphone, or game setting and press no keys. This client cannot detect a live public party voice channel. Use a private edit session.
+
+Contract: `docs/VOICE-MIC.md`.

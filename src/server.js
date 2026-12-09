@@ -1,6 +1,7 @@
 import { registerCheckClip } from './check-clip.js';
 import { createPlaySlot, registerVirtualMicTools } from './virtual-mic.js';
 import { registerNamedAudioLoopback } from './named-audio-loopback.js';
+import { registerVirtualCableInstall } from './virtual-cable-install.js';
 import { createEditorNativeToolManager } from './epic-native-tools.js';
 import { registerPlaytestClientTools } from './playtest-tools.js';
 import { withEditorCapabilityLock, invalidateEditorCapabilities } from './editor-capabilities.js';
@@ -2888,6 +2889,7 @@ registerVirtualMicTools(server, micPlayback);
 if (options.localClipInspection) {
   registerCheckClip(server);
   registerNamedAudioLoopback(server, micPlayback);
+  registerVirtualCableInstall(server, micPlayback);
 }
 registerVerseGraphTools(server, {
   runEditor: (code) => runEditorPython(code, { timeoutMs: 60_000 }),
