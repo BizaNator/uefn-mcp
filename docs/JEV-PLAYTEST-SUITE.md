@@ -448,6 +448,73 @@ capture, rejected input, no matching rule and no progress retain explicit reason
 Outcomes: PASS, FAIL, OBSERVED, NOT_WITNESSED, CONTROLLER_REVIEW, ERROR, STOPPED.
 Frontier models plan/review; typed observations and code drive each declared step.
 
+### Console platforms (draft, gated off)
+
+`playtest` takes `platform`: `pc` (default), `xbox` or `ps`. Console runs are a
+DRAFT runner contract (BMON-1313). They are refused by default and stay refused
+until the console window route (BMON-1312) and the reviewed controller map
+(BMON-1311) are proven. A non-pc run needs all of these before any capture, judge
+call or hosted run record:
+
+1. Client config `UEFN_PLAYTEST_CONSOLE=1`. Otherwise: `console_playtest_disabled`.
+2. `source` naming a console window route for that platform: `console:xbox_app`,
+   `console:xbox_remote_play` (xbox), `console:ps_remote_play`, `console:chiaki`
+   (ps). Otherwise: `console_source_required`, `unknown_console_source` or
+   `console_source_platform_mismatch`.
+3. Only `controller` and `wait` actions. Keyboard, mouse, text and raw `gamepad`
+   actions return `console_requires_controller_choices`. `controller` actions on a
+   pc run return `controller_choice_requires_console_platform`.
+4. A reviewed action map named by client config `UEFN_PLAYTEST_CONSOLE_ACTION_MAP`
+   (a `.json` file): `schema:"uefn-console-action-map/1"`, matching `platform`,
+   `review:{status:"reviewed",ticket:"BMON-1311",reviewer,reviewed_at,receipt}` and
+   `choices:{<choice>:<gamepad state>}` covering every choice the scenario can emit.
+   Otherwise: `console_action_map_unverified: <reason>`.
+5. A bridge ping (`probe_console:{platform,route}`) reporting that exact route as
+   `window_only:true, verified:true` with a receipt, plus `console_window_capture`;
+   control runs also need `console_window_input` and an available controller
+   transport. Otherwise: `console_window_source_unverified: <reason>`.
+
+Controller choices: `a_button b_button x_button y_button`, `dpad_up/down/left/right`,
+`left_stick_up/down/left/right`, `right_stick_up/down/left/right`, `lb rb lt rt`,
+`ls_click rs_click`, `menu view`. They are named by Xbox position; PS labels are
+cross, circle, square, triangle, L1/R1/L2/R2/L3/R3, options and touchpad press.
+
+```json
+{"type":"controller","choice":"x_button","ms":600}
+{"type":"controller","from":"move","ms":400}
+```
+
+`ms` is required (1–2000), sticks included. With `from`, the named question must
+be a `choice` question whose option keys are all controller choices, so the judge
+(hosted or local) answers in controller terms; console runs also send the judge
+`context.input_vocabulary:"controller"` and the platform's choice labels. A
+judged choice below p 0.6 ends the run as CONTROLLER_REVIEW
+(`controller_choice_uncertain`) with no input. The reviewed map turns each choice
+into an Xbox 360 report sent with the usual `window_input` request plus
+`console:{platform,route}`.
+
+All existing guards apply unchanged: frame freshness, exact-frame recapture,
+window identity, local and hosted stop, budgets, no-progress review. Each console
+frame must also carry the verified route proof (`out.console`) and the same
+HWND/PID/process start as the run's window; otherwise the run stops with
+`console_window_source_unverified` or `console_window_lost`.
+
+Unverified PC intent to controller reference (BMON-1311 reviews it):
+
+| Intent | PC | Xbox | PS |
+|---|---|---|---|
+| interact (hold) / reload (tap) | E / R | X | square |
+| jump, menu confirm | Space / Enter | A | cross |
+| move | W A S D | left stick | left stick |
+| sprint / crouch | Shift / C | left / right stick click | L3 / R3 |
+| menu back / game menu | Esc | B / menu | circle / options |
+| map | M | view | touchpad press |
+
+No live console claim is made. `capture_playtest_frame` has no console route yet
+(`console_capture_route_unavailable`). A two-agent shared party, Game Pass cloud
+play and PlayStation each need their own receipt on a released build before
+they count as supported.
+
 ## Preflight, triage and native placement
 
 See [EPIC-CAPABILITIES.md](EPIC-CAPABILITIES.md) for detailed scope/cache semantics.

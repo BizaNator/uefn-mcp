@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { readFile, stat } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import { captureWindow } from './window-capture.js';
+import { listConsoleRoutes } from './playtest-console.js';
 
 export function imageDimensions(bytes) {
   if (bytes.length >= 24 && bytes.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex'))) return { width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20), mimeType: 'image/png' };
@@ -32,7 +33,8 @@ export function listPlaytestSources({ env = process.env } = {}) {
   return { sources: [
     { id: 'fortnite', type: 'window', input: true }, { id: 'uefn', type: 'window', input: true },
     ...Object.entries(configuredSources(env)).map(([id, s]) => ({ id, type: s.type, input: false, label: s.label || id })),
-  ], note: 'Streams are observation sources. Input requires a fresh verified Fortnite/UEFN window capture. No desktop capture fallback.' };
+    ...listConsoleRoutes(),
+  ], note: 'Streams are observation sources. Input requires a fresh verified Fortnite/UEFN window capture. No desktop capture fallback. console:* routes are gated until the BMON-1312 window route and BMON-1311 action map are proven.' };
 }
 
 function streamArgs(source) {
@@ -68,6 +70,9 @@ async function streamFrame(source, deps) {
 export async function capturePlaytestFrame({ source = 'fortnite', window, maxEdge = 1280 } = {}, deps = {}) {
   const env = deps.env || process.env;
   if (['fortnite', 'uefn'].includes(source)) return (deps.captureWindow || captureWindow)({ target: source, window, maxEdge, format: 'jpeg', quality: 80 });
+  // Console window capture belongs to the CU bridge (BMON-1312). Until that route lands there is
+  // no console capture path; never fall back to a desktop or stream capture.
+  if (typeof source === 'string' && source.startsWith('console:')) throw new Error('console_capture_route_unavailable: pending BMON-1312');
   const definition = configuredSources(env)[source];
   if (!definition) throw new Error('unknown_playtest_capture_source');
   let image, capturedAt = new Date().toISOString();

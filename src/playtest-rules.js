@@ -5,7 +5,18 @@ const ACTION_FIELDS = {
   click: ['type', 'box', 'presence'], mouse_hold: ['type', 'box', 'presence', 'button', 'ms'],
   key: ['type', 'key'], hold: ['type', 'key', 'ms'], ptt: ['type', 'key', 'ms'],
   gamepad: ['type', 'state', 'ms'], text: ['type', 'text'], wait: ['type', 'ms'], close_client: ['type'],
+  // Console runs only (BMON-1313): one typed controller choice, fixed (`choice`) or selected by
+  // the judge from a `choice` question (`from`), always with a bounded duration.
+  controller: ['type', 'choice', 'ms'],
 };
+export const CONTROLLER_CHOICES = Object.freeze([
+  'a_button', 'b_button', 'x_button', 'y_button',
+  'dpad_up', 'dpad_down', 'dpad_left', 'dpad_right',
+  'left_stick_up', 'left_stick_down', 'left_stick_left', 'left_stick_right',
+  'right_stick_up', 'right_stick_down', 'right_stick_left', 'right_stick_right',
+  'lb', 'rb', 'lt', 'rt', 'ls_click', 'rs_click', 'menu', 'view',
+]);
+const CONTROLLER_SET = new Set(CONTROLLER_CHOICES);
 const PAD_BUTTONS = new Set(['a', 'b', 'x', 'y', 'start', 'back', 'lb', 'rb', 'ls', 'rs',
   'dpad_up', 'dpad_down', 'dpad_left', 'dpad_right']);
 const plain = (x) => x && typeof x === 'object' && !Array.isArray(x);
@@ -20,7 +31,7 @@ function validButtons(buttons) {
     && !(set.has('dpad_up') && set.has('dpad_down')) && !(set.has('dpad_left') && set.has('dpad_right'));
 }
 
-function validGamepadState(state) {
+export function validGamepadState(state) {
   if (!plain(state) || !Object.keys(state).length) return false;
   return Object.entries(state).every(([field, value]) => {
     if (field === 'buttons') return validButtons(value);
@@ -49,10 +60,16 @@ export function validateScenario(input) {
       if (rule.action) {
         const a = rule.action;
         if (!plain(a) || typeof a.type !== 'string' || !Object.hasOwn(ACTION_FIELDS, a.type)) throw new Error('unsupported_action');
-        const fields = ACTION_FIELDS[a.type];
+        const fields = a.type === 'controller' && Object.hasOwn(a, 'from') ? ['type', 'from', 'ms'] : ACTION_FIELDS[a.type];
         if (Object.keys(a).length !== fields.length || Object.keys(a).some(key => !fields.includes(key))) throw new Error('invalid_action_fields');
         if (['key', 'hold', 'ptt'].includes(a.type) && !KEYS.has(a.key)) throw new Error('invalid_action_key');
-        if (['hold', 'ptt', 'mouse_hold', 'gamepad'].includes(a.type) && !bounded(a.ms, 1, 2000)) throw new Error('invalid_action_duration');
+        if (['hold', 'ptt', 'mouse_hold', 'gamepad', 'controller'].includes(a.type) && !bounded(a.ms, 1, 2000)) throw new Error('invalid_action_duration');
+        if (a.type === 'controller' && Object.hasOwn(a, 'choice') && !CONTROLLER_SET.has(a.choice)) throw new Error('invalid_controller_choice');
+        if (a.type === 'controller' && Object.hasOwn(a, 'from')) {
+          const q = state.questions[a.from];
+          const keys = q?.type === 'choice' && plain(q.criteria) ? Object.keys(q.criteria) : [];
+          if (!keys.length || keys.length > CONTROLLER_CHOICES.length || keys.some(k => !CONTROLLER_SET.has(k))) throw new Error('controller_from_requires_choice_question_of_controller_choices');
+        }
         if (a.type === 'wait' && !bounded(a.ms, 0, 2000)) throw new Error('invalid_action_duration');
         if (a.type === 'text' && (typeof a.text !== 'string' || !a.text.length || a.text.length > 128 || /[\p{C}\p{Zl}\p{Zp}]/u.test(a.text))) throw new Error('invalid_action_text');
         if (usesPoint(a.type) && (typeof a.box !== 'string' || typeof a.presence !== 'string' || state.questions[a.box]?.type !== 'box' || state.questions[a.presence]?.type !== 'noul')) throw new Error(`${a.type}_requires_box_and_presence`);
