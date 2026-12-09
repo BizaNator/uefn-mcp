@@ -5,7 +5,8 @@ import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { schemaSha256 } from '../src/epic-native-tools.js';
 import { parsePackageHeader, checkPackageHeader, versionLimits } from '../src/uasset-header.js';
-import { startUnrealHeadlessRelay, stopUnrealHeadlessRelay, unrealHeadlessRelayStatus, unrealHeadlessCatalog, checkPackageHeaders, UNREAL_HEADLESS_TOOLSET } from '../src/unreal-headless-relay.js';
+import { startUnrealHeadlessRelay, stopUnrealHeadlessRelay, unrealHeadlessRelayStatus, unrealHeadlessCatalog, checkPackageHeaders, findUnrealInstalls, UNREAL_HEADLESS_TOOLSET } from '../src/unreal-headless-relay.js';
+import { scrubText } from '../src/headless-job-relay.js';
 
 const FORTNITE = [0x601D1886, 0xAC644F84, 0xAA16D3DE, 0x0DEAC7D6], MAIN = [0x697DD581, 0xE64F41AB, 0xAA4A51EC, 0xBEB7B628];
 /** A package summary as the editor writes it, up to the package flags. */
@@ -125,4 +126,42 @@ test('engine and project must be chosen by the machine owner', async () => {
   const h = harness([]);
   await assert.rejects(startUnrealHeadlessRelay({ project_id: 'city' }, { ...h.deps, env: { UEFN_UNREAL_WORK_DIR: h.work } }), /unreal_cmd_required/);
   await assert.rejects(startUnrealHeadlessRelay({ project_id: 'city' }, { ...h.deps, env: { ...h.deps.env, UEFN_UNREAL_EXTRA_ARGS: '-run=other' } }), /unreal_extra_args_invalid/);
+});
+
+test('Windows: launcher installs are found, and several installs need a version', async () => {
+  const dat = JSON.stringify({ InstallationList: [
+    { AppName: 'UE_5.8', InstallLocation: 'D:\\Epic Games\\UE_5.8' }, { AppName: 'UE_5.10', InstallLocation: 'D:\\Epic Games\\UE_5.10' },
+    { AppName: 'Fortnite', InstallLocation: 'D:\\Epic Games\\Fortnite' }] });
+  const fsx = { read: () => dat, list: () => ['UE_5.9', 'Launcher'], exists: () => true };
+  const installs = findUnrealInstalls({ ProgramData: 'C:\\ProgramData', ProgramFiles: 'C:\\Program Files' }, 'win32', fsx);
+  assert.deepEqual(installs.map(i => i.version), ['5.10', '5.9', '5.8']);
+  assert.equal(installs[2].cmd, 'D:\\Epic Games\\UE_5.8\\Engine\\Binaries\\Win64\\UnrealEditor-Cmd.exe');
+  assert.equal(installs[1].cmd, 'C:\\Program Files\\Epic Games\\UE_5.9\\Engine\\Binaries\\Win64\\UnrealEditor-Cmd.exe');
+  assert.deepEqual(findUnrealInstalls({}, 'linux', fsx), []);
+  assert.deepEqual(findUnrealInstalls({}, 'win32', { read: () => { throw new Error('none'); }, list: () => { throw new Error('none'); }, exists: () => true }), []);
+
+  const h = harness([]);
+  const env = { UEFN_UNREAL_WORK_DIR: h.work, UEFN_UNREAL_UPROJECT: h.deps.env.UEFN_UNREAL_UPROJECT };
+  const cmd = h.deps.env.UEFN_UNREAL_CMD;
+  const two = () => [{ version: '5.9', cmd: 'X:\\nope.exe' }, { version: '5.8', cmd }];
+  await assert.rejects(startUnrealHeadlessRelay({ project_id: 'p' }, { ...h.deps, env, platform: 'win32', findUnrealInstalls: two }), /unreal_version_required: found 5\.9, 5\.8/);
+  await assert.rejects(startUnrealHeadlessRelay({ project_id: 'p', unreal_version: '5.7' }, { ...h.deps, env, platform: 'win32', findUnrealInstalls: two }), /unreal_version_not_installed: found 5\.9, 5\.8/);
+  const started = await startUnrealHeadlessRelay({ project_id: 'p', unreal_version: '5.8' }, { ...h.deps, env, platform: 'win32', findUnrealInstalls: two });
+  assert.equal(started.engine_version, '5.8.4');
+  assert.equal((await done()).state, 'stopped');
+  await assert.rejects(startUnrealHeadlessRelay({ project_id: 'p' }, { ...h.deps, env: { ...env, UEFN_UNREAL_CMD: 'C:\\tools\\run_ue.cmd' }, platform: 'win32' }), /unreal_cmd_must_be_exe/);
+});
+
+test('a work folder or script folder with a space is refused at start, with the fix named', async () => {
+  const h = harness([]);
+  const spaced = join(h.work, 'First Last'); mkdirSync(spaced);
+  await assert.rejects(startUnrealHeadlessRelay({ project_id: 'p', work_dir: spaced }, h.deps), /unreal-headless_work_dir_has_whitespace: pass work_dir or set UEFN_UNREAL_WORK_DIR/);
+  await assert.rejects(startUnrealHeadlessRelay({ project_id: 'p' }, { ...h.deps, env: { ...h.deps.env, UEFN_UNREAL_SCRIPT_DIR: spaced } }), /script_dir_has_whitespace/);
+});
+
+test('Windows path forms are scrubbed from results: either slash, doubled backslashes, any case', () => {
+  const swaps = [['C:\\Users\\First Last\\work', '<work>'], ['C:\\Users\\First Last', '<home>']];
+  const text = 'a C:\\Users\\First Last\\work\\jobs\\j1 b c:/users/first last/work/x c "C:\\\\Users\\\\First Last\\\\work\\\\y" d C:\\Users\\First Last\\Desktop';
+  assert.equal(scrubText(text, swaps, true), 'a <work>\\jobs\\j1 b <work>/x c "<work>\\\\y" d <home>\\Desktop');
+  assert.equal(scrubText('/srv/work/a /SRV/WORK/b', [['/srv/work', '<work>']], false), '<work>/a /SRV/WORK/b');
 });

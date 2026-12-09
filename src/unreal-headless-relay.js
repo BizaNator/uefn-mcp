@@ -14,11 +14,11 @@
 // A job counts as done only when its marker line is in this run's log. The
 // editor can exit non-zero or crash on quit after the work is saved, and can
 // exit zero without having run the script, so the exit code alone proves nothing.
-import { closeSync, existsSync, openSync, readFileSync, statSync, unlinkSync, writeSync } from 'node:fs';
-import { open, readFile, writeFile } from 'node:fs/promises';
-import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { closeSync, existsSync, openSync, readFileSync, readdirSync, statSync, unlinkSync, writeSync } from 'node:fs';
+import { copyFile, mkdir, open, readFile, writeFile } from 'node:fs/promises';
+import { dirname, isAbsolute, join, resolve, win32 } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { INPUT, createJobRelay, jobFolders, listOutputs, obj, refuse, runProcess, str } from './headless-job-relay.js';
+import { INPUT, createJobRelay, findExecutable, jobFolders, listOutputs, newestFirst, obj, refuse, runProcess, str } from './headless-job-relay.js';
 import { checkPackageHeader, parsePackageHeader, versionLimits } from './uasset-header.js';
 
 export const UNREAL_HEADLESS_TOOLSET = 'UEFNMCP.UnrealHeadless';
@@ -59,10 +59,50 @@ function engineVersion(cmd) {
   } catch { return 'unknown'; }
 }
 
-async function detect(args, env) {
-  const path = args.unreal_cmd || env.UEFN_UNREAL_CMD;
-  if (!path) throw new Error('unreal_cmd_required');
-  if (!isAbsolute(path) || !existsSync(path) || !statSync(path).isFile()) throw new Error('unreal_cmd_not_found');
+/**
+ * Stock Unreal installs on Windows: the Epic launcher's own list, then the
+ * default install folder. Each row is { version: "5.8", cmd }.
+ */
+export function findUnrealInstalls(env = process.env, platform = process.platform, fsx = {}) {
+  if (platform !== 'win32') return [];
+  const read = fsx.read || (path => readFileSync(path, 'utf8')), list = fsx.list || (dir => readdirSync(dir)), exists = fsx.exists || existsSync;
+  const roots = new Map();
+  const add = (label, root) => { const version = /(\d+\.\d+)/.exec(label)?.[1]; if (version && root && !roots.has(version)) roots.set(version, root); };
+  try {
+    const data = JSON.parse(read(win32.join(env.ProgramData || 'C:\\ProgramData', 'Epic', 'UnrealEngineLauncher', 'LauncherInstalled.dat')));
+    for (const row of data.InstallationList || []) if (/^UE_\d+\.\d+$/.test(String(row.AppName))) add(row.AppName, row.InstallLocation);
+  } catch { /* no launcher list: the default folder below still counts */ }
+  for (const base of [env.ProgramFiles, env.ProgramW6432, 'C:\\Program Files'].filter((v, i, all) => v && all.indexOf(v) === i)) {
+    const dir = win32.join(base, 'Epic Games');
+    let names = []; try { names = list(dir); } catch { /* not installed here */ }
+    for (const folder of names.filter(entry => /^UE_\d+\.\d+$/.test(entry))) add(folder, win32.join(dir, folder));
+  }
+  return newestFirst([...roots.keys()]).map(version => ({ version, cmd: win32.join(roots.get(version), 'Engine', 'Binaries', 'Win64', 'UnrealEditor-Cmd.exe') })).filter(row => exists(row.cmd));
+}
+
+/**
+ * The engine to run. An explicit path wins. Otherwise Windows installs are
+ * searched, and when more than one is present the owner must name the version:
+ * a port saved by the wrong engine is exactly the failure this tool exists to stop.
+ */
+function unrealCmd(args, env, deps) {
+  const platform = deps.platform || process.platform;
+  const explicit = args.unreal_cmd || env.UEFN_UNREAL_CMD;
+  if (explicit) return findExecutable({ explicit, env, platform, missing: 'unreal_cmd' });
+  const installs = (deps.findUnrealInstalls || findUnrealInstalls)(env, platform);
+  const wanted = args.unreal_version || env.UEFN_UNREAL_VERSION;
+  if (wanted) {
+    const match = installs.find(row => row.version === String(wanted));
+    if (!match) throw new Error(`unreal_version_not_installed: found ${installs.map(row => row.version).join(', ') || 'none'}`);
+    return match.cmd;
+  }
+  if (installs.length === 1) return installs[0].cmd;
+  if (installs.length > 1) throw new Error(`unreal_version_required: found ${installs.map(row => row.version).join(', ')}; pass unreal_version or set UEFN_UNREAL_VERSION`);
+  throw new Error('unreal_cmd_required');
+}
+
+async function detect(args, env, deps = {}) {
+  const path = unrealCmd(args, env, deps);
   const uproject = args.uproject || env.UEFN_UNREAL_UPROJECT;
   if (!uproject) throw new Error('unreal_uproject_required');
   if (!isAbsolute(uproject) || !/\.uproject$/i.test(uproject) || !existsSync(uproject)) throw new Error('unreal_uproject_not_found');
@@ -136,7 +176,11 @@ async function runTool(r, command, parsed, deps) {
     const options = await headerLimits(r, parsed);
     const job = await jobFolders(r, command.call_id);
     const dest = join(job.out, 'Content');
-    const { ok, row } = await runUnreal(r, job, join(SCRIPTS, 'migrate_to_staging.py'), { packages: parsed.packages, dest, ignore_dependencies: parsed.ignore_dependencies === true }, 'UEFNMCP_MIGRATE_OK', parsed.timeout_s, deps);
+    // Run a copy inside the work folder: the client may be installed under a path with spaces, and the commandlet splits there.
+    const script = join(r.workDir, 'scripts', 'migrate_to_staging.py');
+    await mkdir(dirname(script), { recursive: true });
+    await copyFile(join(SCRIPTS, 'migrate_to_staging.py'), script);
+    const { ok, row } = await runUnreal(r, job, script, { packages: parsed.packages, dest, ignore_dependencies: parsed.ignore_dependencies === true }, 'UEFNMCP_MIGRATE_OK', parsed.timeout_s, deps);
     const outputs = await listOutputs(job.out);
     const packages = outputs.filter(o => /\.(uasset|umap)$/i.test(o.name));
     const headers = await checkFiles(packages.map(o => [o.name, join(job.out, o.name)]), options);
@@ -157,7 +201,7 @@ async function runTool(r, command, parsed, deps) {
 }
 
 const relay = createJobRelay({
-  engine: 'unreal-headless', toolset: UNREAL_HEADLESS_TOOLSET, machineSuffix: 'unreal-headless', machineEnv: 'UEFN_HOSTED_UNREAL_HEADLESS_MACHINE_ID', envPrefix: 'UEFN_UNREAL',
+  engine: 'unreal-headless', noWhitespace: true, toolset: UNREAL_HEADLESS_TOOLSET, machineSuffix: 'unreal-headless', machineEnv: 'UEFN_HOSTED_UNREAL_HEADLESS_MACHINE_ID', envPrefix: 'UEFN_UNREAL',
   detect, catalog: r => unrealHeadlessCatalog(r.ownerScripts), runTool, summary: r => ({ engine_version: r.tool.version }),
   privatePaths: r => [[SCRIPTS, '<bundled-scripts>/'], [dirname(r.tool.uproject), '<project>'], [resolve(dirname(r.tool.path), '..', '..', '..'), '<engine>']],
 });

@@ -10,11 +10,12 @@
 // in UEFN_BLENDER_SCRIPT_DIR. Inputs must sit inside an allowed root and outputs
 // go to a per-call job folder. Each job is one background Blender process with
 // factory settings, auto-run scripts off, and a private profile and temp folder.
+import { readdirSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { join, win32 } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  DEFAULT_TIMEOUT_S, INPUT, createJobRelay, findExecutable, int, jobFolders, listOutputs, name, obj, refuse, runProcess, str,
+  DEFAULT_TIMEOUT_S, INPUT, createJobRelay, findExecutable, int, jobFolders, listOutputs, name, obj, refuse, runProcess, str, newestFirst,
 } from './headless-job-relay.js';
 
 export { runProcess };
@@ -51,9 +52,25 @@ const TOOLS = [
     build: (a, c) => [c.input(a.model, ['.blend', '.fbx']), '--sheet', join(c.out, 'preview.png'), ...(a.video ? ['--video', join(c.out, 'preview.mp4')] : []), ...(a.collection ? ['--collection', a.collection] : []), ...(a.title ? ['--title', a.title] : []), ...(a.size ? ['--size', String(a.size)] : []), ...(a.fps ? ['--fps', String(a.fps)] : []), ...(a.seconds ? ['--seconds', String(a.seconds)] : []), ...(a.frame !== undefined ? ['--frame', String(a.frame)] : [])] },
 ];
 
-/** Blender executable: argument, UEFN_BLENDER_PATH, BLENDER_PATH, then PATH. */
-export function findBlender(explicit, env = process.env) {
-  return findExecutable({ explicit, env, envNames: ['UEFN_BLENDER_PATH', 'BLENDER_PATH'], pathNames: process.platform === 'win32' ? ['blender.exe'] : ['blender'], missing: 'blender' });
+/**
+ * Where Blender installs itself when it is not on PATH. The Windows installer
+ * does not add it to PATH, so this is the normal case there.
+ */
+export function blenderInstallCandidates(env = process.env, platform = process.platform, list = dir => { try { return readdirSync(dir); } catch { return []; } }) {
+  if (platform === 'darwin') return ['/Applications/Blender.app/Contents/MacOS/Blender'];
+  if (platform !== 'win32') return [];
+  const found = [];
+  for (const base of [env.ProgramFiles, env.ProgramW6432, 'C:\\Program Files'].filter((v, i, all) => v && all.indexOf(v) === i)) {
+    const root = win32.join(base, 'Blender Foundation');
+    for (const folder of newestFirst(list(root).filter(entry => /^Blender\b/i.test(entry)))) found.push(win32.join(root, folder, 'blender.exe'));
+  }
+  for (const base of [env['ProgramFiles(x86)'], 'C:\\Program Files (x86)'].filter((v, i, all) => v && all.indexOf(v) === i)) found.push(win32.join(base, 'Steam', 'steamapps', 'common', 'Blender', 'blender.exe'));
+  return found;
+}
+
+/** Blender executable: argument, UEFN_BLENDER_PATH, BLENDER_PATH, PATH, then the usual install folders. */
+export function findBlender(explicit, env = process.env, platform = process.platform) {
+  return findExecutable({ explicit, env, platform, envNames: ['UEFN_BLENDER_PATH', 'BLENDER_PATH'], pathNames: platform === 'win32' ? ['blender.exe'] : ['blender'], fallbacks: blenderInstallCandidates(env, platform), missing: 'blender' });
 }
 
 async function detect(args, env, deps) {

@@ -53,9 +53,11 @@ export function runProcess(command, args, { cwd, env, timeoutMs, spawn = nodeSpa
 }
 
 /** An executable from an explicit path, env names in order, then PATH. */
-export function findExecutable({ explicit, env = process.env, envNames = [], pathNames = [], missing }) {
+export function findExecutable({ explicit, env = process.env, envNames = [], pathNames = [], fallbacks = [], missing, platform = process.platform }) {
   for (const candidate of [explicit, ...envNames.map(key => env[key])]) {
     if (!candidate) continue;
+    // Node starts a .cmd or .bat only through a shell, and this connector never uses one.
+    if (platform === 'win32' && /\.(cmd|bat|ps1)$/i.test(candidate)) throw new Error(`${missing}_must_be_exe`);
     if (!isAbsolute(candidate) || !existsSync(candidate) || !statSync(candidate).isFile()) throw new Error(`${missing}_path_not_found`);
     return candidate;
   }
@@ -63,7 +65,14 @@ export function findExecutable({ explicit, env = process.env, envNames = [], pat
     const candidate = dir && join(dir, exe);
     if (candidate && existsSync(candidate) && statSync(candidate).isFile()) return candidate;
   }
+  for (const candidate of fallbacks) if (candidate && existsSync(candidate) && statSync(candidate).isFile()) return candidate;
   throw new Error(`${missing}_not_found`);
+}
+
+/** Version-like folder names, newest first: "Blender 5.1" before "Blender 4.5", "UE_5.10" before "UE_5.8". */
+export function newestFirst(names) {
+  const key = text => (String(text).match(/\d+/g) || []).map(Number);
+  return [...names].sort((a, b) => { const x = key(a), y = key(b); for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (y[i] || 0) - (x[i] || 0); if (d) return d; } return 0; });
 }
 
 /** Scripts the machine owner opted in, by file name. Nothing here comes from the hosted side. */
@@ -97,12 +106,27 @@ export function inputResolver(r) {
   };
 }
 
+/**
+ * Replaces absolute folders in one string. On Windows the same folder shows up
+ * with either slash, with doubled backslashes (JSON, Python repr), and in any
+ * letter case, so every form is matched.
+ */
+export function scrubText(text, swaps, windows = sep === '\\') {
+  const literal = value => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  for (const [path, label] of swaps) {
+    const forms = new Set([path, path.split(sep).join('/')]);
+    if (windows) { forms.add(path.split('/').join('\\')); forms.add(path.split('\\').join('/')); forms.add(path.split('\\').join('\\\\')); }
+    for (const form of [...forms].sort((a, b) => b.length - a.length)) text = text.replace(new RegExp(literal(form), windows ? 'gi' : 'g'), () => label);
+  }
+  return text;
+}
+
 /** Replaces this machine's absolute folders in text a hosted caller will read. */
 export function scrubPaths(r, value) {
   const swaps = [[r.workDir, '<work>'], ...r.roots.slice(1).map((root, i) => [root, `<root${i + 1}>`]), ...r.lexicalRoots.map((root, i) => [root, i ? `<root${i}>` : '<work>']), ...(r.private || []).map(([path, label]) => [path, label]), [homedir(), '<home>']]
     .filter(([path]) => path && path.length > 3).sort((a, b) => b[0].length - a[0].length);
   const walk = v => {
-    if (typeof v === 'string') { for (const [path, label] of swaps) v = v.split(path).join(label).split(slash(path)).join(label); return v; }
+    if (typeof v === 'string') return scrubText(v, swaps);
     if (Array.isArray(v)) return v.map(walk);
     if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, walk(x)]));
     return v;
@@ -135,13 +159,17 @@ export function createJobRelay(spec) {
       const env = deps.env || process.env, P = spec.envPrefix;
       const tool = await spec.detect(args, env, deps);
       const given = resolve(args.work_dir || env[`${P}_WORK_DIR`] || join(homedir(), '.uefn-mcp', `${spec.engine}-work`));
+      // The Unreal commandlet splits -script= and -abslog= at a space, so that engine's folders may not hold one.
+      if (spec.noWhitespace && /\s/.test(given)) throw new Error(`${spec.engine}_work_dir_has_whitespace: pass work_dir or set ${P}_WORK_DIR to a folder with no spaces, for example ${sep === '\\' ? 'C:\\uefn-work' : '/srv/uefn-work'}`);
       await mkdir(join(given, 'jobs'), { recursive: true });
       const lexicalRoots = [given, ...String(env[`${P}_ROOTS`] || '').split(delimiter).filter(Boolean)];
       const roots = lexicalRoots.map(root => { if (!isAbsolute(root) || !existsSync(root)) throw new Error(`${spec.engine}_root_not_found`); return realpathSync(root); });
       const scriptDir = env[`${P}_SCRIPT_DIR`] || '';
+      if (spec.noWhitespace && /\s/.test(scriptDir)) throw new Error(`${spec.engine}_script_dir_has_whitespace: move the owner scripts to a folder with no spaces`);
       const scripts = ownerScripts(scriptDir);
       const machine_id = args.machine_id || env[spec.machineEnv] || `${hostname()}:${spec.machineSuffix}`;
       if (!/^[A-Za-z0-9_.:-]{1,128}$/.test(machine_id)) throw new Error('invalid_machine_id');
+      if (spec.noWhitespace && /\s/.test(roots[0])) throw new Error(`${spec.engine}_work_dir_has_whitespace: the work folder resolves to a path with spaces`);
       const r = { tool, env, workDir: roots[0], roots, lexicalRoots, scriptDir, ownerScripts: scripts, machine_id, owner: owner(), state: 'running', completed: 0, stop: false };
       r.private = [[scriptDir, '<owner-scripts>'], ...(spec.privatePaths ? spec.privatePaths(r) : [])];
       r.input = inputResolver(r);
