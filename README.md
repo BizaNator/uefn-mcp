@@ -166,6 +166,7 @@ Computer-Use (`cu_*`) stays **CLIENT-only** — hosted MCP cannot drive a Window
 | `skills/uefn-scene-graph-props` | HOSTED stub | `uefn-scene-graph-props` (props, signs, posters, and dressing as Scene Graph; aliases `scene-graph-props`, `sg-props`; playbook only). `author_scene_graph_entities` is plain JSON only |
 | `skills/uefn-editor-production-pitfalls` | HOSTED stub | `uefn-editor-production-pitfalls` (editor and session failure index; aliases `editor-pitfalls`, `production-pitfalls`, `outliner-folders`; playbook only). Modals stay `get_editor_dialogs`. World Outliner folder loss (FORT-1190867): CLIENT `snapshot_outliner_folders` / `restore_outliner_folders`. Full guidance is the hosted outliner folder-loss guidance via `get_skill('uefn-level-scripting')` and `get_skill('uefn-editor-production-pitfalls')`. FORT-1205554: `parse_editor_crash` |
 | `skills/uefn-ai-generated-heads` | HOSTED stub | `uefn-ai-generated-heads` (AI image-to-3D heads for fictional characters; aliases `ai-heads`, `generated-heads`; playbook only). No CLIENT tool |
+| `skills/unreal-uefn-migration` | HOSTED stub | `unreal-uefn-migration` (moving packages between Blender, stock Unreal and UEFN; aliases `unreal-to-uefn`, `uefn-migration`, `migrate-packages`, `headless-unreal`, `headless-blender`). CLIENT `check_package_headers`, `start_blender_relay`, `start_unreal_headless_relay` |
 | `skills/uefn-in-island-transactions` | HOSTED stub | `uefn-in-island-transactions` (sell for V-Bucks / offer lifecycle; hosted aliases island-purchases, offer-validation, vbucks; playbook only; child of `UI`). Alias `in-island-transactions` (FORT-1181959) stays `uefn-epic-update-troubleshooting` |
 | `skills/uefn-creator-publishing` | HOSTED stub | `uefn-creator-publishing` (publish this island; hosted aliases creator-portal, publish-island, iarc; playbook only; child of `uefn-production-workflow`). Child: `uefn-upload-moderation-gate`. UEFN 43.11: "Experimental editor setting(s)" can block publish when every Experimental Access option is off. Warning only. Leave those options unchanged |
 | `skills/uefn-island-metrics` | HOSTED stub | Diagnose an island's weakest metric. `get_skill('uefn-island-metrics')` |
@@ -789,6 +790,7 @@ uefn-mcp/
     uefn-scene-graph-props/   # hosted stub — get_skill('uefn-scene-graph-props'); aliases scene-graph-props, sg-props
     uefn-editor-production-pitfalls/ # hosted stub — get_skill('uefn-editor-production-pitfalls'); modals stay get_editor_dialogs
     uefn-ai-generated-heads/  # hosted stub — get_skill('uefn-ai-generated-heads'); aliases ai-heads, generated-heads
+    unreal-uefn-migration/  # hosted stub — get_skill('unreal-uefn-migration'); aliases unreal-to-uefn, uefn-migration
     uefn-in-island-transactions/  # hosted stub — get_skill('uefn-in-island-transactions'); child of UI
     uefn-creator-publishing/  # hosted stub — get_skill('uefn-creator-publishing'); child of uefn-production-workflow; child skill uefn-upload-moderation-gate; 43.11 Experimental editor setting(s) false positive
     uefn-island-metrics/     # hosted stub — get_skill('uefn-island-metrics')
