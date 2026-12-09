@@ -36,7 +36,7 @@ test('catalog is fixed and has no arbitrary-code tool', () => {
 });
 
 test('export job runs one isolated background Blender and reports files', async () => {
-  const h = harness([], { onRun: (argv) => { const out = argv[argv.indexOf('--out') + 1]; writeFileSync(join(out, 'SM_Crate.fbx'), 'fbx'); writeFileSync(join(out, 'export_report.json'), '{"errors":0}'); return { exit: 0, tail: 'done' }; } });
+  const h = harness([], { onRun: (argv) => { const out = argv[argv.indexOf('--out') + 1]; writeFileSync(join(out, 'SM_Crate.fbx'), 'fbx'); writeFileSync(join(out, 'export_report.json'), '{"errors":0}'); return { exit: 0, tail: `Saved ${join(out, 'SM_Crate.fbx')}` }; } });
   writeFileSync(join(h.work, 'crate.blend'), 'b');
   const schema = schemaOf('export_static_fbx');
   const queue = [{ call_id: 'job1', tool: 'export_static_fbx', arguments: { blend: 'crate.blend', strict: true }, schema_sha256: schemaSha256(schema) }];
@@ -54,6 +54,8 @@ test('export job runs one isolated background Blender and reports files', async 
   assert.equal(h.completed[0].status, 'completed');
   assert.deepEqual(h.completed[0].result.outputs.map(o => o.name), ['SM_Crate.fbx', 'export_report.json']);
   assert.deepEqual(h.completed[0].result.report, { errors: 0 });
+  assert.equal(h.completed[0].result.job_folder, 'jobs/job1'); assert.equal(h.completed[0].result.output_folder, 'jobs/job1/out');
+  assert.equal(JSON.stringify(h.completed[0].result).includes(h.work), false);
   assert.equal(h.registered[0].catalog.every(t => t.toolset === BLENDER_TOOLSET), true);
 });
 
@@ -65,16 +67,21 @@ test('input outside the allowed roots is refused before any process, and the con
     { call_id: 'a', tool: 'export_static_fbx', arguments: { blend: join(outside, 'secret.blend') }, schema_sha256: sha },
     { call_id: 'b', tool: 'export_static_fbx', arguments: { blend: 'link.blend' }, schema_sha256: sha },
     { call_id: 'c', tool: 'export_static_fbx', arguments: { blend: 'x.blend', evil: 1 }, schema_sha256: sha },
+    { call_id: 'e', tool: 'export_static_fbx', arguments: { blend: join(outside, 'no-such-file.blend') }, schema_sha256: sha },
+    { call_id: 'f', tool: 'export_static_fbx', arguments: { blend: 'missing.blend' }, schema_sha256: sha },
     { call_id: 'd', tool: 'blender_info', arguments: {}, schema_sha256: schemaSha256(schemaOf('blender_info')) },
   ]);
   symlinkSync(join(outside, 'secret.blend'), join(h.work, 'link.blend'));
   await startBlenderRelay({ project_id: 'city' }, h.deps);
   assert.equal((await done()).state, 'stopped');
   assert.equal(h.runs.length, 0);
-  assert.deepEqual(h.completed.map(c => c.status), ['error', 'error', 'error', 'completed']);
+  assert.deepEqual(h.completed.map(c => c.status), ['error', 'error', 'error', 'error', 'error', 'completed']);
   assert.equal(h.completed[0].result.error, 'input_outside_allowed_roots');
   assert.equal(h.completed[1].result.error, 'input_outside_allowed_roots');
-  assert.equal(h.completed[3].result.blender_version, '4.5.1');
+  // A missing file outside the roots gets the same answer as an existing one: no probing.
+  assert.equal(h.completed[3].result.error, 'input_outside_allowed_roots');
+  assert.equal(h.completed[4].result.error, 'input_not_found');
+  assert.equal(h.completed[5].result.blender_version, '4.5.1');
 });
 
 test('failed or timed out job is an error, never retried', async () => {
