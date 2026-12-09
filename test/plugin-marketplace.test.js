@@ -53,6 +53,7 @@ export const COPIED_SKILLS = [
   'uefn-modular-characters/SKILL.md',
   'uefn-npc-personas/SKILL.md',
   'uefn-scene-graph-vehicles/SKILL.md',
+  'uefn-shared-project-no-team/SKILL.md',
   'uefn-geometry-bake-and-prune/SKILL.md',
   'uefn-ai-crew-production/SKILL.md',
   'uefn-tag-driven-gameplay/SKILL.md',
