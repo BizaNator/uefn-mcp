@@ -171,3 +171,10 @@ test('Windows PowerShell children never inherit a PowerShell 7 module path', asy
   assert.equal(env.Path, 'C:/Windows');
   assert.equal(base.PSModulePath, 'C:/Program Files/PowerShell/7/Modules', 'the caller environment is not changed');
 });
+
+test('the cable report names the stereo playback endpoint before the 16-channel one', () => {
+  const lists = { ok: true, playback: ['CABLE In 16 Ch (VB-Audio Virtual Cable)', 'Speakers (VB-Audio Virtual Cable)'], capture: [CABLE_CAPTURE] };
+  assert.equal(findCable(lists).playback_device, 'Speakers (VB-Audio Virtual Cable)');
+  assert.equal(findCable({ ...lists, playback: ['CABLE In 16 Ch (VB-Audio Virtual Cable)'] }).playback_device, 'CABLE In 16 Ch (VB-Audio Virtual Cable)');
+  assert.equal(findCable({ ...lists, playback: [...lists.playback, 'CABLE Input (VB-Audio Virtual Cable)'] }).playback_device, 'CABLE Input (VB-Audio Virtual Cable)');
+});

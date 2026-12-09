@@ -95,9 +95,13 @@ and call `check_virtual_mic_loopback` with both exact endpoint names.
 }
 ```
 
-If Windows lists `CABLE In 16 Ch (VB-Audio Virtual Cable)` or
-`Speakers (VB-Audio Virtual Cable)` instead, use that exact playback name and
-the same `CABLE Output` capture name.
+If Windows lists `Speakers (VB-Audio Virtual Cable)` instead, use that exact
+playback name and the same `CABLE Output` capture name. Driver pack 46 on
+Windows 11 lists both `CABLE In 16 Ch (VB-Audio Virtual Cable)` and
+`Speakers (VB-Audio Virtual Cable)`: a clip did not start on the 16-channel
+endpoint there and did on `Speakers`, and the loopback probe passed with
+`Speakers`. `install_virtual_audio_cable` reports `CABLE Input`, then
+`Speakers`, before any other cable endpoint.
 The probe needs an existing, idle VB-Audio Virtual Cable and a
 DirectShow-capable FFmpeg. Close game and voice sessions before running it.
 The probe selects the unique named cable output from DirectShow's device list

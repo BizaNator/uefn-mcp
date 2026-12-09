@@ -40,9 +40,17 @@ export function assertPackUrl(value) {
 }
 
 /** The two ends of an installed cable, from a list_audio_devices result. */
+/**
+ * Cable playback names, best first. Driver pack 46 on Windows 11 lists both
+ * "CABLE In 16 Ch" and "Speakers"; a mono or stereo clip did not start on the
+ * 16-channel endpoint there, and did on "Speakers".
+ */
+export const CABLE_PLAYBACK_ORDER = ['CABLE Input (VB-Audio Virtual Cable)', 'Speakers (VB-Audio Virtual Cable)'];
+
 export function findCable(devices) {
   if (!devices?.ok) return null;
-  const playback = (devices.playback || []).find(name => CABLE_PLAYBACK.test(name));
+  const names = devices.playback || [];
+  const playback = CABLE_PLAYBACK_ORDER.find(name => names.includes(name)) || names.find(name => CABLE_PLAYBACK.test(name));
   const capture = (devices.capture || []).find(name => name === CABLE_CAPTURE);
   return playback && capture ? { playback_device: playback, capture_device: capture } : null;
 }
