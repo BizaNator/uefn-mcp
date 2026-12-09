@@ -212,11 +212,6 @@ selects or overrides it; hosted `visual_review` stays the default.
 | `UEFN_PLAYTEST_LOCAL_JUDGE_HOSTS` | empty; extra allowed host names, comma-separated |
 | `UEFN_PLAYTEST_LOCAL_JUDGE_BACKENDS` | empty; extra accepted `/models` `owned_by` values for direct servers |
 
-On BRAINZ the direct server for `qwen3.8-27b` is its vLLM container, published on
-port 8205 (`http://10.15.0.20:8205/v1` from LAN clients). The StudioBrain
-model-manager gateway on :7077 is **refused**: it can fall back to another provider
-and decides where a request runs only after it has received the image.
-
 **Route authorization: the operator pin.**
 - The operator verifies that a URL is one direct engine with no off-box fallback, then pins it in client config with `UEFN_PLAYTEST_LOCAL_JUDGE_PINNED_URL`. Only a trailing slash is ignored.
 - Local mode requires the judge URL (`UEFN_PLAYTEST_LOCAL_JUDGE_URL`, or the default) to **exactly** match a pinned entry. Otherwise it is refused with `local_judge_route_not_pinned:not_pinned` or `local_judge_route_not_pinned:pin_mismatch`.
@@ -240,7 +235,7 @@ and decides where a request runs only after it has received the image.
   - it names another model;
   - gateway headers show another backend or a fallback.
 
-On BRAINZ the verified direct engine for `qwen3.8-27b` is its vLLM container on port 8205 (`http://10.15.0.20:8205/v1` from LAN clients). The StudioBrain model-manager gateway on :7077 must not be pinned: it can fall back to another provider after it has received the image, and the supplemental listing check refuses it anyway.
+On a dedicated inference box, the verified direct engine for `qwen3.8-27b` is its vLLM container on port 8205 (`http://<judge-host>:8205/v1` from LAN clients). The StudioBrain model-manager gateway on :7077 is **refused** and must not be pinned: it can fall back to another provider after it has received the image, and the supplemental listing check refuses it anyway.
 
 **Residual trust.** The client trusts the operator who pins the URL. The pin is the authorization. The client cannot inspect the process behind the port; the supplemental checks only catch a pinned endpoint that visibly behaves like a router or answers with another model.
 
