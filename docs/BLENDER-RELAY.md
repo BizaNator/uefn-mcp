@@ -57,6 +57,9 @@ backslashes, any letter case).
 | `inspect_fbx` | `inspect_fbx.py` on one or more FBX files. |
 | `inspect_character` | `inspect_character.py`; `face_map: "arkit"` uses the bundled table. |
 | `check_logo_uv` | `check_logo_uv.py` template against candidate. |
+| `export_parts` | `export_parts.py`: one FBX per named part with ordered slots and its `UCX_` hulls, triangulated, names read back from the FBX bytes. Writes `EXPORTS.json` and `MANIFEST.sha256`. |
+| `verify_exports` | `verify_exports.py`: cold re-import of every row in an `EXPORTS.json`. Bounds, triangles, slots, triangles per slot, hull names. `uv_channels` and `onehot_mask` are optional checks for kits that need them. |
+| `audit_fbx_names` | `audit_fbx_names.py`: Geometry name equals Model name and the Model is unparented, read from the FBX bytes without importing. |
 | `render_preview` | `render_preview.py` view sheet, optional MP4. |
 | `run_owner_script` | Listed only when `UEFN_BLENDER_SCRIPT_DIR` has scripts. |
 

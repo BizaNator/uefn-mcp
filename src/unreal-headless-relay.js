@@ -52,11 +52,21 @@ export function unrealHeadlessCatalog(scripts = []) {
   return catalog;
 }
 
-function engineVersion(cmd) {
-  try {
-    const v = JSON.parse(readFileSync(join(dirname(cmd), '..', '..', 'Build', 'Build.version'), 'utf8'));
-    return `${v.MajorVersion}.${v.MinorVersion}.${v.PatchVersion}`;
-  } catch { return 'unknown'; }
+/**
+ * Engine version: the owner's own setting, then Build.version under the
+ * engine root (UEFN_UNREAL_ENGINE_ROOT, needed when UEFN_UNREAL_CMD is a
+ * wrapper script), then beside the binary. "unknown" is reported, never guessed.
+ */
+function engineVersion(cmd, env = {}) {
+  if (env.UEFN_UNREAL_ENGINE_VERSION) return String(env.UEFN_UNREAL_ENGINE_VERSION);
+  const files = [
+    ...(env.UEFN_UNREAL_ENGINE_ROOT ? [join(env.UEFN_UNREAL_ENGINE_ROOT, 'Engine', 'Build', 'Build.version'), join(env.UEFN_UNREAL_ENGINE_ROOT, 'Build', 'Build.version')] : []),
+    join(dirname(cmd), '..', '..', 'Build', 'Build.version'),
+  ];
+  for (const file of files) {
+    try { const v = JSON.parse(readFileSync(file, 'utf8')); return `${v.MajorVersion}.${v.MinorVersion}.${v.PatchVersion}`; } catch { /* next */ }
+  }
+  return 'unknown';
 }
 
 /**
@@ -107,12 +117,21 @@ async function detect(args, env, deps = {}) {
   if (!uproject) throw new Error('unreal_uproject_required');
   if (!isAbsolute(uproject) || !/\.uproject$/i.test(uproject) || !existsSync(uproject)) throw new Error('unreal_uproject_not_found');
   const extraArgs = String(env.UEFN_UNREAL_EXTRA_ARGS || '').split(/\s+/).filter(Boolean);
+  const plugins = String(env.UEFN_UNREAL_DISABLE_PLUGINS || '').split(/[,;\s]+/).filter(Boolean);
+  if (plugins.some(name => !/^[A-Za-z0-9_]{1,64}$/.test(name))) throw new Error('unreal_disable_plugins_invalid');
+  if (plugins.length) extraArgs.push(`-DisablePlugins=${plugins.join(',')}`);
   if (extraArgs.some(arg => !arg.startsWith('-') || /^-(run|script|abslog)=/i.test(arg))) throw new Error('unreal_extra_args_invalid');
-  return { path, uproject, version: engineVersion(path), extraArgs, allowSaveAll: env.UEFN_UNREAL_ALLOW_SAVE_ALL === '1' };
+  const reference = env.UEFN_UNREAL_REFERENCE_PACKAGE || '';
+  if (reference && (!isAbsolute(reference) || !/\.(uasset|umap)$/i.test(reference) || !existsSync(reference))) throw new Error('unreal_reference_package_not_found');
+  const lockFile = env.UEFN_UNREAL_LOCK_FILE || '';
+  if (lockFile && (!isAbsolute(lockFile) || !existsSync(dirname(lockFile)))) throw new Error('unreal_lock_folder_not_found');
+  return { path, uproject, version: engineVersion(path, env), extraArgs, reference, lockFile, allowSaveAll: env.UEFN_UNREAL_ALLOW_SAVE_ALL === '1' };
 }
 
 async function headerLimits(r, parsed) {
-  const reference = parsed.reference ? parsePackageHeader(await readFile(r.input(parsed.reference, ['.uasset', '.umap']))) : null;
+  // A caller's reference must be inside the allowed roots. The owner's default reference is trusted as set.
+  const referencePath = parsed.reference ? r.input(parsed.reference, ['.uasset', '.umap']) : r.tool.reference;
+  const reference = referencePath ? parsePackageHeader(await readFile(referencePath)) : null;
   if (!reference && !parsed.max_versions && !parsed.require_private && !parsed.expect_root) return null;
   return { limits: versionLimits(reference, parsed.max_versions || {}), requirePrivate: parsed.require_private === true, expectRoot: parsed.expect_root };
 }
@@ -125,7 +144,8 @@ async function checkFiles(files, options) {
 
 /** One Unreal per connector work folder. The lock names the pid so a dead holder can be told apart. */
 function takeLock(r) {
-  const path = join(r.workDir, 'unreal.lock');
+  // UEFN_UNREAL_LOCK_FILE lets the owner share one lock with other tools that start Unreal on the same project.
+  const path = r.tool.lockFile || join(r.workDir, 'unreal.lock');
   if (existsSync(path)) {
     const pid = Number(readFileSync(path, 'utf8'));
     let alive = false; try { process.kill(pid, 0); alive = true; } catch (error) { alive = error.code === 'EPERM'; }
@@ -159,14 +179,16 @@ async function runUnreal(r, job, script, payload, marker, timeoutS, deps) {
   } finally { release(); }
   const marker_found = (await logText(log, run.tail)).includes(marker);
   const crashed_on_exit = Boolean(run.signal) || (typeof run.exit === 'number' && run.exit > 128);
-  const ok = marker_found && !run.timed_out && !run.launch_error && (run.exit === 0 || crashed_on_exit);
+  // The commandlet can exit 1 after the script finished because of an unrelated logged error, or crash on quit.
+  // The marker, written by the script only at the end, decides; a non-zero exit after it is reported.
+  const ok = marker_found && !run.timed_out && !run.launch_error;
   return { ok, row: { exit: run.exit, ...(run.signal ? { signal: run.signal } : {}), ...(run.timed_out ? { timed_out: true } : {}), ...(run.launch_error ? { launch_error: run.launch_error } : {}),
-    marker_found, ...(marker_found && crashed_on_exit ? { note: 'The editor crashed on exit after the marker was written. Check the outputs.' } : {}),
+    marker_found, ...(marker_found && crashed_on_exit ? { note: 'The editor crashed on exit after the marker was written. Check the outputs.' } : marker_found && run.exit !== 0 ? { note: `The commandlet exited ${run.exit} after the marker was written. Read the log for errors before trusting the outputs.` } : {}),
     seconds: Math.round((Date.now() - started) / 100) / 10, engine_version: r.tool.version, log: `${job.rel}/unreal.log`, log_tail: run.tail } };
 }
 
 async function runTool(r, command, parsed, deps) {
-  if (command.tool === 'unreal_info') return { engine_version: r.tool.version, project_set: true, tools: r.catalog.map(t => t.tool), owner_scripts: r.ownerScripts, allowed_roots: r.roots.length, extra_args: r.tool.extraArgs.length, note: 'Headless pythonscript commandlet. Paths in results are relative to the work folder.' };
+  if (command.tool === 'unreal_info') return { engine_version: r.tool.version, default_reference: Boolean(r.tool.reference), shared_lock: Boolean(r.tool.lockFile), project_set: true, tools: r.catalog.map(t => t.tool), owner_scripts: r.ownerScripts, allowed_roots: r.roots.length, extra_args: r.tool.extraArgs.length, note: 'Headless pythonscript commandlet. Paths in results are relative to the work folder.' };
   if (command.tool === 'check_package_headers') {
     const options = await headerLimits(r, parsed);
     const result = await checkFiles(parsed.files.map(file => [file, r.input(file, ['.uasset', '.umap'])]), options);
@@ -175,18 +197,23 @@ async function runTool(r, command, parsed, deps) {
   if (command.tool === 'migrate_to_staging') {
     const options = await headerLimits(r, parsed);
     const job = await jobFolders(r, command.call_id);
-    const dest = join(job.out, 'Content');
+    // Unreal migrates only into a Content folder that has a project file beside it, so the job gets a stub project.
+    const stage = join(job.out, 'Staging');
+    const dest = join(stage, 'Content');
+    await mkdir(dest, { recursive: true });
+    await writeFile(join(stage, 'Staging.uproject'), JSON.stringify({ FileVersion: 3, EngineAssociation: '', Category: '', Description: 'UEFNMCP migrate staging. Not a working project.' }, null, 2));
     // Run a copy inside the work folder: the client may be installed under a path with spaces, and the commandlet splits there.
     const script = join(r.workDir, 'scripts', 'migrate_to_staging.py');
     await mkdir(dirname(script), { recursive: true });
     await copyFile(join(SCRIPTS, 'migrate_to_staging.py'), script);
     const { ok, row } = await runUnreal(r, job, script, { packages: parsed.packages, dest, ignore_dependencies: parsed.ignore_dependencies === true }, 'UEFNMCP_MIGRATE_OK', parsed.timeout_s, deps);
     const outputs = await listOutputs(job.out);
-    const packages = outputs.filter(o => /\.(uasset|umap)$/i.test(o.name));
+    const packages = outputs.filter(o => /^Staging\/Content\/.+\.(uasset|umap)$/i.test(o.name));
     const headers = await checkFiles(packages.map(o => [o.name, join(job.out, o.name)]), options);
     const done = ok && packages.length > 0 && headers.ok;
     return { isError: !done, tool: command.tool, ...row, job_folder: job.rel, output_folder: job.relOut, outputs, headers,
       ...(ok && !headers.ok ? { next: 'The staged packages failed the header check. Do not land them; rebuild in the engine version the destination loads, or save them Private, then migrate again.' } : {}),
+      engine_note: `Migrate re-saves every package with the engine that ran it (${r.tool.version}). The destination must load that engine's packages; the header check against a reference package is what proves it.`,
       proof: 'Editor Migrate into a staging folder plus a header readback. Nothing was written into another project.' };
   }
   if (command.tool === 'run_owner_script' && r.ownerScripts.includes(parsed.script)) {

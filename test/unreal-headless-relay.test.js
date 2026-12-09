@@ -74,7 +74,7 @@ const sha = (tool, scripts) => schemaSha256(unrealHeadlessCatalog(scripts).find(
 const jobOf = options => JSON.parse(readFileSync(options.env.UEFNMCP_JOB_JSON, 'utf8'));
 
 test('migrate_to_staging runs the commandlet, needs the marker, and checks the staged headers', async () => {
-  const stage = (argv, options, bytes) => { const job = jobOf(options); mkdirSync(join(job.dest, 'Props'), { recursive: true }); writeFileSync(join(job.dest, 'Props', 'SM_Crate.uasset'), bytes); writeFileSync(join(dirname(job.dest), 'MIGRATED.json'), '{}'); };
+  const stage = (argv, options, bytes) => { const job = jobOf(options); mkdirSync(join(job.dest, 'Props'), { recursive: true }); writeFileSync(join(job.dest, 'Props', 'SM_Crate.uasset'), bytes); writeFileSync(join(dirname(dirname(job.dest)), 'MIGRATED.json'), '{}'); };
   let call = 0;
   const h = harness([
     { call_id: 'm1', tool: 'migrate_to_staging', arguments: { packages: ['/Game/Props/SM_Crate'], reference: 'ref.uasset', require_private: true }, schema_sha256: sha('migrate_to_staging') },
@@ -164,4 +164,42 @@ test('Windows path forms are scrubbed from results: either slash, doubled backsl
   const text = 'a C:\\Users\\First Last\\work\\jobs\\j1 b c:/users/first last/work/x c "C:\\\\Users\\\\First Last\\\\work\\\\y" d C:\\Users\\First Last\\Desktop';
   assert.equal(scrubText(text, swaps, true), 'a <work>\\jobs\\j1 b <work>/x c "<work>\\\\y" d <home>\\Desktop');
   assert.equal(scrubText('/srv/work/a /SRV/WORK/b', [['/srv/work', '<work>']], false), '<work>/a /SRV/WORK/b');
+});
+
+test('crew findings: staging has a project file, a non-zero exit after the marker passes with a note, owner settings', async () => {
+  let seen;
+  const h = harness([
+    { call_id: 'b1', tool: 'migrate_to_staging', arguments: { packages: ['/Game/Props/SM_Crate'], require_private: true }, schema_sha256: sha('migrate_to_staging') },
+  ], { onRun: (argv, options) => {
+    const job = jobOf(options); seen = job;
+    assert.ok(existsSync(join(dirname(job.dest), 'Staging.uproject')), 'stub project beside Content');
+    mkdirSync(join(job.dest, 'Props'), { recursive: true }); writeFileSync(join(job.dest, 'Props', 'SM_Crate.uasset'), pkg({ flags: 0x800 }));
+    return { exit: 1, tail: 'LogSomething: Error: unrelated\nUEFNMCP_MIGRATE_OK files=1' };
+  }, env: { UEFN_UNREAL_ENGINE_VERSION: '5.8.4-owner', UEFN_UNREAL_DISABLE_PLUGINS: 'PluginA,PluginB' } });
+  const ref = join(h.work, 'owner-ref.uasset'); writeFileSync(ref, pkg());
+  h.deps.env.UEFN_UNREAL_REFERENCE_PACKAGE = ref;
+  const lockDir = mkdtempSync(join(tmpdir(), 'ue-lock-')); h.deps.env.UEFN_UNREAL_LOCK_FILE = join(lockDir, 'project.lock');
+  const started = await startUnrealHeadlessRelay({ project_id: 'p' }, h.deps);
+  assert.equal(started.engine_version, '5.8.4-owner');
+  assert.equal((await done()).state, 'stopped');
+  assert.ok(h.runs[0].argv.includes('-DisablePlugins=PluginA,PluginB'));
+  const result = h.completed[0].result;
+  assert.equal(h.completed[0].status, 'completed', JSON.stringify(result));
+  assert.match(result.note, /exited 1 after the marker/);
+  assert.equal(result.headers.checked, 1); assert.equal(result.headers.ok, true);
+  assert.match(result.engine_note, /re-saves every package/);
+  assert.ok(seen.dest.endsWith(join('Staging', 'Content')));
+  assert.equal(existsSync(join(lockDir, 'project.lock')), false, 'shared lock released');
+  await assert.rejects(startUnrealHeadlessRelay({ project_id: 'p' }, { ...h.deps, env: { ...h.deps.env, UEFN_UNREAL_DISABLE_PLUGINS: 'Good,$(rm)' } }), /unreal_disable_plugins_invalid/);
+  await assert.rejects(startUnrealHeadlessRelay({ project_id: 'p' }, { ...h.deps, env: { ...h.deps.env, UEFN_UNREAL_REFERENCE_PACKAGE: join(h.work, 'missing.uasset') } }), /unreal_reference_package_not_found/);
+});
+
+test('engine version is read from UEFN_UNREAL_ENGINE_ROOT when the command is a wrapper', async () => {
+  const h = harness([]);
+  const wrapperDir = mkdtempSync(join(tmpdir(), 'ue-wrap-')); const wrapper = join(wrapperDir, 'run_ue.sh'); writeFileSync(wrapper, '');
+  const root = mkdtempSync(join(tmpdir(), 'ue-root-')); mkdirSync(join(root, 'Engine', 'Build'), { recursive: true });
+  writeFileSync(join(root, 'Engine', 'Build', 'Build.version'), JSON.stringify({ MajorVersion: 5, MinorVersion: 8, PatchVersion: 1 }));
+  const started = await startUnrealHeadlessRelay({ project_id: 'p' }, { ...h.deps, env: { ...h.deps.env, UEFN_UNREAL_CMD: wrapper, UEFN_UNREAL_ENGINE_ROOT: root } });
+  assert.equal(started.engine_version, '5.8.1');
+  await done();
 });

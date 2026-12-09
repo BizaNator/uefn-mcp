@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, symlinkSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, symlinkSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { schemaSha256 } from '../src/epic-native-tools.js';
@@ -31,7 +31,7 @@ function harness(commands, { env = {}, onRun } = {}) {
 
 test('catalog is fixed and has no arbitrary-code tool', () => {
   const tools = blenderCatalog().map(t => t.tool);
-  assert.deepEqual(tools, ['blender_info', 'export_static_fbx', 'export_character', 'inspect_fbx', 'inspect_character', 'check_logo_uv', 'render_preview']);
+  assert.deepEqual(tools, ['blender_info', 'export_static_fbx', 'export_character', 'inspect_fbx', 'inspect_character', 'check_logo_uv', 'export_parts', 'verify_exports', 'audit_fbx_names', 'render_preview']);
   assert.deepEqual(blenderCatalog(['bake.py']).at(-1).inputSchema.properties.script.enum, ['bake.py']);
 });
 
@@ -43,7 +43,7 @@ test('export job runs one isolated background Blender and reports files', async 
   const poll = h.deps.hosted.call;
   h.deps.hosted.call = async (name, args) => name === 'editor_relay_poll' && queue.length ? { command: { dispatch_token: 'd', catalog_sha256: 'hash', toolset: BLENDER_TOOLSET, ...queue.shift() } } : poll(name, args);
   const started = await startBlenderRelay({ project_id: 'city' }, h.deps);
-  assert.equal(started.tools, 7); assert.equal(started.session_nonce, undefined); assert.match(started.machine_id, /:blender$/);
+  assert.equal(started.tools, 10); assert.equal(started.session_nonce, undefined); assert.match(started.machine_id, /:blender$/);
   assert.equal((await done()).state, 'stopped');
   assert.equal(h.runs.length, 1);
   const { argv, options } = h.runs[0];
@@ -147,6 +147,9 @@ test('real Blender: found without PATH help, exports a cube and inspects the FBX
     { call_id: 'export', tool: 'export_static_fbx', arguments: { blend: 'cube.blend', auto_ucx: true } },
     { call_id: 'inspect', tool: 'inspect_fbx', arguments: { files: ['jobs/export/out/SM_Cube.fbx'] } },
     { call_id: 'outside', tool: 'inspect_fbx', arguments: { files: [join(tmpdir(), 'nope', 'x.fbx')] } },
+    { call_id: 'parts', tool: 'export_parts', arguments: { blend: 'cube.blend', parts: [{ name: 'SM_Cube', slots: ['Paint'] }] } },
+    { call_id: 'verify', tool: 'verify_exports', arguments: { exports: 'jobs/parts/out/EXPORTS.json' } },
+    { call_id: 'names', tool: 'audit_fbx_names', arguments: { files: ['jobs/parts/out/fbx/SM_Cube.fbx'] } },
   ].map(c => ({ ...c, schema_sha256: schemaSha256(schemaOf(c.tool)) }));
   const hosted = { call: async (name, args) => {
     if (name === 'editor_relay_register') return { catalog_sha256: 'hash' };
@@ -163,7 +166,36 @@ test('real Blender: found without PATH help, exports a cube and inspects the FBX
   assert.ok(by.export.result.outputs.some(o => o.name === 'SM_Cube.fbx' && o.bytes > 1000));
   assert.equal(by.inspect.status, 'completed', JSON.stringify(by.inspect.result).slice(0, 3000));
   assert.match(JSON.stringify(by.outside.result), /input_outside_allowed_roots/);
+  for (const id of ['parts', 'verify', 'names']) assert.equal(by[id].status, 'completed', `${id}: ${JSON.stringify(by[id].result).slice(0, 3000)}`);
+  assert.equal(by.parts.result.report.rows[0].triangles, 12);
+  assert.equal(by.verify.result.report.pass, true);
+  assert.equal(by.names.result.report.pass, true);
   // Nothing a hosted caller reads may name this machine's folders, in any Windows spelling.
   const all = JSON.stringify(completed).toLowerCase();
   for (const form of [work, work.split('\\').join('/'), work.split('\\').join('\\\\')]) assert.equal(all.includes(form.toLowerCase()), false, form);
+});
+
+test('export_parts writes the parts list into the job and passes it to the bundled script', async () => {
+  const h = harness([]);
+  writeFileSync(join(h.work, 'kit.blend'), 'b');
+  const args = { blend: 'kit.blend', parts: [{ name: 'SM_Wall_A', slots: ['Paint'] }, { name: 'SM_Wall_B', slots: ['Paint', 'Trim'], ucx_objects: ['UCX_SM_Wall_B_00'] }] };
+  const queue = [{ call_id: 'parts1', tool: 'export_parts', arguments: args, schema_sha256: schemaSha256(schemaOf('export_parts')) },
+    { call_id: 'verify1', tool: 'verify_exports', arguments: { exports: 'jobs/parts1/out/EXPORTS.json', uv_channels: 2, onehot_mask: true }, schema_sha256: schemaSha256(schemaOf('verify_exports')) }];
+  const poll = h.deps.hosted.call;
+  h.deps.hosted.call = async (n, a) => n === 'editor_relay_poll' && queue.length ? { command: { dispatch_token: 'd', catalog_sha256: 'hash', toolset: BLENDER_TOOLSET, ...queue.shift() } } : poll(n, a);
+  h.deps.runProcess = async (command, argv) => {
+    if (argv[0] === '--version') return { exit: 0, tail: 'Blender 5.1.2' };
+    h.runs.push({ argv });
+    if (argv.includes('--parts')) { const out = argv[argv.indexOf('--out') + 1]; writeFileSync(join(out, 'EXPORTS.json'), '{"rows":[],"pass":true}'); }
+    return { exit: 0, tail: 'ok' };
+  };
+  await startBlenderRelay({ project_id: 'p' }, h.deps);
+  await done();
+  const partsFile = h.runs[0].argv[h.runs[0].argv.indexOf('--parts') + 1];
+  assert.deepEqual(JSON.parse(readFileSync(partsFile, 'utf8')), { parts: args.parts });
+  assert.ok(h.runs[0].argv[h.runs[0].argv.indexOf('--python') + 1].endsWith('export_parts.py'));
+  const verify = h.runs[1].argv;
+  assert.ok(verify.includes('--onehot-mask')); assert.equal(verify[verify.indexOf('--uv-channels') + 1], '2');
+  assert.deepEqual(h.completed.map(c => c.status), ['completed', 'completed']);
+  assert.deepEqual(h.completed[0].result.report, { rows: [], pass: true });
 });

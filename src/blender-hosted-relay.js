@@ -10,7 +10,7 @@
 // in UEFN_BLENDER_SCRIPT_DIR. Inputs must sit inside an allowed root and outputs
 // go to a per-call job folder. Each job is one background Blender process with
 // factory settings, auto-run scripts off, and a private profile and temp folder.
-import { readdirSync } from 'node:fs';
+import { readdirSync, writeFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join, win32 } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -47,6 +47,28 @@ const TOOLS = [
   { tool: 'check_logo_uv', script: 'check_logo_uv.py',
     inputSchema: obj({ template: str(`Template .blend or .fbx. ${INPUT}`), template_object: name('Template mesh name.'), candidate: str(`Candidate .blend or .fbx. ${INPUT}`), candidate_object: name('Candidate mesh name.'), uv: name('UV layer. Default LogoUV.'), point_ids: name('Point id attribute.'), patch: name('Patch attribute.'), tolerance: { type: 'number', minimum: 0, maximum: 1 } }, ['template', 'template_object', 'candidate', 'candidate_object']),
     build: (a, c) => ['--template', c.input(a.template, ['.blend', '.fbx']), '--template-object', a.template_object, '--candidate', c.input(a.candidate, ['.blend', '.fbx']), '--candidate-object', a.candidate_object, ...(a.uv ? ['--uv', a.uv] : []), ...(a.point_ids ? ['--point-ids', a.point_ids] : []), ...(a.patch ? ['--patch', a.patch] : []), ...(a.tolerance !== undefined ? ['--tolerance', String(a.tolerance)] : [])] },
+  { tool: 'export_parts', script: 'export_parts.py',
+    inputSchema: obj({
+      blend: str(`Source .blend. ${INPUT}`),
+      parts: { type: 'array', minItems: 1, maxItems: 128, description: 'One FBX per part. Each source object must have an identity transform.', items: { type: 'object', additionalProperties: false, required: ['name', 'slots'], properties: {
+        name: name('Mesh object to export. The FBX, its Model and its Geometry get this name.'),
+        slots: { type: 'array', minItems: 1, maxItems: 32, items: name('Material slot name.'), description: 'Material slot names in order. Face material indices are kept.' },
+        ucx_objects: { type: 'array', maxItems: 64, items: name('Collision hull object.'), description: 'Default: every object named UCX_<name>_*.' } } } },
+    }, ['blend', 'parts']),
+    build: (a, c) => { const file = join(c.out, 'PARTS.json'); writeFileSync(file, JSON.stringify({ parts: a.parts }, null, 2)); return ['--blend', c.input(a.blend, ['.blend']), '--parts', file, '--out', c.out]; },
+    report: 'EXPORTS.json' },
+  { tool: 'verify_exports', script: 'verify_exports.py',
+    inputSchema: obj({
+      exports: str(`EXPORTS.json from export_parts, for example jobs/<call id>/out/EXPORTS.json. ${INPUT}`),
+      tolerance: { type: 'number', minimum: 0, maximum: 10, description: 'Bounds tolerance in the .blend units. Default 0.001.' },
+      uv_channels: int('Require exactly this many UV channels. Off unless set.', 0, 8),
+      onehot_mask: { type: 'boolean', description: 'Require a one-hot RGB colour mask with alpha 0. Off unless set; for kits that use mask materials.' },
+    }, ['exports']),
+    build: (a, c) => ['--exports', c.input(a.exports, ['.json']), '--json', join(c.out, 'FBX_ROUNDTRIP.json'), ...(a.tolerance !== undefined ? ['--tolerance', String(a.tolerance)] : []), ...(a.uv_channels !== undefined ? ['--uv-channels', String(a.uv_channels)] : []), ...(a.onehot_mask ? ['--onehot-mask'] : [])],
+    report: 'FBX_ROUNDTRIP.json' },
+  { tool: 'audit_fbx_names', script: 'audit_fbx_names.py',
+    inputSchema: obj({ files: { type: 'array', minItems: 1, maxItems: 64, items: str(`FBX file. ${INPUT}`) } }, ['files']),
+    build: (a, c) => ['--json', join(c.out, 'fbx_names.json'), ...a.files.map(f => c.input(f, ['.fbx']))], report: 'fbx_names.json' },
   { tool: 'render_preview', script: 'render_preview.py',
     inputSchema: obj({ model: str(`Source .blend or .fbx. ${INPUT}`), collection: name('Limit meshes to this collection and its children.'), title: name('Sheet heading.'), size: int('Square view size in pixels.', 64, 2048), video: { type: 'boolean', description: 'Also write a turntable MP4 (needs ffmpeg on the machine).' }, fps: int('Video frames per second.', 1, 60), seconds: int('Video length.', 1, 30), frame: int('Source pose frame.', -1000000, 1000000) }, ['model']),
     build: (a, c) => [c.input(a.model, ['.blend', '.fbx']), '--sheet', join(c.out, 'preview.png'), ...(a.video ? ['--video', join(c.out, 'preview.mp4')] : []), ...(a.collection ? ['--collection', a.collection] : []), ...(a.title ? ['--title', a.title] : []), ...(a.size ? ['--size', String(a.size)] : []), ...(a.fps ? ['--fps', String(a.fps)] : []), ...(a.seconds ? ['--seconds', String(a.seconds)] : []), ...(a.frame !== undefined ? ['--frame', String(a.frame)] : [])] },
