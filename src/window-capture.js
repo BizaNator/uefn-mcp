@@ -29,8 +29,6 @@ export const CAPTURE_EXECUTABLES = Object.freeze({
 export const CAPTURE_TARGET_NAMES = Object.freeze(Object.keys(CAPTURE_EXECUTABLES));
 const CONSOLE_IMAGES = {
   xbox: ['XboxPcApp.exe', 'XboxPcAppCE.exe'],
-  ps_remote_play: ['RemotePlay.exe'],
-  chiaki: ['chiaki.exe'],
 };
 export const WINDOW_CAPTURE_TARGETS = Object.freeze([...CAPTURE_TARGET_NAMES, ...Object.keys(CONSOLE_IMAGES)]);
 const CONSOLE_EXCLUDED_CLASSES = new Set(['applicationframewindow', 'progman', 'workerw', 'shell_traywnd', 'shell_secondarytraywnd']);
@@ -116,7 +114,7 @@ export async function captureWindow({ target = 'uefn', window, roi, shot, region
     || !['full_content', 'legacy'].includes(out.print_mode)
     || typeof out.shot !== 'string' || !/^w[a-zA-Z0-9-]{1,80}$/.test(out.shot)
     || typeof out.captured_at !== 'string' || !Number.isFinite(Date.parse(out.captured_at))) fail('unverified_window_capture');
-  if (consoleCapture && (w.cloaked !== false || w.owner_chain.length !== 0 || typeof w.window_class !== 'string'
+  if (consoleCapture && (out.capture_only !== true || w.cloaked !== false || w.owner_chain.length !== 0 || typeof w.window_class !== 'string'
     || w.window_class.length < 1 || w.window_class.length > 254 || CONSOLE_EXCLUDED_CLASSES.has(w.window_class.toLowerCase())
     || (target === 'xbox' && (typeof w.package_family !== 'string'
       || w.package_family.toLowerCase() !== 'microsoft.gamingapp_8wekyb3d8bbwe')))) fail('unverified_window_capture');
@@ -148,6 +146,7 @@ export async function captureWindow({ target = 'uefn', window, roi, shot, region
   const consoleIdentity = consoleCapture ? { window_class: w.window_class, cloaked: false } : {};
   if (target === 'xbox') consoleIdentity.package_family = w.package_family;
   return { png, image, mimeType, out: { ok: true, capture_version: 1, target,
+    ...(consoleCapture ? { capture_only: true } : {}),
     window: { hwnd:w.hwnd, pid:w.pid, process_started:w.process_started, executable:w.executable, rect:w.rect, owner_chain:w.owner_chain, ...consoleIdentity },
     roi:out.roi, backend:out.backend, print_mode:out.print_mode, captured_at:out.captured_at, format,
     sha256: format === 'png' ? out.sha256 : createHash('sha256').update(image).digest('hex'), png_sha256: out.sha256,

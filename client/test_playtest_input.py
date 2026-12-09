@@ -107,14 +107,7 @@ class ScopedInput(unittest.TestCase):
         self.assertAlmostEqual(self.clock, 10.5)
         self.assertEqual(self.events, [('key', 86, False), ('key', 86, True)])
 
-    def test_gamepad_focus_loss_neutralizes_and_removes_the_console_target(self):
-        self.use_console_shot()
-        self.assert_gamepad_stops_on_focus_loss()
-
     def test_gamepad_focus_loss_neutralizes_and_removes_the_fortnite_target(self):
-        self.assert_gamepad_stops_on_focus_loss()
-
-    def assert_gamepad_stops_on_focus_loss(self):
         @contextmanager
         def target():
             self.events.append('attach')
@@ -141,17 +134,16 @@ class ScopedInput(unittest.TestCase):
         bridge._SCOPED_SHOTS['fixture'] = copy.deepcopy(self.identity)
         bridge._SCOPED_SHOT_INPUT['fixture']['target'] = 'xbox'
 
-    def test_console_shot_is_gamepad_only_and_stays_bound_to_its_process(self):
+    def test_console_shot_rejects_all_input_before_dispatch(self):
         self.use_console_shot()
-        for action in ({'type': 'key', 'key': 'w'}, {'type': 'click', 'x': 0, 'y': 0},
-                       {'type': 'text', 'text': 'test'}, {'type': 'close_client'}):
+        actions = ({'type': 'gamepad', 'state': {'buttons': ['a']}, 'ms': 100},
+                   {'type': 'key', 'key': 'w'}, {'type': 'click', 'x': 0, 'y': 0},
+                   {'type': 'text', 'text': 'test'}, {'type': 'close_client'})
+        for action in actions:
             with self.subTest(action=action):
-                out = self.call(action)
-                self.assertEqual(out.get('error'), 'console_gamepad_required')
-                self.assertEqual(self.events, [])
-        self.identity['process_started'] = '456'
-        out = self.call({'type': 'gamepad', 'state': {'buttons': ['a']}, 'ms': 100})
-        self.assertEqual(out.get('error'), 'window_identity_changed')
+                with patch.object(bridge, '_gamepad_adapter', side_effect=AssertionError('gamepad touched')):
+                    out = self.call(action)
+                self.assertEqual(out.get('error'), 'console_capture_only')
         self.assertEqual(self.events, [])
 
     def test_gamepad_validates_the_report_before_connecting(self):

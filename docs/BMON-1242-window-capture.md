@@ -92,13 +92,14 @@ bridge, but does not make unsupported renderers compatible.
 
 ### Console app windows (BMON-1312)
 
-Bridge v6 accepts three additional `cu_screenshot` targets.
+Bridge v7 exposes the `xbox` capture target. The route IDs shared with the
+[console runner draft](https://github.com/BizaNator/uefn-mcp/pull/256) are:
 
-| Target | Process image |
+| Route ID | Capture status |
 | --- | --- |
-| `xbox` | `XboxPcApp.exe` or `XboxPcAppCE.exe` from package family `Microsoft.GamingApp_8wekyb3d8bbwe` |
-| `ps_remote_play` | `RemotePlay.exe` |
-| `chiaki` | `chiaki.exe`, including the chiaki-ng Windows build |
+| `xbox` | Requires `XboxPcApp.exe` or `XboxPcAppCE.exe` from package family `Microsoft.GamingApp_8wekyb3d8bbwe` |
+| `ps_remote_play` | Disabled pending verification of the local PS Remote Play installation |
+| `chiaki` | Disabled pending verification of the local Chiaki installation |
 
 The `xbox` target can capture Remote Play content when it is rendered in an
 eligible native Xbox app window. General-purpose browser, shared shell, and
@@ -108,15 +109,16 @@ explicit selector, pass all three fields from a prior shot: `hwnd`, `pid`, and
 `process_started`. Multiple eligible processes or tied windows require a
 selector. Title text cannot establish app identity.
 
-Console shots are accepted only by the scoped `window_input` gamepad action.
-It uses the full identity and a fresh, single-use shot. The target must stay
-in the foreground. Focus or identity loss releases the virtual controller
-state and removes the target. Capture itself leaves the foreground alone.
-Controller dispatch is distinct from the remote player receiving input.
+The Xbox response carries `capture_version: 1`, `backend: "printwindow"`,
+and `capture_only: true`. Its `window` includes the full selector plus
+`executable`, `window_class`, `owner_chain`, `cloaked`, and `package_family`.
+Capture leaves the foreground alone. Xbox shot IDs support window-local
+recapture and refuse every `window_input` action with `console_capture_only`.
+Console controller support requires the separate reviewed BMON-1311 and
+BMON-1313 contracts.
 
-This draft's tests use synthetic windows and controller doubles. Native
-renderer and controller compatibility require source review and a named
-custody handoff before testing.
+Verification here uses synthetic windows and controller doubles. Native
+validation requires source review and a named custody handoff.
 
 References: [Windows window cloaking](https://learn.microsoft.com/en-us/windows/win32/api/dwmapi/ne-dwmapi-dwmwindowattribute),
 [installed package identity](https://learn.microsoft.com/en-us/windows/win32/api/appmodel/nf-appmodel-getpackagefamilyname),

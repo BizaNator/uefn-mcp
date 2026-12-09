@@ -90,21 +90,26 @@ class Capture(unittest.TestCase):
         apps = [
             ('xbox', 'XboxPcApp.exe', 'Microsoft.GamingApp_8wekyb3d8bbwe'),
             ('xbox', 'XboxPcAppCE.exe', 'Microsoft.GamingApp_8wekyb3d8bbwe'),
-            ('ps_remote_play', 'RemotePlay.exe', None),
-            ('chiaki', 'chiaki.exe', None),
         ]
         for target, image, package in apps:
             with self.subTest(target=target, image=image):
                 self.w.update(executable=image, window_class='FixtureApp', cloaked=False)
-                if package:
-                    self.w['package_family'] = package
-                else:
-                    self.w.pop('package_family', None)
+                self.w['package_family'] = package
                 out = bridge._do_window_screenshot({'target': target})
                 self.assertEqual(out['window'], self.w)
                 self.assertEqual(out['backend'], 'printwindow')
+                self.assertIs(out['capture_only'], True)
                 with self.assertRaisesRegex(ValueError, 'unknown shot id'):
                     bridge._point({'shot': out['shot'], 'x': 0, 'y': 0})
+
+    def test_unverified_console_installations_are_disabled_before_capture(self):
+        for target, image in [('ps_remote_play', 'RemotePlay.exe'), ('chiaki', 'chiaki.exe')]:
+            with self.subTest(target=target):
+                self.w.update(executable=image, window_class='FixtureApp', cloaked=False)
+                with self.assertRaisesRegex(ValueError, 'console_capture_target_unverified'):
+                    bridge._do_window_screenshot({'target': target})
+                self.assertIsNone(bridge._capture_target(self.w))
+        self.assertEqual(self.calls, [])
 
     def test_console_capture_denies_wrong_app_package_hidden_shell_and_stale_selector(self):
         base = dict(self.w, executable='XboxPcApp.exe', window_class='FixtureApp', cloaked=False,
@@ -129,7 +134,8 @@ class Capture(unittest.TestCase):
         self.assertEqual(self.calls, [])
 
     def test_console_capture_discards_pixels_when_target_is_replaced(self):
-        self.w.update(executable='chiaki.exe', window_class='FixtureApp', cloaked=False)
+        self.w.update(executable='XboxPcApp.exe', window_class='FixtureApp', cloaked=False,
+                      package_family='Microsoft.GamingApp_8wekyb3d8bbwe')
 
         def replaced(*args):
             pixels = self.pixels(*args)
@@ -138,7 +144,7 @@ class Capture(unittest.TestCase):
 
         with patch.object(bridge, '_capture_window_pixels', replaced):
             with self.assertRaisesRegex(ValueError, 'window_identity_changed'):
-                bridge._do_window_screenshot({'target': 'chiaki'})
+                bridge._do_window_screenshot({'target': 'xbox'})
 
     def test_exact_default_is_bounded_and_has_pixels_digest_and_identity(self):
         with patch.object(bridge, '_WIN', True), patch.object(bridge, 'desktop_problem', lambda: None, create=True): out=self.run_capture()

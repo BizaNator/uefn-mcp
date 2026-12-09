@@ -71,7 +71,7 @@ import zlib
 
 # Bumped whenever behaviour changes. init_unreal.py replaces a running bridge whose
 # version is lower than the deployed script's, and doctor.ps1 / client_status report it.
-BRIDGE_VERSION = 6
+BRIDGE_VERSION = 7
 
 HOST = "127.0.0.1"
 PORT = int(os.environ.get("CU_BRIDGE_PORT") or 8766)
@@ -743,9 +743,9 @@ CAPTURE_TARGETS = {
 SHELL_WINDOW_CLASSES = frozenset({"Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd"})
 CONSOLE_CAPTURE_TARGETS = {
     "xbox": ("XboxPcApp.exe", "XboxPcAppCE.exe"),
-    "ps_remote_play": ("RemotePlay.exe",),
-    "chiaki": ("chiaki.exe",),
 }
+# Reserved route IDs. The unpackaged clients need verified installation identity.
+DISABLED_CONSOLE_CAPTURE_TARGETS = frozenset({"ps_remote_play", "chiaki"})
 SCREENSHOT_TARGETS = {**{target: (image,) for target, image in CAPTURE_TARGETS.items()}, **CONSOLE_CAPTURE_TARGETS}
 CONSOLE_IMAGES = {image.casefold(): image for images in CONSOLE_CAPTURE_TARGETS.values() for image in images}
 XBOX_PACKAGE_FAMILY = "microsoft.gamingapp_8wekyb3d8bbwe"
@@ -1023,6 +1023,8 @@ def _do_window_screenshot(req):
     if set(req) - {"cmd", "target", "window", "roi", "shot", "max_edge", "capture_timeout"}:
         raise ValueError("scoped_capture_required")
     target = req.get("target", "uefn")
+    if isinstance(target, str) and target in DISABLED_CONSOLE_CAPTURE_TARGETS:
+        raise ValueError("console_capture_target_unverified")
     if not isinstance(target, str) or target not in SCREENSHOT_TARGETS:
         raise ValueError("invalid_capture_bounds")
     edge = clamp_capture_edge(req.get("max_edge", CAPTURE_DEFAULT_EDGE))
@@ -1077,7 +1079,8 @@ def _do_window_screenshot(req):
         raise ValueError("capture_output_too_large")
     x, y = rect[0] + roi[0], rect[1] + roi[1]
     sid = "w" + uuid.uuid4().hex
-    if target not in CONSOLE_CAPTURE_TARGETS:
+    capture_only = target in CONSOLE_CAPTURE_TARGETS
+    if not capture_only:
         _SHOTS.add(x, y, scale, sid=sid)
     _SCOPED_SHOTS[sid] = identity
     _SCOPED_SHOT_INPUT[sid] = {"captured_monotonic": captured_monotonic,
@@ -1086,12 +1089,15 @@ def _do_window_screenshot(req):
         expired = next(iter(_SCOPED_SHOTS))
         del _SCOPED_SHOTS[expired]
         _SCOPED_SHOT_INPUT.pop(expired, None)
-    return {"ok": True, "capture_version": 1, "target": target, "window": identity, "roi": roi,
+    result = {"ok": True, "capture_version": 1, "target": target, "window": identity, "roi": roi,
             "backend": "printwindow", "captured_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
             "sha256": hashlib.sha256(data).hexdigest(), "format": "png", "width": ow, "height": oh, "bytes": len(data),
             "scale": round(scale, 6), "origin": [x, y], "shot": sid, "print_mode": print_mode,
-            "dialogs": [] if target in CONSOLE_CAPTURE_TARGETS else _other_windows(windows, identity),
+            "dialogs": [] if capture_only else _other_windows(windows, identity),
             "base64": base64.b64encode(data).decode("ascii")}
+    if capture_only:
+        result["capture_only"] = True
+    return result
 
 
 _PLAYTEST_KEYS = {name: ord(name.upper()) for name in "abcdefghijklmnopqrstuvwxyz0123456789"}
@@ -1258,6 +1264,8 @@ def _do_window_input(req):
         raise ValueError("window_target_mismatch")
     if any(identity.get(key) != value for key, value in selector.items()):
         raise ValueError("window_identity_changed")
+    if target in CONSOLE_CAPTURE_TARGETS:
+        raise ValueError("console_capture_only")
 
     def guard():
         _guard_input_window(identity, target)
@@ -1271,8 +1279,6 @@ def _do_window_input(req):
                "gamepad": {"type", "state", "ms"}, "text": {"type", "text"}, "close_client": {"type"}}
     if not isinstance(kind, str) or kind not in allowed or set(action) != allowed[kind]:
         raise ValueError("invalid_window_input_action")
-    if target in CONSOLE_CAPTURE_TARGETS and kind != "gamepad":
-        raise ValueError("console_gamepad_required")
     pos = None
     if kind in ("click", "mouse_hold"):
         if not _integer(action["x"], 0, shot["width"] - 1) or not _integer(action["y"], 0, shot["height"] - 1):
