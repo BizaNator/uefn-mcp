@@ -85,7 +85,7 @@ $stage='serialize'
 }
 
 const TOOLSET='ValkyrieToolset.ValkyriePythonToolset';
-// UEFN 43.10 renamed the tool (EROS capture 2026-11-17); older builds keep EnablePythonInUEFN.
+// UEFN 43.10 renamed the tool (dev machine capture 2026-11-17); older builds keep EnablePythonInUEFN.
 const TOOLS=['EnablePythonForMainProject','EnablePythonInUEFN'];
 const READINESS='IsPythonReadyForMainProject';
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;

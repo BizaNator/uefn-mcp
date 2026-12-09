@@ -629,7 +629,7 @@ describe('extractor discovery without a live pak', () => {
     assert.match(EXTRACTOR_MISSING_MESSAGE, /\.usmap/);
     assert.match(EXTRACTOR_MISSING_MESSAGE, /AES/);
     assert.match(EXTRACTOR_MISSING_MESSAGE, /docs\/PAK-EXTRACTOR\.md/);
-    assert.match(EXTRACTOR_MISSING_MESSAGE, /hydra\//);
+    assert.match(EXTRACTOR_MISSING_MESSAGE, /hosted project folder/);
     assert.doesNotMatch(EXTRACTOR_MISSING_MESSAGE, /\b(HYDRA|BRAINZ|EROS)\b/);
 
     const root = mkdtempSync(join(tmpdir(), 'pak-launch-'));
