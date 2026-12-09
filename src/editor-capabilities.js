@@ -28,13 +28,27 @@ export async function withEditorCapabilityLock(endpoint, operation) {
   try { return await task; } finally { if (queues.get(endpoint) === task) queues.delete(endpoint); }
 }
 
+/**
+ * unreal-mcp 6 answers list_toolsets with text lines "- Name: description"
+ * (a description can run onto the next lines) instead of JSON.
+ */
+export function parseToolsetListText(text) {
+  const toolsets = [];
+  for (const line of String(text).split(/\r?\n/)) {
+    const m = /^- ([A-Za-z0-9_.]+):\s?(.*)$/.exec(line);
+    if (m) toolsets.push({ name: m[1], description: m[2] });
+    else if (toolsets.length && line.trim()) toolsets[toolsets.length - 1].description += `\n${line}`;
+  }
+  return toolsets.length ? { toolsets } : null;
+}
+
 export function editorDiscoveryPayload(result) {
   if (result?.isError) throw new Error('Editor discovery returned an error');
   let value = result?.structuredContent;
   if (value === undefined && Array.isArray(result?.content)) {
     const text = result.content.filter(c => c.type === 'text').map(c => c.text).join('\n');
     if (text.length > 2 * 1024 * 1024) throw new Error('Discovery response exceeds limit');
-    value = JSON.parse(text);
+    try { value = JSON.parse(text); } catch (err) { value = parseToolsetListText(text); if (!value) throw err; }
   }
   value ??= result;
   return value && Object.hasOwn(value, 'returnValue') ? value.returnValue : value;
@@ -45,6 +59,28 @@ export function editorDiscoveryRows(value, field) {
   if (!Array.isArray(list) || list.length > 4096) throw new Error('Unsupported discovery catalog shape');
   return list.map(row => typeof row === 'string' ? { name: row } : row)
     .filter(row => row && typeof row.name === 'string' && row.name.length <= 1024);
+}
+
+/** The editor's toolset description tool: describe_toolset (older builds) or describe_toolsets (unreal-mcp 6). */
+export function editorDescribeTool(tools) {
+  const names = new Set((tools || []).map(t => t?.name));
+  if (names.has('describe_toolsets')) return 'describe_toolsets';
+  if (names.has('describe_toolset')) return 'describe_toolset';
+  return null;
+}
+
+/** Tools of one toolset, read with whichever description tool the editor has. */
+export async function describeEditorToolset(request, describeTool, toolset) {
+  if (describeTool === 'describe_toolsets') {
+    const value = editorDiscoveryPayload(await request('tools/call', { name: 'describe_toolsets', arguments: { toolset_names: [toolset], include_schemas: true } }));
+    const sets = value?.toolsets;
+    const entry = Array.isArray(sets) ? sets.find(set => set?.name === toolset) : sets?.[toolset];
+    return editorDiscoveryRows(entry, 'tools');
+  }
+  if (describeTool === 'describe_toolset') {
+    return editorDiscoveryRows(editorDiscoveryPayload(await request('tools/call', { name: 'describe_toolset', arguments: { toolset_name: toolset } })), 'tools');
+  }
+  throw new Error('Editor has no toolset description tool');
 }
 
 /**
@@ -85,7 +121,7 @@ export async function discoverEditorCapabilities(
       }
       if (cursor) throw new Error('Editor catalog pagination exceeds limit');
       const list = tools.find(t => t.name === 'list_toolsets');
-      const describe = tools.find(t => t.name === 'describe_toolset');
+      const describeTool = editorDescribeTool(tools);
       let available = [];
       if (list) {
         if ((list.inputSchema?.required || []).length) throw new Error('Unsupported list_toolsets schema');
@@ -106,10 +142,8 @@ export async function discoverEditorCapabilities(
       for (const set of selected.slice(0, maxToolsets)) {
         withinBudget();
         let detail = entry.descriptions.get(set.name);
-        if (!detail && describe?.inputSchema?.properties?.toolset_name
-            && (describe.inputSchema.required || []).every(k => k === 'toolset_name')) {
-          const response = editorDiscoveryPayload(await client.request('tools/call', { name: describe.name, arguments: { toolset_name: set.name } }));
-          detail = { ...set, tools: editorDiscoveryRows(response, 'tools'), described: true };
+        if (!detail && describeTool) {
+          detail = { ...set, tools: await describeEditorToolset((m, p) => client.request(m, p), describeTool, set.name), described: true };
           entry.descriptions.set(set.name, detail);
         }
         toolsets.push(detail || { ...set, tools: [], described: false });

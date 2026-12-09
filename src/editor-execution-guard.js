@@ -1,5 +1,5 @@
 import { canonicalJson, nativeInputSchema, schemaSha256 } from './epic-native-tools.js';
-import { editorDiscoveryPayload, editorDiscoveryRows } from './editor-capabilities.js';
+import { describeEditorToolset, editorDescribeTool, editorDiscoveryPayload, editorDiscoveryRows } from './editor-capabilities.js';
 import { detectProjectIdentity } from './project-identity.js';
 
 export function editorIdentity(client) {
@@ -34,9 +34,9 @@ export async function validateLiveNativeTool(client, command, registeredSchema) 
     tools.push(...editorDiscoveryRows(listed, 'tools')); cursor = listed.nextCursor;
     if (!cursor) break;
   }
-  if (cursor || !tools.some(t => t.name === 'describe_toolset') || !tools.some(t => t.name === 'call_tool')) throw new Error('native_catalog_unavailable');
-  const described = await client.request('tools/call', { name: 'describe_toolset', arguments: { toolset_name: command.toolset } });
-  const live = editorDiscoveryRows(editorDiscoveryPayload(described), 'tools').find(tool => tool.name === command.tool || tool.name === `${command.toolset}.${command.tool}`);
+  const describeTool = editorDescribeTool(tools);
+  if (cursor || !describeTool || !tools.some(t => t.name === 'call_tool')) throw new Error('native_catalog_unavailable');
+  const live = (await describeEditorToolset((m, p) => client.request(m, p), describeTool, command.toolset)).find(tool => tool.name === command.tool || tool.name === `${command.toolset}.${command.tool}`);
   if (!live || schemaSha256(live.inputSchema) !== command.schema_sha256) throw new Error('native_capability_schema_changed');
   nativeInputSchema(live.inputSchema).parse(command.arguments);
 }
