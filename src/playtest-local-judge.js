@@ -8,22 +8,27 @@
 //
 // Environment (client machine only):
 //   UEFN_PLAYTEST_JUDGE              hosted (default) | local
+//   UEFN_PLAYTEST_LOCAL_JUDGE_PINNED_URL  REQUIRED operator pin: comma list of verified direct-engine
+//                                       URLs (one engine, no fallback). The judge URL must EXACTLY match
+//                                       one entry (trailing slash ignored). No pin = local mode refused.
 //   UEFN_PLAYTEST_LOCAL_JUDGE_URL      default http://127.0.0.1:8205/v1 (a DIRECT inference server)
 //   UEFN_PLAYTEST_LOCAL_JUDGE_MODEL    default qwen3.8-27b
 //   UEFN_PLAYTEST_LOCAL_JUDGE_HOSTS    optional comma list of extra allowed host names
 //   UEFN_PLAYTEST_LOCAL_JUDGE_BACKENDS optional comma list of extra accepted /models owned_by values
 // The URL host must be loopback, RFC 1918, link-local, or on the allow-list.
 //
-// Local-only is enforced BEFORE any frame is sent: the URL must be a direct inference
-// server (one engine, no routing), checked from its GET /models listing. A routing
-// gateway (e.g. a model-manager that can fall back to another provider) is refused,
-// because it decides where a request runs only after it has received the image.
+// AUTHORIZATION is the operator pin only: the operator verifies that the pinned URL is a
+// single direct engine with no off-box fallback, and pins it in client config. Nothing in
+// a server's /models metadata or owned_by can authorize a route.
+// SUPPLEMENTAL checks (can refuse, never authorize): the GET /models listing must not look
+// like a routing gateway, and every response must name the pinned model (provenance).
+// Every run and every review re-checks the pin and re-probes the backend before capture or
+// hosted run creation; a prior success is never reused.
 
 import { isIP } from 'node:net';
 
 const DEFAULT_URL = 'http://127.0.0.1:8205/v1';
 const DEFAULT_MODEL = 'qwen3.8-27b';
-const MODEL_CHECK_TTL_MS = 60_000;
 const MAX_IMAGES = 8;
 const MAX_QUESTIONS = 64;
 const SUM_TOLERANCE = 0.02;
@@ -60,8 +65,16 @@ export function localJudgeConfig(env = process.env) {
   return { url: raw, host: url.hostname, model: env.UEFN_PLAYTEST_LOCAL_JUDGE_MODEL || DEFAULT_MODEL };
 }
 
-// Pure check of a /models listing before any frame is sent. Returns null when the
-// endpoint is a direct inference server that lists the pinned model, else a reason.
+// Operator pin (the authorization). Returns null when url exactly matches a pinned entry.
+const normUrl = u => String(u || '').trim().replace(/\/+$/, '');
+export function pinnedRouteRefusal(url, env = process.env) {
+  const pins = (env.UEFN_PLAYTEST_LOCAL_JUDGE_PINNED_URL || '').split(',').map(normUrl).filter(Boolean);
+  if (!pins.length) return 'not_pinned';
+  return pins.includes(normUrl(url)) ? null : 'pin_mismatch';
+}
+
+// SUPPLEMENTAL check of a /models listing (can refuse, never authorize). Returns null when
+// the listing looks like a direct inference server listing the pinned model, else a reason.
 // Gateway signs: routing fields on any card (routes_offbox, offbox_tiers), provider
 // chains or aliases, or gateway x-sb-* response headers on the listing itself.
 const DIRECT_OWNERS = [/^vllm/i, /^llama[._-]?cpp/i, /^llama-server/i, /^sglang/i];
@@ -191,7 +204,7 @@ export function shapeAnswer(q, raw) { return validateAnswer(q, raw).answer ?? nu
 export class LocalVisualJudge {
   constructor({ env = process.env, fetchImpl = globalThis.fetch, timeoutMs = 60_000, now = () => Date.now() } = {}) {
     Object.assign(this, localJudgeConfig(env));
-    this.env = env; this.fetch = fetchImpl; this.timeoutMs = timeoutMs; this.now = now; this.checkedAt = -Infinity;
+    this.env = env; this.fetch = fetchImpl; this.timeoutMs = timeoutMs; this.now = now;
   }
 
   async #request(path, init = {}) {
@@ -205,27 +218,27 @@ export class LocalVisualJudge {
     return { body, headers: response.headers };
   }
 
-  // Enforced before forwarding: the configured URL must be a direct inference server
-  // listing the pinned model (no routing gateway that could fall back). Re-checked at
-  // most once a minute; an unreachable backend or any refusal blocks the frame.
+  // Called at the start of every run/review and before every frame: (1) the operator pin
+  // authorizes the route; (2) a fresh reachability probe of the pinned backend (no cache);
+  // (3) the SUPPLEMENTAL listing check. Any failure blocks capture, run creation and frames.
   async assertLocalModel() {
-    if (this.now() - this.checkedAt < MODEL_CHECK_TTL_MS) return;
+    const pin = pinnedRouteRefusal(this.url, this.env);
+    if (pin) throw new Error(`local_judge_route_not_pinned:${pin}`);
     const { body: listing, headers } = await this.#request('/models', { method: 'GET' });
     const reason = refuseBackendListing(listing, headers, this.model, this.env);
-    if (reason) throw new Error(`local_judge_model_refused:${reason}`);
-    this.checkedAt = this.now();
+    if (reason) throw new Error(`local_judge_supplemental_refused:${reason}`);
   }
 
-  // Extra provenance check on every response (prevention is the listing gate above).
+  // SUPPLEMENTAL provenance check on every response (authorization is the operator pin).
   // The response must name the pinned model; a missing model id is a refusal. If
   // gateway x-sb-* headers appear anyway, they must show the pinned backend and no fallback.
   #servedBy(headers, body) {
     const get = name => (typeof headers?.get === 'function' ? headers.get(name) : null);
     const backend = get('x-sb-backend-used'), fallback = get('x-sb-resolved-fallback-reason');
-    if (fallback) throw new Error('local_judge_model_refused:gateway_fallback');
-    if (backend && backend !== this.model) throw new Error('local_judge_model_refused:served_by_other_backend');
-    if (typeof body?.model !== 'string' || !body.model) throw new Error('local_judge_model_refused:provenance_missing');
-    if (body.model !== this.model) throw new Error('local_judge_model_refused:served_by_other_model');
+    if (fallback) throw new Error('local_judge_supplemental_refused:gateway_fallback');
+    if (backend && backend !== this.model) throw new Error('local_judge_supplemental_refused:served_by_other_backend');
+    if (typeof body?.model !== 'string' || !body.model) throw new Error('local_judge_supplemental_refused:provenance_missing');
+    if (body.model !== this.model) throw new Error('local_judge_supplemental_refused:served_by_other_model');
     return backend || `direct:${body.model}`;
   }
 
@@ -259,6 +272,7 @@ export class LocalVisualJudge {
 export function playtestJudge(hosted, deps = {}) {
   const kind = judgeMode(deps.env || process.env);
   if (kind === 'hosted') return { kind, ready: async () => {}, review: payload => hosted.call('visual_review', payload) };
-  const local = deps.localJudge || (playtestJudge.shared ||= new LocalVisualJudge());
+  // A fresh judge per call: config (pin, URL) is read each run, and no probe result is shared.
+  const local = deps.localJudge || new LocalVisualJudge({ env: deps.env || process.env });
   return { kind, ready: () => local.assertLocalModel(), review: payload => local.review(payload) };
 }

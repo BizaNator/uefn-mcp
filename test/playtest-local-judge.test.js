@@ -16,7 +16,8 @@ const frame = () => ({ image: png, mimeType: 'image/png', out: { ok: true, sourc
 const DIRECT_CARD = { id: 'qwen3.8-27b', object: 'model', owned_by: 'vllm-frontend-rs', root: '/model' };
 const GATEWAY_LOCAL_CARD = { id: 'qwen3.8-27b', available: true, routes_offbox: false, supports_vision: true, supports_tools: true };
 const GATEWAY_OFFBOX_CARD = { id: 'qwen3.6-vl', owned_by: 'provider-chain', available: true, routes_offbox: true, offbox_tiers: ['alibaba'], supports_vision: true };
-const env = (model = 'qwen3.8-27b', extra = {}) => ({ UEFN_PLAYTEST_LOCAL_JUDGE_URL: 'http://10.15.0.20:8205/v1/', UEFN_PLAYTEST_LOCAL_JUDGE_MODEL: model, ...extra });
+const env = (model = 'qwen3.8-27b', extra = {}) => ({ UEFN_PLAYTEST_LOCAL_JUDGE_URL: 'http://10.15.0.20:8205/v1/', UEFN_PLAYTEST_LOCAL_JUDGE_PINNED_URL: 'http://10.15.0.20:8205/v1', UEFN_PLAYTEST_LOCAL_JUDGE_MODEL: model, ...extra });
+const pinned = url => ({ UEFN_PLAYTEST_LOCAL_JUDGE_URL: url, UEFN_PLAYTEST_LOCAL_JUDGE_PINNED_URL: url });
 const IMG = [{ id: 'frame', role: 'current', format: 'png', data_base64: 'AA==' }];
 
 function fakeGateway({ cards = [DIRECT_CARD], content, served = 'qwen3.8-27b', headers = {}, listingHeaders = {} } = {}) {
@@ -122,7 +123,7 @@ test('backend down: refused, and no upstream ever receives the image', async () 
   // A closed port stands in for the stopped direct backend; the gateway fixture is a separate
   // upstream that must never be used as a fallback.
   const dead = await upstream(() => {}); const deadUrl = dead.url; await dead.close();
-  const judge = new LocalVisualJudge({ env: { UEFN_PLAYTEST_LOCAL_JUDGE_URL: deadUrl }, timeoutMs: 2000 });
+  const judge = new LocalVisualJudge({ env: pinned(deadUrl), timeoutMs: 2000 });
   await assert.rejects(judge.review({ images: realImg, questions: { sign: QUESTIONS.sign } }), /local_judge_unreachable/);
   assert.equal(gateway.seen.length, 0, 'no fallback upstream contacted');
   assert.equal(dead.seen.some(r => r.body.includes(IMAGE_B64)), false);
@@ -134,7 +135,7 @@ test('gateway-style upstream: refused at the listing, the image is never sent', 
     res.writeHead(200, { 'content-type': 'application/json', 'x-sb-backend-used': 'qwen3.8-27b' });
     res.end(JSON.stringify(req.url.endsWith('/models') ? { data: [GATEWAY_LOCAL_CARD, GATEWAY_OFFBOX_CARD] } : { model: 'qwen3.8-27b', choices: [{ message: { content: answerJson(GOOD) } }] }));
   });
-  const judge = new LocalVisualJudge({ env: { UEFN_PLAYTEST_LOCAL_JUDGE_URL: gw.url } });
+  const judge = new LocalVisualJudge({ env: pinned(gw.url) });
   await assert.rejects(judge.review({ images: realImg, questions: { sign: QUESTIONS.sign } }), /gateway_listing/);
   assert.deepEqual(gw.seen.map(r => r.url), ['/v1/models']);
   assert.equal(gw.seen.some(r => r.body.includes(IMAGE_B64)), false);
@@ -146,7 +147,7 @@ test('direct vLLM-style upstream: accepted, image sent once to that backend only
     res.writeHead(200, { 'content-type': 'application/json' });
     res.end(JSON.stringify(req.url.endsWith('/models') ? { object: 'list', data: [DIRECT_CARD] } : { model: 'qwen3.8-27b', choices: [{ message: { content: answerJson({ sign: { p_yes: 0.9 } }) } }] }));
   });
-  const r = await new LocalVisualJudge({ env: { UEFN_PLAYTEST_LOCAL_JUDGE_URL: be.url } }).review({ images: realImg, questions: { sign: QUESTIONS.sign } });
+  const r = await new LocalVisualJudge({ env: pinned(be.url) }).review({ images: realImg, questions: { sign: QUESTIONS.sign } });
   assert.equal(r.status, 'reviewed'); assert.equal(r.served_backend, 'direct:qwen3.8-27b');
   assert.equal(be.seen.filter(x => x.body.includes(IMAGE_B64)).length, 1);
   await be.close();
@@ -329,4 +330,78 @@ test('playtestJudge defaults to hosted visual_review', async () => {
   const seen = [];
   const j = playtestJudge({ call: async name => { seen.push(name); return {}; } }, { env: {} });
   assert.equal(j.kind, 'hosted'); await j.review({}); assert.deepEqual(seen, ['visual_review']);
+});
+
+// ---------- round 3: operator pin is the authorization; fresh probe every run ----------
+const PIN_SCENARIO = { name: 'Pin check', initial: 's', states: { s: { questions: { road: { type: 'noul', instructions: 'Is road visible in @image:frame?' } }, rules: [{ when: { question: 'road', gte: 0 }, outcome: 'OBSERVED' }] } } };
+async function directBackend() {
+  return upstream((req, res) => {
+    res.writeHead(200, { 'content-type': 'application/json' });
+    const answers = { road: { p_yes: 0.9 }, runner_login: { p_yes: 0.01 }, runner_disconnect: { p_yes: 0.01 } };
+    res.end(JSON.stringify(req.url.endsWith('/models') ? { object: 'list', data: [DIRECT_CARD] } : { model: 'qwen3.8-27b', choices: [{ message: { content: answerJson(answers) } }] }));
+  });
+}
+function countingDeps(envVars) {
+  const counts = { capture: 0, run_create: 0 };
+  let revision = 0; const id = `pin-${randomUUID()}`;
+  const hosted = { call: async name => {
+    if (name === 'playtest_run_create') { counts.run_create++; return { run: { run_id: id, lifecycle: 'queued', revision } }; }
+    if (name === 'playtest_run_get') return { run: { run_id: id, lifecycle: 'running', revision } };
+    if (name === 'playtest_run_update') return { run: { revision: ++revision } };
+    if (name === 'visual_review') throw new Error('hosted visual_review must not be called');
+    return {};
+  }, upload: async () => { throw new Error('no uploads in local mode'); } };
+  return { counts, deps: { env: { UEFN_PLAYTEST_JUDGE: 'local', ...envVars }, hosted, evidence: { resolve: () => null }, capture: async () => { counts.capture++; return frame(); } } };
+}
+const PIN_ARGS = { project_id: 'p', scenario: PIN_SCENARIO, mode: 'observe', limits: { max_steps: 1, max_seconds: 10, settle_ms: 0 }, report: false };
+
+test('round3 (a): unpinned URL is refused before capture and run create; no image sent', async () => {
+  const be = await directBackend();
+  const { counts, deps } = countingDeps({ UEFN_PLAYTEST_LOCAL_JUDGE_URL: be.url });
+  await assert.rejects(runPlaytest({ ...PIN_ARGS }, deps), /local_judge_route_not_pinned:not_pinned/);
+  assert.deepEqual(counts, { capture: 0, run_create: 0 });
+  assert.equal(be.seen.length, 0, 'not even a probe without a pin');
+  assert.equal(be.seen.some(r => r.body.includes(IMAGE_B64)), false);
+  const r2 = countingDeps({ UEFN_PLAYTEST_LOCAL_JUDGE_URL: be.url });
+  await assert.rejects(reviewScene({ project_id: 'p', questions: { road: PIN_SCENARIO.states.s.questions.road } }, r2.deps), /local_judge_route_not_pinned/);
+  assert.equal(r2.counts.capture, 0);
+  await be.close();
+});
+
+test('round3 (b): pinned mismatch (pin :8205, URL :8206) is refused', async () => {
+  const { counts, deps } = countingDeps({ UEFN_PLAYTEST_LOCAL_JUDGE_URL: 'http://127.0.0.1:8206/v1', UEFN_PLAYTEST_LOCAL_JUDGE_PINNED_URL: 'http://127.0.0.1:8205/v1' });
+  await assert.rejects(runPlaytest({ ...PIN_ARGS }, deps), /local_judge_route_not_pinned:pin_mismatch/);
+  assert.deepEqual(counts, { capture: 0, run_create: 0 });
+  await assert.rejects(new LocalVisualJudge({ env: { UEFN_PLAYTEST_LOCAL_JUDGE_URL: 'http://127.0.0.1:8206/v1/', UEFN_PLAYTEST_LOCAL_JUDGE_PINNED_URL: 'http://127.0.0.1:8205/v1' } }).assertLocalModel(), /pin_mismatch/);
+});
+
+test('round3 (c): backend down AFTER a prior successful run: next run refused before capture and run create, no image', async () => {
+  const be = await directBackend();
+  const first = countingDeps(pinned(be.url));
+  const ok = await runPlaytest({ ...PIN_ARGS }, first.deps);
+  const done = await completed(ok.run_id);
+  assert.equal(done.outcome, 'OBSERVED');
+  assert.deepEqual(first.counts, { capture: 1, run_create: 1 });
+  assert.equal(be.seen.filter(r => r.body.includes(IMAGE_B64)).length, 1, 'first run sent its one frame to the pinned backend');
+  const before = be.seen.length;
+  await be.close();                                    // backend goes down
+  const second = countingDeps(pinned(be.url));
+  await assert.rejects(runPlaytest({ ...PIN_ARGS }, second.deps), /local_judge_unreachable/);
+  assert.deepEqual(second.counts, { capture: 0, run_create: 0 }, 'no capture and no hosted run for the second run');
+  assert.equal(be.seen.length, before, 'nothing reached the closed backend');
+  // review_scene path too: fresh probe each call, refused before capture
+  const third = countingDeps(pinned(be.url));
+  await assert.rejects(reviewScene({ project_id: 'p', questions: { road: PIN_SCENARIO.states.s.questions.road } }, third.deps), /local_judge_unreachable/);
+  assert.equal(third.counts.capture, 0);
+});
+
+test('round3 (d): pinned route + direct listing is accepted; listing checks remain supplemental refusals', async () => {
+  const be = await directBackend();
+  const r = await new LocalVisualJudge({ env: pinned(be.url + '/') }).review({ images: realImg, questions: { road: PIN_SCENARIO.states.s.questions.road } });
+  assert.equal(r.status, 'reviewed'); assert.equal(r.served_backend, 'direct:qwen3.8-27b');
+  await be.close();
+  // a pinned URL that turns out to be a router is still refused (supplemental check), never authorized by metadata
+  const gw = await upstream((req, res) => { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ data: [{ ...DIRECT_CARD, routes_offbox: false }] })); });
+  await assert.rejects(new LocalVisualJudge({ env: pinned(gw.url) }).assertLocalModel(), /local_judge_supplemental_refused:gateway_listing/);
+  await gw.close();
 });
