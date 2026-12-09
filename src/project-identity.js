@@ -24,10 +24,11 @@
 // such line for this project gives the team. `[None]` (a personal project,
 // also a Perforce-shared one) sends nothing. UEFN_EPIC_TEAM /
 // UEFN_EPIC_TEAM_NAME override it, for example so a Perforce crew whose seats
-// each own a copy can share one label. Both sources are ADVISORY: the hosted
-// side stores the value as this account's own sighting only. It files nothing
-// by team, creates no studio and links nothing until it can verify team
-// membership server-side; knowing a team never grants membership.
+// each own a copy can share one label. The team is an organizing rule, not a
+// permission: the hosted side files a new project into a Studio this account
+// is owner or editor of that links the team, or creates one named after the
+// team on the first report when no other Studio links it. A team never adds
+// this account to someone else's Studio; that takes an invite.
 
 import { closeSync, existsSync, openSync, readFileSync, readSync, readdirSync, statSync } from 'fs';
 import { basename, extname, join, resolve } from 'path';
