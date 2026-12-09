@@ -71,6 +71,7 @@ function fakeObs(options = {}) {
     GetRecordStatus: () => ({ outputActive: state.recording, outputDuration: state.recording ? 1500 : 0, outputBytes: state.recording ? 4096 : 0 }),
     StopRecord: () => { state.recording = false; return { outputPath: options.outputPath }; },
     GetVersion: () => ({ obsVersion: OBS_VERSION, obsWebSocketVersion: '5.6.3' }),
+    ...(options.handlers ? options.handlers(state) : {}),
   };
   const obs = {
     calls,
@@ -129,7 +130,9 @@ test('the pinned release is one official download with a full checksum', () => {
 });
 
 test('the recorder starts private, hidden, and on its own profile', () => {
-  for (const flag of ['--portable', '--multi', '--minimize-to-tray', '--disable-updater', '--disable-missing-files-check']) assert.ok(LAUNCH_ARGS.includes(flag), flag);
+  for (const flag of ['--portable', '--multi', '--minimize-to-tray', '--disable-updater', '--disable-missing-files-check', '--disable-shutdown-check']) {
+    assert.ok(LAUNCH_ARGS.includes(flag), flag);
+  }
   assert.equal(LAUNCH_ARGS[LAUNCH_ARGS.indexOf('--profile') + 1], PROFILE);
   assert.equal(LAUNCH_ARGS[LAUNCH_ARGS.indexOf('--collection') + 1], COLLECTION);
   assert.ok(!LAUNCH_ARGS.includes('--startrecording'));
@@ -157,6 +160,14 @@ test('the seeded settings skip the wizard, turn the control server on, and fix t
   assert.deepEqual(JSON.parse(byPath['plugin_config/obs-websocket/config.json'].text), {
     alerts_enabled: false, auth_required: true, first_load: false, server_enabled: true, server_password: 'secret-value', server_port: 45678,
   });
+  // The take scene ships in the collection, so OBS never builds a default one while its control server answers.
+  const scenes = byPath[`basic/scenes/${COLLECTION}.json`];
+  assert.equal(scenes.when, 'missing');
+  const collection = JSON.parse(scenes.text);
+  assert.equal(collection.name, COLLECTION);
+  assert.equal(collection.current_program_scene, SCENE);
+  assert.deepEqual(collection.scene_order, [{ name: SCENE }]);
+  assert.deepEqual(collection.sources.map(source => [source.name, source.id]), [[SCENE, 'scene']]);
   assert.throws(() => recorderConfigFiles({ port: 1, password: 'x', takesDir: 'C:/t', frame: '4k' }));
   assert.equal(FRAMES['720p'].outputHeight, 720);
 });
@@ -492,6 +503,40 @@ test('a take without a voice device keeps three tracks and marks voice_in silent
   assert.equal(again.ok, true, JSON.stringify(again));
   assert.equal(log.spawns.length, 1);
   assert.equal((await stopRecording({ remux: false }, { paths, host })).recorder.closed, true);
+});
+
+test('a take scene that OBS made but did not list, or answered late, is used as it is', async (t) => {
+  // Seen on Windows 11: the first create landed while OBS was still loading its collection and timed out,
+  // and the next create was refused with 601 although the scene list did not show it.
+  for (const failure of ['exists', 'late']) {
+    const root = await folder(t);
+    const paths = recorderPaths({ UEFN_RECORDER_DIR: root });
+    await installed(paths);
+    const obs = fakeObs({ outputPath: join(root, 'take.mkv'), windowItems: [
+      { itemValue: `MyIsland - Unreal Editor for Fortnite:UnrealWindow:${UEFN}`, itemEnabled: true },
+    ], handlers: state => ({
+      CreateScene: ({ sceneName }) => {
+        if (failure === 'exists') throw new ObsRequestError('CreateScene', { code: 601, comment: 'A source already exists by that scene name.' });
+        state.scenes.push(sceneName);
+        throw Object.assign(new Error('CreateScene timed out'), { code: 'request_timeout' });
+      },
+    }) });
+    const { host } = fakeHost(paths, obs);
+    const started = await startRecording({ source: 'uefn' }, { paths, host });
+    assert.equal(started.ok, true, `${failure}: ${JSON.stringify(started)}`);
+    assert.deepEqual(named(obs, 'SetCurrentProgramScene'), [{ sceneName: SCENE }]);
+    await stopRecording({ remux: false }, { paths, host });
+  }
+
+  const paths = recorderPaths({ UEFN_RECORDER_DIR: await folder(t) });
+  await installed(paths);
+  const lost = fakeObs({ handlers: () => ({
+    CreateScene: () => { throw Object.assign(new Error('CreateScene timed out'), { code: 'request_timeout' }); },
+  }) });
+  const refused = await startRecording({ source: 'uefn' }, { paths, host: fakeHost(paths, lost).host });
+  assert.equal(refused.ok, false);
+  assert.match(refused.error, /CreateScene timed out/);
+  assert.equal(named(lost, 'StartRecord').length, 0);
 });
 
 test('a missing window or voice device stops the take before anything is recorded', async (t) => {

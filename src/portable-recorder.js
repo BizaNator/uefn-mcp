@@ -39,8 +39,9 @@ export const FRAMES = Object.freeze({
   '1080p': { baseWidth: 1920, baseHeight: 1080, outputWidth: 1920, outputHeight: 1080 },
   portrait: { baseWidth: 1080, baseHeight: 1920, outputWidth: 1080, outputHeight: 1920 },
 });
+// --disable-shutdown-check: the recorder is closed by process id, so OBS would otherwise ask about safe mode on the next start.
 export const LAUNCH_ARGS = Object.freeze(['--portable', '--multi', '--minimize-to-tray', '--disable-updater',
-  '--disable-missing-files-check', '--profile', PROFILE, '--collection', COLLECTION]);
+  '--disable-missing-files-check', '--disable-shutdown-check', '--profile', PROFILE, '--collection', COLLECTION]);
 const MIN_FREE_DISK_MB = 2048;
 const TRACK_COUNT = 6;
 // Every take has the same three audio tracks, so every report reads the same way.
@@ -112,10 +113,23 @@ export function recorderConfigFiles({ port, password, takesDir, frame = '720p', 
     }) },
     { path: `basic/profiles/${PROFILE}/recordEncoder.json`, when: 'always',
       text: `${JSON.stringify({ rate_control: 'CRF', crf: 23, preset: 'veryfast', keyint_sec: 2 })}\n` },
+    // The take scene is in the collection from the first start. Without this file OBS builds a default collection
+    // while the control server is already answering, and a scene created in that window is lost (seen on Windows 11).
+    { path: `basic/scenes/${COLLECTION}.json`, when: 'missing', text: `${JSON.stringify(sceneCollectionDocument(), null, 2)}\n` },
     { path: 'plugin_config/obs-websocket/config.json', when: 'always', text: `${JSON.stringify({
       alerts_enabled: false, auth_required: true, first_load: false, server_enabled: true, server_password: password, server_port: port,
     }, null, 2)}\n` },
   ];
+}
+
+/** The recorder's scene collection: one empty take scene. Sources are added by prepareTake. */
+export function sceneCollectionDocument() {
+  return {
+    name: COLLECTION, current_scene: SCENE, current_program_scene: SCENE, scene_order: [{ name: SCENE }],
+    sources: [{ name: SCENE, id: 'scene', versioned_id: 'scene', enabled: true, flags: 0, mixers: 0, volume: 1, muted: false,
+      settings: { id_counter: 0, custom_size: false, items: [] } }],
+    groups: [], transitions: [], quick_transitions: [], modules: {},
+  };
 }
 
 export async function writeRecorderConfig(configDir, files) {
@@ -469,6 +483,25 @@ async function ensureInput(obs, host, known, { name, kind, createKind, settings,
  * Bring the recorder to one known scene: the application window, that
  * application's sound, and an optional voice device, each on its own track.
  */
+/**
+ * Make sure the take scene exists and is on program. A scene that OBS reports as already existing is used as it is:
+ * that happens when an earlier create was answered late, while OBS was still loading its collection.
+ */
+async function ensureTakeScene(obs, host) {
+  const listed = async () => ((await ready(obs, host, 'GetSceneList')).scenes || []).some(scene => scene.sceneName === SCENE);
+  if (!await listed()) {
+    try { await ready(obs, host, 'CreateScene', { sceneName: SCENE }); }
+    catch (err) {
+      if (err?.code === 'request_timeout') {
+        let seen = false;
+        for (let attempt = 0; attempt < 8 && !seen; attempt++) { await host.sleep(500); seen = await listed(); }
+        if (!seen) throw err;
+      } else if (err?.code !== OBS_STATUS.resourceAlreadyExists) throw err;
+    }
+  }
+  await ready(obs, host, 'SetCurrentProgramScene', { sceneName: SCENE });
+}
+
 export async function prepareTake(obs, take, host) {
   const kinds = take.kinds || WINDOWS_KINDS;
   const available = (await ready(obs, host, 'GetInputKindList', { unversioned: false })).inputKinds || [];
@@ -489,9 +522,7 @@ export async function prepareTake(obs, take, host) {
     const request = (collections.sceneCollections || []).includes(COLLECTION) ? 'SetCurrentSceneCollection' : 'CreateSceneCollection';
     await obs.call(request, { sceneCollectionName: COLLECTION });
   }
-  const scenes = await ready(obs, host, 'GetSceneList');
-  if (!(scenes.scenes || []).some(scene => scene.sceneName === SCENE)) await ready(obs, host, 'CreateScene', { sceneName: SCENE });
-  await ready(obs, host, 'SetCurrentProgramScene', { sceneName: SCENE });
+  await ensureTakeScene(obs, host);
 
   const known = new Map(((await obs.call('GetInputList')).inputs || []).map(input => [input.inputName, input.unversionedInputKind || input.inputKind]));
 
