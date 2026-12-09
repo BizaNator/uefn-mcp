@@ -43,6 +43,13 @@ export function judgeMode(env = process.env) {
   return mode;
 }
 
+// Opt-in character-control benchmark (BMON-1646, vi-lead). Only when the operator sets this flag do
+// local answers drive control-mode rules and input; otherwise local mode stays advisory and control
+// is refused. The operator pin and per-run reachability probe still gate every run (ready()).
+export function localControlBenchmark(env = process.env) {
+  return env.UEFN_PLAYTEST_LOCAL_CONTROL_BENCHMARK === '1';
+}
+
 function privateHost(host) {
   const h = host.replace(/^\[|\]$/g, '').toLowerCase();
   if (h === 'localhost') return true;

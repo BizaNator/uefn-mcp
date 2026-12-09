@@ -270,6 +270,40 @@ On a dedicated inference box, the verified direct engine for `qwen3.8-27b` is it
 - The default observe flow (named `gameplay` pack) and `review_scene` with only named checks (`layout`, `concept_match`, ...) are refused **before capture** with `local_judge_requires_typed_questions: unsupported checks [...]`.
 - Results and observation events report `checks_run` (typed question ids) and `checks_unsupported` (named packs that were not evaluated).
 
+### Opt-in local control benchmark (`UEFN_PLAYTEST_LOCAL_CONTROL_BENCHMARK=1`)
+
+Local mode stays advisory by default: `control` is refused while
+`UEFN_PLAYTEST_JUDGE=local`. For an operator-run character-control
+benchmark only, setting `UEFN_PLAYTEST_LOCAL_CONTROL_BENCHMARK=1` in the
+client environment lets validated local answers drive a `control`
+scenario. All of these still apply:
+
+- the operator pin (`UEFN_PLAYTEST_LOCAL_JUDGE_PINNED_URL` must match the
+  judge URL) and the per-run reachability probe, before capture and run
+  creation, plus the per-frame probe;
+- strict answer validation: missing, out-of-range or incomplete answers end
+  the run as CONTROLLER_REVIEW with no input;
+- every control guard is unchanged: a fresh exact-window capture
+  (HWND/PID/process start), geometry, the single exact-frame recapture rule
+  after a slow judgment, bounded actions, input release, stop and deadline
+  checks, and one control runner at a time;
+- a finite movement list: scenario actions are limited to `hold`/`key` on
+  `w a s d space`, `wait`, and `stop`. Any other action is refused before
+  run creation. A `stop` choice ends the run as STOPPED/`benchmark_stop`
+  before any input;
+- PASS still needs its deterministic witness. Media stays local;
+  `calibrated:false`, and run metadata and events carry `judge:"local"` and
+  `benchmark:true` (`judge_advisory:false`);
+- per-step timings in the input events and in `playtest_status.step_timings`:
+  `model_decision_ms`, `pre_press_ms` (freshness, identity and recapture
+  checks), `recapture_ms` and `input_ms`.
+
+An unavailable or mismatched route, an invalid choice, a judge timeout or a
+changed frame stops before input. Transport is the existing pinned
+OpenAI-compatible route (e.g. qwen3.8-27b on a direct vLLM engine). A
+TypeSafe-format `/v1/systemone` decision-model transport (decider-4b) is a
+separate later proposal.
+
 ## Check packs, references and sampled frames
 
 Call `call_hosted_mcp({tool:"list_visual_checks",arguments:{}})` for current

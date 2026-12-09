@@ -405,3 +405,94 @@ test('round3 (d): pinned route + direct listing is accepted; listing checks rema
   await assert.rejects(new LocalVisualJudge({ env: pinned(gw.url) }).assertLocalModel(), /local_judge_supplemental_refused:gateway_listing/);
   await gw.close();
 });
+
+// ---------- opt-in local control benchmark (UEFN_PLAYTEST_LOCAL_CONTROL_BENCHMARK=1) ----------
+async function completedSlow(run_id) {
+  for (let i = 0; i < 400; i++) { const s = await playtestStatus({ run_id }); if (s.state !== 'running') return s; await new Promise(r => setTimeout(r, 50)); }
+  throw new Error('run did not finish');
+}
+const BENCH_ENV = { UEFN_PLAYTEST_JUDGE: 'local', UEFN_PLAYTEST_LOCAL_CONTROL_BENCHMARK: '1' };
+const MOVE = { name: 'Move once', initial: 'go', states: {
+  go: { questions: { lane: { type: 'noul', instructions: 'Is the lane ahead in @image:frame?' }, done: { type: 'noul', instructions: 'Is the goal reached in @image:frame?' } },
+    rules: [{ when: { question: 'done', gte: 0.8 }, action: { type: 'stop' } }, { when: { question: 'lane', gte: 0.8 }, action: { type: 'hold', key: 'w', ms: 800 }, next: 'after' }] },
+  after: { questions: { lane: { type: 'noul', instructions: 'Is the lane ahead in @image:frame?' } }, rules: [{ when: { question: 'lane', gte: 0 }, outcome: 'OBSERVED' }] },
+} };
+const geo = img => ({ image: img, png: img, mimeType: 'image/png', out: { ok: true, source: 'fortnite', captured_at: new Date().toISOString(), width: 280, height: 280, roi: [0, 0, 280, 280], origin: [0, 0], scale: 1, sha256: createHash('sha256').update(img).digest('hex'), shot: `shot-${randomUUID()}`, window: { hwnd: '42', pid: 99, process_started: 'fixture-start', rect: [0, 0, 280, 280] } } });
+const benchAnswers = (vals = {}) => payload => ({ status: 'reviewed', model: 'local:qwen3.8-27b', served_backend: 'direct:qwen3.8-27b', calibrated: false, advisory: true, checks_run: Object.keys(payload.questions), checks_unsupported: [], invalid: [],
+  answers: Object.fromEntries(Object.keys(payload.questions).map(id => [id, { type: 'noul', noul: id.startsWith('runner_') ? 0.01 : (vals[id] ?? 0.99) }])) });
+function benchHarness(answerFor, { judgeDelayMs = 0, recaptureImage = null } = {}) {
+  const h = harness(answerFor); const inputs = []; let captures = 0;
+  h.deps.env = BENCH_ENV;
+  h.deps.localJudge = { assertLocalModel: async () => {}, review: async payload => { h.judged.push(payload); if (judgeDelayMs) await new Promise(r => setTimeout(r, judgeDelayMs)); return answerFor(payload, h.judged.length); } };
+  h.deps.capture = async () => { captures++; return geo(captures === 2 && recaptureImage ? recaptureImage : png); };
+  h.deps.bridge = async req => { if (req.cmd === 'ping') return { capabilities: { window_input: true } }; inputs.push(req); return { ok: true, window: req.window }; };
+  return { ...h, inputs, captures: () => captures };
+}
+const BENCH_ARGS = { project_id: 'p', mode: 'control', scenario: MOVE, limits: { max_steps: 3, max_seconds: 15, settle_ms: 0 }, report: false };
+
+test('benchmark: without the flag, local control stays refused before capture or run creation', async () => {
+  const h = benchHarness(benchAnswers()); h.deps.env = LOCAL_ENV;
+  await assert.rejects(runPlaytest(BENCH_ARGS, h.deps), /local_judge_observe_only/);
+  assert.equal(h.calls.length, 0); assert.equal(h.captures(), 0); assert.equal(h.inputs.length, 0);
+});
+
+test('benchmark: flag set but route unpinned or mismatched is refused before capture or run creation', async () => {
+  for (const extra of [{ UEFN_PLAYTEST_LOCAL_JUDGE_URL: 'http://127.0.0.1:8205/v1' }, { UEFN_PLAYTEST_LOCAL_JUDGE_URL: 'http://127.0.0.1:8206/v1', UEFN_PLAYTEST_LOCAL_JUDGE_PINNED_URL: 'http://127.0.0.1:8205/v1' }]) {
+    const h = benchHarness(benchAnswers()); h.deps.env = { ...BENCH_ENV, ...extra }; delete h.deps.localJudge;
+    await assert.rejects(runPlaytest(BENCH_ARGS, h.deps), /local_judge_route_not_pinned/);
+    assert.equal(h.calls.length, 0); assert.equal(h.captures(), 0);
+  }
+});
+
+test('benchmark: non-movement actions are refused before run creation', async () => {
+  const h = benchHarness(benchAnswers());
+  const bad = structuredClone(MOVE); bad.states.go.rules[1].action = { type: 'key', key: 'escape' };
+  await assert.rejects(runPlaytest({ ...BENCH_ARGS, scenario: bad }, h.deps), /benchmark_action_not_allowed/);
+  assert.equal(h.calls.length, 0);
+});
+
+test('benchmark: flag + pin allows control; one bounded action dispatched with hosted-identical guards and per-step timings', async () => {
+  const h = benchHarness(benchAnswers({ done: 0.01 }));
+  const st = await runPlaytest(BENCH_ARGS, h.deps); const done = await completedSlow(st.run_id);
+  assert.equal(done.outcome, 'OBSERVED'); assert.equal(done.inputs, 1); assert.equal(h.inputs.length, 1);
+  const [req] = h.inputs;
+  assert.equal(req.cmd, 'window_input'); assert.equal(req.max_age_ms, 3000); assert.deepEqual(req.action, { type: 'hold', key: 'w', ms: 800 });
+  assert.deepEqual(req.window, { hwnd: '42', pid: 99, process_started: 'fixture-start' });
+  assert.equal(done.benchmark, true); assert.equal(done.step_timings.length, 1);
+  for (const k of ['model_decision_ms', 'pre_press_ms', 'recapture_ms', 'input_ms']) assert.equal(Number.isFinite(done.step_timings[0][k]), true, k);
+  const meta = h.calls.find(c => c.name === 'playtest_run_create').args.metadata;
+  assert.equal(meta.judge, 'local'); assert.equal(meta.benchmark, true); assert.equal(meta.judge_advisory, false); assert.equal(meta.judge_calibrated, false);
+  assert.equal(h.uploads.length, 0, 'media stays local');
+});
+
+test('benchmark: slow local judgment takes ONE exact-frame recapture, then dispatches (recapture timed)', async () => {
+  const h = benchHarness(benchAnswers({ done: 0.01 }), { judgeDelayMs: 3100 });
+  const st = await runPlaytest(BENCH_ARGS, h.deps); const done = await completedSlow(st.run_id);
+  assert.equal(done.inputs, 1, done.reason); assert.equal(h.captures() >= 2, true);
+  assert.equal(done.step_timings[0].recapture_ms >= 0, true); assert.equal(done.step_timings[0].model_decision_ms >= 3000, true);
+});
+
+test('benchmark: slow judgment with a CHANGED recaptured frame stops before input', async () => {
+  const h = benchHarness(benchAnswers({ done: 0.01 }), { judgeDelayMs: 3100, recaptureImage: Buffer.concat([png, Buffer.from([1])]) });
+  const st = await runPlaytest(BENCH_ARGS, h.deps); const done = await completedSlow(st.run_id);
+  assert.equal(done.reason, 'input_recapture_image_changed'); assert.equal(done.inputs, 0); assert.equal(h.inputs.length, 0);
+});
+
+test('benchmark: local judge timeout stops before input', async () => {
+  const h = benchHarness(benchAnswers()); h.deps.localJudge.review = async () => { throw new Error('local_judge_unreachable'); };
+  const st = await runPlaytest(BENCH_ARGS, h.deps); const done = await completedSlow(st.run_id);
+  assert.equal(done.outcome, 'ERROR'); assert.equal(done.inputs, 0); assert.equal(h.inputs.length, 0);
+});
+
+test('benchmark: invalid local answer goes to CONTROLLER_REVIEW with no input', async () => {
+  const h = benchHarness(payload => ({ status: 'review', reason: 'local_answers_invalid', answers: null, invalid: [{ id: 'lane', reason: 'out_of_range' }], checks_run: Object.keys(payload.questions), checks_unsupported: [] }));
+  const st = await runPlaytest(BENCH_ARGS, h.deps); const done = await completedSlow(st.run_id);
+  assert.equal(done.outcome, 'CONTROLLER_REVIEW'); assert.match(done.reason, /lane=out_of_range/); assert.equal(h.inputs.length, 0);
+});
+
+test("benchmark: a 'stop' choice ends the run before any input", async () => {
+  const h = benchHarness(benchAnswers({ done: 0.95 }));
+  const st = await runPlaytest(BENCH_ARGS, h.deps); const done = await completedSlow(st.run_id);
+  assert.equal(done.outcome, 'STOPPED'); assert.equal(done.reason, 'benchmark_stop'); assert.equal(done.inputs, 0); assert.equal(h.inputs.length, 0);
+  assert.equal(done.step_timings[0].action, 'stop');
+});
