@@ -420,6 +420,21 @@ Start Gemini CLI and run `/mcp auth uefnmcp`. The direct connection is
 After signing in, ask your assistant to call `list_skills` on UEFNMCP. Use one
 hosted connection per client.
 
+### Opt into a Studio unread hint from the installed client
+
+Pass one explicit Studio `org_id` as `studio_unread_org_id` on
+`call_hosted_mcp` for that call. For example:
+
+```json
+{"tool":"health_check","studio_unread_org_id":"org_aaaaaaaaaaaaaaaa"}
+```
+
+Use the ID of a Studio you already selected. If the hosted tool also accepts
+`org_id` or `into_org_id`, those arguments must agree with the selection for
+the hint to apply. A positive account unread hint appears in the MCP
+response's `_meta["com.uefnmcp/studio-unread"]`. Use
+`studio_message_inbox` with the same Studio ID to read the messages.
+
 ## Windows workstation requirements
 
 - **Node.js** v18 or later (ES modules + top-level `await`)
