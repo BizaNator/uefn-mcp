@@ -9,6 +9,7 @@ import { capturePlaytestFrame } from './playtest-capture.js';
 import { readLocalReference } from './playtest-reference.js';
 import { MAX_IMAGE_BYTES } from './window-capture.js';
 import { PlaytestHostedClient, redactEvidence } from './playtest-hosted.js';
+import { playtestJudge } from './playtest-local-judge.js';
 import { validateScenario, decideStep, guardedBox, playtestLimits, usesPoint } from './playtest-rules.js';
 import { builtInScenario } from './playtest-scenarios.js';
 import { startLogCollection, collectPlaytestEvidence } from './playtest-evidence.js';
@@ -169,6 +170,7 @@ async function saveFrame(r, frame, label) {
 
 export async function reviewScene(args = {}, deps = {}) {
   const hosted = deps.hosted || new PlaytestHostedClient();
+  const judge = playtestJudge(args.judge, hosted, deps);
   const source = args.source || 'uefn';
   if (deps.editorBinding && source !== 'uefn') throw refusal('capture_not_bound_to_editor');
   const hasReferencePath = args.reference_path !== undefined;
@@ -186,7 +188,7 @@ export async function reviewScene(args = {}, deps = {}) {
     const ref = await (deps.capture || capturePlaytestFrame)({ source: args.reference_source });
     images.push({ id: 'reference', role: 'reference', format: ref.mimeType === 'image/jpeg' ? 'jpeg' : 'png', data_base64: ref.image.toString('base64') });
   }
-  const result = await hosted.call('visual_review', { project_id: args.project_id, org_id: args.org_id, request_id: args.request_id || randomUUID(), images, checks: args.checks ?? (localReference ? ['concept_match'] : ['layout']), kind: args.kind, target: args.target, questions: args.questions, box_gates: args.box_gates, thresholds: args.thresholds, metrics: args.metrics, context: redactEvidence(args.context || {}) });
+  const result = await judge.review({ project_id: args.project_id, org_id: args.org_id, request_id: args.request_id || randomUUID(), images, checks: args.checks ?? (localReference ? ['concept_match'] : ['layout']), kind: args.kind, target: args.target, questions: args.questions, box_gates: args.box_gates, thresholds: args.thresholds, metrics: args.metrics, context: redactEvidence(args.context || {}) });
   return { ...result, capture: frame.out };
 }
 
@@ -218,7 +220,8 @@ async function startPlaytest(args, deps) {
   if (limits.max_steps > 500) throw new Error('hosted_limit_max_steps_500');
   if (scenario && jsonBytes(scenario) > 16000) throw new Error('scenario_definition_exceeds_16k');
   if (args.attachments !== undefined && (!Array.isArray(args.attachments) || args.attachments.length > 16 || args.attachments.some(a => !a || Object.keys(a).some(k => !['path', 'kind'].includes(k)) || typeof a.path !== 'string' || a.path.length > 4096 || (a.kind !== undefined && (typeof a.kind !== 'string' || a.kind.length > 64))))) throw new Error('invalid_playtest_attachments');
-  const metadata = redactEvidence({ ...args.metadata, scenario_definition: scenario, mode, source, island_code: args.code, hostname: hostname(), agent: args.agent || process.env.BRAINMON_AGENT_NAME || process.env.AGENT_NAME || null, client_version: '1.0.0' });
+  const judgeKind = playtestJudge(args.judge, null, deps).kind;
+  const metadata = redactEvidence({ ...args.metadata, scenario_definition: scenario, mode, source, judge: judgeKind, island_code: args.code, hostname: hostname(), agent: args.agent || process.env.BRAINMON_AGENT_NAME || process.env.AGENT_NAME || null, client_version: '1.0.0' });
   if (jsonBytes(metadata) > 24000) throw new Error('playtest_metadata_exceeds_24k');
   if ([...runs.values()].some(r => r.state === 'running' && r.mode === 'control' && mode === 'control')) throw new Error('local_input_runner_already_active');
   const bridge = deps.bridge || callBridge;
@@ -235,6 +238,9 @@ async function startPlaytest(args, deps) {
     }
   }
   const hosted = deps.hosted || new PlaytestHostedClient();
+  const judge = playtestJudge(args.judge, hosted, deps);
+  // Refuse an off-box or unavailable local model before a run record exists.
+  await judge.ready();
   const client_id = args.client_id || `uefn-mcp-${hostname()}`;
   const scope = { project_id: args.project_id, ...(args.org_id ? { org_id: args.org_id } : {}) };
   const request_id = args.request_id || randomUUID();
@@ -249,7 +255,7 @@ async function startPlaytest(args, deps) {
   if (created.replayed || remote.lifecycle !== 'queued') return { ...remote, local_execution: 'not_replayed' };
   const dir = join(base(), id), prior = await claimExecution(dir, scope);
   if (prior) return { run_id: id, ...prior, local_execution: 'not_replayed' };
-  const r = { run_id: id, client_id, scope, hosted, owner: owner(), dir, state: 'running', mode, source, scenarioState: scenario?.initial, outcome: null, steps: 0, inputs: 0, revision: remote.revision ?? 0, started_at: new Date().toISOString(), evidence: [], timings: [], stop: false, dashboard_url: remote.dashboard_url || created.dashboard_url,
+  const r = { run_id: id, client_id, scope, hosted, judge, owner: owner(), dir, state: 'running', mode, source, scenarioState: scenario?.initial, outcome: null, steps: 0, inputs: 0, revision: remote.revision ?? 0, started_at: new Date().toISOString(), evidence: [], timings: [], stop: false, dashboard_url: remote.dashboard_url || created.dashboard_url,
     mutations: Promise.resolve(), logStart, events: [], eventBytes: 0, omittedEvents: 0, omittedFrames: 0, savedFrames: new WeakSet(), savedFrameCount: 0, evidenceBytes: 0, evidenceMetadataBytes: 0, evidenceWarnings: [] };
   runs.set(id, r); await persist(r);
   r.task = execute(r, args, scenario, limits, starts, { ...deps, bridge })
@@ -281,7 +287,7 @@ async function execute(r, args, scenario, limits, starts, deps) {
     };
     const box_gates = { ...state?.box_gates };
     for (const rule of state?.rules || []) if (usesPoint(rule.action?.type)) box_gates[rule.action.box] = { presence: rule.action.presence };
-    const judged = await r.hosted.call('visual_review', { ...r.scope, request_id: `${r.run_id}-${r.steps}`, images: [{ id: 'frame', role: 'current', format: frame.mimeType === 'image/jpeg' ? 'jpeg' : 'png', data_base64: frame.image.toString('base64') }], questions, box_gates, checks: scenario ? [] : (args.checks || ['gameplay']), target: args.target });
+    const judged = await r.judge.review({ ...r.scope, request_id: `${r.run_id}-${r.steps}`, images: [{ id: 'frame', role: 'current', format: frame.mimeType === 'image/jpeg' ? 'jpeg' : 'png', data_base64: frame.image.toString('base64') }], questions, box_gates, checks: scenario ? [] : (args.checks || ['gameplay']), target: args.target });
     if (r.stop) { r.outcome = 'STOPPED'; r.reason = 'local_stop'; break; }
     const answers = judged.answers;
     if (!answers || judged.status === 'error') throw new Error('jev_no_completed_judgment');

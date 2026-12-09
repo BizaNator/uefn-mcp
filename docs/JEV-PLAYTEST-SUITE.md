@@ -198,6 +198,32 @@ Hosted `judge_state` supports text-only Noul/Choice/Score with project scope,
 request ID, context and questions. Local `triage_project` uses it to rank measured
 preflight causes, without repair or promotion of model relevance into fact.
 
+## Local judge (judge: "local")
+
+`playtest`, `run_playtest` and `review_scene` accept `judge:"local"` (or local
+env `UEFN_PLAYTEST_JUDGE=local`). Frames then go to this machine's configured
+OpenAI-compatible vision model instead of hosted `visual_review`. Run records and
+events still go to the hosted run; frames do not go to the judge provider.
+
+| Local environment | Default |
+|---|---|
+| `UEFN_PLAYTEST_LOCAL_JUDGE_URL` | `http://127.0.0.1:7077/v1` |
+| `UEFN_PLAYTEST_LOCAL_JUDGE_MODEL` | `qwen3.8-27b` |
+
+The endpoint and model are read from the local environment only, never from tool
+arguments. Before any frame is sent, `GET /models` must list the exact model with
+`available:true`, `routes_offbox:false`, no `offbox_tiers` and `supports_vision:true`.
+Otherwise the call is refused (`local_judge_model_refused:<reason>`) and a `playtest`
+run is refused before its hosted run record is created. A reply served by a
+different model id is refused.
+
+The same typed questions apply (noul/choice/score/box; a box needs a presence
+noul). Requests use `temperature:0` and `chat_template_kwargs.enable_thinking:false`.
+Answers are shaped like `visual_review` answers but carry `calibrated:false`:
+tune thresholds on a labelled set before trusting them. Missing or malformed
+answers are omitted, never invented, so rules fall through to CONTROLLER_REVIEW.
+Named check packs (`checks` without typed questions) remain hosted-only.
+
 ## Check packs, references and sampled frames
 
 Call `call_hosted_mcp({tool:"list_visual_checks",arguments:{}})` for current
