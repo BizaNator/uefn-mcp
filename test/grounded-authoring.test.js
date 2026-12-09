@@ -34,3 +34,16 @@ test('cross-transport prefab operations are refused before any hosted or editor 
   const result = await buildSceneGraph({ ...args, spec: { ...args.spec, prefab: { name: 'unsafe' } } }, { hosted: { call: async () => { throw new Error('must not call'); } } });
   assert.equal(result.state, 'unsupported_cross_transport_operation'); assert.equal(result.editor_mutated, false);
 });
+
+test('a UEFN editor that names FortniteGame binds the island from UEFN_PROJECT_PATH or the editor log', async () => {
+  const { islandFromEditorLogs, namesBaseGame } = await import('../src/editor-execution-guard.js');
+  assert.equal(namesBaseGame({ projectFile: 'C:/Program Files/Epic Games/Fortnite/FortniteGame/FortniteGame.uproject', projectName: 'FortniteGame' }), true);
+  assert.equal(namesBaseGame({ projectFile: 'C:/Islands/Coast/Coast.uefnproject', projectName: 'Coast' }), false);
+  const logs = {
+    'new.log': "[2026.12.09-19.28.33:541][485]LogValkyrie: Opening project 'C:/Islands/Old/Old.uefnproject'\n[2026.12.09-19.30.00:000][1]LogValkyrie: Opening project 'C:/Islands/Coast/Coast.uefnproject'\n",
+    'old.log': "LogValkyrie: Opening project 'C:/Islands/Stale/Stale.uefnproject'\n",
+  };
+  const found = islandFromEditorLogs({ candidates: () => [{ path: 'none.log' }, { path: 'new.log' }, { path: 'old.log' }], read: path => { if (!logs[path]) throw new Error('missing'); return logs[path]; } });
+  assert.equal(found, 'C:/Islands/Coast/Coast.uefnproject');
+  assert.equal(islandFromEditorLogs({ candidates: () => [], read: () => '' }), '');
+});

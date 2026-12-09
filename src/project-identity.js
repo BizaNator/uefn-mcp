@@ -27,7 +27,7 @@ const ID_KEYS = ['projectguid', 'projectid', 'guid', 'id', 'uefnprojectid'];
 const NAME_KEYS = ['title', 'projectname', 'friendlyname', 'displayname', 'name'];
 const CODE_KEYS = ['islandcode', 'mnemonic', 'linkcode', 'code'];
 
-const BOGUS = /^(?:uefn-?mcp(?:[-_ ].*)?|uefnmcp(?:[-_ ].*)?|grok(?:[-_ ].*)?|claude(?:[-_ ]?(?:code|desktop|ai))?|cursor|chatgpt|openai|codex|copilot|gemini|windsurf|cline|mcp(?:[-_ ]?client)?|client|agent|smoke(?:[-_ ]?test)?|test|default|untitled|project)$/i;
+const BOGUS = /^(?:uefn-?mcp(?:[-_ ].*)?|uefnmcp(?:[-_ ].*)?|grok(?:[-_ ].*)?|claude(?:[-_ ]?(?:code|desktop|ai))?|cursor|chatgpt|openai|codex|copilot|gemini|windsurf|cline|mcp(?:[-_ ]?client)?|client|agent|smoke(?:[-_ ]?test)?|test|default|untitled|project|fortnitegame)$/i;
 
 export function isBogusProjectLabel(raw) {
   const s = String(raw ?? '').trim();

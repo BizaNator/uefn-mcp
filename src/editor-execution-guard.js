@@ -1,6 +1,28 @@
 import { canonicalJson, nativeInputSchema, schemaSha256 } from './epic-native-tools.js';
 import { describeEditorToolset, editorDescribeTool, editorDiscoveryPayload, editorDiscoveryRows } from './editor-capabilities.js';
 import { detectProjectIdentity } from './project-identity.js';
+import { editorLogCandidates, readLogText } from './log-identity.js';
+
+// [2026.12.09-19.28.33:541][485]LogValkyrie: Opening project 'C:/Projects/Island/Island.uefnproject'
+const OPENING_PROJECT_RE = /LogValkyrie: Opening project '([^'\r\n]+\.uefnproject)'/g;
+
+/** The island the newest UEFN log says was opened last, or ''. */
+export function islandFromEditorLogs({ candidates = editorLogCandidates, read = readLogText } = {}) {
+  for (const { path } of candidates()) {
+    let text = '';
+    try { text = read(path); } catch { continue; }
+    let last = '';
+    for (const m of text.matchAll(OPENING_PROJECT_RE)) last = m[1];
+    if (last) return last;
+  }
+  return '';
+}
+
+/** UEFN's MCP names the engine project (FortniteGame) as its instance, not the island. */
+export function namesBaseGame(instance) {
+  return /(?:^|[\\/])FortniteGame(?:\.uproject)?[\\/]?$/i.test(String(instance?.projectFile || instance?.projectDirectory || ''))
+    || /^FortniteGame$/i.test(String(instance?.projectName || ''));
+}
 
 export function editorIdentity(client) {
   const instance = client.instance;
@@ -12,10 +34,14 @@ export async function assertFreshEditor(client, expected) {
   await client.connect();
   if (editorIdentity(client) !== expected) throw new Error('native_editor_identity_changed');
 }
-export async function bindEditorProject(client, hosted, requested) {
+export async function bindEditorProject(client, hosted, requested, { env = process.env, island = islandFromEditorLogs } = {}) {
   editorIdentity(client);
   const i = client.instance;
-  const claim = detectProjectIdentity({ env: { UEFN_PROJECT_PATH: i.projectFile || i.projectDirectory || '' }, editor: { project_dir: i.projectDirectory, project_name: i.projectName } });
+  const baseGame = namesBaseGame(i);
+  const projectPath = baseGame ? (env.UEFN_PROJECT_PATH || island()) : (i.projectFile || i.projectDirectory || '');
+  const claim = projectPath || !baseGame
+    ? detectProjectIdentity({ env: { UEFN_PROJECT_PATH: projectPath }, editor: baseGame ? null : { project_dir: i.projectDirectory, project_name: i.projectName } })
+    : null;
   if (!claim) throw new Error('live_editor_project_identity_required');
   const { detected_from: _local, ...project } = claim;
   const identified = await hosted.call('project_identify', { ...(requested.org_id ? { org_id: requested.org_id } : {}), project: { ...project, source: 'editor' } });

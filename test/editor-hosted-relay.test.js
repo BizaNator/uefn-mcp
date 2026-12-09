@@ -39,3 +39,18 @@ test('fresh initialize rejects an editor project switch before native execution'
   await startEditorRelay({ project_id: 'city' }, { hosted, client, discover: async () => discovery });
   assert.equal((await done()).state, 'stopped'); assert.equal(native, 0); assert.equal(completed[0].status, 'error');
 });
+
+test('relay autostart uses the island name or the editor log, and waits for the editor', async () => {
+  const { autoStartEditorRelay } = await import('../src/editor-hosted-relay.js');
+  const started = [];
+  let failures = 2;
+  const start = async args => { started.push(args.project_id); if (failures-- > 0) throw new Error('complete_live_editor_catalog_required'); return { state: 'running' }; };
+  const waits = [];
+  const out = await autoStartEditorRelay({ env: {}, identity: () => ({ name: 'Coast' }), island: () => '', start, wait: async ms => { waits.push(ms); }, delayMs: 5 });
+  assert.equal(out.state, 'running');
+  assert.deepEqual(started, ['Coast', 'Coast', 'Coast']);
+  assert.deepEqual(waits, [5, 5]);
+  assert.deepEqual(await autoStartEditorRelay({ env: { UEFN_HOSTED_EDITOR_RELAY: '0' } }), { state: 'disabled' });
+  assert.deepEqual(await autoStartEditorRelay({ env: {}, identity: () => null, island: () => '' }), { state: 'disabled', reason: 'no_project_identity' });
+  await assert.rejects(() => autoStartEditorRelay({ env: {}, identity: () => ({ name: 'Coast' }), island: () => '', start: async () => { throw new Error('selected_project_does_not_match_live_editor'); } }), /selected_project/);
+});
