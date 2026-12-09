@@ -198,6 +198,83 @@ Hosted `judge_state` supports text-only Noul/Choice/Score with project scope,
 request ID, context and questions. Local `triage_project` uses it to rank measured
 preflight causes, without repair or promotion of model relevance into fact.
 
+## Local judge (client config `UEFN_PLAYTEST_JUDGE=local`)
+
+The local judge is selected **only** by client configuration. No tool argument
+selects or overrides it; hosted `visual_review` stays the default.
+
+| Local environment | Default |
+|---|---|
+| `UEFN_PLAYTEST_JUDGE` | `hosted` (`local` opts in) |
+| `UEFN_PLAYTEST_LOCAL_JUDGE_PINNED_URL` | **required**; empty refuses local mode. Comma list of operator-verified direct-engine URLs |
+| `UEFN_PLAYTEST_LOCAL_JUDGE_URL` | `http://127.0.0.1:8205/v1`: a **direct** inference server, not a routing gateway |
+| `UEFN_PLAYTEST_LOCAL_JUDGE_MODEL` | `qwen3.8-27b` |
+| `UEFN_PLAYTEST_LOCAL_JUDGE_HOSTS` | empty; extra allowed host names, comma-separated |
+| `UEFN_PLAYTEST_LOCAL_JUDGE_BACKENDS` | empty; extra accepted `/models` `owned_by` values for direct servers |
+
+On BRAINZ the direct server for `qwen3.8-27b` is its vLLM container, published on
+port 8205 (`http://10.15.0.20:8205/v1` from LAN clients). The StudioBrain
+model-manager gateway on :7077 is **refused**: it can fall back to another provider
+and decides where a request runs only after it has received the image.
+
+**Route authorization: the operator pin.**
+- The operator verifies that a URL is one direct engine with no off-box fallback, then pins it in client config with `UEFN_PLAYTEST_LOCAL_JUDGE_PINNED_URL`. Only a trailing slash is ignored.
+- Local mode requires the judge URL (`UEFN_PLAYTEST_LOCAL_JUDGE_URL`, or the default) to **exactly** match a pinned entry. Otherwise it is refused with `local_judge_route_not_pinned:not_pinned` or `local_judge_route_not_pinned:pin_mismatch`.
+- Nothing a server reports (its `/models` metadata, `owned_by`, or headers) can authorize a route.
+- The URL host must also be loopback, RFC 1918, link-local or ULA, or be listed in `UEFN_PLAYTEST_LOCAL_JUDGE_HOSTS`. URLs with credentials, a query or a fragment are refused.
+
+**Checked at the start of every run, with no cache.**
+- `playtest` checks before capture and before `playtest_run_create`; `review_scene` checks before capture.
+- Each check covers the pin and a **fresh** reachability probe of the pinned backend. A prior success is never reused, so a backend that went down after an earlier good run refuses the next run before any capture or hosted record.
+- The same check runs again before every frame.
+
+**Supplemental checks** (they can refuse, never authorize; errors are named `local_judge_supplemental_refused:<reason>`):
+- **Listing check.** `GET /models` must not look like a routing gateway. It is refused when:
+  - the listing carries gateway `x-sb-*` headers;
+  - a card has routing fields (`routes_offbox`, `offbox_tiers`), or is a `provider-chain` or `alias`;
+  - the model is not listed;
+  - `owned_by` is not a direct server (`vllm*`, `llamacpp`/`llama.cpp`, `llama-server`, `sglang`, or a value in `UEFN_PLAYTEST_LOCAL_JUDGE_BACKENDS`).
+  - An unreachable backend or a malformed listing refuses too (`local_judge_unreachable`, `local_judge_bad_response`).
+- **Response provenance.** A reply is refused and discarded when:
+  - it has no `model` id;
+  - it names another model;
+  - gateway headers show another backend or a fallback.
+
+On BRAINZ the verified direct engine for `qwen3.8-27b` is its vLLM container on port 8205 (`http://10.15.0.20:8205/v1` from LAN clients). The StudioBrain model-manager gateway on :7077 must not be pinned: it can fall back to another provider after it has received the image, and the supplemental listing check refuses it anyway.
+
+**Residual trust.** The client trusts the operator who pins the URL. The pin is the authorization. The client cannot inspect the process behind the port; the supplemental checks only catch a pinned endpoint that visibly behaves like a router or answers with another model.
+
+**Media stays local for the whole run.**
+- In local mode the runner uploads no frames, logs, preflight reports, runner-error receipts or attachments.
+- Everything that would have been uploaded is written under `<run dir>/local-media/`, with a local receipt `{id:"local:<sha>", retained:"local", local_path, sha256, bytes, kind}`.
+- The explicit `upload_playtest_evidence` and `share_playtest_clip` tools are separate deliberate calls and are unchanged.
+
+**What still leaves the client in local mode** (hosted run bookkeeping):
+1. `playtest_run_create`:
+   - project/org scope, `client_id`, `request_id`, scenario name, limits;
+   - `metadata`: caller `metadata`, `scenario_definition` (including question text), mode, source, island code, hostname, agent name, client version, `judge:"local"`, `media:"retained_locally"`, `judge_calibrated:false`, `judge_advisory:true`.
+2. `playtest_run_update` (every 5 steps and at the end):
+   - lifecycle and outcome, reason, metrics (steps, inputs, per-step ms);
+   - observation events: step, state, frame SHA-256, capture time, model id, served backend, `calibrated`/`advisory`/status flags, answer values, invalid answer ids/reasons, `checks_run`/`checks_unsupported`;
+   - the evidence manifest: source, status, `local:` ids;
+   - evidence warnings and omitted counts.
+3. `playtest_run_get` stop polls and `playtest_run_stop`, including the stop reason.
+4. `playtest_report_generate`, unless `report:false`. The report is built from the metadata above only, with no media.
+
+**Local answers are advisory.**
+- `mode:"control"` is refused before capture or run creation.
+- The runner records observations only. Local answers never drive rule transitions, `box` click targets, input, or the runner's login/disconnect stops.
+- A run ends `OBSERVED`, or `CONTROLLER_REVIEW` when any answer is invalid. `PASS` stays tied to an independent native witness and cannot come from a local answer.
+- Validation is strict. Missing, non-numeric or out-of-range values are rejected; so are a choice that does not cover exactly the declared options, does not sum to 1 (±0.02) or ties, a rubric of the wrong length, and a box without a presence value or with invalid geometry. Nothing is clamped or renormalised: a partial `{"world":0.6}` is rejected, not turned into confidence 1.
+- Receipts carry `calibrated:false` and `advisory:true`.
+- Requests use `temperature:0` and `chat_template_kwargs.enable_thinking:false`.
+
+**Unsupported checks are explicit.**
+- Local mode answers **typed questions only** (noul/choice/score/box; a box needs a presence noul).
+- `playtest` needs a scenario object whose initial state has typed questions. Those questions are asked each step, and rules and transitions are not applied.
+- The default observe flow (named `gameplay` pack) and `review_scene` with only named checks (`layout`, `concept_match`, ...) are refused **before capture** with `local_judge_requires_typed_questions: unsupported checks [...]`.
+- Results and observation events report `checks_run` (typed question ids) and `checks_unsupported` (named packs that were not evaluated).
+
 ## Check packs, references and sampled frames
 
 Call `call_hosted_mcp({tool:"list_visual_checks",arguments:{}})` for current
