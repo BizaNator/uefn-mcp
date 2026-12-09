@@ -13,7 +13,7 @@ Hosted tools ride on this same stdio process: `call_hosted_mcp` with `tool` `lis
 
 In short:
 
-- Set `UEFN_EPIC_TEAM` (and optionally `UEFN_EPIC_TEAM_NAME`) to one shared label on every seat. The label groups projects inside a Studio the seat's account already owns or edits. It never adds an account to a Studio. The Studio owner invites each seat's account. Check with `project_identify` (`team.status`).
+- Group the seats (recommended; the HOT SET crew had no group, which made organizing harder). Use a Creator Portal team where the seats can join one. Otherwise set `UEFN_EPIC_TEAM` (and optionally `UEFN_EPIC_TEAM_NAME`) to one shared label on every seat. The label groups projects inside a Studio the seat's account already owns or edits. It never adds an account to a Studio. The Studio owner invites each seat's account. Check with `project_identify` (`team.status`).
 - Share through Perforce, one workspace per machine. Ignore `Saved/`, `Intermediate/`, `DerivedDataCache/`, `Binaries/`, `.urc/`, `.lore/` and `.p4config`. Submit `__ExternalActors__` and `__ExternalObjects__`. One `.uefnproject` in the depot, binary with an exclusive lock. Each machine keeps its own local project binding and never submits it.
 - Cold-start UEFN, Browse, pick the synced `.uefnproject`, choose **Open and Leave as is**, and press **Cancel** on a "Verse path already in use" prompt.
 - Run `init_unreal.py` on every launch when the relay does not arm. Submit stays human-gated (`get_skill('uefn-p4')`).
