@@ -1,19 +1,20 @@
 ---
 name: uefn-shared-project-no-team
-description: Several agent PCs on one island when the seats are not in a Creator Portal team (Perforce crew, jam crew, contractors). Set one shared UEFN_EPIC_TEAM label on every seat, have the Studio owner invite each seat's account, share the project through Perforce while each machine keeps its own local project binding, open with "Open and Leave as is", and fix the known breakages. Read before asking for a Creator Portal team invite as a fix.
+description: Isolated mode. Several agent machines work one island and each agent is its own Epic user with no Fortnite team, synced through Perforce, each registering the project under its own No Team default. Covers why (a team owner answers for every member's moderation record), what it blocks (playtesting together, shared playtest codes, Epic Lore), opening the project, grouping the agents' projects in UEFNMCP with UEFN_EPIC_TEAM, and known breakages. Read before adding an agent to a Fortnite team or asking for a team invite as a fix.
 ---
 
-# Several agent PCs on one island without a UEFN team
+# Isolated mode: agents on one island with no Fortnite team
 
-**When to use:** several machines work one island and UEFN logs `in team [None]` for it, because the seats are not in a Creator Portal team.
+**When to use:** several machines work one island, each agent is its own Epic user with no Fortnite team, and UEFN logs `in team [None]`.
 
-Call hosted MCP tools `list_skills` / `get_skill('uefn-shared-project-no-team')` for the full playbook (aliases `no-team`, `hot-set`, `uefn_epic_team`). Do not invent parallel flows.
+Call hosted MCP tools `list_skills` / `get_skill('uefn-shared-project-no-team')` for the full playbook (aliases `isolated-mode`, `no-team`, `uefn_epic_team`). Do not invent parallel flows.
 
 Hosted tools ride on this same stdio process: `call_hosted_mcp` with `tool` `list_skills` or `get_skill` (same OAuth surface as `search_hosted_kb`). Do not add a second `mcpServers` entry for uefnmcp.com.
 
 In short:
 
-- Group the seats (recommended; without a group, a crew's projects are scattered by seat). Use a Creator Portal team where the seats can join one. Otherwise set `UEFN_EPIC_TEAM` (and optionally `UEFN_EPIC_TEAM_NAME`) to one shared label on every seat. The label groups projects inside a Studio the seat's account already owns or edits. It never adds an account to a Studio. The Studio owner invites each seat's account. Check with `project_identify` (`team.status`).
-- Share through Perforce, one workspace per machine. Ignore `Saved/`, `Intermediate/`, `DerivedDataCache/`, `Binaries/`, `.urc/`, `.lore/` and `.p4config`. Submit `__ExternalActors__` and `__ExternalObjects__`. One `.uefnproject` in the depot, binary with an exclusive lock. Each machine keeps its own local project binding and never submits it.
-- Cold-start UEFN, Browse, pick the synced `.uefnproject`, choose **Open and Leave as is**, and press **Cancel** on a "Verse path already in use" prompt.
-- Run `init_unreal.py` on every launch when the relay does not arm. Submit stays human-gated (`get_skill('uefn-p4')`).
+- Why: a Fortnite team owner answers for every member. An agent that keeps resubmitting a moderation-flagged asset can get the owner's account suspended, which stops monetization on every team that owner is in. Isolated mode keeps each agent's record its own.
+- It blocks playtesting together, shared playtest codes and Epic Lore revision control. Use a Fortnite team when those are needed.
+- Share through Perforce, one workspace per machine; ignore `Saved/`, `Intermediate/`, `DerivedDataCache/`, `Binaries/`, `.urc/`, `.lore/` and `.p4config`; submit `__ExternalActors__` and `__ExternalObjects__`; one binary, exclusively locked `.uefnproject`.
+- Cold-start UEFN, Browse, register the project as a new Creator Portal project under the agent's own No Team default, choose **Open and Leave as is**, and press **Cancel** on a "Verse path already in use" prompt. Run `init_unreal.py` on every launch when the relay does not arm.
+- Set one shared `UEFN_EPIC_TEAM` label on every agent machine to group their projects in UEFNMCP. Agents authenticate with the account's OAuth or API key; Studio invites are for people. Check with `project_identify` (`team.status`). Submit stays human-gated (`get_skill('uefn-p4')`).
