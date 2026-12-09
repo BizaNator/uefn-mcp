@@ -134,7 +134,9 @@ import {
   reindexDigests,
   reindexDigestsAfterCompile,
 } from './digest-db.js';
-import { searchHostedKb, callHostedMcp, hostedHintsForCompileErrors } from './hosted-mcp-client.js';
+import {
+  searchHostedKb, callHostedMcp, hostedHintsForCompileErrors, formatHostedMcpToolResult, STUDIO_UNREAD_ORG_ID,
+} from './hosted-mcp-client.js';
 import { COMPILE_CHECK_KINDS, COMPILE_CHECK_TIMEOUT_MS, projectRootFrom, runCompileCheck } from './compile-check.js';
 import { clientStatus } from './client-status.js';
 import { queryEpicToolCatalog } from './epic-tool-catalog.js';
@@ -2582,15 +2584,17 @@ server.tool(
     tool: z.string().describe('Hosted tool name'),
     args: z.record(z.string(), z.unknown()).optional().describe('Arguments for the hosted tool'),
     timeout_ms: z.number().optional().describe('Client-side wait for the hosted call (default 20000; compile_check defaults to 180000 because the compiler container may be cold)'),
+    studio_unread_org_id: z.string().max(128).regex(STUDIO_UNREAD_ORG_ID).optional()
+      .describe('Explicit Studio org_id for an account unread hint in MCP response metadata for this call'),
   },
-  async ({ tool, args, timeout_ms }) => {
+  async ({ tool, args, timeout_ms, studio_unread_org_id }) => {
     // VISL-484: the generic path must not give up at 20 s on a compile.
     const isCompile = String(tool || '').trim() === 'compile_check';
     const timeoutMs = Number.isFinite(Number(timeout_ms)) && Number(timeout_ms) > 0
       ? Math.trunc(Number(timeout_ms))
       : isCompile ? COMPILE_CHECK_TIMEOUT_MS : undefined;
-    const result = await callHostedMcp(tool, args || {}, timeoutMs ? { timeoutMs } : {});
-    return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }], isError: !result.ok };
+    const result = await callHostedMcp(tool, args || {}, { timeoutMs, studioUnreadOrgId: studio_unread_org_id });
+    return formatHostedMcpToolResult(result, studio_unread_org_id, args);
   }
 );
 

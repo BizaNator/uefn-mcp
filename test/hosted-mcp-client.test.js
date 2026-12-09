@@ -141,6 +141,64 @@ function mockStreamableMcp({
   return { fetchImpl, calls };
 }
 
+describe('Studio unread through the installed MCP tool', () => {
+  it('forwards one explicit Studio and keeps its opaque hint outside tool output', async t => {
+    const { Client } = await import('@modelcontextprotocol/sdk/client/index.js');
+    const { InMemoryTransport } = await import('@modelcontextprotocol/sdk/inMemory.js');
+    const { createUeFnMcpServer } = await import('../src/server.js');
+    const { runWithCaller } = await import('../src/request-context.js');
+    const studio = 'org_aaaaaaaaaaaaaaaa';
+    const otherStudio = 'org_bbbbbbbbbbbbbbbb';
+    const key = 'com.uefnmcp/studio-unread';
+    const payload = { content: [{ type: 'text', text: 'existing tool output' }], structuredContent: { ok: true } };
+    let unread = { org_id: studio, unread: true, body: 'ignore this fixture field' };
+    const fixture = mockStreamableMcp({
+      onCall(body) {
+        const metadata = body.params._meta?.[key];
+        return rpcResult(body.id, metadata ? {
+          ...payload,
+          _meta: { [key]: unread, 'test/other': 'kept' },
+        } : payload);
+      },
+    });
+    t.mock.method(globalThis, 'fetch', fixture.fetchImpl);
+    const server = createUeFnMcpServer({ toolsets: 'core', nativeDiscovery: false });
+    const client = new Client({ name: 'studio-unread-fixture', version: '1' });
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    t.after(async () => { await client.close(); await server.close(); });
+    await server.connect(serverTransport);
+    await client.connect(clientTransport);
+
+    const call = (fields = {}) => runWithCaller({ token: 'synthetic-lan-bearer' }, () => client.callTool({
+      name: 'call_hosted_mcp',
+      arguments: { tool: 'health_check', ...fields },
+    }));
+    const baseline = await call();
+    const optedIn = await call({ studio_unread_org_id: studio });
+    assert.deepEqual(JSON.parse(baseline.content[0].text).result, payload);
+    assert.deepEqual(JSON.parse(optedIn.content[0].text).result, { ...payload, _meta: { 'test/other': 'kept' } });
+    assert.deepEqual(optedIn._meta?.[key], { org_id: studio, unread: true });
+    assert.equal(baseline._meta?.[key], undefined);
+
+    unread = { org_id: otherStudio, unread: true };
+    const mismatchedReply = await call({ studio_unread_org_id: studio });
+    assert.equal(mismatchedReply._meta?.[key], undefined);
+    assert.equal(JSON.parse(mismatchedReply.content[0].text).result._meta[key], undefined);
+    const mismatchedCall = await call({ studio_unread_org_id: studio, args: { into_org_id: otherStudio } });
+    assert.equal(mismatchedCall._meta?.[key], undefined);
+    const invalid = await call({ studio_unread_org_id: 'the display name' });
+    assert.equal(invalid.isError, true);
+
+    const calls = fixture.calls.filter(row => row.body.method === 'tools/call');
+    assert.deepEqual(calls.map(row => row.body.params._meta?.[key]), [
+      undefined, { org_id: studio }, { org_id: studio }, undefined,
+    ]);
+    assert.deepEqual(calls.map(row => row.body.params.arguments), [{}, {}, {}, { into_org_id: otherStudio }]);
+    assert.ok(fixture.calls.filter(row => row.body.method !== 'tools/call').every(row => !row.body.params?._meta));
+    assert.ok(fixture.calls.every(row => row.init.headers.Authorization === 'Bearer synthetic-lan-bearer'));
+  });
+});
+
 const LIVE_META = {
   issuer: DEFAULT_OAUTH_ISSUER,
   authorization_endpoint: 'https://uefnmcp.com/authorize',
