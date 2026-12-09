@@ -69,17 +69,15 @@ turn it on. Use uefn-mcp for Python, compile,
 place/select, playtest and computer use. Playbook: `get_skill('epic-valkyrie-mcp')`.
 
 ## 1. Install the server (ONE stdio server — includes cloud grounding)
-- Ensure Node 18+ is installed (`node --version`). This repo is **private**; the
-  one-liner script is public on `https://uefnmcp.com/install.ps1`, but the checkout
-  still needs GitHub access. Prefer GitHub CLI: `gh auth login` then re-run. Git
-  credentials are a fallback only when they already work.
+- Ensure Node 18+ (`node --version`) and Git for Windows are installed. Git can
+  clone the public repository directly.
 - **Primary path (Windows testers — no clone-by-hand).** Have the user run:
 
   ```powershell
   irm https://uefnmcp.com/install.ps1 | iex
   ```
 
-  Default checkout: `%LOCALAPPDATA%\uefn-mcp`. The script prefers `gh repo clone`
+  Default checkout: `%LOCALAPPDATA%\uefn-mcp`. The script fetches
   `BizaNator/uefn-mcp`, runs `npm install`, writes the self-contained
   **paste-to-agent** brief to `%LOCALAPPDATA%\uefn-mcp\CONNECT.md` (and
   `<island>\UEFN-MCP-CONNECT.md` when `-ProjectPath` is set), and prints **one

@@ -44,14 +44,14 @@ npm run print-mcp-config    # write CONNECT.md + one-line paste-to-agent
 npm run update              # VISL-444: git fetch + ff-only to origin/main
 ```
 
-Windows workstation bootstrap (public script, private checkout):
+Windows workstation bootstrap:
 
 ```powershell
 irm https://uefnmcp.com/install.ps1 | iex
 ```
 
-Requires Node 18+, GitHub access to this private repo (`gh auth login`), and
-UEFN for editor channels. Default checkout: `%LOCALAPPDATA%\uefn-mcp`.
+Requires Node 18+, Git, and UEFN for editor channels. The default repository is
+public. Default checkout is `%LOCALAPPDATA%\uefn-mcp`.
 
 **Publish / extend the client product:** this package is not npm-published.
 Ship by merging to `main`. Hosted workers auto-deploy from VerseIsland
