@@ -29,13 +29,14 @@ export async function withEditorCapabilityLock(endpoint, operation) {
 }
 
 /**
- * unreal-mcp 6 answers list_toolsets with text lines "- Name: description"
- * (a description can run onto the next lines) instead of JSON.
+ * unreal-mcp 6 answers list_toolsets with text lines "- Module.Toolset: description"
+ * instead of JSON. A description can run onto the next lines and hold its own
+ * bullets ("- Graph: ..."); a toolset name always has a dot, so those stay text.
  */
 export function parseToolsetListText(text) {
   const toolsets = [];
   for (const line of String(text).split(/\r?\n/)) {
-    const m = /^- ([A-Za-z0-9_.]+):\s?(.*)$/.exec(line);
+    const m = /^- ([A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)+):\s?(.*)$/.exec(line);
     if (m) toolsets.push({ name: m[1], description: m[2] });
     else if (toolsets.length && line.trim()) toolsets[toolsets.length - 1].description += `\n${line}`;
   }
@@ -94,7 +95,7 @@ export async function discoverEditorCapabilities(
 ) {
   if (!['uefn', 'unreal'].includes(engine)) throw new Error('engine must be uefn or unreal');
   if (typeof query !== 'string' || query.length > 256) throw new Error('query must be at most 256 characters');
-  if (!Number.isInteger(maxToolsets) || maxToolsets < 1 || maxToolsets > 64) throw new Error('maxToolsets must be 1..64');
+  if (!Number.isInteger(maxToolsets) || maxToolsets < 1 || maxToolsets > 256) throw new Error('maxToolsets must be 1..256');
   if (url) assertLoopbackEpicMcpUrl(url);
   const client = clientFactory ? clientFactory({ engine, url, timeoutMs: 15_000 })
     : new (engine === 'uefn' ? EpicMcpClient : UnrealMcpClient)({ url, timeoutMs: 15_000 });

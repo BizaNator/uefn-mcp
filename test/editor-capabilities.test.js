@@ -71,9 +71,9 @@ test('discovery never invents toolsets from workflow names and rejects remote ta
 
 test('unreal-mcp 6 discovery: text toolset list and describe_toolsets', async () => {
   const { describeEditorToolset, editorDescribeTool, editorDiscoveryPayload, parseToolsetListText } = await import('../src/editor-capabilities.js');
-  const listed = parseToolsetListText('- EditorToolset.LevelToolset: Level tools,\nincluding actors.\n- ValkyrieFortniteToolset.SessionToolset: Sessions');
+  const listed = parseToolsetListText('- EditorToolset.LevelToolset: Level tools,\nincluding actors.\n- Graph: a bullet inside the description\n- ValkyrieFortniteToolset.SessionToolset: Sessions');
   assert.deepEqual(listed.toolsets.map(s => s.name), ['EditorToolset.LevelToolset', 'ValkyrieFortniteToolset.SessionToolset']);
-  assert.match(listed.toolsets[0].description, /including actors/);
+  assert.match(listed.toolsets[0].description, /including actors[\s\S]*- Graph: a bullet/);
   assert.deepEqual(editorDiscoveryPayload({ content: [{ type: 'text', text: '- A.B: one' }] }), { toolsets: [{ name: 'A.B', description: 'one' }] });
   assert.equal(editorDescribeTool([{ name: 'call_tool' }, { name: 'describe_toolsets' }]), 'describe_toolsets');
   assert.equal(editorDescribeTool([{ name: 'describe_toolset' }]), 'describe_toolset');

@@ -55,7 +55,7 @@ export async function startEditorRelay(args = {}, deps = {}) {
     const engine = args.engine || 'uefn';
     if (!['uefn','unreal'].includes(engine)) throw new Error('invalid_editor_engine');
     const client = deps.client || new (engine === 'uefn' ? EpicMcpClient : UnrealMcpClient)({ url: args.url, timeoutMs: 120000 });
-    const discovery = await (deps.discover || discoverEditorCapabilities)({ engine, url: client.url, refresh: true, maxToolsets: 64 }, { clientFactory: () => client });
+    const discovery = await (deps.discover || discoverEditorCapabilities)({ engine, url: client.url, refresh: true, maxToolsets: 256 }, { clientFactory: () => client });
     const nativeCatalog = relayCatalog(discovery);
     const catalog = [...nativeCatalog, ...clientToolsForEngine(remoteClientCatalog.tools, engine).map(tool => ({ toolset: 'UEFNMCP.Client', tool: tool.name, inputSchema: tool.inputSchema }))];
     const machine_id = args.machine_id || hostname();
