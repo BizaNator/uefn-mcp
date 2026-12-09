@@ -26,9 +26,9 @@
 // UEFN_EPIC_TEAM_NAME override it, for example so a Perforce crew whose seats
 // each own a copy can share one label. The team is an organizing rule, not a
 // permission: the hosted side files a new project into a Studio this account
-// is owner or editor of that links the team, or creates one named after the
-// team on the first report when no other Studio links it. A team never adds
-// this account to someone else's Studio; that takes an invite.
+// owns or edits that groups the team, else adds the team as a group to the
+// account's default (or only) Studio, else makes a Studio for the account.
+// A team never adds this account to anyone's Studio; that takes an invite.
 
 import { closeSync, existsSync, openSync, readFileSync, readSync, readdirSync, statSync } from 'fs';
 import { basename, extname, join, resolve } from 'path';

@@ -637,7 +637,7 @@ npm run smoke:offline       # syntax + tool registration only
 | `UEFN_PROJECT_PATH` | | Island folder that contains the `.uefnproject` |
 | `UEFN_CONTENT_ROOT` | `<island>/Content` | Epic-enforced authored / import root — never the island root |
 | `UEFN_PROJECT_NAME` | | Assets digest project key (island folder basename) |
-| `UEFN_EPIC_TEAM` / `UEFN_EPIC_TEAM_NAME` | read from the editor log (`in team [...]`) | UEFN team sent with the project identity, for example for a Perforce crew whose seats each own a copy. New projects of the team file into your Studio for that team (created on the first report when no other Studio links it). Agents that are not in a UEFN team set one shared name on every seat so their projects land in one Studio. It never joins you to someone else's Studio. |
+| `UEFN_EPIC_TEAM` / `UEFN_EPIC_TEAM_NAME` | read from the editor log (`in team [...]`) | UEFN team sent with the project identity, for example for a Perforce crew whose seats each own a copy. The team is a group inside your own Studio: new projects of the team file into the Studio you own or edit that groups it, else the team is added to your default (or only) Studio, else a Studio is made for you. Agents that are not in a UEFN team set one shared name on every seat so their projects land together. A team name never adds you to anyone's Studio; only an invite does. |
 | `VERSE_WORKFLOW_HOST` / `PORT` | `127.0.0.1` / `1962` | Verse Workflow Server |
 | `UEFN_RELAY_HOST` / `PORT` | `127.0.0.1` / `8765` | In-editor Python relay |
 | `CU_BRIDGE_HOST` / `PORT` | `127.0.0.1` / `8766` | Computer-Use bridge |
