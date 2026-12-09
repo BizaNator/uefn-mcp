@@ -9,6 +9,7 @@ import { z } from 'zod';
 import { LocalVisualJudge, refuseBackendListing, validateAnswer, parseJudgeJson, localJudgeConfig, playtestJudge, judgeMode } from '../src/playtest-local-judge.js';
 import { reviewScene, runPlaytest, playtestStatus } from '../src/playtest-runner.js';
 import { registerPlaytestClientTools } from '../src/playtest-tools.js';
+import { runWithCaller } from '../src/request-context.js';
 
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAARgAAAEYAQAAAACv9dQhAAAATklEQVR42u3ZoQ3AMAADwU8X6f47RkpJigqKI52pD5l6rH5zxTAMwzAMwzBMVWtnfpr7rWzIMAzDMAzDMAzDMMzpZvgQGYZhGIZhGKaqB4heFTaRz7VhAAAAAElFTkSuQmCC', 'base64');
 const frame = () => ({ image: png, mimeType: 'image/png', out: { ok: true, source: 'fortnite', captured_at: new Date().toISOString(), width: 280, height: 280, sha256: createHash('sha256').update(png).digest('hex'), shot: `shot-${randomUUID()}`, window: { hwnd: '42', pid: 99, process_started: 'fixture-start' } } });
@@ -476,18 +477,25 @@ test('benchmark: slow judgment with a CHANGED recaptured frame stops before inpu
   const h = benchHarness(benchAnswers({ done: 0.01 }), { judgeDelayMs: 3100, recaptureImage: Buffer.concat([png, Buffer.from([1])]) });
   const st = await runPlaytest(BENCH_ARGS, h.deps); const done = await completedSlow(st.run_id);
   assert.equal(done.reason, 'input_recapture_image_changed'); assert.equal(done.inputs, 0); assert.equal(h.inputs.length, 0);
+  const t = done.step_timings.at(-1);
+  assert.equal(t.phase, 'pre_press'); assert.equal(t.reason, 'input_recapture_image_changed'); assert.equal(t.input_ms, 0);
+  for (const k of ['model_decision_ms', 'pre_press_ms', 'recapture_ms']) assert.equal(Number.isFinite(t[k]), true, k);
+  assert.equal(t.model_decision_ms >= 3000, true);
 });
 
 test('benchmark: local judge timeout stops before input', async () => {
   const h = benchHarness(benchAnswers()); h.deps.localJudge.review = async () => { throw new Error('local_judge_unreachable'); };
   const st = await runPlaytest(BENCH_ARGS, h.deps); const done = await completedSlow(st.run_id);
   assert.equal(done.outcome, 'ERROR'); assert.equal(done.inputs, 0); assert.equal(h.inputs.length, 0);
+  assert.deepEqual(Object.keys(done.step_timings[0]).sort(), ['model_decision_ms', 'phase', 'reason', 'step']);
+  assert.equal(done.step_timings[0].phase, 'model'); assert.match(done.step_timings[0].reason, /local_judge_unreachable/);
 });
 
 test('benchmark: invalid local answer goes to CONTROLLER_REVIEW with no input', async () => {
   const h = benchHarness(payload => ({ status: 'review', reason: 'local_answers_invalid', answers: null, invalid: [{ id: 'lane', reason: 'out_of_range' }], checks_run: Object.keys(payload.questions), checks_unsupported: [] }));
   const st = await runPlaytest(BENCH_ARGS, h.deps); const done = await completedSlow(st.run_id);
   assert.equal(done.outcome, 'CONTROLLER_REVIEW'); assert.match(done.reason, /lane=out_of_range/); assert.equal(h.inputs.length, 0);
+  assert.equal(done.step_timings[0].phase, 'validation'); assert.equal(Number.isFinite(done.step_timings[0].model_decision_ms), true);
 });
 
 test("benchmark: a 'stop' choice ends the run before any input", async () => {
@@ -495,4 +503,54 @@ test("benchmark: a 'stop' choice ends the run before any input", async () => {
   const st = await runPlaytest(BENCH_ARGS, h.deps); const done = await completedSlow(st.run_id);
   assert.equal(done.outcome, 'STOPPED'); assert.equal(done.reason, 'benchmark_stop'); assert.equal(done.inputs, 0); assert.equal(h.inputs.length, 0);
   assert.equal(done.step_timings[0].action, 'stop');
+});
+
+test('benchmark scope: LAN caller, editor relay and non-Fortnite source are refused before probe, capture or run create', async () => {
+  for (const [label, run] of [
+    ['LAN caller', (h) => runWithCaller({ uid: 'lan-member', token: 'inert' }, () => runPlaytest(BENCH_ARGS, h.deps))],
+    ['editor relay', (h) => runPlaytest(BENCH_ARGS, { ...h.deps, editorBinding: { pid: 99, project_dir: 'C:/P' } })],
+    ['uefn source', (h) => runPlaytest({ ...BENCH_ARGS, source: 'uefn' }, h.deps)],
+    ['stream source', (h) => runPlaytest({ ...BENCH_ARGS, source: 'usb-card' }, h.deps)],
+  ]) {
+    const h = benchHarness(benchAnswers()); let probes = 0;
+    h.deps.localJudge.assertLocalModel = async () => { probes++; };
+    await assert.rejects(run(h), /local_control_benchmark_(requires_local_stdio|not_on_editor_relay|requires_fortnite_source)/, label);
+    assert.equal(probes, 0, label); assert.equal(h.captures(), 0, label); assert.equal(h.calls.filter(c => c.name === 'playtest_run_create').length, 0, label);
+  }
+});
+
+test("stop action is benchmark-only: a hosted control scenario using 'stop' is refused before run create", async () => {
+  const calls = [];
+  const hosted = { call: async (name) => { calls.push(name); return { run: { run_id: `fixture-${randomUUID()}`, lifecycle: 'queued', revision: 0 } }; }, upload: async () => ({}) };
+  await assert.rejects(runPlaytest(BENCH_ARGS, { env: {}, hosted, evidence: { resolve: () => null }, capture: async () => geo(png), bridge: async () => ({ capabilities: { window_input: true } }) }), /stop_action_is_benchmark_only/);
+  assert.equal(calls.includes('playtest_run_create'), false);
+});
+
+test('benchmark integration: REAL LocalVisualJudge over a pinned loopback vLLM-style fixture drives one bounded action', async () => {
+  const seen = [];
+  const server = createServer((req, res) => {
+    let body = ''; req.on('data', c => { body += c; }); req.on('end', () => {
+      seen.push({ method: req.method, url: req.url, body });
+      res.writeHead(200, { 'content-type': 'application/json' });
+      if (req.url.endsWith('/models')) return res.end(JSON.stringify({ object: 'list', data: [DIRECT_CARD] }));
+      const ids = [...body.matchAll(/- \\"([a-z_]+)\\" \(yes\/no\)/g)].map(m => m[1]);
+      const answers = Object.fromEntries(ids.map(id => [id, { p_yes: id.startsWith('runner_') ? 0.01 : id === 'done' ? 0.02 : 0.97 }]));
+      res.end(JSON.stringify({ model: 'qwen3.8-27b', choices: [{ message: { content: JSON.stringify({ answers }) } }] }));
+    });
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  const url = `http://127.0.0.1:${server.address().port}/v1`;
+  try {
+    const h = benchHarness(benchAnswers()); delete h.deps.localJudge;
+    h.deps.env = { ...BENCH_ENV, UEFN_PLAYTEST_LOCAL_JUDGE_URL: url, UEFN_PLAYTEST_LOCAL_JUDGE_PINNED_URL: url };
+    const st = await runPlaytest(BENCH_ARGS, h.deps); const done = await completedSlow(st.run_id);
+    assert.equal(done.outcome, 'OBSERVED', done.reason); assert.equal(done.inputs, 1); assert.equal(h.inputs.length, 1);
+    assert.deepEqual(h.inputs[0].action, { type: 'hold', key: 'w', ms: 800 });
+    const chats = seen.filter(r => r.url.endsWith('/chat/completions'));
+    assert.equal(chats.length, 2, 'one inference per judged frame (go, after)');
+    assert.equal(chats.every(r => r.body.includes(png.toString('base64'))), true, 'each chat carries the frame');
+    assert.equal(seen.filter(r => r.url.endsWith('/models')).length >= 3, true, 'run-start probe plus per-frame probes');
+    assert.equal(seen.every(r => r.url.startsWith('/v1/')), true);
+    assert.equal(Number.isFinite(done.step_timings[0].probe_ms) && Number.isFinite(done.step_timings[0].model_request_ms), true);
+  } finally { await new Promise(r => server.close(r)); }
 });

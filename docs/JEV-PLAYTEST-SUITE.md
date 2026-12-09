@@ -276,7 +276,14 @@ Local mode stays advisory by default: `control` is refused while
 `UEFN_PLAYTEST_JUDGE=local`. For an operator-run character-control
 benchmark only, setting `UEFN_PLAYTEST_LOCAL_CONTROL_BENCHMARK=1` in the
 client environment lets validated local answers drive a `control`
-scenario. All of these still apply:
+scenario. The benchmark is a local-operator path only. Before any route probe,
+capture or run record, it requires:
+
+- a local stdio caller (LAN/HTTP callers are refused);
+- no editor-relay binding;
+- `source:"fortnite"`.
+
+All of these still apply:
 
 - the operator pin (`UEFN_PLAYTEST_LOCAL_JUDGE_PINNED_URL` must match the
   judge URL) and the per-run reachability probe, before capture and run
@@ -290,13 +297,19 @@ scenario. All of these still apply:
 - a finite movement list: scenario actions are limited to `hold`/`key` on
   `w a s d space`, `wait`, and `stop`. Any other action is refused before
   run creation. A `stop` choice ends the run as STOPPED/`benchmark_stop`
-  before any input;
+  before any input. `stop` is benchmark-only: a hosted or advisory scenario
+  containing it is refused before run creation;
 - PASS still needs its deterministic witness. Media stays local;
   `calibrated:false`, and run metadata and events carry `judge:"local"` and
   `benchmark:true` (`judge_advisory:false`);
-- per-step timings in the input events and in `playtest_status.step_timings`:
-  `model_decision_ms`, `pre_press_ms` (freshness, identity and recapture
-  checks), `recapture_ms` and `input_ms`.
+- per-step timings in the input events and in `playtest_status.step_timings`,
+  including refused and timed-out steps (with `phase` and `reason` for the
+  phase reached). The phases are disjoint:
+  - `model_decision_ms`: the whole judge call. Within it, `probe_ms` is the
+    route probe and `model_request_ms` the inference;
+  - `pre_press_ms`: freshness and identity checks, excluding `recapture_ms`;
+  - `recapture_ms`: the single exact-frame recapture;
+  - `input_ms`: bridge dispatch.
 
 An unavailable or mismatched route, an invalid choice, a judge timeout or a
 changed frame stops before input. Transport is the existing pinned
