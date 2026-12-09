@@ -35,6 +35,11 @@ Talk keys stay with the existing screen-control tools.
 
 This client cannot detect a live public party voice channel. Use a private edit session.
 
+To record both ends of a voice test, call `start_recording` with `voice_device`
+set to the cable's capture name. What the game heard is then on track
+`voice_in` and what the game played is on track `game`. See
+[the recorder contract](RECORDER.md).
+
 ## Install the cable when it is missing
 
 `install_virtual_audio_cable` is in the `playtest` toolset on the local Windows

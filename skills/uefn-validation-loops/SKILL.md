@@ -9,6 +9,6 @@ description: Use after any change to UI animation, Input Action bindings, visual
 
 Call `list_skills` / `get_skill('uefn-validation-loops')`. The report and its cards are `get_skill('uefn-reports')`. Run and evidence mechanics are `get_skill('uefn-playtesting')`. Voice in and out is `get_skill('uefn-voice-loop-test')`. Do not invent parallel flows.
 
-**CLIENT tools:** `enable_toolset('playtest')` for `playtest`, `capture_playtest_frame`, `review_scene`, `record_playtest_clip`, `check_clip`, and `upload_playtest_evidence`. `get_viewport_camera` and `set_viewport_camera` keep a before and an after on the same camera. `get_log_tail` reads the `VAL` marker lines.
+**CLIENT tools:** `enable_toolset('playtest')` for `playtest`, `capture_playtest_frame`, `review_scene`, `record_playtest_clip` (picture only), `start_recording` and `stop_recording` (a take with sound), `check_clip`, and `upload_playtest_evidence`. `get_viewport_camera` and `set_viewport_camera` keep a before and an after on the same camera. `get_log_tail` reads the `VAL` marker lines.
 
 A status is set by a log witness or by the person on a card. A picture alone is never a pass. A loop that cannot run is recorded as `NOT_WITNESSED` with the reason.

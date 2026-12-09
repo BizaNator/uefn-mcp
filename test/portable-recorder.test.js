@@ -1,0 +1,626 @@
+import assert from 'node:assert/strict';
+import { mkdir, mkdtemp, readFile, rm, stat, truncate, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import test from 'node:test';
+import { ObsRequestError } from '../src/obs-websocket.js';
+import {
+  COLLECTION, FRAMES, INPUTS, installRecorder, LAUNCH_ARGS, OBS_VERSION, OBS_ZIP_BYTES, OBS_ZIP_SHA256, OBS_ZIP_URL,
+  obsInfoVersion, parseWindowValue, pickDeviceItem, pickWindowItem, PROFILE, recorderConfigFiles, recorderInstalled,
+  recorderPaths, recordingStatus, resolveKind, SCENE, startRecording, stopRecording, takeAudio, TRACK_MASK, UPLOAD_LIMIT_BYTES,
+  writeRecorderConfig,
+} from '../src/portable-recorder.js';
+import { createUeFnMcpServer } from '../src/server.js';
+
+const FORTNITE = 'FortniteClient-Win64-Shipping.exe';
+const UEFN = 'UnrealEditorFortnite-Win64-Shipping.exe';
+const CABLE = 'CABLE Output (VB-Audio Virtual Cable)';
+const windowItems = [
+  { itemName: `[${FORTNITE}]: Fortnite  `, itemValue: `Fortnite  :UnrealWindow:${FORTNITE}`, itemEnabled: true },
+  { itemName: '[obs64.exe]: OBS', itemValue: 'OBS 33.0.3 - Profile#3A Mine:Qt691QWindowIcon:obs64.exe', itemEnabled: true },
+];
+const deviceItems = [
+  { itemName: 'Default', itemValue: 'default' },
+  { itemName: 'Microphone (USB Audio Device)', itemValue: '{0.0.1.00000000}.{mic}' },
+  { itemName: CABLE, itemValue: '{0.0.1.00000000}.{cable}' },
+];
+
+async function folder(t) {
+  const dir = await mkdtemp(join(tmpdir(), 'uefn-recorder-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+async function installed(paths) {
+  await mkdir(dirname(paths.exe), { recursive: true });
+  await writeFile(paths.exe, 'exe');
+  await writeFile(paths.marker, JSON.stringify({ version: OBS_VERSION, sha256: OBS_ZIP_SHA256 }));
+}
+
+/** A stand-in for the recorder's control connection that keeps the state the tools read back. */
+function fakeObs(options = {}) {
+  const calls = [];
+  const state = {
+    inputs: new Map(options.inputs || []),
+    scenes: [],
+    recording: Boolean(options.recording),
+    sceneItem: null,
+    ...options.state,
+  };
+  const handlers = {
+    GetInputKindList: () => ({ inputKinds: options.kinds || ['window_capture', 'wasapi_process_output_capture', 'wasapi_input_capture', 'color_source_v3'] }),
+    GetProfileList: () => ({ currentProfileName: PROFILE, profiles: [PROFILE] }),
+    GetSceneCollectionList: () => ({ currentSceneCollectionName: COLLECTION, sceneCollections: [COLLECTION] }),
+    GetSceneList: () => ({ scenes: state.scenes.map(sceneName => ({ sceneName })) }),
+    CreateScene: ({ sceneName }) => { state.scenes.push(sceneName); return {}; },
+    GetInputList: () => ({ inputs: [...state.inputs].map(([inputName, kind]) => ({ inputName, inputKind: kind, unversionedInputKind: kind })) }),
+    CreateInput: ({ inputName, inputKind }) => { state.inputs.set(inputName, inputKind); return { sceneItemId: 7 }; },
+    RemoveInput: ({ inputName }) => { state.inputs.delete(inputName); return {}; },
+    GetInputPropertiesListPropertyItems: ({ propertyName }) => ({
+      propertyItems: propertyName === 'window' ? (options.windowItems ?? windowItems) : (options.deviceItems ?? deviceItems),
+    }),
+    GetSceneItemId: ({ sourceName }) => {
+      if (state.sceneItem === null) throw new ObsRequestError('GetSceneItemId', { code: 600, comment: `no item for ${sourceName}` });
+      return { sceneItemId: state.sceneItem };
+    },
+    CreateSceneItem: () => { state.sceneItem = 3; return { sceneItemId: 3 }; },
+    GetSceneItemTransform: () => ({ sceneItemTransform: options.transform || { sourceWidth: 2560, sourceHeight: 1440 } }),
+    GetSpecialInputs: () => options.special || { desktop1: null, desktop2: null, mic1: null, mic2: null, mic3: null, mic4: null },
+    GetStats: () => ({ availableDiskSpace: options.freeMb ?? 80_000 }),
+    StartRecord: () => { if (options.startFails !== true) state.recording = true; return {}; },
+    GetRecordStatus: () => ({ outputActive: state.recording, outputDuration: state.recording ? 1500 : 0, outputBytes: state.recording ? 4096 : 0 }),
+    StopRecord: () => { state.recording = false; return { outputPath: options.outputPath }; },
+    GetVersion: () => ({ obsVersion: OBS_VERSION, obsWebSocketVersion: '5.6.3' }),
+  };
+  const obs = {
+    calls,
+    state,
+    closed: 0,
+    async call(requestType, requestData = {}) {
+      calls.push([requestType, requestData]);
+      return handlers[requestType] ? handlers[requestType](requestData) : {};
+    },
+    close() { obs.closed++; },
+  };
+  return obs;
+}
+
+const named = (obs, type) => obs.calls.filter(([requestType]) => requestType === type).map(([, data]) => data);
+
+/** A Windows host with one private recorder that starts when spawned and stops when closed. */
+function fakeHost(paths, obs, overrides = {}) {
+  const log = { spawns: [], kills: [], connects: [], remuxes: [] };
+  let running = Boolean(overrides.running);
+  let clock = 1_800_000_000_000;
+  const host = {
+    platform: 'win32',
+    arch: 'x64',
+    env: {},
+    spawnDetached(exe, args, cwd) { log.spawns.push({ exe, args, cwd }); running = true; return 4242; },
+    async processPath(pid) { return running && pid === 4242 ? paths.exe : null; },
+    async kill(pid, force) { log.kills.push([pid, force]); running = false; },
+    async freePort() { return 45_678; },
+    async connect({ port, password }) {
+      log.connects.push({ port, password });
+      if (!running) throw Object.assign(new Error('refused'), { code: 'connect_failed' });
+      return obs;
+    },
+    async remux(source, target, order) { log.remuxes.push({ source, target, order }); await writeFile(target, 'mp4 copy'); },
+    async sleep() {},
+    now: () => (clock += 250),
+    ...overrides.host,
+  };
+  return { host, log, isRunning: () => running };
+}
+
+test('everything the recorder owns sits under one folder', () => {
+  const paths = recorderPaths({ LOCALAPPDATA: join('C:', 'Users', 'someone', 'AppData', 'Local') }, 'ignored');
+  assert.equal(paths.root, join('C:', 'Users', 'someone', 'AppData', 'Local', 'uefn-mcp', 'recorder'));
+  for (const key of ['app', 'bin', 'exe', 'marker', 'config', 'takes', 'state']) assert.ok(paths[key].startsWith(paths.root), key);
+  assert.equal(paths.exe, join(paths.root, `obs-${OBS_VERSION}`, 'bin', '64bit', 'obs64.exe'));
+  assert.equal(paths.config, join(paths.root, `obs-${OBS_VERSION}`, 'config', 'obs-studio'));
+  assert.equal(recorderPaths({ UEFN_RECORDER_DIR: join('D:', 'rec'), LOCALAPPDATA: 'x' }).root, join('D:', 'rec'));
+});
+
+test('the pinned release is one official download with a full checksum', () => {
+  assert.equal(OBS_ZIP_URL, `https://github.com/obsproject/obs-studio/releases/download/${OBS_VERSION}/OBS-Studio-${OBS_VERSION}-Windows-x64.zip`);
+  assert.match(OBS_ZIP_SHA256, /^[0-9a-f]{64}$/);
+  assert.ok(OBS_ZIP_BYTES > 100 * 1024 * 1024);
+});
+
+test('the recorder starts private, hidden, and on its own profile', () => {
+  for (const flag of ['--portable', '--multi', '--minimize-to-tray', '--disable-updater', '--disable-missing-files-check']) assert.ok(LAUNCH_ARGS.includes(flag), flag);
+  assert.equal(LAUNCH_ARGS[LAUNCH_ARGS.indexOf('--profile') + 1], PROFILE);
+  assert.equal(LAUNCH_ARGS[LAUNCH_ARGS.indexOf('--collection') + 1], COLLECTION);
+  assert.ok(!LAUNCH_ARGS.includes('--startrecording'));
+  assert.equal(obsInfoVersion('33.0.3'), '36283883913216');
+});
+
+test('the seeded settings skip the wizard, turn the control server on, and fix three tracks', () => {
+  const files = recorderConfigFiles({ port: 45678, password: 'secret-value', takesDir: 'C:\\Users\\someone\\takes', frame: 'portrait', fps: 60 });
+  const byPath = Object.fromEntries(files.map(file => [file.path, file]));
+  for (const file of files) assert.ok(!file.path.includes('..') && !file.path.startsWith('/'), file.path);
+  assert.equal(byPath['global.ini'].when, 'missing');
+  assert.equal(byPath['user.ini'].when, 'missing');
+  assert.match(byPath['global.ini'].text, /EnableAutoUpdates=false/);
+  assert.match(byPath['user.ini'].text, /FirstRun=true/);
+  assert.match(byPath['user.ini'].text, /ConfirmOnExit=false/);
+  assert.match(byPath['user.ini'].text, new RegExp(`Profile=${PROFILE}\\nProfileDir=${PROFILE}\\nSceneCollection=${COLLECTION}`));
+  const basic = byPath[`basic/profiles/${PROFILE}/basic.ini`];
+  assert.equal(basic.when, 'always');
+  assert.match(basic.text, /Mode=Advanced/);
+  assert.match(basic.text, /RecFormat2=mkv/);
+  assert.match(basic.text, new RegExp(`RecTracks=${TRACK_MASK}\\n`));
+  assert.match(basic.text, /RecFilePath=C:\/Users\/someone\/takes\n/);
+  assert.match(basic.text, /Track1Name=game\nTrack2Name=voice_in\nTrack3Name=mix/);
+  assert.match(basic.text, /BaseCX=1080\nBaseCY=1920\nOutputCX=1080\nOutputCY=1920\nFPSType=0\nFPSCommon=60/);
+  assert.deepEqual(JSON.parse(byPath['plugin_config/obs-websocket/config.json'].text), {
+    alerts_enabled: false, auth_required: true, first_load: false, server_enabled: true, server_password: 'secret-value', server_port: 45678,
+  });
+  assert.throws(() => recorderConfigFiles({ port: 1, password: 'x', takesDir: 'C:/t', frame: '4k' }));
+  assert.equal(FRAMES['720p'].outputHeight, 720);
+});
+
+test('first-run files are written once and the control settings every start', async (t) => {
+  const dir = await folder(t);
+  await writeRecorderConfig(dir, recorderConfigFiles({ port: 1111, password: 'one', takesDir: dir }));
+  await writeFile(join(dir, 'user.ini'), 'kept');
+  await writeRecorderConfig(dir, recorderConfigFiles({ port: 2222, password: 'two', takesDir: dir }));
+  assert.equal(await readFile(join(dir, 'user.ini'), 'utf8'), 'kept');
+  assert.equal(JSON.parse(await readFile(join(dir, 'plugin_config', 'obs-websocket', 'config.json'), 'utf8')).server_password, 'two');
+});
+
+test('a capture window value is read back with its escapes', () => {
+  assert.deepEqual(parseWindowValue('Level#3A One #2242:UnrealWindow:App.exe'), { title: 'Level: One #42', class: 'UnrealWindow', exe: 'App.exe' });
+  assert.equal(parseWindowValue('only:two'), null);
+  assert.equal(parseWindowValue(undefined), null);
+});
+
+test('the window is chosen by executable, main Unreal window first', () => {
+  const items = [
+    { itemValue: `Output Log:SplashScreenClass:${UEFN}`, itemEnabled: true },
+    { itemValue: `Widget Reflector:UnrealWindow:${UEFN}`, itemEnabled: true },
+    { itemValue: `MyIsland - Unreal Editor for Fortnite:UnrealWindow:${UEFN}`, itemEnabled: true },
+    { itemValue: `Fortnite  :UnrealWindow:${FORTNITE}`, itemEnabled: true },
+    { itemValue: `Hidden:UnrealWindow:${FORTNITE}`, itemEnabled: false },
+    { itemValue: 42 },
+  ];
+  assert.deepEqual(pickWindowItem(items, { exe: UEFN }), { value: items[2].itemValue, title: 'MyIsland - Unreal Editor for Fortnite', candidates: 3 });
+  assert.equal(pickWindowItem(items, { exe: UEFN.toUpperCase(), titleHint: 'reflector' }).title, 'Widget Reflector');
+  assert.equal(pickWindowItem(items, { exe: FORTNITE }).candidates, 1);
+  assert.equal(pickWindowItem(items, { exe: 'obs64.exe' }), null);
+  assert.equal(pickWindowItem(items, { exe: FORTNITE, titleHint: 'nothing like this' }), null);
+  assert.equal(pickWindowItem(null, { exe: FORTNITE }), null);
+});
+
+test('a voice device is matched by name and never guessed', () => {
+  assert.deepEqual(pickDeviceItem(deviceItems, CABLE), { value: '{0.0.1.00000000}.{cable}', name: CABLE });
+  assert.equal(pickDeviceItem(deviceItems, CABLE.toLowerCase()).name, CABLE);
+  // Some Windows device lists cut a name at 31 characters.
+  assert.equal(pickDeviceItem(deviceItems, CABLE.slice(0, 31)).name, CABLE);
+  assert.equal(pickDeviceItem(deviceItems, 'CABLE'), null);
+  assert.equal(pickDeviceItem(deviceItems, ''), null);
+  const twins = [{ itemName: 'CABLE Output (VB-Audio Virtual Cable A)', itemValue: 'a' }, { itemName: 'CABLE Output (VB-Audio Virtual Cable B)', itemValue: 'b' }];
+  assert.equal(pickDeviceItem(twins, 'CABLE Output (VB-Audio Virtual '), null);
+});
+
+test('every take file names its audio streams and the clip check that fits', () => {
+  assert.deepEqual(takeAudio(true, false), {
+    streams: [{ stream: 0, name: 'game' }, { stream: 1, name: 'voice_in' }, { stream: 2, name: 'mix' }],
+    check: { finalMixTrack: 2, stems: [{ track: 0, name: 'game' }, { track: 1, name: 'voice_in' }] },
+  });
+  assert.deepEqual(takeAudio(false, true), {
+    streams: [{ stream: 0, name: 'mix' }, { stream: 1, name: 'game' }, { stream: 2, name: 'voice_in', silent_by_design: true }],
+    check: { finalMixTrack: 0, stems: [{ track: 1, name: 'game' }] },
+  });
+});
+
+test('a source kind resolves to the newest version this OBS has', () => {
+  assert.equal(resolveKind(['color_source_v2', 'color_source_v3', 'window_capture'], 'color_source'), 'color_source_v3');
+  assert.equal(resolveKind(['window_capture'], 'window_capture'), 'window_capture');
+  assert.equal(resolveKind(['window_capture_extra'], 'window_capture'), null);
+  assert.equal(resolveKind(undefined, 'window_capture'), null);
+});
+
+test('install is refused off Windows x64 and on a network folder', async () => {
+  assert.equal((await installRecorder({}, { host: { platform: 'linux' } })).code, 'unsupported_platform');
+  assert.equal((await installRecorder({}, { host: { platform: 'win32', arch: 'arm64' } })).code, 'unsupported_architecture');
+  const share = { ...recorderPaths({ UEFN_RECORDER_DIR: join(tmpdir(), 'x') }), root: '\\\\server\\share\\recorder' };
+  assert.equal((await installRecorder({}, { host: { platform: 'win32', arch: 'x64' }, paths: share })).code, 'network_folder');
+});
+
+test('a dry run names the download and fetches nothing', async (t) => {
+  const paths = recorderPaths({ UEFN_RECORDER_DIR: await folder(t) });
+  let downloads = 0;
+  const result = await installRecorder({ dry_run: true }, { paths, host: { platform: 'win32', arch: 'x64', download: async () => { downloads++; } } });
+  assert.deepEqual(result, {
+    ok: true, installed: false, dry_run: true, version: OBS_VERSION, url: OBS_ZIP_URL, sha256: OBS_ZIP_SHA256,
+    download_bytes: OBS_ZIP_BYTES, folder: paths.app, elevation: 'none',
+  });
+  assert.equal(downloads, 0);
+  assert.equal((await installRecorder({ zip_path: 'relative.zip' }, { paths, host: { platform: 'win32', arch: 'x64' } })).code, 'invalid_zip_path');
+});
+
+function installHost(overrides = {}) {
+  const log = { downloads: [], expands: [] };
+  return {
+    log,
+    host: {
+      platform: 'win32',
+      arch: 'x64',
+      async download(url, zipPath, { onProgress } = {}) {
+        log.downloads.push(url);
+        await writeFile(zipPath, 'zip');
+        onProgress?.(OBS_ZIP_BYTES);
+        return { bytes: OBS_ZIP_BYTES, sha256: OBS_ZIP_SHA256 };
+      },
+      async expand(zipPath, dir) {
+        log.expands.push(zipPath);
+        await mkdir(join(dir, 'bin', '64bit'), { recursive: true });
+        await writeFile(join(dir, 'bin', '64bit', 'obs64.exe'), 'exe');
+      },
+      async sleep() { return new Promise(() => {}); },
+      now: () => 1_800_000_000_000,
+      ...overrides,
+    },
+  };
+}
+
+test('a verified download is unpacked, marked, and found again', async (t) => {
+  const root = await folder(t);
+  const paths = recorderPaths({ UEFN_RECORDER_DIR: root });
+  const { host, log } = installHost();
+  const result = await installRecorder({}, { paths, host });
+  assert.deepEqual(result, { ok: true, installed: true, already_present: false, version: OBS_VERSION, folder: paths.app, sha256: OBS_ZIP_SHA256, bytes: OBS_ZIP_BYTES });
+  assert.deepEqual(log.downloads, [OBS_ZIP_URL]);
+  assert.equal(await recorderInstalled(paths), true);
+  assert.equal(JSON.parse(await readFile(paths.marker, 'utf8')).sha256, OBS_ZIP_SHA256);
+  await assert.rejects(stat(join(root, `obs-${OBS_VERSION}.zip.partial`)));
+  await assert.rejects(stat(`${paths.app}.partial`));
+
+  const again = await installRecorder({}, { paths, host });
+  assert.equal(again.already_present, true);
+  assert.equal(log.downloads.length, 1);
+});
+
+test('a zip with another checksum is never unpacked', async (t) => {
+  const root = await folder(t);
+  const paths = recorderPaths({ UEFN_RECORDER_DIR: root });
+  const { host, log } = installHost({
+    async download(_url, zipPath) { await writeFile(zipPath, 'other'); return { bytes: 5, sha256: 'f'.repeat(64) }; },
+  });
+  const result = await installRecorder({}, { paths, host });
+  assert.equal(result.code, 'checksum_mismatch');
+  assert.equal(result.expected_sha256, OBS_ZIP_SHA256);
+  assert.equal(result.actual_sha256, 'f'.repeat(64));
+  assert.deepEqual(log.expands, []);
+  assert.equal(await recorderInstalled(paths), false);
+  await assert.rejects(stat(join(root, `obs-${OBS_VERSION}.zip.partial`)));
+});
+
+test('a failed download and an incomplete unpack are reported and leave nothing installed', async (t) => {
+  const paths = recorderPaths({ UEFN_RECORDER_DIR: await folder(t) });
+  const offline = installHost({ async download() { throw new Error('HTTP 503'); } });
+  const failed = await installRecorder({}, { paths, host: offline.host });
+  assert.equal(failed.code, 'download_failed');
+  assert.equal(failed.url, OBS_ZIP_URL);
+  const empty = installHost({ async expand(_zip, dir) { await mkdir(dir, { recursive: true }); } });
+  assert.equal((await installRecorder({}, { paths, host: empty.host })).code, 'unpack_incomplete');
+  const broken = installHost({ async expand() { throw new Error('tar failed'); } });
+  assert.equal((await installRecorder({}, { paths, host: broken.host })).code, 'unpack_failed');
+  assert.equal(await recorderInstalled(paths), false);
+  await assert.rejects(stat(`${paths.app}.partial`));
+});
+
+test('a zip already on the machine is checked, used, and left where it is', async (t) => {
+  const root = await folder(t);
+  const paths = recorderPaths({ UEFN_RECORDER_DIR: join(root, 'recorder') });
+  const zip = join(root, 'OBS-Studio.zip');
+  await writeFile(zip, 'zip');
+  const { host, log } = installHost({ hashFile: async () => ({ bytes: 3, sha256: OBS_ZIP_SHA256 }) });
+  const result = await installRecorder({ zip_path: zip }, { paths, host });
+  assert.equal(result.installed, true);
+  assert.deepEqual(log.downloads, []);
+  assert.deepEqual(log.expands, [zip]);
+  assert.equal(await readFile(zip, 'utf8'), 'zip');
+
+  const other = recorderPaths({ UEFN_RECORDER_DIR: join(root, 'second') });
+  const wrong = installHost({ hashFile: async () => ({ bytes: 3, sha256: '0'.repeat(64) }) });
+  assert.equal((await installRecorder({ zip_path: zip }, { paths: other, host: wrong.host })).code, 'checksum_mismatch');
+  assert.deepEqual(wrong.log.expands, []);
+});
+
+test('a long download returns progress and the next call follows the same job', async (t) => {
+  const paths = recorderPaths({ UEFN_RECORDER_DIR: await folder(t) });
+  let release;
+  let underWay;
+  const gate = new Promise(resolve => { release = resolve; });
+  const started = new Promise(resolve => { underWay = resolve; });
+  const { host, log } = installHost({
+    async download(url, zipPath, { onProgress } = {}) {
+      log.downloads.push(url);
+      onProgress?.(1_000_000);
+      underWay();
+      await gate;
+      await writeFile(zipPath, 'zip');
+      return { bytes: OBS_ZIP_BYTES, sha256: OBS_ZIP_SHA256 };
+    },
+    // The first call's wait ends while the download is still running.
+    sleep: () => started,
+  });
+  const first = await installRecorder({ wait_seconds: 1 }, { paths, host });
+  assert.deepEqual(first, { ok: true, installed: false, state: 'downloading', bytes_done: 1_000_000, bytes_total: OBS_ZIP_BYTES, note: first.note });
+  const status = await recordingStatus({}, { paths, host });
+  assert.equal(status.install_state, 'downloading');
+  assert.equal(status.installed, false);
+  release();
+  const second = await installRecorder({}, { paths, host: { ...host, sleep: () => new Promise(() => {}) } });
+  assert.equal(second.installed, true);
+  assert.equal(log.downloads.length, 1);
+  assert.equal((await recordingStatus({}, { paths, host })).install_state, undefined);
+});
+
+test('a take is refused until the recorder is installed, and arguments are checked first', async (t) => {
+  const paths = recorderPaths({ UEFN_RECORDER_DIR: await folder(t) });
+  const { host, log } = fakeHost(paths, fakeObs());
+  assert.equal((await startRecording({}, { paths, host: { ...host, platform: 'darwin' } })).code, 'unsupported_platform');
+  assert.equal((await startRecording({ source: 'desktop' }, { paths, host })).code, 'invalid_arguments');
+  assert.equal((await startRecording({ max_minutes: 0 }, { paths, host })).code, 'invalid_arguments');
+  assert.equal((await startRecording({}, { paths, host })).code, 'recorder_not_installed');
+  await installed(paths);
+  assert.equal((await startRecording({ output_dir: 'takes' }, { paths, host })).code, 'invalid_output_dir');
+  assert.equal((await startRecording({ output_dir: '\\\\nas\\takes' }, { paths, host })).code, 'invalid_output_dir');
+  assert.deepEqual(log.spawns, []);
+  assert.deepEqual(await recordingStatus({}, { paths, host }), { ok: true, installed: true, version: OBS_VERSION, folder: paths.app, running: false, recording: false });
+});
+
+test('a take records the game window with game, voice and mix on their own tracks', async (t) => {
+  const root = await folder(t);
+  const paths = recorderPaths({ UEFN_RECORDER_DIR: root });
+  await installed(paths);
+  const obs = fakeObs({ special: { desktop1: 'Desktop Audio', desktop2: null, mic1: 'Mic/Aux', mic2: null } });
+  const { host, log } = fakeHost(paths, obs);
+
+  const result = await startRecording({ voice_device: CABLE.toLowerCase(), frame: '1080p', fps: 60 }, { paths, host });
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.deepEqual(log.spawns, [{ exe: paths.exe, args: [...LAUNCH_ARGS], cwd: paths.bin }]);
+  assert.deepEqual(result.tracks, ['game', 'voice_in', 'mix']);
+  assert.equal(result.voice_device, CABLE);
+  assert.equal(result.window_title, 'Fortnite  ');
+  assert.equal(result.source_width, 2560);
+  assert.deepEqual(result.silenced_global_sources, ['Desktop Audio', 'Mic/Aux']);
+  assert.match(result.film_started_at, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+
+  // The control password lives in the recorder's own settings and nowhere a caller can read it.
+  const password = JSON.parse(await readFile(join(paths.config, 'plugin_config', 'obs-websocket', 'config.json'), 'utf8')).server_password;
+  assert.ok(password.length >= 24);
+  assert.deepEqual(log.connects.at(-1), { port: 45_678, password });
+  const stateText = await readFile(paths.state, 'utf8');
+  assert.ok(!stateText.includes(password));
+  assert.ok(!JSON.stringify(result).includes(password));
+  const state = JSON.parse(stateText);
+  assert.equal(state.pid, 4242);
+  assert.equal(state.port, 45_678);
+  assert.equal(state.take.voice_device, CABLE);
+
+  const created = named(obs, 'CreateInput');
+  assert.deepEqual(created.map(input => [input.inputName, input.inputKind]), [
+    [INPUTS.window, 'window_capture'], [INPUTS.game, 'wasapi_process_output_capture'], [INPUTS.voice, 'wasapi_input_capture'],
+  ]);
+  assert.deepEqual(created[0].inputSettings, { method: 2, cursor: true, client_area: true, priority: 2, capture_audio: false });
+  const settings = named(obs, 'SetInputSettings');
+  assert.deepEqual(settings.map(entry => [entry.inputName, entry.inputSettings]), [
+    [INPUTS.window, { window: windowItems[0].itemValue }], [INPUTS.game, { window: windowItems[0].itemValue }], [INPUTS.voice, { device_id: '{0.0.1.00000000}.{cable}' }],
+  ]);
+  const tracks = Object.fromEntries(named(obs, 'SetInputAudioTracks').map(entry => [entry.inputName,
+    Object.entries(entry.inputAudioTracks).filter(([, on]) => on).map(([track]) => Number(track))]));
+  assert.deepEqual(tracks, { [INPUTS.voice]: [2, 3], [INPUTS.game]: [1, 3], 'Desktop Audio': [], 'Mic/Aux': [] });
+  assert.deepEqual(named(obs, 'SetInputMute').filter(entry => entry.inputMuted).map(entry => entry.inputName), ['Desktop Audio', 'Mic/Aux']);
+  assert.deepEqual(named(obs, 'SetVideoSettings'), [{ ...FRAMES['1080p'], fpsNumerator: 60, fpsDenominator: 1 }]);
+  assert.equal(named(obs, 'SetSceneItemTransform')[0].sceneItemTransform.boundsType, 'OBS_BOUNDS_SCALE_INNER');
+  assert.deepEqual(named(obs, 'SetProfileParameter').map(entry => [entry.parameterName, entry.parameterValue]), [['RecFormat2', 'mkv'], ['RecTracks', String(TRACK_MASK)]]);
+  assert.equal(named(obs, 'SetCurrentProgramScene')[0].sceneName, SCENE);
+  assert.equal(named(obs, 'StartRecord').length, 1);
+  assert.ok(obs.closed >= 1);
+
+  const status = await recordingStatus({}, { paths, host });
+  assert.equal(status.running, true);
+  assert.equal(status.recording, true);
+  assert.equal(status.duration_ms, 1500);
+  assert.equal(status.take.source, 'fortnite');
+  assert.ok(!JSON.stringify(status).includes(password));
+
+  const second = await startRecording({}, { paths, host });
+  assert.equal(second.code, 'already_recording');
+  assert.equal(log.spawns.length, 1);
+  assert.equal(named(obs, 'StartRecord').length, 1);
+
+  // Stop: the MKV keeps OBS order, the MP4 copy puts the mix first, and only our own recorder is closed.
+  const take = join(root, 'takes', 'uefnmcp-20261209-101500.mkv');
+  await mkdir(dirname(take), { recursive: true });
+  await writeFile(take, 'mkv take');
+  obs.call = (original => async (type, data) => (type === 'StopRecord' ? (obs.state.recording = false, obs.calls.push([type, data]), { outputPath: take }) : original(type, data)))(obs.call);
+  const stopped = await stopRecording({}, { paths, host });
+  assert.equal(stopped.ok, true, JSON.stringify(stopped));
+  assert.equal(stopped.source_path, take);
+  assert.equal(stopped.path, take.replace(/\.mkv$/, '.mp4'));
+  assert.equal(stopped.remuxed, true);
+  assert.equal(stopped.duration_ms, 1500);
+  assert.equal(stopped.film_started_at, result.film_started_at);
+  assert.deepEqual(log.remuxes, [{ source: take, target: stopped.path, order: ['mix', 'game', 'voice_in'] }]);
+  assert.deepEqual(stopped.audio_streams, [{ stream: 0, name: 'mix' }, { stream: 1, name: 'game' }, { stream: 2, name: 'voice_in' }]);
+  assert.deepEqual(stopped.check_clip, { path: stopped.path, finalMixTrack: 0, stems: [{ track: 1, name: 'game' }, { track: 2, name: 'voice_in' }] });
+  assert.deepEqual(stopped.recorder, { closed: true });
+  assert.deepEqual(log.kills, [[4242, false]]);
+  assert.equal(JSON.parse(await readFile(paths.state, 'utf8')).take, null);
+  assert.equal((await stopRecording({}, { paths, host })).code, 'recorder_not_running');
+});
+
+test('a take without a voice device keeps three tracks and marks voice_in silent by design', async (t) => {
+  const root = await folder(t);
+  const paths = recorderPaths({ UEFN_RECORDER_DIR: root });
+  await installed(paths);
+  const take = join(root, 'takes', 'take.mkv');
+  const obs = fakeObs({ outputPath: take, inputs: [[INPUTS.voice, 'wasapi_input_capture'], [INPUTS.window, 'window_capture']], windowItems: [
+    { itemValue: `MyIsland - Unreal Editor for Fortnite:UnrealWindow:${UEFN}`, itemEnabled: true },
+  ] });
+  const { host, log } = fakeHost(paths, obs);
+  const started = await startRecording({ source: 'uefn' }, { paths, host });
+  assert.equal(started.ok, true, JSON.stringify(started));
+  assert.equal(started.voice_device, null);
+  assert.equal(started.window_title, 'MyIsland - Unreal Editor for Fortnite');
+  // A voice source left from an earlier take is removed, and the existing window source is reused.
+  assert.deepEqual(named(obs, 'RemoveInput'), [{ inputName: INPUTS.voice }]);
+  assert.deepEqual(named(obs, 'CreateInput').map(input => input.inputName), [INPUTS.game]);
+  assert.equal(named(obs, 'SetProfileParameter').at(-1).parameterValue, String(TRACK_MASK));
+
+  await mkdir(dirname(take), { recursive: true });
+  await writeFile(take, 'mkv take');
+  const failing = { ...host, remux: async () => { throw Object.assign(new Error('spawn ffmpeg ENOENT'), { code: 'ENOENT' }); } };
+  const stopped = await stopRecording({ keep_open: true }, { paths, host: failing });
+  assert.equal(stopped.ok, true, JSON.stringify(stopped));
+  assert.equal(stopped.remuxed, false);
+  assert.match(stopped.remux_note, /FFmpeg was not found/);
+  assert.equal(stopped.path, take);
+  assert.deepEqual(stopped.audio_streams, [{ stream: 0, name: 'game' }, { stream: 1, name: 'voice_in', silent_by_design: true }, { stream: 2, name: 'mix' }]);
+  assert.deepEqual(stopped.check_clip, { path: take, finalMixTrack: 2, stems: [{ track: 0, name: 'game' }] });
+  assert.equal(stopped.recorder, undefined);
+  assert.deepEqual(log.kills, []);
+
+  // The recorder was kept open: the next take reuses it instead of starting a second one.
+  const again = await startRecording({ source: 'uefn' }, { paths, host });
+  assert.equal(again.ok, true, JSON.stringify(again));
+  assert.equal(log.spawns.length, 1);
+  assert.equal((await stopRecording({ remux: false }, { paths, host })).recorder.closed, true);
+});
+
+test('a missing window or voice device stops the take before anything is recorded', async (t) => {
+  const paths = recorderPaths({ UEFN_RECORDER_DIR: await folder(t) });
+  await installed(paths);
+  const noWindow = fakeObs({ windowItems: [windowItems[1]] });
+  const first = fakeHost(paths, noWindow);
+  const missing = await startRecording({}, { paths, host: first.host });
+  assert.equal(missing.code, 'window_not_found');
+  assert.match(missing.error, new RegExp(FORTNITE.replace(/\./g, '\\.')));
+  assert.equal(named(noWindow, 'StartRecord').length, 0);
+
+  const noDevice = fakeObs();
+  const second = fakeHost(paths, noDevice, { running: true });
+  const voice = await startRecording({ voice_device: 'CABLE-B Output (VB-Audio Cable B)' }, { paths, host: second.host });
+  assert.equal(voice.code, 'voice_device_not_found');
+  assert.equal(named(noDevice, 'StartRecord').length, 0);
+
+  const old = fakeObs({ kinds: ['window_capture', 'wasapi_input_capture'] });
+  const third = fakeHost(paths, old, { running: true });
+  assert.equal((await startRecording({}, { paths, host: third.host })).code, 'app_audio_unavailable');
+
+  const minimized = fakeObs({ transform: { sourceWidth: 0, sourceHeight: 0 } });
+  const fourth = fakeHost(paths, minimized, { running: true });
+  assert.equal((await startRecording({}, { paths, host: fourth.host })).code, 'capture_not_ready');
+  assert.equal(named(minimized, 'StartRecord').length, 0);
+
+  const full = fakeObs({ freeMb: 500 });
+  const fifth = fakeHost(paths, full, { running: true });
+  assert.equal((await startRecording({}, { paths, host: fifth.host })).code, 'low_disk_space');
+  assert.equal(named(full, 'StartRecord').length, 0);
+});
+
+test('a recorder that never answers or never starts recording is closed and reported', async (t) => {
+  const paths = recorderPaths({ UEFN_RECORDER_DIR: await folder(t) });
+  await installed(paths);
+  const silent = fakeHost(paths, fakeObs(), { host: { async connect() { throw Object.assign(new Error('refused'), { code: 'connect_failed' }); } } });
+  const unanswered = await startRecording({}, { paths, host: silent.host, startTimeoutMs: 2000 });
+  assert.equal(unanswered.code, 'recorder_did_not_start');
+  assert.deepEqual(silent.log.kills, [[4242, false]]);
+  assert.equal(silent.isRunning(), false);
+
+  const stuck = fakeObs({ startFails: true });
+  const second = fakeHost(paths, stuck);
+  const result = await startRecording({}, { paths, host: second.host });
+  assert.equal(result.code, 'record_did_not_start');
+  assert.deepEqual(second.log.kills, [[4242, false]]);
+
+  const old = fakeHost(paths, fakeObs(), { host: { async connect() { throw Object.assign(new Error('needs Node.js 22'), { code: 'websocket_unavailable' }); } } });
+  assert.equal((await startRecording({}, { paths, host: old.host, startTimeoutMs: 2000 })).code, 'node_too_old');
+});
+
+test('another OBS on the machine is never closed', async (t) => {
+  const root = await folder(t);
+  const paths = recorderPaths({ UEFN_RECORDER_DIR: root });
+  await installed(paths);
+  const take = join(root, 'takes', 'take.mkv');
+  const obs = fakeObs({ outputPath: take });
+  const { host, log } = fakeHost(paths, obs);
+  assert.equal((await startRecording({}, { paths, host })).ok, true);
+  await mkdir(dirname(take), { recursive: true });
+  await writeFile(take, 'mkv take');
+  // The process id now belongs to an OBS the person installed.
+  const foreign = { ...host, processPath: async () => 'C:\\Program Files\\obs-studio\\bin\\64bit\\obs64.exe' };
+  const stopped = await stopRecording({ remux: false }, { paths, host: foreign });
+  assert.equal(stopped.ok, true, JSON.stringify(stopped));
+  assert.deepEqual(stopped.recorder, { closed: true, reason: 'not_running' });
+  assert.deepEqual(log.kills, []);
+});
+
+test('a recorder that ignores a normal close is ended by its own process id only', async (t) => {
+  const root = await folder(t);
+  const paths = recorderPaths({ UEFN_RECORDER_DIR: root });
+  await installed(paths);
+  const take = join(root, 'takes', 'take.mkv');
+  const obs = fakeObs({ outputPath: take });
+  const kills = [];
+  let alive = false;
+  const { host } = fakeHost(paths, obs, { host: {
+    spawnDetached() { alive = true; return 4242; },
+    async processPath() { return alive ? paths.exe : null; },
+    async kill(pid, force) { kills.push([pid, force]); if (force) alive = false; },
+    async connect() { if (!alive) throw Object.assign(new Error('refused'), { code: 'connect_failed' }); return obs; },
+  } });
+  assert.equal((await startRecording({}, { paths, host })).ok, true);
+  await mkdir(dirname(take), { recursive: true });
+  await writeFile(take, 'mkv take');
+  const stopped = await stopRecording({ remux: false }, { paths, host });
+  assert.deepEqual(stopped.recorder, { closed: true, forced: true });
+  assert.deepEqual(kills, [[4242, false], [4242, true]]);
+});
+
+test('a stop with nothing recording and a take with no file are both reported', async (t) => {
+  const root = await folder(t);
+  const paths = recorderPaths({ UEFN_RECORDER_DIR: root });
+  await installed(paths);
+  const obs = fakeObs({ outputPath: join(root, 'takes', 'never-written.mkv') });
+  const { host } = fakeHost(paths, obs);
+  assert.equal((await startRecording({}, { paths, host })).ok, true);
+  const lost = await stopRecording({ keep_open: true }, { paths, host });
+  assert.equal(lost.code, 'take_not_finalized');
+  assert.equal(lost.source_path, join(root, 'takes', 'never-written.mkv'));
+  const idle = await stopRecording({}, { paths, host });
+  assert.equal(idle.code, 'not_recording');
+  assert.deepEqual(idle.recorder, { closed: true });
+});
+
+test('a take over the upload limit says so', async (t) => {
+  const root = await folder(t);
+  const paths = recorderPaths({ UEFN_RECORDER_DIR: root });
+  await installed(paths);
+  const take = join(root, 'takes', 'long.mkv');
+  const obs = fakeObs({ outputPath: take });
+  const { host } = fakeHost(paths, obs);
+  assert.equal((await startRecording({}, { paths, host })).ok, true);
+  await mkdir(dirname(take), { recursive: true });
+  await writeFile(take, 'mkv take');
+  await truncate(take, UPLOAD_LIMIT_BYTES + 1);
+  const stopped = await stopRecording({ remux: false }, { paths, host });
+  assert.equal(stopped.bytes, UPLOAD_LIMIT_BYTES + 1);
+  assert.equal(stopped.over_upload_limit, true);
+  assert.match(stopped.upload_note, /100 MB/);
+});
+
+test('only local stdio clients register the recorder tools, off until the playtest toolset is enabled', () => {
+  const local = createUeFnMcpServer({ localClipInspection: true });
+  const remote = createUeFnMcpServer({ toolsets: 'all' });
+  for (const name of ['install_recorder', 'start_recording', 'stop_recording', 'recording_status']) {
+    assert.equal(local._registeredTools[name].enabled, false, name);
+    assert.equal(remote._registeredTools[name], undefined, name);
+  }
+});

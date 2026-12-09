@@ -598,7 +598,7 @@ describe('virtual mic playback', () => {
     assert.ok(server._registeredTools.play_clip_to_virtual_mic);
     const enabled = enableToolsetOnServer(server, 'playtest');
     assert.equal(enabled.ok, true);
-    assert.deepEqual(enabled.missing, ['record_playtest_clip', 'share_playtest_clip', 'check_clip', 'check_virtual_mic_loopback', 'install_virtual_audio_cable']);
+    assert.deepEqual(enabled.missing, ['record_playtest_clip', 'share_playtest_clip', 'check_clip', 'check_virtual_mic_loopback', 'install_virtual_audio_cable', 'install_recorder', 'start_recording', 'stop_recording', 'recording_status']);
     assert.ok(enabled.newly_enabled.includes('list_audio_devices'));
     assert.ok(enabled.newly_enabled.includes('play_clip_to_virtual_mic'));
     const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
