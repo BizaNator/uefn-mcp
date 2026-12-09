@@ -215,7 +215,7 @@ describe('audio convert tools', () => {
   });
 });
 
-describe('analyze_audio and the trim / loop fixes', () => {
+describe('audio convert tools: analyze_audio and the trim / loop fixes', () => {
   function writeLoop(path) {
     const code = `
 import sys, numpy as np, soundfile as sf
