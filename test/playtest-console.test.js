@@ -29,17 +29,25 @@ const reviewedMap = ({ platform = 'xbox', choices = REFERENCE_PAD_STATES, review
   schema: CONSOLE_ACTION_MAP_SCHEMA, platform, routes: structuredClone(routes), choices: structuredClone(choices),
   review: { status: 'reviewed', ticket: 'BMON-1311', reviewer: 'fixture-reviewer', reviewed_at: '2026-12-01T00:00:00Z', receipt: 'fixture-receipt', ...review },
 });
-// Mirrors the #257 captureWindow projection for target xbox.
-function frame({ hwnd = '77', window: windowOverrides = {}, out: outOverrides = {}, captured_at = new Date().toISOString() } = {}) {
-  return { image: png, mimeType: 'image/png', out: { ok: true, capture_version: 1, target: 'xbox', backend: 'printwindow', captured_at, width: 280, height: 280,
+// Mirrors the #257 (bridge v7, head 2f1ed807) captureWindow projection for target xbox.
+function frame({ hwnd = '77', captureOnly = false, window: windowOverrides = {}, out: outOverrides = {}, captured_at = new Date().toISOString() } = {}) {
+  return { image: png, mimeType: 'image/png', out: { ok: true, capture_version: 1, target: 'xbox', ...(captureOnly ? { capture_only: true } : {}), backend: 'printwindow', captured_at, width: 280, height: 280,
     sha256: createHash('sha256').update(png).digest('hex'), shot: `w${randomUUID()}`,
     window: { hwnd, pid: 501, process_started: '133000000000000000', executable: 'XboxPcApp.exe', rect: [0, 0, 1280, 720], owner_chain: [], window_class: 'WinUIDesktopWin32WindowClass', cloaked: false, package_family: 'Microsoft.GamingApp_8wekyb3d8bbwe', ...windowOverrides },
     ...outOverrides } };
 }
-const health = (overrides = {}) => ({ ok: true, pong: true, version: 6, capabilities: { window_input: 1, mouse_hold: true, ptt: true }, gamepad: { available: true }, ...overrides });
+// #257 v7 ping: version plus generic capabilities, no console route list. probe_gamepad adds gamepad.
+const health = (overrides = {}) => ({ ok: true, pong: true, version: 7, backend: 'native', capabilities: { window_input: 1, mouse_hold: true, ptt: true }, ...overrides });
+const withPad = (base = {}) => request => request.probe_gamepad ? health({ gamepad: { available: true }, ...base }) : health(base);
+// No bridge supports console control today. Control-path plumbing (choice resolution, dispatch
+// shape, stop and evidence guards) is exercised against this HYPOTHETICAL future route status,
+// injected through the internal deps seam only. Tests marked `v7: true` use the real pinned table.
+const FUTURE_TRANSPORT = { xbox: { capture: 'supported', capture_only: false, control: 'supported' } };
 
 function harness(options = {}) {
-  const { judge, health: bridgeHealth = health(), frames, env = { UEFN_PLAYTEST_CONSOLE: '1' } } = options;
+  const v7 = options.v7 === true;
+  const { judge, health: bridgeHealth = v7 ? health() : withPad(), frames: frameFn, env = { UEFN_PLAYTEST_CONSOLE: '1' } } = options;
+  const frames = frameFn || (() => frame({ captureOnly: v7 }));
   const map = Object.hasOwn(options, 'map') ? options.map : reviewedMap();
   const id = `console-${randomUUID()}`, calls = [], inputs = [], pings = [], captures = [], uploads = [];
   let revision = 0;
@@ -58,10 +66,10 @@ function harness(options = {}) {
     },
     upload: async (_scope, value) => { uploads.push(value); return { revision: ++revision, evidence: { id: `evidence-${revision}` } }; },
   };
-  const deps = { env, hosted, consoleActionMap: map, evidence: { resolve: () => null },
-    capture: async request => { captures.push(request); return frames ? frames(captures.length, request) : frame(); },
+  const deps = { env, hosted, consoleActionMap: map, evidence: { resolve: () => null }, ...(v7 ? {} : { consoleBridgeRouteStatus: FUTURE_TRANSPORT }),
+    capture: async request => { captures.push(request); return frames(captures.length, request); },
     bridge: async request => {
-      if (request.cmd === 'ping') { pings.push(request); return bridgeHealth; }
+      if (request.cmd === 'ping') { pings.push(request); return typeof bridgeHealth === 'function' ? bridgeHealth(request) : bridgeHealth; }
       inputs.push(request); return { ok: true, window: request.window };
     } };
   return { id, calls, inputs, pings, captures, uploads, deps };
@@ -92,6 +100,69 @@ test('the shared route contract matches the #257 capture targets and the runner 
   assert.equal(onDisk.routes.xbox.package_family, 'microsoft.gamingapp_8wekyb3d8bbwe');
   assert.deepEqual(onDisk.control_input.request_fields, ['cmd', 'shot', 'window', 'action', 'max_age_ms']);
   assert.deepEqual(onDisk.controller_choices, [...CONTROLLER_CHOICES]);
+  // Positive per-route support pinned to #257 bridge v7: xbox capture-only, PS routes reserved,
+  // no route with control. No other bridge version is listed.
+  assert.deepEqual(Object.keys(onDisk.bridge_route_status), ['7']);
+  const v7 = onDisk.bridge_route_status['7'];
+  assert.deepEqual(v7.xbox, { capture: 'supported', capture_only: true, control: 'refused', input_refusal: 'console_capture_only' });
+  assert.equal(v7.ps_remote_play.capture, 'reserved');
+  assert.equal(v7.chiaki.capture, 'reserved');
+  assert.ok(Object.values(v7).every(r => r.control !== 'supported'), 'all console control is off');
+  assert.equal(onDisk.capture_identity.capture_only_field, 'capture_only');
+});
+
+test('bridge v7: a verified Xbox capture observes; the same route refuses control at preflight', async () => {
+  // Even with a fully verified map binding and an attachable controller, v7 xbox is capture-only.
+  const control = harness({ v7: true, health: withPad() });
+  await assert.rejects(runPlaytest(consoleArgs(), control.deps), /console_control_transport_unverified: route_capture_only:xbox/);
+  noEffect(control);
+  assert.deepEqual(control.pings, [{ cmd: 'ping' }], 'no gamepad probe counts as console evidence');
+  const observe = harness({ v7: true, map: reviewedMap({ routes: { xbox: captureOnly } }) });
+  await runPlaytest(consoleArgs({ mode: 'observe', scenario: undefined, limits: { ...limits, max_steps: 1 } }), observe.deps);
+  const result = await completed(observe.id);
+  assert.equal(result.outcome, 'OBSERVED', result.reason);
+  assert.deepEqual(observe.pings, [{ cmd: 'ping' }]);
+  assert.deepEqual(observe.inputs, []);
+  assert.deepEqual(observe.captures.map(c => c.source), ['console:xbox']);
+  const metadata = observe.calls.find(c => c.name === 'playtest_run_create').args.metadata.console;
+  assert.deepEqual([metadata.capture_receipt, metadata.control_receipt], ['capture-receipt', null]);
+});
+
+test('bridge v7: reserved ps_remote_play and chiaki are refused before capture or run create', async () => {
+  for (const route of ['ps_remote_play', 'chiaki']) for (const mode of ['observe', 'control']) {
+    const h = harness({ v7: true, map: reviewedMap({ platform: 'ps', routes: { [route]: fullyVerified } }) });
+    await assert.rejects(runPlaytest(consoleArgs({ platform: 'ps', source: `console:${route}`, mode, scenario: mode === 'observe' ? undefined : pressScenario() }), h.deps),
+      new RegExp(`console_capture_target_unverified: route_reserved:${route}`), `${route}:${mode}`);
+    noEffect(h);
+  }
+});
+
+test('v6 generic window_input / gamepad health, or an unknown bridge version, is not console evidence', async () => {
+  for (const [bridgeHealth, version] of [
+    [health({ version: 6, gamepad: { available: true } }), '6'], [health({ version: 8, gamepad: { available: true } }), '8'],
+    [health({ version: undefined }), 'unknown'], [{ capabilities: { window_input: 1 }, gamepad: { available: true } }, 'unknown'],
+  ]) for (const mode of ['observe', 'control']) {
+    const h = harness({ v7: true, health: bridgeHealth });
+    await assert.rejects(runPlaytest(consoleArgs({ mode, scenario: mode === 'observe' ? undefined : pressScenario() }), h.deps),
+      new RegExp(`console_capture_target_unverified: bridge_version_unsupported:${version}`), `${version}:${mode}`);
+    noEffect(h);
+  }
+});
+
+test('the frame check reads capture_only', async () => {
+  // v7 observe: a frame without capture_only:true is not the v7 xbox projection.
+  const missing = harness({ v7: true, frames: () => frame({ captureOnly: false }) });
+  await runPlaytest(consoleArgs({ mode: 'observe', scenario: undefined }), missing.deps);
+  assert.match((await completed(missing.id)).reason, /console_capture_identity_unverified/);
+  assert.deepEqual(screenshots(missing), []);
+  // A capture_only frame can never feed a control run, even on a (hypothetical) control route.
+  const controlRun = harness({ frames: () => frame({ captureOnly: true }) });
+  await runPlaytest(consoleArgs(), controlRun.deps);
+  const result = await completed(controlRun.id);
+  assert.match(result.reason, /console_capture_only/);
+  assert.equal(controlRun.calls.filter(c => c.name === 'visual_review').length, 0);
+  assert.deepEqual(controlRun.inputs, []);
+  assert.deepEqual(screenshots(controlRun), []);
 });
 
 test('platform defaults to pc; an unknown platform is refused before any effect', async () => {
@@ -132,7 +203,7 @@ test('an unverified, unreviewed, unbound or incomplete action map is refused (13
   ]) {
     const h = harness({ map });
     await assert.rejects(runPlaytest(consoleArgs(), h.deps), new RegExp(`console_action_map_unverified: ${reason}`), reason);
-    noEffect(h); assert.equal(h.pings.length, 0);
+    noEffect(h); assert.deepEqual(h.pings, [{ cmd: 'ping' }], 'route support is read first; no gamepad probe');
   }
 });
 
@@ -147,43 +218,34 @@ test('the action map is read from client config only and must be JSON', async ()
   noEffect(bad);
 });
 
-test('an unverified capture target is refused for observe and control', async () => {
-  for (const [map, bridgeHealth, reason] of [
-    [reviewedMap({ routes: { xbox: { capture: { status: 'unverified', receipt: null }, control: verified() } } }), health(), 'no_verified_capture_receipt'],
-    [reviewedMap(), health({ version: 5 }), 'bridge_lacks_console_capture_target'],
-  ]) for (const mode of ['observe', 'control']) {
-    const h = harness({ map, health: bridgeHealth });
-    await assert.rejects(runPlaytest(consoleArgs({ mode }), h.deps), new RegExp(`console_capture_target_unverified: ${reason}`), `${mode}:${reason}`);
+test('a route without a verified capture receipt in the reviewed binding is refused', async () => {
+  const map = reviewedMap({ routes: { xbox: { capture: { status: 'unverified', receipt: null }, control: verified() } } });
+  for (const [v7, mode] of [[true, 'observe'], [false, 'observe'], [false, 'control']]) {
+    const h = harness({ v7, map });
+    await assert.rejects(runPlaytest(consoleArgs({ mode, scenario: mode === 'observe' ? undefined : pressScenario() }), h.deps), /console_capture_target_unverified: no_verified_capture_receipt/, `${v7}:${mode}`);
     noEffect(h);
   }
 });
 
 test('JOINED path: a capture-verified route without a verified control transport is refused for input', async () => {
-  // Reviewed binding says capture verified, control not: refused before any probe, capture or record.
+  // Real v7: capture verified (bridge + binding) but the route is capture-only: refused.
+  const v7 = harness({ v7: true, map: reviewedMap({ routes: { xbox: captureOnly } }) });
+  await assert.rejects(runPlaytest(consoleArgs(), v7.deps), /console_control_transport_unverified: route_capture_only:xbox/);
+  noEffect(v7);
+  // Hypothetical control route, but the 1311 binding has no verified control receipt: refused.
   const noReceipt = harness({ map: reviewedMap({ routes: { xbox: captureOnly } }) });
   await assert.rejects(runPlaytest(consoleArgs(), noReceipt.deps), /console_control_transport_unverified: no_verified_control_receipt/);
-  noEffect(noReceipt); assert.equal(noReceipt.pings.length, 0);
-  // Control receipt present, but the bridge has no controller transport right now.
-  for (const [bridgeHealth, reason] of [
-    [health({ gamepad: { available: false, reason: 'vigem_bus_unavailable' } }), 'controller_unavailable:vigem_bus_unavailable'],
-    [health({ gamepad: undefined }), 'controller_unavailable:probe_not_supported'],
-    [health({ capabilities: {} }), 'bridge_lacks_window_input'],
+  noEffect(noReceipt); assert.deepEqual(noReceipt.pings, [{ cmd: 'ping' }]);
+  // Hypothetical control route with a control receipt, but no controller can attach right now.
+  for (const [probe, reason] of [
+    [{ gamepad: { available: false, reason: 'vigem_bus_unavailable' } }, 'controller_unavailable:vigem_bus_unavailable'],
+    [{}, 'controller_unavailable:probe_not_supported'],
   ]) {
-    const h = harness({ health: bridgeHealth });
+    const h = harness({ health: request => health(request.probe_gamepad ? probe : {}) });
     await assert.rejects(runPlaytest(consoleArgs(), h.deps), new RegExp(`console_control_transport_unverified: ${reason}`), reason);
     noEffect(h);
-    assert.deepEqual(h.pings, [{ cmd: 'ping', probe_gamepad: true }]);
+    assert.deepEqual(h.pings, [{ cmd: 'ping' }, { cmd: 'ping', probe_gamepad: true }]);
   }
-  // The same capture-only route may still observe: capture runs, no input is possible.
-  const observe = harness({ map: reviewedMap({ routes: { xbox: captureOnly } }) });
-  await runPlaytest(consoleArgs({ mode: 'observe', scenario: undefined, limits: { ...limits, max_steps: 1 } }), observe.deps);
-  const result = await completed(observe.id);
-  assert.equal(result.outcome, 'OBSERVED', result.reason);
-  assert.deepEqual(observe.pings, [{ cmd: 'ping' }]);
-  assert.deepEqual(observe.inputs, []);
-  const metadata = observe.calls.find(c => c.name === 'playtest_run_create').args.metadata.console;
-  assert.equal(metadata.capture_receipt, 'capture-receipt');
-  assert.equal(metadata.control_receipt, null);
 });
 
 test('keyboard, mouse and text actions are refused on console runs; controller choices are refused on pc', async () => {
@@ -210,7 +272,7 @@ test('controller actions are typed: known choice, bounded duration, choice quest
   assert.throws(() => validateScenario({ name: 'Bad', initial: 'act', states: { act: { questions: { move: { type: 'noul' } }, rules: [{ action: { type: 'controller', from: 'move', ms: 300 } }] } } }), /controller_from_requires_choice_question/);
 });
 
-test('verified fixture route: a fixed choice dispatches the reviewed report through the #257 window_input shape', async () => {
+test('hypothetical control route: a fixed choice dispatches the reviewed report through the #257 window_input shape', async () => {
   const h = harness();
   await runPlaytest(consoleArgs(), h.deps);
   const result = await completed(h.id);
@@ -368,11 +430,14 @@ test('mapping tables: every PC intent is unverified pending BMON-1311; PS labels
 test('console sources are listed as gated, and capture delegates to the #257 window_screenshot target', async () => {
   const listed = listPlaytestSources({ env: {} }).sources.filter(s => s.type === 'console_window');
   assert.deepEqual(listed.map(s => s.id).sort(), ['console:chiaki', 'console:ps_remote_play', 'console:xbox']);
-  assert.ok(listed.every(s => s.input === false && /gated/.test(s.status)));
+  assert.ok(listed.every(s => s.input === false && s.control === 'off' && /gated/.test(s.status)));
+  assert.deepEqual(Object.fromEntries(listed.map(s => [s.id, [s.bridge_version, s.capture, s.capture_only]])), {
+    'console:xbox': [7, 'supported', true], 'console:ps_remote_play': [7, 'reserved', null], 'console:chiaki': [7, 'reserved', null],
+  });
   const requests = [];
-  const sentinel = frame();
+  const sentinel = frame({ captureOnly: true });
   const window = { hwnd: '77', pid: 501, process_started: '133000000000000000' };
-  assert.equal(await capturePlaytestFrame({ source: 'console:chiaki', window }, { env: {}, captureWindow: async request => { requests.push(request); return sentinel; } }), sentinel);
-  assert.deepEqual(requests, [{ target: 'chiaki', window, maxEdge: 1280, format: 'jpeg', quality: 80 }]);
+  assert.equal(await capturePlaytestFrame({ source: 'console:xbox', window }, { env: {}, captureWindow: async request => { requests.push(request); return sentinel; } }), sentinel);
+  assert.deepEqual(requests, [{ target: 'xbox', window, maxEdge: 1280, format: 'jpeg', quality: 80 }]);
   await assert.rejects(capturePlaytestFrame({ source: 'console:steam_link' }, { env: {}, captureWindow: async () => { throw new Error('must not capture'); } }), /unknown_console_source/);
 });

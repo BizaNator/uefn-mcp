@@ -1,62 +1,153 @@
 {
   "schema": "uefn-console-route-contract/1",
-  "status": "draft: reconcile with BMON-1312 (uefn-mcp #257) and the BMON-1311 action map before use",
-  "owners": { "capture": "BMON-1312", "action_map": "BMON-1311", "runner": "BMON-1313" },
+  "status": "draft: reconcile with BMON-1312 (uefn-mcp #257, bridge v7) and the BMON-1311 action map before use. All console control is OFF.",
+  "owners": {
+    "capture": "BMON-1312",
+    "action_map": "BMON-1311",
+    "runner": "BMON-1313"
+  },
   "routes": {
     "xbox": {
       "platform": "xbox",
       "capture_target": "xbox",
-      "executables": ["XboxPcApp.exe", "XboxPcAppCE.exe"],
-      "package_family": "microsoft.gamingapp_8wekyb3d8bbwe",
-      "min_bridge_version": 6
+      "executables": [
+        "XboxPcApp.exe",
+        "XboxPcAppCE.exe"
+      ],
+      "package_family": "microsoft.gamingapp_8wekyb3d8bbwe"
     },
     "ps_remote_play": {
       "platform": "ps",
       "capture_target": "ps_remote_play",
-      "executables": ["RemotePlay.exe"],
+      "executables": [
+        "RemotePlay.exe"
+      ],
       "package_family": null,
-      "min_bridge_version": 6
+      "note": "reserved by bridge v7: unpackaged client needs verified installation identity"
     },
     "chiaki": {
       "platform": "ps",
       "capture_target": "chiaki",
-      "executables": ["chiaki.exe"],
+      "executables": [
+        "chiaki.exe"
+      ],
       "package_family": null,
-      "min_bridge_version": 6
+      "note": "reserved by bridge v7: unpackaged client needs verified installation identity"
+    }
+  },
+  "bridge_route_status": {
+    "7": {
+      "xbox": {
+        "capture": "supported",
+        "capture_only": true,
+        "control": "refused",
+        "input_refusal": "console_capture_only"
+      },
+      "ps_remote_play": {
+        "capture": "reserved",
+        "capture_refusal": "console_capture_target_unverified",
+        "control": "refused"
+      },
+      "chiaki": {
+        "capture": "reserved",
+        "capture_refusal": "console_capture_target_unverified",
+        "control": "refused"
+      }
     }
   },
   "capture_identity": {
     "capture_version": 1,
     "backend": "printwindow",
-    "selector_fields": ["hwnd", "pid", "process_started"],
-    "window_fields": ["hwnd", "pid", "process_started", "executable", "window_class", "cloaked", "owner_chain"],
+    "selector_fields": [
+      "hwnd",
+      "pid",
+      "process_started"
+    ],
+    "window_fields": [
+      "hwnd",
+      "pid",
+      "process_started",
+      "executable",
+      "window_class",
+      "cloaked",
+      "owner_chain"
+    ],
     "cloaked": false,
     "owner_chain_empty": true,
-    "excluded_window_classes": ["applicationframewindow", "progman", "workerw", "shell_traywnd", "shell_secondarytraywnd"]
+    "excluded_window_classes": [
+      "applicationframewindow",
+      "progman",
+      "workerw",
+      "shell_traywnd",
+      "shell_secondarytraywnd"
+    ],
+    "capture_only_field": "capture_only"
   },
   "control_input": {
     "command": "window_input",
-    "request_fields": ["cmd", "shot", "window", "action", "max_age_ms"],
+    "request_fields": [
+      "cmd",
+      "shot",
+      "window",
+      "action",
+      "max_age_ms"
+    ],
     "action_type": "gamepad",
-    "action_fields": ["type", "state", "ms"],
+    "action_fields": [
+      "type",
+      "state",
+      "ms"
+    ],
     "single_use_shot": true,
-    "foreground_required": true
+    "foreground_required": true,
+    "status": "off: no bridge version supports console control; requires a reviewed BMON-1311 route-specific transport plus action map and a bridge route status control=supported"
   },
   "action_map": {
     "schema": "uefn-console-action-map/2",
     "review_ticket": "BMON-1311",
-    "review_fields": ["status", "ticket", "reviewer", "reviewed_at", "receipt"],
+    "review_fields": [
+      "status",
+      "ticket",
+      "reviewer",
+      "reviewed_at",
+      "receipt"
+    ],
     "route_binding": {
-      "capture": ["status", "receipt"],
-      "control": ["status", "receipt"]
+      "capture": [
+        "status",
+        "receipt"
+      ],
+      "control": [
+        "status",
+        "receipt"
+      ]
     },
     "verified_status": "verified"
   },
   "controller_choices": [
-    "a_button", "b_button", "x_button", "y_button",
-    "dpad_up", "dpad_down", "dpad_left", "dpad_right",
-    "left_stick_up", "left_stick_down", "left_stick_left", "left_stick_right",
-    "right_stick_up", "right_stick_down", "right_stick_left", "right_stick_right",
-    "lb", "rb", "lt", "rt", "ls_click", "rs_click", "menu", "view"
+    "a_button",
+    "b_button",
+    "x_button",
+    "y_button",
+    "dpad_up",
+    "dpad_down",
+    "dpad_left",
+    "dpad_right",
+    "left_stick_up",
+    "left_stick_down",
+    "left_stick_left",
+    "left_stick_right",
+    "right_stick_up",
+    "right_stick_down",
+    "right_stick_left",
+    "right_stick_right",
+    "lb",
+    "rb",
+    "lt",
+    "rt",
+    "ls_click",
+    "rs_click",
+    "menu",
+    "view"
   ]
 }

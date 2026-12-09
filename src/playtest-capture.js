@@ -70,9 +70,10 @@ async function streamFrame(source, deps) {
 export async function capturePlaytestFrame({ source = 'fortnite', window, maxEdge = 1280 } = {}, deps = {}) {
   const env = deps.env || process.env;
   if (['fortnite', 'uefn'].includes(source)) return (deps.captureWindow || captureWindow)({ target: source, window, maxEdge, format: 'jpeg', quality: 80 });
-  // Console app windows are 1312 window_screenshot targets (bridge v6, uefn-mcp #257). The
-  // window capture contract validates the target; an older client or bridge refuses. Never
-  // fall back to a desktop or stream capture.
+  // Console app windows are 1312 window_screenshot targets (bridge v7, uefn-mcp #257: xbox is
+  // capture-only; ps_remote_play and chiaki are reserved and refused by the bridge). The window
+  // capture contract validates the target; an older client or bridge refuses. Never fall back
+  // to a desktop or stream capture.
   if (typeof source === 'string' && source.startsWith('console:')) {
     const target = consoleCaptureTarget(source);
     if (!target) throw new Error('unknown_console_source');

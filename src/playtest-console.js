@@ -2,15 +2,17 @@
 //
 // Runner side only. It consumes two contracts owned elsewhere, pinned in the shared schema
 // src/data/console-route-contract.json (route IDs, capture identity, control input, action map):
-//   - BMON-1312 (uefn-mcp #257): CAPTURE of allow-listed console app windows through
-//     window_screenshot targets xbox / ps_remote_play / chiaki (bridge v6), and the bridge's
-//     gamepad-only window_input for a console shot.
+//   - BMON-1312 (uefn-mcp #257, bridge v7): CAPTURE of the native Xbox app window through the
+//     window_screenshot target xbox, returned with capture_only:true; the bridge refuses every
+//     window_input on a console shot (console_capture_only). ps_remote_play and chiaki are
+//     reserved route IDs the bridge refuses.
 //   - BMON-1311: the reviewed per-platform action map, which also BINDS routes and records,
 //     per route, a capture verification and a SEPARATE control-transport verification.
 //
 // "Verified capture target" and "verified control transport" are distinct. A route can be
 // capture-verified with no verified control transport: observe runs may proceed, control runs
 // are refused (console_control_transport_unverified) before any capture or hosted record.
+// Today ALL console control is OFF: no pinned bridge version supports control on any route.
 //
 // Console runs are gated (refused) by default: UEFN_PLAYTEST_CONSOLE=1 must be set in client
 // config, and the built-in tables below are UNVERIFIED reference data that never authorize a run.
@@ -88,10 +90,13 @@ export function consoleCaptureTarget(source) {
 }
 
 export function listConsoleRoutes() {
-  return Object.entries(CONSOLE_ROUTES).map(([route, r]) => ({
-    id: `console:${route}`, type: 'console_window', platform: r.platform, capture_target: r.capture_target, input: false,
-    status: 'gated: capture needs BMON-1312 bridge v6 plus a reviewed BMON-1311 route binding; control also needs a verified control transport',
-  }));
+  const latest = Math.max(...Object.keys(CONSOLE_ROUTE_CONTRACT.bridge_route_status).map(Number));
+  return Object.entries(CONSOLE_ROUTES).map(([route, r]) => {
+    const status = CONSOLE_ROUTE_CONTRACT.bridge_route_status[String(latest)][route];
+    return { id: `console:${route}`, type: 'console_window', platform: r.platform, capture_target: r.capture_target, input: false,
+      bridge_version: latest, capture: status?.capture || 'reserved', capture_only: status?.capture_only ?? null, control: 'off',
+      status: `gated: ${status?.capture === 'supported' ? 'observe needs a reviewed BMON-1311 capture binding' : 'reserved by the bridge'}; console control is off` };
+  });
 }
 
 // Every controller choice a scenario can emit: fixed choices plus every option of a
@@ -159,28 +164,24 @@ async function loadActionMap(env) {
 
 const verifiedRecord = record => plain(record) && record.status === VERIFIED && text(record.receipt);
 
-// Capture verification: the reviewed binding records a verified capture for this route AND the
-// bridge is new enough to serve the 1312 capture target. Separate from control verification.
-function assertCaptureTarget(map, route, health) {
-  const bad = reason => refusal(`console_capture_target_unverified: ${reason}`);
-  const binding = map.routes[route];
-  if (!binding) throw refusal(`console_action_map_unverified: route_not_bound:${route}`);
-  if (!verifiedRecord(binding.capture)) throw bad('no_verified_capture_receipt');
-  if (!Number.isInteger(health?.version) || health.version < CONSOLE_ROUTES[route].min_bridge_version) throw bad('bridge_lacks_console_capture_target');
-  return binding.capture.receipt;
-}
-
-// Control verification: a verified control-transport receipt in the reviewed binding, plus the
-// bridge's scoped window_input and an available controller transport right now.
-function assertControlTransport(map, route, health) {
-  const bad = reason => refusal(`console_control_transport_unverified: ${reason}`);
-  if (!verifiedRecord(map.routes[route].control)) throw bad('no_verified_control_receipt');
-  if (!health?.capabilities?.window_input) throw bad('bridge_lacks_window_input');
-  if (health.gamepad?.available !== true) throw bad(`controller_unavailable:${health.gamepad?.reason || 'probe_not_supported'}`);
-  return map.routes[route].control.receipt;
+// POSITIVE per-route support from the bridge. Bridge v7 (#257) reports no route list in ping,
+// so the contract pins what each bridge version supports per route (bridge_route_status). A
+// version without a pinned table supports no console route; v6 generic window_input / gamepad
+// health is never console evidence. `deps.consoleBridgeRouteStatus` replaces the pinned table
+// for a future route-specific transport (fixture tests only; no tool argument reaches it).
+function bridgeRouteStatus(health, route, deps) {
+  const version = health?.version;
+  const table = deps.consoleBridgeRouteStatus ?? (Number.isInteger(version) ? CONSOLE_ROUTE_CONTRACT.bridge_route_status[String(version)] : undefined);
+  if (!plain(table)) throw refusal(`console_capture_target_unverified: bridge_version_unsupported:${Number.isInteger(version) ? version : 'unknown'}`);
+  const status = table[route];
+  if (!plain(status) || status.capture === 'reserved') throw refusal(`console_capture_target_unverified: route_reserved:${route}`);
+  if (status.capture !== 'supported' || typeof status.capture_only !== 'boolean') throw refusal(`console_capture_target_unverified: route_not_supported:${route}`);
+  return status;
 }
 
 // All console gates, before any capture or hosted run record. Returns the run's console context.
+// Order: client gates and scenario vocabulary; bridge route support (reserved routes refused;
+// capture-only routes refuse control); then the reviewed 1311 binding and receipts.
 export async function assertConsoleReady({ platform, source, scenario, mode }, deps = {}) {
   const env = deps.env || process.env;
   if (deps.editorBinding) throw refusal('console_not_on_editor_relay');
@@ -192,25 +193,37 @@ export async function assertConsoleReady({ platform, source, scenario, mode }, d
   for (const type of scenarioActionTypes(scenario)) {
     if (!['controller', 'wait'].includes(type)) throw refusal(`console_requires_controller_choices: ${type}`);
   }
-  const map = assertReviewedActionMap(deps.consoleActionMap ?? await loadActionMap(env), platform, scenarioControllerChoices(scenario));
-  if (!map.routes[parsed.route]) throw refusal(`console_action_map_unverified: route_not_bound:${parsed.route}`);
   const control = mode === 'control';
-  // A local-only fact check: verified records first, so an unverified control route never even probes.
-  if (!verifiedRecord(map.routes[parsed.route].capture)) throw refusal('console_capture_target_unverified: no_verified_capture_receipt');
-  if (control && !verifiedRecord(map.routes[parsed.route].control)) throw refusal('console_control_transport_unverified: no_verified_control_receipt');
-  const health = await deps.bridge(control ? { cmd: 'ping', probe_gamepad: true } : { cmd: 'ping' });
-  const capture_receipt = assertCaptureTarget(map, parsed.route, health);
-  const control_receipt = control ? assertControlTransport(map, parsed.route, health) : null;
-  return { platform, route: parsed.route, target: CONSOLE_ROUTES[parsed.route].capture_target, source, map, capture_receipt, control_receipt };
+  const status = bridgeRouteStatus(await deps.bridge({ cmd: 'ping' }), parsed.route, deps);
+  if (control && (status.control !== 'supported' || status.capture_only)) {
+    throw refusal(`console_control_transport_unverified: ${status.capture_only ? 'route_capture_only' : 'route_control_not_supported'}:${parsed.route}`);
+  }
+  const map = assertReviewedActionMap(deps.consoleActionMap ?? await loadActionMap(env), platform, scenarioControllerChoices(scenario));
+  const binding = map.routes[parsed.route];
+  if (!binding) throw refusal(`console_action_map_unverified: route_not_bound:${parsed.route}`);
+  if (!verifiedRecord(binding.capture)) throw refusal('console_capture_target_unverified: no_verified_capture_receipt');
+  let control_receipt = null;
+  if (control) {
+    if (!verifiedRecord(binding.control)) throw refusal('console_control_transport_unverified: no_verified_control_receipt');
+    // Necessary, never sufficient: a controller must be attachable right now.
+    const probe = await deps.bridge({ cmd: 'ping', probe_gamepad: true });
+    if (probe?.gamepad?.available !== true) throw refusal(`console_control_transport_unverified: controller_unavailable:${probe?.gamepad?.reason || 'probe_not_supported'}`);
+    control_receipt = binding.control.receipt;
+  }
+  return { platform, route: parsed.route, mode, target: CONSOLE_ROUTES[parsed.route].capture_target, source, map,
+    capture_only: status.capture_only, capture_receipt: binding.capture.receipt, control_receipt };
 }
 
 // Per-frame capture identity (1312 window_screenshot projection): the frame must come from the
-// route's capture target, an allow-listed image, an uncloaked unowned app window, and the same
-// HWND/PID/process start as the run's window.
+// route's capture target, an allow-listed image, an uncloaked unowned app window, carry the
+// route's capture_only flag, and keep the run's HWND/PID/process start. A capture_only frame
+// can never feed a control run.
 export function assertConsoleFrame(frame, consoleRun, pinnedWindow) {
   const out = frame?.out, w = out?.window, route = CONSOLE_ROUTES[consoleRun.route];
   const bad = () => refusal('console_capture_identity_unverified');
   if (!out || out.capture_version !== IDENTITY.capture_version || out.target !== route.capture_target || out.backend !== IDENTITY.backend) throw bad();
+  if (consoleRun.capture_only && out[IDENTITY.capture_only_field] !== true) throw bad();
+  if (out[IDENTITY.capture_only_field] === true && consoleRun.mode === 'control') throw refusal('console_capture_only');
   if (!w || IDENTITY.selector_fields.some(k => w[k] === undefined || w[k] === null)) throw refusal('console_window_lost');
   if (!route.executables.includes(w.executable) || w.cloaked !== IDENTITY.cloaked || !Array.isArray(w.owner_chain) || w.owner_chain.length !== 0
     || !text(w.window_class) || IDENTITY.excluded_window_classes.includes(w.window_class.toLowerCase())
