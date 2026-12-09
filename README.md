@@ -4,6 +4,8 @@
 
 Agent onboard: **[AGENTS.md](AGENTS.md)** (Claude: [CLAUDE.md](CLAUDE.md)). Hosted split: BiloxiStudios/VerseIsland `docs/UEFNMCP-SPLIT.md`.
 
+[Install the hosted plugin](#install-the-hosted-plugin) · [Install the Windows editor client](#installation)
+
 This repo is **not** a Cloudflare Worker and does **not** host Vectorize, metering, or the Verse Island corpus. Those live in **BiloxiStudios/VerseIsland** (`mcp-server`, `uefnmcp-connector`, `vi-site-worker`).
 
 | This repo (UEFN MCP) | Verse Island (hosted) |
@@ -355,10 +357,73 @@ Generic `.mcp.json` / Cursor entry:
 }
 ```
 
-## Requirements
+## Install the hosted plugin
+
+Use the hosted plugin for UEFN and Verse knowledge on a machine without the
+editor. Sign in with your own UEFNMCP account when your client asks. This path
+runs without BrainMon, the Windows installer, or an API key.
+
+### Claude Code
+
+At the Claude Code prompt:
+
+```text
+/plugin marketplace add BizaNator/uefn-mcp
+/plugin install uefnmcp@uefn-mcp
+```
+
+Open `/mcp`, select the UEFNMCP server, and authenticate. To connect directly
+without installing the plugin, run:
+
+```bash
+claude mcp add --scope user --transport http uefnmcp https://uefnmcp.com/mcp
+```
+
+### Codex
+
+```bash
+codex plugin marketplace add BizaNator/uefn-mcp
+codex plugin add uefnmcp@uefn-mcp
+```
+
+Start a new Codex session and follow the authentication prompt for UEFNMCP.
+In the ChatGPT desktop app, open the Plugins Directory after adding the
+marketplace and install **UEFN MCP Hosted** from the UEFN MCP source.
+If your Codex version lacks the plugin commands, use the direct connection:
+
+```bash
+codex mcp add uefnmcp --url https://uefnmcp.com/mcp
+codex mcp login uefnmcp
+```
+
+### Google Antigravity and Gemini CLI
+
+Google moved consumer Gemini CLI users to Antigravity. With the
+[Antigravity CLI](https://antigravity.google/docs/cli/gcli-migration/) installed,
+clone the public repo and run this from your shell:
+
+```bash
+git clone https://github.com/BizaNator/uefn-mcp.git
+cd uefn-mcp
+agy plugin install ./plugins/uefnmcp-google
+```
+
+In Antigravity, run `/mcp`, select `uefnmcp_hosted`, and choose **Authenticate**.
+As a direct connection, run `agy mcp add --type http uefnmcp https://uefnmcp.com/mcp`
+and authenticate `uefnmcp`.
+
+If your studio still uses [Gemini CLI](https://geminicli.com/docs/extensions/reference/),
+run `gemini extensions install ./plugins/uefnmcp-google` from the same checkout.
+Start Gemini CLI and run `/mcp auth uefnmcp`. The direct connection is
+`gemini mcp add --scope user --transport http uefnmcp https://uefnmcp.com/mcp`.
+
+After signing in, ask your assistant to call `list_skills` on UEFNMCP. Use one
+hosted connection per client.
+
+## Windows workstation requirements
 
 - **Node.js** v18 or later (ES modules + top-level `await`)
-- **GitHub access to this private repo.** The one-liner script is public; the checkout is not. Prefer [GitHub CLI](https://cli.github.com/) (`gh auth login`) so `gh repo clone BizaNator/uefn-mcp` works. Git for Windows is enough only if credentials already work.
+- **Git for Windows** with access to GitHub. The client source is public.
 - **Python 3** (local digest SQLite + compile worker / canary)
 - **UEFN** installed and run at least once (log file + digest files)
 - For editor automation: the `client/` relay stack — [client/SETUP.md](client/SETUP.md)
@@ -367,19 +432,17 @@ Generic `.mcp.json` / Cursor entry:
 
 ## Installation
 
-On a **Windows** box with **Node 18+**, GitHub access to this **private** repo, and UEFN. One command — no clone-by-hand:
+On a **Windows** box with **Node 18+**, Git and UEFN, run:
 
 ```powershell
 irm https://uefnmcp.com/install.ps1 | iex
 ```
 
-**The installer script is public** (`https://uefnmcp.com/install.ps1`). `install.ps1` prefers `gh repo clone` for a first checkout. Updates use an explicit fetch of `origin/main` followed by `git merge --ff-only origin/main` (`npm run update` / `install.ps1 -UpdateOnly`). Do **not** run `gh repo sync .` — gh's destination must be `owner/repo`, and this repo is not a fork. A GitHub fetch can retry over HTTPS with `gh` credentials; the fallback never syncs a branch. Updates refuse non-target/detached branches, tracked changes, and local commits, preserving HEAD and files. Failed/refused updates exit nonzero with the Git or safety diagnosis (VISL-491).
-
-```powershell
-winget install GitHub.cli
-gh auth login
-irm https://uefnmcp.com/install.ps1 | iex
-```
+The installer clones the public repository over HTTPS. If you already have an
+authenticated GitHub CLI, it can use that for the initial clone. Updates fetch
+`origin/main` and fast-forward to it (`npm run update` / `install.ps1 -UpdateOnly`).
+Updates refuse non-target or detached branches, tracked changes, and local
+commits. A failed or refused update exits with the Git or safety diagnosis.
 
 That script (this repo's [`install.ps1`](install.ps1), mirrored on the site) will:
 
@@ -398,39 +461,41 @@ From an existing checkout: `.\install.ps1` or `install.cmd` (same printer). Proj
 
 `-Agents` chooses which desktop clients get a config write. The default is `claude` and `cursor`, plus `codex` when `codex` is on PATH. Example: `-Agents claude,cursor,codex`.
 
-### Claude Code
+### Claude Code on an editor workstation
 
-Add this repo's marketplace, then install one plugin:
+Open Claude Code in the configured island and approve the project MCP entries
+created by `install.ps1 -ProjectPath`. Disable the hosted plugin or direct
+hosted entry for that workspace. The local `uefn-mcp` server already
+forwards hosted tools.
 
-```text
-/plugin marketplace add BizaNator/uefn-mcp
+The [Claude Code local plugin](plugins/uefn-mcp/README.md) can also register the
+installed driver. Use a single local registration in the island.
+
+### Codex on an editor workstation
+
+Select `codex` in `install.ps1 -Agents` to register `uefn-mcp`. If
+`codex mcp add` is unavailable, the installer merges the server and its
+environment into `~/.codex/config.toml`. Use the local `uefn-mcp` entry for
+both editor tools and hosted knowledge in that workspace.
+
+### Antigravity or Gemini CLI on an editor workstation
+
+Run the Windows installer with `-ProjectPath` first. From PowerShell, register
+the installed entry point with your assistant. Replace the island path with your
+project folder. If you used a custom `-InstallDir`, adjust the script path.
+
+```powershell
+agy mcp add -e "UEFN_PROJECT_PATH=C:\GameDev\UEFN\MyIsland" uefn-mcp -- node "$env:LOCALAPPDATA\uefn-mcp\index.js"
 ```
 
-- `uefnmcp` is the hosted HTTP MCP (`https://uefnmcp.com/mcp`) for a machine without the editor.
-- `uefn-mcp` is the local stdio driver. Run `install.ps1` first so `%LOCALAPPDATA%\uefn-mcp\index.js` exists. Enable this plugin in place of `uefnmcp`: the local client already forwards hosted tools, and CONNECT.md says to keep a single remote off `https://uefnmcp.com/mcp`.
+For Gemini CLI, run this from the island:
 
-### Codex
-
-Add the same marketplace (Codex reads `.claude-plugin/marketplace.json`):
-
-```bash
-codex plugin marketplace add BizaNator/uefn-mcp
+```powershell
+gemini mcp add --scope project -e "UEFN_PROJECT_PATH=C:\GameDev\UEFN\MyIsland" uefn-mcp node "$env:LOCALAPPDATA\uefn-mcp\index.js"
 ```
 
-Hosted-only, on a machine without the editor:
-
-```bash
-codex mcp add uefnmcp --url https://uefnmcp.com/mcp
-codex mcp login uefnmcp
-```
-
-On an editor machine, `install.ps1` registers the local stdio server when `codex` is selected:
-
-```bash
-codex mcp add uefn-mcp --env HOSTED_MCP_URL=https://uefnmcp.com/mcp --env UEFN_PROJECT_PATH=<island> -- node "%LOCALAPPDATA%/uefn-mcp/index.js"
-```
-
-If `codex mcp add` is missing or exits non-zero, the installer merge-writes `[mcp_servers.uefn-mcp]` and `[mcp_servers.uefn-mcp.env]` in `~/.codex/config.toml` and leaves every other table in place. The local server already forwards hosted tools, so leave the remote `uefnmcp` entry out.
+Use `client_status` to confirm the local server resolves the intended project.
+Disable any hosted plugin or direct hosted entry when using the local server.
 
 ### Cursor
 
