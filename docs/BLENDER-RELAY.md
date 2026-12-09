@@ -54,11 +54,17 @@ A job can run longer than the hosted wait. Read it later with
 
 - There is no tool that runs Python sent from the hosted side. A caller picks a
   bundled script, or a script name from your opt-in folder.
-- Inputs must resolve inside the work folder or `UEFN_BLENDER_ROOTS`. Symlinks
-  are resolved first.
+- Inputs must resolve inside the work folder or `UEFN_BLENDER_ROOTS`. The root
+  is checked before the file is looked up, and again after symlinks resolve, so
+  a caller cannot learn which outside paths exist.
+- Results name paths relative to the work folder (`jobs/<call id>/out`). This
+  machine's folders are replaced in logs and reports before they are sent.
 - Each job is one `blender -b --factory-startup --disable-autoexec` process with
   its own profile and temp folder, and a deadline (`timeout_s`, default 600).
 - One job at a time per connector. A job is never replayed.
 - The result lists output files with size and SHA-256, the report JSON when
   the script writes one, and the end of the log. The files stay on this machine.
   A clean exit is not an import or validation result in an editor.
+
+The connector loop is shared with the headless Unreal relay: see
+[UNREAL-HEADLESS-RELAY.md](UNREAL-HEADLESS-RELAY.md).

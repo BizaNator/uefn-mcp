@@ -35,7 +35,7 @@ const slash = path => path.split(sep).join('/');
 export const str = (description, extra = {}) => ({ type: 'string', minLength: 1, maxLength: 1024, description, ...extra });
 export const name = description => str(description, { maxLength: 128 });
 export const int = (description, minimum, maximum) => ({ type: 'integer', minimum, maximum, description });
-export const obj = (properties, required = []) => ({ type: 'object', additionalProperties: false, properties: { ...properties, timeout_s: int('Seconds before the process is ended. Default 600.', 10, MAX_TIMEOUT_S) }, required });
+export const obj = (properties, required = [], defaultTimeout = DEFAULT_TIMEOUT_S) => ({ type: 'object', additionalProperties: false, properties: { ...properties, timeout_s: int(`Seconds before the process is ended. Default ${defaultTimeout}.`, 10, MAX_TIMEOUT_S) }, required });
 export const INPUT = 'Path inside an allowed root on that machine; relative paths start at the work folder.';
 
 /** Run a process with no shell and a hard deadline. Output is kept as a bounded tail. */

@@ -1,0 +1,128 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, mkdirSync, writeFileSync, existsSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, dirname } from 'node:path';
+import { schemaSha256 } from '../src/epic-native-tools.js';
+import { parsePackageHeader, checkPackageHeader, versionLimits } from '../src/uasset-header.js';
+import { startUnrealHeadlessRelay, stopUnrealHeadlessRelay, unrealHeadlessRelayStatus, unrealHeadlessCatalog, checkPackageHeaders, UNREAL_HEADLESS_TOOLSET } from '../src/unreal-headless-relay.js';
+
+const FORTNITE = [0x601D1886, 0xAC644F84, 0xAA16D3DE, 0x0DEAC7D6], MAIN = [0x697DD581, 0xE64F41AB, 0xAA4A51EC, 0xBEB7B628];
+/** A package summary as the editor writes it, up to the package flags. */
+function pkg({ ue5 = 1018, fortnite = 271, main = 124, name = '/Game/Props/SM_Crate', flags = 0, wide = false } = {}) {
+  const i32 = v => { const b = Buffer.alloc(4); b.writeInt32LE(v); return b; };
+  const u32 = v => { const b = Buffer.alloc(4); b.writeUInt32LE(v >>> 0); return b; };
+  const custom = [[FORTNITE, fortnite], [MAIN, main], [[1, 2, 3, 4], 9]].map(([g, v]) => Buffer.concat([...g.map(u32), i32(v)]));
+  const text = wide ? Buffer.concat([i32(-(name.length + 1)), Buffer.from(name + '\0', 'utf16le')]) : Buffer.concat([i32(name.length + 1), Buffer.from(name + '\0', 'latin1')]);
+  return Buffer.concat([u32(0x9E2A83C1), i32(ue5 >= 1016 ? -9 : -8), i32(864), i32(522), i32(ue5), i32(0),
+    ...(ue5 >= 1016 ? [Buffer.alloc(20, 7), i32(4096)] : []), i32(custom.length), ...custom, ...(ue5 < 1016 ? [i32(4096)] : []), text, u32(flags), Buffer.alloc(64)]);
+}
+
+test('header reader handles both summary layouts and both string encodings', () => {
+  for (const ue5 of [1012, 1015, 1016, 1018]) for (const wide of [false, true]) {
+    const h = parsePackageHeader(pkg({ ue5, wide, flags: 0x800 }));
+    assert.equal(h.package_name, '/Game/Props/SM_Crate'); assert.equal(h.private, true); assert.equal(h.object_versions.ue5, ue5);
+    assert.deepEqual(h.custom_versions.slice(0, 2).map(v => [v.name, v.version]), [['FortniteMain', 271], ['UE5MainStream', 124]]);
+  }
+  assert.throws(() => parsePackageHeader(Buffer.from('not a package at all, just text')), /not_an_unreal_package/);
+  assert.throws(() => parsePackageHeader(pkg().subarray(0, 40)), /truncated_package/);
+});
+
+test('a package saved by a newer engine fails against a reference from the destination', () => {
+  const limits = versionLimits(parsePackageHeader(pkg()));
+  assert.equal(checkPackageHeader(pkg({ flags: 0x800 }), { limits, requirePrivate: true }).ok, true);
+  const newer = checkPackageHeader(pkg({ fortnite: 273, main: 127, flags: 0x800 }), { limits, requirePrivate: true });
+  assert.equal(newer.ok, false);
+  assert.deepEqual(newer.problems.map(p => [p.code, p.stream, p.version, p.limit]), [['saved_by_newer_engine', 'FortniteMain', 273, 271], ['saved_by_newer_engine', 'UE5MainStream', 127, 124]]);
+  assert.deepEqual(checkPackageHeader(pkg(), { limits, requirePrivate: true }).problems.map(p => p.code), ['not_private']);
+  assert.deepEqual(checkPackageHeader(pkg({ flags: 0x800 }), { limits: versionLimits(null, { FortniteMain: 270 }) }).problems.map(p => p.stream), ['FortniteMain']);
+  assert.deepEqual(checkPackageHeader(pkg({ flags: 0x80000800 })).problems.map(p => p.code), ['cooked_or_filtered_package']);
+  assert.deepEqual(checkPackageHeader(pkg({ name: '/Game/A' }), { expectRoot: '/City' }).problems.map(p => p.code), ['unexpected_mount_root']);
+  const unreadable = checkPackageHeader(Buffer.alloc(100));
+  assert.equal(unreadable.ok, false); assert.equal(unreadable.problems[0].code, 'unreadable');
+  assert.equal(checkPackageHeader(pkg({ ue5: 1025 })).warnings[0].code, 'layout_not_verified');
+});
+
+test('local check_package_headers reads plain paths', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'hdr-'));
+  writeFileSync(join(dir, 'ref.uasset'), pkg()); writeFileSync(join(dir, 'new.uasset'), pkg({ fortnite: 273 }));
+  const result = await checkPackageHeaders({ files: [join(dir, 'ref.uasset'), join(dir, 'new.uasset')], reference: join(dir, 'ref.uasset') });
+  assert.equal(result.ok, false); assert.equal(result.failed, 1); assert.equal(result.files[1].problems[0].stream, 'FortniteMain');
+});
+
+const done = async () => { for (let n = 0; n < 300 && unrealHeadlessRelayStatus().state === 'running'; n++) await new Promise(r => setTimeout(r, 2)); return unrealHeadlessRelayStatus(); };
+function harness(commands, { scripts, onRun, env = {} } = {}) {
+  const work = mkdtempSync(join(tmpdir(), 'ue-relay-'));
+  const engine = mkdtempSync(join(tmpdir(), 'ue-engine-'));
+  mkdirSync(join(engine, 'Engine', 'Binaries', 'Linux'), { recursive: true }); mkdirSync(join(engine, 'Engine', 'Build'), { recursive: true });
+  const cmd = join(engine, 'Engine', 'Binaries', 'Linux', 'UnrealEditor-Cmd'); writeFileSync(cmd, '');
+  writeFileSync(join(engine, 'Engine', 'Build', 'Build.version'), JSON.stringify({ MajorVersion: 5, MinorVersion: 8, PatchVersion: 4 }));
+  const project = mkdtempSync(join(tmpdir(), 'ue-proj-')); const uproject = join(project, 'Source.uproject'); writeFileSync(uproject, '{}');
+  const completed = [], runs = [], queue = [...commands];
+  const hosted = { call: async (name, args) => {
+    if (name === 'editor_relay_register') return { catalog_sha256: 'hash' };
+    if (name === 'editor_relay_poll') { const next = queue.shift(); if (!next) { stopUnrealHeadlessRelay(); return {}; } return { command: { dispatch_token: 'd', catalog_sha256: 'hash', toolset: UNREAL_HEADLESS_TOOLSET, ...next } }; }
+    if (name === 'editor_relay_complete') completed.push(args);
+    return {};
+  } };
+  const deps = { hosted, env: { UEFN_UNREAL_WORK_DIR: work, UEFN_UNREAL_CMD: cmd, UEFN_UNREAL_UPROJECT: uproject, ...(scripts ? { UEFN_UNREAL_SCRIPT_DIR: scripts } : {}), ...env }, pause: async () => {},
+    runProcess: async (command, argv, options) => { runs.push({ command, argv, options }); return onRun ? onRun(argv, options) : { exit: 0, tail: '' }; } };
+  return { work, completed, runs, deps, project };
+}
+const sha = (tool, scripts) => schemaSha256(unrealHeadlessCatalog(scripts).find(t => t.tool === tool).inputSchema);
+const jobOf = options => JSON.parse(readFileSync(options.env.UEFNMCP_JOB_JSON, 'utf8'));
+
+test('migrate_to_staging runs the commandlet, needs the marker, and checks the staged headers', async () => {
+  const stage = (argv, options, bytes) => { const job = jobOf(options); mkdirSync(join(job.dest, 'Props'), { recursive: true }); writeFileSync(join(job.dest, 'Props', 'SM_Crate.uasset'), bytes); writeFileSync(join(dirname(job.dest), 'MIGRATED.json'), '{}'); };
+  let call = 0;
+  const h = harness([
+    { call_id: 'm1', tool: 'migrate_to_staging', arguments: { packages: ['/Game/Props/SM_Crate'], reference: 'ref.uasset', require_private: true }, schema_sha256: sha('migrate_to_staging') },
+    { call_id: 'm2', tool: 'migrate_to_staging', arguments: { packages: ['/Game/Props/SM_Crate'], reference: 'ref.uasset', require_private: true }, schema_sha256: sha('migrate_to_staging') },
+    { call_id: 'm3', tool: 'migrate_to_staging', arguments: { packages: ['/Game/Props/SM_Crate'] }, schema_sha256: sha('migrate_to_staging') },
+    { call_id: 'm4', tool: 'migrate_to_staging', arguments: { packages: ['../../etc'] }, schema_sha256: sha('migrate_to_staging') },
+  ], { onRun: (argv, options) => {
+    call++;
+    if (call === 1) { stage(argv, options, pkg({ flags: 0x800 })); return { exit: 139, tail: 'LogPython: UEFNMCP_MIGRATE_OK files=1' }; }   // crash on quit after the marker
+    if (call === 2) { stage(argv, options, pkg({ fortnite: 273, main: 127 })); return { exit: 0, tail: 'UEFNMCP_MIGRATE_OK files=1' }; }
+    return { exit: 0, tail: 'commandlet finished' };                                                                                      // exit 0, script never ran
+  } });
+  writeFileSync(join(h.work, 'ref.uasset'), pkg());
+  const started = await startUnrealHeadlessRelay({ project_id: 'city' }, h.deps);
+  assert.equal(started.engine_version, '5.8.4'); assert.match(started.machine_id, /:unreal-headless$/); assert.equal(started.tools, 3);
+  assert.equal((await done()).state, 'stopped');
+  assert.equal(h.runs.length, 3);
+  const argv = h.runs[0].argv;
+  assert.ok(argv[0].endsWith('Source.uproject')); assert.equal(argv[1], '-run=pythonscript'); assert.ok(argv[2].endsWith('migrate_to_staging.py'));
+  for (const flag of ['-unattended', '-nullrhi', '-nop4']) assert.ok(argv.includes(flag));
+  assert.deepEqual(h.completed.map(c => c.status), ['completed', 'error', 'error', 'error']);
+  assert.equal(h.completed[0].result.marker_found, true); assert.equal(h.completed[0].result.headers.ok, true);
+  assert.deepEqual(h.completed[1].result.headers.files[0].problems.map(p => p.code), ['saved_by_newer_engine', 'saved_by_newer_engine', 'not_private']);
+  assert.equal(h.completed[2].result.marker_found, false);
+  assert.equal(h.completed[3].result.error, 'invalid_arguments');
+  for (const c of h.completed) { const text = JSON.stringify(c.result); assert.equal(text.includes(h.work), false); assert.equal(text.includes(h.project), false); }
+  assert.equal(existsSync(join(h.work, 'unreal.lock')), false);
+});
+
+test('owner scripts: by name, marker required, save-everything scripts refused', async () => {
+  const scripts = mkdtempSync(join(tmpdir(), 'ue-owner-'));
+  writeFileSync(join(scripts, 'deliver.py'), 'print("DELIVER_OK")');
+  writeFileSync(join(scripts, 'resave.py'), 'unreal.EditorAssetLibrary.save_directory("/Game", only_if_is_dirty=False)');
+  const list = ['deliver.py', 'resave.py'], s = sha('run_owner_script', list);
+  const h = harness([
+    { call_id: 'o1', tool: 'run_owner_script', arguments: { script: 'resave.py', expect: 'DONE' }, schema_sha256: s },
+    { call_id: 'o2', tool: 'run_owner_script', arguments: { script: 'deliver.py', expect: 'DELIVER_OK', args: ['{out}', 'ids=3'] }, schema_sha256: s },
+    { call_id: 'o3', tool: 'check_package_headers', arguments: { files: ['/etc/passwd'] }, schema_sha256: sha('check_package_headers', list) },
+  ], { scripts, onRun: (argv, options) => { writeFileSync(argv.find(a => a.startsWith('-abslog=')).slice(8), 'LogPython: DELIVER_OK\n'); return { exit: 0, tail: '' }; } });
+  await startUnrealHeadlessRelay({ project_id: 'city' }, h.deps);
+  await done();
+  assert.equal(h.runs.length, 1);
+  assert.deepEqual(jobOf(h.runs[0].options).args.map(a => a.endsWith(join('o2', 'out')) ? '{out}' : a), ['{out}', 'ids=3']);
+  assert.deepEqual(h.completed.map(c => [c.status, c.result.error]), [['error', 'script_resaves_every_package'], ['completed', undefined], ['error', 'input_outside_allowed_roots']]);
+  assert.equal(h.completed[1].result.marker_found, true);
+});
+
+test('engine and project must be chosen by the machine owner', async () => {
+  const h = harness([]);
+  await assert.rejects(startUnrealHeadlessRelay({ project_id: 'city' }, { ...h.deps, env: { UEFN_UNREAL_WORK_DIR: h.work } }), /unreal_cmd_required/);
+  await assert.rejects(startUnrealHeadlessRelay({ project_id: 'city' }, { ...h.deps, env: { ...h.deps.env, UEFN_UNREAL_EXTRA_ARGS: '-run=other' } }), /unreal_extra_args_invalid/);
+});

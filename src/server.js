@@ -338,6 +338,11 @@ HEADLESS BLENDER RELAY: start_blender_relay registers this machine's Blender
 under its own machine id (default <hostname>:blender) with a fixed
 UEFNMCP.Blender catalog. Opt-in autostart: UEFN_HOSTED_BLENDER_RELAY=1. Hosted
 callers use editor_relay_call; outputs stay in a job folder on this machine.
+HEADLESS UNREAL RELAY: start_unreal_headless_relay does the same for the
+UnrealEditor-Cmd pythonscript commandlet (UEFNMCP.UnrealHeadless: package
+header check, migrate to a staging folder, owner scripts). check_package_headers
+also runs locally with no editor. Opt-in autostart:
+UEFN_HOSTED_UNREAL_HEADLESS_RELAY=1.
 
 PLAYTESTING: enable_toolset('playtest') for playtest, review_scene,
 playtest_status, stop_playtest, upload_playtest_evidence and triage_project.
