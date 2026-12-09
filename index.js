@@ -2,6 +2,7 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { createUeFnMcpServer } from './src/server.js';
 import { runBootUpdateCheck } from './src/client-update.js';
 import { autoStartEditorRelay } from './src/editor-hosted-relay.js';
+import { autoStartBlenderRelay } from './src/blender-hosted-relay.js';
 import { startLanServer } from './src/lan-server.js';
 
 const server = createUeFnMcpServer({ localClipInspection: true });
@@ -25,4 +26,9 @@ void runBootUpdateCheck().catch((err) => {
 // Project-scoped outbound hosted relay; no extra local port or per-agent provider key.
 void autoStartEditorRelay().catch(err => {
   try { process.stderr.write(`[uefn-mcp editor relay] ${err.message}\n`); } catch {}
+});
+
+// Headless Blender connector: opt-in only (UEFN_HOSTED_BLENDER_RELAY=1).
+void autoStartBlenderRelay().catch(err => {
+  try { process.stderr.write(`[uefn-mcp blender relay] ${err.message}\n`); } catch {}
 });

@@ -334,6 +334,10 @@ HOSTED EDITOR RELAY: project-scoped clients connect outbound automatically when
 project identity is configured (UEFN_HOSTED_EDITOR_RELAY=0 disables it).
 start_editor_relay/status/stop expose its state. Hosted epic_* tools address an
 explicit project and machine; a transport reply is not native completion proof.
+HEADLESS BLENDER RELAY: start_blender_relay registers this machine's Blender
+under its own machine id (default <hostname>:blender) with a fixed
+UEFNMCP.Blender catalog. Opt-in autostart: UEFN_HOSTED_BLENDER_RELAY=1. Hosted
+callers use editor_relay_call; outputs stay in a job folder on this machine.
 
 PLAYTESTING: enable_toolset('playtest') for playtest, review_scene,
 playtest_status, stop_playtest, upload_playtest_evidence and triage_project.

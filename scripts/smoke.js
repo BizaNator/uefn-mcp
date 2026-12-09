@@ -181,6 +181,7 @@ const EXPECTED_TOOLS = [
   'client_status',
   'discover_editor_capabilities', 'refresh_editor_tools', 'project_preflight', 'triage_project',
   'author_verse', 'build_scene_graph', 'start_editor_relay', 'editor_relay_status', 'stop_editor_relay',
+  'start_blender_relay', 'blender_relay_status', 'stop_blender_relay',
   'placement_probe', 'review_placement',
   'playtest', 'review_scene', 'run_playtest', 'playtest_status', 'stop_playtest',
   'list_playtest_sources', 'capture_playtest_frame', 'list_playtest_scenarios', 'upload_playtest_evidence',

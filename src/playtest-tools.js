@@ -1,4 +1,5 @@
 import { startEditorRelay, stopEditorRelay, editorRelayStatus } from './editor-hosted-relay.js';
+import { startBlenderRelay, stopBlenderRelay, blenderRelayStatus } from './blender-hosted-relay.js';
 import { authorVerse, buildSceneGraph } from './grounded-authoring.js';
 import { z } from 'zod';
 import { randomUUID } from 'node:crypto';
@@ -45,6 +46,9 @@ export function registerPlaytestClientTools(server, { localClipInspection = fals
   server.tool('start_editor_relay', 'CLIENT: connect this editor to its authenticated hosted project using an outbound command poll. Publishes live schemas; authorized studio writers can call native epic_* tools from hosted MCP. No new inbound port. One connector per process.', { ...scope, machine_id: z.string().optional(), engine: z.enum(['uefn','unreal']).optional(), url: z.string().optional() }, guarded(startEditorRelay));
   server.tool('editor_relay_status', 'CLIENT read-only: current outbound editor connector and active native call. This is local connector state, not native operation acceptance.', {}, guarded(editorRelayStatus));
   server.tool('stop_editor_relay', 'CLIENT: stop claiming hosted editor commands after the current bounded operation. In-flight native work is retained, never replayed or forcibly killed.', {}, guarded(stopEditorRelay));
+  server.tool('start_blender_relay', 'CLIENT: connect headless Blender on this machine to its authenticated hosted project using an outbound command poll, beside any editor connector. Publishes a fixed UEFNMCP.Blender catalog (export_static_fbx, export_character, inspect_fbx, inspect_character, check_logo_uv, render_preview, blender_info); authorized studio writers call them with hosted editor_relay_call. No arbitrary Python: only bundled blender-to-uefn scripts plus scripts the owner placed in UEFN_BLENDER_SCRIPT_DIR. Inputs must be inside the work folder or UEFN_BLENDER_ROOTS; outputs stay in a per-call job folder. No new inbound port.', { ...scope, machine_id: z.string().optional(), blender_path: z.string().optional(), work_dir: z.string().optional() }, guarded(startBlenderRelay));
+  server.tool('blender_relay_status', 'CLIENT read-only: current outbound Blender connector and active job. Local connector state, not proof a job succeeded.', {}, guarded(blenderRelayStatus));
+  server.tool('stop_blender_relay', 'CLIENT: stop claiming hosted Blender jobs after the current one. A running Blender process is left to finish, never replayed.', {}, guarded(stopBlenderRelay));
   server.tool('discover_editor_capabilities', 'CLIENT read-only: discover installed Epic UEFN/Unreal tools and schemas for PCG, animation/IK, Sequencer, profiling and scene work. Reuses descriptions only for the same live editor identity. Catalog presence is not runtime proof.', {
     engine: z.enum(['uefn', 'unreal']).optional(), query: z.string().max(256).optional(), refresh: z.boolean().optional(), url: z.string().optional(), maxToolsets: z.number().int().min(1).max(64).optional(),
   }, guarded(discoverEditorCapabilities));
