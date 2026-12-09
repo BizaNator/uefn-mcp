@@ -107,7 +107,14 @@ class ScopedInput(unittest.TestCase):
         self.assertAlmostEqual(self.clock, 10.5)
         self.assertEqual(self.events, [('key', 86, False), ('key', 86, True)])
 
-    def test_gamepad_focus_loss_neutralizes_and_removes_the_target(self):
+    def test_gamepad_focus_loss_neutralizes_and_removes_the_console_target(self):
+        self.use_console_shot()
+        self.assert_gamepad_stops_on_focus_loss()
+
+    def test_gamepad_focus_loss_neutralizes_and_removes_the_fortnite_target(self):
+        self.assert_gamepad_stops_on_focus_loss()
+
+    def assert_gamepad_stops_on_focus_loss(self):
         @contextmanager
         def target():
             self.events.append('attach')
@@ -127,6 +134,25 @@ class ScopedInput(unittest.TestCase):
                             'left_trigger': 255, 'right_stick': [-32768, 32767]}, 'ms': 500})
         self.assertEqual(out.get('error'), 'window_focus_changed')
         self.assertEqual(self.events, ['attach', '0810ff00000000000080ff7f', '00'*12, 'remove'])
+
+    def use_console_shot(self):
+        self.identity.update(executable='XboxPcApp.exe', window_class='FixtureApp', cloaked=False,
+                             package_family='Microsoft.GamingApp_8wekyb3d8bbwe')
+        bridge._SCOPED_SHOTS['fixture'] = copy.deepcopy(self.identity)
+        bridge._SCOPED_SHOT_INPUT['fixture']['target'] = 'xbox'
+
+    def test_console_shot_is_gamepad_only_and_stays_bound_to_its_process(self):
+        self.use_console_shot()
+        for action in ({'type': 'key', 'key': 'w'}, {'type': 'click', 'x': 0, 'y': 0},
+                       {'type': 'text', 'text': 'test'}, {'type': 'close_client'}):
+            with self.subTest(action=action):
+                out = self.call(action)
+                self.assertEqual(out.get('error'), 'console_gamepad_required')
+                self.assertEqual(self.events, [])
+        self.identity['process_started'] = '456'
+        out = self.call({'type': 'gamepad', 'state': {'buttons': ['a']}, 'ms': 100})
+        self.assertEqual(out.get('error'), 'window_identity_changed')
+        self.assertEqual(self.events, [])
 
     def test_gamepad_validates_the_report_before_connecting(self):
         for state in ({'buttons': ['dpad_left', 'dpad_right']}, {'left_trigger': True},

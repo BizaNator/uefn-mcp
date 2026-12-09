@@ -66,12 +66,32 @@ test('real MCP registration dispatches exact selector and refuses monitor captur
  const [ct,st]=InMemoryTransport.createLinkedPair();const client=new Client({name:'scoped-fixture',version:'0'},{capabilities:{}});
  await Promise.all([server.connect(st),client.connect(ct)]);
  try{seen=[];reply=()=>good();
-  const tools=(await client.listTools()).tools;assert.ok(tools.some(t=>t.name==='cu_screenshot'));
+  const tools=(await client.listTools()).tools;
+  const screenshot = tools.find(tool => tool.name === 'cu_screenshot');
+  assert.ok(screenshot);
+  assert.deepEqual(screenshot.inputSchema.properties.target.enum, [
+    'uefn', 'fortnite', 'obs', 'p4v', 'lore', 'vscode', 'epic_launcher', 'explorer',
+    'xbox', 'ps_remote_play', 'chiaki',
+  ]);
   const out=await client.callTool({name:'cu_screenshot',arguments:{target:'uefn',window:{hwnd:'101',pid:42,process_started:'123'}}});
   assert.equal(out.isError,false);assert.equal(seen[0].cmd,'window_screenshot');assert.deepEqual(seen[0].window,{hwnd:'101',pid:42,process_started:'123'});
   seen=[];const byDialog=await client.callTool({name:'cu_screenshot',arguments:{window:{hwnd:101},format:'jpeg',max_edge:2000}});
   assert.equal(byDialog.isError,false,JSON.stringify(byDialog));assert.deepEqual(seen[0].window,{hwnd:'101'});assert.equal(seen[0].max_edge,1568);assert.equal(byDialog.content[1].mimeType,'image/jpeg');
   seen=[];const bad=await client.callTool({name:'cu_screenshot',arguments:{monitor:'all'}});assert.equal(bad.isError,true);assert.equal(seen.length,0);
+  for (const [target, executable] of [['xbox', 'XboxPcApp.exe'], ['ps_remote_play', 'RemotePlay.exe'], ['chiaki', 'chiaki.exe']]) {
+    seen = [];
+    const consoleIdentity = { ...identity, executable, window_class: 'FixtureApp', cloaked: false,
+      ...(target === 'xbox' ? { package_family: 'Microsoft.GamingApp_8wekyb3d8bbwe' } : {}) };
+    reply = () => ({ ...good(), target, window: consoleIdentity });
+    const captured = await client.callTool({ name: 'cu_screenshot', arguments: { target } });
+    assert.equal(captured.isError, false, JSON.stringify(captured));
+    assert.deepEqual(seen, [{ cmd: 'window_screenshot', target, max_edge: 1280 }]);
+    assert.equal(JSON.parse(captured.content[0].text).window.executable, executable);
+    reply = () => ({ ...good(), target, window: { ...consoleIdentity, cloaked: true } });
+    const hidden = await client.callTool({ name: 'cu_screenshot', arguments: { target } });
+    assert.equal(hidden.isError, true);
+    assert.equal(hidden.content.some(part => part.type === 'image'), false);
+  }
  }finally{await client.close();await server.close();}
 });
 

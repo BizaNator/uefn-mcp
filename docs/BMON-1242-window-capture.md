@@ -90,6 +90,42 @@ bridge, but does not make unsupported renderers compatible.
 
 ## Timeout and compatibility
 
+### Console app windows (BMON-1312)
+
+Bridge v6 accepts three additional `cu_screenshot` targets.
+
+| Target | Process image |
+| --- | --- |
+| `xbox` | `XboxPcApp.exe` or `XboxPcAppCE.exe` from package family `Microsoft.GamingApp_8wekyb3d8bbwe` |
+| `ps_remote_play` | `RemotePlay.exe` |
+| `chiaki` | `chiaki.exe`, including the chiaki-ng Windows build |
+
+The `xbox` target can capture Remote Play content when it is rendered in an
+eligible native Xbox app window. General-purpose browser, shared shell, and
+WebView host windows are outside this target. Console capture uses a visible,
+unowned, uncloaked top-level window in the same interactive session. For an
+explicit selector, pass all three fields from a prior shot: `hwnd`, `pid`, and
+`process_started`. Multiple eligible processes or tied windows require a
+selector. Title text cannot establish app identity.
+
+Console shots are accepted only by the scoped `window_input` gamepad action.
+It uses the full identity and a fresh, single-use shot. The target must stay
+in the foreground. Focus or identity loss releases the virtual controller
+state and removes the target. Capture itself leaves the foreground alone.
+Controller dispatch is distinct from the remote player receiving input.
+
+This draft's tests use synthetic windows and controller doubles. Native
+renderer and controller compatibility require source review and a named
+custody handoff before testing.
+
+References: [Windows window cloaking](https://learn.microsoft.com/en-us/windows/win32/api/dwmapi/ne-dwmapi-dwmwindowattribute),
+[installed package identity](https://learn.microsoft.com/en-us/windows/win32/api/appmodel/nf-appmodel-getpackagefamilyname),
+[Xbox Remote Play](https://www.xbox.com/en-US/consoles/remote-play),
+[PS Remote Play for PC](https://www.playstation.com/en-ca/support/games/playstation-remote-play-on-pc-and-mac/),
+and [Chiaki Windows builds](https://github.com/chiaki-ng/chiaki-ng/blob/main/.github/workflows/build-msys2.yml).
+
+### Existing editor capture paths
+
 Independent timeout diagnostics use the same verified UEFN capture contract and
 write a fresh PNG only after validation. They never capture the whole virtual
 desktop, replay the timed-out editor command, or claim that it stopped.
