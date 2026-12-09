@@ -78,6 +78,7 @@ Local (full playbook in this checkout):
 - [skills/uefn-extend-tools/SKILL.md](skills/uefn-extend-tools/SKILL.md) — add a CLIENT tool
 - [skills/scene-graph-author/SKILL.md](skills/scene-graph-author/SKILL.md) — Scene Graph entities + prefab from a spec (`author_scene_graph_entities`); per-instance material overrides are plain JSON only (no material-asset serializer)
 - [skills/uefn-editor-settings/SKILL.md](skills/uefn-editor-settings/SKILL.md) — typed editor preferences (`editor-settings` toolset): engine default vs live vs persisted; preview, apply, restore; INI patch only with the editor closed
+- [skills/headless-relay/SKILL.md](skills/headless-relay/SKILL.md) — set up, run, check and extend the opt-in headless Blender and headless Unreal connectors (`start_blender_relay`, `start_unreal_headless_relay`); plan and design in `docs/HEADLESS-RELAY-PLAN.md`
 
 Hosted stubs (`call_hosted_mcp` `list_skills` / `get_skill('<folder>')`):
 
