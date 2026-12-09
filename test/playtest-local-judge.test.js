@@ -4,24 +4,29 @@ import { mkdtemp, rm, readdir, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
+import { createServer } from 'node:http';
 import { z } from 'zod';
-import { LocalVisualJudge, refuseModelCard, validateAnswer, parseJudgeJson, localJudgeConfig, playtestJudge, judgeMode } from '../src/playtest-local-judge.js';
+import { LocalVisualJudge, refuseBackendListing, validateAnswer, parseJudgeJson, localJudgeConfig, playtestJudge, judgeMode } from '../src/playtest-local-judge.js';
 import { reviewScene, runPlaytest, playtestStatus } from '../src/playtest-runner.js';
 import { registerPlaytestClientTools } from '../src/playtest-tools.js';
 
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAARgAAAEYAQAAAACv9dQhAAAATklEQVR42u3ZoQ3AMAADwU8X6f47RkpJigqKI52pD5l6rH5zxTAMwzAMwzBMVWtnfpr7rWzIMAzDMAzDMAzDMMzpZvgQGYZhGIZhGKaqB4heFTaRz7VhAAAAAElFTkSuQmCC', 'base64');
 const frame = () => ({ image: png, mimeType: 'image/png', out: { ok: true, source: 'fortnite', captured_at: new Date().toISOString(), width: 280, height: 280, sha256: createHash('sha256').update(png).digest('hex'), shot: `shot-${randomUUID()}`, window: { hwnd: '42', pid: 99, process_started: 'fixture-start' } } });
-const LOCAL_CARD = { id: 'qwen3.8-27b', available: true, routes_offbox: false, supports_vision: true, supports_tools: true };
-const OFFBOX_CARD = { id: 'qwen3.6-vl', available: true, routes_offbox: true, offbox_tiers: ['alibaba'], supports_vision: true };
-const env = (model = 'qwen3.8-27b', extra = {}) => ({ UEFN_PLAYTEST_LOCAL_JUDGE_URL: 'http://10.15.0.20:7077/v1/', UEFN_PLAYTEST_LOCAL_JUDGE_MODEL: model, ...extra });
+// Direct vLLM listing (what qwen3.8-27b on BRAINZ :8205 returns) vs the routing gateway's cards.
+const DIRECT_CARD = { id: 'qwen3.8-27b', object: 'model', owned_by: 'vllm-frontend-rs', root: '/model' };
+const GATEWAY_LOCAL_CARD = { id: 'qwen3.8-27b', available: true, routes_offbox: false, supports_vision: true, supports_tools: true };
+const GATEWAY_OFFBOX_CARD = { id: 'qwen3.6-vl', owned_by: 'provider-chain', available: true, routes_offbox: true, offbox_tiers: ['alibaba'], supports_vision: true };
+const env = (model = 'qwen3.8-27b', extra = {}) => ({ UEFN_PLAYTEST_LOCAL_JUDGE_URL: 'http://10.15.0.20:8205/v1/', UEFN_PLAYTEST_LOCAL_JUDGE_MODEL: model, ...extra });
 const IMG = [{ id: 'frame', role: 'current', format: 'png', data_base64: 'AA==' }];
 
-function fakeGateway({ cards = [LOCAL_CARD, OFFBOX_CARD], content, served = 'qwen3.8-27b', headers = { 'x-sb-backend-used': 'qwen3.8-27b' } } = {}) {
+function fakeGateway({ cards = [DIRECT_CARD], content, served = 'qwen3.8-27b', headers = {}, listingHeaders = {} } = {}) {
   const calls = [];
   const fetchImpl = async (url, init) => {
     calls.push({ url, method: init.method, body: init.body ? JSON.parse(init.body) : null });
-    if (url.endsWith('/models')) return { ok: true, status: 200, headers: new Headers(), json: async () => ({ data: cards }) };
-    return { ok: true, status: 200, headers: new Headers(headers), json: async () => ({ model: served, choices: [{ message: { content } }], usage: { prompt_tokens: 700, completion_tokens: 50 } }) };
+    if (url.endsWith('/models')) return { ok: true, status: 200, headers: new Headers(listingHeaders), json: async () => ({ data: cards }) };
+    const body = { choices: [{ message: { content } }], usage: { prompt_tokens: 700, completion_tokens: 50 } };
+    if (served !== null) body.model = served;
+    return { ok: true, status: 200, headers: new Headers(headers), json: async () => body };
   };
   return { calls, fetchImpl };
 }
@@ -64,7 +69,7 @@ test('a passed judge argument cannot select or override the configured judge', a
 
 // ---------- item 2: local route trust ----------
 test('gateway URL must be loopback, private, link-local or allow-listed', () => {
-  assert.equal(localJudgeConfig({}).url, 'http://127.0.0.1:7077/v1');
+  assert.equal(localJudgeConfig({}).url, 'http://127.0.0.1:8205/v1', 'default is the direct backend, not the :7077 gateway');
   for (const ok of ['http://10.15.0.20:7077/v1', 'http://192.168.1.4:7077/v1', 'http://172.20.0.1/v1', 'http://localhost:7077/v1', 'http://[::1]:7077/v1', 'http://169.254.1.1/v1']) assert.doesNotThrow(() => localJudgeConfig({ UEFN_PLAYTEST_LOCAL_JUDGE_URL: ok }), ok);
   for (const bad of ['https://api.example.com/v1', 'http://8.8.8.8/v1', 'http://brainz.lan:7077/v1', 'http://172.32.0.1/v1']) assert.throws(() => localJudgeConfig({ UEFN_PLAYTEST_LOCAL_JUDGE_URL: bad }), /local_judge_host_not_local/, bad);
   assert.doesNotThrow(() => localJudgeConfig({ UEFN_PLAYTEST_LOCAL_JUDGE_URL: 'http://brainz.lan:7077/v1', UEFN_PLAYTEST_LOCAL_JUDGE_HOSTS: 'brainz.lan' }));
@@ -72,24 +77,79 @@ test('gateway URL must be loopback, private, link-local or allow-listed', () => 
   assert.throws(() => localJudgeConfig({ UEFN_PLAYTEST_LOCAL_JUDGE_URL: 'http://u:p@127.0.0.1/v1' }), /local_judge_url_invalid/);
 });
 
-test('model card gate refuses off-box, unavailable and non-vision models', () => {
-  assert.equal(refuseModelCard(LOCAL_CARD, 'qwen3.8-27b'), null);
-  assert.equal(refuseModelCard(OFFBOX_CARD, 'qwen3.6-vl'), 'routes_offbox');
-  assert.equal(refuseModelCard({ ...LOCAL_CARD, routes_offbox: undefined }, 'qwen3.8-27b'), 'routes_offbox');
-  assert.equal(refuseModelCard({ ...LOCAL_CARD, available: false, unavailable_reason: 'backend_down' }, 'qwen3.8-27b'), 'unavailable_backend_down');
-  assert.equal(refuseModelCard({ ...LOCAL_CARD, supports_vision: false }, 'qwen3.8-27b'), 'no_vision');
+test('listing gate: only a direct inference server listing the pinned model is accepted', () => {
+  assert.equal(refuseBackendListing({ data: [DIRECT_CARD] }, new Headers(), 'qwen3.8-27b', {}), null);
+  assert.equal(refuseBackendListing({ data: [{ id: 'qwen3.8-27b', owned_by: 'llamacpp' }] }, new Headers(), 'qwen3.8-27b', {}), null);
+  // The :7077 model-manager style listing is a gateway, even when the pinned card says routes_offbox:false.
+  assert.equal(refuseBackendListing({ data: [GATEWAY_LOCAL_CARD] }, new Headers(), 'qwen3.8-27b', {}), 'gateway_listing');
+  assert.equal(refuseBackendListing({ data: [DIRECT_CARD, GATEWAY_OFFBOX_CARD] }, new Headers(), 'qwen3.8-27b', {}), 'gateway_listing');
+  assert.equal(refuseBackendListing({ data: [{ ...DIRECT_CARD, owned_by: 'alias' }] }, new Headers(), 'qwen3.8-27b', {}), 'gateway_listing');
+  assert.equal(refuseBackendListing({ data: [DIRECT_CARD] }, new Headers({ 'x-sb-gateway': '1' }), 'qwen3.8-27b', {}), 'gateway_listing');
+  assert.equal(refuseBackendListing({ data: [{ id: 'other', owned_by: 'vllm' }] }, new Headers(), 'qwen3.8-27b', {}), 'model_not_listed');
+  assert.equal(refuseBackendListing({ data: [{ id: 'qwen3.8-27b', owned_by: 'openai' }] }, new Headers(), 'qwen3.8-27b', {}), 'not_a_direct_backend');
+  assert.equal(refuseBackendListing({ data: [{ id: 'qwen3.8-27b', owned_by: 'my-server' }] }, new Headers(), 'qwen3.8-27b', { UEFN_PLAYTEST_LOCAL_JUDGE_BACKENDS: 'my-server' }), null);
+  assert.equal(refuseBackendListing({ nope: 1 }, new Headers(), 'qwen3.8-27b', {}), 'listing_invalid');
 });
 
-test('off-box model refused before a frame is sent; per-response backend headers checked', async () => {
-  let gw = fakeGateway({ content: answerJson(GOOD) });
-  await assert.rejects(new LocalVisualJudge({ env: env('qwen3.6-vl'), fetchImpl: gw.fetchImpl }).review({ images: IMG, questions: { sign: QUESTIONS.sign } }), /routes_offbox/);
+test('gateway listing refused before a frame is sent; response provenance checked', async () => {
+  let gw = fakeGateway({ cards: [GATEWAY_LOCAL_CARD, GATEWAY_OFFBOX_CARD], content: answerJson(GOOD) });
+  await assert.rejects(new LocalVisualJudge({ env: env(), fetchImpl: gw.fetchImpl }).review({ images: IMG, questions: { sign: QUESTIONS.sign } }), /gateway_listing/);
   assert.equal(gw.calls.filter(c => c.url.endsWith('/chat/completions')).length, 0);
+  gw = fakeGateway({ content: answerJson(GOOD), served: null });
+  await assert.rejects(new LocalVisualJudge({ env: env(), fetchImpl: gw.fetchImpl }).review({ images: IMG, questions: { sign: QUESTIONS.sign } }), /provenance_missing/);
+  gw = fakeGateway({ content: answerJson(GOOD), served: 'qwen3.6-vl' });
+  await assert.rejects(new LocalVisualJudge({ env: env(), fetchImpl: gw.fetchImpl }).review({ images: IMG, questions: { sign: QUESTIONS.sign } }), /served_by_other_model/);
   gw = fakeGateway({ content: answerJson(GOOD), headers: { 'x-sb-backend-used': 'alibaba/qwen-vl' } });
   await assert.rejects(new LocalVisualJudge({ env: env(), fetchImpl: gw.fetchImpl }).review({ images: IMG, questions: { sign: QUESTIONS.sign } }), /served_by_other_backend/);
   gw = fakeGateway({ content: answerJson(GOOD), headers: { 'x-sb-backend-used': 'qwen3.8-27b', 'x-sb-resolved-fallback-reason': 'backend_down' } });
   await assert.rejects(new LocalVisualJudge({ env: env(), fetchImpl: gw.fetchImpl }).review({ images: IMG, questions: { sign: QUESTIONS.sign } }), /gateway_fallback/);
-  gw = fakeGateway({ content: answerJson(GOOD), served: 'qwen3.6-vl' });
-  await assert.rejects(new LocalVisualJudge({ env: env(), fetchImpl: gw.fetchImpl }).review({ images: IMG, questions: { sign: QUESTIONS.sign } }), /served_by_other_model/);
+});
+
+// Real HTTP fixtures: every request body is recorded, so we can assert no image reached any upstream.
+async function upstream(handler) {
+  const seen = [];
+  const server = createServer((req, res) => {
+    let body = ''; req.on('data', c => { body += c; }); req.on('end', () => { seen.push({ method: req.method, url: req.url, body }); handler(req, res, body); });
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  return { seen, url: `http://127.0.0.1:${server.address().port}/v1`, close: () => new Promise(r => server.close(r)) };
+}
+const IMAGE_B64 = png.toString('base64');
+const realImg = [{ id: 'frame', role: 'current', format: 'png', data_base64: IMAGE_B64 }];
+
+test('backend down: refused, and no upstream ever receives the image', async () => {
+  const gateway = await upstream((req, res) => { res.writeHead(200, { 'content-type': 'application/json' }); res.end('{}'); });
+  // A closed port stands in for the stopped direct backend; the gateway fixture is a separate
+  // upstream that must never be used as a fallback.
+  const dead = await upstream(() => {}); const deadUrl = dead.url; await dead.close();
+  const judge = new LocalVisualJudge({ env: { UEFN_PLAYTEST_LOCAL_JUDGE_URL: deadUrl }, timeoutMs: 2000 });
+  await assert.rejects(judge.review({ images: realImg, questions: { sign: QUESTIONS.sign } }), /local_judge_unreachable/);
+  assert.equal(gateway.seen.length, 0, 'no fallback upstream contacted');
+  assert.equal(dead.seen.some(r => r.body.includes(IMAGE_B64)), false);
+  await gateway.close();
+});
+
+test('gateway-style upstream: refused at the listing, the image is never sent', async () => {
+  const gw = await upstream((req, res) => {
+    res.writeHead(200, { 'content-type': 'application/json', 'x-sb-backend-used': 'qwen3.8-27b' });
+    res.end(JSON.stringify(req.url.endsWith('/models') ? { data: [GATEWAY_LOCAL_CARD, GATEWAY_OFFBOX_CARD] } : { model: 'qwen3.8-27b', choices: [{ message: { content: answerJson(GOOD) } }] }));
+  });
+  const judge = new LocalVisualJudge({ env: { UEFN_PLAYTEST_LOCAL_JUDGE_URL: gw.url } });
+  await assert.rejects(judge.review({ images: realImg, questions: { sign: QUESTIONS.sign } }), /gateway_listing/);
+  assert.deepEqual(gw.seen.map(r => r.url), ['/v1/models']);
+  assert.equal(gw.seen.some(r => r.body.includes(IMAGE_B64)), false);
+  await gw.close();
+});
+
+test('direct vLLM-style upstream: accepted, image sent once to that backend only', async () => {
+  const be = await upstream((req, res) => {
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify(req.url.endsWith('/models') ? { object: 'list', data: [DIRECT_CARD] } : { model: 'qwen3.8-27b', choices: [{ message: { content: answerJson({ sign: { p_yes: 0.9 } }) } }] }));
+  });
+  const r = await new LocalVisualJudge({ env: { UEFN_PLAYTEST_LOCAL_JUDGE_URL: be.url } }).review({ images: realImg, questions: { sign: QUESTIONS.sign } });
+  assert.equal(r.status, 'reviewed'); assert.equal(r.served_backend, 'direct:qwen3.8-27b');
+  assert.equal(be.seen.filter(x => x.body.includes(IMAGE_B64)).length, 1);
+  await be.close();
 });
 
 // ---------- item 3: advisory, strict ----------
@@ -98,7 +158,7 @@ test('valid answers are reported exactly, uncalibrated and advisory, with thinki
   const result = await new LocalVisualJudge({ env: env(), fetchImpl: gw.fetchImpl }).review({ images: IMG, questions: QUESTIONS, box_gates: { sign_box: { presence: 'sign' } } });
   assert.equal(result.status, 'reviewed');
   assert.equal(result.calibrated, false); assert.equal(result.advisory, true);
-  assert.equal(result.served_backend, 'qwen3.8-27b');
+  assert.equal(result.served_backend, 'direct:qwen3.8-27b');
   assert.deepEqual(result.answers.sign, { type: 'noul', noul: 0.92 });
   assert.equal(result.answers.view.confidence, 0.8);
   assert.equal(result.answers.read.score, 1);
@@ -235,6 +295,34 @@ test('local: runner login/disconnect answers do not stop the run; invalid answer
   assert.equal(done.outcome, 'CONTROLLER_REVIEW');
   assert.match(done.reason, /local_answers_invalid:road=incomplete_options/);
   assert.equal(h.uploads.length, 0);
+});
+
+test('local: requested named checks are reported unsupported, not dropped (scenario run)', async () => {
+  const h = harness(payload => ({ ...allYes(payload), checks_unsupported: payload.checks }));
+  const started = await runPlaytest({ project_id: 'p', scenario: SCENARIO, checks: ['layout'], limits: { max_steps: 1, max_seconds: 5, settle_ms: 0 }, report: false }, h.deps);
+  const done = await completed(started.run_id);
+  assert.deepEqual(h.judged[0].checks, ['layout'], 'local judge receives the requested named checks');
+  assert.deepEqual(done.checks_unsupported, ['layout']);
+  assert.deepEqual(h.calls.find(c => c.name === 'playtest_run_create').args.metadata.checks_unsupported, ['layout']);
+  const obs = JSON.parse(await readFile(join(directory, started.run_id, '0001-observation.json'), 'utf8'));
+  assert.deepEqual(obs.checks_unsupported, ['layout']);
+});
+
+test('hosted: scenario runs still send an empty checks list (unchanged)', async () => {
+  const calls = []; let revision = 0; const id = `fixture-${randomUUID()}`;
+  const hosted = { call: async (name, args) => {
+    calls.push({ name, args });
+    if (name === 'playtest_run_create') return { run: { run_id: id, lifecycle: 'queued', revision } };
+    if (name === 'playtest_run_get') return { run: { run_id: id, lifecycle: 'running', revision } };
+    if (name === 'playtest_run_update') return { run: { revision: ++revision } };
+    if (name === 'visual_review') return { status: 'reviewed', model: 'jev-1.14.0', observations: [], answers: Object.fromEntries(Object.entries(args.questions).map(([q, v]) => [q, v.type === 'box' ? { type: 'box', box: null } : { type: 'noul', noul: 0.01 }])) };
+    return { status: 'ok' };
+  }, upload: async () => ({ revision: ++revision, evidence: { id: 'e' } }) };
+  const started = await runPlaytest({ project_id: 'p', scenario: SCENARIO, checks: ['layout'], limits: { max_steps: 1, max_seconds: 5, settle_ms: 0 }, report: false }, { env: {}, hosted, evidence: { resolve: () => null }, capture: async () => frame() });
+  await completed(started.run_id);
+  const review = calls.find(c => c.name === 'visual_review');
+  assert.deepEqual(review.args.checks, []);
+  assert.equal(Object.hasOwn(calls.find(c => c.name === 'playtest_run_create').args.metadata, 'checks_unsupported'), false);
 });
 
 test('playtestJudge defaults to hosted visual_review', async () => {

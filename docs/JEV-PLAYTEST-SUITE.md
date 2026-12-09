@@ -206,22 +206,31 @@ selects or overrides it; hosted `visual_review` stays the default.
 | Local environment | Default |
 |---|---|
 | `UEFN_PLAYTEST_JUDGE` | `hosted` (`local` opts in) |
-| `UEFN_PLAYTEST_LOCAL_JUDGE_URL` | `http://127.0.0.1:7077/v1` |
+| `UEFN_PLAYTEST_LOCAL_JUDGE_URL` | `http://127.0.0.1:8205/v1`: a **direct** inference server, not a routing gateway |
 | `UEFN_PLAYTEST_LOCAL_JUDGE_MODEL` | `qwen3.8-27b` |
 | `UEFN_PLAYTEST_LOCAL_JUDGE_HOSTS` | empty; extra allowed host names, comma-separated |
+| `UEFN_PLAYTEST_LOCAL_JUDGE_BACKENDS` | empty; extra accepted `/models` `owned_by` values for direct servers |
 
-**Route trust.**
-- The URL host must be loopback, RFC 1918, link-local or ULA, or be listed in `UEFN_PLAYTEST_LOCAL_JUDGE_HOSTS`. Public hosts and unlisted names are refused. URLs with credentials, a query or a fragment are refused.
-- Before any capture or hosted run record, `GET /models` must list the exact model with `available:true`, `routes_offbox:false`, no `offbox_tiers` and `supports_vision:true`. This listing check is cached for 60 s.
-- After each reply, the response is discarded and the call refused if any of these hold:
-  - the gateway reports `x-sb-backend-used` for another backend;
-  - the gateway reports `x-sb-resolved-fallback-reason`;
-  - the body reports another model.
+On BRAINZ the direct server for `qwen3.8-27b` is its vLLM container, published on
+port 8205 (`http://10.15.0.20:8205/v1` from LAN clients). The StudioBrain
+model-manager gateway on :7077 is **refused**: it can fall back to another provider
+and decides where a request runs only after it has received the image.
 
-**Residual trust.**
-- The StudioBrain gateway (:7077) has no request-time "local only" or "no fallback" switch. `routes_offbox` is a listing-time description of the configured chain.
-- The client therefore trusts the gateway operator's routing. The per-response headers detect a fallback only **after** the frame was processed, and they are absent on gateways that do not send them.
-- Pin an exact model id that has no off-box chain. Never use a chain alias.
+**Route trust: enforced before any frame is sent.**
+- The URL host must be loopback, RFC 1918, link-local or ULA, or be listed in `UEFN_PLAYTEST_LOCAL_JUDGE_HOSTS`. Public hosts and unlisted names are refused, and so are URLs with credentials, a query or a fragment.
+- Before any capture and before any hosted run record (`playtest` and `review_scene` both), `GET /models` must show a direct inference server. The call is refused when any of these hold:
+  - the backend is unreachable or the listing is malformed;
+  - the listing carries gateway `x-sb-*` headers;
+  - any card has routing fields (`routes_offbox`, `offbox_tiers`), or any card is a `provider-chain` or `alias`;
+  - the pinned model is not listed;
+  - its `owned_by` is not a direct server (`vllm*`, `llamacpp`/`llama.cpp`, `llama-server`, `sglang`, or a value in `UEFN_PLAYTEST_LOCAL_JUDGE_BACKENDS`).
+- The listing check is cached for 60 s. If it fails, local mode refuses, and no frame is processed anywhere.
+- Every reply is also checked for provenance; this is an extra check, not the prevention. The call is refused, and the reply discarded, when:
+  - the body has no `model` id;
+  - the body names another model;
+  - gateway headers appear and show another backend or a fallback.
+
+**Residual trust.** The client trusts the operator who configures `UEFN_PLAYTEST_LOCAL_JUDGE_URL` to point at the real local engine. A direct engine serves one model and has no provider fallback, but the client cannot inspect the process behind the port.
 
 **Media stays local for the whole run.**
 - In local mode the runner uploads no frames, logs, preflight reports, runner-error receipts or attachments.

@@ -8,14 +8,20 @@
 //
 // Environment (client machine only):
 //   UEFN_PLAYTEST_JUDGE              hosted (default) | local
-//   UEFN_PLAYTEST_LOCAL_JUDGE_URL    default http://127.0.0.1:7077/v1
-//   UEFN_PLAYTEST_LOCAL_JUDGE_MODEL  default qwen3.8-27b
-//   UEFN_PLAYTEST_LOCAL_JUDGE_HOSTS  optional comma list of extra allowed host names
+//   UEFN_PLAYTEST_LOCAL_JUDGE_URL      default http://127.0.0.1:8205/v1 (a DIRECT inference server)
+//   UEFN_PLAYTEST_LOCAL_JUDGE_MODEL    default qwen3.8-27b
+//   UEFN_PLAYTEST_LOCAL_JUDGE_HOSTS    optional comma list of extra allowed host names
+//   UEFN_PLAYTEST_LOCAL_JUDGE_BACKENDS optional comma list of extra accepted /models owned_by values
 // The URL host must be loopback, RFC 1918, link-local, or on the allow-list.
+//
+// Local-only is enforced BEFORE any frame is sent: the URL must be a direct inference
+// server (one engine, no routing), checked from its GET /models listing. A routing
+// gateway (e.g. a model-manager that can fall back to another provider) is refused,
+// because it decides where a request runs only after it has received the image.
 
 import { isIP } from 'node:net';
 
-const DEFAULT_URL = 'http://127.0.0.1:7077/v1';
+const DEFAULT_URL = 'http://127.0.0.1:8205/v1';
 const DEFAULT_MODEL = 'qwen3.8-27b';
 const MODEL_CHECK_TTL_MS = 60_000;
 const MAX_IMAGES = 8;
@@ -54,14 +60,26 @@ export function localJudgeConfig(env = process.env) {
   return { url: raw, host: url.hostname, model: env.UEFN_PLAYTEST_LOCAL_JUDGE_MODEL || DEFAULT_MODEL };
 }
 
-// Pure check of one /models entry. Returns null when acceptable, else a reason.
-export function refuseModelCard(card, model) {
-  if (!plain(card)) return 'model_not_listed';
-  if (card.id !== model) return 'model_id_mismatch';
-  if (card.routes_offbox !== false) return 'routes_offbox';
-  if (Array.isArray(card.offbox_tiers) && card.offbox_tiers.length) return 'routes_offbox';
-  if (card.available !== true) return `unavailable${card.unavailable_reason ? `_${card.unavailable_reason}` : ''}`;
-  if (card.supports_vision !== true) return 'no_vision';
+// Pure check of a /models listing before any frame is sent. Returns null when the
+// endpoint is a direct inference server that lists the pinned model, else a reason.
+// Gateway signs: routing fields on any card (routes_offbox, offbox_tiers), provider
+// chains or aliases, or gateway x-sb-* response headers on the listing itself.
+const DIRECT_OWNERS = [/^vllm/i, /^llama[._-]?cpp/i, /^llama-server/i, /^sglang/i];
+export function refuseBackendListing(listing, headers, model, env = process.env) {
+  const headerNames = typeof headers?.keys === 'function' ? [...headers.keys()] : Object.keys(headers || {});
+  if (headerNames.some(h => h.toLowerCase().startsWith('x-sb-'))) return 'gateway_listing';
+  const cards = Array.isArray(listing?.data) ? listing.data : Array.isArray(listing) ? listing : null;
+  if (!cards) return 'listing_invalid';
+  for (const card of cards) {
+    if (!plain(card)) return 'listing_invalid';
+    if (['routes_offbox', 'offbox_tiers'].some(k => Object.hasOwn(card, k))) return 'gateway_listing';
+    if (['provider-chain', 'alias'].includes(String(card.owned_by || '').toLowerCase())) return 'gateway_listing';
+  }
+  const card = cards.find(c => c.id === model);
+  if (!card) return 'model_not_listed';
+  const owner = String(card.owned_by || '');
+  const extra = (env.UEFN_PLAYTEST_LOCAL_JUDGE_BACKENDS || '').split(',').map(x => x.trim()).filter(Boolean);
+  if (!DIRECT_OWNERS.some(re => re.test(owner)) && !extra.includes(owner)) return 'not_a_direct_backend';
   return null;
 }
 
@@ -173,7 +191,7 @@ export function shapeAnswer(q, raw) { return validateAnswer(q, raw).answer ?? nu
 export class LocalVisualJudge {
   constructor({ env = process.env, fetchImpl = globalThis.fetch, timeoutMs = 60_000, now = () => Date.now() } = {}) {
     Object.assign(this, localJudgeConfig(env));
-    this.fetch = fetchImpl; this.timeoutMs = timeoutMs; this.now = now; this.checkedAt = -Infinity;
+    this.env = env; this.fetch = fetchImpl; this.timeoutMs = timeoutMs; this.now = now; this.checkedAt = -Infinity;
   }
 
   async #request(path, init = {}) {
@@ -187,28 +205,28 @@ export class LocalVisualJudge {
     return { body, headers: response.headers };
   }
 
-  // Listing-time check (cached for a minute). It describes the configured route;
-  // it cannot enforce where a single request is processed (see #servedBy).
+  // Enforced before forwarding: the configured URL must be a direct inference server
+  // listing the pinned model (no routing gateway that could fall back). Re-checked at
+  // most once a minute; an unreachable backend or any refusal blocks the frame.
   async assertLocalModel() {
     if (this.now() - this.checkedAt < MODEL_CHECK_TTL_MS) return;
-    const { body: listing } = await this.#request('/models', { method: 'GET' });
-    const cards = Array.isArray(listing?.data) ? listing.data : Array.isArray(listing) ? listing : [];
-    const reason = refuseModelCard(cards.find(card => card?.id === this.model), this.model);
+    const { body: listing, headers } = await this.#request('/models', { method: 'GET' });
+    const reason = refuseBackendListing(listing, headers, this.model, this.env);
     if (reason) throw new Error(`local_judge_model_refused:${reason}`);
     this.checkedAt = this.now();
   }
 
-  // Per-response check. The BRAINZ gateway (studiobrain model-manager) reports
-  // x-sb-backend-used and, when it fell back, x-sb-resolved-fallback-reason.
-  // It has no request-time "local only" switch, so this is detection after the
-  // request was processed, not prevention.
+  // Extra provenance check on every response (prevention is the listing gate above).
+  // The response must name the pinned model; a missing model id is a refusal. If
+  // gateway x-sb-* headers appear anyway, they must show the pinned backend and no fallback.
   #servedBy(headers, body) {
     const get = name => (typeof headers?.get === 'function' ? headers.get(name) : null);
     const backend = get('x-sb-backend-used'), fallback = get('x-sb-resolved-fallback-reason');
     if (fallback) throw new Error('local_judge_model_refused:gateway_fallback');
     if (backend && backend !== this.model) throw new Error('local_judge_model_refused:served_by_other_backend');
-    if (body?.model && body.model !== this.model) throw new Error('local_judge_model_refused:served_by_other_model');
-    return backend || 'unreported';
+    if (typeof body?.model !== 'string' || !body.model) throw new Error('local_judge_model_refused:provenance_missing');
+    if (body.model !== this.model) throw new Error('local_judge_model_refused:served_by_other_model');
+    return backend || `direct:${body.model}`;
   }
 
   // Same image/question contract as hosted visual_review, typed questions only.
