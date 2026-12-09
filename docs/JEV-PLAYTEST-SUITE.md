@@ -562,6 +562,13 @@ Unverified PC intent to controller reference (BMON-1311 reviews it):
 | menu back / game menu | Esc | B / menu | circle / options |
 | map | M | view | touchpad press |
 
+Console windows reach a judge only through a `playtest` run that passed this
+preflight. The shared capture helper serves a `console:*` source only with the
+context that preflight admitted. `review_scene` and `review_placement` refuse a
+console `source` or `reference_source` before any capture or upload, with
+`console_source_requires_playtest_preflight`. `capture_playtest_frame` refuses
+console sources for the same reason.
+
 No live console claim is made. Each of these needs its own receipt on a
 released build before it counts as supported:
 - a two-agent shared party;

@@ -185,6 +185,9 @@ async function saveFrame(r, frame, label) {
 }
 
 export async function reviewScene(args = {}, deps = {}) {
+  // Console windows go to a judge only through the playtest console preflight; refuse them here,
+  // as source or reference, before any judge probe, capture or upload.
+  for (const s of [args.source, args.reference_source]) if (typeof s === 'string' && s.startsWith('console:')) throw refusal('console_source_requires_playtest_preflight');
   const hosted = deps.hosted || new PlaytestHostedClient();
   const judge = playtestJudge(hosted, deps);
   const checks = args.checks ?? (args.reference_path !== undefined ? ['concept_match'] : ['layout']);
@@ -318,7 +321,7 @@ async function execute(r, args, scenario, limits, starts, deps) {
     if (r.stop) { r.outcome = 'STOPPED'; r.reason = 'local_stop'; break; }
     if (r.steps % 5 === 0 && await hostedStopRequested(r)) { r.outcome = 'STOPPED'; r.reason = 'hosted_stop'; break; }
     const tick = Date.now();
-    const frame = await capture({ source: r.source, window: window || projectCaptureWindow(deps.boundWindow) });
+    const frame = await capture({ source: r.source, window: window || projectCaptureWindow(deps.boundWindow), ...(r.console ? { admission: r.console } : {}) });
     // A frame becomes run evidence (lastFrame, saved on finish) only after every capture check
     // passes; a stop during capture or a rejected frame leaves it out of the evidence.
     if (r.stop) { r.outcome = 'STOPPED'; r.reason = 'local_stop'; break; }
@@ -410,7 +413,7 @@ async function execute(r, args, scenario, limits, starts, deps) {
               }
               inputCaptureStarted = Date.now();
               try {
-                inputFrame = await capture({ source: r.source, window: judgedWindow });
+                inputFrame = await capture({ source: r.source, window: judgedWindow, ...(r.console ? { admission: r.console } : {}) });
               } catch (error) {
                 if (canSendInput()) throw error;
               }

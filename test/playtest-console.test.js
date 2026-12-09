@@ -8,12 +8,12 @@ import { mkdtemp, rm, writeFile, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID, createHash } from 'node:crypto';
-import { runPlaytest, playtestStatus, stopPlaytest } from '../src/playtest-runner.js';
+import { runPlaytest, playtestStatus, stopPlaytest, reviewScene } from '../src/playtest-runner.js';
 import { validateScenario } from '../src/playtest-rules.js';
 import { capturePlaytestFrame, listPlaytestSources } from '../src/playtest-capture.js';
 import {
   CONTROLLER_CHOICES, PC_TO_CONTROLLER, REFERENCE_PAD_STATES, CONSOLE_ACTION_MAP_SCHEMA, CONSOLE_ROUTE_CONTRACT,
-  controllerLabel, parseConsoleSource, assertReviewedActionMap,
+  controllerLabel, parseConsoleSource, assertReviewedActionMap, assertConsoleReady, isConsoleAdmitted,
 } from '../src/playtest-console.js';
 
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAARgAAAEYAQAAAACv9dQhAAAATklEQVR42u3ZoQ3AMAADwU8X6f47RkpJigqKI52pD5l6rH5zxTAMwzAMwzBMVWtnfpr7rWzIMAzDMAzDMAzDMMzpZvgQGYZhGIZhGKaqB4heFTaRz7VhAAAAAElFTkSuQmCC', 'base64');
@@ -437,7 +437,52 @@ test('console sources are listed as gated, and capture delegates to the #257 win
   const requests = [];
   const sentinel = frame({ captureOnly: true });
   const window = { hwnd: '77', pid: 501, process_started: '133000000000000000' };
-  assert.equal(await capturePlaytestFrame({ source: 'console:xbox', window }, { env: {}, captureWindow: async request => { requests.push(request); return sentinel; } }), sentinel);
+  const captureWindow = async request => { requests.push(request); return sentinel; };
+  // Only a context admitted by the console preflight unlocks the console branch.
+  const admission = await assertConsoleReady({ platform: 'xbox', source: 'console:xbox', scenario: null, mode: 'observe' },
+    { env: { UEFN_PLAYTEST_CONSOLE: '1' }, consoleActionMap: reviewedMap({ routes: { xbox: captureOnly } }), bridge: async () => health() });
+  assert.equal(await capturePlaytestFrame({ source: 'console:xbox', window, admission }, { env: {}, captureWindow }), sentinel);
   assert.deepEqual(requests, [{ target: 'xbox', window, maxEdge: 1280, format: 'jpeg', quality: 80 }]);
-  await assert.rejects(capturePlaytestFrame({ source: 'console:steam_link' }, { env: {}, captureWindow: async () => { throw new Error('must not capture'); } }), /unknown_console_source/);
+});
+
+test('the shared capture helper refuses console sources without an admitted preflight context', async () => {
+  let windowCalls = 0;
+  const captureWindow = async () => { windowCalls++; return frame({ captureOnly: true }); };
+  const admission = await assertConsoleReady({ platform: 'xbox', source: 'console:xbox', scenario: null, mode: 'observe' },
+    { env: { UEFN_PLAYTEST_CONSOLE: '1' }, consoleActionMap: reviewedMap({ routes: { xbox: captureOnly } }), bridge: async () => health() });
+  for (const [label, request] of [
+    ['no admission', { source: 'console:xbox' }],
+    ['forged plain object', { source: 'console:xbox', admission: { ...admission } }],
+    ['admission for another source', { source: 'console:chiaki', admission }],
+    ['unknown route', { source: 'console:steam_link', admission }],
+  ]) {
+    await assert.rejects(capturePlaytestFrame(request, { env: {}, captureWindow }), /console_source_requires_playtest_preflight/, label);
+  }
+  assert.equal(windowCalls, 0);
+  assert.equal(isConsoleAdmitted(admission, 'console:xbox'), true);
+});
+
+test('review_scene refuses a console source or reference_source before any capture or upload', async () => {
+  for (const args of [
+    { project_id: 'fixture-project', source: 'console:xbox' },
+    { project_id: 'fixture-project', reference_source: 'console:xbox' },
+    { project_id: 'fixture-project', source: 'uefn', reference_source: 'console:chiaki' },
+    { project_id: 'fixture-project', source: 'console:ps_remote_play', questions: { q: { type: 'noul', instructions: 'Is @image:frame a menu?' } } },
+  ]) {
+    let captures = 0, calls = 0, uploads = 0;
+    const deps = { env: { UEFN_PLAYTEST_CONSOLE: '1' }, capture: async () => { captures++; return frame({ captureOnly: true }); },
+      hosted: { call: async () => { calls++; return {}; }, upload: async () => { uploads++; return {}; } } };
+    await assert.rejects(reviewScene(args, deps), /console_source_requires_playtest_preflight/, JSON.stringify(args));
+    assert.deepEqual([captures, calls, uploads], [0, 0, 0], JSON.stringify(args));
+  }
+});
+
+test('the runner path hands its admitted preflight context to every console capture', async () => {
+  const h = harness({ v7: true, map: reviewedMap({ routes: { xbox: captureOnly } }) });
+  await runPlaytest(consoleArgs({ mode: 'observe', scenario: undefined, limits: { ...limits, max_steps: 1 } }), h.deps);
+  assert.equal((await completed(h.id)).outcome, 'OBSERVED');
+  assert.equal(h.captures.length, 1);
+  assert.ok(isConsoleAdmitted(h.captures[0].admission, 'console:xbox'));
+  // Run snapshots and hosted metadata never carry the admission object or the map.
+  assert.ok(!JSON.stringify(h.calls).includes('"choices"'));
 });

@@ -36,6 +36,12 @@ const VERIFIED = CONSOLE_ROUTE_CONTRACT.action_map.verified_status;
 const IDENTITY = CONSOLE_ROUTE_CONTRACT.capture_identity;
 
 const CHOICES = new Set(CONTROLLER_CHOICES);
+// Console contexts admitted by assertConsoleReady. Only these unlock the shared console capture
+// branch; a plain object, JSON tool argument or another caller's context cannot be forged in.
+const ADMITTED = new WeakSet();
+export function isConsoleAdmitted(admission, source) {
+  return !!admission && ADMITTED.has(admission) && admission.source === source;
+}
 export const isControllerChoice = choice => CHOICES.has(choice);
 const plain = x => x && typeof x === 'object' && !Array.isArray(x);
 const text = x => typeof x === 'string' && x.length > 0;
@@ -210,8 +216,10 @@ export async function assertConsoleReady({ platform, source, scenario, mode }, d
     if (probe?.gamepad?.available !== true) throw refusal(`console_control_transport_unverified: controller_unavailable:${probe?.gamepad?.reason || 'probe_not_supported'}`);
     control_receipt = binding.control.receipt;
   }
-  return { platform, route: parsed.route, mode, target: CONSOLE_ROUTES[parsed.route].capture_target, source, map,
+  const admitted = { platform, route: parsed.route, mode, target: CONSOLE_ROUTES[parsed.route].capture_target, source, map,
     capture_only: status.capture_only, capture_receipt: binding.capture.receipt, control_receipt };
+  ADMITTED.add(admitted);
+  return admitted;
 }
 
 // Per-frame capture identity (1312 window_screenshot projection): the frame must come from the
