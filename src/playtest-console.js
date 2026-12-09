@@ -1,41 +1,43 @@
 // Console playtest support for the runner (BMON-1313, DRAFT).
 //
-// The runner side only. It consumes two contracts that are owned and built elsewhere:
-//   - BMON-1312 (CU bridge): window-only capture plus input for a console streaming window
-//     (Xbox app, Xbox Remote Play, PS Remote Play, Chiaki). Consumed here as the
-//     CONSOLE WINDOW SOURCE contract: bridge ping `probe_console` and per-frame `out.console`.
-//   - BMON-1311 (skills + controller-emulation config): a reviewed per-platform action map.
-//     Consumed here as the CONSOLE ACTION MAP contract: a JSON document named by client
-//     config UEFN_PLAYTEST_CONSOLE_ACTION_MAP.
-// Both shapes are provisional and must be reconciled with the 1311/1312 drafts.
+// Runner side only. It consumes two contracts owned elsewhere, pinned in the shared schema
+// src/data/console-route-contract.json (route IDs, capture identity, control input, action map):
+//   - BMON-1312 (uefn-mcp #257): CAPTURE of allow-listed console app windows through
+//     window_screenshot targets xbox / ps_remote_play / chiaki (bridge v6), and the bridge's
+//     gamepad-only window_input for a console shot.
+//   - BMON-1311: the reviewed per-platform action map, which also BINDS routes and records,
+//     per route, a capture verification and a SEPARATE control-transport verification.
 //
-// Console runs are gated (refused) by default. A non-pc platform needs ALL of:
-//   UEFN_PLAYTEST_CONSOLE=1 (client config), a console:<route> source for that platform,
-//   a reviewed action map for that platform covering every controller choice the scenario
-//   can emit, and a bridge that reports that exact route as a verified window-only source.
-// The built-in tables below are UNVERIFIED reference data and never authorize a run.
+// "Verified capture target" and "verified control transport" are distinct. A route can be
+// capture-verified with no verified control transport: observe runs may proceed, control runs
+// are refused (console_control_transport_unverified) before any capture or hosted record.
+//
+// Console runs are gated (refused) by default: UEFN_PLAYTEST_CONSOLE=1 must be set in client
+// config, and the built-in tables below are UNVERIFIED reference data that never authorize a run.
 
 import { readFile } from 'node:fs/promises';
 import { isDeepStrictEqual } from 'node:util';
 import { refusal } from './editor-instance-binding.js';
-import { validGamepadState, CONTROLLER_CHOICES } from './playtest-rules.js';
+import { validGamepadState, CONTROLLER_CHOICES, CONSOLE_ROUTE_CONTRACT } from './playtest-rules.js';
 
-export { CONTROLLER_CHOICES };
+export { CONTROLLER_CHOICES, CONSOLE_ROUTE_CONTRACT };
 
 export const PLATFORMS = ['pc', 'xbox', 'ps'];
-export const CONSOLE_ACTION_MAP_SCHEMA = 'uefn-console-action-map/1';
+export const CONSOLE_ACTION_MAP_SCHEMA = CONSOLE_ROUTE_CONTRACT.action_map.schema;
+export const CONSOLE_ROUTES = CONSOLE_ROUTE_CONTRACT.routes;
+// One confidence measure for judge-selected choices: the judged probability of the chosen
+// option within the source question's declared options.
+export const CONTROLLER_CONFIDENCE_MEASURE = 'choice_probability';
 export const CONTROLLER_CHOICE_MIN_P = 0.6;
+const SUM_TOLERANCE = 0.02;
+const VERIFIED = CONSOLE_ROUTE_CONTRACT.action_map.verified_status;
+const IDENTITY = CONSOLE_ROUTE_CONTRACT.capture_identity;
 
-// Console window routes (BMON-1312 names them; these ids are the runner's proposal).
-export const CONSOLE_ROUTES = {
-  xbox: ['xbox_app', 'xbox_remote_play'],
-  ps: ['ps_remote_play', 'chiaki'],
-};
-
-// Typed controller choices (CONTROLLER_CHOICES, defined with the scenario rules) are the only
-// input vocabulary for console runs. Every choice is dispatched with a bounded duration (ms 1-2000).
 const CHOICES = new Set(CONTROLLER_CHOICES);
 export const isControllerChoice = choice => CHOICES.has(choice);
+const plain = x => x && typeof x === 'object' && !Array.isArray(x);
+const text = x => typeof x === 'string' && x.length > 0;
+const unit = x => typeof x === 'number' && Number.isFinite(x) && x >= 0 && x <= 1;
 
 // Per-platform button labels (choices are named by Xbox position).
 const PS_LABELS = { a_button: 'cross', b_button: 'circle', x_button: 'square', y_button: 'triangle', lb: 'L1', rb: 'R1', lt: 'L2', rt: 'R2', ls_click: 'L3', rs_click: 'R3', menu: 'options', view: 'touchpad_press' };
@@ -77,14 +79,19 @@ export function parseConsoleSource(source) {
   const match = typeof source === 'string' && /^console:([a-z_]{1,32})$/.exec(source);
   if (!match) return null;
   const route = match[1];
-  const platform = Object.keys(CONSOLE_ROUTES).find(p => CONSOLE_ROUTES[p].includes(route));
-  return platform ? { platform, route } : { platform: null, route };
+  return Object.hasOwn(CONSOLE_ROUTES, route) ? { platform: CONSOLE_ROUTES[route].platform, route } : { platform: null, route };
+}
+
+export function consoleCaptureTarget(source) {
+  const parsed = parseConsoleSource(source);
+  return parsed?.platform ? CONSOLE_ROUTES[parsed.route].capture_target : null;
 }
 
 export function listConsoleRoutes() {
-  return Object.entries(CONSOLE_ROUTES).flatMap(([platform, routes]) => routes.map(route => ({
-    id: `console:${route}`, type: 'console_window', platform, input: false, status: 'gated_pending_BMON-1312_and_BMON-1311',
-  })));
+  return Object.entries(CONSOLE_ROUTES).map(([route, r]) => ({
+    id: `console:${route}`, type: 'console_window', platform: r.platform, capture_target: r.capture_target, input: false,
+    status: 'gated: capture needs BMON-1312 bridge v6 plus a reviewed BMON-1311 route binding; control also needs a verified control transport',
+  }));
 }
 
 // Every controller choice a scenario can emit: fixed choices plus every option of a
@@ -109,30 +116,37 @@ export function assertPcScenario(scenario) {
   if (scenarioActionTypes(scenario).has('controller')) throw refusal('controller_choice_requires_console_platform');
 }
 
-// --- BMON-1311 contract: reviewed platform action map -----------------------------------
+// --- BMON-1311 contract: reviewed platform action map with route bindings --------------
 // {
-//   schema: 'uefn-console-action-map/1', platform: 'xbox'|'ps',
+//   schema: 'uefn-console-action-map/2', platform: 'xbox'|'ps',
 //   review: { status: 'reviewed', ticket: 'BMON-1311', reviewer, reviewed_at, receipt },
+//   routes: { <route>: { capture: { status: 'verified'|..., receipt },
+//                        control: { status: 'verified'|..., receipt } } },
 //   choices: { <controller choice>: <Xbox 360 report state, same shape as the gamepad action> }
 // }
 export function assertReviewedActionMap(map, platform, needed) {
   const bad = reason => refusal(`console_action_map_unverified: ${reason}`);
-  if (!map || typeof map !== 'object' || Array.isArray(map)) throw bad('missing');
+  if (!plain(map)) throw bad('missing');
   if (map.schema !== CONSOLE_ACTION_MAP_SCHEMA) throw bad('schema');
   if (map.platform !== platform) throw bad('platform_mismatch');
   const review = map.review;
-  if (!review || review.status !== 'reviewed' || review.ticket !== 'BMON-1311'
-    || ['reviewer', 'reviewed_at', 'receipt'].some(k => typeof review[k] !== 'string' || !review[k])
+  if (!plain(review) || review.status !== 'reviewed' || review.ticket !== CONSOLE_ROUTE_CONTRACT.action_map.review_ticket
+    || ['reviewer', 'reviewed_at', 'receipt'].some(k => !text(review[k]))
     || !Number.isFinite(Date.parse(review.reviewed_at))) throw bad('not_reviewed');
+  if (!plain(map.routes)) throw bad('routes');
+  for (const [route, binding] of Object.entries(map.routes)) {
+    if (CONSOLE_ROUTES[route]?.platform !== platform) throw bad(`route_platform_mismatch:${route}`);
+    if (!plain(binding) || !['capture', 'control'].every(k => plain(binding[k]) && text(binding[k].status))) throw bad(`route_binding:${route}`);
+  }
   const choices = map.choices;
-  if (!choices || typeof choices !== 'object' || Array.isArray(choices)) throw bad('choices');
+  if (!plain(choices)) throw bad('choices');
   for (const [choice, state] of Object.entries(choices)) {
     if (!isControllerChoice(choice)) throw bad(`unknown_choice:${choice}`);
     if (!validGamepadState(state)) throw bad(`invalid_state:${choice}`);
   }
   const missing = needed.filter(choice => !Object.hasOwn(choices, choice));
   if (missing.length) throw bad(`missing_choices:${missing.join(',').slice(0, 300)}`);
-  return { platform, review: { ticket: review.ticket, reviewer: review.reviewer, reviewed_at: review.reviewed_at, receipt: review.receipt }, choices: structuredClone(choices) };
+  return { platform, review: { ticket: review.ticket, reviewer: review.reviewer, reviewed_at: review.reviewed_at, receipt: review.receipt }, routes: structuredClone(map.routes), choices: structuredClone(choices) };
 }
 
 async function loadActionMap(env) {
@@ -143,27 +157,27 @@ async function loadActionMap(env) {
   catch { throw refusal('console_action_map_unverified: unreadable'); }
 }
 
-// --- BMON-1312 contract: verified console window source ---------------------------------
-// Request: { cmd: 'ping', probe_console: { platform, route }, probe_gamepad?: true }
-// Reply:   { capabilities: { console_window_capture: true, console_window_input?: true, window_input },
-//            console: { platform, route, window_only: true, verified: true, receipt },
-//            gamepad?: { available } }
-// Frames:  out.console = { platform, route, window_only: true, verified: true } on every capture,
-//          plus the usual out.window {hwnd,pid,process_started}, out.shot and out.captured_at.
-// Input:   the existing { cmd: 'window_input', shot, window, action: {type:'gamepad',state,ms},
-//          max_age_ms } request with an added console: { platform, route }.
-function assertConsoleHealth(health, { platform, route }, control) {
-  const bad = reason => refusal(`console_window_source_unverified: ${reason}`);
-  const c = health?.console;
-  if (!health?.capabilities?.console_window_capture) throw bad('bridge_lacks_console_window_capture');
-  if (!c || c.platform !== platform || c.route !== route) throw bad('route_not_reported');
-  if (c.window_only !== true) throw bad('not_window_only');
-  if (c.verified !== true || typeof c.receipt !== 'string' || !c.receipt) throw bad('route_not_verified');
-  if (control) {
-    if (!health.capabilities.window_input || !health.capabilities.console_window_input) throw bad('bridge_lacks_console_window_input');
-    if (health.gamepad?.available !== true) throw bad(`controller_transport_unavailable:${health.gamepad?.reason || 'probe_not_supported'}`);
-  }
-  return c.receipt;
+const verifiedRecord = record => plain(record) && record.status === VERIFIED && text(record.receipt);
+
+// Capture verification: the reviewed binding records a verified capture for this route AND the
+// bridge is new enough to serve the 1312 capture target. Separate from control verification.
+function assertCaptureTarget(map, route, health) {
+  const bad = reason => refusal(`console_capture_target_unverified: ${reason}`);
+  const binding = map.routes[route];
+  if (!binding) throw refusal(`console_action_map_unverified: route_not_bound:${route}`);
+  if (!verifiedRecord(binding.capture)) throw bad('no_verified_capture_receipt');
+  if (!Number.isInteger(health?.version) || health.version < CONSOLE_ROUTES[route].min_bridge_version) throw bad('bridge_lacks_console_capture_target');
+  return binding.capture.receipt;
+}
+
+// Control verification: a verified control-transport receipt in the reviewed binding, plus the
+// bridge's scoped window_input and an available controller transport right now.
+function assertControlTransport(map, route, health) {
+  const bad = reason => refusal(`console_control_transport_unverified: ${reason}`);
+  if (!verifiedRecord(map.routes[route].control)) throw bad('no_verified_control_receipt');
+  if (!health?.capabilities?.window_input) throw bad('bridge_lacks_window_input');
+  if (health.gamepad?.available !== true) throw bad(`controller_unavailable:${health.gamepad?.reason || 'probe_not_supported'}`);
+  return map.routes[route].control.receipt;
 }
 
 // All console gates, before any capture or hosted run record. Returns the run's console context.
@@ -171,7 +185,6 @@ export async function assertConsoleReady({ platform, source, scenario, mode }, d
   const env = deps.env || process.env;
   if (deps.editorBinding) throw refusal('console_not_on_editor_relay');
   if (env.UEFN_PLAYTEST_CONSOLE !== '1') throw refusal('console_playtest_disabled: set UEFN_PLAYTEST_CONSOLE=1 in client config once BMON-1311/1312 are proven');
-  if (source === undefined) throw refusal('console_source_required: pass source console:<route>');
   const parsed = parseConsoleSource(source);
   if (!parsed) throw refusal('console_source_required: pass source console:<route>');
   if (!parsed.platform) throw refusal('unknown_console_source');
@@ -180,39 +193,58 @@ export async function assertConsoleReady({ platform, source, scenario, mode }, d
     if (!['controller', 'wait'].includes(type)) throw refusal(`console_requires_controller_choices: ${type}`);
   }
   const map = assertReviewedActionMap(deps.consoleActionMap ?? await loadActionMap(env), platform, scenarioControllerChoices(scenario));
+  if (!map.routes[parsed.route]) throw refusal(`console_action_map_unverified: route_not_bound:${parsed.route}`);
   const control = mode === 'control';
-  const health = await (deps.bridge)({ cmd: 'ping', probe_console: { platform, route: parsed.route }, ...(control ? { probe_gamepad: true } : {}) });
-  const receipt = assertConsoleHealth(health, parsed, control);
-  return { platform, route: parsed.route, source, map, source_receipt: receipt };
+  // A local-only fact check: verified records first, so an unverified control route never even probes.
+  if (!verifiedRecord(map.routes[parsed.route].capture)) throw refusal('console_capture_target_unverified: no_verified_capture_receipt');
+  if (control && !verifiedRecord(map.routes[parsed.route].control)) throw refusal('console_control_transport_unverified: no_verified_control_receipt');
+  const health = await deps.bridge(control ? { cmd: 'ping', probe_gamepad: true } : { cmd: 'ping' });
+  const capture_receipt = assertCaptureTarget(map, parsed.route, health);
+  const control_receipt = control ? assertControlTransport(map, parsed.route, health) : null;
+  return { platform, route: parsed.route, target: CONSOLE_ROUTES[parsed.route].capture_target, source, map, capture_receipt, control_receipt };
 }
 
-// Per-frame console identity: the frame must come from the verified route and the same window.
+// Per-frame capture identity (1312 window_screenshot projection): the frame must come from the
+// route's capture target, an allow-listed image, an uncloaked unowned app window, and the same
+// HWND/PID/process start as the run's window.
 export function assertConsoleFrame(frame, consoleRun, pinnedWindow) {
-  const c = frame?.out?.console;
-  if (!c || c.platform !== consoleRun.platform || c.route !== consoleRun.route || c.window_only !== true || c.verified !== true) {
-    throw refusal('console_window_source_unverified: frame_not_from_verified_route');
-  }
-  const w = frame.out.window;
-  if (!w || ['hwnd', 'pid', 'process_started'].some(k => w[k] === undefined || w[k] === null)) throw refusal('console_window_lost');
-  if (pinnedWindow && !isDeepStrictEqual(pinnedWindow, { hwnd: w.hwnd, pid: w.pid, process_started: w.process_started })) throw refusal('console_window_lost');
+  const out = frame?.out, w = out?.window, route = CONSOLE_ROUTES[consoleRun.route];
+  const bad = () => refusal('console_capture_identity_unverified');
+  if (!out || out.capture_version !== IDENTITY.capture_version || out.target !== route.capture_target || out.backend !== IDENTITY.backend) throw bad();
+  if (!w || IDENTITY.selector_fields.some(k => w[k] === undefined || w[k] === null)) throw refusal('console_window_lost');
+  if (!route.executables.includes(w.executable) || w.cloaked !== IDENTITY.cloaked || !Array.isArray(w.owner_chain) || w.owner_chain.length !== 0
+    || !text(w.window_class) || IDENTITY.excluded_window_classes.includes(w.window_class.toLowerCase())
+    || (route.package_family && String(w.package_family || '').toLowerCase() !== route.package_family)) throw bad();
+  if (pinnedWindow && !isDeepStrictEqual(pinnedWindow, Object.fromEntries(IDENTITY.selector_fields.map(k => [k, w[k]])))) throw refusal('console_window_lost');
 }
 
-// Resolve a controller action to the reviewed report. Returns null when a judge-selected
-// choice is not confident enough (the runner sends the run to review, no input).
-export function resolveControllerAction(action, answers, consoleRun) {
-  let choice = action.choice, p = null;
+// Resolve a controller action to the reviewed report. A judge-selected choice is bound to the
+// exact source question: the answer must cover exactly that question's declared options with
+// probabilities in [0,1] summing to 1, have one unique top option equal to the answered choice,
+// and reach CONTROLLER_CHOICE_MIN_P. Otherwise { review } and no input.
+export function resolveControllerAction(action, answers, state, consoleRun) {
+  let choice = action.choice, measured = {};
   if (action.from) {
-    const answer = answers?.[action.from];
-    if (answer?.type !== 'choice' || !isControllerChoice(answer.choice)) return null;
-    p = answer.probabilities?.[answer.choice] ?? answer.confidence;
-    if (!Number.isFinite(p) || p < CONTROLLER_CHOICE_MIN_P) return null;
+    const declared = Object.keys(state?.questions?.[action.from]?.criteria || {});
+    const answer = answers?.[action.from], probabilities = answer?.probabilities;
+    if (!declared.length || answer?.type !== 'choice' || !plain(probabilities)) return { review: 'controller_choice_invalid: missing_choice_answer' };
+    const keys = Object.keys(probabilities);
+    if (keys.length !== declared.length || declared.some(k => !Object.hasOwn(probabilities, k))) return { review: 'controller_choice_invalid: options_do_not_match_question' };
+    const values = declared.map(k => probabilities[k]);
+    if (!values.every(unit)) return { review: 'controller_choice_invalid: probability_out_of_range' };
+    if (Math.abs(values.reduce((a, b) => a + b, 0) - 1) > SUM_TOLERANCE) return { review: 'controller_choice_invalid: probabilities_do_not_sum_to_1' };
+    const best = Math.max(...values), winners = declared.filter((k, i) => values[i] === best);
+    if (winners.length !== 1) return { review: 'controller_choice_ambiguous' };
+    if (!declared.includes(answer.choice) || answer.choice !== winners[0]) return { review: 'controller_choice_invalid: choice_not_top_declared_option' };
+    if (best < CONTROLLER_CHOICE_MIN_P) return { review: 'controller_choice_uncertain' };
     choice = answer.choice;
+    measured = { from: action.from, confidence_measure: CONTROLLER_CONFIDENCE_MEASURE, choice_probability: best };
   }
-  const state = consoleRun.map.choices[choice];
-  if (!state) throw refusal(`console_action_map_unverified: missing_choices:${choice}`);
+  const report = consoleRun.map.choices[choice];
+  if (!report) throw refusal(`console_action_map_unverified: missing_choices:${choice}`);
   return {
-    dispatch: { type: 'gamepad', state: structuredClone(state), ms: action.ms },
-    controller: { choice, label: controllerLabel(consoleRun.platform, choice), platform: consoleRun.platform, ms: action.ms, ...(p !== null ? { p, from: action.from } : {}) },
+    dispatch: { type: 'gamepad', state: structuredClone(report), ms: action.ms },
+    controller: { choice, label: controllerLabel(consoleRun.platform, choice), platform: consoleRun.platform, route: consoleRun.route, ms: action.ms, ...measured },
   };
 }
 

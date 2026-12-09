@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 // Jev supplies observations. This finite rule table decides the one next action.
 export const PLAYTEST_OUTCOMES = ['PASS', 'FAIL', 'OBSERVED', 'NOT_WITNESSED', 'CONTROLLER_REVIEW', 'ERROR', 'STOPPED'];
 const KEYS = new Set(['w', 'a', 's', 'd', 'e', 'f', 'r', 'q', 'x', 'c', 'v', 'b', 'm', 'i', 'tab', 'escape', 'enter', 'space', 'up', 'down', 'left', 'right', 'shift', ...'0123456789']);
@@ -9,13 +10,9 @@ const ACTION_FIELDS = {
   // the judge from a `choice` question (`from`), always with a bounded duration.
   controller: ['type', 'choice', 'ms'],
 };
-export const CONTROLLER_CHOICES = Object.freeze([
-  'a_button', 'b_button', 'x_button', 'y_button',
-  'dpad_up', 'dpad_down', 'dpad_left', 'dpad_right',
-  'left_stick_up', 'left_stick_down', 'left_stick_left', 'left_stick_right',
-  'right_stick_up', 'right_stick_down', 'right_stick_left', 'right_stick_right',
-  'lb', 'rb', 'lt', 'rt', 'ls_click', 'rs_click', 'menu', 'view',
-]);
+// Shared with BMON-1311/1312 through src/data/console-route-contract.json.
+export const CONSOLE_ROUTE_CONTRACT = JSON.parse(readFileSync(new URL('./data/console-route-contract.json', import.meta.url), 'utf8'));
+export const CONTROLLER_CHOICES = Object.freeze([...CONSOLE_ROUTE_CONTRACT.controller_choices]);
 const CONTROLLER_SET = new Set(CONTROLLER_CHOICES);
 const PAD_BUTTONS = new Set(['a', 'b', 'x', 'y', 'start', 'back', 'lb', 'rb', 'ls', 'rs',
   'dpad_up', 'dpad_down', 'dpad_left', 'dpad_right']);

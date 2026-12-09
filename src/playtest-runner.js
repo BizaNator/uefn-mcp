@@ -267,7 +267,7 @@ async function startPlaytest(args, deps) {
   if (limits.max_steps > 500) throw new Error('hosted_limit_max_steps_500');
   if (scenario && jsonBytes(scenario) > 16000) throw new Error('scenario_definition_exceeds_16k');
   if (args.attachments !== undefined && (!Array.isArray(args.attachments) || args.attachments.length > 16 || args.attachments.some(a => !a || Object.keys(a).some(k => !['path', 'kind'].includes(k)) || typeof a.path !== 'string' || a.path.length > 4096 || (a.kind !== undefined && (typeof a.kind !== 'string' || a.kind.length > 64))))) throw new Error('invalid_playtest_attachments');
-  const metadata = redactEvidence({ ...args.metadata, scenario_definition: scenario, mode, source, platform, ...(consoleRun ? { console: { route: consoleRun.route, source_receipt: consoleRun.source_receipt, action_map_review: consoleRun.map.review, input_vocabulary: 'controller' } } : {}), judge: judgeKind, ...(judgeKind === 'local' ? { media: 'retained_locally', judge_calibrated: false, judge_advisory: true, checks_unsupported: Array.isArray(args.checks) ? args.checks.filter(c => typeof c === 'string') : [] } : {}), island_code: args.code, hostname: hostname(), agent: args.agent || process.env.BRAINMON_AGENT_NAME || process.env.AGENT_NAME || null, client_version: '1.0.0' });
+  const metadata = redactEvidence({ ...args.metadata, scenario_definition: scenario, mode, source, platform, ...(consoleRun ? { console: { route: consoleRun.route, capture_target: consoleRun.target, capture_receipt: consoleRun.capture_receipt, control_receipt: consoleRun.control_receipt, action_map_review: consoleRun.map.review, input_vocabulary: 'controller' } } : {}), judge: judgeKind, ...(judgeKind === 'local' ? { media: 'retained_locally', judge_calibrated: false, judge_advisory: true, checks_unsupported: Array.isArray(args.checks) ? args.checks.filter(c => typeof c === 'string') : [] } : {}), island_code: args.code, hostname: hostname(), agent: args.agent || process.env.BRAINMON_AGENT_NAME || process.env.AGENT_NAME || null, client_version: '1.0.0' });
   if (jsonBytes(metadata) > 24000) throw new Error('playtest_metadata_exceeds_24k');
   if ([...runs.values()].some(r => r.state === 'running' && r.mode === 'control' && mode === 'control')) throw new Error('local_input_runner_already_active');
   const bridge = deps.bridge || callBridge;
@@ -318,11 +318,14 @@ async function execute(r, args, scenario, limits, starts, deps) {
     if (r.stop) { r.outcome = 'STOPPED'; r.reason = 'local_stop'; break; }
     if (r.steps % 5 === 0 && await hostedStopRequested(r)) { r.outcome = 'STOPPED'; r.reason = 'hosted_stop'; break; }
     const tick = Date.now();
-    const frame = await capture({ source: r.source, window: window || projectCaptureWindow(deps.boundWindow) }); r.lastFrame = frame;
-    if (deps.editorBinding) assertBoundCapture(frame, deps.editorBinding, r.source);
+    const frame = await capture({ source: r.source, window: window || projectCaptureWindow(deps.boundWindow) });
+    // A frame becomes run evidence (lastFrame, saved on finish) only after every capture check
+    // passes; a stop during capture or a rejected frame leaves it out of the evidence.
     if (r.stop) { r.outcome = 'STOPPED'; r.reason = 'local_stop'; break; }
+    if (deps.editorBinding) assertBoundCapture(frame, deps.editorBinding, r.source);
     if (!captureFresh(frame.out)) throw new Error('stale_capture');
     if (r.console) assertConsoleFrame(frame, r.console, window);
+    r.lastFrame = frame;
     if (frame.out.window) window = Object.fromEntries(['hwnd', 'pid', 'process_started'].map(k => [k, frame.out.window[k]]));
     unchanged = previousHash === frame.out.sha256 ? unchanged + 1 : 0; previousHash = frame.out.sha256;
     const state = scenario?.states[r.scenarioState];
@@ -382,8 +385,8 @@ async function execute(r, args, scenario, limits, starts, deps) {
         let action = { ...rule.action }, controller;
         if (action.type === 'controller') {
           // Console runs only: the typed choice resolves through the reviewed action map.
-          const resolved = resolveControllerAction(action, answers, r.console);
-          if (!resolved) { r.outcome = 'CONTROLLER_REVIEW'; r.reason = 'controller_choice_uncertain'; break; }
+          const resolved = resolveControllerAction(action, answers, state, r.console);
+          if (resolved.review) { r.outcome = 'CONTROLLER_REVIEW'; r.reason = resolved.review; break; }
           action = resolved.dispatch; controller = resolved.controller;
         }
         if (action.type === 'wait') await wait(action.ms);
@@ -420,7 +423,7 @@ async function execute(r, args, scenario, limits, starts, deps) {
           }
           if (!canSendInput()) { r.outcome = r.stop ? 'STOPPED' : 'NOT_WITNESSED'; r.reason = 'stopped_before_input'; break; }
           if (!captureFresh(inputFrame.out, INPUT_CAPTURE_MAX_AGE_MS, inputCaptureStarted)) throw new Error('fresh_window_required_for_input');
-          const receipt = await deps.bridge({ cmd: 'window_input', shot: inputFrame.out.shot, window, action, max_age_ms: INPUT_CAPTURE_MAX_AGE_MS, ...(r.console ? { console: { platform: r.console.platform, route: r.console.route } } : {}) });
+          const receipt = await deps.bridge({ cmd: 'window_input', shot: inputFrame.out.shot, window, action, max_age_ms: INPUT_CAPTURE_MAX_AGE_MS });
           if (!receipt?.ok) throw new Error(`scoped_input_refused: ${receipt?.error || 'unknown'}`);
           const recapture = inputFrame === frame ? {} : { recapture: { shot: inputFrame.out.shot, captured_at: inputFrame.out.captured_at, image_sha256: inputFrame.out.sha256 } };
           r.inputs++; queueEvent(r, { type: 'input', step: r.steps, action, ...(controller ? { controller } : {}), receipt, ...recapture });

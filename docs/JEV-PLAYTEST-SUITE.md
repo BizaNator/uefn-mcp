@@ -452,52 +452,99 @@ Frontier models plan/review; typed observations and code drive each declared ste
 
 `playtest` takes `platform`: `pc` (default), `xbox` or `ps`. Console runs are a
 DRAFT runner contract (BMON-1313). They are refused by default and stay refused
-until the console window route (BMON-1312) and the reviewed controller map
-(BMON-1311) are proven. A non-pc run needs all of these before any capture, judge
-call or hosted run record:
+until console capture (BMON-1312) and the reviewed controller map (BMON-1311) are
+proven. The shared contract that the runner, the 1312 bridge and the 1311 map
+use is `src/data/console-route-contract.json`. It covers route IDs, capture
+identity, the control input shape and the action-map binding.
 
-1. Client config `UEFN_PLAYTEST_CONSOLE=1`. Otherwise: `console_playtest_disabled`.
-2. `source` naming a console window route for that platform: `console:xbox_app`,
-   `console:xbox_remote_play` (xbox), `console:ps_remote_play`, `console:chiaki`
-   (ps). Otherwise: `console_source_required`, `unknown_console_source` or
+| Route (`source`) | Platform | Capture target (1312) | Process image |
+|---|---|---|---|
+| `console:xbox` | xbox | `xbox` | `XboxPcApp.exe` / `XboxPcAppCE.exe`, package family `Microsoft.GamingApp_8wekyb3d8bbwe` |
+| `console:ps_remote_play` | ps | `ps_remote_play` | `RemotePlay.exe` |
+| `console:chiaki` | ps | `chiaki` | `chiaki.exe` |
+
+A verified capture target and a verified control transport are separate
+checks. A route can be verified for capture without having any verified input.
+A non-pc run needs all of the following before any capture, judge call or
+hosted run record:
+
+1. Client config `UEFN_PLAYTEST_CONSOLE=1`. Otherwise the run is refused with
+   `console_playtest_disabled`.
+2. A `source` from the table above for that platform. Otherwise the run is
+   refused with `console_source_required`, `unknown_console_source` or
    `console_source_platform_mismatch`.
 3. Only `controller` and `wait` actions. Keyboard, mouse, text and raw `gamepad`
-   actions return `console_requires_controller_choices`. `controller` actions on a
-   pc run return `controller_choice_requires_console_platform`.
-4. A reviewed action map named by client config `UEFN_PLAYTEST_CONSOLE_ACTION_MAP`
-   (a `.json` file): `schema:"uefn-console-action-map/1"`, matching `platform`,
-   `review:{status:"reviewed",ticket:"BMON-1311",reviewer,reviewed_at,receipt}` and
-   `choices:{<choice>:<gamepad state>}` covering every choice the scenario can emit.
-   Otherwise: `console_action_map_unverified: <reason>`.
-5. A bridge ping (`probe_console:{platform,route}`) reporting that exact route as
-   `window_only:true, verified:true` with a receipt, plus `console_window_capture`;
-   control runs also need `console_window_input` and an available controller
-   transport. Otherwise: `console_window_source_unverified: <reason>`.
+   actions return `console_requires_controller_choices`. A `controller` action
+   on a pc run returns `controller_choice_requires_console_platform`.
+4. A reviewed action map, named by client config
+   `UEFN_PLAYTEST_CONSOLE_ACTION_MAP` (a `.json` file), containing:
+   - `schema:"uefn-console-action-map/2"` and a matching `platform`;
+   - `review:{status:"reviewed",ticket:"BMON-1311",reviewer,reviewed_at,receipt}`;
+   - `routes:{<route>:{capture:{status,receipt},control:{status,receipt}}}`,
+     which binds the route;
+   - `choices:{<choice>:<gamepad state>}`, covering every choice the scenario
+     can send.
 
-Controller choices: `a_button b_button x_button y_button`, `dpad_up/down/left/right`,
-`left_stick_up/down/left/right`, `right_stick_up/down/left/right`, `lb rb lt rt`,
-`ls_click rs_click`, `menu view`. They are named by Xbox position; PS labels are
-cross, circle, square, triangle, L1/R1/L2/R2/L3/R3, options and touchpad press.
+   Otherwise the run is refused with `console_action_map_unverified: <reason>`.
+5. A verified capture target: the route's `capture.status` is `verified` with a
+   receipt, and the bridge reports version 6 or later. Otherwise the run is
+   refused with `console_capture_target_unverified: <reason>`. This is enough
+   for an observe run.
+6. For control mode only, a verified control transport: the route's
+   `control.status` is `verified` with a receipt, the bridge offers
+   `window_input`, and a controller is available. Otherwise the run is refused
+   with `console_control_transport_unverified: <reason>`.
+
+Controller choices are:
+- face buttons: `a_button b_button x_button y_button`
+- d-pad: `dpad_up/down/left/right`
+- sticks: `left_stick_up/down/left/right`, `right_stick_up/down/left/right`
+- bumpers, triggers and stick clicks: `lb rb lt rt`, `ls_click rs_click`
+- `menu view`
+
+Choices are named by Xbox position. The PS labels are cross, circle, square,
+triangle, L1/R1/L2/R2/L3/R3, options and touchpad press.
 
 ```json
 {"type":"controller","choice":"x_button","ms":600}
 {"type":"controller","from":"move","ms":400}
 ```
 
-`ms` is required (1–2000), sticks included. With `from`, the named question must
-be a `choice` question whose option keys are all controller choices, so the judge
-(hosted or local) answers in controller terms; console runs also send the judge
-`context.input_vocabulary:"controller"` and the platform's choice labels. A
-judged choice below p 0.6 ends the run as CONTROLLER_REVIEW
-(`controller_choice_uncertain`) with no input. The reviewed map turns each choice
-into an Xbox 360 report sent with the usual `window_input` request plus
-`console:{platform,route}`.
+`ms` is required for every choice (1–2000), sticks included. With `from`, the
+named question must be a `choice` question whose option keys are all controller
+choices. Console runs also send the judge (hosted or local)
+`context.input_vocabulary:"controller"` plus the platform's choice labels.
+
+A judged choice is accepted only if all of these hold:
+- the answer's probabilities cover exactly that question's declared options;
+- each probability is within [0,1] and they sum to 1;
+- exactly one option has the top probability, and it is the answered choice;
+- its `choice_probability` is at least 0.6.
+
+Otherwise the run ends as CONTROLLER_REVIEW with no input, and the reason is one
+of `controller_choice_invalid: <why>`, `controller_choice_ambiguous` or
+`controller_choice_uncertain`. The input receipt records
+`confidence_measure:"choice_probability"` and its value.
+
+The reviewed map turns each choice into an Xbox 360 report. That report is sent
+as the plain bridge request
+`{cmd:"window_input",shot,window,action:{type:"gamepad",state,ms},max_age_ms}`.
+The bridge works out the console target from the shot.
 
 All existing guards apply unchanged: frame freshness, exact-frame recapture,
-window identity, local and hosted stop, budgets, no-progress review. Each console
-frame must also carry the verified route proof (`out.console`) and the same
-HWND/PID/process start as the run's window; otherwise the run stops with
-`console_window_source_unverified` or `console_window_lost`.
+window identity, local and hosted stop, budgets, and no-progress review. Each
+console frame must also match the 1312 capture identity:
+- `capture_version` 1, the route's target, backend `printwindow`;
+- an allow-listed process image;
+- `cloaked:false`, an empty owner chain, and a window class that is not a shell
+  class;
+- the Xbox package family, for the xbox route.
+
+The frame must also have the same HWND/PID/process start as the run's window.
+Otherwise the run stops with `console_capture_identity_unverified` or
+`console_window_lost`. A frame is kept as run evidence only after it passes
+these checks. A rejected frame, or one captured while a stop was pending, never
+becomes image evidence.
 
 Unverified PC intent to controller reference (BMON-1311 reviews it):
 
@@ -510,10 +557,13 @@ Unverified PC intent to controller reference (BMON-1311 reviews it):
 | menu back / game menu | Esc | B / menu | circle / options |
 | map | M | view | touchpad press |
 
-No live console claim is made. `capture_playtest_frame` has no console route yet
-(`console_capture_route_unavailable`). A two-agent shared party, Game Pass cloud
-play and PlayStation each need their own receipt on a released build before
-they count as supported.
+No live console claim is made. Each of these needs its own receipt on a
+released build before it counts as supported:
+- a two-agent shared party;
+- Game Pass cloud play;
+- PlayStation.
+
+Browser-hosted Remote Play is not a 1312 capture target.
 
 ## Preflight, triage and native placement
 
