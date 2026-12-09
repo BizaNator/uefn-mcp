@@ -46,7 +46,12 @@ stop_unreal_headless_relay({})
 | `UEFN_UNREAL_CMD` | `UnrealEditor-Cmd` to run. Required on Linux and macOS. On Windows it is optional: see below. Point it at the engine version the destination loads. Elsewhere it may be your own wrapper that takes the same arguments. |
 | `UEFN_UNREAL_VERSION` | Windows: which installed engine to use, for example `5.8`. Needed when more than one is installed. |
 | `UEFN_UNREAL_UPROJECT` | The source `.uproject`. Required. |
-| `UEFN_UNREAL_EXTRA_ARGS` | Extra `-flags` for every run (DDC, disabled plugins). |
+| `UEFN_UNREAL_ENGINE_ROOT` | Engine install root. Needed only when `UEFN_UNREAL_CMD` is a wrapper script, so the engine version can be read from `Build.version`. |
+| `UEFN_UNREAL_ENGINE_VERSION` | Engine version to report, when it cannot be read from the install. |
+| `UEFN_UNREAL_EXTRA_ARGS` | Extra `-flags` for every run, for example a shared derived data cache. |
+| `UEFN_UNREAL_DISABLE_PLUGINS` | Plugins to turn off for every run, separated by commas. Becomes `-DisablePlugins=`. |
+| `UEFN_UNREAL_REFERENCE_PACKAGE` | A `.uasset` the destination UEFN project loads. Used as the version reference when a call names none. |
+| `UEFN_UNREAL_LOCK_FILE` | Lock file to share with other tools that start Unreal on the same project. Default: `unreal.lock` in the work folder. |
 | `UEFN_UNREAL_WORK_DIR` | Work folder. Default `%USERPROFILE%\.uefn-mcp\unreal-headless-work` (`~/.uefn-mcp/unreal-headless-work` elsewhere). No spaces anywhere in the path. |
 | `UEFN_UNREAL_ROOTS` | Extra folders inputs may be read from, separated like `PATH` (`;` on Windows, `:` elsewhere). |
 | `UEFN_UNREAL_SCRIPT_DIR` | Folder of your own `.py` scripts to expose as `run_owner_script`. |
@@ -95,6 +100,8 @@ In the client's `mcpServers` entry:
 | `migrate_to_staging` | Runs the editor's Migrate (`AssetTools.migrate_packages`) for the named packages into an empty folder inside the job, then checks every staged package header. |
 | `run_owner_script` | Listed only when `UEFN_UNREAL_SCRIPT_DIR` has scripts. The caller names the script and the marker it prints on success. Arguments reach the script as `args` in the JSON file named by `UEFNMCP_JOB_JSON`. |
 
+The job's staging folder is `Staging/Content` with a stub `Staging.uproject` beside it, because Unreal migrates only into a Content folder that belongs to a project. Migrate re-saves every package with the engine that runs it: for UEFN that engine must be one whose packages the destination loads. Pin it with `UEFN_UNREAL_VERSION` or `UEFN_UNREAL_CMD`, and pass a reference package so the header check proves it.
+
 `migrate_to_staging` never writes into another project. Landing the staged files
 in a UEFN project is a separate step: an owner script, or an import through the
 editor relay. Do not copy `.uasset` files into a project by hand.
@@ -102,8 +109,9 @@ editor relay. Do not copy `.uasset` files into a project by hand.
 ### How a job is judged
 
 - A job passes only when its marker line is in that run's log. The editor can
-  exit zero without running the script, and can crash on exit after the work is
-  saved, so the exit code alone is not used.
+  exit zero without running the script, exit 1 after the script finished because
+  of an unrelated logged error, and crash on exit after the work is saved, so the
+  exit code alone is not used. A non-zero exit after the marker is reported as a note.
 - `migrate_to_staging` also needs at least one staged package and a clean header
   check.
 - One Unreal process per work folder, one job at a time, never replayed.
