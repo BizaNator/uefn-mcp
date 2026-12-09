@@ -3,6 +3,7 @@ import { hostname, homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { mkdir, writeFile, rename, readFile, stat, open } from 'node:fs/promises';
 import { isDeepStrictEqual } from 'node:util';
+import { z } from 'zod';
 import { currentCaller } from './request-context.js';
 import { callBridge } from './cu-bridge-client.js';
 import { capturePlaytestFrame } from './playtest-capture.js';
@@ -46,6 +47,26 @@ const safeId = id => { if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.t
 const jsonBytes = value => Buffer.byteLength(JSON.stringify(value));
 const errorText = error => String(redactEvidence(error?.message || error)).slice(0, 1000);
 const snapshot = r => redactEvidence({ run_id: r.run_id, client_id: r.client_id, state: r.state, outcome: r.outcome, scenario_state: r.scenarioState, steps: r.steps, inputs: r.inputs, started_at: r.started_at, ended_at: r.ended_at, reason: r.reason, revision: r.revision, evidence: r.evidence, evidence_manifest: r.evidenceManifest, evidence_warnings: r.evidenceWarnings, omitted_hosted_events: r.omittedEvents, timings: r.timings, report: r.report, sync_error: r.syncError, dashboard_url: r.dashboard_url });
+
+const sha256 = z.string().regex(/^[a-f0-9]{64}$/);
+export const privateVersionReceiptSchema = z.strictObject({
+  project_id: z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/),
+  epic_project_id: z.string().regex(/^(?!0{32}$)[a-f0-9]{32}$/),
+  private_version: z.int().positive(),
+  build_manifest_sha256: sha256,
+  masked_receipt_sha256: sha256,
+});
+
+function privateVersionReceipt(args) {
+  if (args.private_version_receipt === undefined) return undefined;
+  const parsed = privateVersionReceiptSchema.safeParse(args.private_version_receipt);
+  if (!parsed.success) throw new Error('invalid_private_version_receipt');
+  if (parsed.data.project_id !== String(args.project_id).trim().toLowerCase()) throw new Error('private_version_receipt_project_mismatch');
+  if ((args.mode ?? 'observe') !== 'observe' || (args.scenario ?? 'observe') !== 'observe' || args.code !== undefined) {
+    throw new Error('private_version_receipt_requires_observe_without_code');
+  }
+  return { schema_version: 1, source: 'operator', ...parsed.data };
+}
 
 // Stop, evidence and event writes all advance the same hosted revision. Never
 // replay an uncertain write, and never allow a delayed receipt to move it back.
@@ -200,6 +221,7 @@ export async function runPlaytest(args, deps = {}) {
 
 async function startPlaytest(args, deps) {
   if (!args?.project_id) throw new Error('project_id_required');
+  const versionReceipt = privateVersionReceipt(args);
   if (deps.editorBinding) {
     if (args.source !== undefined && args.source !== 'uefn') throw refusal('capture_not_bound_to_editor');
     const frame = await (deps.capture || capturePlaytestFrame)({ source: 'uefn', window: projectCaptureWindow(deps.boundWindow) });
@@ -218,7 +240,7 @@ async function startPlaytest(args, deps) {
   if (limits.max_steps > 500) throw new Error('hosted_limit_max_steps_500');
   if (scenario && jsonBytes(scenario) > 16000) throw new Error('scenario_definition_exceeds_16k');
   if (args.attachments !== undefined && (!Array.isArray(args.attachments) || args.attachments.length > 16 || args.attachments.some(a => !a || Object.keys(a).some(k => !['path', 'kind'].includes(k)) || typeof a.path !== 'string' || a.path.length > 4096 || (a.kind !== undefined && (typeof a.kind !== 'string' || a.kind.length > 64))))) throw new Error('invalid_playtest_attachments');
-  const metadata = redactEvidence({ ...args.metadata, scenario_definition: scenario, mode, source, island_code: args.code, hostname: hostname(), agent: args.agent || process.env.BRAINMON_AGENT_NAME || process.env.AGENT_NAME || null, client_version: '1.0.0' });
+  const metadata = redactEvidence({ ...args.metadata, scenario_definition: scenario, mode, source, island_code: args.code, private_version_receipt: versionReceipt, hostname: hostname(), agent: args.agent || process.env.BRAINMON_AGENT_NAME || process.env.AGENT_NAME || null, client_version: '1.0.0' });
   if (jsonBytes(metadata) > 24000) throw new Error('playtest_metadata_exceeds_24k');
   if ([...runs.values()].some(r => r.state === 'running' && r.mode === 'control' && mode === 'control')) throw new Error('local_input_runner_already_active');
   const bridge = deps.bridge || callBridge;

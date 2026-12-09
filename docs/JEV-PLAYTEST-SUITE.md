@@ -40,6 +40,37 @@ Native CU capture is Windows-only and needs bridge v3+. Control needs v4 with
 `ping.capabilities.window_input`. Source installation does not replace an already
 running bridge. The suite does not silently restart bridges or editors.
 
+### Private-version receipt
+
+For an existing private version or playtest, an operator can record the Epic
+project GUID and private version number from Creator Portal. Keep both codes in
+Creator Portal. Before recording, join with an authorized tester account and
+close any view showing the code or account details. A playtest-group code can
+change when the group switches to another private version. [Epic's playtest guide](https://dev.epicgames.com/documentation/en-us/fortnite/adding-playtesters-in-fortnite-creative)
+
+Pass `private_version_receipt` to local `playtest` in Observe mode after joining.
+Use the same `project_id` as the run, `epic_project_id` as 32 lowercase hex
+characters, and `private_version` as the positive version number. Supply the
+lowercase SHA-256 of the retained build manifest in `build_manifest_sha256`.
+Set `masked_receipt_sha256` to the SHA-256 of the exact code-masked screenshot
+and include that screenshot in the run's `attachments`. Leave `code` empty.
+Private gameplay video uses the existing scoped run upload
+before the report freezes its evidence.
+
+For review, read `playtest_run_get` with the same studio, project, and run. The
+operator's claim is in `metadata.private_version_receipt` with `schema_version: 1`.
+Match its masked receipt hash to a screenshot in that run's evidence, and use
+only that run's evidence IDs for gameplay images and video. If the screenshot or
+matching hash is missing, display the version as operator-reported. A matching
+screenshot binds the receipt bytes. A separate native witness confirms which
+version loaded and what the player saw.
+
+For a native acceptance run, verify the already-issued version in Creator
+Portal and join it as an authorized tester. Record a visible build marker that
+matches the build manifest. Read the scoped run back and compare the receipt and
+gameplay media hashes. Then open the run in the signed-in Portal and verify that
+the receipt and gameplay evidence refer to that same run.
+
 ## Direct native tools and the outbound editor relay
 
 The hosted default catalog exposes **826 captured Epic native tools across 56
