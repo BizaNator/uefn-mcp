@@ -115,6 +115,7 @@ import { buildDoesAssetExist } from './does-asset-exist.js';
 import { buildRenameAsset } from './rename-asset.js';
 import { buildDuplicateAsset } from './duplicate-asset.js';
 import { buildDeleteAsset } from './delete-asset.js';
+import { scanMaterialFunctionInstances } from './material-function-instance-scan.js';
 import { buildSaveAsset } from './save-asset.js';
 import { buildSearchAssets } from './search-assets.js';
 import { scanDuplicateFolderNames } from './duplicate-folder-scan.js';
@@ -1957,6 +1958,24 @@ server.tool(
   async ({ root, ignore, limit }) => {
     try {
       const out = await scanDuplicateFolderNames({ root, ignore, limit }, { run: runEditorPython });
+      return { content: [{ type: 'text', text: JSON.stringify(out, null, 2) }], isError: !out.ok };
+    } catch (err) {
+      return { content: [{ type: 'text', text: `Error: ${err.message}` }], isError: true };
+    }
+  }
+);
+
+// Tool: scan_material_function_instances (read-only pre-publish check)
+server.tool(
+  'scan_material_function_instances',
+  'CLIENT, scene toolset. Pre-publish check: list MaterialFunctionInstance assets under the project content root. Use before upload or publish, or when validation reports a disallowed reference to /Script/Engine.MaterialFunctionInterfaceEditorOnlyData (Epic FORT-954202, still present in 43.00 per a community report). Read-only: lists that exact class through the asset registry and does not load, open, save, rename, move, delete, or replace anything. Does not walk asset references, read Verse, scan logs, or read the project from disk. If the editor relay is not connected it returns ok:false and changes nothing. MaterialFunction, MaterialInstanceConstant, and MaterialFunctionMaterialLayerInstance are not flagged. It does not fix the assets; replacing them in the editor is a separate manual step, then check_validation. Triage: get_skill(\'uefn-epic-update-troubleshooting\').',
+  {
+    root: z.string().optional().describe('Content root to scan (default: the open project\'s root, e.g. "/MyProject")'),
+    limit: z.number().optional().describe('Max assets to return (default 200)'),
+  },
+  async ({ root, limit }) => {
+    try {
+      const out = await scanMaterialFunctionInstances({ root, limit }, { run: runEditorPython });
       return { content: [{ type: 'text', text: JSON.stringify(out, null, 2) }], isError: !out.ok };
     } catch (err) {
       return { content: [{ type: 'text', text: `Error: ${err.message}` }], isError: true };
