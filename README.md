@@ -97,7 +97,8 @@ Create/spawn gap (forum [2743365](https://forums.unrealengine.com/t/unreal-mcp-f
 | `complete_onboarding` | CLIENT | Mark first-run welcome done (profile file, not git). Env `UEFN_MCP_ONBOARDING_COMPLETE=1` also skips. Playbook: `get_skill('uefn-welcome')`. |
 | `search_hosted_kb` `call_hosted_mcp` | SERVER client | **VISL-128 / VISL-432** HTTP client. `HOSTED_MCP_URL` defaults to `https://uefnmcp.com/mcp`. Sign in once via the system browser; `HOSTED_MCP_KEY` is a CI/override. |
 | `convert_mesh_to_vcol` | CLIENT | **materials** toolset. MASK/BAKE vcol convert in the live editor (UV+normal split, bake, split-by-color, family MI). Optional CreativeProp wrap: duplicate a BuildingProp, assign vcol mesh + family MI, stamp original atlas colors onto Details pickers AND CP_* A=1. Optional `windOnLeaves` (vertex A wind weight). Playbook: `get_skill('uefn-vcol-items')`. No hosted converter. |
-| `optimize_audio` | CLIENT | **audio** toolset. Shrink a file before import: stereo to mono, lower sample rate, lower bit depth when the file gets smaller. 16-bit WAV out. `client/audio_convert.py` (soundfile + soxr). `pip install -r client/requirements-audio.txt`. Machine Python, not `run_editor_python`. Playbook: `get_skill('uefn-audio-optimize')`. |
+| `optimize_audio` | CLIENT | **audio** toolset. Shrink a file before import: stereo to mono, lower sample rate, lower bit depth when the file gets smaller; `trimSilence` cuts edge silence and `loopSeconds` keeps one loop with a crossfaded seam. 16-bit WAV out. `client/audio_convert.py` (soundfile + soxr). `pip install -r client/requirements-audio.txt`. Machine Python, not `run_editor_python`. Playbook: `get_skill('uefn-audio-optimize')`. |
+| `analyze_audio` | CLIENT | **audio** toolset. Read only: edge silence, silent gaps, stereo that is really mono, a repeat period that can be a loop, content bandwidth, bit depth; recommendations with estimated cooked bytes saved and `apply` (the `optimize_audio` arguments for all of them). Studio `auto_optimize` decides whether an agent applies them or waits. `client/audio_convert.py` (numpy + soundfile). Playbook: `get_skill('uefn-audio-optimize')`. |
 | `measure_audio_loudness` | CLIENT | **audio** toolset. Integrated LUFS (`input_i`) and true peak (`input_tp`) via ffmpeg `loudnorm` (same measurement family as [ebu-scan](https://github.com/chmaha/ebu-norm-tools)). Reports whether `input_i` sits within 1 LU of the EBU R128 broadcast anchor of -23 LUFS. Does not rewrite the file. Requires ffmpeg (`UEFN_FFMPEG`). Playbook: `get_skill('uefn-audio-optimize')`. |
 | `audio_to_midi` | CLIENT | **audio** toolset. Dominant-pitch transcription to a Type 0 MIDI file on channel 1 for Song Sync, a Patchwork player, or a drum device. `client/audio_convert.py` (soundfile + numpy + mido). Playbook: `get_skill('uefn-audio-midi')`. |
 | `verse_graph_index` `verse_graph_search` `verse_graph_symbol` `verse_graph_traverse` `verse_graph_explain` `verse_graph_impact` `verse_graph_audit` | CLIENT | **graph** toolset (off by default). Heuristic, lexical Verse parser that builds a local SQLite symbol graph of this project's `.verse` files under `%LOCALAPPDATA%/uefn-mcp/verse-graph/` (next to the digest DB; `UEFN_VERSE_GRAPH_DIR` overrides). Content-hash incremental. Every edge is labelled `resolved`, `guessed`, `ambiguous` or `unknown`; none is compiler-verified, and editor bindings, device wiring, asset references and reflection are not seen. `verse_graph_audit` reports cycles (folder, file, type), policy rule violations (`verse-graph.policy.json`), the unknown frontier, ambiguity, and declarations *unreachable under policy* (never "unused"). Uploads nothing. Needs Node 22.13+ for SQLite; older Node writes the same tables as JSON. Playbook: `get_skill('verse-dependency-audit')`. |
@@ -187,6 +188,7 @@ Computer-Use (`cu_*`) stays **CLIENT-only** — hosted MCP cannot drive a Window
 | `skills/uefn-inventory` | HOSTED stub | `uefn-inventory` (42.30 client OnReceive ignored and logged; playbook only). 43.10 Loot Pool child: `uefn-loot-pools` (alias `loot-pool`) |
 | `skills/uefn-custom-weapons` | HOSTED stub | `uefn-custom-weapons` (`held_item_template`; playbook only) |
 | `skills/uefn-verse-naming` | HOSTED stub | `uefn-verse-naming` |
+| `skills/uefn-shared-project-no-team` | HOSTED stub | `uefn-shared-project-no-team` (isolated mode: agents on one island with no Fortnite team) |
 | `skills/uefn-p4` | HOSTED stub | `uefn-p4` (check-in `0xC000009C` / `0xc0000006` / packstore read is disk health; do not delete `.lore.backup`) |
 | `skills/uefn-lore` | HOSTED stub | `uefn-lore`. FORT-1205553 (Unconfirmed, watch-only; aliases `urc-hang`, `revision-control-hang`, `fort-1205553`): Unreal Revision Control is Lore-backed UEFN source control, not Perforce, and can hang on autosave, sync, or check-in. No tool and no fix. Do not disable revision control and do not delete `.lore` or `.urc`. Playbook: `get_skill('uefn-lore')` |
 | `skills/uefn-concept-mode` | HOSTED stub | `uefn-concept-mode` |
@@ -221,7 +223,7 @@ Do not vendor VerseIsland skill packs here. Stubs stay accurate if the worker
 | `init_unreal.py` `uefn_pyrelay.py` `uefn_cu_bridge.py` `uefn-watchdog.cmd` `relaunch_editor.ps1` | CLIENT | Arm relay + CU + crash recovery |
 | `canary_verdict.py` `test_canary_verdict.py` | CLIENT | Honest-compile canary (shared verdict core) |
 | `local_digest_db.py` | CLIENT | **VISL-277** digest parse + SQLite (build on the box, never pack) |
-| `audio_convert.py` | CLIENT | `optimize_audio` / `measure_audio_loudness` / `audio_to_midi`. Deps: `requirements-audio.txt` (soundfile, soxr, mido, numpy). Loudness also needs ffmpeg. |
+| `audio_convert.py` | CLIENT | `optimize_audio` / `analyze_audio` / `measure_audio_loudness` / `audio_to_midi`. Deps: `requirements-audio.txt` (soundfile, soxr, mido, numpy). Loudness also needs ffmpeg. |
 | `play-to-device.ps1` | CLIENT | `list_audio_devices` / `play_clip_to_virtual_mic`. Windows shared-mode playback to one named device. No driver install and no default-device change. |
 | `compile_worker.py` `compile_worker.cmd` | CLIENT | **VISL-85** outbound poll `GET /work`, local compile, `POST` result |
 | `provision_worker.cmd` | CLIENT | **VISL-23** stamp a new build VM as a worker (not the broker). **VISL-440:** ONSTART tasks only with `/registerstartup` or `/headless`. |
@@ -647,6 +649,7 @@ npm run smoke:offline       # syntax + tool registration only
 | `UEFN_PROJECT_PATH` | | Island folder that contains the `.uefnproject` |
 | `UEFN_CONTENT_ROOT` | `<island>/Content` | Epic-enforced authored / import root — never the island root |
 | `UEFN_PROJECT_NAME` | | Assets digest project key (island folder basename) |
+| `UEFN_EPIC_TEAM` / `UEFN_EPIC_TEAM_NAME` | read from the editor log (`in team [...]`) | UEFN team sent with the project identity, for example for a Perforce crew whose seats each own a copy. The team is a group inside your own Studio: new projects of the team file into the Studio you own or edit that groups it, else the team is added to your default (or only) Studio, else a Studio is made for you. Agents in isolated mode (each its own Epic user with no Fortnite team) set one shared name on every seat so their projects land together. Playbook: `get_skill('uefn-shared-project-no-team')`. A team name never adds you to anyone's Studio. Agents authenticate with the account's OAuth or API key; Studio invites are for people. |
 | `VERSE_WORKFLOW_HOST` / `PORT` | `127.0.0.1` / `1962` | Verse Workflow Server |
 | `UEFN_RELAY_HOST` / `PORT` | `127.0.0.1` / `8765` | In-editor Python relay |
 | `CU_BRIDGE_HOST` / `PORT` | `127.0.0.1` / `8766` | Computer-Use bridge |
@@ -814,6 +817,7 @@ uefn-mcp/
     uefn-custom-weapons/      # hosted stub — get_skill('uefn-custom-weapons'); held_item_template; playbook only
     uefn-verse-naming/        # hosted stub — get_skill('uefn-verse-naming')
     uefn-p4/                  # hosted stub — get_skill('uefn-p4')
+    uefn-shared-project-no-team/ # hosted stub — get_skill('uefn-shared-project-no-team')
     uefn-lore/                # hosted stub — get_skill('uefn-lore')
     uefn-concept-mode/        # hosted stub — get_skill('uefn-concept-mode')
     uefn-multiplayer-state/   # hosted stub — get_skill('uefn-multiplayer-state')

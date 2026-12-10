@@ -157,7 +157,7 @@ import { writeProjectDoc } from './write-project-doc.js';
 import { prepareFabSource } from './prepare-fab-source.js';
 import { buildPerformanceAudit } from './performance-audit.js';
 import { buildConvertMeshToVcol } from './vcol-convert.js';
-import { optimizeAudio, measureAudioLoudness, audioToMidi } from './audio-convert.js';
+import { optimizeAudio, analyzeAudio, measureAudioLoudness, audioToMidi } from './audio-convert.js';
 import { runEpicUpdateState } from './epic-update-state.js';
 import { recoverEpicUpdate } from './epic-update-recover.js';
 import { defaultForce, defaultGraceful } from './process-recovery.js';
@@ -1704,10 +1704,31 @@ server.tool(
     sampleRate: z.number().int().positive().optional().describe('Target sample rate, only when lower than the source. Default: half, snapped to a standard rate (44100→22050, 48000→24000)'),
     bitDepth: z.number().int().optional().describe('8, 16, or 24. Applied only when it is lower than the source and the file shrinks. Default: 16 when the source is wider than 16-bit'),
     mono: z.boolean().optional().describe('Downmix to mono when the source has more than one channel (default true)'),
+    trimSilence: z.boolean().optional().describe('Cut silence (below -50 dBFS) at the start and end, keeping 50 ms'),
+    loopSeconds: z.number().positive().optional().describe('Keep one loop of this many seconds (after any trim), with a 20 ms crossfade at the seam. analyze_audio finds the period'),
+    loopStart: z.number().min(0).optional().describe('Where the kept loop starts, in seconds after any trim (default 0)'),
   },
-  async ({ inputPath, outputPath, sampleRate, bitDepth, mono }) => {
+  async ({ inputPath, outputPath, sampleRate, bitDepth, mono, trimSilence, loopSeconds, loopStart }) => {
     try {
-      const result = await optimizeAudio({ inputPath, outputPath, sampleRate, bitDepth, mono });
+      const result = await optimizeAudio({ inputPath, outputPath, sampleRate, bitDepth, mono, trimSilence, loopSeconds, loopStart });
+      return audioToolResult(result);
+    } catch (err) {
+      return { content: [{ type: 'text', text: `Error: ${err.message}` }], isError: true };
+    }
+  }
+);
+
+// Tool: analyze_audio (CLIENT read-only size checks with recommendations)
+server.tool(
+  'analyze_audio',
+  'CLIENT, read only: say what would shrink an audio file and why. Reports duration, sample rate, channels, peak, content bandwidth, edge silence and silent gaps (below -50 dBFS), whether left and right are really the same (mono safe), and a repeat period when the sound loops (spectrum and envelope match; confirm by ear). Returns recommendations with estimated cooked 16-bit PCM bytes saved, and `apply`: the optimize_audio arguments that make every fix in one call. Writes nothing. When the studio setting auto_optimize (project_identify, studio_settings) is false, missing or unknown, show the recommendations and wait for the person; only when true, the agent may run optimize_audio with `apply` on a copy. enable_toolset(audio) first. Machine Python (numpy, soundfile). How-to: get_skill(uefn-audio-optimize).',
+  {
+    inputPath: z.string().describe('Audio file to check (.wav, .aif, .flac, .ogg). Not modified.'),
+    purpose: z.enum(['auto', 'music', 'ambience', 'voice', 'sfx']).optional().describe('What the sound is for. voice, sfx and ambience also suggest mono; voice and ambience suggest a lower sample rate'),
+  },
+  async ({ inputPath, purpose }) => {
+    try {
+      const result = await analyzeAudio({ inputPath, purpose });
       return audioToolResult(result);
     } catch (err) {
       return { content: [{ type: 'text', text: `Error: ${err.message}` }], isError: true };
