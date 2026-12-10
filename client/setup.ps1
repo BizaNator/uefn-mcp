@@ -49,6 +49,14 @@
   Never point it at a mapped/subst drive letter; those are session-scoped and
   resolve for the editor but not for agent shells.
 
+.PARAMETER VerseRoot
+  Explicit Verse source directory. Overrides automatic standard/owned-plugin
+  discovery. UEFN_PROJECT_ROOT is the environment equivalent.
+
+.PARAMETER ContentRoot
+  Explicit authored Content directory for MCP configuration. When VerseRoot is
+  absent, its Verse subdirectory is used. UEFN_CONTENT_ROOT is the equivalent.
+
 .PARAMETER EditorExe
   UnrealEditorFortnite shipping exe used for relaunch. Defaults to the standard Epic install path.
 
@@ -104,6 +112,8 @@ param(
   [string]$ProjectPath,
 
   [string]$PipelineRoot,
+  [string]$VerseRoot,
+  [string]$ContentRoot,
 
   [string]$EditorExe = 'C:\Program Files\Epic Games\Fortnite\FortniteGame\Binaries\Win64\UnrealEditorFortnite-Win64-Shipping.exe',
 
@@ -399,8 +409,8 @@ $indexJs = Join-Path $RepoRoot 'index.js'
 $mcpJson = Join-Path $ProjectPath '.mcp.json'
 $cursorMcp = Join-Path $ProjectPath '.cursor\mcp.json'
 if (-not $EpicMcpUrl) { $EpicMcpUrl = 'http://127.0.0.1:8010/mcp' }
-Info "Epic authored / import root: $(Join-Path $ProjectPath 'Content')  (never drop imported assets at the island root)"
-Info "Verse convention (not Epic): $(Join-Path $ProjectPath 'Content\Verse')  -- do not import assets into Verse"
+Info "Epic-enforced authored / import root: printer resolves the selected standard/plugin Content folder; -ContentRoot or UEFN_CONTENT_ROOT overrides it. Never import at the island root."
+Info "Verse source: printer resolves standard/owned-plugin layout; -VerseRoot or UEFN_PROJECT_ROOT overrides it. Do not import assets into Verse."
 Info "Epic MCP URL          : $EpicMcpUrl  (print-mcp-config --write merges EditorPerProjectUserSettings.ini ServerPortNumber/ServerUrlPath to match; port 8000 is the trap)"
 
 if ($PSCmdlet.ShouldProcess($mcpJson, "merge-write .mcp.json + .cursor/mcp.json")) {
@@ -414,12 +424,15 @@ if ($PSCmdlet.ShouldProcess($mcpJson, "merge-write .mcp.json + .cursor/mcp.json"
     $prev = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
     try {
-      & node $printer --index $indexJs --project $ProjectPath --hosted-url 'https://uefnmcp.com/mcp' --repo $RepoRoot --epic-url $EpicMcpUrl --write --quiet
+      $rootArgs = @()
+      if ($VerseRoot) { $rootArgs += @('--verse-root', $VerseRoot) }
+      if ($ContentRoot) { $rootArgs += @('--content-root', $ContentRoot) }
+      & node $printer --index $indexJs --project $ProjectPath --hosted-url 'https://uefnmcp.com/mcp' --repo $RepoRoot --epic-url $EpicMcpUrl --write --quiet @rootArgs
       if ($LASTEXITCODE -eq 0) {
         Ok "wrote $mcpJson"
         Ok "wrote $cursorMcp"
       } else {
-        Warn "print-mcp-config --write exited $LASTEXITCODE"
+        throw "print-mcp-config --write exited $LASTEXITCODE; inspect layout diagnostics before using this project binding."
       }
     } finally {
       $ErrorActionPreference = $prev
@@ -624,8 +637,8 @@ Write-Host ((@(
   '',
   '  uefn-mcp env (already in the island .mcp.json; override only when a default does not fit):',
   ('    UEFN_PROJECT_PATH   = ' + $ProjectPath),
-  ('    UEFN_CONTENT_ROOT   = ' + $ProjectPath + '\Content\          (Epic-enforced authored / import root -- never the island root)'),
-  ('    UEFN_PROJECT_ROOT   = ' + $ProjectPath + '\Content\Verse\    (this product''s Verse-source convention, not an Epic requirement; do not import assets here)'),
+  '    UEFN_CONTENT_ROOT   = resolved authored Content folder in the generated MCP configuration (standard/plugin or explicit override)',
+  '    UEFN_PROJECT_ROOT   = resolved standard/owned-plugin Verse root in the generated MCP configuration (explicit override wins)',
   '    HOSTED_MCP_URL defaults to https://uefnmcp.com/mcp  (empty disables; HOSTED_MCP_KEY optional CI override)',
   '    VERSE_WORKFLOW_HOST=127.0.0.1  VERSE_WORKFLOW_PORT=1962',
   ('    UEFN_RELAY_HOST=127.0.0.1      UEFN_RELAY_PORT=' + $RelayPort),
