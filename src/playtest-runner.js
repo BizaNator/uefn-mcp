@@ -18,7 +18,25 @@ import { assertBoundCapture, assertRunProject, projectCaptureWindow, refusal } f
 
 const runs = new Map();
 let startingControl = false;
-const INPUT_CAPTURE_MAX_AGE_MS = 3000;
+// Guard bridges that predate optional max_age_ms (no capabilities.input_max_age_optional)
+// keep their existing 3000 ms frame-age semantics: the runner sends at most this value.
+const LEGACY_BRIDGE_INPUT_MAX_AGE_MS = 3000;
+// Input frame-age limit is an explicit, optional setting (owner ruling): unset means no
+// age check. UEFN_PLAYTEST_INPUT_MAX_AGE_MS = positive integer milliseconds.
+export function inputMaxAgeSetting(env = process.env) {
+  const raw = env.UEFN_PLAYTEST_INPUT_MAX_AGE_MS;
+  if (raw === undefined || String(raw).trim() === '') return null;
+  const text = String(raw).trim(), value = Number(text);
+  if (!/^\d+$/.test(text) || !Number.isSafeInteger(value) || value < 1 || value > 2 ** 31 - 1) {
+    throw new Error('invalid_UEFN_PLAYTEST_INPUT_MAX_AGE_MS: positive integer milliseconds');
+  }
+  return value;
+}
+// The age the runner enforces and sends as window_input max_age_ms; null = no age check.
+export function effectiveInputMaxAge(configured, capabilities) {
+  if (capabilities?.input_max_age_optional === true) return configured;
+  return Math.min(configured ?? LEGACY_BRIDGE_INPUT_MAX_AGE_MS, LEGACY_BRIDGE_INPUT_MAX_AGE_MS);
+}
 const owner = () => currentCaller()?.uid || 'local-stdio';
 const wait = ms => new Promise(r => setTimeout(r, ms));
 const base = () => process.env.UEFN_PLAYTEST_STATE_DIR || join(process.env.UEFN_PROJECT_PATH || homedir(), '.uefn-mcp', 'playtests');
@@ -282,11 +300,14 @@ async function startPlaytest(args, deps) {
   if (jsonBytes(metadata) > 24000) throw new Error('playtest_metadata_exceeds_24k');
   if ([...runs.values()].some(r => r.state === 'running' && r.mode === 'control' && mode === 'control')) throw new Error('local_input_runner_already_active');
   const bridge = deps.bridge || callBridge;
+  let inputMaxAge = null;
   if (mode === 'control') {
+    const configuredInputMaxAge = inputMaxAgeSetting(deps.env || process.env);
     const actions = new Set(Object.values(scenario.states).flatMap(state => state.rules.map(rule => rule.action?.type)));
     const gamepad = actions.has('gamepad');
     const health = await bridge(gamepad ? { cmd: 'ping', probe_gamepad: true } : { cmd: 'ping' });
     if (!health?.capabilities?.window_input) throw new Error('scoped_window_input_bridge_required: update the local bridge');
+    inputMaxAge = effectiveInputMaxAge(configuredInputMaxAge, health.capabilities);
     for (const type of ['mouse_hold', 'ptt']) {
       if (actions.has(type) && !health.capabilities[type]) throw new Error(`${type}_bridge_required: update the local bridge`);
     }
@@ -310,7 +331,7 @@ async function startPlaytest(args, deps) {
   if (created.replayed || remote.lifecycle !== 'queued') return { ...remote, local_execution: 'not_replayed' };
   const dir = join(base(), id), prior = await claimExecution(dir, scope);
   if (prior) return { run_id: id, ...prior, local_execution: 'not_replayed' };
-  const r = { run_id: id, client_id, scope, hosted, judge, mediaLocal: judge.kind === 'local', owner: owner(), dir, state: 'running', mode, source, scenarioState: scenario?.initial, outcome: null, steps: 0, inputs: 0, revision: remote.revision ?? 0, started_at: new Date().toISOString(), evidence: [], timings: [], stop: false, dashboard_url: remote.dashboard_url || created.dashboard_url,
+  const r = { run_id: id, client_id, scope, hosted, judge, mediaLocal: judge.kind === 'local', inputMaxAge, owner: owner(), dir, state: 'running', mode, source, scenarioState: scenario?.initial, outcome: null, steps: 0, inputs: 0, revision: remote.revision ?? 0, started_at: new Date().toISOString(), evidence: [], timings: [], stop: false, dashboard_url: remote.dashboard_url || created.dashboard_url,
     mutations: Promise.resolve(), logStart, events: [], eventBytes: 0, omittedEvents: 0, omittedFrames: 0, savedFrames: new WeakSet(), savedFrameCount: 0, evidenceBytes: 0, evidenceMetadataBytes: 0, evidenceWarnings: [] };
   if (deps.editorBinding && source === 'uefn' && mode === 'observe') r.rememberEditorFrame = deps.rememberEditorFrame;
   runs.set(id, r); await persist(r);
@@ -402,7 +423,10 @@ async function execute(r, args, scenario, limits, starts, deps) {
             delete action.box; delete action.presence;
           }
           let inputFrame = frame, inputCaptureStarted = tick;
-          if (!captureFresh(frame.out, INPUT_CAPTURE_MAX_AGE_MS, tick) && canSendInput()) {
+          // With no input age limit (default) the judged frame's scoped shot is pressed as-is;
+          // the bridge still checks shot, identity, foreground and hit-test before dispatch.
+          const ageLimited = r.inputMaxAge !== null;
+          if (ageLimited && !captureFresh(frame.out, r.inputMaxAge, tick) && canSendInput()) {
             // Check for a hosted stop before refreshing so dispatch needs no
             // network round trip after taking the new shot.
             if (await hostedStopRequested(r)) { r.outcome = 'STOPPED'; r.reason = 'hosted_stop'; break; }
@@ -424,8 +448,8 @@ async function execute(r, args, scenario, limits, starts, deps) {
             }
           }
           if (!canSendInput()) { r.outcome = r.stop ? 'STOPPED' : 'NOT_WITNESSED'; r.reason = 'stopped_before_input'; break; }
-          if (!captureFresh(inputFrame.out, INPUT_CAPTURE_MAX_AGE_MS, inputCaptureStarted)) throw new Error('fresh_window_required_for_input');
-          const receipt = await deps.bridge({ cmd: 'window_input', shot: inputFrame.out.shot, window, action, max_age_ms: INPUT_CAPTURE_MAX_AGE_MS });
+          if (ageLimited && !captureFresh(inputFrame.out, r.inputMaxAge, inputCaptureStarted)) throw new Error('fresh_window_required_for_input');
+          const receipt = await deps.bridge({ cmd: 'window_input', shot: inputFrame.out.shot, window, action, ...(ageLimited ? { max_age_ms: r.inputMaxAge } : {}) });
           if (!receipt?.ok) throw new Error(`scoped_input_refused: ${receipt?.error || 'unknown'}`);
           const recapture = inputFrame === frame ? {} : { recapture: { shot: inputFrame.out.shot, captured_at: inputFrame.out.captured_at, image_sha256: inputFrame.out.sha256 } };
           r.inputs++; queueEvent(r, { type: 'input', step: r.steps, action, receipt, ...recapture });
