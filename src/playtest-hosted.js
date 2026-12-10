@@ -189,7 +189,7 @@ export async function uploadPlaytestEvidence({ project_id, org_id, run_id, clien
       bytes: clip.bytes, filename: basename(path), kind, contentType: 'video/mp4', signal: deps.signal,
     });
   }
-  const types = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.json': 'application/json', '.log': 'text/plain', '.txt': 'text/plain', '.csv': 'text/csv', '.utrace': 'application/octet-stream' };
+  const types = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.json': 'application/json', '.log': 'text/plain', '.jsonl': 'text/plain', '.txt': 'text/plain', '.csv': 'text/csv', '.utrace': 'application/octet-stream' };
   const contentType = types[extname(path).toLowerCase()];
   if (!contentType) throw new Error('unsupported_evidence_type');
   const info = await (deps.stat || stat)(path);
