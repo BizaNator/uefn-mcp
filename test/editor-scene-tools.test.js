@@ -5,6 +5,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'child_process';
+import { readdirSync, readFileSync } from 'fs';
 import { buildGetSelectedActors } from '../src/get-selected-actors.js';
 import { buildSelectActors } from '../src/select-actors.js';
 import { buildFocusSelected } from '../src/focus-selected.js';
@@ -143,6 +144,21 @@ describe('selection / camera / health builders', () => {
     has(partial, '_rot_in = None');
   });
 
+  it('rotations map [pitch, yaw, roll] by keyword (unreal.Rotator positional order is roll, pitch, yaw)', () => {
+    // Positional Rotator(pitch, yaw, roll) put the camera pitch into roll (set_viewport_camera [-22,0,0] -> roll -22).
+    const set = buildSetViewportCamera({ location: [1, 2, 3], rotation: [-15, 90, 0] });
+    has(set, 'unreal.Rotator(pitch=float(_rot_in[0]), yaw=float(_rot_in[1]), roll=float(_rot_in[2]))');
+    const srcDir = new URL('../src/', import.meta.url);
+    for (const f of readdirSync(srcDir).filter((n) => n.endsWith('.js'))) {
+      const text = readFileSync(new URL(f, srcDir), 'utf8');
+      for (const m of text.matchAll(/unreal\.Rotator\(([^)]*)\)/g)) {
+        const args = m[1].trim();
+        const zero = /^0(\.0)?\s*,\s*0(\.0)?\s*,\s*0(\.0)?$/.test(args);
+        assert.ok(!args || zero || /\b(pitch|yaw|roll)=/.test(args), `${f}: positional unreal.Rotator(${args})`);
+      }
+    }
+  });
+
   it('get_project_info / get_level_info / ping_editor are game-thread health', () => {
     const proj = buildGetProjectInfo();
     has(proj, 'Paths.project_dir');
@@ -210,6 +226,9 @@ describe('asset / batch-property builders', () => {
     has(src, 'save_dirty_packages');
     notHas(src, 'save_dirty_packages_with_dialog');
     notHas(src, 'save_packages_with_dialog');
+    // MJ26: the forced pre-save reports which packages it wrote.
+    has(src, '"saved_names": _pkg_names(_dirty)');
+    has(src, '"saved_names_truncated"');
     const contentOnly = buildSaveEditor({ saveMapPackages: false, saveContentPackages: true });
     has(contentOnly, 'False');
     has(contentOnly, 'True');

@@ -1,0 +1,380 @@
+{
+  "schema_version": 1,
+  "toolset": "UEFNMCP.Client",
+  "tools": [
+    {
+      "name": "run_playtest",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "scenario": {
+            "oneOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "observe",
+                  "interact",
+                  "join_published"
+                ]
+              },
+              {
+                "type": "object"
+              }
+            ]
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "observe",
+              "control"
+            ]
+          },
+          "source": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "target": {
+            "type": "string",
+            "maxLength": 300
+          },
+          "code": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{4}-\\d{4}$"
+          },
+          "witness": {
+            "type": "object"
+          },
+          "limits": {
+            "type": "object"
+          },
+          "metadata": {
+            "type": "object"
+          },
+          "agent": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "client_id": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "checks": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 128
+            },
+            "maxItems": 12
+          },
+          "report": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "schema_sha256": "fdcf74e1e8ed6c1e3b48d33649d1e891fafbdd217c37c8e9d553c16f85cead6d"
+    },
+    {
+      "name": "playtest_status",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "maxLength": 128
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "run_id"
+        ]
+      },
+      "schema_sha256": "46e0b202cdf34eb22ccf07b63da7f43479ba1d004c5a85e6bda2176e3b2466f7"
+    },
+    {
+      "name": "stop_playtest",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 1000
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "run_id"
+        ]
+      },
+      "schema_sha256": "b73647c13af2cdbfb64d65af5dd1ef6d791dffd6c8f9dcddf6487e9954514b91"
+    },
+    {
+      "name": "review_scene",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "window": {
+            "type": "object"
+          },
+          "reference_source": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "checks": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 128
+            },
+            "maxItems": 12
+          },
+          "questions": {
+            "type": "object"
+          },
+          "box_gates": {
+            "type": "object"
+          },
+          "thresholds": {
+            "type": "object"
+          },
+          "metrics": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            },
+            "maxItems": 64
+          },
+          "target": {
+            "type": "string",
+            "maxLength": 300
+          },
+          "context": {
+            "type": "object"
+          }
+        },
+        "additionalProperties": false
+      },
+      "schema_sha256": "32170f9928573926439b1d5c78d632b8eb8fc09de66d8f52ba91448567d06cda"
+    },
+    {
+      "name": "placement_probe",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "actors": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "maxItems": 20
+          },
+          "probes": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            },
+            "maxItems": 20
+          }
+        },
+        "additionalProperties": false
+      },
+      "schema_sha256": "e8ae607b4e6e53d047e3d636c02c3ea31e581b5c84876f92092f81b6c06bec07"
+    },
+    {
+      "name": "review_placement",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "window": {
+            "type": "object"
+          },
+          "reference_source": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "checks": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 128
+            },
+            "maxItems": 12
+          },
+          "questions": {
+            "type": "object"
+          },
+          "box_gates": {
+            "type": "object"
+          },
+          "thresholds": {
+            "type": "object"
+          },
+          "metrics": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            },
+            "maxItems": 64
+          },
+          "target": {
+            "type": "string",
+            "maxLength": 300
+          },
+          "context": {
+            "type": "object"
+          },
+          "actors": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "maxItems": 20
+          },
+          "probes": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            },
+            "maxItems": 20
+          }
+        },
+        "additionalProperties": false
+      },
+      "schema_sha256": "426932275ebacc6790284284ef55c58ff505c635f4d31dfabb1ee0cc0852539b"
+    },
+    {
+      "name": "project_preflight",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "projectPath": {
+            "type": "string",
+            "maxLength": 4096
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 4096
+            },
+            "maxItems": 128
+          },
+          "expectedRevisions": {
+            "type": "object"
+          },
+          "references": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "from": {
+                  "type": "string",
+                  "maxLength": 4096
+                },
+                "to": {
+                  "type": "string",
+                  "maxLength": 4096
+                }
+              },
+              "required": [
+                "from",
+                "to"
+              ],
+              "additionalProperties": false
+            },
+            "maxItems": 200
+          },
+          "buildEvidence": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            },
+            "maxItems": 32
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "projectPath"
+        ]
+      },
+      "schema_sha256": "ac9ae0acc61e36aa4c6cf66955bb9888a3ab9230621c4069dd41aabde5845ea7"
+    },
+    {
+      "name": "triage_project",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "projectPath": {
+            "type": "string",
+            "maxLength": 4096
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 4096
+            },
+            "maxItems": 128
+          },
+          "expectedRevisions": {
+            "type": "object"
+          },
+          "references": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "from": {
+                  "type": "string",
+                  "maxLength": 4096
+                },
+                "to": {
+                  "type": "string",
+                  "maxLength": 4096
+                }
+              },
+              "required": [
+                "from",
+                "to"
+              ],
+              "additionalProperties": false
+            },
+            "maxItems": 200
+          },
+          "buildEvidence": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            },
+            "maxItems": 32
+          },
+          "failure_description": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4000
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "projectPath",
+          "failure_description"
+        ]
+      },
+      "schema_sha256": "317ac6e8d4b3fbad237c44b3213398bdde9a92509ae960e70cf53864e2efe758"
+    }
+  ]
+}

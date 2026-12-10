@@ -25,6 +25,7 @@
 // Nothing is saved except the prefab package this run creates.
 
 import { runEditorPython } from './editor-python-client.js';
+import { planSceneGraphComponentAdd } from './component-ownership-43.js';
 
 export const ENTITY_CLASS = '/EntityFramework/_Verse/VNI/Entity.entity';
 export const ENTITY_TOOLSET = 'ValkyrieToolset.EntityToolset';
@@ -181,9 +182,24 @@ export async function authorSceneGraphEntities(spec, { epic, relay = relayPython
           scale: { x: scl[0], y: scl[1], z: scl[2] },
         },
       };
+      const ownedBlock = (ent.components || [])
+        .map((comp) => planSceneGraphComponentAdd(comp, ent.name))
+        .find((plan) => plan.action === 'error');
+      if (ownedBlock) {
+        er.note = ownedBlock.error;
+        rec.errors.push(`${ent.name}: ${ownedBlock.error}`);
+        continue;
+      }
       if (dry) {
         er.would_create = args;
-        er.would_add = (ent.components || []).map((c) => ({ class: c.class, properties: c.properties || {} }));
+        er.would_add = (ent.components || []).map((comp) => {
+          const plan = planSceneGraphComponentAdd(comp, ent.name);
+          return {
+            class: comp.class,
+            properties: comp.properties || {},
+            ...(plan.action === 'remove_then_add' ? { remove_from: plan.source } : {}),
+          };
+        });
         continue;
       }
       const made = await call('CreateEntity', args);
@@ -191,6 +207,14 @@ export async function authorSceneGraphEntities(spec, { epic, relay = relayPython
       for (const comp of ent.components || []) {
         const cr = { class: comp.class, properties: {} };
         er.components.push(cr);
+        const plan = planSceneGraphComponentAdd(comp, er.entity);
+        if (plan.action === 'remove_then_add') {
+          await call('RemoveComponent', {
+            entity: { refPath: plan.source },
+            componentClass: { refPath: plan.classRef },
+          });
+          cr.removed_from = plan.source;
+        }
         const c = await call('AddComponent', { entity: { refPath: er.entity }, componentClass: { refPath: comp.class } });
         const cpath = c.component.refPath;
         cr.component = cpath;

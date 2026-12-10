@@ -1,0 +1,481 @@
+import { randomUUID, createHash } from 'node:crypto';
+import { hostname, homedir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { mkdir, writeFile, rename, readFile, stat, open } from 'node:fs/promises';
+import { isDeepStrictEqual } from 'node:util';
+import { currentCaller } from './request-context.js';
+import { callBridge } from './cu-bridge-client.js';
+import { capturePlaytestFrame } from './playtest-capture.js';
+import { readLocalReference } from './playtest-reference.js';
+import { MAX_IMAGE_BYTES } from './window-capture.js';
+import { PlaytestHostedClient, redactEvidence } from './playtest-hosted.js';
+import { playtestJudge, judgeMode, assertLocalQuestions, localCheckPlan } from './playtest-local-judge.js';
+import { validateScenario, decideStep, guardedBox, playtestLimits, usesPoint } from './playtest-rules.js';
+import { builtInScenario } from './playtest-scenarios.js';
+import { startLogCollection, collectPlaytestEvidence } from './playtest-evidence.js';
+import { assertBoundCapture, assertRunProject, projectCaptureWindow, refusal } from './editor-instance-binding.js';
+
+const runs = new Map();
+let startingControl = false;
+const INPUT_CAPTURE_MAX_AGE_MS = 3000;
+const owner = () => currentCaller()?.uid || 'local-stdio';
+const wait = ms => new Promise(r => setTimeout(r, ms));
+const base = () => process.env.UEFN_PLAYTEST_STATE_DIR || join(process.env.UEFN_PROJECT_PATH || homedir(), '.uefn-mcp', 'playtests');
+function captureFresh(out, maximum = 5000, started = Infinity) {
+  const at = Date.parse(out?.captured_at), now = Date.now();
+  return Number.isFinite(at) && at <= now + 1000 && now - Math.min(at, started) <= maximum;
+}
+
+function assertMatchingInputCapture(judged, refreshed, window) {
+  const before = judged.out, after = refreshed?.out;
+  if (!after?.shot || after.shot === before.shot) throw new Error('fresh_window_required_for_input');
+  if (!isDeepStrictEqual(window, projectCaptureWindow(after.window))) throw new Error('input_recapture_window_changed');
+  if (!before.window?.rect || !before.roi || !before.origin || !Number.isFinite(before.scale)
+    || !isDeepStrictEqual(before.window.rect, after.window.rect)
+    || !['width', 'height', 'roi', 'origin', 'scale'].every(key => isDeepStrictEqual(before[key], after[key]))) {
+    throw new Error('input_recapture_geometry_changed');
+  }
+  // Compare the exact judged bytes and the scoped capture PNG before JPEG
+  // compression so encoding cannot mask a change in the captured pixels.
+  if (judged.mimeType !== refreshed.mimeType || !['image', 'png'].every(key =>
+    Buffer.isBuffer(judged[key]) && Buffer.isBuffer(refreshed[key]) && judged[key].equals(refreshed[key]))) {
+    throw new Error('input_recapture_image_changed');
+  }
+}
+
+const safeId = id => { if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(id)) throw new Error('invalid_run_id'); return id; };
+const jsonBytes = value => Buffer.byteLength(JSON.stringify(value));
+const errorText = error => String(redactEvidence(error?.message || error)).slice(0, 1000);
+const snapshot = r => redactEvidence({ ...(r.checksUnsupported ? { checks_unsupported: r.checksUnsupported } : {}), run_id: r.run_id, client_id: r.client_id, state: r.state, outcome: r.outcome, scenario_state: r.scenarioState, steps: r.steps, inputs: r.inputs, started_at: r.started_at, ended_at: r.ended_at, reason: r.reason, revision: r.revision, evidence: r.evidence, evidence_manifest: r.evidenceManifest, evidence_warnings: r.evidenceWarnings, omitted_hosted_events: r.omittedEvents, timings: r.timings, report: r.report, sync_error: r.syncError, dashboard_url: r.dashboard_url });
+
+// Stop, evidence and event writes all advance the same hosted revision. Never
+// replay an uncertain write, and never allow a delayed receipt to move it back.
+function acceptRevision(r, receipt) {
+  const revision = (receipt?.run || receipt)?.revision;
+  if (Number.isInteger(revision)) r.revision = Math.max(r.revision, revision);
+}
+
+async function hostedStopRequested(r) {
+  const result = await r.hosted.call('playtest_run_get', { ...r.scope, run_id: r.run_id });
+  const remote = result.run || result;
+  acceptRevision(r, remote);
+  return remote.stop_requested;
+}
+function mutate(r, operation) {
+  const next = r.mutations.then(operation);
+  r.mutations = next.catch(() => {});
+  return next;
+}
+
+function recovered(saved) {
+  if (saved.owner !== owner()) throw new Error('run_caller_mismatch');
+  const { owner: _owner, scope: _scope, ...view } = saved;
+  return ['running', 'queued'].includes(saved.state)
+    ? { ...view, state: 'interrupted', outcome: 'NOT_WITNESSED', reason: 'runner_process_restarted_no_automatic_replay' } : view;
+}
+
+async function claimExecution(dir, scope) {
+  await mkdir(dir, { recursive: true });
+  try { return recovered(JSON.parse(await readFile(join(dir, 'run.json'), 'utf8'))); }
+  catch (error) { if (error.code !== 'ENOENT') throw error; }
+  // This exclusive, durable claim also closes the window before the first
+  // run.json write and rejects a second process that sees a queued remote run.
+  let handle;
+  try { handle = await open(join(dir, 'execution-claim.json'), 'wx', 0o600); }
+  catch (error) {
+    if (error.code !== 'EEXIST') throw error;
+    const claim = JSON.parse(await readFile(join(dir, 'execution-claim.json'), 'utf8'));
+    if (claim.owner !== owner()) throw new Error('run_caller_mismatch');
+    return { state: 'interrupted', outcome: 'NOT_WITNESSED', reason: 'runner_process_restarted_no_automatic_replay' };
+  }
+  try { await handle.writeFile(JSON.stringify({ owner: owner(), scope })); await handle.sync(); }
+  finally { await handle.close(); }
+  return null;
+}
+
+function queueEvent(r, event, local_artifact) {
+  const clean = redactEvidence(event), raw = JSON.stringify(clean);
+  const bounded = Buffer.byteLength(raw) <= 4000 ? clean : {
+    type: clean.type, step: clean.step, state: clean.state, image_sha256: clean.image_sha256,
+    detail_omitted: true, local_artifact, detail_sha256: createHash('sha256').update(raw).digest('hex'),
+  };
+  const bytes = jsonBytes(bounded);
+  // The complete step is retained locally; hosted reports explicitly disclose
+  // omitted detail. Leave room for evidence metadata and the terminal record.
+  if (r.eventBytes + bytes > 32000 || jsonBytes(r.events) + bytes > 20000) { r.omittedEvents++; return; }
+  r.eventBytes += bytes; r.events.push(bounded);
+}
+
+// Local judge mode keeps media on this machine: frames, logs, receipts and
+// attachments are written under <run dir>/local-media and never uploaded.
+async function retainLocally(r, value) {
+  if (r.evidence.length >= 40 || r.evidenceBytes + value.bytes.length > 112 * 1024 * 1024) throw new Error('local_evidence_budget_reached');
+  r.evidenceBytes += value.bytes.length;
+  const dir = join(r.dir, 'local-media');
+  await mkdir(dir, { recursive: true });
+  const name = `${String(r.evidence.length).padStart(3, '0')}-${String(value.filename || 'evidence').replace(/[^\w.-]/g, '_').slice(0, 96)}`;
+  await writeFile(join(dir, name), value.bytes);
+  const item = { id: `local:${createHash('sha256').update(value.bytes).digest('hex').slice(0, 24)}`, retained: 'local', local_path: join('local-media', name), kind: value.kind, bytes: value.bytes.length, sha256: createHash('sha256').update(value.bytes).digest('hex') };
+  r.evidence.push(item);
+  return { evidence: item };
+}
+
+async function upload(r, scope, value) {
+  if (r.mediaLocal) return retainLocally(r, value);
+  return mutate(r, async () => {
+    const text = value.contentType?.startsWith('text/') || value.contentType === 'application/json';
+    const estimated = 1200 + (text ? jsonBytes(value.bytes.toString('utf8').slice(0, 12000)) : 0);
+    if (r.evidence.length >= 40 || r.evidenceBytes + value.bytes.length > 112 * 1024 * 1024 || r.evidenceMetadataBytes + estimated > 65000) throw new Error('local_evidence_budget_reached');
+    // Charge the attempted bytes even if transport is uncertain: do not retry.
+    r.evidenceBytes += value.bytes.length; r.evidenceMetadataBytes += estimated;
+    const receipt = await r.hosted.upload({ ...r.scope, run_id: r.run_id, client_id: r.client_id, ...(scope.captured_at ? { captured_at: scope.captured_at } : {}) }, value);
+    acceptRevision(r, receipt); r.evidence.push(receipt.evidence || receipt);
+    return receipt;
+  });
+}
+
+async function persist(r, overrides = {}) {
+  await mkdir(r.dir, { recursive: true });
+  const path = join(r.dir, 'run.json');
+  await writeFile(path + '.tmp', JSON.stringify({ ...snapshot(r), ...overrides, owner: r.owner, scope: r.scope }, null, 2));
+  await rename(path + '.tmp', path);
+}
+
+async function update(r, fields = {}) {
+  return mutate(r, async () => {
+    if (jsonBytes(fields) > 34000) throw new Error('local_event_batch_budget_exceeded');
+    const result = await r.hosted.call('playtest_run_update', { ...r.scope, run_id: r.run_id, client_id: r.client_id, expected_revision: r.revision, event_id: randomUUID(), ...fields });
+    acceptRevision(r, result);
+    return result.run || result;
+  });
+}
+
+async function witnessStart(scenario) {
+  const result = new Map();
+  for (const s of Object.values(scenario?.states || {})) for (const rule of s.rules) if (rule.witness) {
+    const path = resolve(rule.witness.path);
+    if (!/\.(log|txt)$/i.test(path) || /(?:secret|token|password|credential|[\\/]\.env)/i.test(path)) throw new Error('witness_log_path_refused');
+    const meta = await stat(path).catch(() => null);
+    result.set(path, { size: meta?.size || 0, ino: meta?.ino || null });
+  }
+  return result;
+}
+
+async function witnessSince(w, starts) {
+  const path = resolve(w.path), start = starts.get(path);
+  const meta = await stat(path).catch(() => null);
+  if (!meta || !start || (start.ino !== null && start.ino !== meta.ino) || meta.size < start.size) return { verified: false, reason: 'log_missing_or_rotated' };
+  const handle = await open(path, 'r');
+  try {
+    const buffer = Buffer.alloc(Math.min(meta.size - start.size, 1024 * 1024));
+    const { bytesRead } = await handle.read(buffer, 0, buffer.length, Math.max(start.size, meta.size - buffer.length));
+    return { verified: buffer.subarray(0, bytesRead).toString('utf8').includes(w.text), kind: 'log_contains', path, start_offset: start.size, end_offset: meta.size, text: w.text };
+  } finally { await handle.close(); }
+}
+
+async function saveFrame(r, frame, label) {
+  if (r.savedFrames.has(frame)) return;
+  if (r.savedFrameCount >= (['final', 'error'].includes(label) ? 12 : 10)) { r.omittedFrames++; return; }
+  r.savedFrames.add(frame); r.savedFrameCount++;
+  const extension = frame.mimeType === 'image/jpeg' ? 'jpg' : 'png';
+  const filename = `${String(r.steps).padStart(4, '0')}-${label}.${extension}`;
+  await writeFile(join(r.dir, filename), frame.image);
+  return upload(r, { ...r.scope, run_id: r.run_id, client_id: r.client_id, captured_at: frame.out.captured_at }, { bytes: frame.image, filename, kind: 'screenshot', contentType: frame.mimeType });
+}
+
+export async function reviewScene(args = {}, deps = {}) {
+  const hosted = deps.hosted || new PlaytestHostedClient();
+  const judge = playtestJudge(hosted, deps);
+  const checks = args.checks ?? (args.reference_path !== undefined ? ['concept_match'] : ['layout']);
+  if (judge.kind === 'local') {
+    // Refuse before any capture: local judging answers typed questions only.
+    assertLocalQuestions(args.questions, checks);
+    await judge.ready();
+  }
+  const source = args.source || 'uefn';
+  if (deps.editorBinding && source !== 'uefn') throw refusal('capture_not_bound_to_editor');
+  const hasReferencePath = args.reference_path !== undefined;
+  if (hasReferencePath && (currentCaller() || deps.editorBinding)) throw new Error('reference_path_requires_local_stdio');
+  if (hasReferencePath && args.reference_source) throw new Error('supply_reference_path_or_reference_source');
+  if (deps.editorBinding && ['uefn', 'fortnite'].includes(args.reference_source)) throw refusal('capture_not_bound_to_editor');
+  const localReference = hasReferencePath ? await readLocalReference(args.reference_path) : null;
+  const frame = await (deps.capture || capturePlaytestFrame)({ source, window: projectCaptureWindow(deps.boundWindow) || args.window });
+  if (deps.editorBinding) assertBoundCapture(frame, deps.editorBinding, source);
+  const images = [{ id: 'frame', role: 'current', format: frame.mimeType === 'image/jpeg' ? 'jpeg' : 'png', data_base64: frame.image.toString('base64') }];
+  if (localReference) {
+    if (frame.image.length + localReference.bytes.length > MAX_IMAGE_BYTES) throw new Error('reference_images_exceed_review_limit');
+    images.push({ id: 'reference', role: 'reference', format: localReference.format, data_base64: localReference.bytes.toString('base64') });
+  } else if (args.reference_source) {
+    const ref = await (deps.capture || capturePlaytestFrame)({ source: args.reference_source });
+    images.push({ id: 'reference', role: 'reference', format: ref.mimeType === 'image/jpeg' ? 'jpeg' : 'png', data_base64: ref.image.toString('base64') });
+  }
+  const result = await judge.review({ project_id: args.project_id, org_id: args.org_id, request_id: args.request_id || randomUUID(), images, checks, kind: args.kind, target: args.target, questions: args.questions, box_gates: args.box_gates, thresholds: args.thresholds, metrics: args.metrics, context: redactEvidence(args.context || {}) });
+  return { ...result, ...(judge.kind === 'local' ? localCheckPlan({ questions: args.questions, checks }) : {}), capture: frame.out };
+}
+
+export async function runPlaytest(args, deps = {}) {
+  const control = args?.mode === 'control';
+  if (control && (startingControl || [...runs.values()].some(r => r.state === 'running' && r.mode === 'control'))) throw new Error('local_input_runner_already_active');
+  if (control) startingControl = true;
+  try { return await startPlaytest(args, deps); }
+  finally { if (control) startingControl = false; }
+}
+
+async function startPlaytest(args, deps) {
+  if (!args?.project_id) throw new Error('project_id_required');
+  // Judge selection is client configuration only (UEFN_PLAYTEST_JUDGE); no tool argument selects it.
+  const judgeKind = judgeMode(deps.env || process.env);
+  if (judgeKind === 'local') {
+    // Local answers are advisory: observe only, typed questions only, gateway checked,
+    // all before any capture or hosted run record.
+    if ((args.mode || 'observe') !== 'observe') throw new Error('local_judge_observe_only: control mode is refused while UEFN_PLAYTEST_JUDGE=local');
+    const recipe0 = typeof args.scenario === 'object' ? args.scenario : builtInScenario(args.scenario || 'observe', args);
+    const scenario0 = recipe0 ? validateScenario(recipe0) : null;
+    assertLocalQuestions(scenario0?.states[scenario0.initial]?.questions, args.checks ?? (scenario0 ? [] : ['gameplay']));
+    await playtestJudge(deps.hosted || {}, deps).ready();
+  }
+  if (deps.editorBinding) {
+    if (args.source !== undefined && args.source !== 'uefn') throw refusal('capture_not_bound_to_editor');
+    const frame = await (deps.capture || capturePlaytestFrame)({ source: 'uefn', window: projectCaptureWindow(deps.boundWindow) });
+    assertBoundCapture(frame, deps.editorBinding, 'uefn');
+    deps = { ...deps, boundWindow: projectCaptureWindow(frame.out.window) };
+    args = { ...args, source: 'uefn' };
+  }
+  const mode = args.mode || 'observe';
+  if (!['observe', 'control'].includes(mode)) throw new Error('invalid_playtest_mode');
+  const source = args.source || 'fortnite';
+  if (mode === 'control' && !['fortnite', 'uefn'].includes(source)) throw new Error('stream_has_no_verified_input_mapping');
+  const recipe = typeof args.scenario === 'object' ? args.scenario : builtInScenario(args.scenario || 'observe', args);
+  const scenario = recipe ? validateScenario(recipe) : null;
+  if (mode === 'control' && !scenario) throw new Error('control_requires_scenario');
+  const limits = playtestLimits(args.limits);
+  if (limits.max_steps > 500) throw new Error('hosted_limit_max_steps_500');
+  if (scenario && jsonBytes(scenario) > 16000) throw new Error('scenario_definition_exceeds_16k');
+  if (args.attachments !== undefined && (!Array.isArray(args.attachments) || args.attachments.length > 16 || args.attachments.some(a => !a || Object.keys(a).some(k => !['path', 'kind'].includes(k)) || typeof a.path !== 'string' || a.path.length > 4096 || (a.kind !== undefined && (typeof a.kind !== 'string' || a.kind.length > 64))))) throw new Error('invalid_playtest_attachments');
+  const metadata = redactEvidence({ ...args.metadata, scenario_definition: scenario, mode, source, judge: judgeKind, ...(judgeKind === 'local' ? { media: 'retained_locally', judge_calibrated: false, judge_advisory: true, checks_unsupported: Array.isArray(args.checks) ? args.checks.filter(c => typeof c === 'string') : [] } : {}), island_code: args.code, hostname: hostname(), agent: args.agent || process.env.BRAINMON_AGENT_NAME || process.env.AGENT_NAME || null, client_version: '1.0.0' });
+  if (jsonBytes(metadata) > 24000) throw new Error('playtest_metadata_exceeds_24k');
+  if ([...runs.values()].some(r => r.state === 'running' && r.mode === 'control' && mode === 'control')) throw new Error('local_input_runner_already_active');
+  const bridge = deps.bridge || callBridge;
+  if (mode === 'control') {
+    const actions = new Set(Object.values(scenario.states).flatMap(state => state.rules.map(rule => rule.action?.type)));
+    const gamepad = actions.has('gamepad');
+    const health = await bridge(gamepad ? { cmd: 'ping', probe_gamepad: true } : { cmd: 'ping' });
+    if (!health?.capabilities?.window_input) throw new Error('scoped_window_input_bridge_required: update the local bridge');
+    for (const type of ['mouse_hold', 'ptt']) {
+      if (actions.has(type) && !health.capabilities[type]) throw new Error(`${type}_bridge_required: update the local bridge`);
+    }
+    if (gamepad && health.gamepad?.available !== true) {
+      throw new Error(`gamepad_unavailable: ${health.gamepad?.reason || 'probe_not_supported'}; choose a keyboard/mouse scenario or use a supported Windows seat`);
+    }
+  }
+  const hosted = deps.hosted || new PlaytestHostedClient();
+  const judge = playtestJudge(hosted, deps);
+  const client_id = args.client_id || `uefn-mcp-${hostname()}`;
+  const scope = { project_id: args.project_id, ...(args.org_id ? { org_id: args.org_id } : {}) };
+  const request_id = args.request_id || randomUUID();
+  const starts = await witnessStart(scenario);
+  const logStart = await startLogCollection(args.collect_logs !== false, deps.evidence);
+  const scenarioLabel = scenario?.name || 'Observe';
+  if (typeof scenarioLabel !== 'string' || scenarioLabel.length < 1 || scenarioLabel.length > 200) throw new Error('playtest_scenario_name_exceeds_200');
+  const created = await hosted.call('playtest_run_create', { ...scope, client_id, request_id, scenario: scenarioLabel, limits: { max_steps: limits.max_steps, max_duration_ms: limits.max_seconds * 1000 }, metadata });
+  const remote = created.run || created;
+  const id = safeId(remote.run_id || remote.id);
+  if (runs.has(id)) { const existing = runs.get(id); if (existing.owner !== owner()) throw new Error('run_caller_mismatch'); return snapshot(existing); }
+  if (created.replayed || remote.lifecycle !== 'queued') return { ...remote, local_execution: 'not_replayed' };
+  const dir = join(base(), id), prior = await claimExecution(dir, scope);
+  if (prior) return { run_id: id, ...prior, local_execution: 'not_replayed' };
+  const r = { run_id: id, client_id, scope, hosted, judge, mediaLocal: judge.kind === 'local', owner: owner(), dir, state: 'running', mode, source, scenarioState: scenario?.initial, outcome: null, steps: 0, inputs: 0, revision: remote.revision ?? 0, started_at: new Date().toISOString(), evidence: [], timings: [], stop: false, dashboard_url: remote.dashboard_url || created.dashboard_url,
+    mutations: Promise.resolve(), logStart, events: [], eventBytes: 0, omittedEvents: 0, omittedFrames: 0, savedFrames: new WeakSet(), savedFrameCount: 0, evidenceBytes: 0, evidenceMetadataBytes: 0, evidenceWarnings: [] };
+  runs.set(id, r); await persist(r);
+  r.task = execute(r, args, scenario, limits, starts, { ...deps, bridge })
+    .then(() => finish(r, args, deps), error => finish(r, args, deps, error))
+    .catch(async error => { r.state = 'failed'; r.outcome = 'ERROR'; r.syncError = errorText(error); await persist(r).catch(() => {}); });
+  return snapshot(r);
+}
+
+async function execute(r, args, scenario, limits, starts, deps) {
+  const capture = deps.capture || capturePlaytestFrame, started = Date.now();
+  const deadline = started + limits.max_seconds * 1000;
+  const canSendInput = () => !r.stop && Date.now() < deadline;
+  await update(r, { lifecycle: 'running', event: { type: 'started', source: r.source, editor_lock: false } });
+  let previousHash, unchanged = 0, lastRule = '', repeated = 0, window;
+  for (; r.steps < limits.max_steps && Date.now() < deadline; ) {
+    if (r.stop) { r.outcome = 'STOPPED'; r.reason = 'local_stop'; break; }
+    if (r.steps % 5 === 0 && await hostedStopRequested(r)) { r.outcome = 'STOPPED'; r.reason = 'hosted_stop'; break; }
+    const tick = Date.now();
+    const frame = await capture({ source: r.source, window: window || projectCaptureWindow(deps.boundWindow) }); r.lastFrame = frame;
+    if (deps.editorBinding) assertBoundCapture(frame, deps.editorBinding, r.source);
+    if (r.stop) { r.outcome = 'STOPPED'; r.reason = 'local_stop'; break; }
+    if (!captureFresh(frame.out)) throw new Error('stale_capture');
+    if (frame.out.window) window = Object.fromEntries(['hwnd', 'pid', 'process_started'].map(k => [k, frame.out.window[k]]));
+    unchanged = previousHash === frame.out.sha256 ? unchanged + 1 : 0; previousHash = frame.out.sha256;
+    const state = scenario?.states[r.scenarioState];
+    const questions = { ...state?.questions,
+      runner_login: { type: 'noul', instructions: 'Does @image:frame show an expired login, account sign-in, password entry or authentication error?' },
+      runner_disconnect: { type: 'noul', instructions: 'Does @image:frame show a disconnected or crashed game?' },
+    };
+    const box_gates = { ...state?.box_gates };
+    for (const rule of state?.rules || []) if (usesPoint(rule.action?.type)) box_gates[rule.action.box] = { presence: rule.action.presence };
+    const judged = await r.judge.review({ ...r.scope, request_id: `${r.run_id}-${r.steps}`, images: [{ id: 'frame', role: 'current', format: frame.mimeType === 'image/jpeg' ? 'jpeg' : 'png', data_base64: frame.image.toString('base64') }], questions, box_gates, checks: r.judge.kind === 'local' ? (Array.isArray(args.checks) ? args.checks : []) : (scenario ? [] : (args.checks || ['gameplay'])), target: args.target });
+    if (r.stop) { r.outcome = 'STOPPED'; r.reason = 'local_stop'; break; }
+    const answers = judged.answers;
+    if (r.judge.kind === 'local') {
+      r.checksUnsupported = judged.checks_unsupported || [];
+      // Advisory observation only: never applied to runner stops, rule transitions or input.
+      r.steps++; r.timings.push(Date.now() - tick);
+      const event = { type: 'observation', step: r.steps, state: r.scenarioState, image_sha256: frame.out.sha256, captured_at: frame.out.captured_at, model: judged.model, served_backend: judged.served_backend, calibrated: false, advisory: true, status: judged.status, answers, invalid: judged.invalid, checks_run: judged.checks_run, checks_unsupported: judged.checks_unsupported };
+      const localArtifact = `${String(r.steps).padStart(4, '0')}-observation.json`;
+      await writeFile(join(r.dir, localArtifact), JSON.stringify(redactEvidence(event)));
+      queueEvent(r, event, localArtifact);
+      if (judged.status !== 'reviewed') { r.outcome = 'CONTROLLER_REVIEW'; r.reason = `${judged.reason || 'local_answers_invalid'}:${(judged.invalid || []).map(i => `${i.id}=${i.reason}`).join(',').slice(0, 400)}`; break; }
+      if (r.steps === 1) await saveFrame(r, frame, 'start');
+      if (r.steps % 5 === 0) {
+        if (r.events.length) { await update(r, { event: { type: 'batch', events: r.events }, metrics: { steps: r.steps, inputs: r.inputs } }); r.events = []; }
+        await persist(r);
+      }
+      await wait(limits.settle_ms);
+      continue;
+    }
+    if (!answers || judged.status === 'error') throw new Error('jev_no_completed_judgment');
+    r.steps++; r.timings.push(Date.now() - tick);
+    const event = { type: 'observation', step: r.steps, state: r.scenarioState, image_sha256: frame.out.sha256, captured_at: frame.out.captured_at, model: judged.model, answers, interpretation: judged.observations };
+    const localArtifact = `${String(r.steps).padStart(4, '0')}-observation.json`;
+    await writeFile(join(r.dir, localArtifact), JSON.stringify(redactEvidence(event)));
+    queueEvent(r, event, localArtifact);
+    if (answers.runner_login?.noul >= 0.7) { r.outcome = 'NOT_WITNESSED'; r.reason = 'owner_sign_in_required'; break; }
+    if (answers.runner_disconnect?.noul >= 0.8) { r.outcome = 'NOT_WITNESSED'; r.reason = 'client_disconnected'; break; }
+    if (scenario) {
+      const decision = decideStep(state, answers);
+      if (decision.kind === 'review') { r.outcome = 'CONTROLLER_REVIEW'; r.reason = decision.reason; break; }
+      const rule = decision.rule;
+      if (rule.outcome) {
+        const witness = rule.witness ? await witnessSince(rule.witness, starts) : null;
+        r.outcome = rule.outcome === 'PASS' && !witness?.verified ? 'NOT_WITNESSED' : rule.outcome;
+        if (witness?.verified) {
+          const receipt = await upload(r, { ...r.scope, run_id: r.run_id, client_id: r.client_id }, { bytes: Buffer.from(JSON.stringify(redactEvidence(witness))), filename: 'terminal-witness.json', kind: 'deterministic', contentType: 'application/json' });
+          const item = receipt.evidence || receipt;
+          r.checks = [{ id: 'terminal-log-witness', status: 'PASS', kind: 'deterministic', evidence_ids: [item.id], detail: 'Declared marker occurred in newly appended log bytes during this run.' }];
+        }
+        queueEvent(r, { type: 'terminal', outcome: r.outcome, witness }); break;
+      }
+      const fingerprint = `${r.scenarioState}:${state.rules.indexOf(rule)}`;
+      repeated = lastRule === fingerprint ? repeated + 1 : 0; lastRule = fingerprint;
+      if (repeated >= limits.no_progress_steps || unchanged >= limits.no_progress_steps) { r.outcome = 'CONTROLLER_REVIEW'; r.reason = 'no_progress'; break; }
+      if (rule.action && r.mode !== 'control') { r.outcome = 'CONTROLLER_REVIEW'; r.reason = 'scenario_requires_control_mode'; break; }
+      if (rule.action && r.mode === 'control') {
+        const action = { ...rule.action };
+        if (action.type === 'wait') await wait(action.ms);
+        else {
+          if (!window || !frame.out.shot) throw new Error('fresh_window_required_for_input');
+          if (usesPoint(action.type)) {
+            const center = guardedBox(answers[action.box], answers[action.presence]);
+            action.x = Math.round(center.x * frame.out.width);
+            action.y = Math.round(center.y * frame.out.height);
+            delete action.box; delete action.presence;
+          }
+          let inputFrame = frame, inputCaptureStarted = tick;
+          if (!captureFresh(frame.out, INPUT_CAPTURE_MAX_AGE_MS, tick) && canSendInput()) {
+            // Check for a hosted stop before refreshing so dispatch needs no
+            // network round trip after taking the new shot.
+            if (await hostedStopRequested(r)) { r.outcome = 'STOPPED'; r.reason = 'hosted_stop'; break; }
+            if (canSendInput()) {
+              const judgedWindow = projectCaptureWindow(frame.out.window);
+              if (!judgedWindow || Object.keys(judgedWindow).length !== 3 || !isDeepStrictEqual(judgedWindow, window)) {
+                throw new Error('fresh_window_required_for_input');
+              }
+              inputCaptureStarted = Date.now();
+              try {
+                inputFrame = await capture({ source: r.source, window: judgedWindow });
+              } catch (error) {
+                if (canSendInput()) throw error;
+              }
+              if (canSendInput()) {
+                if (deps.editorBinding) assertBoundCapture(inputFrame, deps.editorBinding, r.source);
+                assertMatchingInputCapture(frame, inputFrame, judgedWindow);
+              }
+            }
+          }
+          if (!canSendInput()) { r.outcome = r.stop ? 'STOPPED' : 'NOT_WITNESSED'; r.reason = 'stopped_before_input'; break; }
+          if (!captureFresh(inputFrame.out, INPUT_CAPTURE_MAX_AGE_MS, inputCaptureStarted)) throw new Error('fresh_window_required_for_input');
+          const receipt = await deps.bridge({ cmd: 'window_input', shot: inputFrame.out.shot, window, action, max_age_ms: INPUT_CAPTURE_MAX_AGE_MS });
+          if (!receipt?.ok) throw new Error(`scoped_input_refused: ${receipt?.error || 'unknown'}`);
+          const recapture = inputFrame === frame ? {} : { recapture: { shot: inputFrame.out.shot, captured_at: inputFrame.out.captured_at, image_sha256: inputFrame.out.sha256 } };
+          r.inputs++; queueEvent(r, { type: 'input', step: r.steps, action, receipt, ...recapture });
+        }
+      }
+      if (rule.next && rule.next !== r.scenarioState) { await saveFrame(r, frame, 'transition'); r.scenarioState = rule.next; }
+    }
+    // Upload only after this frame's action; a slow upload must not age the
+    // screenshot used by the scoped input guard.
+    if (r.steps === 1) await saveFrame(r, frame, 'start');
+    if (r.steps % 5 === 0) {
+      if (r.events.length) { await update(r, { event: { type: 'batch', events: r.events }, metrics: { steps: r.steps, inputs: r.inputs } }); r.events = []; }
+      await persist(r);
+    }
+    await wait(limits.settle_ms);
+  }
+  r.outcome ||= r.mode === 'observe' ? 'OBSERVED' : 'NOT_WITNESSED';
+  r.reason ||= 'budget_or_scenario_complete';
+}
+
+async function finish(r, args, deps, error) {
+  const scope = { ...r.scope, run_id: r.run_id, client_id: r.client_id };
+  const warning = e => { if (r.evidenceWarnings.length < 8) r.evidenceWarnings.push(errorText(e).slice(0, 300)); };
+  if (error) {
+    r.outcome = 'ERROR'; r.reason = errorText(error);
+    const evidence = Buffer.from(JSON.stringify({ type: 'runner_error', message: r.reason, step: r.steps, scenario_state: r.scenarioState, captured_at: r.lastFrame?.out.captured_at, image_sha256: r.lastFrame?.out.sha256 }));
+    try {
+      await writeFile(join(r.dir, 'runner-error.json'), evidence);
+      await upload(r, scope, { bytes: evidence, filename: 'runner-error.json', kind: 'client_log', contentType: 'application/json' });
+    } catch (failure) { warning(failure); }
+  }
+  if (r.lastFrame) { try { await saveFrame(r, r.lastFrame, error ? 'error' : 'final'); } catch (failure) { warning(failure); } }
+  // The collector's upload adapter joins the same queue as stop/update. Each
+  // receipt is accounted exactly once; collection is never replayed on error.
+  try {
+    const manifest = await collectPlaytestEvidence(args, r.logStart, scope, { upload: (s, value) => upload(r, s, value) }, receipt => acceptRevision(r, receipt), deps.evidence);
+    r.evidenceManifest = manifest.slice(0, 32).map(item => ({ source: String(item.source).slice(0, 64), status: String(item.status).slice(0, 32), ...(item.evidence_id ? { evidence_id: item.evidence_id } : {}), ...(item.reason ? { reason: String(redactEvidence(item.reason)).slice(0, 256) } : {}) }));
+  } catch (failure) { warning(failure); }
+  if (r.stop && !error) { r.outcome = 'STOPPED'; r.reason = 'local_stop'; }
+  const state = r.outcome === 'STOPPED' ? 'stopped' : ['ERROR', 'FAIL'].includes(r.outcome) ? 'failed' : 'completed';
+  r.ended_at = new Date().toISOString();
+  const event = { type: error ? 'error' : 'finished', reason: r.reason, events: r.events, evidence_manifest: r.evidenceManifest, evidence_warnings: r.evidenceWarnings, omitted_hosted_events: r.omittedEvents, omitted_frames: r.omittedFrames };
+  if (jsonBytes(event) > 27000) { event.omitted_hosted_events += r.events.length; event.events = []; }
+  let synchronized = false;
+  try {
+    await update(r, { lifecycle: state, outcome: r.outcome, checks: r.checks || [], event, metrics: { steps: r.steps, inputs: r.inputs, capture_judge_ms: r.timings } });
+    synchronized = true;
+  } catch (failure) { r.syncError = errorText(failure); }
+  if (args.report !== false) {
+    if (synchronized) {
+      try { r.report = await mutate(r, () => r.hosted.call('playtest_report_generate', { ...r.scope, run_id: r.run_id, request_id: `${r.run_id}-report` })); }
+      catch (failure) { r.report = { status: 'error', error: errorText(failure) }; }
+    } else r.report = { status: 'not_requested', reason: 'terminal_update_not_confirmed' };
+  }
+  await persist(r, { state });
+  r.state = state;
+  r.lastFrame = null;
+}
+
+export async function playtestStatus({ run_id }, deps = {}) {
+  const id = safeId(run_id), r = runs.get(id);
+  if (r) {
+    if (r.owner !== owner()) throw new Error('run_caller_mismatch');
+    assertRunProject(r.scope, deps.editorBinding);
+    return snapshot(r);
+  }
+  const saved = JSON.parse(await readFile(join(base(), id, 'run.json'), 'utf8'));
+  assertRunProject(saved.scope, deps.editorBinding);
+  return recovered(saved);
+}
+
+export async function stopPlaytest({ run_id, reason = 'caller_stop' }, deps = {}) {
+  const r = runs.get(safeId(run_id));
+  if (!r) return playtestStatus({ run_id }, deps);
+  if (r.owner !== owner()) throw new Error('run_caller_mismatch');
+  assertRunProject(r.scope, deps.editorBinding);
+  if (r.state !== 'running') return snapshot(r);
+  r.stop = true;
+  try { await mutate(r, async () => { const receipt = await r.hosted.call('playtest_run_stop', { ...r.scope, run_id, request_id: `${run_id}-local-stop`, reason: String(redactEvidence(reason)).slice(0, 1000) }); acceptRevision(r, receipt); }); } catch (error) { r.syncError = errorText(error); }
+  return { ...snapshot(r), stop_requested: true };
+}

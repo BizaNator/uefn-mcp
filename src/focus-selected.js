@@ -18,7 +18,7 @@ export const FOCUS_SELECTED_BODY = `
     _spread = max(max(_xs) - min(_xs), max(_ys) - min(_ys), max(_zs) - min(_zs), 200.0)
     _dist = _spread * 1.5
     _cam = unreal.Vector(_cx - _dist * 0.5, _cy - _dist * 0.5, _cz + _dist * 0.5)
-    _rot = unreal.Rotator(-35.0, 45.0, 0.0)
+    _rot = unreal.Rotator(pitch=-35.0, yaw=45.0, roll=0.0)
     try:
         unreal.EditorLevelLibrary.set_level_viewport_camera_info(_cam, _rot)
         RESULT = {

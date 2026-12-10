@@ -11,6 +11,7 @@ import {
   EpicMcpClient,
   assertLoopbackEpicMcpUrl,
   epicUnreachableMessage,
+  normalizeCallToolArgs,
 } from '../src/epic-mcp-client.js';
 import { CORE_TOOLS, parseToolsetBoot } from '../src/toolsets.js';
 
@@ -184,6 +185,7 @@ describe('call_epic_mcp against a loopback mock', () => {
     assert.match(fix, /Cannot reach Epic MCP http:\/\/127\.0\.0\.1:8010\/mcp \(ECONNREFUSED\) — is UEFN open with the in-editor MCP server started\?/);
     assert.match(fix, /UEFN MCP Toolsets/);
     assert.match(fix, /Python Editor Scripting/);
+    assert.match(fix, /UEFN 43\.00\+: MCP settings live in Editor Settings/);
     assert.match(fix, /Project Settings > Beta Access/);
     assert.match(fix, /Editor Preferences > Model Context Protocol > Auto Start Server/);
     assert.match(fix, /setup writes this plus port 8010 \/ path \/mcp: bAutoStartServer=True, ServerPortNumber=8010, ServerUrlPath=\/mcp/);
@@ -298,6 +300,176 @@ describe('Epic MCP URL loopback guard', () => {
       const epic = new EpicMcpClient({ url, fetchImpl, timeoutMs: 1000 });
       await epic.connect();
       assert.equal(calls[0], url);
+    }
+  });
+});
+
+describe('call_epic_mcp 43.00 relay changes', () => {
+  it('splits a dotted tool_name only when toolset_name is missing', () => {
+    assert.deepEqual(
+      normalizeCallToolArgs({ tool_name: 'ValkyrieToolset.PCGToolset.CreateGraph', arguments: { a: 1 } }),
+      { toolset_name: 'ValkyrieToolset.PCGToolset', tool_name: 'CreateGraph', arguments: { a: 1 } },
+    );
+    assert.deepEqual(
+      normalizeCallToolArgs({ tool_name: '  Foo . Bar . Baz  ' }),
+      { toolset_name: 'Foo.Bar', tool_name: 'Baz' },
+    );
+    const dottedToolset = { toolset_name: 'ValkyrieToolset.PCGToolset', tool_name: 'CreateGraph' };
+    assert.equal(normalizeCallToolArgs(dottedToolset), dottedToolset);
+    const dottedBoth = { toolset_name: 'ValkyrieToolset.PCGToolset', tool_name: 'Nested.CreateGraph' };
+    assert.equal(normalizeCallToolArgs(dottedBoth), dottedBoth);
+    const blankToolset = { toolset_name: '   ', tool_name: 'Toolset.Tool' };
+    assert.deepEqual(normalizeCallToolArgs(blankToolset), { toolset_name: 'Toolset', tool_name: 'Tool' });
+    const plain = { tool_name: 'Plain' };
+    assert.equal(normalizeCallToolArgs(plain), plain);
+    const paddedPlain = { tool_name: '  Plain  ' };
+    assert.equal(normalizeCallToolArgs(paddedPlain), paddedPlain);
+    for (const tool_name of ['Foo.', '.Foo', 'Foo..Bar', '.', ' . ', 'Foo. ', ' .Bar']) {
+      const original = { tool_name };
+      assert.equal(normalizeCallToolArgs(original), original, tool_name);
+    }
+    assert.equal(normalizeCallToolArgs(null), null);
+    assert.deepEqual(normalizeCallToolArgs(['Tool.Name']), ['Tool.Name']);
+    const numeric = { tool_name: 12 };
+    assert.equal(normalizeCallToolArgs(numeric), numeric);
+  });
+
+  it('action=instructions returns initialize instructions; call relays split names and images', async () => {
+    const mock = await startMockEpic((body) => {
+      if (body.method === 'initialize') {
+        return { json: { jsonrpc: '2.0', id: body.id, result: {
+          protocolVersion: '2025-03-26', capabilities: { tools: {} },
+          serverInfo: { name: 'epic-mock', version: '43' }, instructions: 'use toolset_name',
+        } } };
+      }
+      if (body.method === 'tools/call') {
+        assert.equal(body.params.arguments.toolset_name, 'ValkyrieToolset.SceneCaptureToolset');
+        assert.equal(body.params.arguments.tool_name, 'Capture');
+        return rpcOk(body, { content: [{ type: 'image', data: 'AAAA', mimeType: 'image/png' }], isError: false });
+      }
+      return rpcOk(body, {});
+    });
+    const client = await connectCore();
+    try {
+      const ins = await client.callTool({ name: 'call_epic_mcp', arguments: { action: 'instructions', epic_url: mock.url } });
+      const parsed = JSON.parse(textOf(ins));
+      assert.equal(parsed.instructions, 'use toolset_name');
+      assert.equal(parsed.serverInfo.version, '43');
+      const img = await client.callTool({ name: 'call_epic_mcp', arguments: {
+        action: 'call', name: 'call_tool', epic_url: mock.url,
+        arguments: { tool_name: 'ValkyrieToolset.SceneCaptureToolset.Capture', arguments: {} },
+      } });
+      assert.notEqual(img.isError, true);
+      assert.equal(img.content[0].type, 'image');
+    } finally {
+      await client.close();
+      await mock.close();
+    }
+  });
+
+  it('pre-43.00 initialize with no instructions is a useful result and the next call needs no reconnect', async () => {
+    const mock = await startMockEpic((body) => {
+      if (body.method === 'tools/list') return rpcOk(body, { tools: [{ name: 'call_tool' }] });
+      return rpcOk(body, {});
+    });
+    const client = await connectCore();
+    try {
+      const ins = await client.callTool({
+        name: 'call_epic_mcp',
+        arguments: { action: 'instructions', epic_url: mock.url },
+      });
+      assert.notEqual(ins.isError, true);
+      const parsed = JSON.parse(textOf(ins));
+      assert.equal(parsed.instructions, '');
+      assert.equal(parsed.omitted, true);
+      assert.equal(parsed.serverInfo.name, 'epic-mock');
+      assert.match(parsed.note, /before UEFN 43\.00/);
+      assert.match(parsed.note, /Reconnecting will not add them/);
+      assert.doesNotMatch(parsed.note, /please reconnect|reload the MCP/i);
+      const listed = await client.callTool({
+        name: 'call_epic_mcp',
+        arguments: { action: 'list', epic_url: mock.url },
+      });
+      assert.notEqual(listed.isError, true);
+      assert.match(textOf(listed), /call_tool/);
+    } finally {
+      await client.close();
+      await mock.close();
+    }
+  });
+
+  it('whitespace-only instructions are treated as omitted', async () => {
+    const mock = await startMockEpic((body) => {
+      if (body.method === 'initialize') {
+        return { json: { jsonrpc: '2.0', id: body.id, result: {
+          protocolVersion: '2025-03-26', capabilities: { tools: {} },
+          serverInfo: { name: 'epic-mock', version: '42' }, instructions: '   ',
+        } } };
+      }
+      return rpcOk(body, {});
+    });
+    const client = await connectCore();
+    try {
+      const ins = await client.callTool({
+        name: 'call_epic_mcp',
+        arguments: { action: 'instructions', epic_url: mock.url },
+      });
+      const parsed = JSON.parse(textOf(ins));
+      assert.equal(parsed.omitted, true);
+      assert.equal(parsed.instructions, '');
+      assert.equal(parsed.serverInfo.version, '42');
+    } finally {
+      await client.close();
+      await mock.close();
+    }
+  });
+
+  it('does not split when toolset_name is already set, and leaves a trailing dot alone', async () => {
+    const seen = [];
+    const mock = await startMockEpic((body) => {
+      if (body.method === 'tools/call') seen.push(body.params.arguments);
+      return rpcOk(body, { content: [{ type: 'text', text: 'ok' }], isError: false });
+    });
+    const client = await connectCore();
+    try {
+      await client.callTool({
+        name: 'call_epic_mcp',
+        arguments: {
+          action: 'call', name: 'call_tool', epic_url: mock.url,
+          arguments: { toolset_name: 'ValkyrieToolset.SceneCaptureToolset', tool_name: 'Capture.Now' },
+        },
+      });
+      await client.callTool({
+        name: 'call_epic_mcp',
+        arguments: {
+          action: 'call', name: 'call_tool', epic_url: mock.url,
+          arguments: { tool_name: 'Capture.' },
+        },
+      });
+      assert.deepEqual(seen[0], {
+        toolset_name: 'ValkyrieToolset.SceneCaptureToolset',
+        tool_name: 'Capture.Now',
+      });
+      assert.deepEqual(seen[1], { tool_name: 'Capture.' });
+    } finally {
+      await client.close();
+      await mock.close();
+    }
+  });
+
+  it('describes instructions without claiming a live 43.00 toolset inventory', async () => {
+    const client = await connectCore();
+    try {
+      const tool = (await client.listTools()).tools.find((t) => t.name === 'call_epic_mcp');
+      assert.match(tool.description, /action=instructions/);
+      assert.match(tool.description, /no reconnect/);
+      assert.match(tool.description, /omits them/);
+      assert.match(tool.description, /not been run against a live 43\.00 editor/);
+      assert.match(tool.description, /explicit toolset_name is unchanged/);
+      assert.doesNotMatch(tool.description, /43\.00 added PCG/);
+      assert.ok(tool.inputSchema.properties.action.enum.includes('instructions'));
+    } finally {
+      await client.close();
     }
   });
 });

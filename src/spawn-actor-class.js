@@ -24,7 +24,7 @@ if _cls is None:
 else:
     _l = ${loc}; _r = ${rot}
     _loc = unreal.Vector(float(_l[0]), float(_l[1]), float(_l[2]))
-    _rot = unreal.Rotator(float(_r[0]), float(_r[1]), float(_r[2]))
+    _rot = unreal.Rotator(pitch=float(_r[0]), yaw=float(_r[1]), roll=float(_r[2]))
     _actor = _EAS.spawn_actor_from_class(_cls, _loc, _rot)
     if _actor is None:
         RESULT = {"error": "spawn_actor_from_class returned None for ${cls}"}

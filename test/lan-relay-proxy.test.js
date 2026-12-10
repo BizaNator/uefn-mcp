@@ -62,6 +62,7 @@ test('LAN session registers every relay + CU tool stdio has and proxies them', a
   const lan = await startLanServer({ createServer: () => createUeFnMcpServer({ toolsets: 'all' }), config: { enabled: true, lan: false, host: '127.0.0.1', port: 0 }, authorizer, logger: () => {} });
   const lanClient = new Client({ name: 'lan', version: '1' });
   const local = new Client({ name: 'stdio-equivalent', version: '1' });
+  const stdioOnly = new Client({ name: 'stdio-clip', version: '1' });
   try {
     await lanClient.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${lan.address().port}/mcp`), {
       requestInit: { headers: { authorization: 'Bearer tok-viewer' } }, fetch: realFetch,
@@ -72,12 +73,28 @@ test('LAN session registers every relay + CU tool stdio has and proxies them', a
 
     const lanTools = await names(lanClient);
     const localTools = await names(local);
-    assert.deepEqual([...localTools].filter((n) => !lanTools.has(n)), [], 'LAN lists every stdio tool');
+    assert.deepEqual([...localTools].filter((n) => !lanTools.has(n)), [], 'LAN lists every tool the non-clip server registers');
+    const [clipClientTransport, clipServerTransport] = InMemoryTransport.createLinkedPair();
+    await createUeFnMcpServer({ toolsets: 'all', localClipInspection: true }).connect(clipServerTransport);
+    await stdioOnly.connect(clipClientTransport);
+    const stdioTools = await names(stdioOnly);
+    const localClipTools = ['check_clip', 'check_virtual_mic_loopback', 'record_playtest_clip', 'share_playtest_clip'];
+    assert.deepEqual([...stdioTools].filter((n) => !lanTools.has(n)).sort(), localClipTools);
     const must = ['run_editor_python', 'take_screenshot', 'cu_screenshot', 'cu_click', 'cu_move', 'cu_type', 'cu_key', 'cu_hotkey', 'cu_scroll', 'cu_drag'];
     for (const n of must) assert.ok(lanTools.has(n), `${n} registered in LAN session`);
     if (Array.isArray(TOOLSETS)) {
-      for (const ts of TOOLSETS) for (const n of ts.tools || []) assert.ok(lanTools.has(n), `toolset ${ts.id}: ${n} registered in LAN session`);
+      for (const ts of TOOLSETS) for (const n of ts.tools || []) {
+        if (localClipTools.includes(n)) {
+          assert.equal(lanTools.has(n), false, `${n} stays off the LAN server`);
+          continue;
+        }
+        assert.ok(lanTools.has(n), `toolset ${ts.id}: ${n} registered in LAN session`);
+      }
     }
+    const playtest = JSON.parse((await lanClient.callTool({ name: 'enable_toolset', arguments: { id: 'playtest' } })).content.find((c) => c.type === 'text').text);
+    assert.equal(playtest.ok, true);
+    assert.ok(playtest.missing.includes('check_clip'));
+    assert.ok(playtest.missing.includes('record_playtest_clip'));
 
     const py = await lanClient.callTool({ name: 'run_editor_python', arguments: { code: 'RESULT = 42', timeout: 5 } });
     assert.equal(py.isError, false);
@@ -101,6 +118,7 @@ test('LAN session registers every relay + CU tool stdio has and proxies them', a
   } finally {
     await lanClient.close().catch(() => {});
     await local.close().catch(() => {});
+    await stdioOnly.close().catch(() => {});
     lan.close(); lan.closeAllConnections?.();
     relay.srv.close(); bridge.srv.close();
   }

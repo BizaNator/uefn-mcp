@@ -388,3 +388,41 @@ describe('share tool registration', () => {
     }
   });
 });
+
+describe('screenshot metadata and galleries', () => {
+  it('sends description, tags, gallery, project and studio fields as query params', async () => {
+    const { sharesCollectionUrl } = await import('../src/share-screenshot.js');
+    const url = new URL(sharesCollectionUrl('https://uefnmcp.com/mcp', {
+      title: 'Dock', source: 'path', description: 'North dock', tags: 'lighting, dock', gallery: 'Harbor',
+      project_id: 'harbor-island', studio_gallery: 'Docks', org_id: 'org_1',
+    }));
+    assert.equal(url.pathname, '/mcp-api/shares');
+    assert.deepEqual(url.searchParams.getAll('tag'), ['lighting', 'dock']);
+    assert.equal(url.searchParams.get('description'), 'North dock');
+    assert.equal(url.searchParams.get('gallery'), 'Harbor');
+    assert.equal(url.searchParams.get('project_id'), 'harbor-island');
+    assert.equal(url.searchParams.get('studio_gallery'), 'Docks');
+  });
+
+  it('PATCHes metadata, lists /mine, and POSTs gallery actions with the bearer', async () => {
+    const { updateSharedScreenshot, listSharedScreenshots, manageScreenshotGalleries } = await import('../src/share-screenshot.js');
+    const seen = [];
+    const fetchImpl = async (url, init) => {
+      seen.push({ url: String(url), method: init.method, body: init.body ? JSON.parse(init.body) : null, auth: init.headers.Authorization });
+      return new Response(JSON.stringify({ ok: 1 }), { status: 200 });
+    };
+    const opts = { url: 'https://uefnmcp.com/mcp', key: KEY, fetchImpl };
+    assert.equal((await updateSharedScreenshot({ id: 'ABC', tags: ['ui'], gallery: 'Lobby' }, opts)).ok, true);
+    assert.equal((await listSharedScreenshots({ tag: 'ui' }, opts)).ok, true);
+    assert.equal((await manageScreenshotGalleries({ action: 'add', scope: 'studio', project_id: 'harbor-island', name: 'Docks', ids: ['ABC'] }, opts)).ok, true);
+    assert.equal((await manageScreenshotGalleries({ action: 'explode' }, opts)).ok, false);
+    assert.equal(seen[0].method, 'PATCH');
+    assert.match(seen[0].url, /\/mcp-api\/shares\/ABC$/);
+    assert.deepEqual(seen[0].body, { gallery: 'Lobby', tags: ['ui'] });
+    assert.match(seen[1].url, /\/mcp-api\/shares\/mine\?tag=ui$/);
+    assert.equal(seen[2].method, 'POST');
+    assert.match(seen[2].url, /\/mcp-api\/shares\/galleries$/);
+    assert.equal(seen[2].body.scope, 'studio');
+    assert.ok(seen.every((r) => r.auth === `Bearer ${KEY}`));
+  });
+});

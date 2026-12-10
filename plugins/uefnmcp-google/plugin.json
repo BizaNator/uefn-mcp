@@ -1,0 +1,14 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "uefnmcp",
+  "displayName": "UEFN MCP Hosted",
+  "version": "1.0.0",
+  "description": "Connects to hosted UEFN and Verse knowledge from Antigravity.",
+  "author": {
+    "name": "uefn-mcp",
+    "url": "https://uefnmcp.com"
+  },
+  "homepage": "https://uefnmcp.com",
+  "license": "MIT",
+  "keywords": ["uefn", "fortnite", "verse"]
+}

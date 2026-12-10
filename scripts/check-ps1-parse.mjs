@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// Fail if install.ps1 / client/setup.ps1 / Get-EpicUpdateState.ps1 would not parse on Windows PowerShell 5.1.
+// Fail if install.ps1 / client/setup.ps1 / Get-EpicUpdateState.ps1 /
+// Get-FortniteStudioComponents.ps1 would not parse on Windows PowerShell 5.1.
 //
 //   node scripts/check-ps1-parse.mjs
 //
@@ -23,7 +24,12 @@ export const REPO_ROOT = resolve(SCRIPT_DIR, '..');
 export const DEFAULT_PS1_FILES = [
   'install.ps1',
   'client/setup.ps1',
+  'client/relaunch_editor.ps1',
+  'client/editor-lifecycle.ps1',
   'skills/uefn-epic-update-troubleshooting/scripts/Get-EpicUpdateState.ps1',
+  'skills/uefn-epic-update-troubleshooting/scripts/Get-FortniteStudioComponents.ps1',
+  'skills/uefn-editor-dialogs/scripts/editor_dialogs.ps1',
+  'client/play-to-device.ps1',
 ];
 
 // UTF-8 sequences that Windows-1252 misreads as quote-like bytes (0x92/0x94).

@@ -289,7 +289,7 @@ else:
             _comp.set_editor_property("show_only_actors", [_dev])
         except Exception:
             _comp.set_editor_property("primitive_render_mode", unreal.SceneCapturePrimitiveRenderMode.PRM_RENDER_SCENE_PRIMITIVES)
-        _lit = EAS.spawn_actor_from_class(unreal.DirectionalLight, unreal.Vector(_origin.x, _origin.y, _origin.z + _dist), unreal.Rotator(-40, 200, 0))
+        _lit = EAS.spawn_actor_from_class(unreal.DirectionalLight, unreal.Vector(_origin.x, _origin.y, _origin.z + _dist), unreal.Rotator(pitch=-40.0, yaw=200.0, roll=0.0))
         _spawned.append(_lit)
         try: _lit.directional_light_component.set_intensity(6.0)
         except Exception: pass

@@ -1,0 +1,75 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { PlaytestHostedClient, evidenceUploadReceipt, redactEvidence } from '../src/playtest-hosted.js';
+import { runWithCaller } from '../src/request-context.js';
+
+function server({ failTool = false } = {}) {
+  const requests = [];
+  return { requests, fetchImpl: async (_url, init) => {
+    const message = JSON.parse(init.body);
+    requests.push({ message, headers: new Headers(init.headers), redirect: init.redirect });
+    if (message.method === 'notifications/initialized') return new Response(null, { status: 202 });
+    if (message.method === 'initialize') return Response.json({ jsonrpc: '2.0', id: message.id, result: { protocolVersion: '2025-03-26', capabilities: {} } }, { headers: { 'mcp-session-id': 'one-session' } });
+    if (failTool) throw new Error('connection lost after dispatch');
+    return Response.json({ jsonrpc: '2.0', id: message.id, result: { structuredContent: { ok: true, called: message.params.name } } });
+  } };
+}
+
+test('two hosted calls reuse one authenticated MCP session', async () => {
+  const mock = server(); let authCalls = 0;
+  const client = new PlaytestHostedClient({ url: 'https://example.test/mcp', fetchImpl: mock.fetchImpl, auth: async () => { authCalls++; return { ok: true, token: 'inert-test-token' }; } });
+  assert.equal((await client.call('playtest_run_create', { request_id: 'one' })).called, 'playtest_run_create');
+  assert.equal((await client.call('playtest_run_get', { run_id: 'one' })).called, 'playtest_run_get');
+  assert.equal(authCalls, 1);
+  assert.deepEqual(mock.requests.map(r => r.message.method), ['initialize', 'notifications/initialized', 'tools/call', 'tools/call']);
+  for (const request of mock.requests.slice(1)) assert.equal(request.headers.get('mcp-session-id'), 'one-session');
+  assert.equal(mock.requests[2].message.id + 1, mock.requests[3].message.id);
+  assert.ok(mock.requests.every(r => r.redirect === 'error'));
+});
+
+test('ambiguous hosted mutation error is not replayed or reauthenticated', async () => {
+  const mock = server({ failTool: true }); let authCalls = 0;
+  const client = new PlaytestHostedClient({ url: 'https://example.test/mcp', fetchImpl: mock.fetchImpl, auth: async () => { authCalls++; return { ok: true, token: 'fixture' }; } });
+  await assert.rejects(client.call('playtest_run_update', { event_id: 'retained-event' }), /connection lost/);
+  assert.equal(mock.requests.filter(r => r.message.method === 'tools/call').length, 1);
+  assert.equal(authCalls, 1);
+});
+
+test('LAN hosted calls use the caller bearer and never owner credentials', async () => {
+  const previous = process.env.HOSTED_MCP_KEY;
+  process.env.HOSTED_MCP_KEY = 'uefn_sk_owner_fixture_only_123456';
+  try {
+    const mock = server();
+    await runWithCaller({ uid: 'member-a', token: 'member-a-bearer' }, async () => {
+      const client = new PlaytestHostedClient({ url: 'https://example.test/mcp', fetchImpl: mock.fetchImpl });
+      await client.call('playtest_run_get', { run_id: 'fixture' });
+    });
+    assert.ok(mock.requests.every(r => r.headers.get('authorization') === 'Bearer member-a-bearer'));
+    const missing = server();
+    await assert.rejects(runWithCaller({ uid: 'member-b', token: '' }, async () => {
+      const client = new PlaytestHostedClient({ url: 'https://example.test/mcp', fetchImpl: missing.fetchImpl });
+      await client.call('playtest_run_get', { run_id: 'fixture' });
+    }), /authentication_required/);
+    assert.equal(missing.requests.length, 0);
+  } finally { if (previous === undefined) delete process.env.HOSTED_MCP_KEY; else process.env.HOSTED_MCP_KEY = previous; }
+});
+
+test('evidence upload returns top-level revision and evidence id and sha256', () => {
+  const sha = 'a'.repeat(64);
+  const body = { revision: 4, evidence: { id: 'ev-1', sha256: sha, kind: 'screenshot' } };
+  assert.deepEqual(evidenceUploadReceipt(body, sha), body);
+  assert.equal(evidenceUploadReceipt(body, sha).evidence.kind, 'screenshot');
+  assert.throws(() => evidenceUploadReceipt({ result: body }, sha), /evidence_upload_shape_invalid/);
+  assert.throws(() => evidenceUploadReceipt({ ...body, r2_key: 'objects/private' }, sha), /evidence_upload_shape_invalid/);
+  assert.throws(() => evidenceUploadReceipt({ revision: 1, evidence: { id: 'ev-3' } }, sha), /evidence_sha256_missing/);
+  assert.throws(() => evidenceUploadReceipt({ evidence: { id: 'ev-4', sha256: sha } }, sha), /evidence_revision_missing/);
+  assert.throws(() => evidenceUploadReceipt({ run: { revision: 2 }, evidence: { id: 'ev-5', sha256: sha } }, sha), /evidence_revision_missing/);
+  assert.throws(() => evidenceUploadReceipt({ revision: 1, evidence: { id: 'ev-6', sha256: 'b'.repeat(64) } }, sha), /evidence_sha256_mismatch/);
+});
+
+test('evidence redaction removes nested credentials without removing model measurements', () => {
+  const result = redactEvidence({ authorization: 'Bearer sensitive', error: 'password=unsafe token=unsafe', model: 'jev-1.14.0', probability: .9 });
+  assert.equal(result.authorization, '[REDACTED]');
+  assert.ok(!JSON.stringify(result).includes('unsafe'));
+  assert.equal(result.probability, .9);
+});

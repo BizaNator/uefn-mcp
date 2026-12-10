@@ -128,7 +128,7 @@ if _cls is None:
 else:
     _l = ${loc}; _r = ${rot}
     _loc = unreal.Vector(float(_l[0]), float(_l[1]), float(_l[2]))
-    _rot = unreal.Rotator(float(_r[0]), float(_r[1]), float(_r[2]))
+    _rot = unreal.Rotator(pitch=float(_r[0]), yaw=float(_r[1]), roll=float(_r[2]))
     _actor = _EAS.spawn_actor_from_class(_cls, _loc, _rot)
     if _actor is None:
         RESULT = {"error": "spawn_actor_from_class returned None for " + _cp}
@@ -158,7 +158,7 @@ else:
     if _loc is not None:
         _a.set_actor_location(unreal.Vector(float(_loc[0]), float(_loc[1]), float(_loc[2])), False, False)
     if _rot is not None:
-        _a.set_actor_rotation(unreal.Rotator(float(_rot[0]), float(_rot[1]), float(_rot[2])), False)
+        _a.set_actor_rotation(unreal.Rotator(pitch=float(_rot[0]), yaw=float(_rot[1]), roll=float(_rot[2])), False)
     if _scl is not None:
         _a.set_actor_scale3d(unreal.Vector(float(_scl[0]), float(_scl[1]), float(_scl[2])))
     RESULT = {"updated": _actor_full(_a)}
@@ -209,6 +209,7 @@ RESULT = {
 // ---------------------------------------------------------------------------
 // 8. check_validation — run UEFN data validation over the level's actors and
 //    report pass/fail + per-actor messages, WITHOUT the GUI build/Play step.
+//    Texture settings are audit_textures (src/texture-audit.js), not this scan.
 //    Uses FortEditorValidatorSubsystem.is_object_valid(actor, SCRIPT), which runs
 //    the registered validators on each actor (incl. FortValidator_FortExposedAssets
 //    + AssetValidator_AssetReferenceRestrictions) and returns

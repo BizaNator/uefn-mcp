@@ -35,14 +35,23 @@ their sessions. This procedure is manual and requires authorization to close
 applications and perform installation actions; a diagnostic timeout is not
 authorization to terminate processes.
 
-1. Save/checkpoint unsaved project work where possible. Record the affected
+This manual installation-recovery scope is separate from the automated
+[editor lifecycle contract](EDITOR-LIFECYCLE-SAFETY.md). `epic_update_state`
+still stops nothing and writes nothing. `recover_epic_update` is the
+actionable path: it saves the identified editor when a save hook is available,
+tries a graceful close, then force-kills processes that are still alive. It
+records pid, name, family, and why. It does not ask. Unsaved work does not
+block the kill. A computer-use yield (mouse, typing, or a stolen window)
+persists a retry instead of stopping.
+
+1. Save/checkpoint unsaved project work where the editor still accepts a save.
    project, installed versions, update/error logs and any retained build or
    upload IDs. Do not start a second build/upload or broadly revert project
    files to work around an installation failure.
-2. Close **all instances of the following applications and their remaining
-   helpers on the affected workstation**. Prefer normal exit; terminate
-   stragglers only after identifying their executable path, owner/session and
-   parent process. Confirm they have exited before restarting the Launcher.
+2. Close **the identified instances of the following applications and their
+   remaining helpers**. `recover_epic_update` tries a normal exit first, then
+   force-kills. Editor processes require the project path or pid. Do not kill
+   every `node`, `python`, or similarly named process.
 
    | Process family | Include |
    | --- | --- |
@@ -57,7 +66,8 @@ authorization to terminate processes.
    Process names vary by release. Check the complete process family, rather
    than only the visible window. Do not kill every `node`, `python` or similarly
    named process: identify which children belong to these applications. This
-   document intentionally supplies no blanket process-kill script.
+   document does not supply a blanket kill of unrelated processes. `recover_epic_update`
+   force-kills only the allowlisted, identified blockers.
 3. Restart **Epic Games Launcher first**. Resume/retry the affected updates in
    the Launcher. Wait for **Fortnite AND Unreal Editor for Fortnite** to finish
    download, installation and verification; neither may show Update, Install,

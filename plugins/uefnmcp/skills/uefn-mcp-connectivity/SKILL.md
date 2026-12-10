@@ -1,6 +1,6 @@
 ---
 name: uefn-mcp-connectivity
-description: Load FIRST when anything is not connecting — install, setup, update, a dead Python relay or computer-use bridge, a LAN or Tailscale agent refused, Epic's UEFN MCP not answering, a client sign-in, or panels not rendering. Playbook is hosted get_skill('uefn-mcp-connectivity') with children uefn-mcp-install, uefn-mcp-clients, uefn-mcp-network.
+description: Load FIRST when anything is not connecting — install, setup, update, a dead Python relay or computer-use bridge, a relay game-thread timeout, the editor seems hung, a LAN or Tailscale agent refused, Epic's UEFN MCP not answering, a client sign-in, or panels not rendering. Playbook is hosted get_skill('uefn-mcp-connectivity') with children uefn-mcp-install, uefn-mcp-clients, uefn-mcp-network.
 ---
 
 # uefn-mcp connectivity and troubleshooting
@@ -19,4 +19,8 @@ Hosted tools ride on this same stdio process: `call_hosted_mcp` with `tool` `lis
 
 **Which tool for which job:** `get_skill('uefn-tool-contracts')`.
 
+**Relay game-thread timeout, or the editor seems hung:** `get_editor_dialogs` (ui), then `get_skill('uefn-editor-dialogs')`. Never Continue or save on Verse Build / Validation Errors.
+
 **UEFN crashes ~1 s after a SUCCESS `BuildAll` sent through Epic's MCP:** Epic FORT-1174293 (Closed as Fixed Oct 21, 2026; update UEFN first), not a compile or connection failure. Details: `get_skill('epic-valkyrie-mcp')`.
+
+**UEFN 43.12 crash during `VerseToolset.BuildAll` (FORT-1205554, Unconfirmed):** an `EXCEPTION_ACCESS_VIOLATION`, not a connection failure. `parse_editor_crash`, then perform the recovery. The agent never asks or tells the user. Details: `get_skill('epic-valkyrie-mcp')`.

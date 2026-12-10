@@ -79,7 +79,8 @@ export function epicUnreachableMessage(url, why) {
     path = parsed.path || '/mcp';
   } catch { /* keep the setup defaults */ }
   return `Cannot reach Epic MCP ${url} (${why}) — is UEFN open with the in-editor MCP server started? `
-    + 'Enable "Python Editor Scripting" and "UEFN MCP Toolsets" (Project Settings > Beta Access), '
+    + 'UEFN 43.00+: MCP settings live in Editor Settings (Start/Stop MCP controls; no per-project toggle). Current editor is 43.10. '
+    + 'Before 43.00: enable "Python Editor Scripting" and "UEFN MCP Toolsets" (Project Settings > Beta Access), '
     + 'then Editor Preferences > Model Context Protocol > Auto Start Server (search "Model Context Protocol") '
     + `(setup writes this plus port ${port} / path ${path}: bAutoStartServer=True, ServerPortNumber=${port}, ServerUrlPath=${path}; relaunch UEFN after a change), `
     + `or run the console command \`ModelContextProtocol.StartServer ${port}\`. `
@@ -104,6 +105,30 @@ export function defaultEpicMcpUrl(explicit, env = process.env) {
     } catch { /* fall through to the default */ }
   }
   return DEFAULT_EPIC_MCP_URL;
+}
+
+/**
+ * Epic's call_tool wants toolset_name and tool_name as separate fields; a
+ * fully dotted tool_name fails with a vague "not found" (v43.00 known issue,
+ * not verified on a live 43.00 editor).
+ * Split "Toolset.Tool" / "ValkyrieToolset.X.Tool" on the last dot when
+ * toolset_name is absent. An explicit toolset_name is left unchanged, including
+ * when that name itself contains dots. A plain name, a leading or trailing dot,
+ * or an empty segment is left unchanged. Whitespace around segments is trimmed.
+ */
+export function normalizeCallToolArgs(args) {
+  if (!args || typeof args !== 'object' || Array.isArray(args)) return args;
+  if (typeof args.tool_name !== 'string') return args;
+  const hasToolset = typeof args.toolset_name === 'string' && args.toolset_name.trim() !== '';
+  if (hasToolset) return args;
+  const tool = args.tool_name.trim();
+  if (!tool.includes('.')) return args;
+  const parts = tool.split('.').map((segment) => segment.trim());
+  if (parts.some((segment) => segment === '')) return args;
+  const name = parts.pop();
+  const toolset = parts.join('.');
+  if (!toolset || !name) return args;
+  return { ...args, toolset_name: toolset, tool_name: name };
 }
 
 export class EpicMcpClient {
@@ -174,6 +199,12 @@ export class EpicMcpClient {
     if (!init.res.ok) throw new Error(`Epic MCP initialize HTTP ${init.res.status}: ${String(init.text || '').slice(0, 300)}`);
     const rpc = pickJsonRpcResponse(init.parsed, id);
     if (rpc?.error) throw new Error(`Epic MCP initialize: ${rpc.error.message || JSON.stringify(rpc.error)}`);
+    // 43.00: Epic's server can return shared guidance in initialize.instructions.
+    this.instructions = typeof rpc?.result?.instructions === 'string' ? rpc.result.instructions : '';
+    this.serverInfo = rpc?.result?.serverInfo || null;
+    this.protocolVersion = rpc?.result?.protocolVersion || null;
+    this.serverMeta = rpc?.result?._meta || null;
+    this.instance = this.serverMeta?.['com.epicgames.unrealengine/instance'] || null;
     try {
       await this._post({ jsonrpc: '2.0', method: 'notifications/initialized' });
     } catch { /* best-effort notification */ }
@@ -185,7 +216,7 @@ export class EpicMcpClient {
    * Call one Valkyrie toolset tool through Epic's `call_tool` and return its
    * `returnValue`. Throws on transport, JSON-RPC, isError, or a non-JSON reply.
    */
-  async callToolset(toolsetName, toolName, args = {}) {
+  async callToolset(toolsetName, toolName, args = {}, { raw = false } = {}) {
     await this.connect();
     const id = this.nextId++;
     const out = await this._post({
@@ -209,6 +240,8 @@ export class EpicMcpClient {
     } catch {
       throw new Error(`${toolName}: unexpected reply ${text.slice(0, 400)}`);
     }
+    // raw: the parsed reply itself, for callers that must judge its exact shape.
+    if (raw) return json;
     // Same contract as the proven Python client: json.loads(text).get('returnValue').
     return json && typeof json === 'object' && !Array.isArray(json) ? json.returnValue : undefined;
   }

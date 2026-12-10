@@ -11,7 +11,7 @@ Call hosted MCP `list_skills`, then `get_skill('verse-dependency-audit')` throug
 
 MCP: `enable_toolset('graph')` (off by default), then:
 
-- `verse_graph_bootstrap`: index plus a reusable project brief (modules, Verse devices with `@editable` fields and subscriptions, and placed devices when the editor relay answers). Run once per session before studying files by hand.
+- `verse_graph_bootstrap`: index plus a reusable project brief (modules, Verse devices with `@editable` fields and subscriptions, and placed devices when the editor relay answers). Placed Verse devices are `VerseDevice_C` wrappers; the brief resolves each to its Verse class and reads `@editable` values back. Actors on unloaded data layers are only counted. Run once per session before studying files by hand.
 - `verse_graph_search`, `verse_graph_symbol`, `verse_graph_traverse`, `verse_graph_explain`, `verse_graph_impact`, `verse_graph_audit`.
 - `verse_graph_open_panel`: Graph and Dependency audit panel in Claude, Codex and ChatGPT; text summary elsewhere.
 

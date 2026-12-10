@@ -112,6 +112,18 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
  * Returns an MCP tool result.
  */
 export async function captureDeviceDetailsPanels(opts = {}) {
+  // This legacy exporter assumes desktop coordinates and mutates the level before
+  // capture. Refuse before enumeration, placement, NAS config, or input until it
+  // is migrated to an exact-window operation. Never partially run then discover
+  // that the old screenshot command is no longer supported.
+  return { isError: true, content: [{ type: 'text', text: JSON.stringify({
+    ok: false, error: 'scoped_panel_capture_required',
+    message: 'The legacy desktop-region exporter is unavailable. Use cu_screenshot for an exact-window observation; automated actor placement/export is not performed.',
+  }) }] };
+}
+
+// Retained implementation for the separate guarded exporter migration.
+async function legacyCaptureDeviceDetailsPanels(opts = {}) {
   const filter = opts.filter || '';
   const limit = Number.isFinite(opts.limit) ? Math.max(1, Math.floor(opts.limit)) : 0;
   const maxImages = opts.maxImages || 6;

@@ -1,0 +1,53 @@
+region,source_curve,target_morph
+Left Eye,eyeBlinkLeft,eyeBlinkLeft
+Left Eye,eyeLookDownLeft,eyeLookDownLeft
+Left Eye,eyeLookInLeft,eyeLookInLeft
+Left Eye,eyeLookOutLeft,eyeLookOutLeft
+Left Eye,eyeLookUpLeft,eyeLookUpLeft
+Left Eye,eyeSquintLeft,eyeSquintLeft
+Left Eye,eyeWideLeft,eyeWideLeft
+Right Eye,eyeBlinkRight,eyeBlinkRight
+Right Eye,eyeLookDownRight,eyeLookDownRight
+Right Eye,eyeLookInRight,eyeLookInRight
+Right Eye,eyeLookOutRight,eyeLookOutRight
+Right Eye,eyeLookUpRight,eyeLookUpRight
+Right Eye,eyeSquintRight,eyeSquintRight
+Right Eye,eyeWideRight,eyeWideRight
+Mouth and Jaw,jawForward,jawForward
+Mouth and Jaw,jawLeft,jawLeft
+Mouth and Jaw,jawRight,jawRight
+Mouth and Jaw,jawOpen,jawOpen
+Mouth and Jaw,mouthClose,mouthClose
+Mouth and Jaw,mouthFunnel,mouthFunnel
+Mouth and Jaw,mouthPucker,mouthPucker
+Mouth and Jaw,mouthLeft,mouthLeft
+Mouth and Jaw,mouthRight,mouthRight
+Mouth and Jaw,mouthSmileLeft,mouthSmileLeft
+Mouth and Jaw,mouthSmileRight,mouthSmileRight
+Mouth and Jaw,mouthFrownLeft,mouthFrownLeft
+Mouth and Jaw,mouthFrownRight,mouthFrownRight
+Mouth and Jaw,mouthDimpleLeft,mouthDimpleLeft
+Mouth and Jaw,mouthDimpleRight,mouthDimpleRight
+Mouth and Jaw,mouthStretchLeft,mouthStretchLeft
+Mouth and Jaw,mouthStretchRight,mouthStretchRight
+Mouth and Jaw,mouthRollLower,mouthRollLower
+Mouth and Jaw,mouthRollUpper,mouthRollUpper
+Mouth and Jaw,mouthShrugLower,mouthShrugLower
+Mouth and Jaw,mouthShrugUpper,mouthShrugUpper
+Mouth and Jaw,mouthPressLeft,mouthPressLeft
+Mouth and Jaw,mouthPressRight,mouthPressRight
+Mouth and Jaw,mouthLowerDownLeft,mouthLowerDownLeft
+Mouth and Jaw,mouthLowerDownRight,mouthLowerDownRight
+Mouth and Jaw,mouthUpperUpLeft,mouthUpperUpLeft
+Mouth and Jaw,mouthUpperUpRight,mouthUpperUpRight
+"Eyebrows, Cheeks, and Nose",browDownLeft,browDownLeft
+"Eyebrows, Cheeks, and Nose",browDownRight,browDownRight
+"Eyebrows, Cheeks, and Nose",browInnerUp,browInnerUp
+"Eyebrows, Cheeks, and Nose",browOuterUpLeft,browOuterUpLeft
+"Eyebrows, Cheeks, and Nose",browOuterUpRight,browOuterUpRight
+"Eyebrows, Cheeks, and Nose",cheekPuff,cheekPuff
+"Eyebrows, Cheeks, and Nose",cheekSquintLeft,cheekSquintLeft
+"Eyebrows, Cheeks, and Nose",cheekSquintRight,cheekSquintRight
+"Eyebrows, Cheeks, and Nose",noseSneerLeft,noseSneerLeft
+"Eyebrows, Cheeks, and Nose",noseSneerRight,noseSneerRight
+Tongue,tongueOut,tongueOut

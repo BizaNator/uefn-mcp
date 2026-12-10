@@ -16,6 +16,7 @@
 // search_hosted_kb / legacy `search` map to the hosted tool search_verse_kb.
 // call_hosted_mcp passes a hosted tool name through (aliases still remap).
 
+import { PROJECT_HEADER, projectHeaderValue } from './project-identity.js';
 import { currentCaller } from './request-context.js';
 import {
   hostedMcpOauthHint,
@@ -29,6 +30,8 @@ export const DEFAULT_HOSTED_MCP_URL = 'https://uefnmcp.com/mcp';
 export const MCP_ACCEPT = 'application/json, text/event-stream';
 export const MCP_PROTOCOL_VERSION = '2025-03-26';
 export const HOSTED_SEARCH_TOOL = 'search_verse_kb';
+export const STUDIO_UNREAD_ORG_ID = /^(personal_[A-Za-z0-9._-]+|org_[a-f0-9]{16,32})$/u;
+const STUDIO_UNREAD_META = 'com.uefnmcp/studio-unread';
 
 const HOSTED_TOOL_ALIASES = Object.freeze({
   search: HOSTED_SEARCH_TOOL,
@@ -308,6 +311,9 @@ function mcpHeaders({ token, sessionId, protocolVersion, url } = {}) {
   if (token) headers.Authorization = `Bearer ${token}`;
   if (sessionId) headers['mcp-session-id'] = sessionId;
   if (protocolVersion) headers['mcp-protocol-version'] = protocolVersion;
+  // Canonical project from the open .uefnproject. Never an agent-typed name.
+  const project = projectHeaderValue();
+  if (project) headers[PROJECT_HEADER] = project;
   // Deliberately no Origin header. This is a native stdio client, not a
   // browser, so it has no origin to declare, and the hosted worker's
   // DNS-rebinding guard rejects one: sending Origin: https://uefnmcp.com
@@ -342,6 +348,60 @@ function rpcFailure(rpc, url, extra = {}) {
   };
 }
 
+function firstHostedText(result) {
+  const content = result && Array.isArray(result.content) ? result.content : [];
+  for (const block of content) {
+    if (block && block.type === 'text' && typeof block.text === 'string') return block.text;
+  }
+  return '';
+}
+
+/** Parse `{ error: { message, code } }` from a tool text block, or return null. */
+function parseHostedErrorObject(text) {
+  const trimmed = String(text || '').trim();
+  if (!trimmed.startsWith('{')) return null;
+  let parsed;
+  try {
+    parsed = JSON.parse(trimmed);
+  } catch {
+    return null;
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+  const err = parsed.error;
+  if (!err || typeof err !== 'object' || Array.isArray(err)) return null;
+  const message = typeof err.message === 'string' ? err.message.trim() : '';
+  return {
+    message: message || (err.code != null && String(err.code).trim() ? String(err.code).trim() : 'hosted MCP tool error'),
+    code: err.code,
+  };
+}
+
+const TRANSIENT_HOSTED_ERROR = /\b5\d\d\b|internal server error|bad gateway|gateway timeout|service unavailable/i;
+
+function transientHostedHint(message, code) {
+  const numeric = typeof code === 'number' && code >= 500 && code < 600;
+  if (!numeric && !TRANSIENT_HOSTED_ERROR.test(`${message ?? ''} ${code ?? ''}`)) return undefined;
+  return 'This looks like a transient hosted server error (5xx). Retry this call once.';
+}
+
+/**
+ * A 200 tool result is still a failure when `isError` is set, or when its
+ * first text block is JSON with an `error` object (often beside an empty
+ * structuredContent). Either shape must come back as ok:false.
+ */
+function hostedToolResultFailure(result) {
+  if (!result || typeof result !== 'object' || Array.isArray(result)) return null;
+  const text = firstHostedText(result);
+  const parsed = parseHostedErrorObject(text);
+  if (result.isError !== true && !parsed) return null;
+  const message = (parsed?.message || text.trim() || 'hosted MCP tool returned isError').slice(0, 2000);
+  const failure = { error: message };
+  if (parsed && parsed.code !== undefined && parsed.code !== null) failure.code = parsed.code;
+  const hint = transientHostedHint(message, failure.code);
+  if (hint) failure.hint = hint;
+  return failure;
+}
+
 function isUnknownToolError(rpc) {
   const msg = rpc?.error?.message || '';
   const code = rpc?.error?.code;
@@ -362,6 +422,37 @@ function isSearchAlias(tool) {
   return Object.prototype.hasOwnProperty.call(HOSTED_TOOL_ALIASES, name);
 }
 
+function studioUnreadScope(orgId, args) {
+  if (typeof orgId !== 'string' || orgId.length > 128 || !STUDIO_UNREAD_ORG_ID.test(orgId)) return;
+  if (args?.org_id != null && args.org_id !== orgId) return;
+  if (args?.into_org_id != null && args.into_org_id !== orgId) return;
+  return orgId;
+}
+
+/** Keep the hosted result envelope while passing the unread bit as MCP metadata. */
+export function formatHostedMcpToolResult(call, studioUnreadOrgId, args) {
+  const upstream = call.result?._meta;
+  let response = call;
+  let metadata;
+  if (studioUnreadOrgId && upstream && Object.hasOwn(upstream, STUDIO_UNREAD_META)) {
+    const { [STUDIO_UNREAD_META]: unread, ...otherMetadata } = upstream;
+    const result = { ...call.result };
+    if (Object.keys(otherMetadata).length) result._meta = otherMetadata;
+    else delete result._meta;
+    response = { ...call, result };
+
+    const orgId = studioUnreadScope(studioUnreadOrgId, args);
+    if (call.ok && orgId && unread?.org_id === orgId && unread.unread === true) {
+      metadata = { [STUDIO_UNREAD_META]: { org_id: orgId, unread: true } };
+    }
+  }
+  return {
+    content: [{ type: 'text', text: JSON.stringify(response, null, 2) }],
+    isError: !call.ok,
+    ...(metadata ? { _meta: metadata } : {}),
+  };
+}
+
 /**
  * POST a JSON-RPC MCP message to the hosted Streamable HTTP endpoint.
  * `fetchImpl` is injectable for tests. `oauth` injects the VISL-432 login path.
@@ -369,6 +460,7 @@ function isSearchAlias(tool) {
 export async function callHostedMcp(tool, args = {}, {
   url,
   key,
+  studioUnreadOrgId,
   timeoutMs = 20_000,
   fetchImpl = globalThis.fetch,
   oauth = {},
@@ -399,6 +491,7 @@ export async function callHostedMcp(tool, args = {}, {
   let sessionId;
   let protocolVersion;
   let invocationOk = false;
+  const unreadOrgId = studioUnreadScope(studioUnreadOrgId, args);
 
   const post = async (message, { withSession = true } = {}) => {
     const res = await fetchImpl(endpoint, {
@@ -460,7 +553,11 @@ export async function callHostedMcp(tool, args = {}, {
         jsonrpc: '2.0',
         id: callId,
         method: 'tools/call',
-        params: { name, arguments: args && typeof args === 'object' ? args : {} },
+        params: {
+          name,
+          arguments: args && typeof args === 'object' ? args : {},
+          ...(unreadOrgId ? { _meta: { [STUDIO_UNREAD_META]: { org_id: unreadOrgId } } } : {}),
+        },
       });
       return { callId, ...posted };
     };
@@ -525,16 +622,19 @@ export async function callHostedMcp(tool, args = {}, {
 
     if (!call.res.ok) return httpFailure(call.res, call.parsed, call.text, resolvedUrl, call.callId);
     if (callRpc?.error) return rpcFailure(callRpc, resolvedUrl, { tool: hostedTool, requestedTool });
-    if (callRpc?.result?.isError) {
+    const toolFailure = hostedToolResultFailure(callRpc?.result);
+    if (toolFailure) {
       return {
         ok: false,
         remote: true,
-        error: 'hosted MCP tool returned isError',
+        error: toolFailure.error,
+        ...(toolFailure.code !== undefined ? { code: toolFailure.code } : {}),
+        ...(toolFailure.hint ? { hint: toolFailure.hint } : {}),
         url: resolvedUrl,
         tool: hostedTool,
         requestedTool,
-        result: callRpc.result,
         authSource: auth.source,
+        result: callRpc.result,
         sessionId,
       };
     }

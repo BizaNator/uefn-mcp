@@ -49,7 +49,7 @@ Caveats to repeat to the user:
 
 ## Change a setting
 
-1. `editor_settings_get` (or `list`) and tell the user the three values.
+1. `editor_settings_get` (or `list`) and report the three values, then continue.
 2. Pick a mode:
    - `mode=ini` (default, persisted): the editor must be **closed**. A running editor can write its own copy of the INI when it exits and silently undo an external edit, so apply refuses while one is running. Pass `uefn_version` (for example `"42.40"`) because a closed editor cannot report it.
    - `mode=live` (running editor only, **not persisted**): needs the relay and the exact project open. Valkyrie settings need `allow_experimental_live=true` and are trusted only on readback.
