@@ -14,6 +14,7 @@ import { playtestJudge, judgeMode, assertLocalQuestions, localCheckPlan } from '
 import { validateScenario, decideStep, guardedBox, playtestLimits, usesPoint } from './playtest-rules.js';
 import { builtInScenario } from './playtest-scenarios.js';
 import { startLogCollection, collectPlaytestEvidence } from './playtest-evidence.js';
+import { PLAYTEST_LOG_SOURCES } from './config.js';
 import { assertBoundCapture, assertRunProject, projectCaptureWindow, refusal } from './editor-instance-binding.js';
 
 const runs = new Map();
@@ -65,7 +66,7 @@ function assertMatchingInputCapture(judged, refreshed, window) {
 const safeId = id => { if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(id)) throw new Error('invalid_run_id'); return id; };
 const jsonBytes = value => Buffer.byteLength(JSON.stringify(value));
 const errorText = error => String(redactEvidence(error?.message || error)).slice(0, 1000);
-const snapshot = r => redactEvidence({ ...(r.checksUnsupported ? { checks_unsupported: r.checksUnsupported } : {}), run_id: r.run_id, client_id: r.client_id, state: r.state, outcome: r.outcome, scenario_state: r.scenarioState, steps: r.steps, inputs: r.inputs, started_at: r.started_at, ended_at: r.ended_at, reason: r.reason, revision: r.revision, evidence: r.evidence, evidence_manifest: r.evidenceManifest, evidence_warnings: r.evidenceWarnings, omitted_hosted_events: r.omittedEvents, timings: r.timings, report: r.report, sync_error: r.syncError, dashboard_url: r.dashboard_url });
+const snapshot = r => redactEvidence({ ...(r.checksUnsupported ? { checks_unsupported: r.checksUnsupported } : {}), ...(r.evidenceBudgetInitial ? { evidence_budget: { initial: r.evidenceBudgetInitial, reserved: r.evidenceReserve, hosted_uploads: r.hostedUploads || 0, frames_skipped: r.framesSkippedForBudget || 0, ...(r.evidenceBudgetExhausted ? { exhausted: r.evidenceBudgetExhausted } : {}) } } : {}), run_id: r.run_id, client_id: r.client_id, state: r.state, outcome: r.outcome, scenario_state: r.scenarioState, steps: r.steps, inputs: r.inputs, started_at: r.started_at, ended_at: r.ended_at, reason: r.reason, revision: r.revision, evidence: r.evidence, evidence_manifest: r.evidenceManifest, evidence_warnings: r.evidenceWarnings, omitted_hosted_events: r.omittedEvents, timings: r.timings, report: r.report, sync_error: r.syncError, dashboard_url: r.dashboard_url });
 
 const sha256 = z.string().regex(/^[a-f0-9]{64}$/);
 export const privateVersionReceiptSchema = z.strictObject({
@@ -98,7 +99,41 @@ async function hostedStopRequested(r) {
   const result = await r.hosted.call('playtest_run_get', { ...r.scope, run_id: r.run_id });
   const remote = result.run || result;
   acceptRevision(r, remote);
+  noteEvidenceBudget(r, result);
   return remote.stop_requested;
+}
+
+// VISL-553: the hosted run's evidence budget (playtest_run_get top-level evidence_budget
+// {remaining_count, remaining_bytes}, committed plus pending). Only when the field is present
+// (older Workers: unchanged behaviour). Selected frames use what is left after reserving the run
+// logs, preflight, attachments (e.g. the authored report record), the witness, an error receipt
+// and the final frame.
+const EVIDENCE_BUDGET_REASONS = new Set(['run_evidence_count_limit', 'run_evidence_byte_limit']);
+const RESERVE_JSON_BYTES = 192 * 1024;
+function noteEvidenceBudget(r, result) {
+  const budget = result?.evidence_budget ?? result?.run?.evidence_budget;
+  if (!budget || !Number.isSafeInteger(budget.remaining_count) || budget.remaining_count < 0 || !Number.isSafeInteger(budget.remaining_bytes) || budget.remaining_bytes < 0) return;
+  r.evidenceBudget = { remaining_count: budget.remaining_count, remaining_bytes: budget.remaining_bytes, at_count: r.hostedUploads || 0, at_bytes: r.hostedUploadBytes || 0 };
+  r.evidenceBudgetInitial ||= { remaining_count: budget.remaining_count, remaining_bytes: budget.remaining_bytes };
+}
+async function evidenceReserve(args, scenario) {
+  const witness = Object.values(scenario?.states || {}).some(state => state.rules.some(rule => rule.witness)) ? 1 : 0;
+  const logs = args.collect_logs !== false ? PLAYTEST_LOG_SOURCES.length : 0;
+  const attachments = Array.isArray(args.attachments) ? args.attachments : [];
+  let attachmentBytes = 0;
+  for (const attachment of attachments) attachmentBytes += (await stat(attachment.path).catch(() => null))?.size ?? 16 * 1024 * 1024;
+  const json = logs + (args.preflight ? 1 : 0) + witness + 1;   // + 1 runner-error receipt
+  return { count: json + attachments.length, bytes: json * RESERVE_JSON_BYTES + attachmentBytes };
+}
+// May this selected frame be uploaded? Non-final frames also leave room for the final frame.
+function frameFitsBudget(r, bytes, final) {
+  const b = r.evidenceBudget;
+  if (!b) return true;
+  const count = b.remaining_count - ((r.hostedUploads || 0) - b.at_count);
+  const left = b.remaining_bytes - ((r.hostedUploadBytes || 0) - b.at_bytes);
+  const reserve = r.evidenceReserve || { count: 0, bytes: 0 };
+  const finalSlot = final ? 0 : 1, finalBytes = final ? 0 : bytes;
+  return count - reserve.count - finalSlot >= 1 && left - reserve.bytes - finalBytes >= bytes;
 }
 function mutate(r, operation) {
   const next = r.mutations.then(operation);
@@ -178,6 +213,7 @@ async function upload(r, scope, value, { screenshot = false } = {}) {
     // Charge the attempted bytes even if transport is uncertain: do not retry.
     r.evidenceBytes += value.bytes.length; r.evidenceMetadataBytes += estimated;
     const receipt = await r.hosted.upload({ ...r.scope, run_id: r.run_id, client_id: r.client_id, ...(scope.captured_at ? { captured_at: scope.captured_at } : {}) }, value);
+    r.hostedUploads = (r.hostedUploads || 0) + 1; r.hostedUploadBytes = (r.hostedUploadBytes || 0) + value.bytes.length;
     acceptRevision(r, receipt); r.evidence.push(receipt.evidence || receipt);
     return receipt;
   });
@@ -225,13 +261,31 @@ async function witnessSince(w, starts) {
 async function saveFrame(r, frame, label) {
   if (r.savedFrames.has(frame)) return;
   if (r.savedFrameCount >= (['final', 'error'].includes(label) ? 12 : 10)) { r.omittedFrames++; return; }
+  const hostedFrame = !r.mediaLocal || r.screenshotsHosted;
+  if (hostedFrame && (r.evidenceBudgetExhausted || !frameFitsBudget(r, frame.image.length, ['final', 'error'].includes(label)))) {
+    // Not uploaded (and not marked saved, so it can still be the final frame); the hosted budget
+    // is reserved for logs, the report record and receipts.
+    r.framesSkippedForBudget = (r.framesSkippedForBudget || 0) + 1; r.omittedFrames++;
+    return null;
+  }
   r.savedFrames.add(frame); r.savedFrameCount++;
   const extension = frame.mimeType === 'image/jpeg' ? 'jpg' : 'png';
   const filename = `${String(r.steps).padStart(4, '0')}-${label}.${extension}`;
   await writeFile(join(r.dir, filename), frame.image);
   const eligible = r.rememberEditorFrame && r.verifiedEditorFrame === frame;
   const captured_at = eligible ? new Date(frame.out.captured_at).toISOString() : frame.out.captured_at;
-  const receipt = await upload(r, { captured_at }, { bytes: frame.image, filename, kind: 'screenshot', contentType: frame.mimeType }, { screenshot: true });
+  let receipt;
+  try {
+    receipt = await upload(r, { captured_at }, { bytes: frame.image, filename, kind: 'screenshot', contentType: frame.mimeType }, { screenshot: true });
+  } catch (error) {
+    if (error?.status === 413 && EVIDENCE_BUDGET_REASONS.has(error.reason)) {
+      // Stop uploading frames; the run itself continues.
+      r.evidenceBudgetExhausted = error.reason; r.omittedFrames++;
+      if (r.evidenceWarnings.length < 8) r.evidenceWarnings.push(`evidence budget exhausted: ${error.reason}`);
+      return null;
+    }
+    throw error;
+  }
   if (eligible) r.rememberEditorFrame({ frame, evidence: receipt.evidence, scope: r.scope, run_id: r.run_id, client_id: r.client_id, captured_at });
   return receipt;
 }
@@ -342,7 +396,7 @@ async function startPlaytest(args, deps) {
   if (created.replayed || remote.lifecycle !== 'queued') return { ...remote, local_execution: 'not_replayed' };
   const dir = join(base(), id), prior = await claimExecution(dir, scope);
   if (prior) return { run_id: id, ...prior, local_execution: 'not_replayed' };
-  const r = { run_id: id, client_id, scope, hosted, judge, mediaLocal: judge.kind === 'local', screenshotsHosted: !mediaOnlyLocal && Boolean(scope.project_id), inputMaxAge, owner: owner(), dir, state: 'running', mode, source, scenarioState: scenario?.initial, outcome: null, steps: 0, inputs: 0, revision: remote.revision ?? 0, started_at: new Date().toISOString(), evidence: [], timings: [], stop: false, dashboard_url: remote.dashboard_url || created.dashboard_url,
+  const r = { run_id: id, client_id, scope, hosted, judge, evidenceReserve: await evidenceReserve(args, scenario), mediaLocal: judge.kind === 'local', screenshotsHosted: !mediaOnlyLocal && Boolean(scope.project_id), inputMaxAge, owner: owner(), dir, state: 'running', mode, source, scenarioState: scenario?.initial, outcome: null, steps: 0, inputs: 0, revision: remote.revision ?? 0, started_at: new Date().toISOString(), evidence: [], timings: [], stop: false, dashboard_url: remote.dashboard_url || created.dashboard_url,
     mutations: Promise.resolve(), logStart, events: [], eventBytes: 0, omittedEvents: 0, omittedFrames: 0, savedFrames: new WeakSet(), savedFrameCount: 0, evidenceBytes: 0, evidenceMetadataBytes: 0, evidenceWarnings: [] };
   if (deps.editorBinding && source === 'uefn' && mode === 'observe') r.rememberEditorFrame = deps.rememberEditorFrame;
   runs.set(id, r); await persist(r);

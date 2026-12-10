@@ -119,7 +119,14 @@ export class PlaytestHostedClient {
     const res = await this.fetch(url, { method: 'POST', redirect: 'error', signal: signal ? AbortSignal.any([timeout, signal]) : timeout,
       headers: { Authorization: `Bearer ${this.#token}`, 'Content-Type': contentType,
         ...(video ? { 'Content-Length': String(bytes.length) } : {}) }, body: bytes });
-    if (!res.ok) throw new Error(`evidence_upload_http_${res.status}`);
+    if (!res.ok) {
+      // Keep the hosted refusal reason (e.g. 413 payload_too_large with error.reason
+      // run_evidence_count_limit | run_evidence_byte_limit) so callers can react to it.
+      const body = await res.json().catch(() => null);
+      const reason = typeof body?.error?.reason === 'string' ? body.error.reason.slice(0, 64) : undefined;
+      const code = typeof body?.error?.code === 'string' ? body.error.code.slice(0, 64) : (typeof body?.error === 'string' ? body.error.slice(0, 64) : undefined);
+      throw Object.assign(new Error(`evidence_upload_http_${res.status}${reason ? `:${reason}` : ''}`), { status: res.status, ...(reason ? { reason } : {}), ...(code ? { code } : {}) });
+    }
     const data = await res.json();
     if (data?.error) throw new Error('evidence_upload_failed');
     return evidenceUploadReceipt(data, sha256);
@@ -146,7 +153,7 @@ export async function uploadPlaytestEvidence({ project_id, org_id, run_id, clien
       bytes: clip.bytes, filename: basename(path), kind, contentType: 'video/mp4', signal: deps.signal,
     });
   }
-  const types = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.json': 'application/json', '.log': 'text/plain', '.txt': 'text/plain', '.csv': 'text/csv', '.utrace': 'application/octet-stream' };
+  const types = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.json': 'application/json', '.log': 'text/plain', '.jsonl': 'text/plain', '.txt': 'text/plain', '.csv': 'text/csv', '.utrace': 'application/octet-stream' };
   const contentType = types[extname(path).toLowerCase()];
   if (!contentType) throw new Error('unsupported_evidence_type');
   const info = await (deps.stat || stat)(path);
