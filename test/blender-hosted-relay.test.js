@@ -130,8 +130,19 @@ test('Windows: Blender is found in its install folder when it is not on PATH, ne
   const found = blenderInstallCandidates({ ProgramFiles: 'C:\\Program Files', 'ProgramFiles(x86)': 'C:\\Program Files (x86)' }, 'win32', list);
   assert.deepEqual(found.slice(0, 3), ['5.10', '5.1', '4.5'].map(v => `C:\\Program Files\\Blender Foundation\\Blender ${v}\\blender.exe`));
   assert.equal(found.at(-1), 'C:\\Program Files (x86)\\Steam\\steamapps\\common\\Blender\\blender.exe');
-  assert.deepEqual(blenderInstallCandidates({}, 'linux', list), []);
   assert.throws(() => findBlender('C:\\tools\\blender.cmd', {}, 'win32'), /blender_must_be_exe/);
+});
+
+test('Linux and macOS: Blender is found in package, snap, tarball and flatpak locations when PATH is short', () => {
+  const list = dir => ({ '/opt': ['blender-4.5.3-linux-x64', 'blender-5.1.2-linux-x64', 'other'], '/home/artist': ['blender-5.3.0-linux-x64', 'Documents'] })[dir] || [];
+  const found = blenderInstallCandidates({ HOME: '/home/artist' }, 'linux', list);
+  assert.deepEqual(found.slice(0, 3), ['/usr/local/bin/blender', '/usr/bin/blender', '/snap/bin/blender']);
+  assert.ok(found.indexOf('/opt/blender-5.1.2-linux-x64/blender') < found.indexOf('/opt/blender-4.5.3-linux-x64/blender'));
+  assert.ok(found.includes('/home/artist/blender-5.3.0-linux-x64/blender'));
+  assert.equal(found.some(path => path.includes('other') || path.includes('Documents')), false);
+  assert.equal(found.at(-1), '/home/artist/.local/share/flatpak/exports/bin/org.blender.Blender');
+  assert.ok(found.every(path => !path.includes('\\')));
+  assert.ok(blenderInstallCandidates({ HOME: '/Users/a' }, 'darwin').includes('/Users/a/Applications/Blender.app/Contents/MacOS/Blender'));
 });
 
 // Real Blender, run only where UEFN_TEST_BLENDER=1 (the Windows workflow installs it).
