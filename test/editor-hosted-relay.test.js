@@ -13,7 +13,9 @@ const done = async (limit = 100) => { for (let n = 0; n < limit && editorRelaySt
 
 test('relay catalog rejects incomplete discovery instead of publishing guessed schemas', () => {
   assert.deepEqual(relayCatalog(discovery).map(t => [t.toolset,t.tool]), [['Test.Tools','Act']]);
-  assert.throws(() => relayCatalog({ ...discovery, catalog: { ...discovery.catalog, truncated: true } }), /complete_live/);
+  assert.throws(() => relayCatalog({ ...discovery, ok: false }), /complete_live_editor_catalog_required/);
+  // A catalog with more toolsets than one read takes does not fix itself, so the boot start does not wait on it.
+  assert.throws(() => relayCatalog({ ...discovery, catalog: { ...discovery.catalog, truncated: true } }), /live_editor_catalog_truncated/);
 });
 
 test('outbound connector sends one native call and one completion without exposing session nonce', async () => {
@@ -56,6 +58,9 @@ test('relay autostart uses the island name or the editor log, and waits for the 
   assert.deepEqual(await autoStartEditorRelay({ env: { UEFN_HOSTED_EDITOR_RELAY: '0' } }), { state: 'disabled' });
   assert.deepEqual(await autoStartEditorRelay({ env: {}, identity: () => null, island: () => '' }), { state: 'disabled', reason: 'no_project_identity' });
   await assert.rejects(() => autoStartEditorRelay({ env: {}, identity: () => ({ name: 'Coast' }), island: () => '', start: async () => { throw new Error('selected_project_does_not_match_live_editor'); } }), /selected_project/);
+  let tries = 0;
+  await assert.rejects(() => autoStartEditorRelay({ env: {}, identity: () => ({ name: 'Coast' }), island: async () => '', start: async () => { tries++; throw new Error('live_editor_catalog_truncated'); }, wait: async () => {} }), /catalog_truncated/);
+  assert.equal(tries, 1);
 });
 
 async function hintFixture(t, { unavailable = false } = {}) {

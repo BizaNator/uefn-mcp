@@ -35,15 +35,56 @@ test('cross-transport prefab operations are refused before any hosted or editor 
   assert.equal(result.state, 'unsupported_cross_transport_operation'); assert.equal(result.editor_mutated, false);
 });
 
-test('a UEFN editor that names FortniteGame binds the island from UEFN_PROJECT_PATH or the editor log', async () => {
-  const { islandFromEditorLogs, namesBaseGame } = await import('../src/editor-execution-guard.js');
+test('a UEFN editor that names FortniteGame binds the island its own log proves', async () => {
+  const { islandFromEditorLogs, islandsFromEditorLogs, namesBaseGame, provenEditorIsland, bindEditorProject, readLogHead } = await import('../src/editor-execution-guard.js');
   assert.equal(namesBaseGame({ projectFile: 'C:/Program Files/Epic Games/Fortnite/FortniteGame/FortniteGame.uproject', projectName: 'FortniteGame' }), true);
   assert.equal(namesBaseGame({ projectFile: 'C:/Islands/Coast/Coast.uefnproject', projectName: 'Coast' }), false);
   const logs = {
     'new.log': "[2026.12.09-19.28.33:541][485]LogValkyrie: Opening project 'C:/Islands/Old/Old.uefnproject'\n[2026.12.09-19.30.00:000][1]LogValkyrie: Opening project 'C:/Islands/Coast/Coast.uefnproject'\n",
     'old.log': "LogValkyrie: Opening project 'C:/Islands/Stale/Stale.uefnproject'\n",
   };
-  const found = islandFromEditorLogs({ candidates: () => [{ path: 'none.log' }, { path: 'new.log' }, { path: 'old.log' }], read: path => { if (!logs[path]) throw new Error('missing'); return logs[path]; } });
-  assert.equal(found, 'C:/Islands/Coast/Coast.uefnproject');
-  assert.equal(islandFromEditorLogs({ candidates: () => [], read: () => '' }), '');
+  const read = async path => { if (!logs[path]) throw new Error('missing'); return logs[path]; };
+  const candidates = () => [{ path: 'none.log', mtime: 3_000_000 }, { path: 'new.log', mtime: 2_000_000 }, { path: 'old.log', mtime: 1_000_000 }];
+  assert.equal(await islandFromEditorLogs({ candidates, read }), 'C:/Islands/Coast/Coast.uefnproject');
+  assert.equal(await islandFromEditorLogs({ candidates: () => [], read }), '');
+  const found = await islandsFromEditorLogs({ candidates, read });
+  assert.deepEqual(found.map(l => l.island), ['C:/Islands/Coast/Coast.uefnproject', 'C:/Islands/Stale/Stale.uefnproject']);
+
+  const instance = { processId: 77, projectName: 'FortniteGame' };
+  const islands = async () => found;
+  // Only logs written since this editor started count, so the stale log from another day is not a rival.
+  assert.equal(await provenEditorIsland(instance, { env: {}, islands, started: async () => 1_500_000 }), 'C:/Islands/Coast/Coast.uefnproject');
+  // Two logs written since this editor started name different islands: two editors are open.
+  await assert.rejects(() => provenEditorIsland(instance, { env: {}, islands, started: async () => 500_000 }), /live_editor_project_ambiguous/);
+  // Windows did not say when the editor started: every live log counts.
+  await assert.rejects(() => provenEditorIsland(instance, { env: {}, islands, started: async () => null }), /live_editor_project_ambiguous/);
+  // No log proves an island, whatever UEFN_PROJECT_PATH says.
+  await assert.rejects(() => provenEditorIsland(instance, { env: { UEFN_PROJECT_PATH: 'C:/Islands/Coast/Coast.uefnproject' }, islands: async () => [], started: async () => 1_500_000 }), /live_editor_project_identity_required/);
+  // UEFN_PROJECT_PATH naming another island is refused, not trusted.
+  await assert.rejects(() => provenEditorIsland(instance, { env: { UEFN_PROJECT_PATH: 'C:/Islands/Other/Other.uefnproject' }, islands, started: async () => 1_500_000 }), /selected_project_does_not_match_live_editor/);
+  assert.equal(await provenEditorIsland(instance, { env: { UEFN_PROJECT_PATH: 'c:\\islands\\coast\\Coast.uefnproject' }, islands, started: async () => 1_500_000 }), 'C:/Islands/Coast/Coast.uefnproject');
+
+  const { mkdtemp, mkdir, writeFile, rm } = await import('node:fs/promises');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const dir = await mkdtemp(join(tmpdir(), 'uefn-log-head-'));
+  try {
+    // Binding reads the proven island's own project file, as on a real machine.
+    const projectFile = join(dir, 'Coast', 'Coast.uefnproject');
+    await mkdir(join(dir, 'Coast'));
+    await writeFile(projectFile, '{}');
+    const onDisk = async () => [{ path: 'new.log', mtime: 2_000_000, island: projectFile }, { path: 'old.log', mtime: 1_000_000, island: 'C:/Islands/Stale/Stale.uefnproject' }];
+    const identified = [];
+    const hosted = { call: async (_tool, args) => { identified.push(args.project); return { found: true, org_id: 'org', project: { canonical_id: 'p-coast' } }; } };
+    const client = { instance: { processId: 77, projectName: 'FortniteGame', projectFile: 'C:/Fortnite/FortniteGame/FortniteGame.uproject' } };
+    assert.deepEqual(await bindEditorProject(client, hosted, { project_id: 'Coast' }, { env: {}, islands: onDisk, started: async () => 1_500_000 }), { project_id: 'p-coast', org_id: 'org' });
+    assert.equal(identified[0].name, 'Coast');
+    await assert.rejects(() => bindEditorProject(client, hosted, { project_id: 'Coast' }, { env: {}, islands: onDisk, started: async () => 500_000 }), /live_editor_project_ambiguous/);
+    assert.equal(identified.length, 1, 'an ambiguous editor is refused before any hosted call');
+
+    // The head of a log is read, not the whole file.
+    const file = join(dir, 'big.log');
+    await writeFile(file, 'a'.repeat(64) + 'b'.repeat(64));
+    assert.equal(await readLogHead(file, 64), 'a'.repeat(64));
+  } finally { await rm(dir, { recursive: true, force: true }); }
 });

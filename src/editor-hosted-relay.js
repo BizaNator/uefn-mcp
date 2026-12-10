@@ -42,7 +42,9 @@ export function stopEditorRelay() {
 }
 
 export function relayCatalog(discovery) {
-  if (!discovery?.ok || discovery.catalog?.truncated) throw new Error('complete_live_editor_catalog_required');
+  if (!discovery?.ok) throw new Error('complete_live_editor_catalog_required');
+  // More toolsets than one read takes. Waiting does not change that, so it has its own code.
+  if (discovery.catalog?.truncated) throw new Error('live_editor_catalog_truncated');
   const catalog = [];
   for (const set of discovery.catalog.toolsets || []) {
     if (!set.described) throw new Error('complete_live_editor_schemas_required');
@@ -178,7 +180,7 @@ export async function autoStartEditorRelay({ env = process.env, identity = curre
   if (env.UEFN_HOSTED_EDITOR_RELAY === '0') return { state: 'disabled' };
   let claim = identity();
   if (!claim && !env.UEFN_HOSTED_PROJECT_ID) {
-    const path = island();
+    const path = await island();
     claim = path ? detectProjectIdentity({ env: { UEFN_PROJECT_PATH: path }, editor: null }) : null;
   }
   const project_id = env.UEFN_HOSTED_PROJECT_ID || claim?.uefn_project_id || claim?.island_code || claim?.name;

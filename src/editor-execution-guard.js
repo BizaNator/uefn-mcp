@@ -1,21 +1,76 @@
+import { execFile } from 'node:child_process';
+import { open } from 'node:fs/promises';
+import { promisify } from 'node:util';
 import { canonicalJson, nativeInputSchema, schemaSha256 } from './epic-native-tools.js';
 import { describeEditorToolset, editorDescribeTool, editorDiscoveryPayload, editorDiscoveryRows } from './editor-capabilities.js';
 import { detectProjectIdentity } from './project-identity.js';
-import { editorLogCandidates, readLogText } from './log-identity.js';
+import { editorLogCandidates } from './log-identity.js';
+import { powershellExe, windowsPowerShellEnv } from './epic-update-state.js';
 
 // [2026.12.09-19.28.33:541][485]LogValkyrie: Opening project 'C:/Projects/Island/Island.uefnproject'
 const OPENING_PROJECT_RE = /LogValkyrie: Opening project '([^'\r\n]+\.uefnproject)'/g;
+// UEFN writes the line while the editor starts, so the head of a log is enough. A log can run to hundreds of MB.
+const LOG_HEAD_BYTES = 8 * 1024 * 1024;
+// A log is counted as written by this editor when it changed after the editor started (file times are coarse).
+const START_SLACK_MS = 2000;
 
-/** The island the newest UEFN log says was opened last, or ''. */
-export function islandFromEditorLogs({ candidates = editorLogCandidates, read = readLogText } = {}) {
-  for (const { path } of candidates()) {
+/** The first bytes of a log, read without blocking the server. */
+export async function readLogHead(path, bytes = LOG_HEAD_BYTES) {
+  const file = await open(path, 'r');
+  try {
+    const buffer = Buffer.alloc(bytes);
+    const { bytesRead } = await file.read(buffer, 0, bytes, 0);
+    return buffer.subarray(0, bytesRead).toString('utf8');
+  } finally { await file.close(); }
+}
+
+/** Each live UEFN log that names an opened island, newest first: { path, mtime, island }. */
+export async function islandsFromEditorLogs({ candidates = editorLogCandidates, read = readLogHead } = {}) {
+  const found = [];
+  for (const { path, mtime } of candidates()) {
     let text = '';
-    try { text = read(path); } catch { continue; }
+    try { text = await read(path); } catch { continue; }
     let last = '';
     for (const m of text.matchAll(OPENING_PROJECT_RE)) last = m[1];
-    if (last) return last;
+    if (last) found.push({ path, mtime: Number(mtime) || 0, island: last });
   }
-  return '';
+  return found;
+}
+
+/** The island the newest UEFN log says was opened last, or ''. A hint for which project to ask for, never proof. */
+export async function islandFromEditorLogs(options) {
+  return (await islandsFromEditorLogs(options))[0]?.island || '';
+}
+
+const sameIsland = (a, b) => String(a || '').replace(/\\/g, '/').toLowerCase() === String(b || '').replace(/\\/g, '/').toLowerCase();
+
+/** When the editor process started, in ms since 1970, or null when Windows does not say. */
+export async function processStartedAt(pid, { platform = process.platform, run = promisify(execFile) } = {}) {
+  if (platform !== 'win32' || !Number.isInteger(pid)) return null;
+  try {
+    const { stdout } = await run(powershellExe(), ['-NoProfile', '-NonInteractive', '-Command',
+      '([DateTimeOffset](Get-Process -Id ([int]$env:UEFN_EDITOR_PID)).StartTime).ToUnixTimeMilliseconds()'],
+    { env: windowsPowerShellEnv(process.env, { UEFN_EDITOR_PID: String(pid) }), windowsHide: true, timeout: 15_000 });
+    const ms = Number.parseInt(String(stdout).trim(), 10);
+    return Number.isFinite(ms) && ms > 0 ? ms : null;
+  } catch { return null; }
+}
+
+/**
+ * The island a base-game UEFN editor has open, proven from its log. Only logs written
+ * since this editor started count. When two of them name different islands, two editors
+ * are open and the base-game answer cannot say which one this is, so nothing is bound.
+ * UEFN_PROJECT_PATH is a claim, not proof: it must name the same island.
+ */
+export async function provenEditorIsland(instance, { env = process.env, islands = islandsFromEditorLogs, started = processStartedAt } = {}) {
+  const logs = await islands();
+  const since = await started(instance?.processId);
+  const own = since === null ? logs : logs.filter(log => log.mtime >= since - START_SLACK_MS);
+  const newest = own[0];
+  if (!newest) throw new Error('live_editor_project_identity_required');
+  if (own.some(log => !sameIsland(log.island, newest.island))) throw new Error('live_editor_project_ambiguous');
+  if (env.UEFN_PROJECT_PATH && !sameIsland(env.UEFN_PROJECT_PATH, newest.island)) throw new Error('selected_project_does_not_match_live_editor');
+  return newest.island;
 }
 
 /** UEFN's MCP names the engine project (FortniteGame) as its instance, not the island. */
@@ -34,14 +89,12 @@ export async function assertFreshEditor(client, expected) {
   await client.connect();
   if (editorIdentity(client) !== expected) throw new Error('native_editor_identity_changed');
 }
-export async function bindEditorProject(client, hosted, requested, { env = process.env, island = islandFromEditorLogs } = {}) {
+export async function bindEditorProject(client, hosted, requested, { env = process.env, islands = islandsFromEditorLogs, started = processStartedAt } = {}) {
   editorIdentity(client);
   const i = client.instance;
   const baseGame = namesBaseGame(i);
-  const projectPath = baseGame ? (env.UEFN_PROJECT_PATH || island()) : (i.projectFile || i.projectDirectory || '');
-  const claim = projectPath || !baseGame
-    ? detectProjectIdentity({ env: { UEFN_PROJECT_PATH: projectPath }, editor: baseGame ? null : { project_dir: i.projectDirectory, project_name: i.projectName } })
-    : null;
+  const projectPath = baseGame ? await provenEditorIsland(i, { env, islands, started }) : (i.projectFile || i.projectDirectory || '');
+  const claim = detectProjectIdentity({ env: { UEFN_PROJECT_PATH: projectPath }, editor: baseGame ? null : { project_dir: i.projectDirectory, project_name: i.projectName } });
   if (!claim) throw new Error('live_editor_project_identity_required');
   const { detected_from: _local, ...project } = claim;
   const identified = await hosted.call('project_identify', { ...(requested.org_id ? { org_id: requested.org_id } : {}), project: { ...project, source: 'editor' } });

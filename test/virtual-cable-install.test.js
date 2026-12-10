@@ -2,12 +2,14 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createUeFnMcpServer } from '../src/server.js';
 import {
-  assertPackUrl, CABLE_CAPTURE, DEFAULT_PACK_URL, findCable, installVirtualAudioCable, SETUP_ARGS,
+  assertPackUrl, CABLE_CAPTURE, DEFAULT_PACK_URL, findCable, installVirtualAudioCable, isVendorSigner, SETUP_ARGS, subjectOrganization,
 } from '../src/virtual-cable-install.js';
 
 const playback = 'CABLE Input (VB-Audio Virtual Cable)';
 const absent = { ok: true, playback: ['Speakers (Realtek Audio)'], capture: ['Microphone (USB)'] };
 const present = { ok: true, playback: [...absent.playback, playback], capture: [...absent.capture, CABLE_CAPTURE] };
+// The signer subject of VBCABLE_Setup_x64.exe in driver pack 46, in the order Windows prints it.
+const VENDOR_SUBJECT = 'CN=BUREL VINCENT Entrepreneur individuel, O=BUREL VINCENT Entrepreneur individuel, STREET=21 avenue des Marguerites, L=Eymet, S=Dordogne, C=FR, OID.1.3.6.1.4.1.311.60.2.1.3=FR, SERIALNUMBER=423 734 177, OID.2.5.4.15=Private Organization';
 
 function host(overrides = {}) {
   const calls = [];
@@ -16,7 +18,7 @@ function host(overrides = {}) {
     arch: 'x64',
     download: async (url) => { calls.push(['download', url]); return 1024; },
     expand: async () => { calls.push(['expand']); return 'C:/tmp/pack/VBCABLE_Setup_x64.exe'; },
-    signature: async () => { calls.push(['signature']); return { status: 'Valid', subject: 'CN=Example Publisher' }; },
+    signature: async () => { calls.push(['signature']); return { status: 'Valid', subject: VENDOR_SUBJECT }; },
     runElevated: async (exe, args) => { calls.push(['run', args]); return { exit_code: 0 }; },
     sleep: async () => {},
     ...overrides,
@@ -112,6 +114,20 @@ test('an unsigned or tampered installer is never run', async () => {
     const { calls, installer } = host({ signature: async () => ({ status, subject: '' }) });
     const result = await installVirtualAudioCable({}, deps(installer, [absent]));
     assert.equal(result.code, 'signature_invalid');
+    assert.equal(result.installed, false);
+    assert.equal(calls.some(call => call[0] === 'run'), false);
+  }
+});
+
+test('a validly signed installer from another publisher is never run', async () => {
+  assert.equal(subjectOrganization(VENDOR_SUBJECT), 'BUREL VINCENT Entrepreneur individuel');
+  assert.equal(subjectOrganization('CN=x, O="Comma, Inc.", C=US'), 'Comma, Inc.');
+  assert.equal(isVendorSigner(VENDOR_SUBJECT), true);
+  for (const subject of ['CN=BUREL VINCENT Entrepreneur individuel, O=Someone Else, C=US', 'CN=Example Publisher', 'OU=BUREL VINCENT Entrepreneur individuel', '']) {
+    assert.equal(isVendorSigner(subject), false, subject);
+    const { calls, installer } = host({ signature: async () => ({ status: 'Valid', subject }) });
+    const result = await installVirtualAudioCable({}, deps(installer, [absent]));
+    assert.equal(result.code, 'signer_unexpected');
     assert.equal(result.installed, false);
     assert.equal(calls.some(call => call[0] === 'run'), false);
   }

@@ -82,7 +82,8 @@ that needs H.264 and AAC.
    estimate: see "Take timeline"), `film_start`, `clock`, `tracks`,
    `voice_device`, and `window_title`. The recorder starts hidden in the system
    tray. `max_minutes` (default 30) stops the take by itself while this client
-   is running.
+   is running. When another recorder call is running at that moment, the stop
+   is tried again every 30 seconds.
 3. `stop_recording`. Returns `take_id`, `source_path` (MKV), `path` (the MP4
    when it was written), `sha256` of `path`, `bytes`, `duration_ms`,
    `timeline`, `audio_streams`, and `check_clip`: the arguments to pass to
@@ -101,6 +102,14 @@ that needs H.264 and AAC.
    recording, and `last_take` (`take_id`, `path`, `sha256`, `timeline`) of the
    last stopped take, including one stopped by `max_minutes`. It starts
    nothing.
+
+A recorder that is alive but does not answer within 15 seconds (a heavy game
+session can slow it) is never closed or replaced while a take was started:
+`start_recording` and `stop_recording` return `recorder_unresponsive` with the
+`take`, and `recording_status` returns `responsive: false`. Call again in a
+moment. Closing the recorder from its tray icon ends that take. A recorder
+that does not answer and has no take is closed and started again by
+`start_recording`.
 
 ## Take timeline
 

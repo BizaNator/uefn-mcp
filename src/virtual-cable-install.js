@@ -19,13 +19,29 @@ export const SETUP_EXE = 'VBCABLE_Setup_x64.exe';
 export const SETUP_ARGS = ['-i', '-h'];
 export const MAX_PACK_BYTES = 16 * 1024 * 1024;
 export const CABLE_CAPTURE = 'CABLE Output (VB-Audio Virtual Cable)';
+// The publisher on VB-Audio's code-signing certificate (driver pack 46, GlobalSign EV).
+// A validly signed installer from anyone else is not run.
+export const VENDOR_SIGNER_ORGS = ['BUREL VINCENT Entrepreneur individuel'];
 const CABLE_PLAYBACK = /\(VB-Audio Virtual Cable\)$/;
 const PACK_PATH = /^\/Download_CABLE\/VBCABLE_Driver_Pack\d{2,3}\.zip$/;
 
-export const INSTALL_DESCRIPTION = 'Local Windows playtest setup. When no VB-Audio Virtual Cable is present, download the vendor driver pack from download.vb-audio.com, check the installer signature, and run the vendor installer elevated (Windows shows one administrator prompt). Returns the cable device names, or reboot_required when Windows has not listed them yet. Does nothing when the cable is already there. Changes no default device, microphone, or game setting. dry_run returns the plan and downloads nothing.';
+export const INSTALL_DESCRIPTION = 'Local Windows playtest setup. When no VB-Audio Virtual Cable is present, download the vendor driver pack from download.vb-audio.com, check that the installer is signed by the VB-Audio publisher, and run the vendor installer elevated (Windows shows one administrator prompt). Returns the cable device names, or reboot_required when Windows has not listed them yet. Does nothing when the cable is already there. Changes no default device, microphone, or game setting. dry_run returns the plan and downloads nothing.';
 
 function fail(code, error, extra = {}) {
   return { ok: false, installed: false, code, error, ...extra };
+}
+
+/** The O= value of a certificate subject as Windows prints it ("CN=..., O=..., C=FR"). */
+export function subjectOrganization(subject) {
+  const m = /(?:^|,\s*)O=("(?:[^"]|"")*"|[^,]*)/.exec(String(subject || ''));
+  if (!m) return '';
+  const raw = m[1].trim();
+  return raw.startsWith('"') ? raw.slice(1, -1).replace(/""/g, '"') : raw;
+}
+
+export function isVendorSigner(subject, orgs = VENDOR_SIGNER_ORGS) {
+  const org = subjectOrganization(subject);
+  return Boolean(org) && orgs.includes(org);
 }
 
 /** Only the vendor download host and a driver pack path are accepted. */
@@ -154,6 +170,9 @@ export async function installVirtualAudioCable(args = {}, deps = {}) {
     catch (err) { return fail('signature_check_failed', `Could not read the installer signature: ${err?.message || err}`); }
     if (signature.status !== 'Valid') {
       return fail('signature_invalid', `The installer signature is ${signature.status || 'missing'}. Nothing was run.`, { signer: signature.subject });
+    }
+    if (!isVendorSigner(signature.subject, deps.vendorSigners)) {
+      return fail('signer_unexpected', 'The installer is signed, but not by VB-Audio\'s publisher. Nothing was run. Install VB-CABLE from https://vb-audio.com/Cable/ by hand if this is a new vendor certificate.', { signer: signature.subject });
     }
 
     let run;

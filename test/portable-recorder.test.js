@@ -679,6 +679,101 @@ test('a recorder that ignores a normal close is ended by its own process id only
   assert.deepEqual(kills, [[4242, false], [4242, true]]);
 });
 
+test('a recorder that is alive but slow to answer is never closed while a take runs', async (t) => {
+  const root = await folder(t);
+  const paths = recorderPaths({ UEFN_RECORDER_DIR: root });
+  await installed(paths);
+  const obs = fakeObs({ outputPath: join(root, 'takes', 'take.mkv') });
+  let answering = true;
+  const timeouts = [];
+  const { host, log, isRunning } = fakeHost(paths, obs, { host: {
+    async connect({ port, password, timeoutMs }) {
+      log.connects.push({ port, password });
+      timeouts.push(timeoutMs);
+      if (!isRunning() || !answering) throw Object.assign(new Error('timed out'), { code: 'connect_failed' });
+      return obs;
+    },
+  } });
+  const started = await startRecording({}, { paths, host });
+  assert.equal(started.ok, true);
+  answering = false;
+  timeouts.length = 0;
+  const stopped = await stopRecording({}, { paths, host });
+  assert.equal(stopped.code, 'recorder_unresponsive');
+  assert.equal(stopped.take.take_id, started.take_id);
+  // The first try, then a longer one because the process is still ours and alive.
+  assert.deepEqual(timeouts, [3000, 15_000]);
+  const again = await startRecording({}, { paths, host });
+  assert.equal(again.code, 'recorder_unresponsive');
+  const status = await recordingStatus({}, { paths, host });
+  assert.equal(status.running, true);
+  assert.equal(status.responsive, false);
+  assert.equal(status.take.take_id, started.take_id);
+  assert.deepEqual(log.kills, []);
+  assert.equal(log.spawns.length, 1);
+  answering = true;
+  const late = await stopRecording({ remux: false, keep_open: true }, { paths, host });
+  assert.equal(late.code, 'take_not_finalized', 'the take is still ours to stop once the recorder answers');
+});
+
+test('a recorder that does not answer and has no take is closed and started again', async (t) => {
+  const root = await folder(t);
+  const paths = recorderPaths({ UEFN_RECORDER_DIR: root });
+  await installed(paths);
+  const obs = fakeObs({});
+  let answering = false;
+  const { host, log, isRunning } = fakeHost(paths, obs, { running: true, host: {
+    async connect() {
+      if (!isRunning() || !answering) throw Object.assign(new Error('timed out'), { code: 'connect_failed' });
+      return obs;
+    },
+    async kill(pid, force) { log.kills.push([pid, force]); answering = true; },
+  } });
+  await mkdir(join(paths.config, 'plugin_config', 'obs-websocket'), { recursive: true });
+  await writeFile(join(paths.config, 'plugin_config', 'obs-websocket', 'config.json'), JSON.stringify({ server_password: 'old' }));
+  await writeFile(paths.state, JSON.stringify({ version: OBS_VERSION, pid: 4242, port: 45_000, take: null }));
+  const started = await startRecording({}, { paths, host });
+  assert.equal(started.ok, true, JSON.stringify(started));
+  assert.deepEqual(log.kills[0], [4242, false]);
+  assert.equal(log.spawns.length, 1);
+});
+
+test('a relative recorder folder is made absolute so the close check can match it', () => {
+  const paths = recorderPaths({ UEFN_RECORDER_DIR: 'rec-folder' });
+  assert.equal(paths.root, join(process.cwd(), 'rec-folder'));
+});
+
+test('max_minutes stops the take, and tries again when the recorder is busy at that moment', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const root = await folder(t);
+  const paths = recorderPaths({ UEFN_RECORDER_DIR: root });
+  await installed(paths);
+  const take = join(root, 'takes', 'take.mkv');
+  const obs = fakeObs({ outputPath: take });
+  let answering = true;
+  const { host, isRunning } = fakeHost(paths, obs, { host: {
+    async connect() {
+      if (!isRunning() || !answering) throw Object.assign(new Error('timed out'), { code: 'connect_failed' });
+      return obs;
+    },
+  } });
+  const deps = { paths, host, autoStopRetryMs: 30_000 };
+  assert.equal((await startRecording({ max_minutes: 1 }, deps)).ok, true);
+  await mkdir(dirname(take), { recursive: true });
+  await writeFile(take, 'mkv take');
+  const settle = async () => { for (let i = 0; i < 200; i++) await new Promise(r => setImmediate(r)); };
+  answering = false;
+  t.mock.timers.tick(60_000);
+  await settle();
+  assert.equal(obs.state.recording, true, 'the first stop found the recorder unresponsive');
+  answering = true;
+  t.mock.timers.tick(30_000);
+  await settle();
+  assert.equal(obs.state.recording, false, 'the retry stopped the take');
+  const status = await recordingStatus({}, deps);
+  assert.ok(status.last_take?.take_id);
+});
+
 test('a stop with nothing recording and a take with no file are both reported', async (t) => {
   const root = await folder(t);
   const paths = recorderPaths({ UEFN_RECORDER_DIR: root });

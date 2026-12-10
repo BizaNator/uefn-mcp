@@ -70,6 +70,25 @@ export function editorDescribeTool(tools) {
   return null;
 }
 
+/**
+ * Whether discovery can call this description tool with the arguments it sends.
+ * describe_toolset must take toolset_name and nothing else required, as before.
+ * describe_toolsets may leave its properties out, but must not require anything
+ * besides toolset_names and include_schemas. Discovery skips a tool that does not
+ * fit and lists the toolsets undescribed, as it did before unreal-mcp 6.
+ */
+export function describeToolFits(tool) {
+  const schema = tool?.inputSchema;
+  const props = schema?.properties;
+  const required = Array.isArray(schema?.required) ? schema.required : [];
+  if (tool?.name === 'describe_toolset') return Boolean(props?.toolset_name) && required.every(k => k === 'toolset_name');
+  if (tool?.name === 'describe_toolsets') {
+    const declared = props && typeof props === 'object' && Object.keys(props).length > 0;
+    return (!declared || Boolean(props.toolset_names)) && required.every(k => k === 'toolset_names' || k === 'include_schemas');
+  }
+  return false;
+}
+
 /** Tools of one toolset, read with whichever description tool the editor has. */
 export async function describeEditorToolset(request, describeTool, toolset) {
   if (describeTool === 'describe_toolsets') {
@@ -122,7 +141,7 @@ export async function discoverEditorCapabilities(
       }
       if (cursor) throw new Error('Editor catalog pagination exceeds limit');
       const list = tools.find(t => t.name === 'list_toolsets');
-      const describeTool = editorDescribeTool(tools);
+      const describeTool = ['describe_toolsets', 'describe_toolset'].find(name => describeToolFits(tools.find(t => t.name === name))) || null;
       let available = [];
       if (list) {
         if ((list.inputSchema?.required || []).length) throw new Error('Unsupported list_toolsets schema');

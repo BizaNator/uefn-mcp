@@ -10,7 +10,7 @@ import { createReadStream, createWriteStream } from 'node:fs';
 import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { homedir } from 'node:os';
-import { dirname, isAbsolute, join, win32 } from 'node:path';
+import { dirname, isAbsolute, join, resolve, win32 } from 'node:path';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { promisify } from 'node:util';
@@ -61,7 +61,10 @@ function fail(code, error, extra = {}) {
 
 /** Folders the recorder owns. Everything lives under one root. */
 export function recorderPaths(env = process.env, home = homedir()) {
-  const root = env.UEFN_RECORDER_DIR || join(env.LOCALAPPDATA || join(home, 'AppData', 'Local'), 'uefn-mcp', 'recorder');
+  const configured = env.UEFN_RECORDER_DIR;
+  // The close check compares absolute process paths, so a relative folder is made absolute here.
+  const root = configured ? (win32.isAbsolute(configured) || isAbsolute(configured) ? configured : resolve(configured))
+    : join(env.LOCALAPPDATA || join(home, 'AppData', 'Local'), 'uefn-mcp', 'recorder');
   const app = join(root, `obs-${OBS_VERSION}`);
   const bin = join(app, 'bin', '64bit');
   return {
@@ -533,7 +536,15 @@ async function controlSecret(paths) {
   return typeof config?.server_password === 'string' ? config.server_password : null;
 }
 
-/** Connect to the recorder this client started. Only that instance knows the password. */
+// How long a recorder that is still alive gets to answer before it counts as unresponsive.
+// A heavy game session can slow OBS past the first 3 seconds.
+const SLOW_ANSWER_MS = 15_000;
+
+/**
+ * Connect to the recorder this client started. Only that instance knows the password.
+ * null: it is not running. { unresponsive: true, state }: our own recorder is alive but
+ * did not answer, and it may be recording, so the caller must not close or replace it.
+ */
 async function connectRunning(paths, host, timeoutMs = 3000) {
   const state = await readJson(paths.state);
   const password = await controlSecret(paths);
@@ -541,9 +552,16 @@ async function connectRunning(paths, host, timeoutMs = 3000) {
   try { return { obs: await host.connect({ port: state.port, password, timeoutMs }), state }; }
   catch (err) {
     if (err?.code === 'websocket_unavailable') throw err;
-    return null;
+  }
+  if (!Number.isInteger(state.pid) || !samePath(await host.processPath(state.pid), paths.exe)) return null;
+  try { return { obs: await host.connect({ port: state.port, password, timeoutMs: SLOW_ANSWER_MS }), state }; }
+  catch (err) {
+    if (err?.code === 'websocket_unavailable') throw err;
+    return { unresponsive: true, state };
   }
 }
+
+const UNRESPONSIVE_NOTE = 'The private recorder is running but did not answer, and it may be recording. It was left running.';
 
 const samePath = (a, b) => String(a || '').replace(/\//g, '\\').toLowerCase() === String(b || '').replace(/\//g, '\\').toLowerCase();
 
@@ -739,6 +757,23 @@ export async function prepareTake(obs, take, host) {
 
 let takeBusy = false;
 let stopTimer = null;
+const AUTO_STOP_RETRY_MS = 30_000;
+
+/**
+ * Stop the take when max_minutes is reached. When another recorder call holds the
+ * recorder, or it is slow to answer, try again shortly instead of letting the take run on.
+ * A later start or stop clears this timer.
+ */
+function armAutoStop(ms, deps, retriesLeft = 20) {
+  clearTimeout(stopTimer);
+  stopTimer = setTimeout(async () => {
+    const result = await stopRecording({ keep_open: false }, deps).catch(() => null);
+    if (retriesLeft > 0 && ['recorder_busy', 'recorder_unresponsive'].includes(result?.code)) {
+      armAutoStop(deps.autoStopRetryMs ?? AUTO_STOP_RETRY_MS, deps, retriesLeft - 1);
+    }
+  }, ms);
+  stopTimer.unref?.();
+}
 
 const takeSchema = z.strictObject({
   source: z.enum(['fortnite', 'uefn']).default('fortnite'),
@@ -766,6 +801,13 @@ export async function startRecording(args = {}, deps = {}) {
   let obs;
   try {
     let link = await connectRunning(paths, host);
+    if (link?.unresponsive) {
+      if (link.state.take) {
+        return fail('recorder_unresponsive', `${UNRESPONSIVE_NOTE} A take was started and not stopped. Call recording_status or stop_recording in a moment. Closing the recorder from its tray icon ends that take.`, { take: link.state.take });
+      }
+      // No take was started, so nothing is lost: the stuck recorder is closed and started again.
+      link = null;
+    }
     if (!link) {
       link = await launchRecorder(paths, host, { takesDir, frame: input.frame, fps: input.fps, startTimeoutMs: deps.startTimeoutMs });
       if (!link) {
@@ -814,10 +856,8 @@ export async function startRecording(args = {}, deps = {}) {
       output_dir: takesDir, tracks: [...TRACK_NAMES], voice_device: prepared.voice_device, max_minutes: input.max_minutes,
     };
     await writeState(paths, { ...link.state, take });
-    clearTimeout(stopTimer);
     // Best effort: holds only while this client process is alive.
-    stopTimer = setTimeout(() => { stopRecording({ keep_open: false }, deps).catch(() => {}); }, input.max_minutes * 60_000);
-    stopTimer.unref?.();
+    armAutoStop(input.max_minutes * 60_000, deps);
     return {
       ok: true, recording: true, ...take, source_width: prepared.source_width, source_height: prepared.source_height,
       silenced_global_sources: prepared.silenced_global_sources,
@@ -852,6 +892,9 @@ export async function stopRecording(args = {}, deps = {}) {
   let obs;
   try {
     const link = await connectRunning(paths, host);
+    if (link?.unresponsive) {
+      return fail('recorder_unresponsive', `${UNRESPONSIVE_NOTE} The take was not stopped. Call stop_recording again in a moment.`, { take: link.state.take ?? null });
+    }
     if (!link) return fail('recorder_not_running', 'The private recorder is not running, so there is no take to stop.');
     obs = link.obs;
     clearTimeout(stopTimer);
@@ -953,6 +996,7 @@ export async function recordingStatus(_args = {}, deps = {}) {
   try { link = await connectRunning(paths, host); }
   catch (err) { return fail('node_too_old', err.message); }
   if (!link) return base;
+  if (link.unresponsive) return { ...base, running: true, responsive: false, take: link.state.take ?? null, note: UNRESPONSIVE_NOTE };
   try {
     const status = await link.obs.call('GetRecordStatus');
     const version = await link.obs.call('GetVersion');

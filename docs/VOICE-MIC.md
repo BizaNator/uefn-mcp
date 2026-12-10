@@ -58,8 +58,10 @@ Otherwise it:
    The pack is at most 16 MiB and must be a zip.
 2. Extracts it to a temporary folder and finds `VBCABLE_Setup_x64.exe`.
 3. Reads the installer's Authenticode signature. Anything other than `Valid`
-   returns `signature_invalid` and nothing is run. The signer is returned as
-   `signer`.
+   returns `signature_invalid` and nothing is run. A valid signature must also
+   name VB-Audio's publisher as the certificate's organization (`O=`), the one
+   on driver pack 46. Any other signer returns `signer_unexpected` and nothing
+   is run. The signer is returned as `signer`.
 4. Runs the installer elevated with `-i -h`. Windows shows one administrator
    prompt. Declining it returns `elevation_declined`. Windows can also show
    its own driver trust prompt on a first install.
