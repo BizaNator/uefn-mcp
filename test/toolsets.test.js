@@ -301,9 +301,9 @@ describe('VISL-450 MCP enable (SDK RegisteredTool)', () => {
     const { client: allClient, server: allServer } = await connectServer({ toolsets: 'all' });
     try {
       const names = (await allClient.listTools()).tools.map((t) => t.name);
-      // Local clip tools are catalogued on playtest but only registered in stdio.
+      // These playtest tools are only registered in stdio.
       for (const name of classifiedToolNames()) {
-        if (['check_clip', 'check_virtual_mic_loopback', 'record_playtest_clip', 'share_playtest_clip'].includes(name)) {
+        if (['check_clip', 'check_virtual_mic_loopback', 'link_editor_frame', 'record_playtest_clip', 'share_playtest_clip'].includes(name)) {
           assert.ok(!names.includes(name), `LAN/default all-mode must not list stdio-only ${name}`);
           continue;
         }
@@ -371,7 +371,7 @@ describe('VISL-450 MCP enable (SDK RegisteredTool)', () => {
     const lan = createUeFnMcpServer();
     const missing = enableToolsetOnServer(lan, 'playtest');
     assert.equal(missing.ok, true);
-    assert.deepEqual(missing.missing, ['record_playtest_clip', 'share_playtest_clip', 'check_clip', 'check_virtual_mic_loopback']);
+    assert.deepEqual(missing.missing, ['link_editor_frame', 'record_playtest_clip', 'share_playtest_clip', 'check_clip', 'check_virtual_mic_loopback']);
     assert.ok(!missing.newly_enabled.includes('check_clip'));
     assert.equal(lan._registeredTools.check_clip, undefined);
   });

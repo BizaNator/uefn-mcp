@@ -1,6 +1,7 @@
 import { homedir, tmpdir } from 'os';
 import { join } from 'path';
 import { readdirSync, statSync } from 'fs';
+import { resolveProjectLayout } from './project-layout.js';
 
 const L = (...p) => join(homedir(), 'AppData', 'Local', ...p);
 // Log roots are configurable so uefn-mcp can run on any UEFN machine (e.g. the
@@ -37,6 +38,7 @@ export const LOG_STALE_AFTER_MS = 30 * 60 * 1000;
 export const CLOUD_SERVER_LOG_NOTE =
   'UEFN Launch Session dedicated server runs in Epic cloud (ConnectToBeacon to 18.x). Those logs never land on this machine. Server-side Verse Print() is supposed to relay into the UEFN editor log as LogVerse. A local FortniteServer*.log only exists for a listen-server / local DS.';
 
+export const PROJECT_LAYOUT = resolveProjectLayout();
 export const CONFIG = {
   // Verse source root: error paths that begin with this prefix are shortened to
   // relative paths in the `file` field. Override for non-default UEFN projects.
@@ -45,12 +47,12 @@ export const CONFIG = {
   // machine. UEFN_PROJECT_ROOT defaults to .../Content/Verse — this product’s
   // Verse-source convention, not an Epic-required layout. Do not treat it as
   // the island or the import root.
-  projectRoot: process.env.UEFN_PROJECT_ROOT || '',
+  projectRoot: PROJECT_LAYOUT.verseRoot || '',
 
-  // Epic-enforced authored / import root: <island>/Content.
+  // Resolved authored / import root: standard or project-owned plugin Content.
   // Imports outside Content can show in the editor but fail validation.
   // Assets/props/UMG belong under Content, not under Content/Verse.
-  contentRoot: process.env.UEFN_CONTENT_ROOT || '',
+  contentRoot: PROJECT_LAYOUT.contentRoot || '',
 
   watchTimeout: 120_000,
   maxScanLines: 50_000,

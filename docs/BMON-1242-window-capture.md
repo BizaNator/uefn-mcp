@@ -117,8 +117,11 @@ recapture and refuse every `window_input` action with `console_capture_only`.
 Console controller support requires the separate reviewed BMON-1311 and
 BMON-1313 contracts.
 
-Verification here uses synthetic windows and controller doubles. Native
-validation requires source review and a named custody handoff.
+Rinellasky's Dragoncrew used the windowed Windows Xbox app and controller in
+production through a shared `ApplicationFrameWindow`. This bridge requires an
+eligible native Xbox app window and refuses that shared frame. The new bridge
+path is verified with synthetic windows and controller doubles. A native check
+of this path requires source review and a named custody handoff.
 
 References: [Windows window cloaking](https://learn.microsoft.com/en-us/windows/win32/api/dwmapi/ne-dwmapi-dwmwindowattribute),
 [installed package identity](https://learn.microsoft.com/en-us/windows/win32/api/appmodel/nf-appmodel-getpackagefamilyname),
