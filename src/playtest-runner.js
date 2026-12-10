@@ -191,8 +191,18 @@ function queueEvent(r, event, local_artifact) {
   r.eventBytes += bytes; r.events.push(bounded);
 }
 
-// Local judge mode keeps media on this machine: frames, logs, receipts and
-// attachments are written under <run dir>/local-media and never uploaded.
+// Local judge mode keeps media on this machine: logs, receipts, attachments and
+// judged inference images are written under <run dir>/local-media and never uploaded.
+// The run's selected screenshots (start/transition/final/error frames) are the one
+// exception: they go to the run's private evidence unless the operator opts out
+// with UEFN_PLAYTEST_LOCAL_MEDIA_ONLY=1 (VISL-560; delivery is independent of the judge).
+export function localMediaOnly(env = process.env) {
+  const raw = String(env.UEFN_PLAYTEST_LOCAL_MEDIA_ONLY ?? '').trim().toLowerCase();
+  if (raw === '' || raw === '0' || raw === 'false') return false;
+  if (raw === '1' || raw === 'true') return true;
+  throw new Error('invalid_UEFN_PLAYTEST_LOCAL_MEDIA_ONLY: 1 or 0');
+}
+
 async function retainLocally(r, value) {
   if (r.evidence.length >= 40 || r.evidenceBytes + value.bytes.length > 112 * 1024 * 1024) throw new Error('local_evidence_budget_reached');
   r.evidenceBytes += value.bytes.length;
@@ -205,8 +215,8 @@ async function retainLocally(r, value) {
   return { evidence: item };
 }
 
-async function upload(r, scope, value) {
-  if (r.mediaLocal) return retainLocally(r, value);
+async function upload(r, scope, value, { screenshot = false } = {}) {
+  if (r.mediaLocal && !(screenshot && r.screenshotsHosted)) return retainLocally(r, value);
   return mutate(r, async () => {
     const text = value.contentType?.startsWith('text/') || value.contentType === 'application/json';
     const estimated = 1200 + (text ? jsonBytes(value.bytes.toString('utf8').slice(0, 12000)) : 0);
@@ -267,7 +277,7 @@ async function saveFrame(r, frame, label) {
   await writeFile(join(r.dir, filename), frame.image);
   const eligible = r.rememberEditorFrame && r.verifiedEditorFrame === frame;
   const captured_at = eligible ? new Date(frame.out.captured_at).toISOString() : frame.out.captured_at;
-  const receipt = await upload(r, { captured_at }, { bytes: frame.image, filename, kind: 'screenshot', contentType: frame.mimeType });
+  const receipt = await upload(r, { captured_at }, { bytes: frame.image, filename, kind: 'screenshot', contentType: frame.mimeType }, { screenshot: true });
   if (eligible) r.rememberEditorFrame({ frame, evidence: receipt.evidence, scope: r.scope, run_id: r.run_id, client_id: r.client_id, captured_at });
   return receipt;
 }
@@ -313,6 +323,7 @@ export async function runPlaytest(args, deps = {}) {
 async function startPlaytest(args, deps) {
   if (!args?.project_id) throw new Error('project_id_required');
   const versionReceipt = privateVersionReceipt(args);
+  const mediaOnlyLocal = localMediaOnly(deps.env || process.env);
   // Judge selection is client configuration only (UEFN_PLAYTEST_JUDGE); no tool argument selects it.
   const judgeKind = judgeMode(deps.env || process.env);
   // Local + control is allowed only for the operator's opt-in control benchmark; the pin and the
@@ -363,7 +374,7 @@ async function startPlaytest(args, deps) {
   if (limits.max_steps > 500) throw new Error('hosted_limit_max_steps_500');
   if (scenario && jsonBytes(scenario) > 16000) throw new Error('scenario_definition_exceeds_16k');
   if (args.attachments !== undefined && (!Array.isArray(args.attachments) || args.attachments.length > 16 || args.attachments.some(a => !a || Object.keys(a).some(k => !['path', 'kind'].includes(k)) || typeof a.path !== 'string' || a.path.length > 4096 || (a.kind !== undefined && (typeof a.kind !== 'string' || a.kind.length > 64))))) throw new Error('invalid_playtest_attachments');
-  const metadata = redactEvidence({ ...args.metadata, scenario_definition: scenario, mode, source, judge: judgeKind, ...(fallbackConfig ? { judge_fallback: fallback ? { enabled: true, to: 'local', slow_ms: fallback.slow_ms } : { enabled: false, reason: fallbackOff } } : {}), ...(judgeKind === 'local' ? { media: 'retained_locally', judge_calibrated: false, judge_advisory: !benchmark, ...(benchmark ? { benchmark: true } : {}), checks_unsupported: Array.isArray(args.checks) ? args.checks.filter(c => typeof c === 'string') : [] } : {}), island_code: args.code, private_version_receipt: versionReceipt, hostname: hostname(), agent: args.agent || process.env.BRAINMON_AGENT_NAME || process.env.AGENT_NAME || null, client_version: '1.0.0' });
+  const metadata = redactEvidence({ ...args.metadata, scenario_definition: scenario, mode, source, judge: judgeKind, ...(fallbackConfig ? { judge_fallback: fallback ? { enabled: true, to: 'local', slow_ms: fallback.slow_ms } : { enabled: false, reason: fallbackOff } } : {}), ...(judgeKind === 'local' ? { media: 'retained_locally', screenshots: mediaOnlyLocal ? 'local' : 'run_evidence', judge_calibrated: false, judge_advisory: !benchmark, ...(benchmark ? { benchmark: true } : {}), checks_unsupported: Array.isArray(args.checks) ? args.checks.filter(c => typeof c === 'string') : [] } : {}), island_code: args.code, private_version_receipt: versionReceipt, hostname: hostname(), agent: args.agent || process.env.BRAINMON_AGENT_NAME || process.env.AGENT_NAME || null, client_version: '1.0.0' });
   if (jsonBytes(metadata) > 24000) throw new Error('playtest_metadata_exceeds_24k');
   if ([...runs.values()].some(r => r.state === 'running' && r.mode === 'control' && mode === 'control')) throw new Error('local_input_runner_already_active');
   const bridge = deps.bridge || callBridge;
@@ -405,7 +416,7 @@ async function startPlaytest(args, deps) {
   if (created.replayed || remote.lifecycle !== 'queued') return { ...remote, local_execution: 'not_replayed' };
   const dir = join(base(), id), prior = await claimExecution(dir, scope);
   if (prior) return { run_id: id, ...prior, local_execution: 'not_replayed' };
-  const r = { run_id: id, client_id, scope, hosted, judge, mediaLocal: judge.kind === 'local', benchmark, ...ageLimits, windowPin: pin, fallback, judgeSwitches: [], slowLatencies: [], stepTimings: [], owner: owner(), dir, state: 'running', mode, source, scenarioState: scenario?.initial, outcome: null, steps: 0, inputs: 0, revision: remote.revision ?? 0, started_at: new Date().toISOString(), evidence: [], timings: [], stop: false, dashboard_url: remote.dashboard_url || created.dashboard_url,
+  const r = { run_id: id, client_id, scope, hosted, judge, mediaLocal: judge.kind === 'local', screenshotsHosted: !mediaOnlyLocal && Boolean(scope.project_id), benchmark, ...ageLimits, windowPin: pin, fallback, judgeSwitches: [], slowLatencies: [], stepTimings: [], owner: owner(), dir, state: 'running', mode, source, scenarioState: scenario?.initial, outcome: null, steps: 0, inputs: 0, revision: remote.revision ?? 0, started_at: new Date().toISOString(), evidence: [], timings: [], stop: false, dashboard_url: remote.dashboard_url || created.dashboard_url,
     mutations: Promise.resolve(), logStart, events: [], eventBytes: 0, omittedEvents: 0, omittedFrames: 0, savedFrames: new WeakSet(), savedFrameCount: 0, evidenceBytes: 0, evidenceMetadataBytes: 0, evidenceWarnings: [] };
   if (deps.editorBinding && source === 'uefn' && mode === 'observe') r.rememberEditorFrame = deps.rememberEditorFrame;
   runs.set(id, r); await persist(r);
