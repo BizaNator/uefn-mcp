@@ -197,7 +197,7 @@ export function runEditorPython(code, {
       if (settling) return;
       finish(
         reject,
-        new Error(`Cannot reach editor relay ${host}:${port} — is the relay armed (uefn_pyrelay.py) and UEFN open? (${e.code || e.message})`)
+        new Error(`Cannot reach editor relay ${host}:${port} — is the relay armed (uefn_pyrelay.py) and UEFN open? If UEFN is open: UEFN 44.00 turned project Python off by default, so check the editor log for \`Python disabled via CVar\`, then enable it (client\\setup.ps1 sets pythonExperimental.bEnablePythonForProject; client\\doctor.ps1 checks it; Epic MCP IsPythonReadyForMainProject / EnablePythonForMainProject; or Project Settings > Python) and reload the project. (${e.code || e.message})`)
       );
     });
   });
