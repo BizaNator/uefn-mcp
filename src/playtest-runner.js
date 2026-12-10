@@ -17,6 +17,7 @@ import { builtInScenario } from './playtest-scenarios.js';
 import { startLogCollection, collectPlaytestEvidence } from './playtest-evidence.js';
 import { PLAYTEST_LOG_SOURCES } from './config.js';
 import { assertBoundCapture, assertRunProject, projectCaptureWindow, refusal } from './editor-instance-binding.js';
+import { normalizeGuid } from './project-identity.js';
 
 const runs = new Map();
 let startingControl = false;
@@ -158,7 +159,7 @@ function assertMatchingInputCapture(judged, refreshed, window) {
 const safeId = id => { if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(id)) throw new Error('invalid_run_id'); return id; };
 const jsonBytes = value => Buffer.byteLength(JSON.stringify(value));
 const errorText = error => String(redactEvidence(error?.message || error)).slice(0, 1000);
-const snapshot = r => redactEvidence({ ...(r.checksUnsupported ? { checks_unsupported: r.checksUnsupported } : {}), ...(r.evidenceBudgetInitial ? { evidence_budget: { initial: r.evidenceBudgetInitial, reserved: r.evidenceReserve, hosted_uploads: r.hostedUploads || 0, frames_skipped: r.framesSkippedForBudget || 0, ...(r.evidenceBudgetExhausted ? { exhausted: r.evidenceBudgetExhausted, ...(r.evidenceBudgetLimit ? { limit: r.evidenceBudgetLimit } : {}) } : {}) } } : {}), run_id: r.run_id, client_id: r.client_id, state: r.state, outcome: r.outcome, scenario_state: r.scenarioState, steps: r.steps, inputs: r.inputs, started_at: r.started_at, ended_at: r.ended_at, reason: r.reason, revision: r.revision, evidence: r.evidence, evidence_manifest: r.evidenceManifest, evidence_warnings: r.evidenceWarnings, omitted_hosted_events: r.omittedEvents, timings: r.timings, report: r.report, sync_error: r.syncError, dashboard_url: r.dashboard_url });
+const snapshot = r => redactEvidence({ ...(r.checksUnsupported ? { checks_unsupported: r.checksUnsupported } : {}), ...(r.identity ? { project_scope: r.identity } : {}), ...(r.evidenceBudgetInitial ? { evidence_budget: { initial: r.evidenceBudgetInitial, reserved: r.evidenceReserve, hosted_uploads: r.hostedUploads || 0, frames_skipped: r.framesSkippedForBudget || 0, ...(r.evidenceBudgetExhausted ? { exhausted: r.evidenceBudgetExhausted, ...(r.evidenceBudgetLimit ? { limit: r.evidenceBudgetLimit } : {}) } : {}) } } : {}), run_id: r.run_id, client_id: r.client_id, state: r.state, outcome: r.outcome, scenario_state: r.scenarioState, steps: r.steps, inputs: r.inputs, started_at: r.started_at, ended_at: r.ended_at, reason: r.reason, revision: r.revision, evidence: r.evidence, evidence_manifest: r.evidenceManifest, evidence_warnings: r.evidenceWarnings, omitted_hosted_events: r.omittedEvents, timings: r.timings, report: r.report, sync_error: r.syncError, dashboard_url: r.dashboard_url });
 
 const sha256 = z.string().regex(/^[a-f0-9]{64}$/);
 export const privateVersionReceiptSchema = z.strictObject({
@@ -185,6 +186,49 @@ function privateVersionReceipt(args) {
 function acceptRevision(r, receipt) {
   const revision = (receipt?.run || receipt)?.revision;
   if (Number.isInteger(revision)) r.revision = Math.max(r.revision, revision);
+  assertPinnedIdentity(r, receipt);
+}
+
+// VISL-568 run scope. playtest_run_create is called twice: first with resolve_scope: true (creates
+// nothing; returns project_scope {org_id, project_id, display_name}), then with exactly that frozen
+// pair. The pair is used for every later run/evidence call and retry; a response naming another pair
+// stops the run. The Worker resolves (live canonical identity, normalized GUID alias, registered legacy
+// row); the client never picks by display name. A Worker that does not advertise resolve_scope in
+// playtest_run_create's tools/list input schema may strip it and create at once, so the client fails
+// closed: no resolve, no create.
+const SCOPE_ERROR_CODES = new Set(['bad_request', 'forbidden', 'not_found', 'conflict']);
+function scopeRequest(args) {
+  const project_id = String(args.project_id).trim();
+  const guid = normalizeGuid(project_id);
+  return { project_id, ...(args.org_id ? { org_id: String(args.org_id).trim() } : {}), ...(guid ? { uefn_project_id: guid } : {}) };
+}
+function projectScope(value) {
+  const c = value?.project_scope;
+  if (!c || typeof c.org_id !== 'string' || !c.org_id || typeof c.project_id !== 'string' || !c.project_id) return null;
+  return { org_id: c.org_id, project_id: c.project_id, ...(typeof c.display_name === 'string' ? { display_name: c.display_name.slice(0, 200) } : {}) };
+}
+function assertPinnedIdentity(r, receipt) {
+  if (!r?.identity) return;
+  for (const c of [receipt?.project_scope, receipt?.run, receipt?.evidence, receipt]) {
+    if (!c || typeof c !== 'object') continue;
+    if ((typeof c.project_id === 'string' && c.project_id !== r.identity.project_id) || (typeof c.org_id === 'string' && c.org_id !== r.identity.org_id)) {
+      r.stop = true;
+      throw new Error('run_identity_mismatch');
+    }
+  }
+}
+// 400/403/404/409 from scope resolution or create: a tool error naming the code (and candidates, if any).
+function scopeError(error) {
+  const hosted = error?.hosted;
+  const code = typeof hosted?.code === 'string' ? hosted.code : typeof hosted?.error === 'string' ? hosted.error : '';
+  if (!SCOPE_ERROR_CODES.has(code) && ![400, 403, 404, 409].includes(hosted?.status)) return null;
+  const candidates = (Array.isArray(hosted?.candidates) ? hosted.candidates : []).slice(0, 10)
+    .filter(c => c && typeof c.project_id === 'string')
+    .map(c => `${String(c.display_name || 'unnamed').slice(0, 80)} (project_id ${c.project_id.slice(0, 64)}${typeof c.org_id === 'string' ? `, org_id ${c.org_id.slice(0, 64)}` : ''})`);
+  const hint = { bad_request: 'pass project_id (and org_id when known)', forbidden: 'not a member of that Studio/project, or the selection does not match', not_found: 'no such project; pass the canonical project_id or the native UEFN GUID', conflict: 'ambiguous; pass org_id and the exact project_id' }[code] || 'pass org_id and the exact project_id';
+  // The Worker's own actionable message (redacted, bounded) is shown when present.
+  const detail = typeof hosted?.message === 'string' && hosted.message.trim() ? hosted.message.replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, 300) : hint;
+  return Object.assign(new Error(`playtest_project_scope_unresolved: ${code || hosted?.status || 'error'}; ${detail}${candidates.length ? `; candidates: ${candidates.join('; ')}` : ''}`), { candidates: hosted?.candidates || [] });
 }
 
 async function hostedStopRequested(r) {
@@ -489,22 +533,40 @@ async function startPlaytest(args, deps) {
   const hosted = deps.hosted || new PlaytestHostedClient();
   const judge = playtestJudge(hosted, deps);
   const client_id = args.client_id || `uefn-mcp-${hostname()}`;
-  const scope = { project_id: args.project_id, ...(args.org_id ? { org_id: args.org_id } : {}) };
+  let scope = { project_id: args.project_id, ...(args.org_id ? { org_id: args.org_id } : {}) };
   const request_id = args.request_id || randomUUID();
   const starts = await witnessStart(scenario);
   const logStart = await startLogCollection(args.collect_logs !== false, deps.evidence);
   const scenarioLabel = scenario?.name || 'Observe';
   if (typeof scenarioLabel !== 'string' || scenarioLabel.length < 1 || scenarioLabel.length > 200) throw new Error('playtest_scenario_name_exceeds_200');
-  const created = await hosted.call('playtest_run_create', { ...scope, client_id, request_id, scenario: scenarioLabel, limits: { max_steps: limits.max_steps, max_duration_ms: limits.max_seconds * 1000 }, metadata });
+  const createArgs = { client_id, request_id, scenario: scenarioLabel, limits: { max_steps: limits.max_steps, max_duration_ms: limits.max_seconds * 1000 }, metadata };
+  let created, identity = null;
+  try {
+    // Editor-relay runs are already bound to a verified project; they create directly.
+    if (!deps.editorBinding) {
+      const schema = await (hosted.toolInputSchema ? hosted.toolInputSchema('playtest_run_create') : null);
+      if (!schema?.properties || !Object.hasOwn(schema.properties, 'resolve_scope')) {
+        throw new Error('playtest_project_scope_unsupported: hosted playtest service does not support project scope resolution yet');
+      }
+      const resolved = await hosted.call('playtest_run_create', { ...scopeRequest(args), resolve_scope: true, ...createArgs });
+      identity = projectScope(resolved);
+      if (!identity || resolved.run || resolved.run_id) throw new Error('playtest_project_scope_unresolved: no project_scope returned');
+      scope = { org_id: identity.org_id, project_id: identity.project_id };   // frozen
+    }
+    created = await hosted.call('playtest_run_create', { ...scope, ...createArgs });
+    const echoed = projectScope(created);
+    if (identity && (!echoed || echoed.org_id !== identity.org_id || echoed.project_id !== identity.project_id)) throw new Error('playtest_run_scope_remapped');
+  } catch (error) { throw scopeError(error) || error; }
   const remote = created.run || created;
   const id = safeId(remote.run_id || remote.id);
   if (runs.has(id)) { const existing = runs.get(id); if (existing.owner !== owner()) throw new Error('run_caller_mismatch'); return snapshot(existing); }
   if (created.replayed || remote.lifecycle !== 'queued') return { ...remote, local_execution: 'not_replayed' };
   const dir = join(base(), id), prior = await claimExecution(dir, scope);
   if (prior) return { run_id: id, ...prior, local_execution: 'not_replayed' };
-  const r = { run_id: id, client_id, scope, hosted, judge, holdMax, inputCancel, pttKey, evidenceReserve: await evidenceReserve(args, scenario), mediaLocal: judge.kind === 'local', screenshotsHosted: !mediaOnlyLocal && Boolean(scope.project_id), inputMaxAge, owner: owner(), dir, state: 'running', mode, source, scenarioState: scenario?.initial, outcome: null, steps: 0, inputs: 0, revision: remote.revision ?? 0, started_at: new Date().toISOString(), evidence: [], timings: [], stop: false, dashboard_url: remote.dashboard_url || created.dashboard_url,
+  const r = { run_id: id, client_id, scope, identity, hosted, judge, holdMax, inputCancel, pttKey, evidenceReserve: await evidenceReserve(args, scenario), mediaLocal: judge.kind === 'local', screenshotsHosted: !mediaOnlyLocal && Boolean(scope.project_id), inputMaxAge, owner: owner(), dir, state: 'running', mode, source, scenarioState: scenario?.initial, outcome: null, steps: 0, inputs: 0, revision: remote.revision ?? 0, started_at: new Date().toISOString(), evidence: [], timings: [], stop: false, dashboard_url: remote.dashboard_url || created.dashboard_url,
     mutations: Promise.resolve(), logStart, events: [], eventBytes: 0, omittedEvents: 0, omittedFrames: 0, savedFrames: new WeakSet(), savedFrameCount: 0, evidenceBytes: 0, evidenceMetadataBytes: 0, evidenceWarnings: [] };
   if (deps.editorBinding && source === 'uefn' && mode === 'observe') r.rememberEditorFrame = deps.rememberEditorFrame;
+  noteEvidenceBudget(r, created);   // returned beside the run by VISL-553/568 Workers
   runs.set(id, r); await persist(r);
   r.task = execute(r, args, scenario, limits, starts, { ...deps, bridge })
     .then(() => finish(r, args, deps), error => finish(r, args, deps, error))

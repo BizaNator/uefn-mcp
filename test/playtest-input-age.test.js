@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { runPlaytest, playtestStatus, inputMaxAgeSetting, effectiveInputMaxAge } from '../src/playtest-runner.js';
+import { withProjectScope } from './fixtures/hosted-scope.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const HARNESS = join(ROOT, 'test', 'fixtures', 'real_bridge_input.py');
@@ -68,7 +69,7 @@ function harness(t, { env = {}, judgeMs = 10_000, bridgeDir, live = {}, foregrou
     events.push(...out.events);
     return out.result;
   };
-  return { id, calls, requests, events, captures, issued, deps: { env, hosted, evidence: { resolve: () => null }, capture, bridge } };
+  return { id, calls, requests, events, captures, issued, deps: { env, hosted: withProjectScope(hosted), evidence: { resolve: () => null }, capture, bridge } };
 }
 async function done(run_id) {
   for (let i = 0; i < 800; i++) { const s = await playtestStatus({ run_id }); if (s.state !== 'running') return s; await new Promise(r => setTimeout(r, 5)); }

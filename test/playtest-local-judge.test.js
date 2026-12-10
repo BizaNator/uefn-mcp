@@ -9,6 +9,7 @@ import { z } from 'zod';
 import { LocalVisualJudge, refuseBackendListing, validateAnswer, parseJudgeJson, localJudgeConfig, playtestJudge, judgeMode } from '../src/playtest-local-judge.js';
 import { reviewScene, runPlaytest, playtestStatus } from '../src/playtest-runner.js';
 import { registerPlaytestClientTools } from '../src/playtest-tools.js';
+import { withProjectScope } from './fixtures/hosted-scope.js';
 
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAARgAAAEYAQAAAACv9dQhAAAATklEQVR42u3ZoQ3AMAADwU8X6f47RkpJigqKI52pD5l6rH5zxTAMwzAMwzBMVWtnfpr7rWzIMAzDMAzDMAzDMMzpZvgQGYZhGIZhGKaqB4heFTaRz7VhAAAAAElFTkSuQmCC', 'base64');
 const frame = () => ({ image: png, mimeType: 'image/png', out: { ok: true, source: 'fortnite', captured_at: new Date().toISOString(), width: 280, height: 280, sha256: createHash('sha256').update(png).digest('hex'), shot: `shot-${randomUUID()}`, window: { hwnd: '42', pid: 99, process_started: 'fixture-start' } } });
@@ -244,7 +245,7 @@ function harness(answerFor, env = LOCAL_ENV) {
   let terminal = false;
   const judged = [];
   const localJudge = { assertLocalModel: async () => {}, review: async payload => { judged.push(payload); return answerFor(payload, judged.length); } };
-  const deps = { env, hosted, localJudge, evidence: { resolve: () => null }, capture: async () => frame(), bridge: async () => { throw new Error('no input in local mode'); } };
+  const deps = { env, hosted: withProjectScope(hosted), localJudge, evidence: { resolve: () => null }, capture: async () => frame(), bridge: async () => { throw new Error('no input in local mode'); } };
   return { id, calls, uploads, order, judged, deps };
 }
 async function completed(run_id) {
@@ -364,7 +365,7 @@ test('hosted: scenario runs still send an empty checks list (unchanged)', async 
     if (name === 'visual_review') return { status: 'reviewed', model: 'jev-1.14.0', observations: [], answers: Object.fromEntries(Object.entries(args.questions).map(([q, v]) => [q, v.type === 'box' ? { type: 'box', box: null } : { type: 'noul', noul: 0.01 }])) };
     return { status: 'ok' };
   }, upload: async () => ({ revision: ++revision, evidence: { id: 'e' } }) };
-  const started = await runPlaytest({ project_id: 'p', scenario: SCENARIO, checks: ['layout'], limits: { max_steps: 1, max_seconds: 5, settle_ms: 0 }, report: false }, { env: {}, hosted, evidence: { resolve: () => null }, capture: async () => frame() });
+  const started = await runPlaytest({ project_id: 'p', scenario: SCENARIO, checks: ['layout'], limits: { max_steps: 1, max_seconds: 5, settle_ms: 0 }, report: false }, { env: {}, hosted: withProjectScope(hosted), evidence: { resolve: () => null }, capture: async () => frame() });
   await completed(started.run_id);
   const review = calls.find(c => c.name === 'visual_review');
   assert.deepEqual(review.args.checks, []);
@@ -396,7 +397,7 @@ function countingDeps(envVars) {
     if (name === 'visual_review') throw new Error('hosted visual_review must not be called');
     return {};
   }, upload: async () => { throw new Error('no uploads in local-only mode'); } };
-  return { counts, deps: { env: { UEFN_PLAYTEST_JUDGE: 'local', UEFN_PLAYTEST_LOCAL_MEDIA_ONLY: '1', ...envVars }, hosted, evidence: { resolve: () => null }, capture: async () => { counts.capture++; return frame(); } } };
+  return { counts, deps: { env: { UEFN_PLAYTEST_JUDGE: 'local', UEFN_PLAYTEST_LOCAL_MEDIA_ONLY: '1', ...envVars }, hosted: withProjectScope(hosted), evidence: { resolve: () => null }, capture: async () => { counts.capture++; return frame(); } } };
 }
 const PIN_ARGS = { project_id: 'p', scenario: PIN_SCENARIO, mode: 'observe', limits: { max_steps: 1, max_seconds: 10, settle_ms: 0 }, report: false };
 
