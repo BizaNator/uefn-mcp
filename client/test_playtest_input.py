@@ -71,8 +71,41 @@ class ScopedInput(unittest.TestCase):
                 if change == 'focus': self.foreground = '999'
                 if change == 'rect': self.identity['rect'][0] = -99
                 if change == 'generation': self.identity['process_started'] = '124'
-                out = self.call({'type': 'key', 'key': 'w'})
+                # The age check is opt-in: an explicit limit still refuses stale input.
+                out = self.call({'type': 'key', 'key': 'w'}, **({'max_age_ms': 3000} if change == 'age' else {}))
                 self.assertFalse(out['ok'], out); self.assertEqual(self.events, [])
+
+    def test_unset_max_age_accepts_a_frame_older_than_three_seconds(self):
+        self.clock = 70.0  # 60 s after capture
+        out = self.call({'type': 'key', 'key': 'w'})
+        self.assertTrue(out['ok'], out)
+        self.assertEqual(self.events, [('key', 87, False), ('key', 87, True)])
+
+    def test_explicit_max_age_is_enforced_at_any_value(self):
+        self.clock = 20.0
+        out = self.call({'type': 'key', 'key': 'w'}, max_age_ms=9999)
+        self.assertEqual(out.get('error'), 'shot_stale'); self.assertEqual(self.events, [])
+        bridge._SCOPED_SHOT_INPUT['fixture'] = dict(captured_monotonic=10.0, width=400, height=300, target='fortnite')
+        self.assertTrue(self.call({'type': 'key', 'key': 'w'}, max_age_ms=60000)['ok'])
+
+    def test_invalid_max_age_refuses(self):
+        for bad in (0, -1, 1.5, '3000', True, 2**31):
+            self.assertEqual(self.call({'type': 'key', 'key': 'w'}, max_age_ms=bad).get('error'), 'invalid_capture_age', bad)
+        self.assertEqual(self.events, [])
+
+    def test_limit_off_still_refuses_focus_identity_and_executable_changes(self):
+        for change in ('focus', 'generation', 'pid', 'executable'):
+            with self.subTest(change=change):
+                saved, self.foreground = copy.deepcopy(self.identity), '101'
+                if change == 'focus': self.foreground = '999'
+                if change == 'generation': self.identity['process_started'] = '124'
+                if change == 'pid': self.identity['pid'] = 43
+                if change == 'executable': self.identity['executable'] = 'notepad.exe'
+                self.clock = 70.0
+                out = self.call({'type': 'key', 'key': 'w'})
+                self.identity = saved
+                self.assertFalse(out['ok'], out); self.assertEqual(self.events, [])
+                self.assertIn(out['error'], ('window_focus_changed', 'window_identity_changed'))
 
     def test_hold_releases_key_when_owner_changes_focus(self):
         def interrupt(seconds):
@@ -146,9 +179,43 @@ class ScopedInput(unittest.TestCase):
                 self.events.append('remove')
 
         with patch.object(gamepad, 'x360_target', target), patch.object(bridge, '_gamepad_worker', bridge._dispatch_gamepad):
-            out = self.call({'type': 'gamepad', 'state': {'buttons': ['a']}, 'ms': 100})
+            out = self.call({'type': 'gamepad', 'state': {'buttons': ['a']}, 'ms': 100}, max_age_ms=3000)
         self.assertEqual(out.get('error'), 'shot_stale')
         self.assertEqual(self.events, ['attach', 'remove'])
+
+    def test_gamepad_worker_age_check_is_optional(self):
+        @contextmanager
+        def target():
+            self.clock += 4
+            self.events.append('attach')
+            try:
+                yield lambda report: self.events.append(report.buttons)
+            finally:
+                self.events.append('remove')
+
+        sent = []
+
+        def worker(req):
+            sent.append(dict(req))
+            return bridge._dispatch_gamepad(req)
+
+        with patch.object(gamepad, 'x360_target', target), patch.object(bridge, '_gamepad_worker', worker):
+            out = self.call({'type': 'gamepad', 'state': {'buttons': ['a']}, 'ms': 100})
+        self.assertTrue(out['ok'], out)
+        self.assertNotIn('max_age_ms', sent[0])
+        self.assertEqual(self.events, ['attach', 0x1000, 0, 'remove'])
+        # The worker validates its own request: extra keys and malformed limits still refuse.
+        base = dict(window=self.identity, captured=10.0, state={'buttons': ['a']}, ms=100)
+        for bad in (dict(base, max_age_ms=0), dict(base, max_age_ms='3000'), dict(base, other=1)):
+            with self.assertRaisesRegex(ValueError, 'invalid_gamepad_request'):
+                bridge._dispatch_gamepad(bad)
+
+    def test_gamepad_worker_limit_off_still_checks_window(self):
+        self.foreground = '999'
+        base = dict(window=self.identity, captured=10.0, state={'buttons': ['a']}, ms=100)
+        with patch.object(gamepad, 'x360_target', lambda: self.fail('must not attach')):
+            with self.assertRaisesRegex(ValueError, 'window_focus_changed'):
+                bridge._dispatch_gamepad(base)
 
     def test_gamepad_update_error_attempts_neutral_before_detach(self):
         @contextmanager

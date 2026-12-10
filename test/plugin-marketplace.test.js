@@ -16,6 +16,8 @@ export const COPIED_SKILLS = [
   'uefn-tool-contracts/SKILL.md',
   'verse-change-workflow/SKILL.md',
   'uefn-welcome/SKILL.md',
+  'uefn-production-workflow/SKILL.md',
+  'uefn-environment-dressing/SKILL.md',
   'uefn-verse-pitfalls/SKILL.md',
   'uefn-verse-naming/SKILL.md',
   'uefn-asset-org/SKILL.md',

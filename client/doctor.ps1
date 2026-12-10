@@ -214,7 +214,7 @@ if ($projFile) {
     if ($flag -eq $true) {
       Pass 'python-flag' 'dataSets.experimental.pythonExperimental.bEnablePythonForProject = true'
     } else {
-      Fault 'python-flag' ("bEnablePythonForProject = {0} - UEFN will NOT run Content\Python\init_unreal.py at startup, so nothing arms. Re-run client\setup.ps1, or set it in UEFN: Project Settings > Experimental > Python." -f $flag)
+      Fault 'python-flag' ("bEnablePythonForProject = {0} - UEFN will NOT run Content\Python\init_unreal.py at startup, so nothing arms (UEFN 44.00 turned project Python off by default). Re-run client\setup.ps1, or set it in UEFN: Project Settings > Experimental > Python." -f $flag)
     }
   } elseif ($json) {
     Fault 'python-flag' ("bEnablePythonForProject is absent from {0} - UEFN will NOT run init_unreal.py at startup. Re-run client\setup.ps1." -f $projFile.Name)
