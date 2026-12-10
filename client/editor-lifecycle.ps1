@@ -60,7 +60,7 @@ function Get-LifecycleInventory {
   foreach ($process in @(Get-Process -ErrorAction Stop | Where-Object { $names -contains $_.ProcessName })) {
     $cim=Get-CimInstance -ClassName Win32_Process -Filter "ProcessId = $($process.Id)" -OperationTimeoutSec 3 -ErrorAction Stop
     # A process that exited during the census is absent, not a custody conflict
-    # (EROS 2026-11-17: the crash reporter exits a few seconds after a forced kill).
+    # (dev machine run 2026-11-17: the crash reporter exits a few seconds after a forced kill).
     $process.Refresh()
     if ($process.HasExited) { continue }
     if (-not $cim -or -not $cim.ExecutablePath -or -not $cim.CommandLine) { throw 'Process identity unavailable; cannot establish absence or custody' }
@@ -264,7 +264,7 @@ function ConvertFrom-LifecycleRelayProof($Response,[string]$Nonce,$Target,$Proje
 
 function Test-LifecycleCompanion($Process) {
   # Every UEFN launch starts its own crash reporter with -MONITOR=<editor pid>
-  # (EROS 2026-11-17). It is the editor's companion, never an independent editor.
+  # (dev machine run 2026-11-17). It is the editor's companion, never an independent editor.
   return ($Process.name -like 'CrashReportClient*' -and [string]$Process.commandLine -match '(?:^|\s)-MONITOR=\d+(?=\s|$)')
 }
 function Get-LifecycleCompanions([int]$EditorPid) {
@@ -338,7 +338,7 @@ function Invoke-LifecycleEnablePython($Config,[string]$ApprovalFile,[string]$Ope
     if (-not $process.WaitForExit($TimeoutMs)) { throw 'Python enable helper deadline elapsed; outcome unknown. Do not repeat.' }
     if (-not $out.Wait(100) -or -not $err.Wait(100)) { throw 'Python enable helper output incomplete; outcome unknown' }
     if ($process.ExitCode -ne 0) {
-      # Surface the helper's own bounded reason (EROS 2026-11-17 only saw the generic text).
+      # Surface the helper's own bounded reason (a dev machine run 2026-11-17 only saw the generic text).
       $reason=''
       try { $reason=[string]($out.Result | ConvertFrom-Json).error } catch { $reason=([string]$err.Result).Trim() }
       if ($reason.Length -gt 300) { $reason=$reason.Substring(0,300) }

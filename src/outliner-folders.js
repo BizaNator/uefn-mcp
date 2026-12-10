@@ -12,12 +12,14 @@
 
 import path from 'node:path';
 import { nativeDestructiveGate } from './autonomy-policy.js';
+import { SAFE_ACTORS_PY } from './safe-actors.js';
 
 export const OUTLINER_RESTORE_TOOL = 'restore_outliner_folders';
 export const OUTLINER_SNAPSHOT_DIR_NAME = 'OutlinerFolders';
 
 const OUTLINER_PY = `
 import json, os
+${SAFE_ACTORS_PY}
 
 def _text(value):
     try:
@@ -52,9 +54,9 @@ def _folder_path(actor):
     return _text(actor.get_folder_path())
 
 def _level_actors():
-    subsystem = unreal.get_editor_subsystem(unreal.EditorActorSubsystem)
-    found = subsystem.get_all_level_actors()
-    return list(found or [])
+    # UEFN 44.00 crashes on whole-level enumeration (FORT-1209377), so this
+    # queries by class there and keeps get_all_level_actors on older builds.
+    return list(_uefn_level_actors() or [])
 `;
 
 export function outlinerTakenAt(value, now = new Date()) {
@@ -170,6 +172,7 @@ else:
             "atRoot": len(_rows) - _with_folder,
             "unreadable": _unreadable,
         },
+        "actorEnumeration": dict(_uefn_actor_enum_info),
     }
 `;
 }

@@ -1,0 +1,10 @@
+{
+  "name": "uefnmcp",
+  "version": "1.0.0",
+  "description": "Connects to hosted UEFN and Verse knowledge from Gemini CLI.",
+  "mcpServers": {
+    "uefnmcp": {
+      "httpUrl": "https://uefnmcp.com/mcp"
+    }
+  }
+}

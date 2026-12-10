@@ -4,6 +4,8 @@
 
 Agent onboard: **[AGENTS.md](AGENTS.md)** (Claude: [CLAUDE.md](CLAUDE.md)). Hosted split: BiloxiStudios/VerseIsland `docs/UEFNMCP-SPLIT.md`.
 
+[Install the hosted plugin](#install-the-hosted-plugin) · [Install the Windows editor client](#installation)
+
 This repo is **not** a Cloudflare Worker and does **not** host Vectorize, metering, or the Verse Island corpus. Those live in **BiloxiStudios/VerseIsland** (`mcp-server`, `uefnmcp-connector`, `vi-site-worker`).
 
 | This repo (UEFN MCP) | Verse Island (hosted) |
@@ -22,7 +24,7 @@ catalog asynchronously. `author_verse` automatically gathers current KB/project
 skills and cloud-compiles generated source. `build_scene_graph` is the explicit
 bounded native authoring path; checked source is not automatically installed.
 
-The [playtest and visual review suite](docs/JEV-PLAYTEST-SUITE.md) adds scoped
+The [playtest and visual review suite](docs/PLAYTESTING-SUITE.md) adds scoped
 scene/reference review, bounded asynchronous playtests, source preflight and
 native placement probes. Use `playtest`, `review_scene` / `review_placement`, or
 `project_preflight` / `triage_project` for the task. Choose the observable check;
@@ -68,8 +70,9 @@ Every MCP tool, skill, and `client/` script is classified here. **CLIENT** stays
 | `check_validation` `save_editor` | CLIENT | Level-actor validation / save. Textures are `audit_textures` |
 | `audit_textures` | CLIENT | **scene** toolset. Read-only texture audit (dimensions, power-of-two, compression, sRGB, mips, LOD group, never-stream, virtual texture, approximate resident memory). Flags non-power-of-two, cooked size over `maxSize` (default 2048; cubemaps 1024; source over 4096), Never Stream, NoMipmaps, uncompressed or wrong compression on normal maps and masks, sRGB on data textures, and same-name same-size duplicates. Each finding has `fix_skill`. `fix=true` applies settings only and is off unless set. Playbooks: `get_skill('uefn-asset-validation')` (aliases `audit_textures`, `audit-textures`), `get_skill('uefn-texture-compression')` (BC7, BC4, BC5), `get_skill('uefn-texture-channel-packing')` (channel packing, alpha, single channel, atlas builders, image edits). `check_validation` stays level actors. |
 | `list_assets` `search_assets` `place_prop` `duplicate_actor` `set_actor_folder` | CLIENT | Browse and place Fortnite props |
-| `snapshot_outliner_folders` `restore_outliner_folders` | CLIENT | **scene** toolset. Guard against World Outliner folder loss (FORT-1190867, Unconfirmed: in 43.00 the Outliner can drop actors to the root folder with no error). `snapshot_outliner_folders` reads every current-level actor (`EditorActorSubsystem.get_all_level_actors`, `get_folder_path`, path name as `id`, plus label) and writes `{level, takenAt, actors:[{id,label,folderPath}]}` under the project `Saved/OutlinerFolders` directory (`outDir`, `outPath`, or `UEFN_OUTLINER_SNAPSHOT_DIR` overrides). Returns the path and counts. `restore_outliner_folders` diffs that file. `dryRun` defaults true and only reports moves. `dryRun` false re-applies `set_folder_path` inside one `ScopedEditorTransaction`, re-reads, and reports moved, already-correct, missing actors, and failures. It does not create, delete, or save actors. The edit is one undo, so it does not ask for confirmation. Full guidance is the hosted outliner folder-loss guidance via `get_skill('uefn-level-scripting')` and `get_skill('uefn-editor-production-pitfalls')` (alias `outliner-folders`). |
+| `snapshot_outliner_folders` `restore_outliner_folders` | CLIENT | **scene** toolset. Guard against World Outliner folder loss (FORT-1190867, Unconfirmed: in 43.00 the Outliner can drop actors to the root folder with no error). `snapshot_outliner_folders` reads every current-level actor (`EditorActorSubsystem.get_all_level_actors` before UEFN 44.00, per-class queries on 44.x because whole-level enumeration crashes the editor, FORT-1209377; `get_folder_path`, path name as `id`, plus label) and writes `{level, takenAt, actors:[{id,label,folderPath}]}` under the project `Saved/OutlinerFolders` directory (`outDir`, `outPath`, or `UEFN_OUTLINER_SNAPSHOT_DIR` overrides). Returns the path and counts. `restore_outliner_folders` diffs that file. `dryRun` defaults true and only reports moves. `dryRun` false re-applies `set_folder_path` inside one `ScopedEditorTransaction`, re-reads, and reports moved, already-correct, missing actors, and failures. It does not create, delete, or save actors. The edit is one undo, so it does not ask for confirmation. Full guidance is the hosted outliner folder-loss guidance via `get_skill('uefn-level-scripting')` and `get_skill('uefn-editor-production-pitfalls')` (alias `outliner-folders`). |
 | `scan_duplicate_folder_names` | CLIENT | **scene** toolset. Read-only pre-publish check: folder names used in more than one place under the project root. Since 43.00 these can fail Creator Portal validation with "Ambiguous identifier" (`verse_validate_publish_error`). Does not read Verse or walk asset references (no pre-publish asset reference scan exists yet). Triage: `get_skill('uefn-epic-update-troubleshooting')`. |
+| `scan_material_function_instances` | CLIENT | **scene** toolset. Read-only pre-publish check: exact `MaterialFunctionInstance` assets under the project root. They fail UEFN validation because `/Script/Engine.MaterialFunctionInterfaceEditorOnlyData` is not on the class allow-list (FORT-954202). Does not load, save, rename, delete, or replace them, and does not walk references or scan logs. A missing editor relay returns `ok:false`. Not `MaterialFunction`, `MaterialInstanceConstant`, or `MaterialFunctionMaterialLayerInstance`. Triage: `get_skill('uefn-epic-update-troubleshooting')`. |
 | `get_asset_info` `get_selected_assets` `does_asset_exist` `rename_asset` `duplicate_asset` `delete_asset` `save_asset` | CLIENT | Content Browser library ops |
 
 Create/spawn gap (forum [2743365](https://forums.unrealengine.com/t/unreal-mcp-feedback-thread/2743365), 2026-10-25): this client places existing devices (`place_device`), compiled Verse devices (`place_verse_device`), engine actors (`spawn_actor_class`), and creative props (`place_prop`, `CP_*_C` only — a raw StaticMesh is refused). It can duplicate a placed actor or an authored asset, and author Scene Graph entities when Epic's MCP is up (`author_scene_graph_entities`). It does not create materials, UMG, meshes, textures, Niagara, or imported files. When an object cannot be created through MCP, record the blocker and continue other work. No new create tool. Cheat sheet: `get_skill('uefn-tool-contracts')`.
@@ -103,12 +106,12 @@ Create/spawn gap (forum [2743365](https://forums.unrealengine.com/t/unreal-mcp-f
 | `editor_settings_list` `editor_settings_get` `editor_settings_preview` `editor_settings_apply` `editor_settings_restore` | CLIENT | **editor-settings** toolset (off by default). Typed, registry-gated UEFN editor preferences: periodic autosave, save on launch, auto-launch client when testing (verified on 42.40). Each result keeps `engine_default`, `effective_live` (relay; never starts an editor) and `persisted` (user INI; only registered keys are read) apart. `mode=ini` patches only the selected keys, byte-preserving, with a sha256 preimage, receipt, full-file backup and readback, and is refused while an editor runs. `mode=live` sets the running editor only (not persisted; experimental for Valkyrie settings). Never saves assets. Skill: `skills/uefn-editor-settings`. |
 | `list_toolsets` `get_toolset` `enable_toolset` | CLIENT | **VISL-450** always-on core + named groups (`verse`, `scene`, `skeletal`, `ui`, `digests`, `hosted`, `epic-peer`, `concept`, `p4`, `session`, `fab`, `performance`, `materials`, `audio`, `epic-update`, `graph`, `editor-settings`, `playtest`). `enable_toolset` uses MCP SDK `RegisteredTool.enable()` + `tools/list_changed` (real enable, not Epic empty-until-get_tools). `write_project_doc` lives in `concept`. `prepare_fab_source` lives in `fab`. `build_performance_audit` lives in `performance`. `share_screenshot`, `delete_shared_screenshot`, `extract_pak_icons`, `snapshot_outliner_folders`, and `restore_outliner_folders` live in `scene`. `convert_mesh_to_vcol` lives in `materials`. `optimize_audio`, `measure_audio_loudness`, and `audio_to_midi` live in `audio`. `epic_update_state` lives in `epic-update`. `verse_graph_*` lives in `graph`. `editor_settings_*` lives in `editor-settings`. `check_clip` lives in `playtest` and is stdio-only; a server that did not register it reports that name under `missing`. Default (unset) lists core plus `verse`, `scene`, `session`, `ui`; setup writes `UEFN_MCP_TOOLSETS=verse,scene,session,ui`, Codex gets `all`, `core` lists only core. `run_editor_python`, `call_epic_mcp` and `call_unreal_mcp` are core. `UEFN_MCP_TOOLSETS=all` restores the flat dump. Hosted worker toolsets out of scope. |
 | `call_epic_mcp` | CLIENT | Loopback-only relay to Epic's in-editor MCP (`uefn-epic`). Setup configures Epic's server to auto-start on `127.0.0.1:8010/mcp` (Epic's documented default is `http://127.0.0.1:8000/mcp`). `action=list` / `action=call` with `name='call_tool'` and `{toolset_name, tool_name, arguments}`. Runs as part of the authenticated LAN session (no unauthenticated path). Offline names and schemas without the editor: `get_epic_tool_catalog`. Before execute, `action=list`. |
-| `get_epic_tool_catalog` | CLIENT | Core, offline read-only discovery. Search/paginate **826 exact Epic tools in 56 toolsets** observed on 43.00 CL59596594, including 25 profiling and 279 cinematics tools. `include_schemas=true` returns native input/output schemas, unmodified `access_mode` annotations and split `call_tool` descriptors. `access_mode` is not a permission or safety verdict; a Get/List name can still be `execute`. No editor calls or execution. The snapshot is not current availability or runtime proof — use `call_epic_mcp` `action=list` before execute. Complete [JSON catalog](data/epic-mcp/catalog.json), [Markdown inventory](docs/EPIC-TOOL-CATALOG.md), retained raw receipts and generator `node scripts/build-epic-tool-catalog.mjs`. The hosted and live native wrappers, automatic authoring, and playtest suite are documented in [Playtests](docs/JEV-PLAYTEST-SUITE.md). |
+| `get_epic_tool_catalog` | CLIENT | Core, offline read-only discovery. Search/paginate **826 exact Epic tools in 56 toolsets** observed on 43.00 CL59596594, including 25 profiling and 279 cinematics tools. `include_schemas=true` returns native input/output schemas, unmodified `access_mode` annotations and split `call_tool` descriptors. `access_mode` is not a permission or safety verdict; a Get/List name can still be `execute`. No editor calls or execution. The snapshot is not current availability or runtime proof — use `call_epic_mcp` `action=list` before execute. Complete [JSON catalog](data/epic-mcp/catalog.json), [Markdown inventory](docs/EPIC-TOOL-CATALOG.md), retained raw receipts and generator `node scripts/build-epic-tool-catalog.mjs`. The hosted and live native wrappers, automatic authoring, and playtest suite are documented in [Playtests](docs/PLAYTESTING-SUITE.md). |
 | `call_unreal_mcp` | CLIENT | Same loopback-only relay for Epic's **Unreal Engine 5.8+** editor MCP (Unreal MCP plugin, server `unreal-mcp`), for PCs that run Unreal Editor next to UEFN. Default `http://127.0.0.1:8011/mcp` (Epic's default is `8000`; `8010` is UEFN's). Override with `UEFN_UNREAL_MCP_URL` or `UEFN_UNREAL_PROJECT_PATH` (reads the UE project's `.mcp.json` `unreal-mcp`, then Editor Preferences INI). Opt-in setup: `client\setup.ps1 -UnrealProjectPath <dir>` or `node scripts/configure-unreal-mcp.mjs --project <dir>`. Core; same LAN auth. Playbook: `get_skill('epic-unreal-mcp')`. |
-| `discover_editor_capabilities` `project_preflight` `triage_project` | CLIENT / HOSTED ranking | **Core** discovery/preflight; **playtest** triage. Fresh installed Epic catalog and identity-bound schema cache; bounded Git/P4/hash/receipt preflight; optional evidence-based cause ranking without repair. `project_preflight` also warns (does not block) on 43.10 experimental Enable Control Rigs in Verse, Perception, and Loot Pool, and adds a warning-only UEFN 43.11 note that Creator Portal can block publish with "Experimental editor setting(s)" even when every Experimental Access option is off. Leave those options unchanged. Details: `get_skill('uefn-creator-publishing')`. [Contracts](docs/EPIC-CAPABILITIES.md). |
+| `discover_editor_capabilities` `project_preflight` `triage_project` | CLIENT / HOSTED ranking | **Core** discovery/preflight; **playtest** triage. Discovery defaults to compact pages; `detail=schemas` returns exact page schemas, `detail=full` the retained receipt, and `evidence_id` reads that same snapshot without editor calls. Full first-class native tools/list schemas remain available. Bounded Git/P4/hash/receipt preflight and optional typed cause ranking without repair. `project_preflight` also warns (does not block) on 43.10 experimental Enable Control Rigs in Verse, Perception, and Loot Pool, and adds a warning-only UEFN 43.11 note that Creator Portal can block publish with "Experimental editor setting(s)" even when every Experimental Access option is off. Leave those options unchanged. Details: `get_skill('uefn-creator-publishing')`. [Contracts](docs/EPIC-CAPABILITIES.md). |
 | `placement_probe` `review_placement` | CLIENT / HOSTED visual review | **playtest** toolset. Read-only actor/component facts and explicit native line/support/capsule traces; combined visual review keeps navigation/runtime `NOT_WITNESSED`. |
 | `list_playtest_sources` `capture_playtest_frame` `review_scene` | CLIENT / HOSTED review | **playtest** toolset. Scoped windows and configured frame-file/USB/NDI/stream sources; named references and typed visual checks. External sources have no input mapping. |
-| `list_playtest_scenarios` `playtest` `playtest_status` `stop_playtest` `upload_playtest_evidence` | CLIENT / HOSTED evidence | **playtest** toolset. Bounded asynchronous observe/control loop, private run evidence and reports. Control requires bridge v4's `window_input` capability; each input rechecks the exact foreground window and capture age. [Runnable examples](docs/JEV-PLAYTEST-SUITE.md). |
+| `list_playtest_scenarios` `playtest` `playtest_status` `stop_playtest` `upload_playtest_evidence` | CLIENT / HOSTED evidence | **playtest** toolset. Bounded asynchronous observe/control loop, private run evidence and reports. Control requires bridge v4's `window_input` capability; each input rechecks the exact foreground window and capture age. [Runnable examples](docs/PLAYTESTING-SUITE.md). |
 | `check_clip` | CLIENT | **playtest** toolset, stdio only. Inspect a finalized local MP4, MOV, MKV, or WebM with ffmpeg and ffprobe. Returns `PASS`, `FAIL`, or `INDETERMINATE`, plus an optional local contact sheet. Does not upload the clip. Default visibility leaves it disabled until `enable_toolset('playtest')`. LAN and any server built without `localClipInspection` do not register it; that enable still succeeds and reports `check_clip` under `missing`. Playbook: `get_skill('uefn-recording')`. [Contract](docs/CHECK-CLIP.md). |
 | `list_audio_devices` | CLIENT | **playtest** toolset. Windows playback and capture device names, so a seat can see whether a virtual cable is present. Does not install a driver or change the default device. This client cannot detect a live public party voice channel. [Contract](docs/VOICE-MIC.md). |
 | `play_clip_to_virtual_mic` | CLIENT | **playtest** toolset. Play one wav into exactly one named Windows playback device. `source` is a `clip_id` from hosted `generate_voice` (`https://shots.uefnmcp.com/voice/<clip_id>.wav`), an https `/voice/` wav on the uefnmcp host or its `shots.` host, or a wav inside the workspace. `device` is required. `gain_db` is -12 to +6 (default 0). `wait` defaults to true. Returns `played`, `device`, `started_at`, `ended_at`, and `duration_ms`. An unknown device returns `device_not_found` and the names it sees, and plays nothing. A missing clip returns `clip_not_found`. The clip GET sends no authorization header. Installs nothing, changes no default device, microphone, or game setting, records nothing, and presses no keys. This client cannot detect a live public party voice channel. [Contract](docs/VOICE-MIC.md). |
@@ -180,6 +183,8 @@ Computer-Use (`cu_*`) stays **CLIENT-only** — hosted MCP cannot drive a Window
 | `skills/uefn-lore` | HOSTED stub | `uefn-lore`. FORT-1205553 (Unconfirmed, watch-only; aliases `urc-hang`, `revision-control-hang`, `fort-1205553`): Unreal Revision Control is Lore-backed UEFN source control, not Perforce, and can hang on autosave, sync, or check-in. No tool and no fix. Do not disable revision control and do not delete `.lore` or `.urc`. Playbook: `get_skill('uefn-lore')` |
 | `skills/uefn-concept-mode` | HOSTED stub | `uefn-concept-mode` |
 | `skills/uefn-multiplayer-state` | HOSTED stub | `uefn-multiplayer-state` (paid consumable recovery with `UI` / hosted `uefn-ui`: no receipt, idempotency key, or atomic API) |
+| `skills/uefn-production-workflow` | HOSTED stub | Continuous authorized production, milestone testing, blocker recovery and actual screenshot/Thought delivery. Loaded from MCP startup guidance. |
+| `skills/uefn-environment-dressing` | HOSTED stub | Detailed themed environment checklist: ground, floors, walls, furnishings, streets, foliage, lighting, sound and gameplay. Contextual density, not clutter. |
 | `skills/uefn-welcome` | HOSTED stub | `uefn-welcome` (first-run ask-once welcome) |
 | `skills/uefn-epic-update-troubleshooting` | HOSTED stub | `uefn-epic-update-troubleshooting` (CLIENT tool: `epic_update_state`; script `Get-EpicUpdateState.ps1`). UEFN 43.11 Creator Portal "Experimental editor setting(s)" false positive. Watch only: Launch Session at 30% with Uploading Assets at 0 bytes (`[Commit-Progress] 0/N bytes` then `[AwaitPushChanges]`, one report). No client tool |
 | `skills/uefn-editor-dialogs` | HOSTED stub | `uefn-editor-dialogs` (CLIENT tools: `get_editor_dialogs`, `dismiss_editor_dialog`; script `editor_dialogs.ps1`) |
@@ -355,10 +360,88 @@ Generic `.mcp.json` / Cursor entry:
 }
 ```
 
-## Requirements
+## Install the hosted plugin
+
+Use the hosted plugin for UEFN and Verse knowledge on a machine without the
+editor. Sign in with your own UEFNMCP account when your client asks. This path
+runs without BrainMon, the Windows installer, or an API key.
+
+### Claude Code
+
+At the Claude Code prompt:
+
+```text
+/plugin marketplace add BizaNator/uefn-mcp
+/plugin install uefnmcp@uefn-mcp
+```
+
+Open `/mcp`, select the UEFNMCP server, and authenticate. To connect directly
+without installing the plugin, run:
+
+```bash
+claude mcp add --scope user --transport http uefnmcp https://uefnmcp.com/mcp
+```
+
+### Codex
+
+```bash
+codex plugin marketplace add BizaNator/uefn-mcp
+codex plugin add uefnmcp@uefn-mcp
+```
+
+Start a new Codex session and follow the authentication prompt for UEFNMCP.
+In the ChatGPT desktop app, open the Plugins Directory after adding the
+marketplace and install **UEFN MCP Hosted** from the UEFN MCP source.
+If your Codex version lacks the plugin commands, use the direct connection:
+
+```bash
+codex mcp add uefnmcp --url https://uefnmcp.com/mcp
+codex mcp login uefnmcp
+```
+
+### Google Antigravity and Gemini CLI
+
+Google moved consumer Gemini CLI users to Antigravity. With the
+[Antigravity CLI](https://antigravity.google/docs/cli/gcli-migration/) installed,
+clone the public repo and run this from your shell:
+
+```bash
+git clone https://github.com/BizaNator/uefn-mcp.git
+cd uefn-mcp
+agy plugin install ./plugins/uefnmcp-google
+```
+
+In Antigravity, run `/mcp`, select `uefnmcp_hosted`, and choose **Authenticate**.
+As a direct connection, run `agy mcp add --type http uefnmcp https://uefnmcp.com/mcp`
+and authenticate `uefnmcp`.
+
+If your studio still uses [Gemini CLI](https://geminicli.com/docs/extensions/reference/),
+run `gemini extensions install ./plugins/uefnmcp-google` from the same checkout.
+Start Gemini CLI and run `/mcp auth uefnmcp`. The direct connection is
+`gemini mcp add --scope user --transport http uefnmcp https://uefnmcp.com/mcp`.
+
+After signing in, ask your assistant to call `list_skills` on UEFNMCP. Use one
+hosted connection per client.
+
+### Opt into a Studio unread hint from the installed client
+
+Pass one explicit Studio `org_id` as `studio_unread_org_id` on
+`call_hosted_mcp` for that call. For example:
+
+```json
+{"tool":"health_check","studio_unread_org_id":"org_aaaaaaaaaaaaaaaa"}
+```
+
+Use the ID of a Studio you already selected. If the hosted tool also accepts
+`org_id` or `into_org_id`, those arguments must agree with the selection for
+the hint to apply. A positive account unread hint appears in the MCP
+response's `_meta["com.uefnmcp/studio-unread"]`. Use
+`studio_message_inbox` with the same Studio ID to read the messages.
+
+## Windows workstation requirements
 
 - **Node.js** v18 or later (ES modules + top-level `await`)
-- **GitHub access to this private repo.** The one-liner script is public; the checkout is not. Prefer [GitHub CLI](https://cli.github.com/) (`gh auth login`) so `gh repo clone BizaNator/uefn-mcp` works. Git for Windows is enough only if credentials already work.
+- **Git for Windows** with access to GitHub. The client source is public.
 - **Python 3** (local digest SQLite + compile worker / canary)
 - **UEFN** installed and run at least once (log file + digest files)
 - For editor automation: the `client/` relay stack — [client/SETUP.md](client/SETUP.md)
@@ -367,19 +450,17 @@ Generic `.mcp.json` / Cursor entry:
 
 ## Installation
 
-On a **Windows** box with **Node 18+**, GitHub access to this **private** repo, and UEFN. One command — no clone-by-hand:
+On a **Windows** box with **Node 18+**, Git and UEFN, run:
 
 ```powershell
 irm https://uefnmcp.com/install.ps1 | iex
 ```
 
-**The installer script is public** (`https://uefnmcp.com/install.ps1`). `install.ps1` prefers `gh repo clone` for a first checkout. Updates use an explicit fetch of `origin/main` followed by `git merge --ff-only origin/main` (`npm run update` / `install.ps1 -UpdateOnly`). Do **not** run `gh repo sync .` — gh's destination must be `owner/repo`, and this repo is not a fork. A GitHub fetch can retry over HTTPS with `gh` credentials; the fallback never syncs a branch. Updates refuse non-target/detached branches, tracked changes, and local commits, preserving HEAD and files. Failed/refused updates exit nonzero with the Git or safety diagnosis (VISL-491).
-
-```powershell
-winget install GitHub.cli
-gh auth login
-irm https://uefnmcp.com/install.ps1 | iex
-```
+The installer clones the public repository over HTTPS. If you already have an
+authenticated GitHub CLI, it can use that for the initial clone. Updates fetch
+`origin/main` and fast-forward to it (`npm run update` / `install.ps1 -UpdateOnly`).
+Updates refuse non-target or detached branches, tracked changes, and local
+commits. A failed or refused update exits with the Git or safety diagnosis.
 
 That script (this repo's [`install.ps1`](install.ps1), mirrored on the site) will:
 
@@ -398,39 +479,41 @@ From an existing checkout: `.\install.ps1` or `install.cmd` (same printer). Proj
 
 `-Agents` chooses which desktop clients get a config write. The default is `claude` and `cursor`, plus `codex` when `codex` is on PATH. Example: `-Agents claude,cursor,codex`.
 
-### Claude Code
+### Claude Code on an editor workstation
 
-Add this repo's marketplace, then install one plugin:
+Open Claude Code in the configured island and approve the project MCP entries
+created by `install.ps1 -ProjectPath`. Disable the hosted plugin or direct
+hosted entry for that workspace. The local `uefn-mcp` server already
+forwards hosted tools.
 
-```text
-/plugin marketplace add BizaNator/uefn-mcp
+The [Claude Code local plugin](plugins/uefn-mcp/README.md) can also register the
+installed driver. Use a single local registration in the island.
+
+### Codex on an editor workstation
+
+Select `codex` in `install.ps1 -Agents` to register `uefn-mcp`. If
+`codex mcp add` is unavailable, the installer merges the server and its
+environment into `~/.codex/config.toml`. Use the local `uefn-mcp` entry for
+both editor tools and hosted knowledge in that workspace.
+
+### Antigravity or Gemini CLI on an editor workstation
+
+Run the Windows installer with `-ProjectPath` first. From PowerShell, register
+the installed entry point with your assistant. Replace the island path with your
+project folder. If you used a custom `-InstallDir`, adjust the script path.
+
+```powershell
+agy mcp add -e "UEFN_PROJECT_PATH=C:\GameDev\UEFN\MyIsland" uefn-mcp -- node "$env:LOCALAPPDATA\uefn-mcp\index.js"
 ```
 
-- `uefnmcp` is the hosted HTTP MCP (`https://uefnmcp.com/mcp`) for a machine without the editor.
-- `uefn-mcp` is the local stdio driver. Run `install.ps1` first so `%LOCALAPPDATA%\uefn-mcp\index.js` exists. Enable this plugin in place of `uefnmcp`: the local client already forwards hosted tools, and CONNECT.md says to keep a single remote off `https://uefnmcp.com/mcp`.
+For Gemini CLI, run this from the island:
 
-### Codex
-
-Add the same marketplace (Codex reads `.claude-plugin/marketplace.json`):
-
-```bash
-codex plugin marketplace add BizaNator/uefn-mcp
+```powershell
+gemini mcp add --scope project -e "UEFN_PROJECT_PATH=C:\GameDev\UEFN\MyIsland" uefn-mcp node "$env:LOCALAPPDATA\uefn-mcp\index.js"
 ```
 
-Hosted-only, on a machine without the editor:
-
-```bash
-codex mcp add uefnmcp --url https://uefnmcp.com/mcp
-codex mcp login uefnmcp
-```
-
-On an editor machine, `install.ps1` registers the local stdio server when `codex` is selected:
-
-```bash
-codex mcp add uefn-mcp --env HOSTED_MCP_URL=https://uefnmcp.com/mcp --env UEFN_PROJECT_PATH=<island> -- node "%LOCALAPPDATA%/uefn-mcp/index.js"
-```
-
-If `codex mcp add` is missing or exits non-zero, the installer merge-writes `[mcp_servers.uefn-mcp]` and `[mcp_servers.uefn-mcp.env]` in `~/.codex/config.toml` and leaves every other table in place. The local server already forwards hosted tools, so leave the remote `uefnmcp` entry out.
+Use `client_status` to confirm the local server resolves the intended project.
+Disable any hosted plugin or direct hosted entry when using the local server.
 
 ### Cursor
 

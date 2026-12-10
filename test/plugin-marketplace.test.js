@@ -16,6 +16,8 @@ export const COPIED_SKILLS = [
   'uefn-tool-contracts/SKILL.md',
   'verse-change-workflow/SKILL.md',
   'uefn-welcome/SKILL.md',
+  'uefn-production-workflow/SKILL.md',
+  'uefn-environment-dressing/SKILL.md',
   'uefn-verse-pitfalls/SKILL.md',
   'uefn-verse-naming/SKILL.md',
   'uefn-asset-org/SKILL.md',
@@ -205,6 +207,35 @@ describe('plugin marketplace manifests', () => {
     assert.equal(existsSync(join(ROOT, 'plugins', 'uefn-mcp', 'skills')), false);
   });
 
+  it('the native Codex marketplace offers the hosted plugin', () => {
+    const catalogPath = '.agents/plugins/marketplace.json';
+    assert.ok(existsSync(join(ROOT, catalogPath)), 'Codex marketplace is missing');
+    const catalog = readJson(catalogPath);
+    assert.equal(catalog.name, 'uefn-mcp');
+    assert.deepEqual(catalog.plugins, [{
+      name: 'uefnmcp',
+      source: { source: 'local', path: './plugins/uefnmcp' },
+      policy: { installation: 'AVAILABLE', authentication: 'ON_INSTALL' },
+      category: 'Knowledge',
+    }]);
+    assert.equal(readJson('plugins/uefnmcp/.codex-plugin/plugin.json').name, catalog.plugins[0].name);
+  });
+
+  it('Google packages point only to the existing hosted MCP endpoint', () => {
+    const google = 'plugins/uefnmcp-google';
+    assert.ok(existsSync(join(ROOT, google, 'plugin.json')), 'Antigravity manifest is missing');
+    const antigravity = readJson(`${google}/plugin.json`);
+    const gemini = readJson(`${google}/gemini-extension.json`);
+    const claude = readJson('plugins/uefnmcp/.mcp.json');
+    const url = claude.mcpServers.uefnmcp.url;
+    assert.equal(antigravity.name, 'uefnmcp');
+    assert.equal(gemini.name, antigravity.name);
+    assert.deepEqual(readJson(`${google}/mcp_config.json`), {
+      mcpServers: { hosted: { serverUrl: url } },
+    });
+    assert.deepEqual(gemini.mcpServers, { uefnmcp: { httpUrl: url } });
+  });
+
   it('local plugin README says install.ps1 must run first and replaces the hosted plugin', () => {
     const readme = readFileSync(join(ROOT, 'plugins', 'uefn-mcp', 'README.md'), 'utf8');
     assert.match(readme, /install\.ps1/);
@@ -247,6 +278,7 @@ describe('copied plugin skills stay generic', () => {
     const files = [
       ...walkFiles(join(ROOT, 'plugins')),
       join(ROOT, '.claude-plugin', 'marketplace.json'),
+      join(ROOT, '.agents', 'plugins', 'marketplace.json'),
     ];
     for (const abs of files) {
       const text = readFileSync(abs, 'utf8');

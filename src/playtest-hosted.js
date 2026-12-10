@@ -4,6 +4,7 @@ import { readFile, stat } from 'node:fs/promises';
 import { basename, extname } from 'node:path';
 import { createRequire } from 'node:module';
 import { MCP_ACCEPT, MCP_PROTOCOL_VERSION, parseMcpHttpBody, pickJsonRpcResponse, resolveHostedAccessToken, resolveHostedMcpUrl } from './hosted-mcp-client.js';
+import { currentCaller } from './request-context.js';
 import { MAX_PLAYTEST_VIDEO_BYTES, readCheckedPlaytestVideo } from './check-clip.js';
 
 const require = createRequire(import.meta.url);
@@ -37,16 +38,30 @@ export function unwrapHostedResult(result) {
 
 export class PlaytestHostedClient {
   #token;
+  #caller;
   #authenticatedUrl;
   #createWebSocket;
-
   constructor({ url, fetchImpl = globalThis.fetch, auth = resolveHostedAccessToken, timeoutMs = 30_000, createWebSocket = openWebSocket } = {}) {
     this.#createWebSocket = createWebSocket;
     this.url = resolveHostedMcpUrl(url); this.fetch = fetchImpl; this.auth = auth; this.timeoutMs = timeoutMs;
     this.session = undefined; this.protocol = MCP_PROTOCOL_VERSION; this.id = 1; this.ready = false;
   }
-  async #post(message) {
-    const response = await this.fetch(this.#authenticatedUrl, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(this.timeoutMs),
+  async #authorize(interactive = false) {
+    const caller = currentCaller();
+    if (this.#caller) {
+      // An expired or missing delegated bearer cannot borrow the owner's sign-in.
+      if (!caller?.uid || caller.uid !== this.#caller.uid || !caller.token) throw new Error('hosted_caller_authentication_required');
+      this.#token = caller.token;
+      return;
+    }
+    if (caller) throw new Error('hosted_caller_mismatch');
+    const auth = await this.auth({ url: this.url, oauth: { interactive } });
+    if (!auth?.ok || !auth.token) throw new Error('hosted_authentication_required');
+    this.#token = auth.token;
+  }
+  async #post(message, { refreshAuth = true } = {}) {
+    if (refreshAuth) await this.#authorize();
+    const response = await this.fetch(this.url, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(this.timeoutMs),
       headers: { Authorization: `Bearer ${this.#token}`, 'Content-Type': 'application/json', Accept: MCP_ACCEPT,
         'MCP-Protocol-Version': this.protocol, ...(this.session ? { 'Mcp-Session-Id': this.session } : {}) }, body: JSON.stringify(message) });
     if (!response.ok) throw new Error(`hosted_http_${response.status}`);
@@ -59,14 +74,12 @@ export class PlaytestHostedClient {
   }
   async connect() {
     if (this.ready) return;
-    const url = this.url instanceof URL ? this.url.href : this.url;
-    const auth = await this.auth({ url });
-    if (!auth?.ok || !auth.token) throw new Error('hosted_authentication_required');
-    this.#token = auth.token;
-    this.#authenticatedUrl = url;
-    const result = await this.#post({ jsonrpc: '2.0', id: this.id++, method: 'initialize', params: { protocolVersion: this.protocol, capabilities: {}, clientInfo: { name: 'uefn-mcp-playtest', version: '1.0.0' } } });
+    this.#caller = currentCaller();
+    await this.#authorize(true);
+    this.#authenticatedUrl = this.url instanceof URL ? this.url.href : String(this.url);
+    const result = await this.#post({ jsonrpc: '2.0', id: this.id++, method: 'initialize', params: { protocolVersion: this.protocol, capabilities: {}, clientInfo: { name: 'uefn-mcp-playtest', version: '1.0.0' } } }, { refreshAuth: false });
     this.protocol = result.protocolVersion || this.protocol;
-    await this.#post({ jsonrpc: '2.0', method: 'notifications/initialized' });
+    await this.#post({ jsonrpc: '2.0', method: 'notifications/initialized' }, { refreshAuth: false });
     this.ready = true;
   }
   async call(name, args) {
@@ -98,7 +111,8 @@ export class PlaytestHostedClient {
     if (!Buffer.isBuffer(bytes) || !bytes.length || bytes.length > maxBytes) throw new Error('evidence_size_invalid');
     await this.connect();
     const sha256 = createHash('sha256').update(bytes).digest('hex');
-    const url = new URL('/mcp-api/playtests/evidence', this.#authenticatedUrl);
+    const url = new URL('/mcp-api/playtests/evidence', this.url);
+    await this.#authorize();
     for (const [k, v] of Object.entries({ ...scope, filename: basename(filename), kind, sha256 })) if (v !== undefined) url.searchParams.set(k, String(v));
     signal?.throwIfAborted();
     const timeout = AbortSignal.timeout(this.timeoutMs);

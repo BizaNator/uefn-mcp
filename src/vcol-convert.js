@@ -18,6 +18,7 @@
 import { readFileSync } from 'fs';
 import { dirname, join } from 'path';
 import { fileURLToPath } from 'url';
+import { SAFE_ACTORS_PY } from './safe-actors.js';
 
 const PY_PATH = join(dirname(fileURLToPath(import.meta.url)), '..', 'client', 'vcol_convert.py');
 
@@ -86,5 +87,5 @@ export function buildConvertMeshToVcol(args = {}) {
   const rest = body.replace(future, '');
   // JSON in a Python assignment is invalid (false/null). json.loads a string.
   const jsonStr = JSON.stringify(JSON.stringify(cfg));
-  return `${future}import json\nCONFIG = json.loads(${jsonStr})\n` + rest;
+  return `${future}import json\n${SAFE_ACTORS_PY}\nCONFIG = json.loads(${jsonStr})\n` + rest;
 }
