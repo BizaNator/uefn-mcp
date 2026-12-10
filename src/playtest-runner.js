@@ -255,9 +255,8 @@ async function startPlaytest(args, deps) {
   // per-run reachability probe (ready() below) are still required before capture or run create.
   const benchmark = judgeKind === 'local' && (args.mode || 'observe') === 'control' && localControlBenchmark(deps.env || process.env);
   if (benchmark) {
-    // The benchmark is a local-operator path only: local stdio caller, no editor relay binding,
-    // and the Fortnite client window. Checked before any route probe, capture or run record.
-    if (currentCaller()) throw new Error('local_control_benchmark_requires_local_stdio');
+    // Owner ruling: LAN (authenticated) callers are allowed. Still required: no editor relay binding
+    // and the Fortnite client window, checked before any route probe, capture or run record.
     if (deps.editorBinding) throw new Error('local_control_benchmark_not_on_editor_relay');
     if ((args.source || 'fortnite') !== 'fortnite') throw new Error('local_control_benchmark_requires_fortnite_source');
   }
@@ -292,10 +291,10 @@ async function startPlaytest(args, deps) {
   } else if (scenario && Object.values(scenario.states).some(st => st.rules.some(rule => rule.action?.type === 'stop'))) throw new Error('stop_action_is_benchmark_only');
   const limits = playtestLimits(args.limits);
   const inputMaxAge = inputMaxAgeMs(deps.env || process.env);
-  // Fallback is armed only for hosted control runs on the #253 scope (local stdio, no editor relay,
-  // Fortnite source); otherwise it is recorded as disabled and the run is plain hosted.
+  // Fallback is armed only for hosted control runs with no editor relay and the Fortnite source
+  // (LAN callers allowed, owner ruling); otherwise it is recorded as disabled and the run is plain hosted.
   const fallbackConfig = judgeKind === 'hosted' ? judgeFallbackConfig(deps.env || process.env) : null;
-  const fallbackOff = !fallbackConfig ? null : mode !== 'control' ? 'not_control' : currentCaller() ? 'requires_local_stdio' : deps.editorBinding ? 'not_on_editor_relay' : source !== 'fortnite' ? 'requires_fortnite_source' : null;
+  const fallbackOff = !fallbackConfig ? null : mode !== 'control' ? 'not_control' : deps.editorBinding ? 'not_on_editor_relay' : source !== 'fortnite' ? 'requires_fortnite_source' : null;
   const fallback = fallbackConfig && !fallbackOff ? fallbackConfig : null;
   if (limits.max_steps > 500) throw new Error('hosted_limit_max_steps_500');
   if (scenario && jsonBytes(scenario) > 16000) throw new Error('scenario_definition_exceeds_16k');

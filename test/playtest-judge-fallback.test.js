@@ -108,12 +108,13 @@ test('fallback: invalid threshold or mode is refused before run create', async (
   }
 });
 
-test('fallback: outside the stdio/fortnite scope it is recorded as disabled and never switches', async () => {
-  const h = harness({ hosted: n => ({ ms: 600, done: n >= 3 }) });
-  const st = await runWithCaller({ uid: 'lan-member', token: 'inert' }, () => runPlaytest(ARGS, h.deps));
-  const d = await runWithCaller({ uid: 'lan-member', token: 'inert' }, () => done(st.run_id));
-  assert.equal(h.localReviews.length, 0); assert.deepEqual(h.meta().judge_fallback, { enabled: false, reason: 'requires_local_stdio' });
-  assert.equal(d.outcome, 'OBSERVED', d.reason);
+test('fallback: a LAN (authenticated) caller is armed and switches (owner ruling)', async () => {
+  const h = harness({ hosted: n => ({ ms: n <= 2 ? 600 : 0 }), local: n => ({ done: n >= 2 }) });
+  const caller = { uid: 'lan-member', token: 'inert' };
+  const st = await runWithCaller(caller, () => runPlaytest(ARGS, h.deps));
+  const d = await runWithCaller(caller, () => done(st.run_id));
+  assert.equal(d.outcome, 'OBSERVED', d.reason); assert.deepEqual(h.meta().judge_fallback, { enabled: true, to: 'local', slow_ms: 500 });
+  assert.equal(d.judge_switches[0].status, 'switched'); assert.equal(h.localReviews.length, 2);
 });
 
 test('fallback: window identity mismatch still refuses after the switch', async () => {

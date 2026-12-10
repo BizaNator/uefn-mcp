@@ -279,7 +279,8 @@ client environment lets validated local answers drive a `control`
 scenario. The benchmark is a local-operator path only. Before any route probe,
 capture or run record, it requires:
 
-- a local stdio caller (LAN/HTTP callers are refused);
+- any caller: local stdio, or an authenticated LAN/HTTP caller (owner
+  ruling);
 - no editor-relay binding;
 - `source:"fortnite"`.
 
@@ -392,8 +393,8 @@ behaviour is unchanged.
   attempted once per run.
 - **Scope.** Local control in this mode does not need
   `UEFN_PLAYTEST_LOCAL_CONTROL_BENCHMARK`, but it does need the pin and the
-  #253 scope: a local stdio caller, no editor relay, and the Fortnite
-  source. Outside that scope the fallback is recorded as disabled
+  #253 scope: no editor relay and the Fortnite source. LAN (authenticated)
+  callers are allowed (owner ruling). Outside that scope the fallback is recorded as disabled
   (`metadata.judge_fallback = {enabled:false, reason}`) and the run stays
   hosted.
 - **No other gates.** The existing window-identity checks and the frame-age
