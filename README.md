@@ -139,6 +139,7 @@ Computer-Use (`cu_*`) stays **CLIENT-only** — hosted MCP cannot drive a Window
 |-------|------|-----------|
 | `skills/epic-valkyrie-mcp` | HOSTED stub | `epic-valkyrie-mcp` (42.30 Verse event fields to UMG; dialogs no longer stall). FORT-1205554 (Unconfirmed, 43.12): `parse_editor_crash` after `VerseToolset.BuildAll` |
 | `skills/uefn-playtesting` | HOSTED stub | `uefn-playtesting` (typed visual checks, scoped runner, streams, private evidence and reports) |
+| `skills/uefn-console-playtest` | HOSTED stub | `uefn-console-playtest` (Xbox and PlayStation playtests from a Windows PC: route status words, console and PC preflight, the virtual controller, the reviewed console action map; no console route released) |
 | `skills/uefn-voice-lines` | HOSTED stub | `uefn-voice-lines` (CLIENT `list_audio_devices` / `play_clip_to_virtual_mic`; also `get_skill('uefn-audio-routing')` and `get_skill('uefn-recording')`). This client cannot detect a live public party voice channel |
 | `skills/uefn-production-loops` | HOSTED stub | `uefn-production-loops` (PCG, animation, cinematics, profiling, Blender/import and native placement loops using discovered schemas) |
 | `skills/uefn-verse-pitfalls` | HOSTED stub | `uefn-verse-pitfalls` (42.30 ability compile breaks). Array literal of two subclasses that share a base and an interface infers `[]comparable` or `[]any` (FORT-1204794, Unconfirmed). No local scan. Cook/size GFS → `uefn-performance-audit` |

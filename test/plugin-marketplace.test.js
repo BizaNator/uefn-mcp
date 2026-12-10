@@ -35,6 +35,7 @@ export const COPIED_SKILLS = [
   'epic-valkyrie-mcp/SKILL.md',
   'uefn-jev-playtesting/SKILL.md',
   'uefn-playtesting/SKILL.md',
+  'uefn-console-playtest/SKILL.md',
   'uefn-production-loops/SKILL.md',
   'uefn-python-scripting/SKILL.md',
   'uefn-level-scripting/SKILL.md',
