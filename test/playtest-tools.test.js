@@ -21,7 +21,7 @@ test('playtest and its deprecated compatibility alias share the runner and schem
   assert.match(alias.description, /deprecated compatibility alias for playtest/i);
   assert.deepEqual(canonical.schema.mode.unwrap().options, ['observe', 'control']);
   assert.equal(Object.hasOwn(canonical.schema, 'model'), false);
-  for (const name of ['collect_logs', 'preflight', 'attachments']) {
+  for (const name of ['collect_logs', 'preflight', 'attachments', 'private_version_receipt']) {
     assert.ok(canonical.schema[name], `preserve ${name}`);
   }
 });
