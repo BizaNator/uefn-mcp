@@ -25,8 +25,11 @@ stock Unreal and UEFN is the hosted playbook `get_skill('unreal-uefn-migration')
 ## Blender
 
 1. Blender must be installed. On Windows the connector finds the newest install
-   under `Program Files\Blender Foundation` without `PATH`. Elsewhere it uses
-   `PATH`, or `UEFN_BLENDER_PATH`.
+   under `Program Files\Blender Foundation` without `PATH`. On Linux it uses
+   `PATH`, then `/usr/local/bin`, `/usr/bin`, `/snap/bin`, unpacked
+   `blender-*` folders under `/opt` or the home folder (newest first),
+   `~/.local/bin` and the flatpak launcher. On macOS, the app bundle.
+   `UEFN_BLENDER_PATH` pins one on any platform.
 2. Choose the folders the agent may read: the work folder
    (`UEFN_BLENDER_WORK_DIR`, default under the user's `.uefn-mcp`) and any
    extra ones in `UEFN_BLENDER_ROOTS` (`;` between folders on Windows).

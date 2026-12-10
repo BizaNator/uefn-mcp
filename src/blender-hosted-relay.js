@@ -12,7 +12,7 @@
 // factory settings, auto-run scripts off, and a private profile and temp folder.
 import { readdirSync, writeFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
-import { join, win32 } from 'node:path';
+import { join, posix, win32 } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   DEFAULT_TIMEOUT_S, INPUT, createJobRelay, findExecutable, int, jobFolders, listOutputs, name, obj, refuse, runProcess, str, newestFirst,
@@ -76,11 +76,25 @@ const TOOLS = [
 
 /**
  * Where Blender installs itself when it is not on PATH. The Windows installer
- * does not add it to PATH, so this is the normal case there.
+ * does not add it to PATH, so this is the normal case there. On Linux it covers
+ * packages, snap, unpacked tarballs and flatpak; on macOS the app bundle.
  */
 export function blenderInstallCandidates(env = process.env, platform = process.platform, list = dir => { try { return readdirSync(dir); } catch { return []; } }) {
-  if (platform === 'darwin') return ['/Applications/Blender.app/Contents/MacOS/Blender'];
-  if (platform !== 'win32') return [];
+  if (platform === 'darwin') return ['/Applications/Blender.app/Contents/MacOS/Blender', ...(env.HOME ? [posix.join(env.HOME, 'Applications', 'Blender.app', 'Contents', 'MacOS', 'Blender')] : [])];
+  if (platform !== 'win32') {
+    // Linux: a service or scheduled job often runs with a short PATH, so look where Blender is usually put.
+    // Tarball folders (blender-5.1.2-linux-x64) under /opt or the home folder come newest first.
+    const home = env.HOME || '';
+    const unpacked = base => newestFirst(list(base).filter(entry => /^blender/i.test(entry))).map(folder => posix.join(base, folder, 'blender'));
+    return [
+      '/usr/local/bin/blender', '/usr/bin/blender', '/snap/bin/blender',
+      ...unpacked('/opt'),
+      ...(home ? [posix.join(home, '.local', 'bin', 'blender'), ...unpacked(home), ...unpacked(posix.join(home, 'Applications'))] : []),
+      // Flatpak launchers last: the sandbox must be able to read the work folder.
+      '/var/lib/flatpak/exports/bin/org.blender.Blender',
+      ...(home ? [posix.join(home, '.local', 'share', 'flatpak', 'exports', 'bin', 'org.blender.Blender')] : []),
+    ];
+  }
   const found = [];
   for (const base of [env.ProgramFiles, env.ProgramW6432, 'C:\\Program Files'].filter((v, i, all) => v && all.indexOf(v) === i)) {
     const root = win32.join(base, 'Blender Foundation');
