@@ -1,0 +1,192 @@
+// VISL-562 PR A: configured push-to-talk voice line. The runner holds the PTT key through the
+// guarded bridge ptt while the clip plays to the named virtual mic; stop/deadline/focus loss
+// release the key and stop playback. Hold length has no 2 s cap (type bound only).
+import test, { before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createHash, randomUUID } from 'node:crypto';
+import { runPlaytest, playtestStatus, stopPlaytest, pttKeySetting } from '../src/playtest-runner.js';
+import { validateScenario, HOLD_MS_TYPE_BOUND } from '../src/playtest-rules.js';
+import { playClipToVirtualMic, encodePcm16Wav } from '../src/virtual-mic.js';
+
+const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAARgAAAEYAQAAAACv9dQhAAAATklEQVR42u3ZoQ3AMAADwU8X6f47RkpJigqKI52pD5l6rH5zxTAMwzAMwzBMVWtnfpr7rWzIMAzDMAzDMAzDMMzpZvgQGYZhGIZhGKaqB4heFTaRz7VhAAAAAElFTkSuQmCC', 'base64');
+let directory, previous;
+before(async () => { directory = await mkdtemp(join(tmpdir(), 'voice-')); previous = process.env.UEFN_PLAYTEST_STATE_DIR; process.env.UEFN_PLAYTEST_STATE_DIR = directory; });
+after(async () => { if (previous === undefined) delete process.env.UEFN_PLAYTEST_STATE_DIR; else process.env.UEFN_PLAYTEST_STATE_DIR = previous; await rm(directory, { recursive: true, force: true }); });
+
+const WINDOW = { hwnd: '101', pid: 42, process_started: '123' };
+const frame = () => ({ image: png, png, mimeType: 'image/png', out: { ok: true, source: 'fortnite', captured_at: new Date().toISOString(), width: 280, height: 280, roi: [0, 0, 280, 280], origin: [0, 0], scale: 1, sha256: createHash('sha256').update(png).digest('hex'), shot: `w${randomUUID().replaceAll('-', '')}`, window: { ...WINDOW, rect: [0, 0, 280, 280] } } });
+const scenario = action => ({ name: 'Persona line', initial: 'speak', states: {
+  speak: { questions: {}, rules: [{ action, next: 'done' }] },
+  done: { questions: {}, rules: [{ outcome: 'OBSERVED' }] },
+} });
+const ARGS = action => ({ project_id: 'fixture-project', mode: 'control', scenario: scenario(action), limits: { max_steps: 2, max_seconds: 30, settle_ms: 0 }, report: false });
+const VOICE = { type: 'voice', source: 'C:/clips/mayor.wav', device: 'CABLE Input (VB-Audio Virtual Cable)', lead_ms: 20, tail_ms: 20 };
+const CAPS = { window_input: 1, mouse_hold: true, ptt: true, input_max_age_optional: true, hold_max_ms: HOLD_MS_TYPE_BOUND, input_cancel: true };
+
+// A JS model of the bridge hold contract (the Python side is covered in client/test_playtest_input.py):
+// key down, tick until ms, cancel by input_id at the next tick, focus loss ends the hold; key up always.
+function fakeBridge({ caps = CAPS, focusLossAfterMs = null } = {}) {
+  const log = [], cancelled = new Set(), requests = [];
+  const bridge = async (req, opts) => {
+    requests.push({ req, opts });
+    if (req.cmd === 'ping') return { capabilities: caps };
+    if (req.cmd === 'input_cancel') { cancelled.add(req.input_id); log.push(['cancel', req.input_id]); return { ok: true }; }
+    const { action } = req;
+    if (!['ptt', 'hold', 'key'].includes(action.type)) return { ok: false, error: 'unexpected_action' };
+    if (cancelled.has(req.input_id)) return { ok: false, error: 'input_cancelled' };
+    log.push(['down', action.key, Date.now()]);
+    const started = Date.now();
+    try {
+      while (Date.now() - started < (action.ms || 0)) {
+        await new Promise(r => setTimeout(r, 5));
+        if (cancelled.has(req.input_id)) return { ok: false, error: 'input_cancelled', outcome: 'partial_or_unknown' };
+        if (focusLossAfterMs !== null && Date.now() - started >= focusLossAfterMs) return { ok: false, error: 'window_focus_changed', outcome: 'partial_or_unknown' };
+      }
+      return { ok: true };
+    } finally { log.push(['up', action.key, Date.now()]); }
+  };
+  return { bridge, log, requests };
+}
+
+// The real playClipToVirtualMic with a fake Windows audio backend (no device, no PowerShell).
+function fakeAudio({ playMs = 120 } = {}) {
+  const events = [];
+  return {
+    events,
+    audio: {
+      platform: 'win32',
+      listDevices: async () => ({ ok: true, playback: [{ name: 'CABLE Input (VB-Audio Virtual Cable)', id: 'cable' }], capture: [] }),
+      play: async ({ device }) => {
+        const started_at = new Date().toISOString(); events.push(['play', device, Date.now()]);
+        let stop; const done = new Promise((resolve, reject) => {
+          const timer = setTimeout(() => { events.push(['end', Date.now()]); resolve({ ended_at: new Date().toISOString() }); }, playMs);
+          stop = () => { clearTimeout(timer); events.push(['stopped', Date.now()]); reject(new Error('killed')); };
+        });
+        return { started_at, done, stop };
+      },
+    },
+  };
+}
+
+function harness({ bridge, audio, env = { UEFN_PLAYTEST_PTT_KEY: 'y' }, clipMs = 100 }) {
+  let revision = 0; const id = `fixture-${randomUUID()}`, calls = [];
+  const hosted = { call: async (name, args) => {
+    calls.push({ name, args });
+    if (name === 'playtest_run_create') return { run: { run_id: id, lifecycle: 'queued', revision } };
+    if (name === 'playtest_run_get') return { run: { run_id: id, lifecycle: 'running', revision } };
+    if (name === 'playtest_run_update') return { run: { revision: ++revision } };
+    if (name === 'visual_review') return { status: 'reviewed', model: 'jev-1.14.0', observations: [], answers: {} };
+    return { status: 'ok' };
+  }, upload: async () => ({ revision: ++revision, evidence: { id: 'e' } }) };
+  // A real wav in the workspace: the real playClipToVirtualMic reads it and computes its duration.
+  const wavPath = join(directory, `line-${randomUUID()}.wav`);
+  const ready = writeFile(wavPath, encodePcm16Wav({ sampleRate: 16000, channels: 1, samples: new Int16Array(Math.round(16 * clipMs)) }));
+  const playClip = async (args, deps) => { await ready; return playClipToVirtualMic({ ...args, source: wavPath }, { ...deps, audio, workspace: directory }); };
+  return { id, calls, deps: { env, hosted, evidence: { resolve: () => null }, capture: async () => frame(), bridge, playClip } };
+}
+async function done(run_id) {
+  for (let i = 0; i < 1000; i++) { const s = await playtestStatus({ run_id }); if (s.state !== 'running') return s; await new Promise(r => setTimeout(r, 5)); }
+  throw new Error('run did not finish');
+}
+const inputEvent = h => h.calls.flatMap(c => c.args.event?.events || []).find(e => e.type === 'input');
+
+test('scenario: y and every bridge key are allowed; ptt/hold length has no 2 s cap (type bound only); voice fields validated', () => {
+  assert.doesNotThrow(() => validateScenario(scenario({ type: 'ptt', key: 'y', ms: 45000 })));
+  assert.doesNotThrow(() => validateScenario(scenario({ type: 'hold', key: 'g', ms: HOLD_MS_TYPE_BOUND })));
+  assert.throws(() => validateScenario(scenario({ type: 'ptt', key: 'y', ms: HOLD_MS_TYPE_BOUND + 1 })), /invalid_action_duration/);
+  assert.throws(() => validateScenario(scenario({ type: 'ptt', key: 'y' })), /invalid_action_fields/, 'ms stays required');
+  assert.throws(() => validateScenario(scenario({ type: 'mouse_hold', box: 'b', presence: 'p', button: 'left', ms: 2001 })), /duration|box/);
+  assert.throws(() => validateScenario(scenario({ type: 'key', key: 'ctrl' })), /invalid_action_key/);
+  assert.doesNotThrow(() => validateScenario(scenario(VOICE)));
+  assert.doesNotThrow(() => validateScenario(scenario({ ...VOICE, key: 'y', gain_db: -3 })));
+  for (const bad of [{ ...VOICE, key: 'win' }, { ...VOICE, gain_db: 9 }, { ...VOICE, lead_ms: -1 }, { ...VOICE, extra: 1 }, { type: 'voice', source: 'x' }, { ...VOICE, device: ' ' }]) {
+    assert.throws(() => validateScenario(scenario(bad)), /invalid_/, JSON.stringify(bad));
+  }
+  assert.equal(pttKeySetting({}), null);
+  assert.equal(pttKeySetting({ UEFN_PLAYTEST_PTT_KEY: 'Y' }), 'y');
+  assert.throws(() => pttKeySetting({ UEFN_PLAYTEST_PTT_KEY: 'alt' }), /invalid_UEFN_PLAYTEST_PTT_KEY/);
+});
+
+test('voice: the PTT key is down before playback starts and released after it ends; focus-checked bridge ptt with the configured key', async () => {
+  const b = fakeBridge(), a = fakeAudio({ playMs: 120 });
+  const h = harness({ bridge: b.bridge, audio: a.audio });
+  await runPlaytest(ARGS(VOICE), h.deps);
+  const result = await done(h.id);
+  assert.equal(result.inputs, 1, result.reason);
+  const down = b.log.find(e => e[0] === 'down'), up = b.log.find(e => e[0] === 'up');
+  const play = a.events.find(e => e[0] === 'play'), end = a.events.find(e => e[0] === 'end');
+  assert.equal(down[1], 'y');
+  assert.ok(down[2] <= play[2], 'key down before playback');
+  assert.ok(up[2] >= end[1], 'key up after playback ends');
+  const hold = b.requests.find(r => r.req.cmd === 'window_input').req;
+  assert.deepEqual(hold.window, WINDOW); assert.equal(hold.action.type, 'ptt'); assert.match(hold.input_id, /^in-/);
+  const event = inputEvent(h);
+  assert.equal(event.receipt.ok, true); assert.equal(event.receipt.released, 'after_playback');
+  assert.equal(event.receipt.voice.played, true); assert.equal(event.receipt.voice.key, 'y');
+});
+
+test('voice: focus loss during the line releases the key (bridge) and stops playback; no success', async () => {
+  const b = fakeBridge({ focusLossAfterMs: 60 }), a = fakeAudio({ playMs: 2000 });
+  const h = harness({ bridge: b.bridge, audio: a.audio, clipMs: 2000 });
+  await runPlaytest(ARGS(VOICE), h.deps);
+  const result = await done(h.id);
+  assert.equal(result.inputs, 0);
+  assert.equal(result.reason, 'scoped_input_refused: window_focus_changed');
+  assert.ok(b.log.some(e => e[0] === 'up'));
+  assert.ok(a.events.some(e => e[0] === 'stopped'), 'playback stopped');
+  assert.equal(a.events.some(e => e[0] === 'end'), false);
+});
+
+test('voice: stop_playtest releases the key and stops playback', async () => {
+  const b = fakeBridge(), a = fakeAudio({ playMs: 5000 });
+  const h = harness({ bridge: b.bridge, audio: a.audio, clipMs: 5000 });
+  await runPlaytest(ARGS(VOICE), h.deps);
+  for (let i = 0; i < 200 && !a.events.some(e => e[0] === 'play'); i++) await new Promise(r => setTimeout(r, 5));
+  await stopPlaytest({ run_id: h.id });
+  const result = await done(h.id);
+  assert.equal(result.outcome, 'STOPPED');
+  assert.equal(result.inputs, 0);
+  assert.ok(b.log.some(e => e[0] === 'cancel'), 'input_cancel sent');
+  assert.ok(b.log.some(e => e[0] === 'up'), 'key released');
+  assert.ok(a.events.some(e => e[0] === 'stopped'), 'playback stopped');
+});
+
+test('long ptt (12 s) is sent as one hold with a matching bridge timeout; stop releases it via input_cancel', async () => {
+  const b = fakeBridge();
+  const h = harness({ bridge: b.bridge, audio: fakeAudio().audio });
+  await runPlaytest(ARGS({ type: 'ptt', key: 'y', ms: 12000 }), h.deps);
+  for (let i = 0; i < 200 && !b.log.some(e => e[0] === 'down'); i++) await new Promise(r => setTimeout(r, 5));
+  const sent = b.requests.find(r => r.req.cmd === 'window_input');
+  assert.equal(sent.req.action.ms, 12000); assert.ok(sent.opts.timeoutMs >= 12000);
+  await stopPlaytest({ run_id: h.id });
+  const result = await done(h.id);
+  assert.equal(result.outcome, 'STOPPED');
+  assert.ok(b.log.some(e => e[0] === 'up'));
+});
+
+test('old bridge (no hold_max_ms/input_cancel, e.g. a Dec 1 install): ptt <= 2000 unchanged; longer holds and voice refused before run create', async () => {
+  const legacy = { window_input: 1, mouse_hold: true, ptt: true };
+  let b = fakeBridge({ caps: legacy });
+  let h = harness({ bridge: b.bridge, audio: fakeAudio().audio });
+  await runPlaytest(ARGS({ type: 'ptt', key: 'y', ms: 500 }), h.deps);
+  assert.equal((await done(h.id)).inputs, 1);
+  assert.equal(Object.hasOwn(b.requests.find(r => r.req.cmd === 'window_input').req, 'input_id'), false, 'old bridges get no input_id');
+  for (const [action, error] of [[{ type: 'ptt', key: 'y', ms: 2001 }, /ptt_duration_bridge_cap_2000/], [VOICE, /voice_bridge_required/]]) {
+    b = fakeBridge({ caps: legacy }); h = harness({ bridge: b.bridge, audio: fakeAudio().audio });
+    await assert.rejects(runPlaytest(ARGS(action), h.deps), error);
+    assert.equal(h.calls.filter(c => c.name === 'playtest_run_create').length, 0);
+  }
+});
+
+test('voice without a key and without UEFN_PLAYTEST_PTT_KEY is refused before run create; the action key wins over the setting', async () => {
+  let b = fakeBridge(); let h = harness({ bridge: b.bridge, audio: fakeAudio().audio, env: {} });
+  await assert.rejects(runPlaytest(ARGS(VOICE), h.deps), /voice_requires_ptt_key/);
+  assert.equal(h.calls.filter(c => c.name === 'playtest_run_create').length, 0);
+  b = fakeBridge(); h = harness({ bridge: b.bridge, audio: fakeAudio().audio, env: { UEFN_PLAYTEST_PTT_KEY: 'y' } });
+  await runPlaytest(ARGS({ ...VOICE, key: 't' }), h.deps);
+  assert.equal((await done(h.id)).inputs, 1);
+  assert.equal(b.log.find(e => e[0] === 'down')[1], 't');
+});
