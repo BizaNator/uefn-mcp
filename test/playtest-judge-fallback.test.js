@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { runPlaytest, playtestStatus } from '../src/playtest-runner.js';
 import { runWithCaller } from '../src/request-context.js';
+import { withProjectScope } from './fixtures/hosted-scope.js';
 
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAARgAAAEYAQAAAACv9dQhAAAATklEQVR42u3ZoQ3AMAADwU8X6f47RkpJigqKI52pD5l6rH5zxTAMwzAMwzBMVWtnfpr7rWzIMAzDMAzDMAzDMMzpZvgQGYZhGIZhGKaqB4heFTaRz7VhAAAAAElFTkSuQmCC', 'base64');
 let directory, previous;
@@ -40,7 +41,7 @@ function harness({ env = FALLBACK, hosted: hostedPlan = () => ({}), local: local
     }
     return { status: 'ok' };
   }, upload: async () => ({ revision: ++revision, evidence: { id: 'e1' } }) };
-  const deps = { env, hosted, evidence: { resolve: () => null },
+  const deps = { env, hosted: withProjectScope(hosted), evidence: { resolve: () => null },
     capture: async () => { const f = capture ? capture(shots.length) : geo(png); shots.push(f.out.shot); return f; },
     bridge: async req => { if (req.cmd === 'ping') return { capabilities: { window_input: true } }; inputs.push(req); return { ok: true, window: req.window }; },
     localJudge: { model: 'decider-4b-v2.1', assertLocalModel: async () => {}, review: async payload => {

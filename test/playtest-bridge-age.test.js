@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { runPlaytest, playtestStatus } from '../src/playtest-runner.js';
+import { withProjectScope } from './fixtures/hosted-scope.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAARgAAAEYAQAAAACv9dQhAAAATklEQVR42u3ZoQ3AMAADwU8X6f47RkpJigqKI52pD5l6rH5zxTAMwzAMwzBMVWtnfpr7rWzIMAzDMAzDMAzDMMzpZvgQGYZhGIZhGKaqB4heFTaRz7VhAAAAAElFTkSuQmCC', 'base64');
@@ -52,7 +53,7 @@ function harness({ env = ENV, delay = () => 0, capture = null } = {}) {
     if (name === 'playtest_run_update') return { run: { revision: ++revision } };
     return { status: 'ok' };
   }, upload: async () => ({ revision: ++revision, evidence: { id: 'e1' } }) };
-  const deps = { env, hosted, evidence: { resolve: () => null },
+  const deps = { env, hosted: withProjectScope(hosted), evidence: { resolve: () => null },
     capture: async req => {
       const f = capture ? capture(frames.length, req, created()) : geo();
       if (created()) frames.push(f); shots.set(f.out.shot, f.out); return f;

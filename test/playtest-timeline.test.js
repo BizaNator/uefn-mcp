@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { runPlaytest, playtestStatus, TIMELINE_SOURCE_KINDS } from '../src/playtest-runner.js';
 import { hostClockIdentity, sameClock, hostIdFile } from '../src/host-clock.js';
+import { withProjectScope } from './fixtures/hosted-scope.js';
 
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAARgAAAEYAQAAAACv9dQhAAAATklEQVR42u3ZoQ3AMAADwU8X6f47RkpJigqKI52pD5l6rH5zxTAMwzAMwzBMVWtnfpr7rWzIMAzDMAzDMAzDMMzpZvgQGYZhGIZhGKaqB4heFTaRz7VhAAAAAElFTkSuQmCC', 'base64');
 let directory, previous;
@@ -37,7 +38,7 @@ function harness({ receipt = { ok: true }, log } = {}) {
     if (log) await appendFile(log, 'MISSION_DONE\n');   // the press makes the game log the marker
     return receipt;
   };
-  return { id, calls, deps: { env: { UEFN_RECORDER_DIR: join(directory, 'recorder') }, hosted, evidence: { resolve: () => null }, capture: async () => frame(), bridge } };
+  return { id, calls, deps: { env: { UEFN_RECORDER_DIR: join(directory, 'recorder') }, hosted: withProjectScope(hosted), evidence: { resolve: () => null }, capture: async () => frame(), bridge } };
 }
 const scenarioWith = log => ({ name: 'Press then witness', initial: 'act', states: {
   act: { questions: { done: { type: 'noul', instructions: 'Done in @image:frame?' } }, rules: [{ action: { type: 'key', key: 'e' }, next: 'verify' }] },

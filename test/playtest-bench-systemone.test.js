@@ -10,6 +10,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
 import { LocalVisualJudge, refuseSystemOneListing, buildSystemOneRequest } from '../src/playtest-local-judge.js';
 import { runPlaytest, playtestStatus } from '../src/playtest-runner.js';
+import { withProjectScope } from './fixtures/hosted-scope.js';
 
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAARgAAAEYAQAAAACv9dQhAAAATklEQVR42u3ZoQ3AMAADwU8X6f47RkpJigqKI52pD5l6rH5zxTAMwzAMwzBMVWtnfpr7rWzIMAzDMAzDMAzDMMzpZvgQGYZhGIZhGKaqB4heFTaRz7VhAAAAAElFTkSuQmCC', 'base64');
 let directory, previous;
@@ -39,7 +40,7 @@ function harness({ answer = () => answersFor(), delay = () => 0, env = BENCH, ca
     if (name === 'visual_review') throw new Error('hosted visual_review must not be called in local mode');
     return { status: 'ok' };
   }, upload: async () => ({ revision: ++revision, evidence: { id: 'e1' } }) };
-  const deps = { env, hosted, evidence: { resolve: () => null },
+  const deps = { env, hosted: withProjectScope(hosted), evidence: { resolve: () => null },
     capture: async req => { const f = capture ? capture(shots.length, req) : geo(png); if (!created()) preCreateCaptures++; else shots.push(f.out.shot); return f; },
     bridge: async req => { if (req.cmd === 'ping') return { capabilities: { window_input: true } }; inputs.push(req); return { ok: true, window: req.window }; },
     localJudge: { assertLocalModel: async () => {}, review: async payload => {
