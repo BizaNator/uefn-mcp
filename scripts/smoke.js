@@ -176,6 +176,7 @@ const EXPECTED_TOOLS = [
   'build_performance_audit',
   'convert_mesh_to_vcol',
   'optimize_audio',
+  'analyze_audio',
   'measure_audio_loudness',
   'audio_to_midi',
   'p4',
