@@ -1,14 +1,16 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rm, stat, truncate, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { ObsRequestError } from '../src/obs-websocket.js';
 import {
-  COLLECTION, FRAMES, INPUTS, installRecorder, LAUNCH_ARGS, OBS_VERSION, OBS_ZIP_BYTES, OBS_ZIP_SHA256, OBS_ZIP_URL,
-  obsInfoVersion, parseWindowValue, pickDeviceItem, pickWindowItem, PROFILE, recorderConfigFiles, recorderInstalled,
-  recorderPaths, recordingStatus, resolveKind, SCENE, startRecording, stopRecording, takeAudio, TRACK_MASK, UPLOAD_LIMIT_BYTES,
-  writeRecorderConfig,
+  clockIdentity, COLLECTION, estimateFilmStart, FRAMES, INPUTS, installRecorder, LAUNCH_ARGS, OBS_VERSION, OBS_ZIP_BYTES, OBS_ZIP_SHA256, OBS_ZIP_URL,
+  obsInfoVersion, parseWindowValue, pickDeviceItem, pickWindowItem, probeMedia, PROFILE, readProbe, recorderConfigFiles, recorderInstalled,
+  recorderPaths, recordingStatus, remuxTake, resolveKind, SCENE, startRecording, stopRecording, takeAudio, takeTimeline, TIMELINE_SCHEMA,
+  TRACK_MASK, UPLOAD_LIMIT_BYTES, writeRecorderConfig,
 } from '../src/portable-recorder.js';
 import { createUeFnMcpServer } from '../src/server.js';
 
@@ -90,7 +92,7 @@ const named = (obs, type) => obs.calls.filter(([requestType]) => requestType ===
 
 /** A Windows host with one private recorder that starts when spawned and stops when closed. */
 function fakeHost(paths, obs, overrides = {}) {
-  const log = { spawns: [], kills: [], connects: [], remuxes: [] };
+  const log = { spawns: [], kills: [], connects: [], remuxes: [], probes: [] };
   let running = Boolean(overrides.running);
   let clock = 1_800_000_000_000;
   const host = {
@@ -107,8 +109,16 @@ function fakeHost(paths, obs, overrides = {}) {
       return obs;
     },
     async remux(source, target, order) { log.remuxes.push({ source, target, order }); await writeFile(target, 'mp4 copy'); },
+    // The take as ffprobe reads it: video starts 400 ms in on the MKV, and the copy starts it at 23 ms.
+    async probe(path) {
+      log.probes.push(path);
+      return path.endsWith('.mp4') ? { first_presented_pts_ms: 23, video_start_ms: 23, duration_ms: 8033.673 }
+        : { first_presented_pts_ms: 400, video_start_ms: 400, duration_ms: 8423 };
+    },
     async sleep() {},
     now: () => (clock += 250),
+    // A monotonic clock that read zero at 1_700_000_000_000 and moves with the wall clock above.
+    monotonic: () => BigInt((clock += 250) - 1_700_000_000_000) * 1_000_000n,
     ...overrides.host,
   };
   return { host, log, isRunning: () => running };
@@ -401,6 +411,20 @@ test('a take records the game window with game, voice and mix on their own track
   assert.equal(result.source_width, 2560);
   assert.deepEqual(result.silenced_global_sources, ['Desktop Audio', 'Mic/Aux']);
   assert.match(result.film_started_at, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+  assert.match(result.take_id, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+  // The start is an estimate and says how it was made: OBS's own count, from the middle of the request that saw it.
+  assert.equal(result.film_start.utc, result.film_started_at);
+  assert.equal(result.film_start.method, 'obs_output_duration');
+  assert.equal(result.film_start.estimate, true);
+  assert.equal(result.film_start.observed.output_duration_ms, 1500);
+  // The fake clocks move 250 ms on every read, so the request that saw the take spans two reads.
+  assert.equal(result.film_start.observed.round_trip_ms, 500);
+  assert.equal(result.film_start.uncertainty_ms, Math.ceil(250 + 1000 / 60));
+  assert.equal(BigInt(result.film_start.observed.monotonic_ns) - BigInt(result.film_start.monotonic_ns), 1_500_000_000n);
+  assert.match(result.clock.host_id, /^[0-9a-f]{32}$/);
+  assert.equal(result.clock.monotonic, 'hrtime_ns');
+  assert.equal(result.clock.monotonic_zero_utc, new Date(1_700_000_000_000 + 250).toISOString());
+  assert.equal((await readFile(join(root, 'host-id'), 'utf8')).trim(), result.clock.host_id);
 
   // The control password lives in the recorder's own settings and nowhere a caller can read it.
   const password = JSON.parse(await readFile(join(paths.config, 'plugin_config', 'obs-websocket', 'config.json'), 'utf8')).server_password;
@@ -439,6 +463,7 @@ test('a take records the game window with game, voice and mix on their own track
   assert.equal(status.recording, true);
   assert.equal(status.duration_ms, 1500);
   assert.equal(status.take.source, 'fortnite');
+  assert.equal(status.take.take_id, result.take_id);
   assert.ok(!JSON.stringify(status).includes(password));
 
   const second = await startRecording({}, { paths, host });
@@ -458,12 +483,35 @@ test('a take records the game window with game, voice and mix on their own track
   assert.equal(stopped.remuxed, true);
   assert.equal(stopped.duration_ms, 1500);
   assert.equal(stopped.film_started_at, result.film_started_at);
+  assert.equal(stopped.take_id, result.take_id);
   assert.deepEqual(log.remuxes, [{ source: take, target: stopped.path, order: ['mix', 'game', 'voice_in'] }]);
+  assert.deepEqual(log.probes, [take, stopped.path]);
+  const sha = text => createHash('sha256').update(text).digest('hex');
+  assert.equal(stopped.sha256, sha('mp4 copy'));
+  // The timeline keeps the MKV's own timebase and says where the copy sits in it.
+  const timeline = stopped.timeline;
+  assert.equal(timeline.schema, TIMELINE_SCHEMA);
+  assert.equal(timeline.take_id, result.take_id);
+  assert.deepEqual(timeline.clock, result.clock);
+  assert.deepEqual(timeline.film_start, { ...result.film_start, source_pts_ms: 400 });
+  assert.deepEqual(timeline.source, { role: 'source', container: 'mkv', sha256: sha('mkv take'), bytes: 8, first_presented_pts_ms: 400, video_start_ms: 400, duration_ms: 8423 });
+  assert.deepEqual(timeline.derivatives, [{
+    role: 'mp4_copy', container: 'mp4', sha256: sha('mp4 copy'), bytes: 8, first_presented_pts_ms: 23, video_start_ms: 23, duration_ms: 8033.673,
+    source_offset_ms: 377, source_interval_ms: [400, 8410.673],
+  }]);
+  const timelineText = JSON.stringify(timeline);
+  assert.ok(!timelineText.includes(root) && !timelineText.includes('.mkv') && !timelineText.includes(password));
   assert.deepEqual(stopped.audio_streams, [{ stream: 0, name: 'mix' }, { stream: 1, name: 'game' }, { stream: 2, name: 'voice_in' }]);
   assert.deepEqual(stopped.check_clip, { path: stopped.path, finalMixTrack: 0, stems: [{ track: 1, name: 'game' }, { track: 2, name: 'voice_in' }] });
   assert.deepEqual(stopped.recorder, { closed: true });
   assert.deepEqual(log.kills, [[4242, false]]);
-  assert.equal(JSON.parse(await readFile(paths.state, 'utf8')).take, null);
+  const after = JSON.parse(await readFile(paths.state, 'utf8'));
+  assert.equal(after.take, null);
+  assert.deepEqual(after.last_take, { take_id: result.take_id, path: stopped.path, sha256: stopped.sha256, stopped_at: after.last_take.stopped_at, timeline });
+  // With the recorder closed, recording_status still finds the last take, as it would after a stop on the time limit.
+  const closedStatus = await recordingStatus({}, { paths, host });
+  assert.equal(closedStatus.running, false);
+  assert.equal(closedStatus.last_take.take_id, result.take_id);
   assert.equal((await stopRecording({}, { paths, host })).code, 'recorder_not_running');
 });
 
@@ -655,10 +703,82 @@ test('a take over the upload limit says so', async (t) => {
   await mkdir(dirname(take), { recursive: true });
   await writeFile(take, 'mkv take');
   await truncate(take, UPLOAD_LIMIT_BYTES + 1);
-  const stopped = await stopRecording({ remux: false }, { paths, host });
+  const noProbe = { ...host, probe: async () => { throw Object.assign(new Error('spawn ffprobe ENOENT'), { code: 'ENOENT' }); } };
+  const stopped = await stopRecording({ remux: false }, { paths, host: noProbe });
   assert.equal(stopped.bytes, UPLOAD_LIMIT_BYTES + 1);
+  // Without ffprobe the hash is still there, the timestamps are null, and the record says why.
+  assert.match(stopped.sha256, /^[0-9a-f]{64}$/);
+  assert.equal(stopped.timeline.source.sha256, stopped.sha256);
+  assert.equal(stopped.timeline.source.first_presented_pts_ms, null);
+  assert.match(stopped.timeline.source.probe_note, /ffprobe was not found/);
+  assert.equal(stopped.timeline.film_start.source_pts_ms, null);
+  assert.deepEqual(stopped.timeline.derivatives, []);
   assert.equal(stopped.over_upload_limit, true);
   assert.match(stopped.upload_note, /100 MB/);
+});
+
+test('the start estimate takes the middle of the request and counts the frame time and half the round trip', () => {
+  const start = estimateFilmStart({ sentUtc: 1_800_000_010_000, sentMono: 5_000_000_000n, gotMono: 5_040_000_000n }, 1200, 30);
+  assert.equal(start.utc, new Date(1_800_000_010_000 + 20 - 1200).toISOString());
+  assert.equal(start.monotonic_ns, String(5_020_000_000n - 1_200_000_000n));
+  assert.equal(start.observed.monotonic_ns, '5020000000');
+  assert.equal(start.observed.round_trip_ms, 40);
+  assert.equal(start.uncertainty_ms, Math.ceil(20 + 1000 / 30));
+  assert.equal(start.estimate, true);
+  assert.match(start.note, /encoder delay/);
+});
+
+test('a clock identity is a random id kept in the recorder folder, never a machine name', async (t) => {
+  const root = await folder(t);
+  const paths = recorderPaths({ UEFN_RECORDER_DIR: root });
+  const host = { now: () => 1_800_000_000_000, monotonic: () => 3_600_000_000_000n };
+  const first = await clockIdentity(paths, host);
+  const again = await clockIdentity(paths, host);
+  assert.match(first.host_id, /^[0-9a-f]{32}$/);
+  assert.equal(again.host_id, first.host_id);
+  assert.equal(first.monotonic_zero_utc, new Date(1_800_000_000_000 - 3_600_000).toISOString());
+  await writeFile(join(root, 'host-id'), 'MY-PC\n');
+  assert.notEqual((await clockIdentity(paths, host)).host_id, 'MY-PC');
+});
+
+test('ffprobe output is read as the first presented frame, the stream start and the container duration', () => {
+  assert.deepEqual(readProbe({
+    frames: [{ best_effort_timestamp_time: '0.433333' }, { pts_time: '0.400000' }, { pts_time: 'N/A' }],
+    streams: [{ start_time: '0.400000' }], format: { duration: '8.423000' },
+  }), { first_presented_pts_ms: 400, video_start_ms: 400, duration_ms: 8423 });
+  assert.deepEqual(readProbe({ frames: [], streams: [{}], format: {} }), { first_presented_pts_ms: null, video_start_ms: null, duration_ms: null });
+  const copy = { sha256: 'b', bytes: 2, first_presented_pts_ms: null, video_start_ms: null, duration_ms: 10 };
+  const line = takeTimeline(null, { sha256: 'a', bytes: 1, first_presented_pts_ms: 400, video_start_ms: 400, duration_ms: 20 }, copy);
+  assert.equal(line.take_id, null);
+  assert.equal(line.film_start, null);
+  assert.equal(line.derivatives[0].source_offset_ms, null);
+  assert.equal(line.derivatives[0].source_interval_ms, null);
+});
+
+test('a real take that starts 400 ms in keeps its timebase in the record and its copy maps a late frame back exactly', async (t) => {
+  try {
+    for (const bin of ['ffmpeg', 'ffprobe']) execFileSync(bin, ['-version']);
+  } catch (err) {
+    if (err.code === 'ENOENT') return t.skip('FFmpeg and ffprobe required');
+    throw err;
+  }
+  const dir = await folder(t);
+  const source = join(dir, 'take.mkv');
+  const target = join(dir, 'take.mp4');
+  execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc=size=160x90:rate=25:duration=8',
+    ...['300', '500', '700'].flatMap(f => ['-f', 'lavfi', '-i', `sine=f=${f}:d=8`]),
+    '-map', '0:v', '-map', '1:a', '-map', '2:a', '-map', '3:a', '-c:v', 'mpeg4', '-c:a', 'aac', '-output_ts_offset', '0.4', source]);
+  await remuxTake(source, target, ['mix', 'game', 'voice_in']);
+  const describe = async path => ({ sha256: createHash('sha256').update(await readFile(path)).digest('hex'), bytes: (await stat(path)).size, ...await probeMedia(path) });
+  const line = takeTimeline({ take_id: 'take-1' }, await describe(source), await describe(target));
+  assert.equal(line.source.first_presented_pts_ms, 400);
+  const [copy] = line.derivatives;
+  assert.ok(Number.isFinite(copy.source_offset_ms) && copy.source_offset_ms > 0, JSON.stringify(copy));
+  assert.equal(copy.source_interval_ms[0], 400);
+  // The frame shown at 6.000 s of the MKV (frame 140) is found in the copy at 6.000 s minus the recorded offset.
+  const frames = JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'frame=pts_time', '-of', 'json', target], { encoding: 'utf8' })).frames;
+  const late = Math.round(Number(frames[140].pts_time) * 1e6) / 1e3;
+  assert.equal(Math.round((late + copy.source_offset_ms) * 1e3) / 1e3, 6000);
 });
 
 test('only local stdio clients register the recorder tools, off until the playtest toolset is enabled', () => {

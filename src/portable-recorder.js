@@ -5,7 +5,7 @@
 // An OBS the person installed is never read, changed, or closed. Nothing is
 // bundled. The recorder is driven over its own obs-websocket on this machine.
 import { execFile, spawn } from 'node:child_process';
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { createReadStream, createWriteStream } from 'node:fs';
 import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
@@ -51,9 +51,9 @@ export const TRACK_MASK = 7;
 export const UPLOAD_LIMIT_BYTES = 100 * 1024 * 1024;
 
 export const INSTALL_DESCRIPTION = `Local Windows playtest setup. Fetch the official OBS Studio ${OBS_VERSION} zip from github.com/obsproject (about 236 MB, 620 MB unpacked), check it against a pinned SHA-256, and unpack it into this client's own folder as a private recorder. It runs in portable mode with its own settings, so an OBS already installed on this machine is never read, changed, or closed. No administrator prompt. Returns installed true when ready. While the download is still running it returns state and bytes_done: call again to follow it. dry_run returns the plan and downloads nothing.`;
-export const START_DESCRIPTION = 'Local Windows playtest recording. Start the private recorder if needed and record the Fortnite client or the UEFN editor window with three audio tracks: that application\'s own sound (game), the capture device named in voice_device (voice_in, silent when none is named), and a mix of both. No desktop sound and no default microphone are recorded. Returns film_started_at (UTC) for the report record. Stop with stop_recording. Needs install_recorder first.';
-export const STOP_DESCRIPTION = 'Stop the take started by start_recording, wait for the file to finalize, and write an MP4 viewing copy next to the MKV with the mix as its first audio stream. Returns both paths, the audio streams of the returned file, and the arguments to pass to check_clip. Closes the private recorder unless keep_open is true. Never closes another OBS.';
-export const STATUS_DESCRIPTION = 'Report whether the private recorder is installed, running, and recording, with the take\'s duration and size. Reads only. Starts nothing.';
+export const START_DESCRIPTION = 'Local Windows playtest recording. Start the private recorder if needed and record the Fortnite client or the UEFN editor window with three audio tracks: that application\'s own sound (game), the capture device named in voice_device (voice_in, silent when none is named), and a mix of both. No desktop sound and no default microphone are recorded. Returns take_id and film_started_at (UTC, an estimate with its method and uncertainty in film_start) for the report record. Stop with stop_recording. Needs install_recorder first.';
+export const STOP_DESCRIPTION = 'Stop the take started by start_recording, wait for the file to finalize, and write an MP4 viewing copy next to the MKV with the mix as its first audio stream. Returns both paths, the SHA-256 of the returned file, the audio streams of the returned file, the arguments to pass to check_clip, and a timeline without paths: take_id, the clock of the start estimate, and each file\'s hash, measured first video timestamp and duration, with the MP4\'s interval of the MKV. Closes the private recorder unless keep_open is true. Never closes another OBS.';
+export const STATUS_DESCRIPTION = 'Report whether the private recorder is installed, running, and recording, with the take\'s duration and size, and last_take (take_id, path, SHA-256 and timeline of the last stopped take, also one stopped by its time limit). Reads only. Starts nothing.';
 
 function fail(code, error, extra = {}) {
   return { ok: false, code, error, ...extra };
@@ -216,6 +216,112 @@ export async function hashFile(path) {
   return { bytes, sha256: hash.digest('hex') };
 }
 
+export const TIMELINE_SCHEMA = 'uefnmcp.take_timeline/1';
+
+const millis = seconds => {
+  const value = Number(seconds);
+  return seconds !== undefined && seconds !== null && seconds !== '' && Number.isFinite(value) ? Math.round(value * 1e6) / 1e3 : null;
+};
+const round3 = value => Math.round(value * 1e3) / 1e3;
+
+/** Timestamps of the first video stream as ffprobe read them from the file: the first decoded frame, the stream start, the container duration. */
+export function readProbe(meta) {
+  const frames = (meta?.frames ?? []).map(frame => millis(frame.best_effort_timestamp_time ?? frame.pts_time)).filter(value => value !== null);
+  return {
+    first_presented_pts_ms: frames.length ? Math.min(...frames) : null,
+    video_start_ms: millis(meta?.streams?.[0]?.start_time),
+    duration_ms: millis(meta?.format?.duration),
+  };
+}
+
+/** Decode the first seconds of the first video stream. Nothing is written. */
+export async function probeMedia(path, { ffprobe = process.env.UEFN_PLAYTEST_FFPROBE || 'ffprobe' } = {}) {
+  const { stdout } = await runFile(ffprobe, ['-v', 'error', '-select_streams', 'v:0', '-read_intervals', '%+3', '-show_frames',
+    '-show_entries', 'frame=best_effort_timestamp_time,pts_time:stream=start_time:format=duration', '-of', 'json', path],
+  { windowsHide: true, timeout: 120_000, maxBuffer: 8 * 1024 * 1024 });
+  return readProbe(JSON.parse(stdout));
+}
+
+/** Stream copy into MP4 with the audio streams in the given order of TRACK_NAMES. Nothing is re-encoded. */
+export async function remuxTake(source, target, order, { ffmpeg = process.env.UEFN_PLAYTEST_FFMPEG || 'ffmpeg' } = {}) {
+  const audio = order.flatMap((name, index) => ['-map', `0:a:${TRACK_NAMES.indexOf(name)}`,
+    `-metadata:s:a:${index}`, `title=${name}`, `-metadata:s:a:${index}`, `handler_name=${name}`,
+    `-disposition:a:${index}`, index === 0 ? 'default' : '0']);
+  await runFile(ffmpeg, ['-nostdin', '-n', '-v', 'error', '-i', source, '-map', '0:v:0', ...audio, '-c', 'copy', '-movflags', '+faststart', target],
+    { windowsHide: true, timeout: 10 * 60_000, maxBuffer: 1024 * 1024 });
+}
+
+/**
+ * Which clock a monotonic reading belongs to. host_id is a random id kept in the recorder's folder, never a machine or
+ * user name. Two monotonic readings compare only when host_id matches and monotonic_zero_utc agrees.
+ */
+export async function clockIdentity(paths, host) {
+  const file = join(paths.root, 'host-id');
+  let id = String(await readFile(file, 'utf8').catch(() => '')).trim();
+  if (!/^[a-f0-9]{32}$/.test(id)) {
+    id = randomBytes(16).toString('hex');
+    await mkdir(paths.root, { recursive: true });
+    await writeFile(file, `${id}\n`, 'utf8');
+  }
+  const mono = host.monotonic();
+  const utc = host.now();
+  return { host_id: id, monotonic: 'hrtime_ns', monotonic_zero_utc: new Date(utc - Number(mono / 1_000_000n)).toISOString() };
+}
+
+/**
+ * OBS reports how long the take has run (frames written times the frame time). That length taken from the middle of
+ * the request that first saw the take active gives the start. It is an estimate: OBS counts a frame after the encoder
+ * takes it, so the first frame can be earlier by the encoder delay, which uncertainty_ms does not include.
+ */
+export function estimateFilmStart({ sentUtc, sentMono, gotMono }, outputDuration, fps) {
+  const roundTrip = Number(gotMono - sentMono) / 1e6;
+  const elapsed = Number(outputDuration) || 0;
+  const midMono = sentMono + (gotMono - sentMono) / 2n;
+  const midUtc = sentUtc + roundTrip / 2;
+  return {
+    utc: new Date(Math.round(midUtc - elapsed)).toISOString(),
+    monotonic_ns: String(midMono - BigInt(Math.round(elapsed * 1e6))),
+    method: 'obs_output_duration',
+    estimate: true,
+    uncertainty_ms: Math.ceil(roundTrip / 2 + 1000 / fps),
+    observed: { utc: new Date(Math.round(midUtc)).toISOString(), monotonic_ns: String(midMono), output_duration_ms: elapsed, round_trip_ms: round3(roundTrip) },
+    note: 'Estimate from the recorder\'s own count. The first frame can be earlier by the encoder delay, which uncertainty_ms leaves out. A visible marker found in the film measures the residual.',
+  };
+}
+
+/** Hash and timestamps of one finalized file. A missing ffprobe leaves the timestamps null and says so. */
+async function describeMedia(host, path) {
+  const { bytes, sha256 } = await host.hashFile(path);
+  try {
+    return { sha256, bytes, ...await host.probe(path) };
+  } catch (err) {
+    return {
+      sha256, bytes, first_presented_pts_ms: null, video_start_ms: null, duration_ms: null,
+      probe_note: err?.code === 'ENOENT'
+        ? 'ffprobe was not found (PATH or UEFN_PLAYTEST_FFPROBE), so no timestamp was measured.'
+        : 'ffprobe could not read this file, so no timestamp was measured.',
+    };
+  }
+}
+
+/** The take's timeline. It names files by role and hash only: no paths, no credentials. */
+export function takeTimeline(take, source, copy) {
+  const offset = copy && source.first_presented_pts_ms !== null && copy.first_presented_pts_ms !== null
+    ? round3(source.first_presented_pts_ms - copy.first_presented_pts_ms) : null;
+  return {
+    schema: TIMELINE_SCHEMA,
+    take_id: take?.take_id ?? null,
+    clock: take?.clock ?? null,
+    film_start: take?.film_start ? { ...take.film_start, source_pts_ms: source.first_presented_pts_ms } : null,
+    source: { role: 'source', container: 'mkv', ...source },
+    derivatives: copy ? [{
+      role: 'mp4_copy', container: 'mp4', ...copy, source_offset_ms: offset,
+      source_interval_ms: offset === null || copy.duration_ms === null ? null
+        : [round3(copy.first_presented_pts_ms + offset), round3(copy.duration_ms + offset)],
+    }] : [],
+  };
+}
+
 function defaultHost() {
   return {
     platform: process.platform,
@@ -280,17 +386,11 @@ function defaultHost() {
       });
     },
     connect: connectObs,
-    /** Stream copy into MP4 with the audio streams in the given order of TRACK_NAMES. Nothing is re-encoded. */
-    async remux(source, target, order) {
-      const ffmpeg = process.env.UEFN_PLAYTEST_FFMPEG || 'ffmpeg';
-      const audio = order.flatMap((name, index) => ['-map', `0:a:${TRACK_NAMES.indexOf(name)}`,
-        `-metadata:s:a:${index}`, `title=${name}`, `-metadata:s:a:${index}`, `handler_name=${name}`,
-        `-disposition:a:${index}`, index === 0 ? 'default' : '0']);
-      await runFile(ffmpeg, ['-nostdin', '-n', '-v', 'error', '-i', source, '-map', '0:v:0', ...audio, '-c', 'copy', '-movflags', '+faststart', target],
-        { windowsHide: true, timeout: 10 * 60_000, maxBuffer: 1024 * 1024 });
-    },
+    remux: remuxTake,
+    probe: probeMedia,
     sleep: ms => new Promise(resolve => setTimeout(resolve, ms)),
     now: () => Date.now(),
+    monotonic: () => process.hrtime.bigint(),
   };
 }
 
@@ -440,7 +540,7 @@ async function launchRecorder(paths, host, settings) {
   await mkdir(settings.takesDir, { recursive: true });
   await writeRecorderConfig(paths.config, recorderConfigFiles({ ...settings, port, password }));
   const pid = host.spawnDetached(paths.exe, [...LAUNCH_ARGS], paths.bin);
-  const state = { version: OBS_VERSION, pid, port, launched_at: new Date(host.now()).toISOString() };
+  const state = { version: OBS_VERSION, pid, port, launched_at: new Date(host.now()).toISOString(), last_take: previous?.last_take ?? null };
   await writeState(paths, state);
   const deadline = host.now() + (settings.startTimeoutMs ?? 60_000);
   while (host.now() < deadline) {
@@ -658,12 +758,17 @@ export async function startRecording(args = {}, deps = {}) {
       return fail('low_disk_space', `Only ${Math.round(free)} MB is free where takes are saved. Free some space or pass another output_dir.`);
     }
 
+    const clock = await clockIdentity(paths, host);
     await obs.call('StartRecord');
     let active = null;
+    let observed = null;
     for (let attempt = 0; attempt < 40 && !active; attempt++) {
       await host.sleep(250);
+      const sentMono = host.monotonic();
+      const sentUtc = host.now();
       const now = await obs.call('GetRecordStatus');
-      if (now.outputActive) active = now;
+      const gotMono = host.monotonic();
+      if (now.outputActive) { active = now; observed = { sentUtc, sentMono, gotMono }; }
     }
     if (!active) {
       // OBS shows its own error box when an output cannot start. Close the recorder so nothing is left open.
@@ -672,9 +777,9 @@ export async function startRecording(args = {}, deps = {}) {
       await closeRecorder(paths, host, link.state);
       return fail('record_did_not_start', 'OBS accepted the start request but no recording became active. Nothing was recorded, and the recorder was closed.');
     }
-    const startedAt = new Date(host.now() - Math.round(active.outputDuration || 0)).toISOString();
+    const filmStart = estimateFilmStart(observed, active.outputDuration, input.fps);
     const take = {
-      film_started_at: startedAt, source: input.source, window_title: prepared.window?.title ?? null, frame: input.frame, fps: input.fps,
+      take_id: randomUUID(), film_started_at: filmStart.utc, film_start: filmStart, clock, source: input.source, window_title: prepared.window?.title ?? null, frame: input.frame, fps: input.fps,
       output_dir: takesDir, tracks: [...TRACK_NAMES], voice_device: prepared.voice_device, max_minutes: input.max_minutes,
     };
     await writeState(paths, { ...link.state, take });
@@ -738,9 +843,11 @@ export async function stopRecording(args = {}, deps = {}) {
         const withVoice = Boolean(take?.voice_device);
         let layout = takeAudio(withVoice, false);
         result = {
-          ok: true, recording: false, source_path: source, path: source, bytes, duration_ms: Math.round(before.outputDuration || 0),
-          film_started_at: take?.film_started_at ?? null, voice_device: take?.voice_device ?? null,
+          ok: true, recording: false, take_id: take?.take_id ?? null, source_path: source, path: source, bytes,
+          duration_ms: Math.round(before.outputDuration || 0), film_started_at: take?.film_started_at ?? null, voice_device: take?.voice_device ?? null,
         };
+        const sourceFile = await describeMedia(host, source);
+        let copyFile = null;
         if (args.remux !== false) {
           const target = source.replace(/\.mkv$/i, '') + '.mp4';
           const copy = takeAudio(withVoice, true);
@@ -757,6 +864,9 @@ export async function stopRecording(args = {}, deps = {}) {
               : 'FFmpeg could not write the MP4 copy. The MKV is complete.';
           }
         }
+        if (result.remuxed) copyFile = await describeMedia(host, result.path);
+        result.sha256 = (copyFile ?? sourceFile).sha256;
+        result.timeline = takeTimeline(take, sourceFile, copyFile);
         result.audio_streams = layout.streams;
         result.check_clip = { path: result.path, ...layout.check };
         if (result.bytes > UPLOAD_LIMIT_BYTES) {
@@ -767,7 +877,9 @@ export async function stopRecording(args = {}, deps = {}) {
     }
     obs.close();
     obs = null;
-    await writeState(paths, { ...link.state, take: null });
+    // The last stop is kept so a take that stopped on its time limit can still be found by recording_status.
+    const lastTake = result.ok ? { take_id: result.take_id, path: result.path, sha256: result.sha256, stopped_at: new Date(host.now()).toISOString(), timeline: result.timeline } : link.state.last_take ?? null;
+    await writeState(paths, { ...link.state, take: null, last_take: lastTake });
     if (!args.keep_open) Object.assign(result, { recorder: await closeRecorder(paths, host, link.state) });
     return result;
   } catch (err) {
@@ -787,6 +899,8 @@ export async function recordingStatus(_args = {}, deps = {}) {
   const base = { ok: true, installed, version: OBS_VERSION, folder: paths.app, running: false, recording: false };
   if (installJob && !installJob.result) Object.assign(base, { install_state: installJob.progress.state, install_bytes_done: installJob.progress.bytes_done });
   if (!installed) return base;
+  const lastTake = (await readJson(paths.state))?.last_take;
+  if (lastTake) base.last_take = lastTake;
   let link;
   try { link = await connectRunning(paths, host); }
   catch (err) { return fail('node_too_old', err.message); }

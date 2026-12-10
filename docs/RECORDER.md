@@ -70,17 +70,61 @@ audio stream, so a browser plays everything by default, then `game`, then
    checksum, and folder and downloads nothing. A long download returns
    `installed: false` with `state` and `bytes_done`: call again to follow it.
    `zip_path` uses a copy of the same zip already on the machine.
-2. `start_recording`. Returns `film_started_at` (UTC), `tracks`,
+2. `start_recording`. Returns `take_id`, `film_started_at` (UTC, an
+   estimate: see "Take timeline"), `film_start`, `clock`, `tracks`,
    `voice_device`, and `window_title`. The recorder starts hidden in the system
    tray. `max_minutes` (default 30) stops the take by itself while this client
    is running.
-3. `stop_recording`. Returns `source_path` (MKV), `path` (the MP4 when it was
-   written), `bytes`, `duration_ms`, `audio_streams`, and `check_clip`: the
-   arguments to pass to `check_clip` for this file. A file over the 100 MB
-   limit of `upload_playtest_evidence` has `over_upload_limit: true`. The
-   recorder is closed unless `keep_open` is true.
+3. `stop_recording`. Returns `take_id`, `source_path` (MKV), `path` (the MP4
+   when it was written), `sha256` of `path`, `bytes`, `duration_ms`,
+   `timeline`, `audio_streams`, and `check_clip`: the arguments to pass to
+   `check_clip` for this file. A file over the 100 MB limit of
+   `upload_playtest_evidence` has `over_upload_limit: true`. The recorder is
+   closed unless `keep_open` is true.
 4. `recording_status` reads whether the recorder is installed, running, and
-   recording. It starts nothing.
+   recording, and `last_take` (`take_id`, `path`, `sha256`, `timeline`) of the
+   last stopped take, including one stopped by `max_minutes`. It starts
+   nothing.
+
+## Take timeline
+
+`stop_recording` returns `timeline` (schema `uefnmcp.take_timeline/1`). It
+names files by role and SHA-256 only: no path, no file name, and no
+credential.
+
+| Field | What it is | Measured or estimated |
+|---|---|---|
+| `take_id` | A random id made at `start_recording`, the same in the start result, `recording_status`, the stop result, and `last_take`. | Fixed |
+| `clock` | `host_id` (a random id kept in the recorder folder, never a machine or user name), `monotonic` (`hrtime_ns`), and `monotonic_zero_utc`. Two monotonic readings compare only when `host_id` matches and `monotonic_zero_utc` agrees. | Fixed |
+| `film_start` | `utc` and `monotonic_ns` of the first frame, `method` `obs_output_duration`, `estimate: true`, `uncertainty_ms`, `observed` (the reply that first showed the take running: its UTC, monotonic reading, OBS's `output_duration_ms`, and `round_trip_ms`), and `source_pts_ms`, the MKV's first video timestamp that `utc` belongs to. | Estimated |
+| `source` | The MKV: `sha256`, `bytes`, `first_presented_pts_ms` (first decoded video frame), `video_start_ms`, and `duration_ms` (ffprobe's container duration, from the file's own time zero). | Measured |
+| `derivatives[]` | The MP4 copy, with the same fields, plus `source_offset_ms` (a time in the copy plus this is the same frame in the MKV) and `source_interval_ms` (the part of the MKV the copy covers, `[start, end)`). Empty when no MP4 was written. | Measured |
+
+How the start is estimated: OBS reports how long the take has run, as frames
+written times the frame time. That length is taken from the middle of the
+request that first saw the take running. `uncertainty_ms` is half that
+request's round trip plus one frame. OBS counts a frame after the encoder takes
+it, so the first frame can be earlier by the encoder delay, which
+`uncertainty_ms` leaves out. A visible marker found in the film measures the
+residual: put the marker's UTC or monotonic time next to the frame it is seen
+on, and record the difference from the estimate as the alignment residual.
+
+The MKV keeps the original timebase and is never changed. The MP4 copy can
+start at another time: FFmpeg moves the earliest stream of the copy to zero.
+A take whose video starts 400 ms in, with audio 23 ms earlier, has its video
+at 23 ms in the copy, so `source_offset_ms` is 377. A frame at 6.000 s of the
+MKV is at 5.623 s of the copy. A time in the MP4 maps to UTC as
+`film_start.utc + (t - first_presented_pts_ms)` of the MP4.
+
+Evidence ids: `upload_playtest_evidence` returns `evidence.id` and
+`evidence.sha256`. The uploaded file is the same file only when that
+`evidence.sha256` equals the `sha256` in this timeline. Record the evidence id
+next to that file's role in the report. A cut made later is a new derivative:
+record its own hash, its interval of the MKV, its first video timestamp, and
+its duration the same way.
+
+Without ffprobe (`PATH` or `UEFN_PLAYTEST_FFPROBE`), hashes are still written,
+timestamps are `null`, and `probe_note` says why.
 
 ## Results that stop a take
 
