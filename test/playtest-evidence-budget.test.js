@@ -3,7 +3,7 @@
 // budget exhausted" instead of a failed run. Older Workers (no field): unchanged.
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile, readdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
@@ -58,6 +58,8 @@ test('tight budget: logs, the report record and receipts are reserved first; fra
   const shots = h.uploads.filter(u => u.kind === 'screenshot').map(u => u.filename);
   assert.equal(shots.length, 3, JSON.stringify(shots));
   assert.ok(shots.at(-1).endsWith('-final.png'), 'the final frame is kept');
+  const pngs = (await readdir(join(directory, h.id))).filter(f => f.endsWith('.png'));
+  assert.ok(pngs.length > shots.length, 'skipped frames are saved locally too');
   assert.deepEqual(h.uploads.filter(u => u.kind !== 'screenshot').map(u => u.filename).sort(), ['client-run-log.json', 'editor-run-log.json', 'report-record.json', 'server-run-log.json']);
   assert.ok(h.uploads.length <= 8);
   assert.equal(h.attempts.length, h.uploads.length, 'no upload was refused: frames were selected within the budget');
@@ -74,6 +76,10 @@ test('a nearly spent budget (100 slots, 95 used): the run logs and the report re
   assert.equal(h.uploads.filter(u => u.kind === 'screenshot').length, 0);
   assert.ok(h.uploads.some(u => u.filename === 'report-record-2.json'), JSON.stringify({ up: h.uploads.map(u => u.filename), man: result.evidence_manifest, w: result.evidence_warnings }));
   assert.equal(h.uploads.filter(u => u.filename.endsWith('-run-log.json')).length, 3);
+  // Frames skipped for the hosted budget are still saved locally, the final frame included.
+  const pngs = (await readdir(join(directory, h.id))).filter(f => f.endsWith('.png'));
+  assert.ok(pngs.length >= 8, JSON.stringify(pngs));
+  assert.ok(pngs.some(f => f.endsWith('-final.png')), 'the final frame is kept locally');
 });
 
 test('a 413 run_evidence_count_limit on a frame stops frame uploads gracefully; the run completes and says so', async () => {
@@ -106,7 +112,13 @@ test('hosted client keeps the 413 reason; JSONL attachments upload as text/plain
       const url = new URL(input);
       if (url.pathname === '/mcp') { const req = JSON.parse(init.body); return req.id ? Response.json({ jsonrpc: '2.0', id: req.id, result: {} }) : new Response(null, { status: 202 }); }
       seen.push({ kind: url.searchParams.get('kind'), type: new Headers(init.headers).get('content-type'), filename: url.searchParams.get('filename') });
-      if (url.searchParams.get('filename') === 'full.jsonl') return Response.json({ error: { code: 'payload_too_large', reason: 'run_evidence_byte_limit' } }, { status: 413 });
+      const name = url.searchParams.get('filename');
+      if (name === 'full.jsonl') return Response.json({ error: { code: 'payload_too_large', reason: 'run_evidence_byte_limit' } }, { status: 413 });
+      if (name === 'marker.jsonl') return Response.json({ error: { code: 'internal-fixture-code', reason: 'internal-fixture-marker', message: 'internal-fixture-text' } }, { status: 413 });
+      if (name === 'legacy.jsonl') return Response.json({ error: { code: 'payload_too_large', message: 'Run evidence limit reached.' } }, { status: 413 });
+      if (name === 'html.jsonl') return new Response('<html>internal-fixture-marker</html>', { status: 413, headers: { 'content-type': 'text/html' } });
+      if (name === 'big.jsonl') return Response.json({ error: { reason: 'run_evidence_count_limit', pad: 'x'.repeat(5000) } }, { status: 413 });
+      if (name === 'other.jsonl') return Response.json({ error: { reason: 'internal-fixture-marker' } }, { status: 500 });
       return Response.json({ revision: 2, evidence: { id: 'ev-1', sha256: createHash('sha256').update(init.body).digest('hex'), kind: url.searchParams.get('kind') } });
     },
   });
@@ -115,5 +127,19 @@ test('hosted client keeps the 413 reason; JSONL attachments upload as text/plain
   assert.equal(receipt.evidence.id, 'ev-1');
   assert.equal(seen[0].type, 'text/plain');
   await assert.rejects(hosted.upload({ project_id: 'p', run_id: 'r' }, { bytes: Buffer.from('x'), filename: 'full.jsonl', kind: 'client_log', contentType: 'text/plain' }),
-    error => error.status === 413 && error.reason === 'run_evidence_byte_limit' && error.code === 'payload_too_large' && /evidence_upload_http_413:run_evidence_byte_limit/.test(error.message));
+    error => error.status === 413 && error.reason === 'run_evidence_byte_limit' && error.code === 'payload_too_large' && error.message === 'evidence_upload_http_413: Run evidence byte limit reached.');
+  const up = filename => hosted.upload({ project_id: 'p', run_id: 'r' }, { bytes: Buffer.from('x'), filename, kind: 'client_log', contentType: 'text/plain' });
+  // Unknown reasons/codes/messages never appear: generic message, no reason, no code.
+  for (const name of ['marker.jsonl', 'html.jsonl', 'big.jsonl']) {
+    await assert.rejects(up(name), error => {
+      assert.equal(error.message, 'evidence_upload_http_413: Hosted evidence admission limit unavailable.', name);
+      assert.equal(JSON.stringify({ ...error, message: error.message }).includes('internal-fixture'), false, name);
+      assert.equal(error.reason, undefined, name); assert.equal(error.code, undefined, name);
+      return true;
+    });
+  }
+  // #264's exact Studio receipt keeps its message and maps to the count reason.
+  await assert.rejects(up('legacy.jsonl'), error => error.message === 'evidence_upload_http_413: Run evidence limit reached (100 items per run).' && error.reason === 'run_evidence_count_limit');
+  // Other statuses: status only, the body is not surfaced.
+  await assert.rejects(up('other.jsonl'), error => error.message === 'evidence_upload_http_500' && error.status === 500 && error.reason === undefined);
 });

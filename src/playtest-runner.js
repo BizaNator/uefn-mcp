@@ -261,16 +261,17 @@ async function witnessSince(w, starts) {
 async function saveFrame(r, frame, label) {
   if (r.savedFrames.has(frame)) return;
   if (r.savedFrameCount >= (['final', 'error'].includes(label) ? 12 : 10)) { r.omittedFrames++; return; }
+  const extension = frame.mimeType === 'image/jpeg' ? 'jpg' : 'png';
+  const filename = `${String(r.steps).padStart(4, '0')}-${label}.${extension}`;
   const hostedFrame = !r.mediaLocal || r.screenshotsHosted;
   if (hostedFrame && (r.evidenceBudgetExhausted || !frameFitsBudget(r, frame.image.length, ['final', 'error'].includes(label)))) {
-    // Not uploaded (and not marked saved, so it can still be the final frame); the hosted budget
-    // is reserved for logs, the report record and receipts.
+    // Saved locally without a hosted slot, and not marked saved, so it can still be promoted as the
+    // final frame; the hosted budget is reserved for logs, the report record and receipts.
+    if ((r.localOnlyFrames = (r.localOnlyFrames || 0) + 1) <= 64) await writeFile(join(r.dir, filename), frame.image);
     r.framesSkippedForBudget = (r.framesSkippedForBudget || 0) + 1; r.omittedFrames++;
     return null;
   }
   r.savedFrames.add(frame); r.savedFrameCount++;
-  const extension = frame.mimeType === 'image/jpeg' ? 'jpg' : 'png';
-  const filename = `${String(r.steps).padStart(4, '0')}-${label}.${extension}`;
   await writeFile(join(r.dir, filename), frame.image);
   const eligible = r.rememberEditorFrame && r.verifiedEditorFrame === frame;
   const captured_at = eligible ? new Date(frame.out.captured_at).toISOString() : frame.out.captured_at;

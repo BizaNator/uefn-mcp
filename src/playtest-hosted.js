@@ -36,6 +36,40 @@ export function unwrapHostedResult(result) {
   return data?.result ?? data;
 }
 
+// 413 admission refusals (VISL-553, compatible with #264's message). The body is read only when it
+// is small JSON; only the allowlisted quota reasons and codes are surfaced, anything else gets the
+// generic message, so no server text reaches the error verbatim.
+const EVIDENCE_QUOTA_REASONS = new Set(['run_evidence_count_limit', 'run_evidence_byte_limit']);
+const EVIDENCE_ERROR_CODES = new Set(['payload_too_large']);
+async function evidenceAdmission(response) {
+  const unknown = { message: 'Hosted evidence admission limit unavailable.' };
+  const contentType = response.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
+  if (contentType !== 'application/json' || !response.body) {
+    void response.body?.cancel().catch(() => {});
+    return unknown;
+  }
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let bytes = 0, json = '';
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      bytes += value.byteLength;
+      if (bytes > 4096) { void reader.cancel().catch(() => {}); return unknown; }
+      json += decoder.decode(value, { stream: true });
+    }
+    const { error } = JSON.parse(json + decoder.decode());
+    const code = EVIDENCE_ERROR_CODES.has(error?.code) ? error.code : undefined;
+    const reason = EVIDENCE_QUOTA_REASONS.has(error?.reason) ? error.reason : undefined;
+    if (reason) return { message: reason === 'run_evidence_count_limit' ? 'Run evidence count limit reached.' : 'Run evidence byte limit reached.', reason, code };
+    // The exact Studio receipt issued by the per-run RUN_MAX_EVIDENCE guard.
+    if (code === 'payload_too_large' && error.message === 'Run evidence limit reached.') return { message: 'Run evidence limit reached (100 items per run).', reason: 'run_evidence_count_limit', code };
+    return { ...unknown, ...(code ? { code } : {}) };
+  } catch { return unknown; /* A broken diagnostic body leaves the status authoritative. */ }
+  finally { reader.releaseLock(); }
+}
+
 export class PlaytestHostedClient {
   #token;
   #caller;
@@ -119,14 +153,11 @@ export class PlaytestHostedClient {
     const res = await this.fetch(url, { method: 'POST', redirect: 'error', signal: signal ? AbortSignal.any([timeout, signal]) : timeout,
       headers: { Authorization: `Bearer ${this.#token}`, 'Content-Type': contentType,
         ...(video ? { 'Content-Length': String(bytes.length) } : {}) }, body: bytes });
-    if (!res.ok) {
-      // Keep the hosted refusal reason (e.g. 413 payload_too_large with error.reason
-      // run_evidence_count_limit | run_evidence_byte_limit) so callers can react to it.
-      const body = await res.json().catch(() => null);
-      const reason = typeof body?.error?.reason === 'string' ? body.error.reason.slice(0, 64) : undefined;
-      const code = typeof body?.error?.code === 'string' ? body.error.code.slice(0, 64) : (typeof body?.error === 'string' ? body.error.slice(0, 64) : undefined);
-      throw Object.assign(new Error(`evidence_upload_http_${res.status}${reason ? `:${reason}` : ''}`), { status: res.status, ...(reason ? { reason } : {}), ...(code ? { code } : {}) });
+    if (res.status === 413) {
+      const { message, reason, code } = await evidenceAdmission(res);
+      throw Object.assign(new Error(`evidence_upload_http_413: ${message}`), { status: 413, ...(reason ? { reason } : {}), ...(code ? { code } : {}) });
     }
+    if (!res.ok) throw Object.assign(new Error(`evidence_upload_http_${res.status}`), { status: res.status });
     const data = await res.json();
     if (data?.error) throw new Error('evidence_upload_failed');
     return evidenceUploadReceipt(data, sha256);
