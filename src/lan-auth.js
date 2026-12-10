@@ -50,7 +50,7 @@ class WhoamiError extends Error {
   }
 }
 
-async function fetchWhoami(url, token, fetchImpl, timeoutMs) {
+export async function fetchWhoami(url, token, fetchImpl, timeoutMs) {
   let res;
   try {
     res = await fetchImpl(url, {

@@ -483,6 +483,27 @@ From an existing checkout: `.\install.ps1` or `install.cmd` (same printer). Proj
 
 `-Agents` chooses which desktop clients get a config write. The default is `claude` and `cursor`, plus `codex` when `codex` is on PATH. Example: `-Agents claude,cursor,codex`.
 
+### Studio Machines at Windows sign-in
+
+The standard Windows installer registers a task for the installing Windows
+account. It checks in to Portal **Machines** at sign-in and every minute using
+that account's UEFNMCP sign-in. The check-in continues while UEFN and chat are
+closed. The editor relay supplies project information when connected.
+
+Authorize the resident once from the installed checkout. Use the same UEFNMCP
+account you want to see in Portal, then check the **Machines** page within a
+minute. The resident has its own OAuth grant so it can stay signed in
+independently of your chat clients.
+
+```powershell
+node scripts/studio-machine.mjs --sign-in
+```
+
+Use `-SkipMachineCheckin` to skip task registration. For an existing install,
+disable and end the task beginning with `UEFNMCP-Studio-Machines-` in Windows
+Task Scheduler. A regular install preserves a disabled task. Update-only and
+headless-worker installs skip registration.
+
 ### Claude Code on an editor workstation
 
 Open Claude Code in the configured island and approve the project MCP entries

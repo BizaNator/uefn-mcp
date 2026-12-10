@@ -126,6 +126,11 @@
   that runs this script -UpdateOnly. Desktop default is off. Same bar as
   VISL-440 -- never created by irm | iex. Never uses the ONSTART trigger.
 
+.PARAMETER SkipMachineCheckin
+  Skip creating the Windows sign-in task that checks this PC in to Studio
+  Machines. To take an existing installation offline, disable and end its
+  UEFNMCP-Studio-Machines task in Windows Task Scheduler.
+
 .PARAMETER VerbosePaste
   Dump the full mcpServers JSON + paste-to-agent brief to the console
   (old default). Without this switch, the brief is written to CONNECT.md
@@ -169,6 +174,7 @@ param(
   [switch]$HeadlessWorker,
   [switch]$UpdateOnly,
   [switch]$RegisterDailyUpdate,
+  [switch]$SkipMachineCheckin,
   [switch]$VerbosePaste,
   [string[]]$Agents
 )
@@ -777,6 +783,40 @@ function Register-DailyUpdateTask {
   }
 }
 
+function Get-MachineCheckinUser {
+  return [System.Security.Principal.WindowsIdentity]::GetCurrent()
+}
+
+function Register-MachineCheckinTask {
+  param([string]$Dir, [string]$HostedUrl)
+  if ($HostedUrl.TrimEnd('/') -ne 'https://uefnmcp.com/mcp') { return }
+  $entry = Join-Path $Dir 'scripts/studio-machine.mjs'
+  $node = Get-Command node.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+  if (-not $node -or -not (Test-Path -LiteralPath $entry -PathType Leaf)) {
+    if (-not $WhatIfPreference) { Warn 'Studio Machines sign-in task requires node.exe and scripts/studio-machine.mjs.' }
+    return
+  }
+  $user = Get-MachineCheckinUser
+  $taskName = 'UEFNMCP-Studio-Machines-' + $user.User.Value
+  if (-not $PSCmdlet.ShouldProcess($taskName, 'register Studio Machines sign-in task')) { return }
+  try {
+    $existing = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
+    if ($existing.State -eq 'Disabled') { return }
+    $command = "& '" + $node.Source.Replace("'", "''") + "' '" + $entry.Replace("'", "''") + "'; " + 'exit $LASTEXITCODE'
+    $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))
+    $action = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -Argument "-NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand $encoded" -WorkingDirectory $Dir
+    $trigger = New-ScheduledTaskTrigger -AtLogOn -User $user.Name
+    $principal = New-ScheduledTaskPrincipal -UserId $user.Name -LogonType Interactive -RunLevel Limited
+    $settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit ([TimeSpan]::Zero) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+    Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force -ErrorAction Stop | Out-Null
+    Start-ScheduledTask -TaskName $taskName -ErrorAction Stop
+    Ok 'Studio Machines check-in task registered for this Windows account and requested to start.'
+    Info ("Authorize Studio Machines once with node '{0}' --sign-in from PowerShell." -f $entry.Replace("'", "''"))
+  } catch {
+    Warn ('Studio Machines sign-in task could not be registered or started. Check Task Scheduler and rerun the installer. ' + $_.Exception.Message)
+  }
+}
+
 # irm | iex cannot pass -ProjectPath; honor the same env setup.ps1 / MCP use.
 if (-not $ProjectPath) { $ProjectPath = $env:UEFN_PROJECT_PATH }
 
@@ -984,6 +1024,11 @@ if ($ProjectPath -and -not $SkipSetup) {
 if ($RegisterDailyUpdate) {
   Step 'Register daily update task (opt-in VISL-444)'
   Register-DailyUpdateTask -Dir $RepoRoot
+}
+
+if ($env:OS -eq 'Windows_NT' -and -not $UpdateOnly -and -not $HeadlessWorker -and -not $SkipMachineCheckin) {
+  Step 'Register Studio Machines check-in at Windows sign-in'
+  Register-MachineCheckinTask -Dir $RepoRoot -HostedUrl $HostedMcpUrl
 }
 
 $fromSha = $script:UpdatedFromSha
