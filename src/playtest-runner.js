@@ -108,13 +108,22 @@ async function voiceInput(r, deps, request, deadline, canSendInput) {
         return { ok: true };
       },
     });
+    let cancelReply = null;
     if (hold) {
       if (played.ok && !stopped) { await wait(tail); released = true; }
-      await sendCancel();
+      cancelReply = await sendCancel();
     }
     let receipt = hold ? await hold : { ok: false, error: played.code || 'voice_not_played' };
-    // The runner's own release after playback ends a hold early; that is the expected end.
-    if (released && !receipt.ok && receipt.error === 'input_cancelled') receipt = { ok: true, released: 'after_playback' };
+    if (released) {
+      // Success needs a confirmed immediate release: the cancel was accepted, the bridge ended the
+      // hold because of it, and the SAME input_id reports key-up. Otherwise the key stayed down past
+      // the tail (the bridge's own hold limit is only a fail-safe): report that distinctly.
+      const status = await deps.bridge({ cmd: 'input_status', input_id }).catch(() => null);
+      const confirmed = cancelReply?.ok === true && !receipt.ok && receipt.error === 'input_cancelled' && status?.ok && status.state === 'released';
+      receipt = confirmed ? { ok: true, released: 'after_playback', release_confirmed: true }
+        : { ok: false, error: 'ptt_release_unconfirmed', outcome: 'partial_or_unknown', cancel_accepted: cancelReply?.ok === true,
+          hold_end: receipt.ok ? 'hold_limit_expired' : String(receipt.error || 'unknown'), key_state: status?.ok ? status.state : 'unknown' };
+    }
     if (receipt.ok && !played.ok) receipt = { ok: false, error: `voice_playback_${played.code || 'failed'}`, outcome: 'partial_or_unknown' };
     return { ...receipt, voice: { key, device: action.device, played: played.ok === true, ...(played.code ? { code: played.code } : {}), started_at: played.started_at || null, ended_at: played.ended_at || null, duration_ms: played.duration_ms ?? null, hold_requested_ms: holdMs, key_down_confirmed: keyDownConfirmed, playback_stopped: played.code === 'playback_stopped' } };
   } finally { clearTimeout(timer); r.activeInput = null; }
@@ -557,11 +566,12 @@ async function execute(r, args, scenario, limits, starts, deps) {
           if (ageLimited && !captureFresh(inputFrame.out, r.inputMaxAge, inputCaptureStarted)) throw new Error('fresh_window_required_for_input');
           const request = { cmd: 'window_input', shot: inputFrame.out.shot, window, action, ...(ageLimited ? { max_age_ms: r.inputMaxAge } : {}) };
           const receipt = action.type === 'voice' ? await voiceInput(r, deps, request, deadline, canSendInput) : await heldInput(r, deps, request, deadline);
-          if (!receipt?.ok && !canSendInput()) {
+          if (!receipt?.ok && !canSendInput() && receipt?.error !== 'ptt_release_unconfirmed') {
             // Stop or the run deadline released a held key / stopped a voice line mid-action.
             queueEvent(r, { type: 'input', step: r.steps, action, receipt, interrupted: true });
             r.outcome = r.stop ? 'STOPPED' : 'NOT_WITNESSED'; r.reason = 'stopped_during_input'; break;
           }
+          if (receipt?.error === 'ptt_release_unconfirmed') queueEvent(r, { type: 'input', step: r.steps, action, receipt, release_unconfirmed: true });
           if (!receipt?.ok) throw new Error(`scoped_input_refused: ${receipt?.error || 'unknown'}`);
           const recapture = inputFrame === frame ? {} : { recapture: { shot: inputFrame.out.shot, captured_at: inputFrame.out.captured_at, image_sha256: inputFrame.out.sha256 } };
           r.inputs++; queueEvent(r, { type: 'input', step: r.steps, action, receipt, ...recapture });

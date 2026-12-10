@@ -9,7 +9,9 @@ import { join } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { runPlaytest, playtestStatus, stopPlaytest, pttKeySetting } from '../src/playtest-runner.js';
 import { validateScenario, HOLD_MS_TYPE_BOUND } from '../src/playtest-rules.js';
-import { playClipToVirtualMic, encodePcm16Wav } from '../src/virtual-mic.js';
+import { playClipToVirtualMic, encodePcm16Wav, playWithScript } from '../src/virtual-mic.js';
+import { EventEmitter } from 'node:events';
+import { PassThrough } from 'node:stream';
 
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAARgAAAEYAQAAAACv9dQhAAAATklEQVR42u3ZoQ3AMAADwU8X6f47RkpJigqKI52pD5l6rH5zxTAMwzAMwzBMVWtnfpr7rWzIMAzDMAzDMAzDMMzpZvgQGYZhGIZhGKaqB4heFTaRz7VhAAAAAElFTkSuQmCC', 'base64');
 let directory, previous;
@@ -28,12 +30,12 @@ const CAPS = { window_input: 1, mouse_hold: true, ptt: true, input_max_age_optio
 
 // A JS model of the bridge hold contract (the Python side is covered in client/test_playtest_input.py):
 // key down, tick until ms, cancel by input_id at the next tick, focus loss ends the hold; key up always.
-function fakeBridge({ caps = CAPS, focusLossAfterMs = null, refuseAtPress = null, confirmDelayMs = 30 } = {}) {
+function fakeBridge({ caps = CAPS, focusLossAfterMs = null, refuseAtPress = null, confirmDelayMs = 30, cancelFails = false } = {}) {
   const log = [], cancelled = new Set(), requests = [], state = new Map();
   const bridge = async (req, opts) => {
     requests.push({ req, opts });
     if (req.cmd === 'ping') return { capabilities: caps };
-    if (req.cmd === 'input_cancel') { cancelled.add(req.input_id); log.push(['cancel', req.input_id]); return { ok: true }; }
+    if (req.cmd === 'input_cancel') { log.push(['cancel', req.input_id]); if (cancelFails) throw new Error('CU bridge timed out'); cancelled.add(req.input_id); return { ok: true }; }
     if (req.cmd === 'input_status') return { ok: true, input_id: req.input_id, state: state.get(req.input_id) || 'pending' };
     const { action } = req;
     if (!['ptt', 'hold', 'key'].includes(action.type)) return { ok: false, error: 'unexpected_action' };
@@ -228,4 +230,103 @@ test('voice without a key and without UEFN_PLAYTEST_PTT_KEY is refused before ru
   await runPlaytest(ARGS({ ...VOICE, key: 't' }), h.deps);
   assert.equal((await done(h.id)).inputs, 1);
   assert.equal(b.log.find(e => e[0] === 'down')[1], 't');
+});
+
+// Models the real Windows -Wait backend: the child starts audio after a start-up delay and its first
+// receipt (the play() promise) only arrives when playback ENDS. The signal kills that exact child.
+function waitBackend({ startDelayMs = 150, playMs = 2000 } = {}) {
+  const events = [];
+  return {
+    events,
+    audio: {
+      platform: 'win32',
+      listDevices: async () => ({ ok: true, playback: [{ name: 'CABLE Input (VB-Audio Virtual Cable)', id: 'cable' }], capture: [] }),
+      play: ({ signal }) => new Promise((resolve, reject) => {
+        events.push(['spawned', Date.now()]);
+        const start = setTimeout(() => events.push(['play', Date.now()]), startDelayMs);
+        const end = setTimeout(() => { events.push(['end', Date.now()]); const at = new Date().toISOString(); resolve({ started_at: at, done: Promise.resolve({ ended_at: at }) }); }, startDelayMs + playMs);
+        signal?.addEventListener('abort', () => { clearTimeout(start); clearTimeout(end); events.push(['killed', Date.now()]); reject(Object.assign(new Error('playback stopped'), { result: { code: 'playback_stopped' } })); }, { once: true });
+      }),
+    },
+  };
+}
+
+test('voice: key-up during the playback start-up kills the child before its first receipt; no audio after key-up', async () => {
+  const b = fakeBridge({ focusLossAfterMs: 40 }), a = waitBackend({ startDelayMs: 300 });
+  const h = harness({ bridge: b.bridge, audio: a.audio, clipMs: 2000 });
+  await runPlaytest(ARGS(VOICE), h.deps);
+  const result = await done(h.id);
+  assert.equal(result.reason, 'scoped_input_refused: window_focus_changed');
+  const upAt = b.log.find(e => e[0] === 'up')[2];
+  assert.ok(a.events.some(e => e[0] === 'killed'), 'playback child killed');
+  assert.equal(a.events.some(e => e[0] === 'play'), false, 'no audio started');
+  assert.ok(a.events.filter(e => e[0] === 'play' || e[0] === 'end').every(e => e[1] <= upAt), 'nothing after key-up');
+});
+
+test('voice: key-up during playback with the -Wait backend kills the child promptly', async () => {
+  const b = fakeBridge({ focusLossAfterMs: 250 }), a = waitBackend({ startDelayMs: 20, playMs: 3000 });
+  const h = harness({ bridge: b.bridge, audio: a.audio, clipMs: 3000 });
+  await runPlaytest(ARGS(VOICE), h.deps);
+  const result = await done(h.id);
+  assert.equal(result.reason, 'scoped_input_refused: window_focus_changed');
+  const upAt = b.log.find(e => e[0] === 'up')[2], killedAt = a.events.find(e => e[0] === 'killed')[1];
+  assert.ok(killedAt - upAt < 100, `killed ${killedAt - upAt} ms after key-up`);
+  assert.equal(a.events.some(e => e[0] === 'end'), false);
+});
+
+test('voice: stop during the playback start-up kills the child before its first receipt', async () => {
+  const b = fakeBridge(), a = waitBackend({ startDelayMs: 400, playMs: 2000 });
+  const h = harness({ bridge: b.bridge, audio: a.audio, clipMs: 2000 });
+  await runPlaytest(ARGS(VOICE), h.deps);
+  for (let i = 0; i < 400 && !a.events.some(e => e[0] === 'spawned'); i++) await new Promise(r => setTimeout(r, 5));
+  await stopPlaytest({ run_id: h.id });
+  const result = await done(h.id);
+  assert.equal(result.outcome, 'STOPPED');
+  assert.ok(a.events.some(e => e[0] === 'killed')); assert.equal(a.events.some(e => e[0] === 'play'), false);
+  assert.ok(b.log.some(e => e[0] === 'up'));
+});
+
+test('voice: a failed release (input_cancel not accepted) is not success even when the hold later expires', async () => {
+  const b = fakeBridge({ cancelFails: true }), a = fakeAudio({ playMs: 80 });
+  const h = harness({ bridge: b.bridge, audio: a.audio, clipMs: 80 });
+  const args = ARGS(VOICE); args.limits = { ...args.limits, max_seconds: 2 };   // the hold limit (fail-safe) is the run deadline
+  await runPlaytest(args, h.deps);
+  const result = await done(h.id);
+  assert.equal(result.inputs, 0);
+  assert.equal(result.reason, 'scoped_input_refused: ptt_release_unconfirmed');
+  const endAt = a.events.find(e => e[0] === 'end')[1], upAt = b.log.find(e => e[0] === 'up')[2];
+  assert.ok(upAt - endAt > 500, 'the key really stayed down past the tail');
+});
+
+test('voice: success requires the same input_id to report released', async () => {
+  const b = fakeBridge(), a = fakeAudio({ playMs: 80 });
+  const statusOf = b.bridge;
+  // A bridge that accepts the cancel but never reports key-up for this input_id.
+  const bridge = async (req, opts) => (req.cmd === 'input_status' && b.log.some(e => e[0] === 'cancel') ? { ok: true, input_id: req.input_id, state: 'held' } : statusOf(req, opts));
+  const h = harness({ bridge, audio: a.audio, clipMs: 80 });
+  await runPlaytest(ARGS(VOICE), h.deps);
+  const result = await done(h.id);
+  assert.equal(result.reason, 'scoped_input_refused: ptt_release_unconfirmed');
+});
+
+test('playWithScript: abort kills the exact playback child before its first receipt, and after it', async () => {
+  const child = () => {
+    const c = new EventEmitter(); c.stdout = new PassThrough(); c.stderr = new PassThrough(); c.killed = 0;
+    c.kill = () => { c.killed++; setImmediate(() => { c.stdout.end(); c.emit('close', 1); }); return true; };
+    return c;
+  };
+  const first = child(), controller = new AbortController();
+  const pending = playWithScript({ device: 'CABLE', path: 'x.wav', wait: true, maxMs: 60000, signal: controller.signal }, { spawnImpl: () => first, scriptExists: () => true });
+  await new Promise(r => setTimeout(r, 20));
+  controller.abort();
+  await assert.rejects(pending, err => err.result?.code === 'playback_stopped');
+  assert.equal(first.killed >= 1, true, 'killed before any receipt');
+  const second = child(), later = new AbortController();
+  const session = playWithScript({ device: 'CABLE', path: 'x.wav', wait: false, maxMs: 60000, signal: later.signal }, { spawnImpl: () => second, scriptExists: () => true });
+  second.stdout.write(`${JSON.stringify({ ok: true, played: true, started_at: new Date().toISOString() })}\n`);
+  const started = await session;
+  later.abort();
+  await assert.rejects(started.done);
+  assert.equal(second.killed >= 1, true, 'killed during playback');
+  await assert.rejects(playWithScript({ device: 'CABLE', path: 'x.wav', wait: true, maxMs: 1000, signal: AbortSignal.abort() }, { spawnImpl: () => { throw new Error('must not spawn'); }, scriptExists: () => true }), err => err.result?.code === 'playback_stopped');
 });

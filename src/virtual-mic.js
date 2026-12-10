@@ -541,18 +541,28 @@ async function listDevicesWithScript(timeoutMs = 30_000) {
   return parsed;
 }
 
-function playWithScript({ device, path, wait, maxMs, expectedDeviceId, reportTimeoutMs }) {
-  if (!existsSync(SCRIPT)) return Promise.reject(new Error('audio device script is not installed'));
+// signal: an AbortSignal that terminates this exact playback child (the process this call spawned)
+// at any point, including before its first receipt. With wait=true the script's first receipt only
+// arrives when playback ends, so a stop must not wait for it.
+export function playWithScript({ device, path, wait, maxMs, expectedDeviceId, reportTimeoutMs, signal }, { spawnImpl = spawn, scriptExists = () => existsSync(SCRIPT) } = {}) {
+  if (!scriptExists()) return Promise.reject(new Error('audio device script is not installed'));
+  if (signal?.aborted) return Promise.reject(Object.assign(new Error('playback stopped'), { result: { code: 'playback_stopped' } }));
   const args = buildDeviceScriptArgs({ scriptPath: SCRIPT, action: 'Play', device, wavPath: path, maxMs, wait, expectedDeviceId });
   const exe = powershellExe();
   return new Promise((resolvePlay, rejectPlay) => {
     let child;
     try {
-      child = spawn(exe, args, { windowsHide: true });
+      child = spawnImpl(exe, args, { windowsHide: true });
     } catch (err) {
       rejectPlay(err);
       return;
     }
+    const onAbort = () => {
+      try { child.kill(); } catch { /* already gone */ }
+      fail(Object.assign(new Error('playback stopped'), { result: { code: 'playback_stopped' } }));
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+    child.on('close', () => signal?.removeEventListener('abort', onAbort));
     const reader = createLineReader(child);
     let stderr = '';
     let settled = false;
@@ -678,6 +688,8 @@ export async function playClipToVirtualMic(args = {}, deps = {}) {
       ...(deps.playbackReportTimeoutMs !== undefined ? { reportTimeoutMs: deps.playbackReportTimeoutMs } : {}),
       path: prepared.path,
       wait: validation.wait,
+      // The backend terminates its own playback child on abort, during startup and playback.
+      ...(deps.signal ? { signal: deps.signal } : {}),
       maxMs: Math.min(deps.maxPlaybackMs ?? 200_000, prepared.durationMs + 20_000),
     });
     // A caller's AbortSignal (e.g. a playtest stop or a released push-to-talk key) ends playback.
