@@ -9,6 +9,7 @@
 import { promises as fs } from 'fs';
 import { audit, graphStats, CAVEAT } from './graph.js';
 import { dbPathFor } from './store.js';
+import { SAFE_ACTORS_PY } from '../safe-actors.js';
 
 function entryDevices(g) {
   const devices = [];
@@ -64,13 +65,12 @@ function modules(g) {
 export function buildEditorSurveyPython(deviceFields, { maxDevices = 2000, maxUnloadedRows = 200 } = {}) {
   return `
 import unreal, json
+${SAFE_ACTORS_PY}
 _fields = json.loads(${JSON.stringify(JSON.stringify(deviceFields))})
 _MAX_DEVICES = ${Number(maxDevices) || 2000}
 _MAX_UNLOADED = ${Number(maxUnloadedRows) || 200}
-try:
-    _actors = list(unreal.get_editor_subsystem(unreal.EditorActorSubsystem).get_all_level_actors())
-except Exception:
-    _actors = list(unreal.EditorLevelLibrary.get_all_level_actors())
+# UEFN 44.00 crashes on whole-level enumeration (FORT-1209377); per-class there.
+_actors = list(_uefn_level_actors())
 try:
     _tool = unreal.DeviceToolset.get_default_object()
 except Exception:
@@ -255,7 +255,7 @@ RESULT = {
 
 const MARKDOWN_DEVICE_ROWS = 60;
 
-const UNLOADED_NOTE = 'Actors on unloaded data layers or World Partition cells are not returned by get_all_level_actors. They are counted from the actor descriptors (unloaded.*); their Verse class and @editable values cannot be read until they are loaded.';
+const UNLOADED_NOTE = 'Actors on unloaded data layers or World Partition cells are not returned by the level enumeration (get_all_level_actors, or the per-class queries used on UEFN 44.x). They are counted from the actor descriptors (unloaded.*); their Verse class and @editable values cannot be read until they are loaded.';
 
 function markdown(brief) {
   const L = [];

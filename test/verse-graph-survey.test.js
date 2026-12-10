@@ -122,6 +122,8 @@ if scenario != 'no_wp':
     fake.WorldPartitionBlueprintLibrary = WP
 def forbidden(*a, **k): raise AssertionError('mutation, load or save attempted')
 fake.load_asset = fake.load_class = fake.ScopedEditorTransaction = forbidden
+if not hasattr(fake, 'SystemLibrary'): fake.SystemLibrary = types.SimpleNamespace()
+fake.SystemLibrary.get_engine_version = staticmethod(lambda: '6.0.0-1+++Fortnite+Release-43.10-CL-1')  # a 43.x editor: original enumeration
 sys.modules['unreal'] = fake
 ns = {}
 exec(compile(source, '<survey>', 'exec'), ns)
