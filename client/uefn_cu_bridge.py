@@ -680,7 +680,7 @@ def _do_ping(req):
                             "input_max_age_optional": True,
                             # hold/ptt ms accepted (type bound: the runner's 1800 s run ceiling;
                             # no policy cap). input_cancel interrupts a hold and releases the key.
-                            "hold_max_ms": HOLD_MS_TYPE_BOUND, "input_cancel": True}}
+                            "hold_max_ms": HOLD_MS_TYPE_BOUND, "input_cancel": True, "input_status": True}}
     probe_gamepad = req.get("probe_gamepad") is True
     if not _WIN:
         out.update(usable=False, problem="the bridge only runs on Windows", screen=None)
@@ -1050,6 +1050,9 @@ HOLD_MS_TYPE_BOUND = 1800000
 _INPUT_CANCELLED = []
 _INPUT_CANCEL_LOCK = threading.Lock()
 _CURRENT_INPUT_ID = [None]
+# input_status {input_id} (lock-free): "held" only after the guarded press of that input succeeded
+# on the verified window, until its release. A voice line starts playback only on held.
+_INPUT_HELD = {}
 
 
 # Type bound only (signed 32-bit ms); the age check itself is opt-in per request.
@@ -1119,8 +1122,16 @@ def _hold_input(press, release, duration, guard, require_fresh):
         raise ValueError("external_modifier_held")
     require_fresh()
     _require_not_cancelled()
+    current = _CURRENT_INPUT_ID[0]
     try:
         press()
+        if current is not None:
+            # Positive confirmation: the press happened and the verified window still holds
+            # identity and foreground right after it.
+            guard()
+            with _INPUT_CANCEL_LOCK:
+                _INPUT_HELD.clear()
+                _INPUT_HELD[current] = "held"
         deadline = time.monotonic() + duration
         while True:
             remaining = deadline - time.monotonic()
@@ -1130,7 +1141,12 @@ def _hold_input(press, release, duration, guard, require_fresh):
             _require_not_cancelled()
             guard()
     finally:
-        release()
+        try:
+            release()
+        finally:
+            if current is not None:
+                with _INPUT_CANCEL_LOCK:
+                    _INPUT_HELD[current] = "released"
 
 
 def _gamepad_adapter():
@@ -1506,6 +1522,18 @@ _LOCK = threading.Lock()  # one mouse, one keyboard: never interleave two reques
 
 def _run_one(req):
     cmd = req.get("cmd") or req.get("command")
+    if cmd == "input_status":
+        try:
+            if set(req) - {"cmd", "command", "input_id"}:
+                raise ValueError("invalid_input_status")
+            input_id = _input_id(req.get("input_id"))
+            if input_id is None:
+                raise ValueError("invalid_input_status")
+        except ValueError as exc:
+            return {"ok": False, "error": str(exc)}
+        with _INPUT_CANCEL_LOCK:
+            state = _INPUT_HELD.get(input_id, "pending")
+        return {"ok": True, "input_id": input_id, "state": state}
     if cmd == "input_cancel":
         # Lock-free on purpose: a running hold owns _LOCK. Releasing is done by the hold itself
         # (its finally sends key-up) at the next 50 ms tick.

@@ -24,20 +24,25 @@ const scenario = action => ({ name: 'Persona line', initial: 'speak', states: {
 } });
 const ARGS = action => ({ project_id: 'fixture-project', mode: 'control', scenario: scenario(action), limits: { max_steps: 2, max_seconds: 30, settle_ms: 0 }, report: false });
 const VOICE = { type: 'voice', source: 'C:/clips/mayor.wav', device: 'CABLE Input (VB-Audio Virtual Cable)', lead_ms: 20, tail_ms: 20 };
-const CAPS = { window_input: 1, mouse_hold: true, ptt: true, input_max_age_optional: true, hold_max_ms: HOLD_MS_TYPE_BOUND, input_cancel: true };
+const CAPS = { window_input: 1, mouse_hold: true, ptt: true, input_max_age_optional: true, hold_max_ms: HOLD_MS_TYPE_BOUND, input_cancel: true, input_status: true };
 
 // A JS model of the bridge hold contract (the Python side is covered in client/test_playtest_input.py):
 // key down, tick until ms, cancel by input_id at the next tick, focus loss ends the hold; key up always.
-function fakeBridge({ caps = CAPS, focusLossAfterMs = null } = {}) {
-  const log = [], cancelled = new Set(), requests = [];
+function fakeBridge({ caps = CAPS, focusLossAfterMs = null, refuseAtPress = null, confirmDelayMs = 30 } = {}) {
+  const log = [], cancelled = new Set(), requests = [], state = new Map();
   const bridge = async (req, opts) => {
     requests.push({ req, opts });
     if (req.cmd === 'ping') return { capabilities: caps };
     if (req.cmd === 'input_cancel') { cancelled.add(req.input_id); log.push(['cancel', req.input_id]); return { ok: true }; }
+    if (req.cmd === 'input_status') return { ok: true, input_id: req.input_id, state: state.get(req.input_id) || 'pending' };
     const { action } = req;
     if (!['ptt', 'hold', 'key'].includes(action.type)) return { ok: false, error: 'unexpected_action' };
     if (cancelled.has(req.input_id)) return { ok: false, error: 'input_cancelled' };
+    // Guards before the press (the real bridge: identity, foreground, modifiers, shot).
+    await new Promise(r => setTimeout(r, confirmDelayMs));
+    if (refuseAtPress) return { ok: false, error: refuseAtPress };
     log.push(['down', action.key, Date.now()]);
+    if (req.input_id) { state.set(req.input_id, 'held'); log.push(['held', req.input_id, Date.now()]); }
     const started = Date.now();
     try {
       while (Date.now() - started < (action.ms || 0)) {
@@ -46,7 +51,7 @@ function fakeBridge({ caps = CAPS, focusLossAfterMs = null } = {}) {
         if (focusLossAfterMs !== null && Date.now() - started >= focusLossAfterMs) return { ok: false, error: 'window_focus_changed', outcome: 'partial_or_unknown' };
       }
       return { ok: true };
-    } finally { log.push(['up', action.key, Date.now()]); }
+    } finally { log.push(['up', action.key, Date.now()]); if (req.input_id) state.set(req.input_id, 'released'); }
   };
   return { bridge, log, requests };
 }
@@ -119,13 +124,16 @@ test('voice: the PTT key is down before playback starts and released after it en
   const down = b.log.find(e => e[0] === 'down'), up = b.log.find(e => e[0] === 'up');
   const play = a.events.find(e => e[0] === 'play'), end = a.events.find(e => e[0] === 'end');
   assert.equal(down[1], 'y');
+  const held = b.log.find(e => e[0] === 'held');
   assert.ok(down[2] <= play[2], 'key down before playback');
+  assert.ok(held[2] + 20 <= play[2], 'playback starts only after the bridge confirmed the key down, plus lead_ms');
+  assert.ok(b.requests.some(r => r.req.cmd === 'input_status' && r.req.input_id === held[1]));
   assert.ok(up[2] >= end[1], 'key up after playback ends');
   const hold = b.requests.find(r => r.req.cmd === 'window_input').req;
   assert.deepEqual(hold.window, WINDOW); assert.equal(hold.action.type, 'ptt'); assert.match(hold.input_id, /^in-/);
   const event = inputEvent(h);
   assert.equal(event.receipt.ok, true); assert.equal(event.receipt.released, 'after_playback');
-  assert.equal(event.receipt.voice.played, true); assert.equal(event.receipt.voice.key, 'y');
+  assert.equal(event.receipt.voice.played, true); assert.equal(event.receipt.voice.key, 'y'); assert.equal(event.receipt.voice.key_down_confirmed, true);
 });
 
 test('voice: focus loss during the line releases the key (bridge) and stops playback; no success', async () => {
@@ -136,8 +144,32 @@ test('voice: focus loss during the line releases the key (bridge) and stops play
   assert.equal(result.inputs, 0);
   assert.equal(result.reason, 'scoped_input_refused: window_focus_changed');
   assert.ok(b.log.some(e => e[0] === 'up'));
-  assert.ok(a.events.some(e => e[0] === 'stopped'), 'playback stopped');
-  assert.equal(a.events.some(e => e[0] === 'end'), false);
+  assert.ok(a.events.some(e => e[0] === 'stopped'), 'audio stopped');
+  assert.equal(a.events.some(e => e[0] === 'end'), false, 'the clip did not play to its end');
+  const stoppedAt = a.events.find(e => e[0] === 'stopped')[1], upAt = b.log.find(e => e[0] === 'up')[2];
+  assert.ok(stoppedAt - upAt < 200, 'audio stops promptly after the key is released');
+});
+
+test('voice: a key-down the bridge never confirms (refused at the press) never starts playback', async () => {
+  for (const error of ['window_focus_changed', 'window_identity_changed', 'external_modifier_held']) {
+    const b = fakeBridge({ refuseAtPress: error }), a = fakeAudio({ playMs: 200 });
+    const h = harness({ bridge: b.bridge, audio: a.audio });
+    await runPlaytest(ARGS(VOICE), h.deps);
+    const result = await done(h.id);
+    assert.equal(result.inputs, 0); assert.equal(result.reason, `scoped_input_refused: ${error}`);
+    assert.deepEqual(a.events, [], 'no audio at all');
+    assert.equal(b.log.some(e => e[0] === 'down'), false);
+  }
+});
+
+test('voice: a clip that does not fit the run deadline is refused before any key or audio', async () => {
+  const b = fakeBridge(), a = fakeAudio({ playMs: 200 });
+  const h = harness({ bridge: b.bridge, audio: a.audio, clipMs: 5000 });
+  const args = ARGS(VOICE); args.limits = { ...args.limits, max_seconds: 3 };
+  await runPlaytest(args, h.deps);
+  const result = await done(h.id);
+  assert.equal(result.inputs, 0); assert.match(result.reason, /voice_exceeds_run_deadline/);
+  assert.deepEqual(a.events, []); assert.equal(b.log.some(e => e[0] === 'down'), false);
 });
 
 test('voice: stop_playtest releases the key and stops playback', async () => {
@@ -151,7 +183,9 @@ test('voice: stop_playtest releases the key and stops playback', async () => {
   assert.equal(result.inputs, 0);
   assert.ok(b.log.some(e => e[0] === 'cancel'), 'input_cancel sent');
   assert.ok(b.log.some(e => e[0] === 'up'), 'key released');
-  assert.ok(a.events.some(e => e[0] === 'stopped'), 'playback stopped');
+  assert.ok(a.events.some(e => e[0] === 'stopped'), 'audio stopped');
+  assert.equal(a.events.some(e => e[0] === 'end'), false, 'the clip did not play to its end');
+  assert.equal(inputEvent(h)?.receipt?.voice?.playback_stopped, true);
 });
 
 test('long ptt (12 s) is sent as one hold with a matching bridge timeout; stop releases it via input_cancel', async () => {
@@ -165,6 +199,11 @@ test('long ptt (12 s) is sent as one hold with a matching bridge timeout; stop r
   const result = await done(h.id);
   assert.equal(result.outcome, 'STOPPED');
   assert.ok(b.log.some(e => e[0] === 'up'));
+});
+
+test('voice needs input_status too: a bridge with hold/cancel but no key-down confirmation is refused before run create', async () => {
+  const b = fakeBridge({ caps: { ...CAPS, input_status: undefined } }); const h = harness({ bridge: b.bridge, audio: fakeAudio().audio });
+  await assert.rejects(runPlaytest(ARGS(VOICE), h.deps), /voice_bridge_required/);
 });
 
 test('old bridge (no hold_max_ms/input_cancel, e.g. a Dec 1 install): ptt <= 2000 unchanged; longer holds and voice refused before run create', async () => {

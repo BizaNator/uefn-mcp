@@ -40,9 +40,11 @@ export function effectiveInputMaxAge(configured, capabilities) {
 }
 // Bridges before hold_max_ms accept key holds up to this.
 const LEGACY_BRIDGE_HOLD_MAX_MS = 2000;
-// voice: the key goes down lead_ms before playback starts and is released tail_ms after playback
-// ends. The bridge hold is requested with slack for playback start-up, then released by input_cancel.
-const VOICE_DEFAULT_LEAD_MS = 300, VOICE_DEFAULT_TAIL_MS = 300, VOICE_STARTUP_SLACK_MS = 10_000;
+// voice: playback starts only after the bridge confirms (input_status "held") that the guarded
+// key-down happened on the verified window, plus lead_ms; the key is released tail_ms after
+// playback ends. The hold is requested with slack for playback start-up (never past the run
+// deadline), then released by input_cancel.
+const VOICE_DEFAULT_LEAD_MS = 300, VOICE_DEFAULT_TAIL_MS = 300, VOICE_STARTUP_SLACK_MS = 10_000, VOICE_CONFIRM_POLL_MS = 20;
 const voiceSlot = createPlaySlot();
 // The push-to-talk key for voice actions without their own key. No built-in default.
 export function pttKeySetting(env = process.env) {
@@ -73,7 +75,7 @@ async function voiceInput(r, deps, request, deadline, canSendInput) {
   const action = request.action, key = action.key || r.pttKey;
   const lead = action.lead_ms ?? VOICE_DEFAULT_LEAD_MS, tail = action.tail_ms ?? VOICE_DEFAULT_TAIL_MS;
   const input_id = inputId(), playback = new AbortController();
-  let hold = null, holdMs = 0, released = false, stopped = false;
+  let hold = null, holdMs = 0, released = false, stopped = false, keyDownConfirmed = false;
   const sendCancel = () => deps.bridge({ cmd: 'input_cancel', input_id }).catch(() => null);
   const cancel = () => { stopped = true; playback.abort(); return sendCancel(); };
   const timer = setTimeout(cancel, Math.max(0, deadline - Date.now()));
@@ -82,14 +84,27 @@ async function voiceInput(r, deps, request, deadline, canSendInput) {
     const played = await (deps.playClip || playClipToVirtualMic)({ source: action.source, device: action.device, ...(action.gain_db !== undefined ? { gain_db: action.gain_db } : {}), wait: true }, {
       ...(deps.audio ? { audio: deps.audio } : {}), slot: voiceSlot, signal: playback.signal,
       beforePlayback: async ({ durationMs }) => {
-        holdMs = lead + durationMs + tail + VOICE_STARTUP_SLACK_MS;
+        // The measured clip length plus the action/operator lead and tail must fit the run deadline.
+        const needed = lead + durationMs + tail, remaining = deadline - Date.now();
+        if (needed > remaining) return { ok: false, code: 'voice_exceeds_run_deadline', error: `needs ${needed} ms, ${Math.max(0, remaining)} ms left` };
+        holdMs = Math.min(needed + VOICE_STARTUP_SLACK_MS, remaining);
         if (holdMs > r.holdMax) return { ok: false, code: `voice_duration_bridge_cap_${r.holdMax}`, error: 'update the local bridge' };
         if (!canSendInput() || stopped) return { ok: false, code: 'stopped_before_input', error: 'stopped before the key went down' };
+        let holdDone = false;
         hold = Promise.resolve(deps.bridge({ ...request, input_id, action: { type: 'ptt', key, ms: holdMs } }, { timeoutMs: holdMs + 30_000 }))
           .catch(error => ({ ok: false, error: String(error?.message || error) }));
-        hold.then(result => { if (!released) playback.abort(); return result; });
+        hold.then(result => { holdDone = true; if (!released) playback.abort(); return result; });
+        // Positive key-down: wait for the bridge's "held" on this input_id (guarded press on the
+        // verified window). A refused or ended hold, a stop or the deadline never starts playback.
+        for (;;) {
+          if (holdDone || playback.signal.aborted) return { ok: false, code: 'ptt_not_held', error: 'the push-to-talk key was not confirmed down' };
+          const status = await deps.bridge({ cmd: 'input_status', input_id }).catch(() => null);
+          if (status?.ok && status.state === 'held') { keyDownConfirmed = true; break; }
+          if (status?.ok && status.state === 'released') return { ok: false, code: 'ptt_not_held', error: 'the push-to-talk key was released before playback' };
+          await wait(VOICE_CONFIRM_POLL_MS);
+        }
         await wait(lead);
-        if (playback.signal.aborted) return { ok: false, code: 'ptt_not_held', error: 'the push-to-talk hold ended before playback' };
+        if (playback.signal.aborted || holdDone) return { ok: false, code: 'ptt_not_held', error: 'the push-to-talk hold ended before playback' };
         return { ok: true };
       },
     });
@@ -101,7 +116,7 @@ async function voiceInput(r, deps, request, deadline, canSendInput) {
     // The runner's own release after playback ends a hold early; that is the expected end.
     if (released && !receipt.ok && receipt.error === 'input_cancelled') receipt = { ok: true, released: 'after_playback' };
     if (receipt.ok && !played.ok) receipt = { ok: false, error: `voice_playback_${played.code || 'failed'}`, outcome: 'partial_or_unknown' };
-    return { ...receipt, voice: { key, device: action.device, played: played.ok === true, ...(played.code ? { code: played.code } : {}), started_at: played.started_at || null, ended_at: played.ended_at || null, duration_ms: played.duration_ms ?? null, hold_requested_ms: holdMs } };
+    return { ...receipt, voice: { key, device: action.device, played: played.ok === true, ...(played.code ? { code: played.code } : {}), started_at: played.started_at || null, ended_at: played.ended_at || null, duration_ms: played.duration_ms ?? null, hold_requested_ms: holdMs, key_down_confirmed: keyDownConfirmed, playback_stopped: played.code === 'playback_stopped' } };
   } finally { clearTimeout(timer); r.activeInput = null; }
 }
 
@@ -398,7 +413,7 @@ async function startPlaytest(args, deps) {
       if (['hold', 'ptt'].includes(a?.type) && a.ms > holdMax) throw new Error(`${a.type}_duration_bridge_cap_${holdMax}: update the local bridge`);
     }
     if (actions.has('voice')) {
-      if (!inputCancel || !Number.isSafeInteger(advertisedHold)) throw new Error('voice_bridge_required: update the local bridge (needs hold_max_ms and input_cancel)');
+      if (!inputCancel || health.capabilities.input_status !== true || !Number.isSafeInteger(advertisedHold)) throw new Error('voice_bridge_required: update the local bridge (needs hold_max_ms, input_cancel and input_status)');
       pttKey = pttKeySetting(deps.env || process.env);
       if (!pttKey && Object.values(scenario.states).some(state => state.rules.some(rule => rule.action?.type === 'voice' && !rule.action.key))) throw new Error('voice_requires_ptt_key: set UEFN_PLAYTEST_PTT_KEY or the action key');
     }

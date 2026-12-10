@@ -153,6 +153,43 @@ class ScopedInput(unittest.TestCase):
                     {'cmd': 'input_cancel', 'input_id': 'ok', 'extra': 1}):
             self.assertFalse(bridge._run_one(bad)['ok'], bad)
 
+    def test_input_status_confirms_the_guarded_key_down_then_the_release(self):
+        seen = []
+
+        def observe(seconds):
+            self.sleep(seconds)
+            seen.append(bridge._run_one({'cmd': 'input_status', 'input_id': 'in-s'})['state'])
+
+        self.assertEqual(bridge._run_one({'cmd': 'input_status', 'input_id': 'in-s'})['state'], 'pending')
+        with patch.object(bridge.time, 'sleep', observe):
+            out = self.call({'type': 'ptt', 'key': 'y', 'ms': 200}, input_id='in-s')
+        self.assertTrue(out['ok'], out)
+        self.assertTrue(seen and set(seen) == {'held'}, seen)
+        self.assertEqual(bridge._run_one({'cmd': 'input_status', 'input_id': 'in-s'})['state'], 'released')
+        with patch.object(bridge, '_WIN', False):
+            self.assertIs(bridge._do_ping({})['capabilities']['input_status'], True)
+
+    def test_input_status_never_reports_held_when_the_press_is_refused(self):
+        for change in ('focus', 'focus_after_press'):
+            with self.subTest(change=change):
+                self.events.clear(); self.foreground = '101'
+                bridge._SCOPED_SHOT_INPUT['fixture'] = dict(captured_monotonic=10.0, width=400, height=300, target='fortnite')
+                iid = 'in-r-' + change.replace('_', '-')
+                if change == 'focus':
+                    self.foreground = '999'
+                    out = self.call({'type': 'ptt', 'key': 'y', 'ms': 200}, input_id=iid)
+                    self.assertEqual(self.events, [])
+                else:
+                    def lose_focus(vk, up=False):
+                        self.events.append(('key', vk, up))
+                        if not up:
+                            self.foreground = '999'
+                    with patch.object(bridge, 'key_event', lose_focus):
+                        out = self.call({'type': 'ptt', 'key': 'y', 'ms': 200}, input_id=iid)
+                    self.assertEqual(self.events, [('key', ord('Y'), False), ('key', ord('Y'), True)])
+                self.assertEqual(out.get('error'), 'window_focus_changed')
+                self.assertNotEqual(bridge._run_one({'cmd': 'input_status', 'input_id': iid})['state'], 'held')
+
     def test_long_ptt_still_releases_on_focus_loss(self):
         def interrupt(seconds):
             self.sleep(seconds)
