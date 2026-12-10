@@ -7,11 +7,12 @@ import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { ObsRequestError } from '../src/obs-websocket.js';
 import {
-  clockIdentity, COLLECTION, estimateFilmStart, exactWindowItems, exportStill, FRAMES, INPUTS, installRecorder, LAUNCH_ARGS, OBS_VERSION, OBS_ZIP_BYTES, OBS_ZIP_SHA256, OBS_ZIP_URL,
+  clockIdentity, COLLECTION, estimateFilmStart, exportStill, FRAMES, INPUTS, installRecorder, LAUNCH_ARGS, OBS_VERSION, OBS_ZIP_BYTES, OBS_ZIP_SHA256, OBS_ZIP_URL,
   obsInfoVersion, parseWindowValue, pickDeviceItem, pickWindowItem, probeMedia, PROFILE, readProbe, recorderConfigFiles, recorderInstalled,
   recorderPaths, recordingStatus, remuxTake, resolveKind, SCENE, startRecording, stopRecording, takeAudio, takeTimeline, TIMELINE_SCHEMA,
   TRACK_MASK, UPLOAD_LIMIT_BYTES, writeRecorderConfig,
 } from '../src/portable-recorder.js';
+import { exactWindowItems } from '../src/portable-recorder.js';
 import { createUeFnMcpServer } from '../src/server.js';
 
 const FORTNITE = 'FortniteClient-Win64-Shipping.exe';
@@ -1045,4 +1046,60 @@ test('a clip-length copy is cut from the start of the take and the MKV keeps the
   assert.ok(seconds >= 2.9 && seconds <= 3.05, String(seconds));
   assert.deepEqual(meta.streams.map(stream => stream.codec_type), ['video', 'audio', 'audio', 'audio']);
   assert.equal(createHash('sha256').update(await readFile(source)).digest('hex'), before);
+});
+
+test('stop_recording with a take_id stops only that take and leaves another one running untouched', async (t) => {
+  const root = await folder(t);
+  const paths = recorderPaths({ UEFN_RECORDER_DIR: root });
+  await installed(paths);
+  const take = join(root, 'takes', 'take.mkv');
+  const obs = fakeObs({ outputPath: take });
+  const { host, log, isRunning } = fakeHost(paths, obs);
+  const first = await startRecording({}, { paths, host });
+  assert.equal(first.ok, true);
+  // The first take is stopped by another call, and a new take starts before the clip's own stop.
+  await mkdir(dirname(take), { recursive: true });
+  await writeFile(take, 'mkv take');
+  assert.equal((await stopRecording({ keep_open: true }, { paths, host })).ok, true);
+  const second = await startRecording({}, { paths, host });
+  assert.equal(second.ok, true);
+  const stateBefore = await readFile(paths.state, 'utf8');
+
+  const refused = await stopRecording({ take_id: first.take_id }, { paths, host });
+  assert.equal(refused.code, 'take_mismatch');
+  assert.equal(refused.take_id, second.take_id);
+  assert.equal(obs.state.recording, true, 'the other take is still recording');
+  assert.equal(isRunning(), true, 'the recorder was not closed');
+  assert.equal(await readFile(paths.state, 'utf8'), stateBefore, 'the running take is still on record');
+  assert.equal(named(obs, 'StopRecord').length, 1);
+  assert.deepEqual(log.kills, []);
+
+  const stopped = await stopRecording({ take_id: second.take_id }, { paths, host });
+  assert.equal(stopped.ok, true, JSON.stringify(stopped));
+  assert.equal(stopped.take_id, second.take_id);
+  assert.equal(obs.state.recording, false);
+});
+
+test('a refused take_id stop keeps the running take\'s max_minutes limit', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const root = await folder(t);
+  const paths = recorderPaths({ UEFN_RECORDER_DIR: root });
+  await installed(paths);
+  const take = join(root, 'takes', 'take.mkv');
+  const obs = fakeObs({ outputPath: take });
+  const { host } = fakeHost(paths, obs);
+  const deps = { paths, host };
+  const first = await startRecording({}, deps);
+  await mkdir(dirname(take), { recursive: true });
+  await writeFile(take, 'mkv take');
+  assert.equal((await stopRecording({ keep_open: true }, deps)).ok, true);
+  const second = await startRecording({ max_minutes: 1 }, deps);
+  assert.equal(second.ok, true);
+  assert.equal((await stopRecording({ take_id: first.take_id }, deps)).code, 'take_mismatch');
+  const turn = () => new Promise(r => setImmediate(r));
+  t.mock.timers.tick(60_000);
+  const stoppedAtLimit = async () => (await recordingStatus({}, deps)).last_take?.take_id === second.take_id;
+  for (let i = 0; i < 20_000 && !(await stoppedAtLimit()); i++) await turn();
+  assert.equal(obs.state.recording, false, 'the second take still stopped at its own limit');
+  assert.ok(await stoppedAtLimit(), 'the second take is kept as last_take');
 });

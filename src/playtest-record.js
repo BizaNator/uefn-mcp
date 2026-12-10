@@ -39,6 +39,23 @@ const AUDIO_NOTES = {
   recorder_busy_with_take: 'The private recorder is recording another take, which has the sound. This clip is video only.',
 };
 const defaultRecorder = { status: recordingStatus, start: startRecording, stop: stopRecording, deps: {} };
+// OBS finds the window by its title, executable and class, never by handle. The bridge checks the pinned window
+// (handle, process, start time) still has that title, and that no other window of the application has it, right after
+// the recorder picks its window, this often during the clip, and at the end.
+const WINDOW_CHECK_MS = 5000;
+
+async function windowCheck(capture, source, identity, title) {
+  try {
+    const { out } = await capture({ target: source, window: identity, captureTimeout: 5, timeoutMs: 8000 });
+    const now = captureWindowSelector({ hwnd: out.window.hwnd, pid: out.window.pid, process_started: out.window.process_started });
+    if (!Object.keys(identity).every(key => identity[key] === now[key])) return { code: 'window_identity_changed' };
+    if (out.title !== title) return { code: 'capture_unverified', detail: 'title_changed' };
+    if (out.title_unique !== true) return { code: 'capture_unverified', detail: 'title_reused' };
+    return null;
+  } catch {
+    return { code: 'window_identity_changed' };
+  }
+}
 
 function waitFor(ms, signal) {
   return new Promise((resolve, reject) => {
@@ -75,23 +92,34 @@ async function recordWithSound({ source, identity, title, titleUnique, seconds, 
     return { audio: unavailable(start.code, start.error) };
   }
 
+  const lapses = [];
+  let windowChecks = 0;
+  const look = async () => {
+    windowChecks++;
+    const lapse = await windowCheck(capture, source, identity, title);
+    if (lapse && !lapses.some(seen => seen.code === lapse.code && seen.detail === lapse.detail)) lapses.push(lapse);
+  };
   let aborted = null;
-  try { await wait(seconds * 1000, signal); } catch (error) { aborted = error; }
-  let sameWindow = true;
-  if (!aborted) {
-    try {
-      const { out } = await capture({ target: source, window: identity, captureTimeout: 5, timeoutMs: 8000 });
-      const now = captureWindowSelector({ hwnd: out.window.hwnd, pid: out.window.pid, process_started: out.window.process_started });
-      sameWindow = Object.keys(identity).every(key => identity[key] === now[key]);
-    } catch { sameWindow = false; }
-  }
-  // The MP4 copy is cut to the clip length (the MKV keeps the whole take), so it stays within the upload bounds.
-  const stop = await recorder.stop({ keep_open: Boolean(status.running) }, { ...recorder.deps, copyDurationMs: seconds * 1000 });
+  try {
+    await look();
+    for (let left = seconds * 1000; left > 0;) {
+      const step = Math.min(WINDOW_CHECK_MS, left);
+      await wait(step, signal);
+      left -= step;
+      await look();
+    }
+  } catch (error) { aborted = error; }
+  // Only this clip's take is stopped. The MP4 copy is cut to the clip length (the MKV keeps the whole take), so it
+  // stays within the upload bounds.
+  const stop = await recorder.stop({ take_id: start.take_id, keep_open: Boolean(status.running) }, { ...recorder.deps, copyDurationMs: seconds * 1000 });
   if (aborted) throw aborted;
-  const base = { source, window: identity, backend: 'recorder', take_id: stop.take_id ?? start.take_id ?? null, startedAt: start.film_started_at ?? null };
-  if (!stop.ok) {
-    return { result: { ok: false, ...base, code: stop.code, error: stop.error, ...(stop.source_path ? { original: { path: stop.source_path } } : {}),
-      audio: { recorded: false, code: stop.code, note: stop.error } } };
+  const base = { source, window: identity, backend: 'recorder', take_id: start.take_id ?? null, startedAt: start.film_started_at ?? null, window_checks: windowChecks };
+  if (!stop.ok || stop.take_id !== start.take_id) {
+    const elsewhere = !stop.ok ? ['take_mismatch', 'not_recording'].includes(stop.code) : true;
+    const code = stop.ok ? 'take_mismatch' : stop.code;
+    const error = elsewhere ? 'This clip\'s take was stopped by another call before the clip ended, so the clip is incomplete. Any other take was left running.' : stop.error;
+    return { result: { ok: false, ...base, code, error, ...(stop.ok ? {} : stop.source_path ? { original: { path: stop.source_path } } : {}),
+      audio: { recorded: false, code, note: error } } };
   }
   const path = stop.path;
   let report;
@@ -116,8 +144,9 @@ async function recordWithSound({ source, identity, title, titleUnique, seconds, 
   const hard = report.findings.filter(finding => !LEVEL_FINDINGS.has(finding.code));
   const audio = { recorded: true, streams: stop.audio_streams ?? [], game, ...(voiceDevice ? { voice_in: voice } : {}) };
   if (game?.silent) audio.note = 'The game track is silent: the game made no sound, or its sound did not reach the recorder.';
+  const lapse = lapses.find(entry => entry.code === 'window_identity_changed') ?? lapses[0] ?? null;
   const result = {
-    ok: report.verdict !== 'INDETERMINATE' && hard.length === 0 && sameWindow,
+    ok: report.verdict !== 'INDETERMINATE' && hard.length === 0 && !lapse,
     ...base, recordedAt: new Date().toISOString(),
     requestedDurationSeconds: seconds, durationSeconds: report.video?.durationSeconds ?? null,
     path, mimeType: /\.mp4$/i.test(path) ? 'video/mp4' : 'video/x-matroska', bytes: stop.bytes, sha256: stop.sha256,
@@ -125,9 +154,15 @@ async function recordWithSound({ source, identity, title, titleUnique, seconds, 
     audio, timeline: stop.timeline ?? null, check: report,
     ...(stop.over_upload_limit ? { over_upload_limit: true, upload_note: stop.upload_note } : {}),
   };
-  if (!sameWindow) {
+  if (lapse?.code === 'window_identity_changed') {
     result.code = 'window_identity_changed';
     result.error = 'The selected window closed or changed during the clip. The take is kept.';
+  } else if (lapse) {
+    result.code = 'capture_unverified';
+    result.capture_lapse = lapse.detail;
+    result.error = lapse.detail === 'title_changed'
+      ? 'The window\'s title changed during the clip. The recorder finds a window by its title, so the take may show another window. The take is kept.'
+      : 'Another window of the application took the same title during the clip. The recorder finds a window by its title, so the take may show that window. The take is kept.';
   } else if (voiceDevice && voice?.silent !== false) {
     result.ok = false;
     result.code = 'voice_not_recorded';

@@ -142,7 +142,9 @@ function scriptedRecorder({ status = {}, start = {}, stop, onStart, after } = {}
       calls.stop.push(args);
       calls.cut.push(deps.copyDurationMs);
       if (opened && !stop) return { ok: false, code: 'not_recording', error: 'no take' };
-      return stop(args);
+      // stop_recording reports the take it stopped: this clip's own unless a fake says otherwise.
+      const result = await stop(args);
+      return result.ok && !('take_id' in result) ? { ...result, take_id: args.take_id } : result;
     },
   };
   return { recorder, calls };
@@ -208,11 +210,12 @@ test('with the recorder, the clip has the game sound on its own track and keeps 
   assert.deepEqual(calls.start, [{ args: { source: 'uefn', output_dir: takeDir, max_minutes: 2 }, take: { windowExactTitle: TITLE } }]);
   assert.ok(takeDir.startsWith(deps.outputRoot));
   assert.deepEqual(waited, [3000]);
-  assert.deepEqual(calls.stop, [{ keep_open: false }]);
+  assert.deepEqual(calls.stop, [{ take_id: 'take-1', keep_open: false }]);
   // The MP4 copy is cut to the clip length; the MKV keeps the whole take.
   assert.deepEqual(calls.cut, [3000]);
-  // The window is checked again before the stop.
-  assert.deepEqual(captures, [{ hwnd: window.hwnd }, window]);
+  // The window is checked right after the recorder picks it, and again before the stop.
+  assert.deepEqual(captures, [{ hwnd: window.hwnd }, window, window]);
+  assert.equal(clip.window_checks, 2);
   assert.equal(clip.audio.recorded, true);
   assert.equal(clip.audio.game.track, 1);
   assert.equal(clip.audio.game.silent, false);
@@ -246,7 +249,7 @@ test('a recorder that was already running is left running after the clip', async
   deps.recorder = recorder;
   const clip = await recordPlaytestClip(args, deps);
   assert.equal(clip.ok, true, JSON.stringify(clip));
-  assert.deepEqual(calls.stop, [{ keep_open: true }]);
+  assert.deepEqual(calls.stop, [{ take_id: 'take-1', keep_open: true }]);
 });
 
 test('without the recorder the clip is video only and says why there is no sound', async t => {
@@ -406,6 +409,86 @@ test('cancelling during the clip stops the take and removes it', async t => {
   });
   deps.recorder = recorder;
   await assert.rejects(recordPlaytestClip(args, deps), { name: 'AbortError' });
-  assert.deepEqual(calls.stop, [{ keep_open: false }]);
+  assert.deepEqual(calls.stop, [{ take_id: 'take-1', keep_open: false }]);
   assert.deepEqual(await readdir(deps.outputRoot), []);
+});
+
+test('the recorder finds the window by title, so a title that changes or is reused during the clip leaves it unverified', async t => {
+  const cases = [
+    ['title_changed', [titled(window), titled(window), titled(window, { title: 'Another title' })]],
+    ['title_reused', [titled(window), titled(window), titled(window, { title_unique: false })]],
+    // Right after the recorder picked its window.
+    ['title_changed', [titled(window), titled(window, { title: 'Another title' }), titled(window)]],
+  ];
+  for (const [detail, shots] of cases) {
+    const deps = await fixture(t);
+    let count = 0;
+    deps.capture = async () => shots[Math.min(count++, shots.length - 1)];
+    deps.wait = async () => {};
+    deps.check = fakeCheck();
+    let takeDir;
+    deps.recorder = scriptedRecorder({
+      onStart: ({ output_dir }) => { takeDir = output_dir; },
+      stop: async () => {
+        const { source, copy } = await takeFiles(takeDir);
+        return { ok: true, source_path: source, path: copy, bytes: 8, sha256: 'f'.repeat(64), check_clip: { path: copy, finalMixTrack: 0, stems: [] } };
+      },
+    }).recorder;
+    const clip = await recordPlaytestClip(args, deps);
+    assert.equal(clip.ok, false, detail);
+    assert.equal(clip.code, 'capture_unverified', detail);
+    assert.equal(clip.capture_lapse, detail);
+    assert.equal(await readFile(clip.path, 'utf8'), 'mp4 take');
+  }
+});
+
+test('a longer clip is checked every five seconds, and a lapse in the middle is not hidden by a good end', async t => {
+  const deps = await fixture(t);
+  const shots = [titled(window), titled(window), titled(window), titled(window, { title_unique: false }), titled(window)];
+  let count = 0;
+  deps.capture = async () => shots[Math.min(count++, shots.length - 1)];
+  const waited = [];
+  deps.wait = async ms => { waited.push(ms); };
+  deps.check = fakeCheck();
+  let takeDir;
+  deps.recorder = scriptedRecorder({
+    onStart: ({ output_dir }) => { takeDir = output_dir; },
+    stop: async () => {
+      const { source, copy } = await takeFiles(takeDir);
+      return { ok: true, source_path: source, path: copy, bytes: 8, sha256: 'f'.repeat(64), check_clip: { path: copy, finalMixTrack: 0, stems: [] } };
+    },
+  }).recorder;
+  const clip = await recordPlaytestClip({ ...args, durationSeconds: 12 }, deps);
+  assert.deepEqual(waited, [5000, 5000, 2000]);
+  assert.equal(clip.window_checks, 4);
+  assert.equal(count, 5);
+  assert.equal(clip.code, 'capture_unverified');
+  assert.equal(clip.capture_lapse, 'title_reused');
+});
+
+test('a take stopped by another call is reported, and another take that started meanwhile is not taken as the clip', async t => {
+  const stops = [
+    // The recorder refused: another take is running, and it was left running.
+    [{ ok: false, code: 'take_mismatch', error: 'not this take' }, 'take_mismatch'],
+    // The clip's take had already been stopped, and nothing is recording now.
+    [{ ok: false, code: 'not_recording', error: 'no take' }, 'not_recording'],
+    // A stop that reports another take is never this clip.
+    [{ ok: true, take_id: 'take-2', path: 'x.mp4', bytes: 8, sha256: '0'.repeat(64) }, 'take_mismatch'],
+  ];
+  for (const [answer, code] of stops) {
+    const deps = await fixture(t);
+    deps.capture = async () => titled(window);
+    deps.wait = async () => {};
+    deps.check = async () => assert.fail('an incomplete clip is not inspected');
+    const { recorder, calls } = scriptedRecorder({ stop: async () => answer });
+    deps.recorder = recorder;
+    const clip = await recordPlaytestClip(args, deps);
+    assert.deepEqual(calls.stop, [{ take_id: 'take-1', keep_open: false }], code);
+    assert.equal(clip.ok, false, code);
+    assert.equal(clip.code, code);
+    assert.equal(clip.take_id, 'take-1');
+    assert.match(clip.error, /stopped by another call/);
+    assert.equal(clip.path, undefined);
+    assert.equal(clip.audio.recorded, false);
+  }
 });

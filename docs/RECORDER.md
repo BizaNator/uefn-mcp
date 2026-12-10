@@ -91,7 +91,9 @@ that needs H.264 and AAC.
    `timeline`, `audio_streams`, and `check_clip`: the arguments to pass to
    `check_clip` for this file. A file over the 100 MB limit of
    `upload_playtest_evidence` has `over_upload_limit: true`. The recorder is
-   closed unless `keep_open` is true.
+   closed unless `keep_open` is true. With `take_id` it stops only that take:
+   when another take is being recorded it returns `take_mismatch` and leaves
+   that take, its `max_minutes` limit, the recorder and its state as they are.
 
    `still_at_ms` also writes one JPEG next to the MKV (`<take>.still.jpg`):
    the first frame at or after that many milliseconds from the take's first
@@ -174,9 +176,18 @@ returns about the file (its id and its `sha256`) next to that file's role.
 The take is then held to that exact window. Its picture and its sound come from
 the window with that whole title, never from another window of the same
 application, and a title that names two windows refuses the take
-(`window_ambiguous`). After the clip time the window is checked again, then the
-take stops. A recorder the clip started is closed again; one that was already
-running stays open. The MP4 copy is cut to the clip length from the start of
+(`window_ambiguous`). OBS finds a window by its title, executable and class,
+never by its handle, so the bridge checks the pinned window (handle, process,
+start time) right after the recorder picks it, every 5 seconds during the clip,
+and at the end: it must still exist, still have that title, and still be the
+only window of the application with it. `window_checks` counts them. A title
+that changed (`capture_lapse: "title_changed"`) or that another window took
+(`"title_reused"`) makes the clip `capture_unverified`, because the recorder
+may then show another window. The clip stops only its own take
+(`stop_recording` with its `take_id`): if another call stopped it first, the
+clip is incomplete and fails with `take_mismatch` or `not_recording`, and any
+other take is left running. A recorder the clip started is closed again; one
+that was already running stays open. The MP4 copy is cut to the clip length from the start of
 the take, so it stays within the upload bounds. The MKV keeps the whole take
 and is returned as `original.path`.
 
@@ -185,8 +196,8 @@ The result has `backend: "recorder"`, `take_id`, `timeline`, and `audio`:
 `silent` at or below -60 dBFS). A silent game track is reported in
 `audio.note` and does not fail the clip. Mix loudness findings are reported in
 `check` and do not fail it either. Any other `check_clip` finding, an
-INDETERMINATE check, or a window that changed (`window_identity_changed`) makes
-`ok` false, and the take is kept. Cancelling the call stops the take and
+INDETERMINATE check, a window that changed (`window_identity_changed`), or
+`capture_unverified` makes `ok` false, and the take is kept. Cancelling the call stops the take and
 removes it.
 
 A voice test passes `voice_device`. The device is recorded on `voice_in`, and
@@ -213,6 +224,7 @@ older bridge, or the window is not listed), `window_title_not_unique`,
 | `app_audio_unavailable` | Windows is older than Windows 10 version 2004. |
 | `voice_device_not_found` | `voice_device` is not a capture name from `list_audio_devices`. |
 | `already_recording` | A take is running. Call `stop_recording`. |
+| `take_mismatch` | `stop_recording` was given a `take_id` that is not the take being recorded. Nothing was stopped. |
 | `low_disk_space` | Less than 2 GB is free where takes are saved. |
 | `recorder_did_not_start` | OBS did not answer within a minute. A missing Microsoft Visual C++ 2015-2022 x64 runtime is the usual cause. |
 | `record_did_not_start` | OBS refused the recording. The recorder is closed again. |
