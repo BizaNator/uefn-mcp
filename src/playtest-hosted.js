@@ -24,15 +24,30 @@ export function redactEvidence(value) {
   return value;
 }
 
+// The structured hosted error (redacted), kept on the thrown Error as `.hosted` so callers can act
+// on a code (e.g. VISL-568 identity_selection_required with candidates) instead of parsing text.
+function hostedError(value) {
+  let error = value?.error;
+  if (error === undefined && Array.isArray(value?.content)) {
+    const text = value.content.find(x => x?.type === 'text')?.text;
+    if (text) { try { const parsed = JSON.parse(text); error = parsed?.error ?? parsed; } catch { error = undefined; } }
+  }
+  return error && typeof error === 'object' && !Array.isArray(error) ? redactEvidence(error) : undefined;
+}
+function hostedFailure(value) {
+  const hosted = hostedError(value);
+  return Object.assign(new Error(`hosted_tool_failed: ${JSON.stringify(redactEvidence(value?.error || value?.content || value)).slice(0, 500)}`), hosted ? { hosted } : {});
+}
+
 export function unwrapHostedResult(result) {
-  if (result?.isError || result?.ok === false) throw new Error(`hosted_tool_failed: ${JSON.stringify(redactEvidence(result.error || result.content || result)).slice(0, 500)}`);
+  if (result?.isError || result?.ok === false) throw hostedFailure(result);
   let data = result?.structuredContent;
   if (!data) {
     const text = result?.content?.find(x => x.type === 'text')?.text;
     if (text) { try { data = JSON.parse(text); } catch { throw new Error('hosted_response_not_json'); } }
   }
   data ??= result;
-  if (data?.error) throw new Error(`hosted_tool_failed: ${JSON.stringify(redactEvidence(data.error)).slice(0, 500)}`);
+  if (data?.error) throw hostedFailure(data);
   return data?.result ?? data;
 }
 
