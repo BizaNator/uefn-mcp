@@ -36,6 +36,38 @@ export function unwrapHostedResult(result) {
   return data?.result ?? data;
 }
 
+async function evidenceAdmissionMessage(response) {
+  const unknown = 'Hosted evidence admission limit unavailable.';
+  const contentType = response.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
+  if (contentType !== 'application/json' || !response.body) {
+    void response.body?.cancel().catch(() => {});
+    return unknown;
+  }
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let bytes = 0;
+  let json = '';
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      bytes += value.byteLength;
+      if (bytes > 4096) {
+        void reader.cancel().catch(() => {});
+        return unknown;
+      }
+      json += decoder.decode(value, { stream: true });
+    }
+    const { error } = JSON.parse(json + decoder.decode());
+    // This exact Studio receipt is issued by the per-run RUN_MAX_EVIDENCE guard.
+    if (error?.code === 'payload_too_large' && error.message === 'Run evidence limit reached.') {
+      return 'Run evidence limit reached (100 items per run).';
+    }
+  } catch { /* A broken diagnostic body leaves the original status authoritative. */ }
+  finally { reader.releaseLock(); }
+  return unknown;
+}
+
 export class PlaytestHostedClient {
   #token;
   #caller;
@@ -119,6 +151,7 @@ export class PlaytestHostedClient {
     const res = await this.fetch(url, { method: 'POST', redirect: 'error', signal: signal ? AbortSignal.any([timeout, signal]) : timeout,
       headers: { Authorization: `Bearer ${this.#token}`, 'Content-Type': contentType,
         ...(video ? { 'Content-Length': String(bytes.length) } : {}) }, body: bytes });
+    if (res.status === 413) throw new Error(`evidence_upload_http_413: ${await evidenceAdmissionMessage(res)}`);
     if (!res.ok) throw new Error(`evidence_upload_http_${res.status}`);
     const data = await res.json();
     if (data?.error) throw new Error('evidence_upload_failed');

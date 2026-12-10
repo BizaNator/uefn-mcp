@@ -134,3 +134,38 @@ test('relay WebSocket uses the registered HTTPS origin without forwarding URL pa
   assert.equal(client.openEditorRelayNotifications(scope), null);
   assert.equal(attempts.length, 1);
 });
+
+test('evidence 413 identifies the confirmed 100-item run limit without replaying the upload', async () => {
+  const mock = server();
+  let uploads = 0;
+  const receipt = { error: { code: 'payload_too_large', message: 'Run evidence limit reached.' } };
+  const client = new PlaytestHostedClient({ url: 'https://example.test/mcp', auth: async () => ({ ok: true, token: 'fixture' }),
+    fetchImpl: (url, init) => {
+      if (!String(url).includes('/mcp-api/playtests/evidence')) return mock.fetchImpl(url, init);
+      uploads++;
+      return Response.json(receipt, { status: 413 });
+    },
+  });
+  await assert.rejects(client.upload({ project_id: 'island', run_id: 'run', client_id: 'desktop' }, {
+    bytes: Buffer.from('{"fixture":"small log payload"}'), filename: 'probe.json', kind: 'client_log', contentType: 'application/json',
+  }), { message: 'evidence_upload_http_413: Run evidence limit reached (100 items per run).' });
+  assert.equal(uploads, 1);
+});
+
+test('evidence 413 leaves an unrecognized limit unspecified and never echoes the response body', async () => {
+  const mock = server();
+  const scope = { project_id: 'island', run_id: 'run', client_id: 'desktop' };
+  const evidence = { bytes: Buffer.from('{}'), filename: 'probe.json', kind: 'client_log', contentType: 'application/json' };
+  const fixtures = [
+    new Response('<html>Bearer fixture-secret</html>', { status: 413, headers: { 'content-type': 'text/html' } }),
+    Response.json({ error: { code: 'payload_too_large', message: 'Bearer fixture-secret' } }, { status: 413 }),
+    Response.json({ error: { code: 'different_error', message: 'Run evidence limit reached.' } }, { status: 413 }),
+    Response.json({ padding: 'x'.repeat(5000), error: { code: 'payload_too_large', message: 'Run evidence limit reached.' } }, { status: 413 }),
+  ];
+  for (const response of fixtures) {
+    const client = new PlaytestHostedClient({ url: 'https://example.test/mcp', auth: async () => ({ ok: true, token: 'fixture' }),
+      fetchImpl: (url, init) => String(url).includes('/mcp-api/playtests/evidence') ? response : mock.fetchImpl(url, init),
+    });
+    await assert.rejects(client.upload(scope, evidence), { message: 'evidence_upload_http_413: Hosted evidence admission limit unavailable.' });
+  }
+});
