@@ -2,6 +2,7 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { createUeFnMcpServer } from './src/server.js';
 import { runBootUpdateCheck } from './src/client-update.js';
 import { autoStartEditorRelay } from './src/editor-hosted-relay.js';
+import { startMachinePresence } from './src/machine-presence.js';
 import { autoStartBlenderRelay } from './src/blender-hosted-relay.js';
 import { autoStartUnrealHeadlessRelay } from './src/unreal-headless-relay.js';
 import { startLanServer } from './src/lan-server.js';
@@ -24,9 +25,16 @@ void runBootUpdateCheck().catch((err) => {
   try { process.stderr.write(`[uefn-mcp update] check failed: ${err.message}\n`); } catch { /* ignore */ }
 });
 
-// Project-scoped outbound hosted relay; no extra local port or per-agent provider key.
-void autoStartEditorRelay().catch(err => {
-  try { process.stderr.write(`[uefn-mcp editor relay] ${err.message}\n`); } catch {}
+// Hands-off presence: this PC on every Studio's Machines page, and the project-scoped
+// outbound editor relay kept up (connects when a project opens, reconnects after UEFN
+// restarts). When a background presence process already runs for this user, this stdio
+// client leaves presence to it. Opt out: UEFN_MACHINE_PRESENCE=0.
+void startMachinePresence().then(stop => {
+  if (stop || process.env.UEFN_MACHINE_PRESENCE !== '0') return;
+  // Presence off: keep the old one-shot editor relay start.
+  return autoStartEditorRelay();
+}).catch(err => {
+  try { process.stderr.write(`[uefn-mcp presence] ${err.message}\n`); } catch {}
 });
 
 // Headless Blender connector: opt-in only (UEFN_HOSTED_BLENDER_RELAY=1).

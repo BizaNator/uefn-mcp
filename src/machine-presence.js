@@ -1,0 +1,120 @@
+// Hands-off machine presence: keep this PC on every Studio's Machines page and keep
+// the editor connector up, without anyone running a setup step.
+//
+// Every 60 seconds (and once at start):
+//   1. studio_machine_checkin_all says this PC is on, UEFN open or not, in every
+//      Studio of the signed-in account (the server enrolls this credential where needed).
+//   2. The editor connector is (re)started when a UEFN project is open and none is
+//      running, and restarted when a different project is open. It used to try once at
+//      client start only, so a PC whose UEFN opened later never connected.
+//
+// Only one process per Windows user does this: the background task at sign-in, or an
+// agent app's stdio client when no background process holds the lock. Nothing runs
+// before a hosted sign-in exists: a tick never opens the browser.
+// Opt out: UEFN_MACHINE_PRESENCE=0 (both parts) or UEFN_HOSTED_EDITOR_RELAY=0 (connector only).
+// Sends no IP address, user name or file path.
+import { closeSync, mkdirSync, openSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { hostname, tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { execFile } from 'node:child_process';
+
+export const PRESENCE_INTERVAL_MS = 60_000;
+
+const lockPath = (env = process.env) => join(env.LOCALAPPDATA || tmpdir(), 'uefn-mcp', 'presence.lock');
+
+function alive(pid) {
+  try { process.kill(pid, 0); return true; } catch (error) { return error.code === 'EPERM'; }
+}
+
+/** Take the per-user presence lock. True when this process holds it. A stale lock (dead pid) is taken over. */
+export function takePresenceLock({ path = lockPath(), pid = process.pid, isAlive = alive } = {}) {
+  try { mkdirSync(join(path, '..'), { recursive: true }); } catch { /* the open below reports it */ }
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const fd = openSync(path, 'wx');
+      writeFileSync(fd, String(pid));
+      closeSync(fd);
+      return true;
+    } catch (error) {
+      if (error.code !== 'EEXIST') return false;
+      const held = Number(String(safeRead(path)).trim());
+      if (held === pid) return true;
+      if (held && isAlive(held)) return false;
+      try { unlinkSync(path); } catch { return false; }
+    }
+  }
+  return false;
+}
+
+export function releasePresenceLock({ path = lockPath(), pid = process.pid } = {}) {
+  if (Number(String(safeRead(path)).trim()) === pid) { try { unlinkSync(path); } catch { /* gone */ } }
+}
+
+function safeRead(path) { try { return readFileSync(path, 'utf8'); } catch { return ''; } }
+
+/** True when a UEFN editor process runs on this PC (Windows only; false elsewhere). */
+export function uefnRunning({ platform = process.platform, run = execFile } = {}) {
+  if (platform !== 'win32') return Promise.resolve(false);
+  return new Promise(resolve => {
+    run('tasklist', ['/FI', 'IMAGENAME eq UnrealEditorFortnite-Win64-Shipping.exe', '/NH', '/FO', 'CSV'], { timeout: 10_000, windowsHide: true },
+      (error, stdout) => resolve(!error && /UnrealEditorFortnite/i.test(String(stdout))));
+  });
+}
+
+/**
+ * One presence tick. deps (all optional) exist for tests: signedIn, hosted, checkUefn,
+ * superviseRelay, machineId, version, env.
+ */
+export async function presenceTick(deps = {}) {
+  const env = deps.env || process.env;
+  if (env.UEFN_MACHINE_PRESENCE === '0') return { state: 'disabled' };
+  if (!(await deps.signedIn())) return { state: 'not_signed_in' };
+  const machine_id = deps.machineId || env.UEFN_HOSTED_MACHINE_ID || hostname();
+  const relay = await deps.superviseRelay().catch(error => ({ state: 'error', error: String(error?.message || error).slice(0, 200) }));
+  const running = relay?.state === 'running' || await deps.checkUefn();
+  let checkin;
+  try {
+    checkin = await deps.hosted.call('studio_machine_checkin_all', {
+      machine_id, label: machine_id.slice(0, 80), client_version: deps.version || '',
+      uefn_running: running, ...(relay?.state === 'running' && relay.project_id ? { project_id: String(relay.project_id).slice(0, 63) } : {}),
+    });
+  } catch (error) {
+    checkin = { error: String(error?.message || error).slice(0, 200) };
+  }
+  return { state: 'ok', machine_id, relay, checkin };
+}
+
+/** Start presence in this process when it can hold the lock. Returns a stop function, or null. */
+export async function startMachinePresence(deps = {}) {
+  const env = deps.env || process.env;
+  if (env.UEFN_MACHINE_PRESENCE === '0') return null;
+  const lock = deps.lock || { take: () => takePresenceLock(), release: () => releasePresenceLock() };
+  if (!lock.take()) return null;
+  const { autoStartEditorRelay, superviseEditorRelay } = await import('./editor-hosted-relay.js');
+  const { PlaytestHostedClient } = await import('./playtest-hosted.js');
+  const { resolveHostedAccessToken } = await import('./hosted-mcp-client.js');
+  const hosted = deps.hosted || new PlaytestHostedClient();
+  const signedIn = deps.signedIn || (async () => {
+    try { return (await resolveHostedAccessToken({ oauth: { interactive: false } }))?.ok === true; } catch { return false; }
+  });
+  let version = '';
+  try { version = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version || ''; } catch { /* unknown */ }
+  const log = deps.log || (line => { try { process.stderr.write(`[uefn-mcp presence] ${line}\n`); } catch { /* ignore */ } });
+  let last = '';
+  let first = true;
+  const tick = async () => {
+    const supervise = first ? autoStartEditorRelay : superviseEditorRelay;
+    first = false;
+    const result = await presenceTick({ ...deps, env, hosted, signedIn, version, checkUefn: deps.checkUefn || (() => uefnRunning()), superviseRelay: deps.superviseRelay || supervise })
+      .catch(error => ({ state: 'error', error: String(error?.message || error) }));
+    const line = `${result.state}${result.relay?.state ? ` relay=${result.relay.state}` : ''}${result.checkin?.error ? ` checkin_error=${result.checkin.error}` : result.checkin?.checked_in != null ? ` studios=${result.checkin.checked_in}` : ''}`;
+    if (line !== last) { log(line); last = line; }
+    return result;
+  };
+  await tick();
+  const timer = setInterval(() => { void tick(); }, deps.intervalMs || PRESENCE_INTERVAL_MS);
+  timer.unref?.();
+  const stop = () => { clearInterval(timer); lock.release(); };
+  process.once?.('exit', stop);
+  return stop;
+}

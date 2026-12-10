@@ -26,6 +26,8 @@ import {
 const remoteClientCatalog = JSON.parse(readFileSync(new URL('./data/remote-client-catalog.json', import.meta.url), 'utf8'));
 const clientTools = { run_playtest: runPlaytest, playtest_status: playtestStatus, stop_playtest: stopPlaytest, review_scene: reviewScene, placement_probe: placementProbe, review_placement: reviewPlacement, project_preflight: projectPreflight, triage_project: async args => (await import('./playtest-tools.js')).triageProject(args) };
 let active, starting = false;
+// Set when someone stops the connector on purpose: the presence supervisor then leaves it stopped.
+let stoppedByOperator = false;
 const owner = () => currentCaller()?.uid || 'local-stdio';
 const pause = ms => new Promise(r => setTimeout(r, ms));
 const key = (set, tool) => `${set}\0${tool}`;
@@ -38,6 +40,7 @@ export function stopEditorRelay() {
     active.stop = true;
     active.hints?.close();
   }
+  stoppedByOperator = true;
   return summary(active);
 }
 
@@ -60,6 +63,7 @@ export async function startEditorRelay(args = {}, deps = {}) {
   if (starting || active?.state === 'running') throw new Error('editor_relay_already_running');
   if (!args.project_id) throw new Error('project_id_required');
   starting = true;
+  if (!deps.supervised) stoppedByOperator = false;
   try {
     const engine = args.engine || 'uefn';
     if (!['uefn','unreal'].includes(engine)) throw new Error('invalid_editor_engine');
@@ -76,7 +80,7 @@ export async function startEditorRelay(args = {}, deps = {}) {
     const scope = await bindEditorProject(client, hosted, args);
     const session_nonce = randomUUID();
     const registered = await hosted.call('editor_relay_register', { ...scope, machine_id, session_nonce, catalog });
-    const r = { scope, hosted, client, identity, engine, catalog, machine_id, session_nonce, catalog_sha256: registered.catalog_sha256, owner: owner(), state: 'running', completed: 0, stop: false, allowed: new Set(catalog.map(t => key(t.toolset,t.tool))) };
+    const r = { requested: String(args.project_id), scope, hosted, client, identity, engine, catalog, machine_id, session_nonce, catalog_sha256: registered.catalog_sha256, owner: owner(), state: 'running', completed: 0, stop: false, allowed: new Set(catalog.map(t => key(t.toolset,t.tool))) };
     active = r;
     r.task = runRelay(r, deps).catch(error => { r.state = 'failed'; r.error = redactEvidence(error.message); })
       .finally(() => r.hints?.close());
@@ -165,12 +169,36 @@ async function runRelay(r, deps) {
   r.state = 'stopped';
 }
 
-export async function autoStartEditorRelay() {
+export async function autoStartEditorRelay(deps = {}) {
   if (process.env.UEFN_HOSTED_EDITOR_RELAY === '0') return { state: 'disabled' };
-  const identity = currentProjectIdentity();
+  const identity = (deps.identity || currentProjectIdentity)();
   const project_id = process.env.UEFN_HOSTED_PROJECT_ID || identity?.uefn_project_id || identity?.island_code;
   if (!project_id) return { state: 'disabled', reason: 'no_project_identity' };
-  return startEditorRelay({ project_id, org_id: process.env.UEFN_HOSTED_ORG_ID, machine_id: process.env.UEFN_HOSTED_MACHINE_ID || hostname() });
+  return startEditorRelay({ project_id, org_id: process.env.UEFN_HOSTED_ORG_ID, machine_id: process.env.UEFN_HOSTED_MACHINE_ID || hostname() }, { ...deps, supervised: true });
+}
+
+/**
+ * Called by machine presence every minute. Connects as soon as a UEFN project is open,
+ * reconnects after the connector stopped (UEFN restarted, editor identity changed, a
+ * transport failure), and reconnects when a different project is open. A connector an
+ * operator stopped with stop_editor_relay stays stopped until started again by hand.
+ */
+export async function superviseEditorRelay(deps = {}) {
+  if (process.env.UEFN_HOSTED_EDITOR_RELAY === '0') return { state: 'disabled' };
+  if (stoppedByOperator) return { state: 'stopped_by_operator' };
+  if (starting) return { state: 'starting' };
+  // Read the open project afresh each minute: the cached claim never notices a project opened later.
+  const identity = (deps.identity || (() => currentProjectIdentity({})))();
+  const project_id = process.env.UEFN_HOSTED_PROJECT_ID || identity?.uefn_project_id || identity?.island_code;
+  if (active?.state === 'running' && !active.stop) {
+    if (!project_id || project_id === active.requested) return summary(active);
+    // A different project is open now: end this connector; the next minute registers the new one.
+    active.stop = true;
+    active.hints?.close();
+    return { ...summary(active), state: 'switching_project' };
+  }
+  if (!project_id) return { state: 'no_project_open' };
+  return startEditorRelay({ project_id, org_id: process.env.UEFN_HOSTED_ORG_ID, machine_id: process.env.UEFN_HOSTED_MACHINE_ID || hostname() }, { ...deps, supervised: true });
 }
 
 export async function linkEditorFrame(args) {
