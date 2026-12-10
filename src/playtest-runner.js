@@ -1,5 +1,5 @@
 import { randomUUID, createHash } from 'node:crypto';
-import { hostname, homedir } from 'node:os';
+import { hostname, homedir, uptime } from 'node:os';
 import { join, resolve } from 'node:path';
 import { mkdir, writeFile, rename, readFile, stat, open } from 'node:fs/promises';
 import { isDeepStrictEqual } from 'node:util';
@@ -111,7 +111,7 @@ const pinMatches = (pin, window) => !!window && ['hwnd', 'pid', 'process_started
 const safeId = id => { if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(id)) throw new Error('invalid_run_id'); return id; };
 const jsonBytes = value => Buffer.byteLength(JSON.stringify(value));
 const errorText = error => String(redactEvidence(error?.message || error)).slice(0, 1000);
-const snapshot = r => redactEvidence({ ...(r.checksUnsupported ? { checks_unsupported: r.checksUnsupported } : {}), ...(r.benchmark || r.fallback ? { ...(r.benchmark ? { benchmark: true } : {}), step_timings: r.stepTimings } : {}), ...(r.fallback ? { judge_switches: r.judgeSwitches, judge: r.judge?.kind } : {}), run_id: r.run_id, client_id: r.client_id, state: r.state, outcome: r.outcome, scenario_state: r.scenarioState, steps: r.steps, inputs: r.inputs, started_at: r.started_at, ended_at: r.ended_at, reason: r.reason, revision: r.revision, evidence: r.evidence, evidence_manifest: r.evidenceManifest, evidence_warnings: r.evidenceWarnings, omitted_hosted_events: r.omittedEvents, timings: r.timings, report: r.report, sync_error: r.syncError, dashboard_url: r.dashboard_url });
+const snapshot = r => redactEvidence({ ...(r.checksUnsupported ? { checks_unsupported: r.checksUnsupported } : {}), ...(r.timeline?.length ? { timeline: r.timeline.slice(-200), ...(r.omittedTimeline ? { omitted_timeline_events: r.omittedTimeline } : {}) } : {}), ...(r.benchmark || r.fallback ? { ...(r.benchmark ? { benchmark: true } : {}), step_timings: r.stepTimings } : {}), ...(r.fallback ? { judge_switches: r.judgeSwitches, judge: r.judge?.kind } : {}), run_id: r.run_id, client_id: r.client_id, state: r.state, outcome: r.outcome, scenario_state: r.scenarioState, steps: r.steps, inputs: r.inputs, started_at: r.started_at, ended_at: r.ended_at, reason: r.reason, revision: r.revision, evidence: r.evidence, evidence_manifest: r.evidenceManifest, evidence_warnings: r.evidenceWarnings, omitted_hosted_events: r.omittedEvents, timings: r.timings, report: r.report, sync_error: r.syncError, dashboard_url: r.dashboard_url });
 
 const sha256 = z.string().regex(/^[a-f0-9]{64}$/);
 export const privateVersionReceiptSchema = z.strictObject({
@@ -176,6 +176,32 @@ async function claimExecution(dir, scope) {
   try { await handle.writeFile(JSON.stringify({ owner: owner(), scope })); await handle.sync(); }
   finally { await handle.close(); }
   return null;
+}
+
+// VISL-564 timeline: compact typed events under a stable event_id, staged in the run's hosted
+// event timeline before the terminal update. Host times use the system monotonic clock
+// (process.hrtime: CLOCK_MONOTONIC / QueryPerformanceCounter, since boot), so a recorder's
+// host_monotonic_ms anchors on the same host share clock_id. No raw logs, tokens or URLs.
+export const TIMELINE_SOURCE_KINDS = ['frame_capture', 'model_decision', 'input_delivered', 'game_log'];
+const TIMELINE_MAX = 1000;
+const bootUtc = new Date(Math.round((Date.now() - uptime() * 1000) / 10_000) * 10_000).toISOString();
+export const HOST_MONOTONIC_CLOCK_ID = `host_monotonic_ms:${createHash('sha256').update(hostname()).digest('hex').slice(0, 12)}:boot=${bootUtc}`;
+export const hostMonotonicMs = () => Number(process.hrtime.bigint() / 1000n) / 1000;
+const roundMs = value => Math.round(value * 1000) / 1000;
+function timelineEvent(r, source_kind, { original_time, normalized_utc, clock_id = HOST_MONOTONIC_CLOCK_ID, step, evidence_ids, tag, uncertainty_ms, bracket_ms } = {}) {
+  if (!TIMELINE_SOURCE_KINDS.includes(source_kind)) throw new Error('invalid_timeline_source_kind');
+  r.timelineSeq ||= {}; r.timeline ||= [];
+  const source_sequence = (r.timelineSeq[source_kind] = (r.timelineSeq[source_kind] || 0) + 1);
+  const event = {
+    event_id: `${r.run_id}:${source_kind}:${source_sequence}`, source_kind, source_sequence, clock_id,
+    original_time: typeof original_time === 'number' ? roundMs(original_time) : original_time, normalized_utc,
+    ...(step !== undefined ? { step } : {}), ...(evidence_ids?.length ? { evidence_ids } : {}),
+    tag: String(tag || source_kind).replace(/[^\w:.-]/g, '_').slice(0, 64), uncertainty_ms: roundMs(Math.max(0, uncertainty_ms ?? 0)),
+    ...(bracket_ms ? { bracket_ms: bracket_ms.map(roundMs) } : {}),
+  };
+  if (r.timeline.length < TIMELINE_MAX) r.timeline.push(event); else r.omittedTimeline = (r.omittedTimeline || 0) + 1;
+  queueEvent(r, { type: 'timeline', ...event });
+  return event;
 }
 
 function queueEvent(r, event, local_artifact) {
@@ -460,8 +486,15 @@ async function execute(r, args, scenario, limits, starts, deps) {
     if (r.steps % 5 === 0 && await hostedStopRequested(r)) { r.outcome = 'STOPPED'; r.reason = 'hosted_stop'; break; }
     // The switch is attempted between steps (never between judging and the press).
     if (r.pendingSwitch) await switchToLocalJudge(r, scenario, deps);
-    const tick = Date.now();
+    const tick = Date.now(), captureMono0 = hostMonotonicMs();
     const frame = await capture({ source: r.source, window: window || r.windowPin || projectCaptureWindow(deps.boundWindow) }); r.lastFrame = frame;
+    {
+      // Capture moment on the host monotonic clock: the call's midpoint, +/- half its duration.
+      // normalized_utc is the bridge's own capture stamp when it has one.
+      const captureMono1 = hostMonotonicMs(), stamp = Date.parse(frame?.out?.captured_at);
+      timelineEvent(r, 'frame_capture', { original_time: (captureMono0 + captureMono1) / 2, normalized_utc: Number.isFinite(stamp) ? new Date(stamp).toISOString() : new Date().toISOString(),
+        step: r.steps + 1, tag: `frame:${r.source}`, uncertainty_ms: (captureMono1 - captureMono0) / 2 });
+    }
     if (deps.editorBinding) assertBoundCapture(frame, deps.editorBinding, r.source);
     if (r.windowPin && !pinMatches(r.windowPin, frame.out.window)) throw new Error('window_pin_mismatch');
     if (r.stop) { r.outcome = 'STOPPED'; r.reason = 'local_stop'; break; }
@@ -482,6 +515,7 @@ async function execute(r, args, scenario, limits, starts, deps) {
       if (r.benchmark) r.stepTimings.push({ step: r.steps + 1, phase: 'model', reason: String(error?.message || error).slice(0, 200), model_decision_ms: Date.now() - judgeStarted });
       throw error;
     }
+    timelineEvent(r, 'model_decision', { original_time: hostMonotonicMs(), normalized_utc: new Date().toISOString(), step: r.steps + 1, tag: `judge:${r.judge.kind}`, uncertainty_ms: 1 });
     if (r.stop) { r.outcome = 'STOPPED'; r.reason = 'local_stop'; break; }
     const answers = judged.answers;
     const modelDecisionMs = Date.now() - judgeStarted;
@@ -539,6 +573,9 @@ async function execute(r, args, scenario, limits, starts, deps) {
       const rule = decision.rule;
       if (rule.outcome) {
         const witness = rule.witness ? await witnessSince(rule.witness, starts) : null;
+        // The log line's position is known in bytes, not time: it appeared after the run's log start
+        // and before this read. Raw log text stays local.
+        if (witness?.verified) timelineEvent(r, 'game_log', { clock_id: 'game_log_bytes', original_time: witness.end_offset, normalized_utc: new Date().toISOString(), step: r.steps, tag: 'log_witness', uncertainty_ms: Date.now() - Date.parse(r.started_at) });
         r.outcome = rule.outcome === 'PASS' && !witness?.verified ? 'NOT_WITNESSED' : rule.outcome;
         if (witness?.verified) {
           const receipt = await upload(r, { ...r.scope, run_id: r.run_id, client_id: r.client_id }, { bytes: Buffer.from(JSON.stringify(redactEvidence(witness))), filename: 'terminal-witness.json', kind: 'deterministic', contentType: 'application/json' });
@@ -610,9 +647,18 @@ async function execute(r, args, scenario, limits, starts, deps) {
           if (pressLimited && !captureFresh(inputFrame.out, r.pressMaxAge, inputCaptureStarted)) throw new Error('fresh_window_required_for_input');
           inputStarted = Date.now(); const prePressMs = inputStarted - prePressStarted - recaptureMs;
           const ages = { judged_frame_age_ms: inputStarted - Date.parse(frame.out.captured_at), press_frame_age_ms: inputStarted - Date.parse(inputFrame.out.captured_at), bridge_max_age_ms: r.pressMaxAge, ...(pressStale ? { press_refresh: true } : {}) };
+          const inputMono0 = hostMonotonicMs(), inputUtc0 = Date.now();
           const receipt = await deps.bridge({ cmd: 'window_input', shot: inputFrame.out.shot, window, action, ...(pressLimited ? { max_age_ms: r.pressMaxAge } : {}) });
+          const inputMono1 = hostMonotonicMs(), inputUtc1 = Date.now();
           const inputMs = Date.now() - inputStarted;
           if (!receipt?.ok) throw new Error(`scoped_input_refused: ${receipt?.error || 'unknown'}`);
+          {
+            // Bridge-confirmed delivery: the bridge's own time when it reports one, else an explicit
+            // [before, after] bracket around the confirmed bridge call.
+            const tag = `input:${action.type}${action.key ? `:${action.key}` : ''}`, bridgeAt = Date.parse(receipt.delivered_at);
+            if (Number.isFinite(bridgeAt)) timelineEvent(r, 'input_delivered', { clock_id: 'bridge_utc', original_time: receipt.delivered_at, normalized_utc: new Date(bridgeAt).toISOString(), step: r.steps, tag, uncertainty_ms: Number.isFinite(receipt.uncertainty_ms) ? receipt.uncertainty_ms : 1 });
+            else timelineEvent(r, 'input_delivered', { original_time: inputMono0, bracket_ms: [inputMono0, inputMono1], normalized_utc: new Date((inputUtc0 + inputUtc1) / 2).toISOString(), step: r.steps, tag, uncertainty_ms: (inputMono1 - inputMono0) / 2 });
+          }
           const recapture = inputFrame === frame ? {} : { recapture: { shot: inputFrame.out.shot, captured_at: inputFrame.out.captured_at, image_sha256: inputFrame.out.sha256 } };
           const timing = r.benchmark ? { timings: { ...modelPhases, pre_press_ms: prePressMs, recapture_ms: recaptureMs, input_ms: inputMs, ...ages } } : {};
           if (r.benchmark) r.stepTimings.push({ step: r.steps, action: action.type === 'key' || action.type === 'hold' ? `${action.type}:${action.key}` : action.type, ...timing.timings });
@@ -664,6 +710,17 @@ async function finish(r, args, deps, error) {
   if (r.stop && !error) { r.outcome = 'STOPPED'; r.reason = 'local_stop'; }
   const state = r.outcome === 'STOPPED' ? 'stopped' : ['ERROR', 'FAIL'].includes(r.outcome) ? 'failed' : 'completed';
   r.ended_at = new Date().toISOString();
+  // Stage the timeline (and other queued events) before the terminal update freezes the run.
+  if (r.timeline?.length) {
+    try { await writeFile(join(r.dir, 'timeline.json'), JSON.stringify(redactEvidence({ clock_id: HOST_MONOTONIC_CLOCK_ID, events: r.timeline }))); } catch (failure) { warning(failure); }
+    const staged = r.events.filter(e => e.type === 'timeline');
+    if (staged.length) {
+      // Timeline events go in their own batch ahead of the terminal update; other events keep
+      // travelling with the terminal record as before.
+      try { await update(r, { event: { type: 'batch', events: staged }, metrics: { steps: r.steps, inputs: r.inputs } }); r.events = r.events.filter(e => e.type !== 'timeline'); }
+      catch (failure) { warning(failure); }
+    }
+  }
   const event = { type: error ? 'error' : 'finished', reason: r.reason, events: r.events, evidence_manifest: r.evidenceManifest, evidence_warnings: r.evidenceWarnings, omitted_hosted_events: r.omittedEvents, omitted_frames: r.omittedFrames, ...(r.fallback ? { judge_switches: r.judgeSwitches } : {}) };
   if (jsonBytes(event) > 27000) { event.omitted_hosted_events += r.events.length; event.events = []; }
   let synchronized = false;
