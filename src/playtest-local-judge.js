@@ -156,16 +156,6 @@ export function systemOneRaw(q, x) {
   return null;
 }
 
-export function parsePrometheusGauge(text, metric, model) {
-  for (const line of String(text || '').split('\n')) {
-    if (!line.startsWith(`${metric}{`) && !line.startsWith(`${metric} `)) continue;
-    if (model && line.includes('model_name=') && !line.includes(`model_name="${model}"`)) continue;
-    const v = Number(line.trim().split(/\s+/).at(-1));
-    if (Number.isFinite(v)) return v;
-  }
-  return null;
-}
-
 // Typed questions are the only supported local checks. Named hosted check packs
 // (layout, gameplay, concept_match, ...) are reported as unsupported.
 export function localCheckPlan({ questions, checks } = {}) {
@@ -299,20 +289,6 @@ export class LocalVisualJudge {
     if (reason) throw new Error(`local_judge_supplemental_refused:${reason}`);
   }
 
-  // Engine load for the reserved timing check (openai/vLLM transport): Prometheus /metrics on the
-  // same pinned origin. Returns {running, waiting}; throws local_judge_metrics_unavailable.
-  async engineLoad() {
-    if (this.transport === 'systemone') return null;
-    const origin = this.url.replace(/\/v1$/, '');
-    let response, text;
-    try { response = await this.fetch(`${origin}/metrics`, { method: 'GET', redirect: 'error', signal: AbortSignal.timeout(Math.min(this.timeoutMs, 10_000)) }); text = await response.text(); }
-    catch { throw new Error('local_judge_metrics_unavailable'); }
-    if (!response.ok) throw new Error('local_judge_metrics_unavailable');
-    const running = parsePrometheusGauge(text, 'vllm:num_requests_running', this.model), waiting = parsePrometheusGauge(text, 'vllm:num_requests_waiting', this.model);
-    if (running === null || waiting === null) throw new Error('local_judge_metrics_unavailable');
-    return { running, waiting };
-  }
-
   // SUPPLEMENTAL provenance check on every response (authorization is the operator pin).
   // The response must name the pinned model; a missing model id is a refusal. If
   // gateway x-sb-* headers appear anyway, they must show the pinned backend and no fallback.
@@ -378,6 +354,5 @@ export function playtestJudge(hosted, deps = {}) {
   if (kind === 'hosted') return { kind, ready: async () => {}, review: payload => hosted.call('visual_review', payload) };
   // A fresh judge per call: config (pin, URL) is read each run, and no probe result is shared.
   const local = deps.localJudge || new LocalVisualJudge({ env: deps.env || process.env });
-  return { kind, transport: local.transport || judgeTransport(deps.env || process.env), ready: () => local.assertLocalModel(), review: payload => local.review(payload),
-    engineLoad: () => (typeof local.engineLoad === 'function' ? local.engineLoad() : Promise.reject(new Error('local_judge_metrics_unavailable'))) };
+  return { kind, transport: local.transport || judgeTransport(deps.env || process.env), ready: () => local.assertLocalModel(), review: payload => local.review(payload) };
 }

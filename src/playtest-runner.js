@@ -18,13 +18,19 @@ import { assertBoundCapture, assertRunProject, projectCaptureWindow, refusal } f
 const runs = new Map();
 let startingControl = false;
 const INPUT_CAPTURE_MAX_AGE_MS = 3000;
+// Runner option: the input frame-age limit (default INPUT_CAPTURE_MAX_AGE_MS). UEFN_PLAYTEST_INPUT_MAX_AGE_MS,
+// an integer 1000..60000, replaces it for the freshness check, the exact-frame recapture rule and the
+// bridge window_input max_age_ms. Window identity checks are unaffected.
+export function inputMaxAgeMs(env = process.env) {
+  const raw = env.UEFN_PLAYTEST_INPUT_MAX_AGE_MS;
+  if (raw === undefined || raw === '') return INPUT_CAPTURE_MAX_AGE_MS;
+  const n = Number(raw);
+  if (!/^\d+$/.test(String(raw).trim()) || !Number.isInteger(n) || n < 1000 || n > 60000) throw new Error('invalid_UEFN_PLAYTEST_INPUT_MAX_AGE_MS: integer 1000..60000');
+  return n;
+}
 const owner = () => currentCaller()?.uid || 'local-stdio';
 const wait = ms => new Promise(r => setTimeout(r, ms));
 const base = () => process.env.UEFN_PLAYTEST_STATE_DIR || join(process.env.UEFN_PROJECT_PATH || homedir(), '.uefn-mcp', 'playtests');
-// Benchmark-only gates (BMON-1646): agreement before every input, reserved image timing at run start.
-const BENCH_JUDGE_MAX_MS = 3000;
-const benchAgreementOn = env => env.UEFN_PLAYTEST_BENCH_AGREEMENT !== '0';   // '0' is for tests only
-const benchAction = action => (action.type === 'key' || action.type === 'hold' ? `${action.type}:${action.key}` : action.type);
 function captureFresh(out, maximum = 5000, started = Infinity) {
   const at = Date.parse(out?.captured_at), now = Date.now();
   return Number.isFinite(at) && at <= now + 1000 && now - Math.min(at, started) <= maximum;
@@ -225,35 +231,6 @@ export async function runPlaytest(args, deps = {}) {
   finally { if (control) startingControl = false; }
 }
 
-// Reserved image timing (benchmark only), before run create: for openai/vLLM the pinned origin's
-// /metrics must show the engine idle (waiting == 0, running < 2; missing metrics refuse unless
-// UEFN_PLAYTEST_BENCH_ALLOW_NO_METRICS=1), then one timed judgment of a fresh frame must finish
-// within UEFN_PLAYTEST_BENCH_IMAGE_BUDGET_MS (default 2000). Returns the record kept in run metadata.
-async function benchReservedTiming(judge, scenario, deps, env) {
-  const budget = env.UEFN_PLAYTEST_BENCH_IMAGE_BUDGET_MS === undefined ? 2000 : Number(env.UEFN_PLAYTEST_BENCH_IMAGE_BUDGET_MS);
-  if (!Number.isFinite(budget) || budget <= 0) throw new Error('invalid_UEFN_PLAYTEST_BENCH_IMAGE_BUDGET_MS');
-  const transport = judge.transport || judgeTransport(env);
-  let metrics;
-  if (transport === 'systemone') metrics = { status: 'not_applicable' };
-  else {
-    try { metrics = { status: 'ok', ...(await judge.engineLoad()) }; }
-    catch {
-      if (env.UEFN_PLAYTEST_BENCH_ALLOW_NO_METRICS !== '1') throw new Error('bench_engine_metrics_unavailable');
-      metrics = { status: 'unavailable_allowed' };
-    }
-    if (metrics.status === 'ok' && (metrics.waiting > 0 || metrics.running >= 2)) throw new Error(`bench_engine_busy:running=${metrics.running},waiting=${metrics.waiting}`);
-  }
-  const frame = await (deps.capture || capturePlaytestFrame)({ source: 'fortnite', window: projectCaptureWindow(deps.boundWindow) });
-  if (!captureFresh(frame.out)) throw new Error('stale_capture');
-  const state = scenario.states[scenario.initial];
-  const started = Date.now();
-  const judged = await judge.review({ request_id: `bench-reserved-${randomUUID()}`, images: [{ id: 'frame', role: 'current', format: frame.mimeType === 'image/jpeg' ? 'jpeg' : 'png', data_base64: frame.image.toString('base64') }], questions: state.questions, box_gates: { ...state.box_gates }, checks: [] });
-  const record = { transport, budget_ms: budget, image_ms: Date.now() - started, probe_ms: judged?.probe_ms ?? null, model_request_ms: judged?.model_request_ms ?? null, metrics, image_sha256: frame.out.sha256 };
-  if (judged?.status !== 'reviewed') throw new Error(`bench_reserved_judgment_invalid:${judged?.reason || 'unknown'}`);
-  if (record.image_ms > budget) throw new Error(`bench_image_budget_exceeded:${record.image_ms}>${budget}`);
-  return record;
-}
-
 async function startPlaytest(args, deps) {
   if (!args?.project_id) throw new Error('project_id_required');
   // Judge selection is client configuration only (UEFN_PLAYTEST_JUDGE); no tool argument selects it.
@@ -293,15 +270,15 @@ async function startPlaytest(args, deps) {
   if (mode === 'control' && !scenario) throw new Error('control_requires_scenario');
   if (benchmark) {
     assertBenchmarkActions(scenario);
-    // System One (decider) has no box questions (server 422): refuse, never strip.
+    // Transport limitation: System One (decider) has no box questions (server 422). Refuse, never strip.
     if (judgeTransport(deps.env || process.env) === 'systemone' && Object.values(scenario.states).some(st => Object.values(st.questions || {}).some(q => q?.type === 'box') || st.rules.some(rule => usesPoint(rule.action?.type)))) throw new Error('benchmark_systemone_box_unsupported');
   } else if (scenario && Object.values(scenario.states).some(st => st.rules.some(rule => rule.action?.type === 'stop'))) throw new Error('stop_action_is_benchmark_only');
   const limits = playtestLimits(args.limits);
+  const inputMaxAge = inputMaxAgeMs(deps.env || process.env);
   if (limits.max_steps > 500) throw new Error('hosted_limit_max_steps_500');
   if (scenario && jsonBytes(scenario) > 16000) throw new Error('scenario_definition_exceeds_16k');
-  const benchReserved = benchmark ? await benchReservedTiming(playtestJudge(deps.hosted || {}, deps), scenario, deps, deps.env || process.env) : null;
   if (args.attachments !== undefined && (!Array.isArray(args.attachments) || args.attachments.length > 16 || args.attachments.some(a => !a || Object.keys(a).some(k => !['path', 'kind'].includes(k)) || typeof a.path !== 'string' || a.path.length > 4096 || (a.kind !== undefined && (typeof a.kind !== 'string' || a.kind.length > 64))))) throw new Error('invalid_playtest_attachments');
-  const metadata = redactEvidence({ ...args.metadata, scenario_definition: scenario, mode, source, judge: judgeKind, ...(judgeKind === 'local' ? { media: 'retained_locally', judge_calibrated: false, judge_advisory: !benchmark, ...(benchmark ? { benchmark: true, bench_reserved: benchReserved, bench_agreement: benchAgreementOn(deps.env || process.env) } : {}), checks_unsupported: Array.isArray(args.checks) ? args.checks.filter(c => typeof c === 'string') : [] } : {}), island_code: args.code, hostname: hostname(), agent: args.agent || process.env.BRAINMON_AGENT_NAME || process.env.AGENT_NAME || null, client_version: '1.0.0' });
+  const metadata = redactEvidence({ ...args.metadata, scenario_definition: scenario, mode, source, judge: judgeKind, ...(judgeKind === 'local' ? { media: 'retained_locally', judge_calibrated: false, judge_advisory: !benchmark, ...(benchmark ? { benchmark: true } : {}), checks_unsupported: Array.isArray(args.checks) ? args.checks.filter(c => typeof c === 'string') : [] } : {}), island_code: args.code, hostname: hostname(), agent: args.agent || process.env.BRAINMON_AGENT_NAME || process.env.AGENT_NAME || null, client_version: '1.0.0' });
   if (jsonBytes(metadata) > 24000) throw new Error('playtest_metadata_exceeds_24k');
   if ([...runs.values()].some(r => r.state === 'running' && r.mode === 'control' && mode === 'control')) throw new Error('local_input_runner_already_active');
   const bridge = deps.bridge || callBridge;
@@ -333,41 +310,13 @@ async function startPlaytest(args, deps) {
   if (created.replayed || remote.lifecycle !== 'queued') return { ...remote, local_execution: 'not_replayed' };
   const dir = join(base(), id), prior = await claimExecution(dir, scope);
   if (prior) return { run_id: id, ...prior, local_execution: 'not_replayed' };
-  const r = { run_id: id, client_id, scope, hosted, judge, mediaLocal: judge.kind === 'local', benchmark, stepTimings: [], owner: owner(), dir, state: 'running', mode, source, scenarioState: scenario?.initial, outcome: null, steps: 0, inputs: 0, revision: remote.revision ?? 0, started_at: new Date().toISOString(), evidence: [], timings: [], stop: false, dashboard_url: remote.dashboard_url || created.dashboard_url,
+  const r = { run_id: id, client_id, scope, hosted, judge, mediaLocal: judge.kind === 'local', benchmark, inputMaxAge, stepTimings: [], owner: owner(), dir, state: 'running', mode, source, scenarioState: scenario?.initial, outcome: null, steps: 0, inputs: 0, revision: remote.revision ?? 0, started_at: new Date().toISOString(), evidence: [], timings: [], stop: false, dashboard_url: remote.dashboard_url || created.dashboard_url,
     mutations: Promise.resolve(), logStart, events: [], eventBytes: 0, omittedEvents: 0, omittedFrames: 0, savedFrames: new WeakSet(), savedFrameCount: 0, evidenceBytes: 0, evidenceMetadataBytes: 0, evidenceWarnings: [] };
   runs.set(id, r); await persist(r);
   r.task = execute(r, args, scenario, limits, starts, { ...deps, bridge })
     .then(() => finish(r, args, deps), error => finish(r, args, deps, error))
     .catch(async error => { r.state = 'failed'; r.outcome = 'ERROR'; r.syncError = errorText(error); await persist(r).catch(() => {}); });
   return snapshot(r);
-}
-
-async function benchAgreement(r, { capture, window, state, payload, first }) {
-  const entry = (f, judged, ms, rule) => ({ shot: f.out.shot, image_sha256: f.out.sha256, captured_at: f.out.captured_at, model_decision_ms: ms, probe_ms: judged?.probe_ms ?? null, model_request_ms: judged?.model_request_ms ?? null, rule });
-  const judgments = [entry(first.frame, first.judged, first.ms, first.rule)];
-  const stop = (reason, outcome) => ({ stop: reason, outcome, agreement: { judgments } });
-  if (first.ms > BENCH_JUDGE_MAX_MS) return stop('bench_judge_slow');
-  const tick = Date.now();
-  const frame = await capture({ source: r.source, window });
-  if (!captureFresh(frame.out)) throw new Error('stale_capture');
-  const a = first.frame.out, b = frame.out;
-  if (!b.shot || b.shot === a.shot) return stop('bench_frame_not_distinct');
-  if (!isDeepStrictEqual(projectCaptureWindow(a.window), projectCaptureWindow(b.window)) || !isDeepStrictEqual(a.window?.rect, b.window?.rect) || a.width !== b.width || a.height !== b.height) return stop('bench_frame_window_changed');
-  const started = Date.now();
-  let judged;
-  try { judged = await r.judge.review(payload(frame, '-agree')); }
-  catch (error) { judgments.push(entry(frame, null, Date.now() - started, null)); r.stepTimings.push({ step: r.steps, phase: 'agreement_model', reason: String(error?.message || error).slice(0, 200), agreement: { judgments } }); throw error; }
-  const ms = Date.now() - started;
-  if (judged?.status !== 'reviewed') { judgments.push(entry(frame, judged, ms, null)); return stop(`bench_second_${judged?.reason || 'local_answers_invalid'}`); }
-  const answers = judged.answers;
-  const decision = decideStep(state, answers);
-  const rule = decision.kind === 'review' ? null : state.rules.indexOf(decision.rule);
-  judgments.push(entry(frame, judged, ms, rule));
-  if (ms > BENCH_JUDGE_MAX_MS) return stop('bench_judge_slow');
-  if (answers.runner_login?.noul >= 0.7) return stop('owner_sign_in_required', 'NOT_WITNESSED');
-  if (answers.runner_disconnect?.noul >= 0.8) return stop('client_disconnected', 'NOT_WITNESSED');
-  if (rule !== first.rule) return stop('bench_disagreement');
-  return { frame, tick, judged, ms, agreement: { judgments, agreed: true } };
 }
 
 async function execute(r, args, scenario, limits, starts, deps) {
@@ -379,8 +328,8 @@ async function execute(r, args, scenario, limits, starts, deps) {
   for (; r.steps < limits.max_steps && Date.now() < deadline; ) {
     if (r.stop) { r.outcome = 'STOPPED'; r.reason = 'local_stop'; break; }
     if (r.steps % 5 === 0 && await hostedStopRequested(r)) { r.outcome = 'STOPPED'; r.reason = 'hosted_stop'; break; }
-    let tick = Date.now();
-    let frame = await capture({ source: r.source, window: window || projectCaptureWindow(deps.boundWindow) }); r.lastFrame = frame;
+    const tick = Date.now();
+    const frame = await capture({ source: r.source, window: window || projectCaptureWindow(deps.boundWindow) }); r.lastFrame = frame;
     if (deps.editorBinding) assertBoundCapture(frame, deps.editorBinding, r.source);
     if (r.stop) { r.outcome = 'STOPPED'; r.reason = 'local_stop'; break; }
     if (!captureFresh(frame.out)) throw new Error('stale_capture');
@@ -395,19 +344,18 @@ async function execute(r, args, scenario, limits, starts, deps) {
     for (const rule of state?.rules || []) if (usesPoint(rule.action?.type)) box_gates[rule.action.box] = { presence: rule.action.presence };
     const judgeStarted = Date.now();
     let judged;
-    const payload = (f, suffix = '') => ({ ...r.scope, request_id: `${r.run_id}-${r.steps}${suffix}`, images: [{ id: 'frame', role: 'current', format: f.mimeType === 'image/jpeg' ? 'jpeg' : 'png', data_base64: f.image.toString('base64') }], questions, box_gates, checks: r.judge.kind === 'local' ? (Array.isArray(args.checks) ? args.checks : []) : (scenario ? [] : (args.checks || ['gameplay'])), target: args.target });
-    try { judged = await r.judge.review(payload(frame)); }
+    try { judged = await r.judge.review({ ...r.scope, request_id: `${r.run_id}-${r.steps}`, images: [{ id: 'frame', role: 'current', format: frame.mimeType === 'image/jpeg' ? 'jpeg' : 'png', data_base64: frame.image.toString('base64') }], questions, box_gates, checks: r.judge.kind === 'local' ? (Array.isArray(args.checks) ? args.checks : []) : (scenario ? [] : (args.checks || ['gameplay'])), target: args.target }); }
     catch (error) {
       if (r.benchmark) r.stepTimings.push({ step: r.steps + 1, phase: 'model', reason: String(error?.message || error).slice(0, 200), model_decision_ms: Date.now() - judgeStarted });
       throw error;
     }
     if (r.stop) { r.outcome = 'STOPPED'; r.reason = 'local_stop'; break; }
-    let answers = judged.answers;
+    const answers = judged.answers;
     const modelDecisionMs = Date.now() - judgeStarted;
     // Benchmark timing phases are disjoint: model_decision_ms (judge call total, of which probe_ms is
     // the route probe and model_request_ms the inference), pre_press_ms (freshness/identity checks,
     // EXCLUDING recapture_ms), recapture_ms (the single exact-frame recapture capture) and input_ms.
-    let modelPhases = { model_decision_ms: modelDecisionMs, probe_ms: judged?.probe_ms ?? null, model_request_ms: judged?.model_request_ms ?? null };
+    const modelPhases = { model_decision_ms: modelDecisionMs, probe_ms: judged?.probe_ms ?? null, model_request_ms: judged?.model_request_ms ?? null };
     let observed = false;
     if (r.judge.kind === 'local') {
       r.checksUnsupported = judged.checks_unsupported || [];
@@ -469,21 +417,6 @@ async function execute(r, args, scenario, limits, starts, deps) {
           if (r.benchmark) r.stepTimings.push({ step: r.steps, action: 'stop', phase: 'stop', ...modelPhases, pre_press_ms: 0, recapture_ms: 0, input_ms: 0 });
           queueEvent(r, { type: 'terminal', outcome: r.outcome, reason: r.reason }); break;
         }
-        let agreement = null;
-        if (r.benchmark && action.type !== 'wait' && benchAgreementOn(deps.env || process.env)) {
-          // Agreement gate: a second fresh, distinct frame of the same window must select the same
-          // rule, and both judgments must finish within BENCH_JUDGE_MAX_MS; otherwise stop before input.
-          const gate = await benchAgreement(r, { capture, window, state, payload, first: { frame, judged, ms: modelDecisionMs, rule: state.rules.indexOf(rule) } });
-          agreement = gate.agreement;
-          if (gate.stop) {
-            r.outcome = gate.outcome || 'CONTROLLER_REVIEW'; r.reason = gate.stop;
-            r.stepTimings.push({ step: r.steps, action: benchAction(action), phase: 'agreement', reason: gate.stop, ...modelPhases, agreement, pre_press_ms: 0, recapture_ms: 0, input_ms: 0 });
-            queueEvent(r, { type: 'terminal', outcome: r.outcome, reason: r.reason, agreement }); break;
-          }
-          // The press is guarded against the SECOND frame (existing recapture rule unchanged).
-          frame = gate.frame; tick = gate.tick; answers = gate.judged.answers;
-          modelPhases = { model_decision_ms: gate.ms, probe_ms: gate.judged?.probe_ms ?? null, model_request_ms: gate.judged?.model_request_ms ?? null };
-        }
         const prePressStarted = Date.now(); let recaptureMs = 0, inputStarted = null;
         // Early exits before input (hosted stop, local stop, deadline) still record the attempted step.
         const benchStop = reason => { if (r.benchmark) r.stepTimings.push({ step: r.steps, action: action.type === 'key' || action.type === 'hold' ? `${action.type}:${action.key}` : action.type, phase: 'pre_press', reason, ...modelPhases, pre_press_ms: Date.now() - prePressStarted - recaptureMs, recapture_ms: recaptureMs, input_ms: 0 }); };
@@ -497,7 +430,7 @@ async function execute(r, args, scenario, limits, starts, deps) {
             delete action.box; delete action.presence;
           }
           let inputFrame = frame, inputCaptureStarted = tick;
-          if (!captureFresh(frame.out, INPUT_CAPTURE_MAX_AGE_MS, tick) && canSendInput()) {
+          if (!captureFresh(frame.out, r.inputMaxAge, tick) && canSendInput()) {
             // Check for a hosted stop before refreshing so dispatch needs no
             // network round trip after taking the new shot.
             if (await hostedStopRequested(r)) { r.outcome = 'STOPPED'; r.reason = 'hosted_stop'; benchStop('hosted_stop'); break; }
@@ -522,14 +455,14 @@ async function execute(r, args, scenario, limits, starts, deps) {
             }
           }
           if (!canSendInput()) { r.outcome = r.stop ? 'STOPPED' : 'NOT_WITNESSED'; r.reason = 'stopped_before_input'; benchStop('stopped_before_input'); break; }
-          if (!captureFresh(inputFrame.out, INPUT_CAPTURE_MAX_AGE_MS, inputCaptureStarted)) throw new Error('fresh_window_required_for_input');
+          if (!captureFresh(inputFrame.out, r.inputMaxAge, inputCaptureStarted)) throw new Error('fresh_window_required_for_input');
           inputStarted = Date.now(); const prePressMs = inputStarted - prePressStarted - recaptureMs;
-          const receipt = await deps.bridge({ cmd: 'window_input', shot: inputFrame.out.shot, window, action, max_age_ms: INPUT_CAPTURE_MAX_AGE_MS });
+          const receipt = await deps.bridge({ cmd: 'window_input', shot: inputFrame.out.shot, window, action, max_age_ms: r.inputMaxAge });
           const inputMs = Date.now() - inputStarted;
           if (!receipt?.ok) throw new Error(`scoped_input_refused: ${receipt?.error || 'unknown'}`);
           const recapture = inputFrame === frame ? {} : { recapture: { shot: inputFrame.out.shot, captured_at: inputFrame.out.captured_at, image_sha256: inputFrame.out.sha256 } };
-          const timing = r.benchmark ? { timings: { ...modelPhases, pre_press_ms: prePressMs, recapture_ms: recaptureMs, input_ms: inputMs }, ...(agreement ? { agreement } : {}) } : {};
-          if (r.benchmark) r.stepTimings.push({ step: r.steps, action: benchAction(action), ...timing.timings, ...(agreement ? { agreement } : {}) });
+          const timing = r.benchmark ? { timings: { ...modelPhases, pre_press_ms: prePressMs, recapture_ms: recaptureMs, input_ms: inputMs } } : {};
+          if (r.benchmark) r.stepTimings.push({ step: r.steps, action: action.type === 'key' || action.type === 'hold' ? `${action.type}:${action.key}` : action.type, ...timing.timings });
           r.inputs++; queueEvent(r, { type: 'input', step: r.steps, action, receipt, ...recapture, ...timing });
         } catch (error) {
           if (r.benchmark) {

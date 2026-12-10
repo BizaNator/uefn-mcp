@@ -339,36 +339,33 @@ The same operator pin applies to both: the judge URL must exactly match
 `UEFN_PLAYTEST_LOCAL_JUDGE_PINNED_URL`. Advisory and hosted runs are
 unchanged.
 
-#### Reserved image timing (run start, before run creation)
+#### No extra benchmark gates (owner ruling)
 
-- For `openai`/vLLM, read `{origin}/metrics` on the pinned origin
-  (`vllm:num_requests_running` and `vllm:num_requests_waiting` for the
-  pinned model). Refuse with `bench_engine_busy` if waiting > 0 or
-  running >= 2. Missing or unreadable metrics refuse with
-  `bench_engine_metrics_unavailable`, unless
-  `UEFN_PLAYTEST_BENCH_ALLOW_NO_METRICS=1`. This check is not applicable to
-  `systemone`.
-- Capture one fresh frame and time one image judgment of it. Refuse with
-  `bench_image_budget_exceeded` if it takes longer than
-  `UEFN_PLAYTEST_BENCH_IMAGE_BUDGET_MS` (default 2000).
-- The record (`image_ms`, `probe_ms`, `model_request_ms`, `budget_ms`,
-  `metrics`, `transport`) goes in run metadata as `bench_reserved`.
+The benchmark follows the existing crew setup and adds no gates beyond the
+existing window-identity checks: HWND/PID/process start, geometry and the
+foreground root, so a press never lands in the wrong window. There is no
+second-frame agreement check, no start-of-run timing check, no engine-load
+check and no per-judgment latency limit. A slow local judgment still
+proceeds to a press when the frame identity matches, under the frame-age
+rule below.
 
-#### Agreement gate (on by default; `UEFN_PLAYTEST_BENCH_AGREEMENT=0` is for tests only)
+#### Input frame-age limit (`UEFN_PLAYTEST_INPUT_MAX_AGE_MS`)
 
-- Before every input (`hold`/`key`; not `stop` or `wait`), a second fresh
-  frame of the same window is captured and judged. It must have a
-  distinct shot id and the same PID/HWND/process start and geometry.
-- Both judgments must select the same rule, each within 3000 ms.
-- Otherwise the run stops before input as CONTROLLER_REVIEW, with reason
-  `bench_disagreement`, `bench_judge_slow`, `bench_frame_not_distinct`,
-  `bench_frame_window_changed` or `bench_second_<reason>`. A login or
-  disconnect seen in the second frame stops as NOT_WITNESSED.
-- The press is guarded against the second frame, and the existing
-  exact-frame recapture rule still applies to it.
-- Both judgments are recorded (shot, sha256, `model_decision_ms`,
-  `probe_ms`, `model_request_ms`, chosen rule index) in
-  `step_timings[].agreement` and on the input event.
+The runner's input frame-age limit defaults to 3000 ms, which is unchanged
+when the variable is unset. `UEFN_PLAYTEST_INPUT_MAX_AGE_MS` (an integer,
+1000-60000) replaces it everywhere the runner uses it:
+
+- the freshness check on the judged frame;
+- the single exact-frame recapture rule: a judged frame older than the
+  limit gets one recapture, and changed pixels or identity stop before
+  input;
+- the `max_age_ms` sent with the bridge `window_input` call.
+
+For example, with 15000 a judgment that took 5 s presses on the judged
+frame with no recapture. Identity mismatches are still refused, in the
+runner's recapture check and in the bridge's window check. An invalid
+value is refused before capture or run creation. The option applies to
+every control run, hosted or benchmark.
 
 ## Check packs, references and sampled frames
 

@@ -412,9 +412,7 @@ async function completedSlow(run_id) {
   for (let i = 0; i < 400; i++) { const s = await playtestStatus({ run_id }); if (s.state !== 'running') return s; await new Promise(r => setTimeout(r, 50)); }
   throw new Error('run did not finish');
 }
-// Agreement gate off for these single-judgment tests (test-only switch); agreement and reserved
-// timing have their own suite in playtest-bench-gates.test.js.
-const BENCH_ENV = { UEFN_PLAYTEST_JUDGE: 'local', UEFN_PLAYTEST_LOCAL_CONTROL_BENCHMARK: '1', UEFN_PLAYTEST_BENCH_AGREEMENT: '0' };
+const BENCH_ENV = { UEFN_PLAYTEST_JUDGE: 'local', UEFN_PLAYTEST_LOCAL_CONTROL_BENCHMARK: '1' };
 const MOVE = { name: 'Move once', initial: 'go', states: {
   go: { questions: { lane: { type: 'noul', instructions: 'Is the lane ahead in @image:frame?' }, done: { type: 'noul', instructions: 'Is the goal reached in @image:frame?' } },
     rules: [{ when: { question: 'done', gte: 0.8 }, action: { type: 'stop' } }, { when: { question: 'lane', gte: 0.8 }, action: { type: 'hold', key: 'w', ms: 800 }, next: 'after' }] },
@@ -426,10 +424,8 @@ const benchAnswers = (vals = {}) => payload => ({ status: 'reviewed', model: 'lo
 function benchHarness(answerFor, { judgeDelayMs = 0, recaptureImage = null } = {}) {
   const h = harness(answerFor); const inputs = []; let captures = 0;
   h.deps.env = BENCH_ENV;
-  // The run-start reserved timing (capture + judgment before run create) is served undelayed and not counted.
-  const reserved = () => !h.calls.some(c => c.name === 'playtest_run_create');
-  h.deps.localJudge = { assertLocalModel: async () => {}, engineLoad: async () => ({ running: 0, waiting: 0 }), review: async payload => { if (reserved()) return answerFor(payload, 0); h.judged.push(payload); if (judgeDelayMs) await new Promise(r => setTimeout(r, judgeDelayMs)); return answerFor(payload, h.judged.length); } };
-  h.deps.capture = async () => { if (reserved()) return geo(png); captures++; return geo(captures === 2 && recaptureImage ? recaptureImage : png); };
+  h.deps.localJudge = { assertLocalModel: async () => {}, review: async payload => { h.judged.push(payload); if (judgeDelayMs) await new Promise(r => setTimeout(r, judgeDelayMs)); return answerFor(payload, h.judged.length); } };
+  h.deps.capture = async () => { captures++; return geo(captures === 2 && recaptureImage ? recaptureImage : png); };
   h.deps.bridge = async req => { if (req.cmd === 'ping') return { capabilities: { window_input: true } }; inputs.push(req); return { ok: true, window: req.window }; };
   return { ...h, inputs, captures: () => captures };
 }
@@ -488,8 +484,7 @@ test('benchmark: slow judgment with a CHANGED recaptured frame stops before inpu
 });
 
 test('benchmark: local judge timeout stops before input', async () => {
-  const h = benchHarness(benchAnswers()); const ok = h.deps.localJudge.review;
-  h.deps.localJudge.review = async p => { if (!h.calls.some(c => c.name === 'playtest_run_create')) return ok(p); throw new Error('local_judge_unreachable'); };
+  const h = benchHarness(benchAnswers()); h.deps.localJudge.review = async () => { throw new Error('local_judge_unreachable'); };
   const st = await runPlaytest(BENCH_ARGS, h.deps); const done = await completedSlow(st.run_id);
   assert.equal(done.outcome, 'ERROR'); assert.equal(done.inputs, 0); assert.equal(h.inputs.length, 0);
   assert.deepEqual(Object.keys(done.step_timings[0]).sort(), ['model_decision_ms', 'phase', 'reason', 'step']);
@@ -497,7 +492,7 @@ test('benchmark: local judge timeout stops before input', async () => {
 });
 
 test('benchmark: invalid local answer goes to CONTROLLER_REVIEW with no input', async () => {
-  const h = benchHarness((payload, n) => n === 0 ? benchAnswers({ done: 0.01 })(payload) : ({ status: 'review', reason: 'local_answers_invalid', answers: null, invalid: [{ id: 'lane', reason: 'out_of_range' }], checks_run: Object.keys(payload.questions), checks_unsupported: [] }));
+  const h = benchHarness(payload => ({ status: 'review', reason: 'local_answers_invalid', answers: null, invalid: [{ id: 'lane', reason: 'out_of_range' }], checks_run: Object.keys(payload.questions), checks_unsupported: [] }));
   const st = await runPlaytest(BENCH_ARGS, h.deps); const done = await completedSlow(st.run_id);
   assert.equal(done.outcome, 'CONTROLLER_REVIEW'); assert.match(done.reason, /lane=out_of_range/); assert.equal(h.inputs.length, 0);
   assert.equal(done.step_timings[0].phase, 'validation'); assert.equal(Number.isFinite(done.step_timings[0].model_decision_ms), true);
@@ -538,7 +533,6 @@ test('benchmark integration: REAL LocalVisualJudge over a pinned loopback vLLM-s
       seen.push({ method: req.method, url: req.url, body });
       res.writeHead(200, { 'content-type': 'application/json' });
       if (req.url.endsWith('/models')) return res.end(JSON.stringify({ object: 'list', data: [DIRECT_CARD] }));
-      if (req.url === '/metrics') return res.end('vllm:num_requests_running{model_name="qwen3.8-27b"} 0.0\nvllm:num_requests_waiting{model_name="qwen3.8-27b"} 0.0\n');
       const ids = [...body.matchAll(/- \\"([a-z_]+)\\" \(yes\/no\)/g)].map(m => m[1]);
       const answers = Object.fromEntries(ids.map(id => [id, { p_yes: id.startsWith('runner_') ? 0.01 : id === 'done' ? 0.02 : 0.97 }]));
       res.end(JSON.stringify({ model: 'qwen3.8-27b', choices: [{ message: { content: JSON.stringify({ answers }) } }] }));
@@ -553,18 +547,17 @@ test('benchmark integration: REAL LocalVisualJudge over a pinned loopback vLLM-s
     assert.equal(done.outcome, 'OBSERVED', done.reason); assert.equal(done.inputs, 1); assert.equal(h.inputs.length, 1);
     assert.deepEqual(h.inputs[0].action, { type: 'hold', key: 'w', ms: 800 });
     const chats = seen.filter(r => r.url.endsWith('/chat/completions'));
-    assert.equal(chats.length, 3, 'reserved timing judgment + one inference per judged frame (go, after)');
-    assert.equal(seen.filter(r => r.url === '/metrics').length, 1, 'engine load read once at run start');
+    assert.equal(chats.length, 2, 'one inference per judged frame (go, after)');
     assert.equal(chats.every(r => r.body.includes(png.toString('base64'))), true, 'each chat carries the frame');
     assert.equal(seen.filter(r => r.url.endsWith('/models')).length >= 3, true, 'run-start probe plus per-frame probes');
-    assert.equal(seen.every(r => r.url.startsWith('/v1/') || r.url === '/metrics'), true);
+    assert.equal(seen.every(r => r.url.startsWith('/v1/')), true);
     assert.equal(Number.isFinite(done.step_timings[0].probe_ms) && Number.isFinite(done.step_timings[0].model_request_ms), true);
   } finally { await new Promise(r => server.close(r)); }
 });
 
 test('benchmark timings: a THROWING recapture keeps its measured recapture_ms and stops before input', async () => {
   const h = benchHarness(benchAnswers({ done: 0.01 }), { judgeDelayMs: 3100 });
-  let n = 0; h.deps.capture = async () => { n++; if (n === 3) { await new Promise(r => setTimeout(r, 80)); throw new Error('capture_window_lost'); } return geo(png); };
+  let n = 0; h.deps.capture = async () => { n++; if (n === 2) { await new Promise(r => setTimeout(r, 80)); throw new Error('capture_window_lost'); } return geo(png); };
   const st = await runPlaytest(BENCH_ARGS, h.deps); const done = await completedSlow(st.run_id);
   assert.equal(done.inputs, 0); assert.equal(h.inputs.length, 0); assert.match(done.reason || '', /capture_window_lost/);
   const t = done.step_timings.at(-1);
