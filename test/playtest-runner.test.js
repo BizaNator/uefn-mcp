@@ -7,6 +7,7 @@ import { randomUUID, createHash } from 'node:crypto';
 import { reviewScene, runPlaytest, playtestStatus, stopPlaytest } from '../src/playtest-runner.js';
 import { runWithCaller } from '../src/request-context.js';
 import { encodeJpeg } from '../src/capture-image.js';
+import { withProjectScope } from './fixtures/hosted-scope.js';
 
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAARgAAAEYAQAAAACv9dQhAAAATklEQVR42u3ZoQ3AMAADwU8X6f47RkpJigqKI52pD5l6rH5zxTAMwzAMwzBMVWtnfpr7rWzIMAzDMAzDMAzDMMzpZvgQGYZhGIZhGKaqB4heFTaRz7VhAAAAAElFTkSuQmCC', 'base64');
 let directory, previousDirectory;
@@ -118,7 +119,7 @@ function harness({ present = true, beforeCapture, capturedAt, judge, id = `fixtu
     },
     upload: async (scope, upload) => { ordering.push('upload'); await beforeUpload?.(upload, scope); uploads.push(upload); return { revision: ++revision, evidence: { id: `evidence-${uploads.length}`, bytes: upload.bytes.length, kind: upload.kind } }; },
   };
-  const deps = { hosted, evidence: { resolve: () => null }, capture: async () => { await beforeCapture?.(); return frame(capturedAt); }, bridge: async request => {
+  const deps = { hosted: withProjectScope(hosted), evidence: { resolve: () => null }, capture: async () => { await beforeCapture?.(); return frame(capturedAt); }, bridge: async request => {
     if (request.cmd === 'ping') return { capabilities: { window_input: true } };
     ordering.push('input'); inputs.push(request); return { ok: true, window: request.window };
   } };

@@ -136,6 +136,24 @@ export class PlaytestHostedClient {
     await this.#post({ jsonrpc: '2.0', method: 'notifications/initialized' }, { refreshAuth: false });
     this.ready = true;
   }
+  /** A hosted tool's advertised inputSchema from tools/list (cached per client), or null. */
+  async toolInputSchema(name) {
+    await this.connect();
+    this.toolSchemas ||= new Map();
+    if (this.toolSchemas.has(name)) return this.toolSchemas.get(name);
+    let cursor, found = null;
+    for (let page = 0; page < 10 && !found; page++) {
+      const response = await this.#post({ jsonrpc: '2.0', id: this.id++, method: 'tools/list', params: cursor ? { cursor } : {} });
+      const listed = response?.result ?? response;
+      const tools = Array.isArray(listed?.tools) ? listed.tools : [];
+      found = tools.find(tool => tool?.name === name) || null;
+      cursor = listed?.nextCursor;
+      if (!cursor) break;
+    }
+    const schema = found?.inputSchema && typeof found.inputSchema === 'object' ? found.inputSchema : null;
+    this.toolSchemas.set(name, schema);
+    return schema;
+  }
   async call(name, args) {
     await this.connect();
     return unwrapHostedResult(await this.#post({ jsonrpc: '2.0', id: this.id++, method: 'tools/call', params: { name, arguments: args } }));

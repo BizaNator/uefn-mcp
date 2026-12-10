@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { runPlaytest, playtestStatus } from '../src/playtest-runner.js';
 import { PlaytestHostedClient, uploadPlaytestEvidence } from '../src/playtest-hosted.js';
+import { withProjectScope } from './fixtures/hosted-scope.js';
 
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAARgAAAEYAQAAAACv9dQhAAAATklEQVR42u3ZoQ3AMAADwU8X6f47RkpJigqKI52pD5l6rH5zxTAMwzAMwzBMVWtnfpr7rWzIMAzDMAzDMAzDMMzpZvgQGYZhGIZhGKaqB4heFTaRz7VhAAAAAElFTkSuQmCC', 'base64');
 let directory, previous;
@@ -40,7 +41,7 @@ function harness({ budget, refuseAt } = {}) {
       return { revision: ++revision, evidence: { id: `e${uploads.length}`, kind: value.kind, bytes: value.bytes.length } };
     },
   };
-  return { id, calls, uploads, attempts, deps: { env: {}, hosted, evidence: { resolve: () => null }, capture: async () => frame(), bridge: async req => (req.cmd === 'ping' ? { capabilities: { window_input: 1 } } : { ok: true }) } };
+  return { id, calls, uploads, attempts, deps: { env: {}, hosted: withProjectScope(hosted), evidence: { resolve: () => null }, capture: async () => frame(), bridge: async req => (req.cmd === 'ping' ? { capabilities: { window_input: 1 } } : { ok: true }) } };
 }
 async function done(run_id) {
   for (let i = 0; i < 1000; i++) { const s = await playtestStatus({ run_id }); if (s.state !== 'running') return s; await new Promise(r => setTimeout(r, 5)); }

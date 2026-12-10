@@ -193,8 +193,9 @@ function acceptRevision(r, receipt) {
 // nothing; returns project_scope {org_id, project_id, display_name}), then with exactly that frozen
 // pair. The pair is used for every later run/evidence call and retry; a response naming another pair
 // stops the run. The Worker resolves (live canonical identity, normalized GUID alias, registered legacy
-// row); the client never picks by display name. A Worker that ignores resolve_scope (pre-VISL-568)
-// creates the run on the first call; that run is used as is (no second create).
+// row); the client never picks by display name. A Worker that does not advertise resolve_scope in
+// playtest_run_create's tools/list input schema may strip it and create at once, so the client fails
+// closed: no resolve, no create.
 const SCOPE_ERROR_CODES = new Set(['bad_request', 'forbidden', 'not_found', 'conflict']);
 function scopeRequest(args) {
   const project_id = String(args.project_id).trim();
@@ -225,7 +226,9 @@ function scopeError(error) {
     .filter(c => c && typeof c.project_id === 'string')
     .map(c => `${String(c.display_name || 'unnamed').slice(0, 80)} (project_id ${c.project_id.slice(0, 64)}${typeof c.org_id === 'string' ? `, org_id ${c.org_id.slice(0, 64)}` : ''})`);
   const hint = { bad_request: 'pass project_id (and org_id when known)', forbidden: 'not a member of that Studio/project, or the selection does not match', not_found: 'no such project; pass the canonical project_id or the native UEFN GUID', conflict: 'ambiguous; pass org_id and the exact project_id' }[code] || 'pass org_id and the exact project_id';
-  return Object.assign(new Error(`playtest_project_scope_unresolved: ${code || hosted?.status || 'error'}; ${hint}${candidates.length ? `; candidates: ${candidates.join('; ')}` : ''}`), { candidates: hosted?.candidates || [] });
+  // The Worker's own actionable message (redacted, bounded) is shown when present.
+  const detail = typeof hosted?.message === 'string' && hosted.message.trim() ? hosted.message.replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, 300) : hint;
+  return Object.assign(new Error(`playtest_project_scope_unresolved: ${code || hosted?.status || 'error'}; ${detail}${candidates.length ? `; candidates: ${candidates.join('; ')}` : ''}`), { candidates: hosted?.candidates || [] });
 }
 
 async function hostedStopRequested(r) {
@@ -540,16 +543,19 @@ async function startPlaytest(args, deps) {
   let created, identity = null;
   try {
     // Editor-relay runs are already bound to a verified project; they create directly.
-    const resolved = deps.editorBinding ? null : await hosted.call('playtest_run_create', { ...scopeRequest(args), resolve_scope: true, ...createArgs });
-    identity = projectScope(resolved);
-    if (resolved && !identity && (resolved.run || resolved.run_id)) created = resolved;   // Worker without resolve_scope
-    else if (resolved && !identity) throw new Error('playtest_project_scope_unresolved: no project_scope returned');
-    else {
-      if (identity) scope = { org_id: identity.org_id, project_id: identity.project_id };   // frozen
-      created = await hosted.call('playtest_run_create', { ...scope, ...createArgs });
-      const echoed = projectScope(created);
-      if (identity && (!echoed || echoed.org_id !== identity.org_id || echoed.project_id !== identity.project_id)) throw new Error('playtest_run_scope_remapped');
+    if (!deps.editorBinding) {
+      const schema = await (hosted.toolInputSchema ? hosted.toolInputSchema('playtest_run_create') : null);
+      if (!schema?.properties || !Object.hasOwn(schema.properties, 'resolve_scope')) {
+        throw new Error('playtest_project_scope_unsupported: hosted playtest service does not support project scope resolution yet');
+      }
+      const resolved = await hosted.call('playtest_run_create', { ...scopeRequest(args), resolve_scope: true, ...createArgs });
+      identity = projectScope(resolved);
+      if (!identity || resolved.run || resolved.run_id) throw new Error('playtest_project_scope_unresolved: no project_scope returned');
+      scope = { org_id: identity.org_id, project_id: identity.project_id };   // frozen
     }
+    created = await hosted.call('playtest_run_create', { ...scope, ...createArgs });
+    const echoed = projectScope(created);
+    if (identity && (!echoed || echoed.org_id !== identity.org_id || echoed.project_id !== identity.project_id)) throw new Error('playtest_run_scope_remapped');
   } catch (error) { throw scopeError(error) || error; }
   const remote = created.run || created;
   const id = safeId(remote.run_id || remote.id);

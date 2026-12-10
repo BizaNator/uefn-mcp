@@ -1,7 +1,7 @@
 // VISL-568 (final Worker contract): resolve first (playtest_run_create resolve_scope: true returns
 // project_scope and creates nothing), freeze that pair, create with exactly it, and use it for every
-// later run/evidence call; 400/403/404/409 surface as a clear refusal; Workers without resolve_scope
-// keep working (their first call creates the run, which is used as is).
+// later run/evidence call; 400/403/404/409 surface as a clear refusal; a Worker whose tools/list does
+// not advertise resolve_scope gets no resolve and no create (fail closed).
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -22,7 +22,7 @@ const OBSERVE = { name: 'Look once', initial: 'look', states: { look: { question
 const ARGS = extra => ({ scenario: OBSERVE, limits: { max_steps: 1, max_seconds: 10, settle_ms: 0 }, report: false, ...extra });
 
 // A VISL-568 Worker: resolve_scope returns the pair; create requires exactly that pair.
-function worker({ resolve, resolveError, createScope, getRun, legacy = false } = {}) {
+function worker({ resolve, resolveError, createScope, getRun, legacy = false, schema = { type: 'object', properties: { resolve_scope: { type: 'boolean' } } } } = {}) {
   let revision = 0; const id = `fixture-${randomUUID()}`, calls = [], uploads = [];
   const hosted = {
     call: async (name, args) => {
@@ -38,6 +38,7 @@ function worker({ resolve, resolveError, createScope, getRun, legacy = false } =
       return { status: 'ok' };
     },
     upload: async (scope, value) => { uploads.push({ scope, value }); return { revision: ++revision, evidence: { id: `e${uploads.length}` } }; },
+    toolInputSchema: async name => { calls.push({ name: 'tools/list', args: { name } }); return name === 'playtest_run_create' ? schema : null; },
   };
   return { id, calls, uploads, deps: { env: {}, hosted, evidence: { resolve: () => null }, capture: async () => frame() } };
 }
@@ -78,10 +79,11 @@ for (const [status, code, pattern] of [
   [400, 'bad_request', /bad_request; pass project_id/],
   [403, 'forbidden', /forbidden; not a member/],
   [404, 'not_found', /not_found; no such project/],
-  [409, 'conflict', /conflict; ambiguous; pass org_id and the exact project_id; candidates: Overruled \(project_id overruled, org_id studio-bc\)/],
+  [409, 'conflict', /conflict; More than one Studio matches this GUID; pass org_id\.$/],
 ]) {
   test(`resolution ${status} ${code}: refused with a clear reason; nothing is created or captured`, async () => {
-    const error = Object.assign(new Error('hosted_tool_failed'), { hosted: { status, code, ...(code === 'conflict' ? { candidates: [{ org_id: 'studio-bc', project_id: 'overruled', display_name: 'Overruled' }] } : {}) } });
+    // The Worker sends an actionable error.message (no candidates); it is shown when present.
+    const error = Object.assign(new Error('hosted_tool_failed'), { hosted: { status, code, ...(code === 'conflict' ? { message: 'More than one Studio matches this GUID; pass org_id.' } : {}) } });
     const h = worker({ resolveError: error });
     let captured = 0; h.deps.capture = async () => { captured++; return frame(); };
     await assert.rejects(runPlaytest(ARGS({ project_id: 'overruled' }), h.deps), err => /^playtest_project_scope_unresolved: /.test(err.message) && pattern.test(err.message));
@@ -101,14 +103,48 @@ test('a later response naming another pair stops the run', async () => {
   assert.equal(result.outcome, 'ERROR'); assert.match(result.reason || '', /run_identity_mismatch/);
 });
 
-test('a Worker without resolve_scope: its first call creates the run, which is used as is (no second create)', async () => {
+for (const [label, patch] of [
+  ['tools/list lacks resolve_scope', h => { h.deps.hosted.toolInputSchema = async () => ({ type: 'object', properties: { project_id: { type: 'string' } } }); }],
+  ['playtest_run_create is not listed', h => { h.deps.hosted.toolInputSchema = async () => null; }],
+  ['the client cannot read tools/list', h => { delete h.deps.hosted.toolInputSchema; }],
+]) {
+  test(`fail closed when ${label}: no resolve, no create, no capture; a clear reason`, async () => {
+    const h = worker({ resolve: { org_id: 'studio-bc', project_id: 'overruled' } });
+    patch(h);
+    let captured = 0; h.deps.capture = async () => { captured++; return frame(); };
+    await assert.rejects(runPlaytest(ARGS({ project_id: 'overruled', org_id: 'studio-bc' }), h.deps),
+      err => err.message === 'playtest_project_scope_unsupported: hosted playtest service does not support project scope resolution yet');
+    assert.equal(creates(h).length, 0); assert.equal(captured, 0); assert.equal(h.uploads.length, 0);
+  });
+}
+
+test('a resolve answer that carries a run (or no pair) is refused before any create', async () => {
   const h = worker({ legacy: true });
-  const started = await runPlaytest(ARGS({ project_id: 'island-a', org_id: 'studio-bc' }), h.deps);
-  const result = await done(started.run_id);
-  assert.equal(result.state, 'completed');
-  assert.equal(creates(h).length, 1);
-  assert.equal(Object.hasOwn(result, 'project_scope'), false);
-  assert.ok(h.uploads.every(u => u.scope.project_id === 'island-a' && u.scope.org_id === 'studio-bc'));
+  await assert.rejects(runPlaytest(ARGS({ project_id: 'island-a', org_id: 'studio-bc' }), h.deps), /playtest_project_scope_unresolved: no project_scope returned/);
+  assert.equal(creates(h).length, 1, 'only the resolve call; no second create');
+});
+
+test('PlaytestHostedClient reads playtest_run_create input schema from tools/list (paged, cached)', async () => {
+  const { PlaytestHostedClient } = await import('../src/playtest-hosted.js');
+  let lists = 0;
+  const client = new PlaytestHostedClient({ url: 'https://example.test/mcp', auth: async () => ({ ok: true, token: 'fixture' }),
+    async fetchImpl(input, init) {
+      const req = JSON.parse(init.body);
+      if (!req.id) return new Response(null, { status: 202 });
+      if (req.method === 'tools/list') {
+        lists++;
+        const page = req.params?.cursor === 'p2'
+          ? { tools: [{ name: 'playtest_run_create', inputSchema: { type: 'object', properties: { resolve_scope: { type: 'boolean' } } } }] }
+          : { tools: [{ name: 'other', inputSchema: {} }], nextCursor: 'p2' };
+        return Response.json({ jsonrpc: '2.0', id: req.id, result: page });
+      }
+      return Response.json({ jsonrpc: '2.0', id: req.id, result: {} });
+    } });
+  const schema = await client.toolInputSchema('playtest_run_create');
+  assert.ok(Object.hasOwn(schema.properties, 'resolve_scope'));
+  await client.toolInputSchema('playtest_run_create');
+  assert.equal(lists, 2, 'two pages, then cached');
+  assert.equal(await client.toolInputSchema('missing_tool'), null);
 });
 
 test('hosted tool errors keep their structured (redacted) error for callers', () => {
