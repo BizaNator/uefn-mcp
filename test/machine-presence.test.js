@@ -17,10 +17,12 @@ test('a tick checks this PC in to every Studio, UEFN open or not, and sends no p
     checkUefn: async () => false, superviseRelay: async () => ({ state: 'no_project_open' }) });
   assert.equal(result.state, 'ok');
   assert.deepEqual(hosted.calls, [['studio_machine_checkin_all', { machine_id: 'EROS', label: 'EROS', client_version: '1.0.0', uefn_running: false }]]);
-  // With the connector running, the open project goes along and UEFN reads as open.
+  // UEFN closed: no connector attempt, the check-in still goes out.
+  assert.equal(result.relay.state, 'uefn_closed');
+  // With the connector running last minute, the open project goes along and UEFN reads as open.
   const second = hostedSpy();
   await presenceTick({ env: {}, signedIn: async () => true, hosted: second, machineId: 'EROS', checkUefn: async () => false,
-    superviseRelay: async () => ({ state: 'running', project_id: 'city' }) });
+    lastRelay: { state: 'running', project_id: 'city' }, superviseRelay: async () => ({ state: 'running', project_id: 'city' }) });
   assert.equal(second.calls[0][1].uefn_running, true);
   assert.equal(second.calls[0][1].project_id, 'city');
   assert.doesNotMatch(JSON.stringify([hosted.calls, second.calls]), /[\\/]Users[\\/]|C:\\\\|LOCALAPPDATA/);
@@ -41,6 +43,18 @@ test('a failed check-in or connector does not stop the tick', async () => {
   assert.equal(result.state, 'ok');
   assert.equal(result.relay.state, 'error');
   assert.match(result.checkin.error, /503/);
+});
+
+test('the check-in goes out before the connector, and a hung connector start does not hold it', async () => {
+  const order = [];
+  let release;
+  const hosted = { call: async name => { order.push(name); return { checked_in: 1 }; } };
+  const pending = presenceTick({ env: {}, signedIn: async () => true, machineId: 'EROS', checkUefn: async () => true, hosted,
+    superviseRelay: () => { order.push('supervise'); return new Promise(r => { release = r; }); } });
+  await new Promise(r => setImmediate(r));
+  assert.deepEqual(order, ['studio_machine_checkin_all', 'supervise']);
+  release({ state: 'running' });
+  assert.equal((await pending).relay.state, 'running');
 });
 
 test('one presence process per user: a live holder keeps the lock, a dead one is taken over', () => {

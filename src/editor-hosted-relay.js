@@ -8,13 +8,13 @@ import { hostname, homedir } from 'node:os';
 import { join } from 'node:path';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { currentCaller } from './request-context.js';
-import { currentProjectIdentity } from './project-identity.js';
+import { currentProjectIdentity, detectProjectIdentity } from './project-identity.js';
 import { PlaytestHostedClient, redactEvidence } from './playtest-hosted.js';
 import { editorRelayHints } from './editor-relay-hints.js';
 import { discoverEditorCapabilities, withEditorCapabilityLock } from './editor-capabilities.js';
 import { EpicMcpClient } from './epic-mcp-client.js';
 import { UnrealMcpClient } from './unreal-mcp-client.js';
-import { editorIdentity, assertFreshEditor, bindEditorProject, validateLiveNativeTool } from './editor-execution-guard.js';
+import { editorIdentity, assertFreshEditor, bindEditorProject, islandFromEditorLogs, validateLiveNativeTool } from './editor-execution-guard.js';
 import { nativeInputSchema, schemaSha256 } from './epic-native-tools.js';
 import { capturePlaytestFrame } from './playtest-capture.js';
 import { rememberStagedEditorFrame, selectStagedEditorFrame } from './editor-frame-history.js';
@@ -45,7 +45,9 @@ export function stopEditorRelay() {
 }
 
 export function relayCatalog(discovery) {
-  if (!discovery?.ok || discovery.catalog?.truncated) throw new Error('complete_live_editor_catalog_required');
+  if (!discovery?.ok) throw new Error('complete_live_editor_catalog_required');
+  // More toolsets than one read takes. Waiting does not change that, so it has its own code.
+  if (discovery.catalog?.truncated) throw new Error('live_editor_catalog_truncated');
   const catalog = [];
   for (const set of discovery.catalog.toolsets || []) {
     if (!set.described) throw new Error('complete_live_editor_schemas_required');
@@ -68,7 +70,7 @@ export async function startEditorRelay(args = {}, deps = {}) {
     const engine = args.engine || 'uefn';
     if (!['uefn','unreal'].includes(engine)) throw new Error('invalid_editor_engine');
     const client = deps.client || new (engine === 'uefn' ? EpicMcpClient : UnrealMcpClient)({ url: args.url, timeoutMs: 120000 });
-    const discovery = await (deps.discover || discoverEditorCapabilities)({ engine, url: client.url, refresh: true, maxToolsets: 64 }, { clientFactory: () => client });
+    const discovery = await (deps.discover || discoverEditorCapabilities)({ engine, url: client.url, refresh: true, maxToolsets: 256 }, { clientFactory: () => client });
     const nativeCatalog = relayCatalog(discovery);
     const catalog = [...nativeCatalog, ...clientToolsForEngine(remoteClientCatalog.tools, engine).map(tool => ({ toolset: 'UEFNMCP.Client', tool: tool.name, inputSchema: tool.inputSchema }))];
     const machine_id = args.machine_id || hostname();
@@ -169,12 +171,42 @@ async function runRelay(r, deps) {
   r.state = 'stopped';
 }
 
-export async function autoStartEditorRelay(deps = {}) {
-  if (process.env.UEFN_HOSTED_EDITOR_RELAY === '0') return { state: 'disabled' };
-  const identity = (deps.identity || currentProjectIdentity)();
-  const project_id = process.env.UEFN_HOSTED_PROJECT_ID || identity?.uefn_project_id || identity?.island_code;
+/**
+ * The project the editor has open, as the relay names it: the environment, then the
+ * .uefnproject claim (GUID, island code or island name), then the island UEFN opened last.
+ */
+async function openProjectId({ env = process.env, identity = currentProjectIdentity, island = islandFromEditorLogs } = {}) {
+  if (env.UEFN_HOSTED_PROJECT_ID) return env.UEFN_HOSTED_PROJECT_ID;
+  let claim = identity();
+  if (!claim) {
+    const path = await island();
+    claim = path ? detectProjectIdentity({ env: { UEFN_PROJECT_PATH: path }, editor: null }) : null;
+  }
+  return claim?.uefn_project_id || claim?.island_code || claim?.name || '';
+}
+
+const EDITOR_NOT_READY = /complete_live_editor_catalog_required|ECONNREFUSED|fetch failed|unreachable|timed? ?out/i;
+
+/**
+ * Start the hosted relay at boot. Most local islands have no GUID or island code
+ * in their .uefnproject, so the island name is enough; with no identity in the
+ * environment the island UEFN opened last (its log) is used. When the editor is
+ * not up yet, try again every five minutes for an hour. Used only when machine
+ * presence is off (UEFN_MACHINE_PRESENCE=0); presence supervises every minute instead.
+ */
+export async function autoStartEditorRelay({ env = process.env, identity = currentProjectIdentity, island = islandFromEditorLogs,
+  start = startEditorRelay, wait = ms => new Promise(r => setTimeout(r, ms).unref?.()), retries = 12, delayMs = 300_000 } = {}) {
+  if (env.UEFN_HOSTED_EDITOR_RELAY === '0') return { state: 'disabled' };
+  const project_id = await openProjectId({ env, identity, island });
   if (!project_id) return { state: 'disabled', reason: 'no_project_identity' };
-  return startEditorRelay({ project_id, org_id: process.env.UEFN_HOSTED_ORG_ID, machine_id: process.env.UEFN_HOSTED_MACHINE_ID || hostname() }, { ...deps, supervised: true });
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await start({ project_id, org_id: env.UEFN_HOSTED_ORG_ID, machine_id: env.UEFN_HOSTED_MACHINE_ID || hostname() }, { supervised: true });
+    } catch (err) {
+      if (attempt >= retries || !EDITOR_NOT_READY.test(String(err?.message || err))) throw err;
+      await wait(delayMs);
+    }
+  }
 }
 
 /**
@@ -184,12 +216,11 @@ export async function autoStartEditorRelay(deps = {}) {
  * operator stopped with stop_editor_relay stays stopped until started again by hand.
  */
 export async function superviseEditorRelay(deps = {}) {
-  if (process.env.UEFN_HOSTED_EDITOR_RELAY === '0') return { state: 'disabled' };
+  if ((deps.env || process.env).UEFN_HOSTED_EDITOR_RELAY === '0') return { state: 'disabled' };
   if (stoppedByOperator) return { state: 'stopped_by_operator' };
   if (starting) return { state: 'starting' };
   // Read the open project afresh each minute: the cached claim never notices a project opened later.
-  const identity = (deps.identity || (() => currentProjectIdentity({})))();
-  const project_id = process.env.UEFN_HOSTED_PROJECT_ID || identity?.uefn_project_id || identity?.island_code;
+  const project_id = await openProjectId({ env: deps.env || process.env, identity: deps.identity || (() => currentProjectIdentity({})), island: deps.island || islandFromEditorLogs });
   if (active?.state === 'running' && !active.stop) {
     if (!project_id || project_id === active.requested) return summary(active);
     // A different project is open now: end this connector; the next minute registers the new one.
@@ -198,7 +229,8 @@ export async function superviseEditorRelay(deps = {}) {
     return { ...summary(active), state: 'switching_project' };
   }
   if (!project_id) return { state: 'no_project_open' };
-  return startEditorRelay({ project_id, org_id: process.env.UEFN_HOSTED_ORG_ID, machine_id: process.env.UEFN_HOSTED_MACHINE_ID || hostname() }, { ...deps, supervised: true });
+  const env = deps.env || process.env;
+  return startEditorRelay({ project_id, org_id: env.UEFN_HOSTED_ORG_ID, machine_id: env.UEFN_HOSTED_MACHINE_ID || hostname() }, { ...deps, supervised: true });
 }
 
 export async function linkEditorFrame(args) {

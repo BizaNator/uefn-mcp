@@ -29,11 +29,61 @@ still opening or buffering, including a buffering stall after playback has
 started, the result is `playback_stalled`. Those results are `played: false`
 and have no end time.
 
-The tools install nothing, do not change the Windows default playback device,
+These two tools install nothing (the installer is `install_virtual_audio_cable`, below), do not change the Windows default playback device,
 microphone selection, or game settings, do not record, and do not press keys.
 Talk keys stay with the existing screen-control tools.
 
 This client cannot detect a live public party voice channel. Use a private edit session.
+
+To record both ends of a voice test, call `start_recording` with `voice_device`
+set to the cable's capture name. What the game heard is then on track
+`voice_in` and what the game played is on track `game`. See
+[the recorder contract](RECORDER.md).
+
+## Install the cable when it is missing
+
+`install_virtual_audio_cable` is in the `playtest` toolset on the local Windows
+stdio client. It is not registered on the LAN server.
+
+It first runs the same device list as `list_audio_devices`. When a playback name
+ends in `(VB-Audio Virtual Cable)` and `CABLE Output (VB-Audio Virtual Cable)`
+is a capture name, it returns `already_present: true` and does nothing else.
+
+Otherwise it:
+
+1. Downloads the driver pack from `https://download.vb-audio.com/Download_CABLE/`.
+   The default is `VBCABLE_Driver_Pack46.zip`. `pack_url` or
+   `UEFN_VBCABLE_PACK_URL` selects a newer pack on that same host and folder.
+   Any other host, a query string, or credentials return `invalid_pack_url`.
+   The pack is at most 16 MiB and must be a zip.
+2. Extracts it to a temporary folder and finds `VBCABLE_Setup_x64.exe`.
+3. Reads the installer's Authenticode signature. Anything other than `Valid`
+   returns `signature_invalid` and nothing is run. A valid signature must also
+   name VB-Audio's publisher as the certificate's organization (`O=`), the one
+   on driver pack 46. Any other signer returns `signer_unexpected` and nothing
+   is run. The signer is returned as `signer`.
+4. Runs the installer elevated with `-i -h`. Windows shows one administrator
+   prompt. Declining it returns `elevation_declined`. Windows can also show
+   its own driver trust prompt on a first install.
+5. Lists devices again for about 20 seconds. `devices_visible: true` returns
+   the two names. Otherwise `reboot_required: true`: the devices appear
+   after a Windows restart. The tool never restarts the host. A restart is
+   for whoever runs that host to do or allow. Call `list_audio_devices`
+   after it. VB-Audio recommends a restart after installing either way.
+
+`dry_run: true` returns the URL, installer name and arguments, and downloads
+nothing. Only a 64-bit Windows host is supported (`unsupported_platform`,
+`unsupported_architecture`). One install runs at a time
+(`install_in_progress`). Other failures are `download_failed`,
+`extract_failed`, `installer_not_found`, `signature_check_failed`, and
+`installer_failed` with `exit_code`. The temporary folder is removed in every
+case.
+
+The tool changes no default device, microphone, or game setting. VB-CABLE is
+donationware from VB-Audio; the pack is fetched from the vendor on that host
+and is not bundled with this client. The `-i -h` switches are the ones common
+package scripts use and are not documented by the vendor. The first run on a
+real host is the witness for them.
 
 ## Check the named cable with a synthetic signal
 
@@ -47,9 +97,13 @@ and call `check_virtual_mic_loopback` with both exact endpoint names.
 }
 ```
 
-If Windows lists `CABLE In 16 Ch (VB-Audio Virtual Cable)` or
-`Speakers (VB-Audio Virtual Cable)` instead, use that exact playback name and
-the same `CABLE Output` capture name.
+If Windows lists `Speakers (VB-Audio Virtual Cable)` instead, use that exact
+playback name and the same `CABLE Output` capture name. Driver pack 46 on
+Windows 11 lists both `CABLE In 16 Ch (VB-Audio Virtual Cable)` and
+`Speakers (VB-Audio Virtual Cable)`: a clip did not start on the 16-channel
+endpoint there and did on `Speakers`, and the loopback probe passed with
+`Speakers`. `install_virtual_audio_cable` reports `CABLE Input`, then
+`Speakers`, before any other cable endpoint.
 The probe needs an existing, idle VB-Audio Virtual Cable and a
 DirectShow-capable FFmpeg. Close game and voice sessions before running it.
 The probe selects the unique named cable output from DirectShow's device list

@@ -748,6 +748,25 @@ describe('hosted MCP OAuth (VISL-432)', () => {
     assert.equal(calls.some((c) => String(c.url).includes('/authorize')), false);
   });
 
+  it('uses the token another process just rotated instead of asking for a new sign-in', async () => {
+    const storePath = tmpStore();
+    const base = { issuer: DEFAULT_OAUTH_ISSUER, client_id: 'dyn-race-1', redirect_uri: 'http://127.0.0.1:11111/callback' };
+    writeTokenStore(storePath, { ...base, access_token: 'old_at', refresh_token: 'old_rt', expires_at: Date.now() - 5_000 });
+    const fetchImpl = async (url, init) => {
+      if (String(url).includes('.well-known')) return jsonRes(200, LIVE_META);
+      if (String(url).includes('/token')) {
+        // The other process (the background presence) won the refresh a moment earlier.
+        writeTokenStore(storePath, { ...base, access_token: 'their_at', refresh_token: 'their_rt', expires_at: Date.now() + 3_600_000 });
+        assert.match(String(init.body), /refresh_token=old_rt/);
+        return jsonRes(400, { error: 'invalid_grant' });
+      }
+      throw new Error(`unexpected ${url}`);
+    };
+    const r = await resolveOauthAccessToken({ issuer: DEFAULT_OAUTH_ISSUER, storePath, fetchImpl, interactive: false, hostedUrl: DEFAULT_HOSTED_MCP_URL });
+    assert.equal(r.ok, true);
+    assert.equal(r.accessToken, 'their_at');
+  });
+
   it('uses a still-valid stored access token without hitting the token endpoint', async () => {
     const storePath = tmpStore();
     writeTokenStore(storePath, {

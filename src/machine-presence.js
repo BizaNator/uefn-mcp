@@ -70,17 +70,23 @@ export async function presenceTick(deps = {}) {
   if (env.UEFN_MACHINE_PRESENCE === '0') return { state: 'disabled' };
   if (!(await deps.signedIn())) return { state: 'not_signed_in' };
   const machine_id = deps.machineId || env.UEFN_HOSTED_MACHINE_ID || hostname();
-  const relay = await deps.superviseRelay().catch(error => ({ state: 'error', error: String(error?.message || error).slice(0, 200) }));
-  const running = relay?.state === 'running' || await deps.checkUefn();
+  const before = deps.lastRelay || null;
+  const running = before?.state === 'running' || await deps.checkUefn();
+  // The check-in goes first and never waits on the editor connector: a PC with UEFN
+  // closed, or a connector that is reconnecting, still shows on Machines.
   let checkin;
   try {
     checkin = await deps.hosted.call('studio_machine_checkin_all', {
       machine_id, label: machine_id.slice(0, 80), client_version: deps.version || '',
-      uefn_running: running, ...(relay?.state === 'running' && relay.project_id ? { project_id: String(relay.project_id).slice(0, 63) } : {}),
+      uefn_running: running, ...(before?.state === 'running' && before.project_id ? { project_id: String(before.project_id).slice(0, 63) } : {}),
     });
   } catch (error) {
     checkin = { error: String(error?.message || error).slice(0, 200) };
   }
+  // One reconnect loop: this supervisor, once a minute, only while UEFN runs.
+  const relay = running
+    ? await deps.superviseRelay().catch(error => ({ state: 'error', error: String(error?.message || error).slice(0, 200) }))
+    : { state: 'uefn_closed' };
   return { state: 'ok', machine_id, relay, checkin };
 }
 
@@ -90,7 +96,7 @@ export async function startMachinePresence(deps = {}) {
   if (env.UEFN_MACHINE_PRESENCE === '0') return null;
   const lock = deps.lock || { take: () => takePresenceLock(), release: () => releasePresenceLock() };
   if (!lock.take()) return null;
-  const { autoStartEditorRelay, superviseEditorRelay } = await import('./editor-hosted-relay.js');
+  const { superviseEditorRelay } = await import('./editor-hosted-relay.js');
   const { PlaytestHostedClient } = await import('./playtest-hosted.js');
   const { resolveHostedAccessToken } = await import('./hosted-mcp-client.js');
   const hosted = deps.hosted || new PlaytestHostedClient();
@@ -101,12 +107,15 @@ export async function startMachinePresence(deps = {}) {
   try { version = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version || ''; } catch { /* unknown */ }
   const log = deps.log || (line => { try { process.stderr.write(`[uefn-mcp presence] ${line}\n`); } catch { /* ignore */ } });
   let last = '';
-  let first = true;
+  let lastRelay = null;
+  let busy = false;
   const tick = async () => {
-    const supervise = first ? autoStartEditorRelay : superviseEditorRelay;
-    first = false;
-    const result = await presenceTick({ ...deps, env, hosted, signedIn, version, checkUefn: deps.checkUefn || (() => uefnRunning()), superviseRelay: deps.superviseRelay || supervise })
-      .catch(error => ({ state: 'error', error: String(error?.message || error) }));
+    if (busy) return { state: 'busy' }; // a slow minute never stacks a second pass
+    busy = true;
+    const result = await presenceTick({ ...deps, env, hosted, signedIn, version, lastRelay, checkUefn: deps.checkUefn || (() => uefnRunning()), superviseRelay: deps.superviseRelay || superviseEditorRelay })
+      .catch(error => ({ state: 'error', error: String(error?.message || error) }))
+      .finally(() => { busy = false; });
+    if (result.relay) lastRelay = result.relay;
     const line = `${result.state}${result.relay?.state ? ` relay=${result.relay.state}` : ''}${result.checkin?.error ? ` checkin_error=${result.checkin.error}` : result.checkin?.checked_in != null ? ` studios=${result.checkin.checked_in}` : ''}`;
     if (line !== last) { log(line); last = line; }
     return result;
