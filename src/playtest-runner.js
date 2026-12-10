@@ -9,8 +9,8 @@ import { capturePlaytestFrame } from './playtest-capture.js';
 import { readLocalReference } from './playtest-reference.js';
 import { MAX_IMAGE_BYTES } from './window-capture.js';
 import { PlaytestHostedClient, redactEvidence } from './playtest-hosted.js';
-import { playtestJudge, judgeMode, judgeTransport, assertLocalQuestions, localCheckPlan, localControlBenchmark } from './playtest-local-judge.js';
-import { validateScenario, assertBenchmarkActions, decideStep, guardedBox, playtestLimits, usesPoint } from './playtest-rules.js';
+import { playtestJudge, judgeMode, judgeTransport, localJudgeConfig, assertLocalQuestions, localCheckPlan, localControlBenchmark } from './playtest-local-judge.js';
+import { validateScenario, decideStep, guardedBox, playtestLimits, usesPoint } from './playtest-rules.js';
 import { builtInScenario } from './playtest-scenarios.js';
 import { startLogCollection, collectPlaytestEvidence } from './playtest-evidence.js';
 import { assertBoundCapture, assertRunProject, projectCaptureWindow, refusal } from './editor-instance-binding.js';
@@ -21,6 +21,22 @@ const INPUT_CAPTURE_MAX_AGE_MS = 3000;
 // Runner option: the input frame-age limit (default INPUT_CAPTURE_MAX_AGE_MS). UEFN_PLAYTEST_INPUT_MAX_AGE_MS,
 // an integer 1000..60000, replaces it for the freshness check, the exact-frame recapture rule and the
 // bridge window_input max_age_ms. Window identity checks are unaffected.
+// Hosted-to-local judge fallback (owner-approved, braincrew a5c5d0a0). Hosted Jev stays the default
+// judge for control runs. With UEFN_PLAYTEST_JUDGE_FALLBACK=local, two CONSECUTIVE hosted judgments each
+// slower than UEFN_PLAYTEST_JUDGE_FALLBACK_SLOW_MS (integer 500..60000, default 3000) switch the run to
+// the configured local judge (existing local env: URL, PINNED_URL, TRANSPORT, MODEL) for the rest of
+// the run. Returns null when unset; throws on invalid config (checked before run create).
+export function judgeFallbackConfig(env = process.env) {
+  const mode = env.UEFN_PLAYTEST_JUDGE_FALLBACK;
+  if (mode === undefined || mode === '') return null;
+  if (mode !== 'local') throw new Error('invalid_UEFN_PLAYTEST_JUDGE_FALLBACK: only "local"');
+  const raw = env.UEFN_PLAYTEST_JUDGE_FALLBACK_SLOW_MS;
+  if (raw === undefined || raw === '') return { slow_ms: 3000 };
+  const n = Number(raw);
+  if (!/^\d+$/.test(String(raw).trim()) || n < 500 || n > 60000) throw new Error('invalid_UEFN_PLAYTEST_JUDGE_FALLBACK_SLOW_MS: integer 500..60000');
+  return { slow_ms: n };
+}
+
 export function inputMaxAgeMs(env = process.env) {
   const raw = env.UEFN_PLAYTEST_INPUT_MAX_AGE_MS;
   if (raw === undefined || raw === '') return INPUT_CAPTURE_MAX_AGE_MS;
@@ -56,7 +72,7 @@ function assertMatchingInputCapture(judged, refreshed, window) {
 const safeId = id => { if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(id)) throw new Error('invalid_run_id'); return id; };
 const jsonBytes = value => Buffer.byteLength(JSON.stringify(value));
 const errorText = error => String(redactEvidence(error?.message || error)).slice(0, 1000);
-const snapshot = r => redactEvidence({ ...(r.checksUnsupported ? { checks_unsupported: r.checksUnsupported } : {}), ...(r.benchmark ? { benchmark: true, step_timings: r.stepTimings } : {}), run_id: r.run_id, client_id: r.client_id, state: r.state, outcome: r.outcome, scenario_state: r.scenarioState, steps: r.steps, inputs: r.inputs, started_at: r.started_at, ended_at: r.ended_at, reason: r.reason, revision: r.revision, evidence: r.evidence, evidence_manifest: r.evidenceManifest, evidence_warnings: r.evidenceWarnings, omitted_hosted_events: r.omittedEvents, timings: r.timings, report: r.report, sync_error: r.syncError, dashboard_url: r.dashboard_url });
+const snapshot = r => redactEvidence({ ...(r.checksUnsupported ? { checks_unsupported: r.checksUnsupported } : {}), ...(r.benchmark || r.fallback ? { ...(r.benchmark ? { benchmark: true } : {}), step_timings: r.stepTimings } : {}), ...(r.fallback ? { judge_switches: r.judgeSwitches, judge: r.judge?.kind } : {}), run_id: r.run_id, client_id: r.client_id, state: r.state, outcome: r.outcome, scenario_state: r.scenarioState, steps: r.steps, inputs: r.inputs, started_at: r.started_at, ended_at: r.ended_at, reason: r.reason, revision: r.revision, evidence: r.evidence, evidence_manifest: r.evidenceManifest, evidence_warnings: r.evidenceWarnings, omitted_hosted_events: r.omittedEvents, timings: r.timings, report: r.report, sync_error: r.syncError, dashboard_url: r.dashboard_url });
 
 // Stop, evidence and event writes all advance the same hosted revision. Never
 // replay an uncertain write, and never allow a delayed receipt to move it back.
@@ -269,16 +285,22 @@ async function startPlaytest(args, deps) {
   const scenario = recipe ? validateScenario(recipe) : null;
   if (mode === 'control' && !scenario) throw new Error('control_requires_scenario');
   if (benchmark) {
-    assertBenchmarkActions(scenario);
+    // Owner ruling: no separate benchmark action list; every action/key the control runner allows
+    // (validateScenario) is allowed. Only the transport limitation below remains.
     // Transport limitation: System One (decider) has no box questions (server 422). Refuse, never strip.
     if (judgeTransport(deps.env || process.env) === 'systemone' && Object.values(scenario.states).some(st => Object.values(st.questions || {}).some(q => q?.type === 'box') || st.rules.some(rule => usesPoint(rule.action?.type)))) throw new Error('benchmark_systemone_box_unsupported');
   } else if (scenario && Object.values(scenario.states).some(st => st.rules.some(rule => rule.action?.type === 'stop'))) throw new Error('stop_action_is_benchmark_only');
   const limits = playtestLimits(args.limits);
   const inputMaxAge = inputMaxAgeMs(deps.env || process.env);
+  // Fallback is armed only for hosted control runs on the #253 scope (local stdio, no editor relay,
+  // Fortnite source); otherwise it is recorded as disabled and the run is plain hosted.
+  const fallbackConfig = judgeKind === 'hosted' ? judgeFallbackConfig(deps.env || process.env) : null;
+  const fallbackOff = !fallbackConfig ? null : mode !== 'control' ? 'not_control' : currentCaller() ? 'requires_local_stdio' : deps.editorBinding ? 'not_on_editor_relay' : source !== 'fortnite' ? 'requires_fortnite_source' : null;
+  const fallback = fallbackConfig && !fallbackOff ? fallbackConfig : null;
   if (limits.max_steps > 500) throw new Error('hosted_limit_max_steps_500');
   if (scenario && jsonBytes(scenario) > 16000) throw new Error('scenario_definition_exceeds_16k');
   if (args.attachments !== undefined && (!Array.isArray(args.attachments) || args.attachments.length > 16 || args.attachments.some(a => !a || Object.keys(a).some(k => !['path', 'kind'].includes(k)) || typeof a.path !== 'string' || a.path.length > 4096 || (a.kind !== undefined && (typeof a.kind !== 'string' || a.kind.length > 64))))) throw new Error('invalid_playtest_attachments');
-  const metadata = redactEvidence({ ...args.metadata, scenario_definition: scenario, mode, source, judge: judgeKind, ...(judgeKind === 'local' ? { media: 'retained_locally', judge_calibrated: false, judge_advisory: !benchmark, ...(benchmark ? { benchmark: true } : {}), checks_unsupported: Array.isArray(args.checks) ? args.checks.filter(c => typeof c === 'string') : [] } : {}), island_code: args.code, hostname: hostname(), agent: args.agent || process.env.BRAINMON_AGENT_NAME || process.env.AGENT_NAME || null, client_version: '1.0.0' });
+  const metadata = redactEvidence({ ...args.metadata, scenario_definition: scenario, mode, source, judge: judgeKind, ...(fallbackConfig ? { judge_fallback: fallback ? { enabled: true, to: 'local', slow_ms: fallback.slow_ms } : { enabled: false, reason: fallbackOff } } : {}), ...(judgeKind === 'local' ? { media: 'retained_locally', judge_calibrated: false, judge_advisory: !benchmark, ...(benchmark ? { benchmark: true } : {}), checks_unsupported: Array.isArray(args.checks) ? args.checks.filter(c => typeof c === 'string') : [] } : {}), island_code: args.code, hostname: hostname(), agent: args.agent || process.env.BRAINMON_AGENT_NAME || process.env.AGENT_NAME || null, client_version: '1.0.0' });
   if (jsonBytes(metadata) > 24000) throw new Error('playtest_metadata_exceeds_24k');
   if ([...runs.values()].some(r => r.state === 'running' && r.mode === 'control' && mode === 'control')) throw new Error('local_input_runner_already_active');
   const bridge = deps.bridge || callBridge;
@@ -310,13 +332,36 @@ async function startPlaytest(args, deps) {
   if (created.replayed || remote.lifecycle !== 'queued') return { ...remote, local_execution: 'not_replayed' };
   const dir = join(base(), id), prior = await claimExecution(dir, scope);
   if (prior) return { run_id: id, ...prior, local_execution: 'not_replayed' };
-  const r = { run_id: id, client_id, scope, hosted, judge, mediaLocal: judge.kind === 'local', benchmark, inputMaxAge, stepTimings: [], owner: owner(), dir, state: 'running', mode, source, scenarioState: scenario?.initial, outcome: null, steps: 0, inputs: 0, revision: remote.revision ?? 0, started_at: new Date().toISOString(), evidence: [], timings: [], stop: false, dashboard_url: remote.dashboard_url || created.dashboard_url,
+  const r = { run_id: id, client_id, scope, hosted, judge, mediaLocal: judge.kind === 'local', benchmark, inputMaxAge, fallback, judgeSwitches: [], slowLatencies: [], stepTimings: [], owner: owner(), dir, state: 'running', mode, source, scenarioState: scenario?.initial, outcome: null, steps: 0, inputs: 0, revision: remote.revision ?? 0, started_at: new Date().toISOString(), evidence: [], timings: [], stop: false, dashboard_url: remote.dashboard_url || created.dashboard_url,
     mutations: Promise.resolve(), logStart, events: [], eventBytes: 0, omittedEvents: 0, omittedFrames: 0, savedFrames: new WeakSet(), savedFrameCount: 0, evidenceBytes: 0, evidenceMetadataBytes: 0, evidenceWarnings: [] };
   runs.set(id, r); await persist(r);
   r.task = execute(r, args, scenario, limits, starts, { ...deps, bridge })
     .then(() => finish(r, args, deps), error => finish(r, args, deps, error))
     .catch(async error => { r.state = 'failed'; r.outcome = 'ERROR'; r.syncError = errorText(error); await persist(r).catch(() => {}); });
   return snapshot(r);
+}
+
+async function switchToLocalJudge(r, scenario, deps) {
+  const env = { ...(deps.env || process.env), UEFN_PLAYTEST_JUDGE: 'local' };
+  const entry = { from: 'hosted', to: 'local', model: null, url: null, reason: 'slow_x2', latencies_ms: r.pendingSwitch.latencies_ms, at_step: r.steps + 1 };
+  r.pendingSwitch = null;
+  try {
+    const config = localJudgeConfig(env);
+    entry.model = config.model; entry.url = config.url;
+    // Same requirements as local mode: typed questions in every state, transport limits, then the
+    // operator pin and a fresh route probe (ready()).
+    for (const st of Object.values(scenario?.states || {})) assertLocalQuestions(st.questions, []);
+    if (config.transport === 'systemone' && Object.values(scenario.states).some(st => Object.values(st.questions || {}).some(q => q?.type === 'box') || st.rules.some(rule => usesPoint(rule.action?.type)))) throw new Error('systemone_box_unsupported');
+    const local = playtestJudge(r.hosted, { ...deps, env });
+    await local.ready();
+    r.judge = local; r.fallbackActive = true; entry.status = 'switched';
+  } catch (error) {
+    // Unreachable or refused: record it and keep the hosted judge; the run continues.
+    entry.status = 'refused'; entry.error = String(error?.message || error).slice(0, 200);
+  }
+  r.judgeSwitches.push(entry);
+  r.stepTimings.push({ step: r.steps, judge_switch: entry });
+  queueEvent(r, { type: 'judge_switch', judge_switch: entry });
 }
 
 async function execute(r, args, scenario, limits, starts, deps) {
@@ -328,6 +373,8 @@ async function execute(r, args, scenario, limits, starts, deps) {
   for (; r.steps < limits.max_steps && Date.now() < deadline; ) {
     if (r.stop) { r.outcome = 'STOPPED'; r.reason = 'local_stop'; break; }
     if (r.steps % 5 === 0 && await hostedStopRequested(r)) { r.outcome = 'STOPPED'; r.reason = 'hosted_stop'; break; }
+    // The switch is attempted between steps (never between judging and the press).
+    if (r.pendingSwitch) await switchToLocalJudge(r, scenario, deps);
     const tick = Date.now();
     const frame = await capture({ source: r.source, window: window || projectCaptureWindow(deps.boundWindow) }); r.lastFrame = frame;
     if (deps.editorBinding) assertBoundCapture(frame, deps.editorBinding, r.source);
@@ -356,20 +403,28 @@ async function execute(r, args, scenario, limits, starts, deps) {
     // the route probe and model_request_ms the inference), pre_press_ms (freshness/identity checks,
     // EXCLUDING recapture_ms), recapture_ms (the single exact-frame recapture capture) and input_ms.
     const modelPhases = { model_decision_ms: modelDecisionMs, probe_ms: judged?.probe_ms ?? null, model_request_ms: judged?.model_request_ms ?? null };
+    if (r.fallback) {
+      r.stepTimings.push({ step: r.steps + 1, judge: r.judge.kind, model: judged?.model ?? null, model_decision_ms: modelDecisionMs });
+      if (r.judge.kind === 'hosted' && !r.switchAttempted) {
+        // Consecutive slow hosted judgments; a fast one resets the count. This judgment is still used.
+        if (modelDecisionMs > r.fallback.slow_ms) r.slowLatencies.push(modelDecisionMs); else r.slowLatencies = [];
+        if (r.slowLatencies.length >= 2) { r.pendingSwitch = { latencies_ms: r.slowLatencies.slice(-2) }; r.switchAttempted = true; }
+      }
+    }
     let observed = false;
     if (r.judge.kind === 'local') {
       r.checksUnsupported = judged.checks_unsupported || [];
       // Advisory observation only: never applied to runner stops, rule transitions or input.
       r.steps++; r.timings.push(Date.now() - tick);
-      const event = { type: 'observation', step: r.steps, state: r.scenarioState, image_sha256: frame.out.sha256, captured_at: frame.out.captured_at, model: judged.model, served_backend: judged.served_backend, calibrated: false, advisory: !r.benchmark, ...(r.benchmark ? { benchmark: true } : {}), status: judged.status, answers, invalid: judged.invalid, checks_run: judged.checks_run, checks_unsupported: judged.checks_unsupported };
+      const event = { type: 'observation', step: r.steps, state: r.scenarioState, image_sha256: frame.out.sha256, captured_at: frame.out.captured_at, model: judged.model, served_backend: judged.served_backend, calibrated: false, advisory: !(r.benchmark || r.fallbackActive), ...(r.benchmark ? { benchmark: true } : {}), ...(r.fallbackActive ? { judge: 'local', judge_fallback: true } : {}), status: judged.status, answers, invalid: judged.invalid, checks_run: judged.checks_run, checks_unsupported: judged.checks_unsupported };
       const localArtifact = `${String(r.steps).padStart(4, '0')}-observation.json`;
       await writeFile(join(r.dir, localArtifact), JSON.stringify(redactEvidence(event)));
       queueEvent(r, event, localArtifact);
       if (judged.status !== 'reviewed' && r.benchmark) r.stepTimings.push({ step: r.steps, phase: 'validation', reason: judged.reason || 'local_answers_invalid', ...modelPhases });
       if (judged.status !== 'reviewed') { r.outcome = 'CONTROLLER_REVIEW'; r.reason = `${judged.reason || 'local_answers_invalid'}:${(judged.invalid || []).map(i => `${i.id}=${i.reason}`).join(',').slice(0, 400)}`; break; }
       if (r.steps === 1) await saveFrame(r, frame, 'start');
-      if (r.benchmark) {
-        // Opt-in control benchmark: validated local answers drive the same stops, rules and guarded
+      if (r.benchmark || r.fallbackActive) {
+        // Opt-in control benchmark, or the owner-approved hosted-to-local fallback: validated local answers drive the same stops, rules and guarded
         // input path as hosted answers below. Every control guard stays unchanged.
         observed = true;
       } else {
@@ -384,7 +439,7 @@ async function execute(r, args, scenario, limits, starts, deps) {
     if (!observed) {
       if (!answers || judged.status === 'error') throw new Error('jev_no_completed_judgment');
       r.steps++; r.timings.push(Date.now() - tick);
-      const event = { type: 'observation', step: r.steps, state: r.scenarioState, image_sha256: frame.out.sha256, captured_at: frame.out.captured_at, model: judged.model, answers, interpretation: judged.observations };
+      const event = { type: 'observation', step: r.steps, state: r.scenarioState, image_sha256: frame.out.sha256, captured_at: frame.out.captured_at, model: judged.model, ...(r.fallback ? { judge: 'hosted' } : {}), answers, interpretation: judged.observations };
       const localArtifact = `${String(r.steps).padStart(4, '0')}-observation.json`;
       await writeFile(join(r.dir, localArtifact), JSON.stringify(redactEvidence(event)));
       queueEvent(r, event, localArtifact);
@@ -510,7 +565,7 @@ async function finish(r, args, deps, error) {
   if (r.stop && !error) { r.outcome = 'STOPPED'; r.reason = 'local_stop'; }
   const state = r.outcome === 'STOPPED' ? 'stopped' : ['ERROR', 'FAIL'].includes(r.outcome) ? 'failed' : 'completed';
   r.ended_at = new Date().toISOString();
-  const event = { type: error ? 'error' : 'finished', reason: r.reason, events: r.events, evidence_manifest: r.evidenceManifest, evidence_warnings: r.evidenceWarnings, omitted_hosted_events: r.omittedEvents, omitted_frames: r.omittedFrames };
+  const event = { type: error ? 'error' : 'finished', reason: r.reason, events: r.events, evidence_manifest: r.evidenceManifest, evidence_warnings: r.evidenceWarnings, omitted_hosted_events: r.omittedEvents, omitted_frames: r.omittedFrames, ...(r.fallback ? { judge_switches: r.judgeSwitches } : {}) };
   if (jsonBytes(event) > 27000) { event.omitted_hosted_events += r.events.length; event.events = []; }
   let synchronized = false;
   try {

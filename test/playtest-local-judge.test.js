@@ -445,11 +445,14 @@ test('benchmark: flag set but route unpinned or mismatched is refused before cap
   }
 });
 
-test('benchmark: non-movement actions are refused before run creation', async () => {
-  const h = benchHarness(benchAnswers());
-  const bad = structuredClone(MOVE); bad.states.go.rules[1].action = { type: 'key', key: 'escape' };
-  await assert.rejects(runPlaytest({ ...BENCH_ARGS, scenario: bad }, h.deps), /benchmark_action_not_allowed/);
-  assert.equal(h.calls.length, 0);
+test('benchmark: every control-runner action/key is accepted in local control (key e, key enter); no separate benchmark list', async () => {
+  for (const key of ['e', 'enter']) {
+    const h = benchHarness(benchAnswers({ done: 0.01 }));
+    const scenario = structuredClone(MOVE); scenario.states.go.rules[1].action = { type: 'key', key };
+    const st = await runPlaytest({ ...BENCH_ARGS, scenario }, h.deps); const done = await completedSlow(st.run_id);
+    assert.equal(done.outcome, 'OBSERVED', `${key}: ${done.reason}`); assert.equal(h.inputs.length, 1);
+    assert.deepEqual(h.inputs[0].action, { type: 'key', key });
+  }
 });
 
 test('benchmark: flag + pin allows control; one bounded action dispatched with hosted-identical guards and per-step timings', async () => {

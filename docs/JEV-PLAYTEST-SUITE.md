@@ -294,9 +294,10 @@ All of these still apply:
   (HWND/PID/process start), geometry, the single exact-frame recapture rule
   after a slow judgment, bounded actions, input release, stop and deadline
   checks, and one control runner at a time;
-- a finite movement list: scenario actions are limited to `hold`/`key` on
-  `w a s d space`, `wait`, and `stop`. Any other action is refused before
-  run creation. A `stop` choice ends the run as STOPPED/`benchmark_stop`
+- no separate benchmark action list (owner ruling): every action type and
+  key that the normal control runner allows is accepted. The only
+  exception is the `systemone` transport, which refuses box questions and
+  point actions. A `stop` choice ends the run as STOPPED/`benchmark_stop`
   before any input. `stop` is benchmark-only: a hosted or advisory scenario
   containing it is refused before run creation;
 - PASS still needs its deterministic witness. Media stays local;
@@ -366,6 +367,49 @@ frame with no recapture. Identity mismatches are still refused, in the
 runner's recapture check and in the bridge's window check. An invalid
 value is refused before capture or run creation. The option applies to
 every control run, hosted or benchmark.
+
+### Hosted-to-local judge fallback (owner-approved)
+
+Hosted Jev stays the default judge for control runs. Setting
+`UEFN_PLAYTEST_JUDGE_FALLBACK=local` arms a single fallback to the
+configured local judge. That judge uses the existing local env:
+`UEFN_PLAYTEST_LOCAL_JUDGE_URL`, `_PINNED_URL`, `_TRANSPORT` and `_MODEL`
+(for example decider-4b over `systemone`). With the variable unset,
+behaviour is unchanged.
+
+- **Trigger.** Two CONSECUTIVE hosted judgments each take longer than
+  `UEFN_PLAYTEST_JUDGE_FALLBACK_SLOW_MS` (an integer, 500-60000, default
+  3000). A fast judgment resets the count. The run then switches to the
+  local judge for the rest of that run.
+- **The triggering judgment counts.** Its answer is used if the frame-age
+  and identity checks pass. The switch is attempted between steps, never
+  between judging and the press, and local judging starts at the next step.
+- **Same checks as local mode.** At switch time the runner checks typed
+  questions in every state and the transport limits (no box under
+  `systemone`). It then applies the operator pin and a fresh route probe.
+- **Refusal keeps hosted.** If the local judge is unreachable or refused,
+  that is recorded and the run continues on hosted; the switch is
+  attempted once per run.
+- **Scope.** Local control in this mode does not need
+  `UEFN_PLAYTEST_LOCAL_CONTROL_BENCHMARK`, but it does need the pin and the
+  #253 scope: a local stdio caller, no editor relay, and the Fortnite
+  source. Outside that scope the fallback is recorded as disabled
+  (`metadata.judge_fallback = {enabled:false, reason}`) and the run stays
+  hosted.
+- **No other gates.** The existing window-identity checks and the frame-age
+  rule (`UEFN_PLAYTEST_INPUT_MAX_AGE_MS`) still apply to every press.
+- **Records:**
+  - `metadata.judge_fallback = {enabled:true, to:"local", slow_ms}` at
+    run creation;
+  - every step records which judge decided it, in `step_timings[]` as
+    `{judge:"hosted"|"local", model, model_decision_ms}`;
+  - each switch attempt is recorded as `judge_switch:{from:"hosted",
+    to:"local", model, url, reason:"slow_x2", latencies_ms:[a,b], at_step,
+    status:"switched"|"refused", error?}`, in `step_timings[]`, as a
+    `judge_switch` event, in `playtest_status.judge_switches`, and in
+    `judge_switches` on the finishing update. Run metadata is fixed when
+    the run is created, so the switches are reported in these places
+    rather than in metadata.
 
 ## Check packs, references and sampled frames
 

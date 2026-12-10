@@ -106,16 +106,6 @@ export function guardedBox(answer, presence, threshold = 0.7) {
 }
 
 // Opt-in local control benchmark: the finite movement list a local decision may select.
-const BENCHMARK_KEYS = new Set(['w', 'a', 's', 'd', 'space']);
-export function assertBenchmarkActions(scenario) {
-  for (const state of Object.values(scenario.states)) for (const rule of state.rules) {
-    const a = rule.action; if (!a) continue;
-    const ok = a.type === 'stop' || a.type === 'wait' || ((a.type === 'hold' || a.type === 'key') && BENCHMARK_KEYS.has(a.key));
-    if (!ok) throw new Error(`benchmark_action_not_allowed:${a.type}${a.key ? ':' + a.key : ''}`);
-  }
-  return scenario;
-}
-
 export function playtestLimits(input = {}) {
   const limits = { max_seconds: 60, max_steps: 100, no_progress_steps: 10, settle_ms: 120, ...input };
   for (const [key, min, max] of [['max_seconds', 1, 1800], ['max_steps', 1, 1000], ['no_progress_steps', 1, 100], ['settle_ms', 0, 2000]]) if (!bounded(limits[key], min, max)) throw new Error(`invalid_limit_${key}`);
