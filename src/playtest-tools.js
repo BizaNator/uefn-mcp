@@ -1,14 +1,14 @@
-import { startEditorRelay, stopEditorRelay, editorRelayStatus } from './editor-hosted-relay.js';
+import { startEditorRelay, stopEditorRelay, editorRelayStatus, linkEditorFrame } from './editor-hosted-relay.js';
 import { authorVerse, buildSceneGraph } from './grounded-authoring.js';
 import { z } from 'zod';
 import { randomUUID } from 'node:crypto';
-import { discoverEditorCapabilities } from './editor-capabilities.js';
+import { discoverEditorCapabilitiesResponse } from './editor-capabilities-response.js';
 import { projectPreflight } from './project-preflight.js';
 import { PlaytestHostedClient, redactEvidence, uploadPlaytestEvidence } from './playtest-hosted.js';
 import { capturePlaytestFrame, listPlaytestSources } from './playtest-capture.js';
 import { registerPlaytestRecord } from './playtest-record.js';
 import { sharePlaytestClip } from './share-screenshot.js';
-import { runPlaytest, playtestStatus, stopPlaytest, reviewScene } from './playtest-runner.js';
+import { runPlaytest, playtestStatus, stopPlaytest, reviewScene, privateVersionReceiptSchema } from './playtest-runner.js';
 import { MAX_REFERENCE_PATH_LENGTH, REVIEW_KINDS } from './playtest-reference.js';
 import { placementProbe, reviewPlacement } from './placement-review.js';
 import { SCENARIO_NAMES, builtInScenario } from './playtest-scenarios.js';
@@ -45,9 +45,11 @@ export function registerPlaytestClientTools(server, { localClipInspection = fals
   server.tool('start_editor_relay', 'CLIENT: connect this editor to its authenticated hosted project using an outbound command poll. Publishes live schemas; authorized studio writers can call native epic_* tools from hosted MCP. No new inbound port. One connector per process.', { ...scope, machine_id: z.string().optional(), engine: z.enum(['uefn','unreal']).optional(), url: z.string().optional() }, guarded(startEditorRelay));
   server.tool('editor_relay_status', 'CLIENT read-only: current outbound editor connector and active native call. This is local connector state, not native operation acceptance.', {}, guarded(editorRelayStatus));
   server.tool('stop_editor_relay', 'CLIENT: stop claiming hosted editor commands after the current bounded operation. In-flight native work is retained, never replayed or forcibly killed.', {}, guarded(stopEditorRelay));
-  server.tool('discover_editor_capabilities', 'CLIENT read-only: discover installed Epic UEFN/Unreal tools and schemas for PCG, animation/IK, Sequencer, profiling and scene work. Reuses descriptions only for the same live editor identity. Catalog presence is not runtime proof.', {
+  server.tool('discover_editor_capabilities', 'CLIENT read-only: compact, paged installed Epic UEFN/Unreal discovery. Default summary omits schema bodies; detail=schemas returns exact page schemas, detail=full returns retained evidence. Use evidence_id to read the same captured receipt without new editor calls (availability is not rechecked). First-class native tools/list schemas stay complete. Catalog presence is not runtime proof.', {
     engine: z.enum(['uefn', 'unreal']).optional(), query: z.string().max(256).optional(), refresh: z.boolean().optional(), url: z.string().optional(), maxToolsets: z.number().int().min(1).max(64).optional(),
-  }, guarded(discoverEditorCapabilities));
+    detail: z.enum(['summary', 'schemas', 'full']).optional(), offset: z.number().int().min(0).optional(),
+    limit: z.number().int().min(1).max(100).optional(), evidence_id: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+  }, guarded(discoverEditorCapabilitiesResponse));
   const preflightSchema = { projectPath: z.string(), files: z.array(z.string()).max(128).optional(), expectedRevisions: object.optional(), references: z.array(z.object({ from: z.string(), to: z.string() })).max(200).optional(), buildEvidence: z.array(object).max(32).optional() };
   server.tool('project_preflight', "CLIENT read-only: consolidate Git state, P4 revisions/deleted references, local hashes and supplied build/validation receipts. Does not build, sync, submit or claim a new runtime witness. 43.10 warnings for experimental Enable Control Rigs in Verse (may fail to launch), Perception, and Loot Pool (cannot publish yet) are attached and do not change ok. Free physical RAM under 8 GB adds a warning that Private Version creation may hang at 0%; that warning never blocks. Each .uefnproject also gets a warning-only UEFN 43.11 note that Creator Portal can block publish with \"Experimental editor setting(s)\" even when every Experimental Access option is off. Leave those options unchanged. Details: get_skill('uefn-creator-publishing').", preflightSchema, guarded(projectPreflight));
   const placementSchema = { actors: z.array(z.string()).max(20).optional(), probes: z.array(object).max(20).optional() };
@@ -61,6 +63,10 @@ export function registerPlaytestClientTools(server, { localClipInspection = fals
   });
   if (localClipInspection) {
     registerPlaytestRecord(server);
+    server.tool('link_editor_frame', 'LOCAL STDIO: approve one already staged screenshot from the active relay-bound Observe run for its private Studio project frame history. Select the exact run ID, evidence ID, and digest from playtest_status. Requires operator consent. No capture, upload, or input.', {
+      run_id: z.string().min(1).max(128), evidence_id: z.string().min(1).max(128),
+      sha256: z.string().regex(/^[a-f0-9]{64}$/), consent: z.literal(true),
+    }, guarded(linkEditorFrame));
     server.tool('share_playtest_clip', 'Explicitly publish a checked MP4 as a public share and optionally file it into a named Studio gallery. Returns a share ID even when gallery filing fails. For private run evidence, use upload_playtest_evidence with kind=video.', {
       ...scope, path: z.string().min(1).max(4096), sha256, title: z.string().max(200).optional(),
       studio_gallery: z.string().min(1).max(200).optional(), pin: z.boolean().optional(),
@@ -73,6 +79,7 @@ export function registerPlaytestClientTools(server, { localClipInspection = fals
   server.tool('review_scene', 'CLIENT + HOSTED: capture and review a scene for visual layout, reference match, UI readability, contact/obstruction suspicion and custom checks. A reference_path supplied via local stdio reads a local PNG/JPEG and defaults to concept_match. Use reference_path or reference_source, and set kind=hud to also compare HUD placement. Returns raw probabilities and native-proof requirements; does not infer collision/Nav validity from pixels.', { ...scope, source: z.string().optional(), window: object.optional(), reference_source: z.string().optional(), reference_path: z.string().min(1).max(MAX_REFERENCE_PATH_LENGTH).optional().describe('Local stdio only. Path to a still PNG or JPEG between 280 and 1568 pixels per side.'), kind: z.enum(REVIEW_KINDS).optional(), checks: z.array(z.string()).max(12).optional(), questions: object.optional(), box_gates: object.optional(), thresholds: object.optional(), metrics: z.array(object).optional(), target: z.string().optional(), context: object.optional(), request_id: z.string().optional() }, guarded(reviewScene));
   const playtestSchema = {
     ...scope, scenario: z.union([z.enum(SCENARIO_NAMES), object]).optional(), mode: z.enum(['observe', 'control']).optional(), source: z.string().optional(), target: z.string().optional(), code: z.string().regex(/^\d{4}-\d{4}-\d{4}$/).optional(), witness: object.optional(), limits: object.optional(), metadata: object.optional(), agent: z.string().optional(), client_id: z.string().optional(), request_id: z.string().optional(), checks: z.array(z.string()).optional(), report: z.boolean().optional(), collect_logs: z.boolean().optional(), preflight: z.object(preflightSchema).optional(), attachments: z.array(z.object({ path: z.string(), kind: z.enum(evidenceKinds) })).max(16).optional(), window: z.object({ hwnd: z.union([z.string(), z.number()]), pid: z.number().int(), process_started: z.union([z.string(), z.number()]) }).strict().optional(),
+    private_version_receipt: privateVersionReceiptSchema.optional().describe('Operator-supplied version and masked evidence hashes for an already joined Observe run. Keep private version and playtest codes in Epic Creator Portal.'),
   };
   const playtestHandler = guarded(runPlaytest);
   server.tool('playtest', 'CLIENT MUTATING in control mode: start a short asynchronous playtest and immediately return run_id. Publishes private evidence and queues a report. Observe mode captures and checks; control mode also allows bounded input. Editor API work continues; no editor-wide play lock. Each input requires a fresh exact-window capture, foreground identity and bounded action. Call playtest_status/stop_playtest. Existing owner permission covers declared party/session recovery; sign-in remains owner-only.', playtestSchema, playtestHandler);

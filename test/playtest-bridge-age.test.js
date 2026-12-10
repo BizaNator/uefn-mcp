@@ -70,9 +70,9 @@ async function done(run_id) {
   throw new Error('run did not finish');
 }
 
-test('REAL Python bridge: window_input accepts max_age_ms 15000, bounds 1..60000, identity still enforced, cap advertised', { skip: spawnSync('python3', ['--version']).status !== 0 && 'python3 not available' }, () => {
+test('REAL Python bridge: window_input accepts max_age_ms 15000, type bound 1..2^31-1, identity still enforced, optional age advertised', { skip: spawnSync('python3', ['--version']).status !== 0 && 'python3 not available' }, () => {
   const out = spawnSync('python3', ['-m', 'unittest', '-v',
-    'test_playtest_input.ScopedInput.test_window_input_accepts_configured_age_up_to_60000',
+    'test_playtest_input.ScopedInput.test_window_input_accepts_configured_age_15000',
     'test_playtest_input.ScopedInput.test_window_input_age_bounds_and_identity_still_enforced_at_15000',
     'test_playtest_input.ScopedInput.test_stale_capture_focus_loss_and_rect_drift_refuse_without_input'], { cwd: join(ROOT, 'client'), encoding: 'utf8', timeout: 120_000 });
   assert.equal(out.status, 0, `${out.stdout}\n${out.stderr}`);

@@ -2,8 +2,17 @@
 import { createHash } from 'node:crypto';
 import { readFile, stat } from 'node:fs/promises';
 import { basename, extname } from 'node:path';
+import { createRequire } from 'node:module';
 import { MCP_ACCEPT, MCP_PROTOCOL_VERSION, parseMcpHttpBody, pickJsonRpcResponse, resolveHostedAccessToken, resolveHostedMcpUrl } from './hosted-mcp-client.js';
+import { currentCaller } from './request-context.js';
 import { MAX_PLAYTEST_VIDEO_BYTES, readCheckedPlaytestVideo } from './check-clip.js';
+
+const require = createRequire(import.meta.url);
+function openWebSocket(url, options) {
+  // Keep the existing HTTPS session usable if a client has not installed the socket dependency yet.
+  const WebSocket = require('ws');
+  return new WebSocket(url, options);
+}
 
 export function redactEvidence(value) {
   if (typeof value === 'string') return value
@@ -29,11 +38,29 @@ export function unwrapHostedResult(result) {
 
 export class PlaytestHostedClient {
   #token;
-  constructor({ url, fetchImpl = globalThis.fetch, auth = resolveHostedAccessToken, timeoutMs = 30_000 } = {}) {
+  #caller;
+  #authenticatedUrl;
+  #createWebSocket;
+  constructor({ url, fetchImpl = globalThis.fetch, auth = resolveHostedAccessToken, timeoutMs = 30_000, createWebSocket = openWebSocket } = {}) {
+    this.#createWebSocket = createWebSocket;
     this.url = resolveHostedMcpUrl(url); this.fetch = fetchImpl; this.auth = auth; this.timeoutMs = timeoutMs;
     this.session = undefined; this.protocol = MCP_PROTOCOL_VERSION; this.id = 1; this.ready = false;
   }
-  async #post(message) {
+  async #authorize(interactive = false) {
+    const caller = currentCaller();
+    if (this.#caller) {
+      // An expired or missing delegated bearer cannot borrow the owner's sign-in.
+      if (!caller?.uid || caller.uid !== this.#caller.uid || !caller.token) throw new Error('hosted_caller_authentication_required');
+      this.#token = caller.token;
+      return;
+    }
+    if (caller) throw new Error('hosted_caller_mismatch');
+    const auth = await this.auth({ url: this.url, oauth: { interactive } });
+    if (!auth?.ok || !auth.token) throw new Error('hosted_authentication_required');
+    this.#token = auth.token;
+  }
+  async #post(message, { refreshAuth = true } = {}) {
+    if (refreshAuth) await this.#authorize();
     const response = await this.fetch(this.url, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(this.timeoutMs),
       headers: { Authorization: `Bearer ${this.#token}`, 'Content-Type': 'application/json', Accept: MCP_ACCEPT,
         'MCP-Protocol-Version': this.protocol, ...(this.session ? { 'Mcp-Session-Id': this.session } : {}) }, body: JSON.stringify(message) });
@@ -47,17 +74,34 @@ export class PlaytestHostedClient {
   }
   async connect() {
     if (this.ready) return;
-    const auth = await this.auth({ url: this.url });
-    if (!auth?.ok || !auth.token) throw new Error('hosted_authentication_required');
-    this.#token = auth.token;
-    const result = await this.#post({ jsonrpc: '2.0', id: this.id++, method: 'initialize', params: { protocolVersion: this.protocol, capabilities: {}, clientInfo: { name: 'uefn-mcp-playtest', version: '1.0.0' } } });
+    this.#caller = currentCaller();
+    await this.#authorize(true);
+    this.#authenticatedUrl = this.url instanceof URL ? this.url.href : String(this.url);
+    const result = await this.#post({ jsonrpc: '2.0', id: this.id++, method: 'initialize', params: { protocolVersion: this.protocol, capabilities: {}, clientInfo: { name: 'uefn-mcp-playtest', version: '1.0.0' } } }, { refreshAuth: false });
     this.protocol = result.protocolVersion || this.protocol;
-    await this.#post({ jsonrpc: '2.0', method: 'notifications/initialized' });
+    await this.#post({ jsonrpc: '2.0', method: 'notifications/initialized' }, { refreshAuth: false });
     this.ready = true;
   }
   async call(name, args) {
     await this.connect();
     return unwrapHostedResult(await this.#post({ jsonrpc: '2.0', id: this.id++, method: 'tools/call', params: { name, arguments: args } }));
+  }
+  openEditorRelayNotifications({ org_id, project_id, machine_id, session_nonce }) {
+    if (!this.ready || String(this.url) !== this.#authenticatedUrl || !this.#token) return null;
+    const endpoint = new URL(this.#authenticatedUrl);
+    if (endpoint.protocol !== 'https:' || endpoint.username || endpoint.password || !/^\/mcp\/?$/.test(endpoint.pathname)) return null;
+    const target = new URL('/mcp/editor-relay/notifications', endpoint.origin);
+    target.protocol = 'wss:';
+    return this.#createWebSocket(target, {
+      followRedirects: false, handshakeTimeout: 5000, maxPayload: 1024, perMessageDeflate: false,
+      headers: {
+        Authorization: `Bearer ${this.#token}`,
+        'x-uefnmcp-org-id': org_id,
+        'x-uefnmcp-project-id': project_id,
+        'x-uefnmcp-machine-id': machine_id,
+        'x-uefnmcp-session-nonce': session_nonce,
+      },
+    });
   }
   async upload(scope, { bytes, filename, kind = 'screenshot', contentType = 'application/octet-stream', signal }) {
     signal?.throwIfAborted();
@@ -68,6 +112,7 @@ export class PlaytestHostedClient {
     await this.connect();
     const sha256 = createHash('sha256').update(bytes).digest('hex');
     const url = new URL('/mcp-api/playtests/evidence', this.url);
+    await this.#authorize();
     for (const [k, v] of Object.entries({ ...scope, filename: basename(filename), kind, sha256 })) if (v !== undefined) url.searchParams.set(k, String(v));
     signal?.throwIfAborted();
     const timeout = AbortSignal.timeout(this.timeoutMs);

@@ -6,45 +6,35 @@
 // their own src/*.js file (VISL-427); this module is the common prelude only.
 
 import { randomUUID } from 'node:crypto';
+import { SAFE_ACTORS_PY } from './safe-actors.js';
 
 export const EDITOR_PRELUDE = `
 import unreal, json
+${SAFE_ACTORS_PY}
 
 _EAS = unreal.get_editor_subsystem(unreal.EditorActorSubsystem)
 
 def _all_actors():
-    # EditorActorSubsystem.get_all_level_actors() is BLIND TO SCENE GRAPH
-    # ENTITIES: UEFN prefabs/entities spawn as EntityProxyActor and simply do
-    # not appear in that list. Relying on it alone makes a placed prefab look
-    # like it was deleted (cost a long debugging detour on the CCA project,
-    # 2026-07-22 — it caused a phantom "your entity is gone" diagnosis and a
-    # duplicate spawn). GameplayStatics.get_all_actors_of_class(Actor) DOES
-    # return them, so union both and de-dupe by path.
-    _seen = {}
-    for _a in _EAS.get_all_level_actors():
-        try:
-            _seen[_a.get_path_name()] = _a
-        except Exception:
-            pass
-    try:
-        _w = unreal.EditorLevelLibrary.get_editor_world()
-        for _a in unreal.GameplayStatics.get_all_actors_of_class(_w, unreal.Actor):
-            try:
-                _seen.setdefault(_a.get_path_name(), _a)
-            except Exception:
-                pass
-    except Exception:
-        pass
-    # Destroyed-but-not-yet-collected objects get renamed with a TRASH_ prefix
-    # and keep stale Verse class pointers; they are not live level content.
-    return [_a for _p, _a in _seen.items() if "TRASH_" not in _p]
+    # UEFN 44.00 crashes (access violation 0x28, FORT-1209377) when editor
+    # Python enumerates every actor of a large World Partition level, so this
+    # goes through _uefn_level_actors (client/uefn_safe_actors.py): per-class
+    # queries on 44.x, the original calls on older builds. That helper also
+    # keeps Scene Graph entity proxies (EntityProxyActor), which
+    # get_all_level_actors() alone never returns, and drops TRASH_ leftovers.
+    return _uefn_level_actors()
 
 def _find_actor(ident):
-    # Match on user-facing label first, then full path, then internal name.
-    for a in _all_actors():
+    # A full object path resolves directly, with no enumeration at all.
+    if ident and ("/" in ident or ":" in ident):
+        _hit = _uefn_find_actor_by_path(ident)
+        if _hit is not None:
+            return _hit
+    # Then user-facing label, full path, internal name.
+    _actors = _all_actors()
+    for a in _actors:
         if a.get_actor_label() == ident:
             return a
-    for a in _all_actors():
+    for a in _actors:
         if a.get_path_name() == ident or a.get_name() == ident:
             return a
     return None

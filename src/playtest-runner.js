@@ -3,6 +3,7 @@ import { hostname, homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { mkdir, writeFile, rename, readFile, stat, open } from 'node:fs/promises';
 import { isDeepStrictEqual } from 'node:util';
+import { z } from 'zod';
 import { currentCaller } from './request-context.js';
 import { callBridge } from './cu-bridge-client.js';
 import { capturePlaytestFrame } from './playtest-capture.js';
@@ -17,10 +18,6 @@ import { assertBoundCapture, assertRunProject, projectCaptureWindow, refusal } f
 
 const runs = new Map();
 let startingControl = false;
-const INPUT_CAPTURE_MAX_AGE_MS = 3000;
-// Runner option: the input frame-age limit (default INPUT_CAPTURE_MAX_AGE_MS). UEFN_PLAYTEST_INPUT_MAX_AGE_MS,
-// an integer 1000..60000, replaces it for the freshness check, the exact-frame recapture rule and the
-// bridge window_input max_age_ms. Window identity checks are unaffected.
 // Hosted-to-local judge fallback (owner-approved, braincrew a5c5d0a0). Hosted Jev stays the default
 // judge for control runs. With UEFN_PLAYTEST_JUDGE_FALLBACK=local, two CONSECUTIVE hosted judgments each
 // slower than UEFN_PLAYTEST_JUDGE_FALLBACK_SLOW_MS (integer 500..60000, default 3000) switch the run to
@@ -37,12 +34,37 @@ export function judgeFallbackConfig(env = process.env) {
   return { slow_ms: n };
 }
 
-export function inputMaxAgeMs(env = process.env) {
+// Guard bridges that predate optional max_age_ms (no capabilities.input_max_age_optional)
+// keep their existing 3000 ms frame-age semantics: the runner sends at most this value.
+const LEGACY_BRIDGE_INPUT_MAX_AGE_MS = 3000;
+// Input frame-age limit is an explicit, optional setting (owner ruling): unset means no
+// age check. UEFN_PLAYTEST_INPUT_MAX_AGE_MS = positive integer milliseconds.
+export function inputMaxAgeSetting(env = process.env) {
   const raw = env.UEFN_PLAYTEST_INPUT_MAX_AGE_MS;
-  if (raw === undefined || raw === '') return INPUT_CAPTURE_MAX_AGE_MS;
-  const n = Number(raw);
-  if (!/^\d+$/.test(String(raw).trim()) || !Number.isInteger(n) || n < 1000 || n > 60000) throw new Error('invalid_UEFN_PLAYTEST_INPUT_MAX_AGE_MS: integer 1000..60000');
-  return n;
+  if (raw === undefined || String(raw).trim() === '') return null;
+  const text = String(raw).trim(), value = Number(text);
+  if (!/^\d+$/.test(text) || !Number.isSafeInteger(value) || value < 1 || value > 2 ** 31 - 1) {
+    throw new Error('invalid_UEFN_PLAYTEST_INPUT_MAX_AGE_MS: positive integer milliseconds');
+  }
+  return value;
+}
+export const inputMaxAgeMs = inputMaxAgeSetting;
+// Negotiated with the bridge ping. inputMaxAge: judged-frame age past which the exact-frame recapture
+// rule applies. pressMaxAge: the age enforced at the press and sent as window_input max_age_ms.
+// null = no age check. A bridge with capabilities.input_max_age_optional takes the configured value
+// (unset = off). Older bridges keep their guard: unset means 3000, and the press age is capped at the
+// advertised capabilities.input_max_age_ms (else 3000); a judged frame within the configured age but
+// past that cap gets one fresh capture of the same window right before the press (BMON-1646).
+export function inputAgeLimits(configured, capabilities) {
+  if (capabilities?.input_max_age_optional === true) return { inputMaxAge: configured, pressMaxAge: configured, bridgeCap: null };
+  const advertised = capabilities?.input_max_age_ms;
+  const bridgeCap = Number.isSafeInteger(advertised) && advertised >= 1 ? advertised : LEGACY_BRIDGE_INPUT_MAX_AGE_MS;
+  const inputMaxAge = configured ?? LEGACY_BRIDGE_INPUT_MAX_AGE_MS;
+  return { inputMaxAge, pressMaxAge: Math.min(inputMaxAge, bridgeCap), bridgeCap };
+}
+// The age the runner enforces and sends as window_input max_age_ms; null = no age check.
+export function effectiveInputMaxAge(configured, capabilities) {
+  return inputAgeLimits(configured, capabilities).pressMaxAge;
 }
 const owner = () => currentCaller()?.uid || 'local-stdio';
 const wait = ms => new Promise(r => setTimeout(r, ms));
@@ -90,6 +112,26 @@ const safeId = id => { if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.t
 const jsonBytes = value => Buffer.byteLength(JSON.stringify(value));
 const errorText = error => String(redactEvidence(error?.message || error)).slice(0, 1000);
 const snapshot = r => redactEvidence({ ...(r.checksUnsupported ? { checks_unsupported: r.checksUnsupported } : {}), ...(r.benchmark || r.fallback ? { ...(r.benchmark ? { benchmark: true } : {}), step_timings: r.stepTimings } : {}), ...(r.fallback ? { judge_switches: r.judgeSwitches, judge: r.judge?.kind } : {}), run_id: r.run_id, client_id: r.client_id, state: r.state, outcome: r.outcome, scenario_state: r.scenarioState, steps: r.steps, inputs: r.inputs, started_at: r.started_at, ended_at: r.ended_at, reason: r.reason, revision: r.revision, evidence: r.evidence, evidence_manifest: r.evidenceManifest, evidence_warnings: r.evidenceWarnings, omitted_hosted_events: r.omittedEvents, timings: r.timings, report: r.report, sync_error: r.syncError, dashboard_url: r.dashboard_url });
+
+const sha256 = z.string().regex(/^[a-f0-9]{64}$/);
+export const privateVersionReceiptSchema = z.strictObject({
+  project_id: z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/),
+  epic_project_id: z.string().regex(/^(?!0{32}$)[a-f0-9]{32}$/),
+  private_version: z.int().positive(),
+  build_manifest_sha256: sha256,
+  masked_receipt_sha256: sha256,
+});
+
+function privateVersionReceipt(args) {
+  if (args.private_version_receipt === undefined) return undefined;
+  const parsed = privateVersionReceiptSchema.safeParse(args.private_version_receipt);
+  if (!parsed.success) throw new Error('invalid_private_version_receipt');
+  if (parsed.data.project_id !== String(args.project_id).trim().toLowerCase()) throw new Error('private_version_receipt_project_mismatch');
+  if ((args.mode ?? 'observe') !== 'observe' || (args.scenario ?? 'observe') !== 'observe' || args.code !== undefined) {
+    throw new Error('private_version_receipt_requires_observe_without_code');
+  }
+  return { schema_version: 1, source: 'operator', ...parsed.data };
+}
 
 // Stop, evidence and event writes all advance the same hosted revision. Never
 // replay an uncertain write, and never allow a delayed receipt to move it back.
@@ -223,7 +265,11 @@ async function saveFrame(r, frame, label) {
   const extension = frame.mimeType === 'image/jpeg' ? 'jpg' : 'png';
   const filename = `${String(r.steps).padStart(4, '0')}-${label}.${extension}`;
   await writeFile(join(r.dir, filename), frame.image);
-  return upload(r, { ...r.scope, run_id: r.run_id, client_id: r.client_id, captured_at: frame.out.captured_at }, { bytes: frame.image, filename, kind: 'screenshot', contentType: frame.mimeType });
+  const eligible = r.rememberEditorFrame && r.verifiedEditorFrame === frame;
+  const captured_at = eligible ? new Date(frame.out.captured_at).toISOString() : frame.out.captured_at;
+  const receipt = await upload(r, { captured_at }, { bytes: frame.image, filename, kind: 'screenshot', contentType: frame.mimeType });
+  if (eligible) r.rememberEditorFrame({ frame, evidence: receipt.evidence, scope: r.scope, run_id: r.run_id, client_id: r.client_id, captured_at });
+  return receipt;
 }
 
 export async function reviewScene(args = {}, deps = {}) {
@@ -266,6 +312,7 @@ export async function runPlaytest(args, deps = {}) {
 
 async function startPlaytest(args, deps) {
   if (!args?.project_id) throw new Error('project_id_required');
+  const versionReceipt = privateVersionReceipt(args);
   // Judge selection is client configuration only (UEFN_PLAYTEST_JUDGE); no tool argument selects it.
   const judgeKind = judgeMode(deps.env || process.env);
   // Local + control is allowed only for the operator's opt-in control benchmark; the pin and the
@@ -307,7 +354,7 @@ async function startPlaytest(args, deps) {
     if (judgeTransport(deps.env || process.env) === 'systemone' && Object.values(scenario.states).some(st => Object.values(st.questions || {}).some(q => q?.type === 'box') || st.rules.some(rule => usesPoint(rule.action?.type)))) throw new Error('benchmark_systemone_box_unsupported');
   } else if (scenario && Object.values(scenario.states).some(st => st.rules.some(rule => rule.action?.type === 'stop'))) throw new Error('stop_action_is_benchmark_only');
   const limits = playtestLimits(args.limits);
-  const inputMaxAge = inputMaxAgeMs(deps.env || process.env);
+  const configuredInputMaxAge = inputMaxAgeMs(deps.env || process.env);
   // Fallback is armed only for hosted control runs with no editor relay and the Fortnite source
   // (LAN callers allowed, owner ruling); otherwise it is recorded as disabled and the run is plain hosted.
   const fallbackConfig = judgeKind === 'hosted' ? judgeFallbackConfig(deps.env || process.env) : null;
@@ -316,22 +363,20 @@ async function startPlaytest(args, deps) {
   if (limits.max_steps > 500) throw new Error('hosted_limit_max_steps_500');
   if (scenario && jsonBytes(scenario) > 16000) throw new Error('scenario_definition_exceeds_16k');
   if (args.attachments !== undefined && (!Array.isArray(args.attachments) || args.attachments.length > 16 || args.attachments.some(a => !a || Object.keys(a).some(k => !['path', 'kind'].includes(k)) || typeof a.path !== 'string' || a.path.length > 4096 || (a.kind !== undefined && (typeof a.kind !== 'string' || a.kind.length > 64))))) throw new Error('invalid_playtest_attachments');
-  const metadata = redactEvidence({ ...args.metadata, scenario_definition: scenario, mode, source, judge: judgeKind, ...(fallbackConfig ? { judge_fallback: fallback ? { enabled: true, to: 'local', slow_ms: fallback.slow_ms } : { enabled: false, reason: fallbackOff } } : {}), ...(judgeKind === 'local' ? { media: 'retained_locally', judge_calibrated: false, judge_advisory: !benchmark, ...(benchmark ? { benchmark: true } : {}), checks_unsupported: Array.isArray(args.checks) ? args.checks.filter(c => typeof c === 'string') : [] } : {}), island_code: args.code, hostname: hostname(), agent: args.agent || process.env.BRAINMON_AGENT_NAME || process.env.AGENT_NAME || null, client_version: '1.0.0' });
+  const metadata = redactEvidence({ ...args.metadata, scenario_definition: scenario, mode, source, judge: judgeKind, ...(fallbackConfig ? { judge_fallback: fallback ? { enabled: true, to: 'local', slow_ms: fallback.slow_ms } : { enabled: false, reason: fallbackOff } } : {}), ...(judgeKind === 'local' ? { media: 'retained_locally', judge_calibrated: false, judge_advisory: !benchmark, ...(benchmark ? { benchmark: true } : {}), checks_unsupported: Array.isArray(args.checks) ? args.checks.filter(c => typeof c === 'string') : [] } : {}), island_code: args.code, private_version_receipt: versionReceipt, hostname: hostname(), agent: args.agent || process.env.BRAINMON_AGENT_NAME || process.env.AGENT_NAME || null, client_version: '1.0.0' });
   if (jsonBytes(metadata) > 24000) throw new Error('playtest_metadata_exceeds_24k');
   if ([...runs.values()].some(r => r.state === 'running' && r.mode === 'control' && mode === 'control')) throw new Error('local_input_runner_already_active');
   const bridge = deps.bridge || callBridge;
   const pin = windowPin(args.window);
   if (pin && mode !== 'control') throw new Error('window_pin_requires_control');
   if (pin && deps.editorBinding) throw new Error('window_pin_not_on_editor_relay');
-  // The bridge's accepted max_age_ms: its advertised cap, else 3000 (deployed bridges before BMON-1646).
-  let bridgeCap = INPUT_CAPTURE_MAX_AGE_MS;
+  let ageLimits = { inputMaxAge: null, pressMaxAge: null, bridgeCap: null };
   if (mode === 'control') {
     const actions = new Set(Object.values(scenario.states).flatMap(state => state.rules.map(rule => rule.action?.type)));
     const gamepad = actions.has('gamepad');
     const health = await bridge(gamepad ? { cmd: 'ping', probe_gamepad: true } : { cmd: 'ping' });
     if (!health?.capabilities?.window_input) throw new Error('scoped_window_input_bridge_required: update the local bridge');
-    const advertised = health.capabilities.input_max_age_ms;
-    if (Number.isInteger(advertised) && advertised >= 1 && advertised <= 60000) bridgeCap = advertised;
+    ageLimits = inputAgeLimits(configuredInputMaxAge, health.capabilities);
     for (const type of ['mouse_hold', 'ptt']) {
       if (actions.has(type) && !health.capabilities[type]) throw new Error(`${type}_bridge_required: update the local bridge`);
     }
@@ -360,8 +405,9 @@ async function startPlaytest(args, deps) {
   if (created.replayed || remote.lifecycle !== 'queued') return { ...remote, local_execution: 'not_replayed' };
   const dir = join(base(), id), prior = await claimExecution(dir, scope);
   if (prior) return { run_id: id, ...prior, local_execution: 'not_replayed' };
-  const r = { run_id: id, client_id, scope, hosted, judge, mediaLocal: judge.kind === 'local', benchmark, inputMaxAge, bridgeCap, pressMaxAge: Math.min(inputMaxAge, bridgeCap), windowPin: pin, fallback, judgeSwitches: [], slowLatencies: [], stepTimings: [], owner: owner(), dir, state: 'running', mode, source, scenarioState: scenario?.initial, outcome: null, steps: 0, inputs: 0, revision: remote.revision ?? 0, started_at: new Date().toISOString(), evidence: [], timings: [], stop: false, dashboard_url: remote.dashboard_url || created.dashboard_url,
+  const r = { run_id: id, client_id, scope, hosted, judge, mediaLocal: judge.kind === 'local', benchmark, ...ageLimits, windowPin: pin, fallback, judgeSwitches: [], slowLatencies: [], stepTimings: [], owner: owner(), dir, state: 'running', mode, source, scenarioState: scenario?.initial, outcome: null, steps: 0, inputs: 0, revision: remote.revision ?? 0, started_at: new Date().toISOString(), evidence: [], timings: [], stop: false, dashboard_url: remote.dashboard_url || created.dashboard_url,
     mutations: Promise.resolve(), logStart, events: [], eventBytes: 0, omittedEvents: 0, omittedFrames: 0, savedFrames: new WeakSet(), savedFrameCount: 0, evidenceBytes: 0, evidenceMetadataBytes: 0, evidenceWarnings: [] };
+  if (deps.editorBinding && source === 'uefn' && mode === 'observe') r.rememberEditorFrame = deps.rememberEditorFrame;
   runs.set(id, r); await persist(r);
   r.task = execute(r, args, scenario, limits, starts, { ...deps, bridge })
     .then(() => finish(r, args, deps), error => finish(r, args, deps, error))
@@ -475,6 +521,7 @@ async function execute(r, args, scenario, limits, starts, deps) {
     }
     if (answers.runner_login?.noul >= 0.7) { r.outcome = 'NOT_WITNESSED'; r.reason = 'owner_sign_in_required'; break; }
     if (answers.runner_disconnect?.noul >= 0.8) { r.outcome = 'NOT_WITNESSED'; r.reason = 'client_disconnected'; break; }
+    if (r.rememberEditorFrame) r.verifiedEditorFrame = frame;
     if (scenario) {
       const decision = decideStep(state, answers);
       if (decision.kind === 'review') { r.outcome = 'CONTROLLER_REVIEW'; r.reason = decision.reason; break; }
@@ -514,11 +561,14 @@ async function execute(r, args, scenario, limits, starts, deps) {
             delete action.box; delete action.presence;
           }
           let inputFrame = frame, inputCaptureStarted = tick;
-          // judgedStale: older than the configured input age -> the existing exact-frame recapture rule.
-          // pressStale: within the configured age but older than the bridge cap -> one fresh capture of the
-          // same window right before the press (identity/geometry checked; pixels may change).
-          const judgedStale = !captureFresh(frame.out, r.inputMaxAge, tick);
-          const pressStale = !judgedStale && !captureFresh(frame.out, r.pressMaxAge, tick);
+          // Input frame age is optional (owner ruling): null limits mean no age check, no recapture,
+          // and the judged frame's scoped shot is pressed; the bridge still checks shot, identity,
+          // foreground and hit-test before dispatch.
+          // judgedStale: older than the judged-frame age -> the existing exact-frame recapture rule.
+          // pressStale: within that age but older than the press age (old bridge cap) -> one fresh capture
+          // of the same window right before the press (identity/geometry checked; pixels may change).
+          const judgedStale = r.inputMaxAge !== null && !captureFresh(frame.out, r.inputMaxAge, tick);
+          const pressStale = !judgedStale && r.pressMaxAge !== null && !captureFresh(frame.out, r.pressMaxAge, tick);
           if ((judgedStale || pressStale) && canSendInput()) {
             // Check for a hosted stop before refreshing so dispatch needs no
             // network round trip after taking the new shot.
@@ -545,10 +595,11 @@ async function execute(r, args, scenario, limits, starts, deps) {
             }
           }
           if (!canSendInput()) { r.outcome = r.stop ? 'STOPPED' : 'NOT_WITNESSED'; r.reason = 'stopped_before_input'; benchStop('stopped_before_input'); break; }
-          if (!captureFresh(inputFrame.out, r.pressMaxAge, inputCaptureStarted)) throw new Error('fresh_window_required_for_input');
+          const pressLimited = r.pressMaxAge !== null;
+          if (pressLimited && !captureFresh(inputFrame.out, r.pressMaxAge, inputCaptureStarted)) throw new Error('fresh_window_required_for_input');
           inputStarted = Date.now(); const prePressMs = inputStarted - prePressStarted - recaptureMs;
           const ages = { judged_frame_age_ms: inputStarted - Date.parse(frame.out.captured_at), press_frame_age_ms: inputStarted - Date.parse(inputFrame.out.captured_at), bridge_max_age_ms: r.pressMaxAge, ...(pressStale ? { press_refresh: true } : {}) };
-          const receipt = await deps.bridge({ cmd: 'window_input', shot: inputFrame.out.shot, window, action, max_age_ms: r.pressMaxAge });
+          const receipt = await deps.bridge({ cmd: 'window_input', shot: inputFrame.out.shot, window, action, ...(pressLimited ? { max_age_ms: r.pressMaxAge } : {}) });
           const inputMs = Date.now() - inputStarted;
           if (!receipt?.ok) throw new Error(`scoped_input_refused: ${receipt?.error || 'unknown'}`);
           const recapture = inputFrame === frame ? {} : { recapture: { shot: inputFrame.out.shot, captured_at: inputFrame.out.captured_at, image_sha256: inputFrame.out.sha256 } };

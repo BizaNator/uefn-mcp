@@ -391,6 +391,7 @@ if _WIN:
     # not send WM_GETTEXT, so a hung editor cannot block it. Titles only rank the
     # main editor window and label reported dialogs; they are never identity.
     GetWindowTextW = _proto(user32, "GetWindowTextW", ctypes.c_int, wt.HWND, wt.LPWSTR, ctypes.c_int)
+    GetClassNameW = _proto(user32, "GetClassNameW", ctypes.c_int, wt.HWND, wt.LPWSTR, ctypes.c_int)
     PatBlt = _proto(gdi32, "PatBlt", wt.BOOL, wt.HDC, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wt.DWORD)
     OpenProcess = _proto(kernel32, "OpenProcess", wt.HANDLE, wt.DWORD, wt.BOOL, wt.DWORD)
     CloseHandle = _proto(kernel32, "CloseHandle", wt.BOOL, wt.HANDLE)
@@ -462,6 +463,11 @@ if _WIN:
         GetWindowTextW(int(hwnd), buf, len(buf))
         return buf.value
 
+    def _window_class(hwnd):
+        buf = ctypes.create_unicode_buffer(256)
+        GetClassNameW(int(hwnd), buf, len(buf))
+        return buf.value
+
     def _list_capture_windows(target):
         """Every visible top-level window of the target executable, owned dialogs
         included, as (identity, title) pairs. Selection happens in
@@ -470,7 +476,7 @@ if _WIN:
         def callback(hwnd, _):
             try:
                 identity = _capture_window_identity(hwnd)
-                if identity["executable"].lower() == CAPTURE_TARGETS[target].lower():
+                if identity["executable"].lower() == CAPTURE_TARGETS[target].lower() and not _is_shell_window(hwnd):
                     found.append((identity, _window_title(hwnd)))
             except (ValueError, OSError):
                 pass  # ineligible/unknown windows are never capture targets
@@ -665,15 +671,17 @@ def _button(req):
     return name, BUTTONS[name]
 
 
-# Upper bound the bridge accepts for window_input/gamepad max_age_ms (runner's configured input
-# frame age, UEFN_PLAYTEST_INPUT_MAX_AGE_MS). Advertised in ping capabilities; default stays 3000.
-INPUT_MAX_AGE_CAP_MS = 60000
 
 
 def _do_ping(req):
     out = {"ok": True, "pong": True, "version": BRIDGE_VERSION, "backend": "native", "pid": os.getpid(),
            "python": "%d.%d.%d" % sys.version_info[:3],
-           "capabilities": {"window_input": 1, "mouse_hold": True, "ptt": True, "input_max_age_ms": INPUT_MAX_AGE_CAP_MS}}
+           "capabilities": {"window_input": 1, "mouse_hold": True, "ptt": True,
+                            # max_age_ms is optional in window_input and the gamepad worker:
+                            # absent means no frame-age check (owner ruling, off by default).
+                            "input_max_age_optional": True,
+                            # Largest accepted explicit max_age_ms (a type bound, not a policy cap).
+                            "input_max_age_ms": INPUT_MAX_AGE_LIMIT_MS}}
     probe_gamepad = req.get("probe_gamepad") is True
     if not _WIN:
         out.update(usable=False, problem="the bridge only runs on Windows", screen=None)
@@ -701,7 +709,29 @@ def _do_ping(req):
 # get_editor_dialogs target (src/editor-dialogs.js EDITOR_PROCESS_NAME).
 UEFN_EDITOR_EXE = "UnrealEditorFortnite-Win64-Shipping.exe"
 FORTNITE_CLIENT_EXE = "FortniteClient-Win64-Shipping.exe"
-CAPTURE_TARGETS = {"uefn": UEFN_EDITOR_EXE, "fortnite": FORTNITE_CLIENT_EXE}
+# Exact-window capture targets. uefn / fortnite are the editor and the game; the
+# rest are the owner-approved tools around them (MJ26 2026-11-16): OBS, P4V, Lore,
+# VS Code, the Epic Games Launcher and File Explorer windows. Capture stays
+# window-only: Explorer's desktop and taskbar windows are never targets.
+CAPTURE_TARGETS = {
+    "uefn": UEFN_EDITOR_EXE,
+    "fortnite": FORTNITE_CLIENT_EXE,
+    "obs": "obs64.exe",
+    "p4v": "p4v.exe",
+    "lore": "lore-desktop.exe",
+    "vscode": "Code.exe",
+    "epic_launcher": "EpicGamesLauncher.exe",
+    "explorer": "explorer.exe",
+}
+# Window classes of the Windows shell (desktop, wallpaper host, taskbars): never captured.
+SHELL_WINDOW_CLASSES = frozenset({"Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd"})
+
+
+def _is_shell_window(hwnd):
+    try:
+        return _window_class(hwnd) in SHELL_WINDOW_CLASSES
+    except (NameError, OSError, ValueError):
+        return False
 MAIN_WINDOW_TITLE = "Unreal Editor for Fortnite"
 PW_RENDERFULLCONTENT = 0x2
 PRINT_MODES = ("full_content", "legacy")
@@ -960,6 +990,8 @@ def _do_window_screenshot(req):
         identity = _capture_window_identity(expected["hwnd"])
         if any(identity.get(k) != expected[k] for k in expected):
             raise ValueError("window_identity_changed")
+        if _is_shell_window(expected["hwnd"]):
+            raise ValueError("window_target_mismatch")
     else:
         windows = _list_capture_windows(target)
         identity = _choose_capture_window(windows, target)
@@ -1012,13 +1044,28 @@ def _do_window_screenshot(req):
             "dialogs": _other_windows(windows, identity), "base64": base64.b64encode(data).decode("ascii")}
 
 
+# Type bound only (signed 32-bit ms); the age check itself is opt-in per request.
+INPUT_MAX_AGE_LIMIT_MS = 2**31 - 1
+
 _PLAYTEST_KEYS = {name: ord(name.upper()) for name in "abcdefghijklmnopqrstuvwxyz0123456789"}
 _PLAYTEST_KEYS.update({"space": 0x20, "enter": 0x0D, "escape": 0x1B, "esc": 0x1B,
                        "tab": 0x09, "backspace": 0x08, "up": 0x26, "down": 0x28,
                        "left": 0x25, "right": 0x27, "shift": 0x10})
 
 
+def _input_max_age(value):
+    """Optional input frame-age limit in ms. None (absent) disables the age check;
+    shot, identity, foreground and hit-test guards are unaffected."""
+    if value is None:
+        return None
+    if not _integer(value, 1, INPUT_MAX_AGE_LIMIT_MS):
+        raise ValueError("invalid_capture_age")
+    return value
+
+
 def _require_input_fresh(captured, max_age):
+    if max_age is None:
+        return
     age = (time.monotonic() - captured) * 1000
     if not 0 <= age <= max_age:
         raise ValueError("shot_stale")
@@ -1115,12 +1162,16 @@ def _dispatch_gamepad(req):
     adapter = _gamepad_adapter()
     if req == {}:
         return {"ok": True, "gamepad": adapter.probe()}
-    if not isinstance(req, dict) or set(req) != {"window", "captured", "max_age_ms", "state", "ms"}:
+    required = {"window", "captured", "state", "ms"}
+    if not isinstance(req, dict) or not required <= set(req) <= required | {"max_age_ms"}:
         raise ValueError("invalid_gamepad_request")
-    identity, captured, max_age = req["window"], req["captured"], req["max_age_ms"]
+    identity, captured = req["window"], req["captured"]
+    try:
+        max_age = _input_max_age(req.get("max_age_ms"))
+    except ValueError:
+        raise ValueError("invalid_gamepad_request")
     if (not isinstance(identity, dict) or identity.get("executable") not in CAPTURE_TARGETS.values()
-            or type(captured) not in (float, int)
-            or not _integer(max_age, 1, INPUT_MAX_AGE_CAP_MS) or not _integer(req["ms"], 1, 2000)):
+            or type(captured) not in (float, int) or not _integer(req["ms"], 1, 2000)):
         raise ValueError("invalid_gamepad_request")
     _selector({key: identity.get(key) for key in ("hwnd", "pid", "process_started")})
     report = adapter.build_report(req["state"])
@@ -1154,7 +1205,8 @@ def _gamepad_child_main():
 def _do_window_input(req):
     """One bounded action under _run_one's lock; never changes focus.
 
-    Input uses a single fresh capture once. Identity, geometry, focus and click
+    Input uses a single scoped capture once; its age is checked only when the
+    request carries max_age_ms (optional, off when absent). Identity, geometry, focus and click
     hit-testing are checked immediately before dispatch. Windows does not offer
     an atomic foreground+SendInput primitive; guards are repeated between events.
     """
@@ -1167,9 +1219,7 @@ def _do_window_input(req):
     if not isinstance(sid, str) or sid not in _SCOPED_SHOTS or sid not in _SCOPED_SHOT_INPUT:
         raise ValueError("shot_stale")
     identity, shot = _SCOPED_SHOTS[sid], _SCOPED_SHOT_INPUT[sid]
-    max_age = req.get("max_age_ms", 3000)
-    if not _integer(max_age, 1, INPUT_MAX_AGE_CAP_MS):
-        raise ValueError("invalid_capture_age")
+    max_age = _input_max_age(req.get("max_age_ms"))
 
     def require_fresh():
         _require_input_fresh(shot["captured_monotonic"], max_age)
@@ -1243,8 +1293,11 @@ def _do_window_input(req):
             vk = _PLAYTEST_KEYS[action["key"]]
             _hold_input(lambda: key_event(vk), lambda: key_event(vk, up=True), action.get("ms", 20) / 1000, guard, require_fresh)
         elif kind == "gamepad":
-            result = _gamepad_worker({"window": identity, "captured": shot["captured_monotonic"], "max_age_ms": max_age,
-                                      "state": action["state"], "ms": action["ms"]})
+            worker_req = {"window": identity, "captured": shot["captured_monotonic"],
+                          "state": action["state"], "ms": action["ms"]}
+            if max_age is not None:
+                worker_req["max_age_ms"] = max_age
+            result = _gamepad_worker(worker_req)
             if not result["ok"]:
                 raise RuntimeError(result["error"])
         elif kind == "text":

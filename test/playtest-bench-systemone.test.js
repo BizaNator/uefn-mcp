@@ -176,7 +176,8 @@ test('input max age option: window identity mismatch still refuses (runner recap
 });
 
 test('input max age option: invalid values are refused before capture or run create', async () => {
-  for (const bad of ['999', '60001', '1.5', 'abc', '-3000']) {
+  // #261: any positive integer ms is accepted (no policy range); only malformed values refuse.
+  for (const bad of ['0', '2147483648', '1.5', 'abc', '-3000']) {
     const h = harness({ env: { ...BENCH, UEFN_PLAYTEST_INPUT_MAX_AGE_MS: bad } });
     await assert.rejects(runPlaytest(ARGS, h.deps), /invalid_UEFN_PLAYTEST_INPUT_MAX_AGE_MS/, bad);
     assert.equal(h.creates(), 0, bad); assert.equal(h.shots.length + h.preCreate(), 0, bad);
