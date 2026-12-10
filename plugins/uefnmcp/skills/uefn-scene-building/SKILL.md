@@ -9,7 +9,7 @@ description: Build a UEFN lesson/tutorial scene in the live editor (place Fortni
 
 **Not for:** Fortnite building-grid metrics, piece sizes, and galleries (`get_skill('uefn-building')`). Programmatic level edits are the sibling `get_skill('uefn-level-scripting')`.
 
-Call hosted MCP tools `list_skills` / `get_skill('uefn-scene-building')` for the full playbook. Do not invent parallel flows.
+Production cadence: `get_skill('uefn-production-workflow')`; detailed dressing: `get_skill('uefn-environment-dressing')`. Call hosted MCP tools `list_skills` / `get_skill('uefn-scene-building')` for the full playbook. Do not invent parallel flows.
 
 Hosted tools ride on this same stdio process: `call_hosted_mcp` with `tool` `list_skills` or `get_skill` (same OAuth surface as `search_hosted_kb`). Do not add a second `mcpServers` entry for uefnmcp.com.
 

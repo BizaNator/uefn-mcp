@@ -1,7 +1,14 @@
 import { readFileSync } from 'node:fs';
 // Jev supplies observations. This finite rule table decides the one next action.
 export const PLAYTEST_OUTCOMES = ['PASS', 'FAIL', 'OBSERVED', 'NOT_WITNESSED', 'CONTROLLER_REVIEW', 'ERROR', 'STOPPED'];
-const KEYS = new Set(['w', 'a', 's', 'd', 'e', 'f', 'r', 'q', 'x', 'c', 'v', 'b', 'm', 'i', 'tab', 'escape', 'enter', 'space', 'up', 'down', 'left', 'right', 'shift', ...'0123456789']);
+// The bridge's full playtest key set (client/uefn_cu_bridge.py _PLAYTEST_KEYS): letters, digits
+// and named keys. Chords and Ctrl/Alt/Win stay impossible.
+export const PLAYTEST_KEYS = new Set([...'abcdefghijklmnopqrstuvwxyz0123456789', 'tab', 'escape', 'esc', 'enter', 'space', 'up', 'down', 'left', 'right', 'shift', 'backspace']);
+const KEYS = PLAYTEST_KEYS;
+// Key holds (hold/ptt/voice) have no policy cap (owner rule): the type bound is the run's own
+// max_seconds ceiling (1800 s); the run deadline and stop end a hold. Bridges advertise what they
+// accept in capabilities.hold_max_ms; older bridges accept 2000.
+export const HOLD_MS_TYPE_BOUND = 1_800_000;
 const ACTION_FIELDS = {
   click: ['type', 'box', 'presence'], mouse_hold: ['type', 'box', 'presence', 'button', 'ms'],
   key: ['type', 'key'], hold: ['type', 'key', 'ms'], ptt: ['type', 'key', 'ms'],
@@ -9,11 +16,14 @@ const ACTION_FIELDS = {
   // Console runs only (BMON-1313): one typed controller choice, fixed (`choice`) or selected by
   // the judge from a `choice` question (`from`), always with a bounded duration.
   controller: ['type', 'choice', 'ms'],
+  voice: ['type', 'source', 'device'],
 };
 // Shared with BMON-1311/1312 through src/data/console-route-contract.json.
 export const CONSOLE_ROUTE_CONTRACT = JSON.parse(readFileSync(new URL('./data/console-route-contract.json', import.meta.url), 'utf8'));
 export const CONTROLLER_CHOICES = Object.freeze([...CONSOLE_ROUTE_CONTRACT.controller_choices]);
 const CONTROLLER_SET = new Set(CONTROLLER_CHOICES);
+// Optional fields per action (defaults applied by the runner).
+const OPTIONAL_FIELDS = { voice: ['key', 'gain_db', 'lead_ms', 'tail_ms'] };
 const PAD_BUTTONS = new Set(['a', 'b', 'x', 'y', 'start', 'back', 'lb', 'rb', 'ls', 'rs',
   'dpad_up', 'dpad_down', 'dpad_left', 'dpad_right']);
 const plain = (x) => x && typeof x === 'object' && !Array.isArray(x);
@@ -57,15 +67,22 @@ export function validateScenario(input) {
       if (rule.action) {
         const a = rule.action;
         if (!plain(a) || typeof a.type !== 'string' || !Object.hasOwn(ACTION_FIELDS, a.type)) throw new Error('unsupported_action');
-        const fields = a.type === 'controller' && Object.hasOwn(a, 'from') ? ['type', 'from', 'ms'] : ACTION_FIELDS[a.type];
-        if (Object.keys(a).length !== fields.length || Object.keys(a).some(key => !fields.includes(key))) throw new Error('invalid_action_fields');
-        if (['key', 'hold', 'ptt'].includes(a.type) && !KEYS.has(a.key)) throw new Error('invalid_action_key');
-        if (['hold', 'ptt', 'mouse_hold', 'gamepad', 'controller'].includes(a.type) && !bounded(a.ms, 1, 2000)) throw new Error('invalid_action_duration');
+        const fields = a.type === 'controller' && Object.hasOwn(a, 'from') ? ['type', 'from', 'ms'] : ACTION_FIELDS[a.type], optional = OPTIONAL_FIELDS[a.type] || [];
+        if (fields.some(key => !Object.hasOwn(a, key)) || Object.keys(a).some(key => !fields.includes(key) && !optional.includes(key))) throw new Error('invalid_action_fields');
+        if ((['key', 'hold', 'ptt'].includes(a.type) || (a.type === 'voice' && a.key !== undefined)) && !KEYS.has(a.key)) throw new Error('invalid_action_key');
+        if (['hold', 'ptt'].includes(a.type) && !bounded(a.ms, 1, HOLD_MS_TYPE_BOUND)) throw new Error('invalid_action_duration');
+        if (['mouse_hold', 'gamepad', 'controller'].includes(a.type) && !bounded(a.ms, 1, 2000)) throw new Error('invalid_action_duration');
         if (a.type === 'controller' && Object.hasOwn(a, 'choice') && !CONTROLLER_SET.has(a.choice)) throw new Error('invalid_controller_choice');
         if (a.type === 'controller' && Object.hasOwn(a, 'from')) {
           const q = state.questions[a.from];
           const keys = q?.type === 'choice' && plain(q.criteria) ? Object.keys(q.criteria) : [];
           if (!keys.length || keys.length > CONTROLLER_CHOICES.length || keys.some(k => !CONTROLLER_SET.has(k))) throw new Error('controller_from_requires_choice_question_of_controller_choices');
+        }
+        if (a.type === 'voice') {
+          if (typeof a.source !== 'string' || !a.source.length || a.source.length > 4096) throw new Error('invalid_voice_source');
+          if (typeof a.device !== 'string' || !a.device.trim() || a.device.length > 200) throw new Error('invalid_voice_device');
+          if (a.gain_db !== undefined && !(typeof a.gain_db === 'number' && Number.isFinite(a.gain_db) && a.gain_db >= -12 && a.gain_db <= 6)) throw new Error('invalid_voice_gain');
+          for (const key of ['lead_ms', 'tail_ms']) if (a[key] !== undefined && !bounded(a[key], 0, HOLD_MS_TYPE_BOUND)) throw new Error('invalid_voice_timing');
         }
         if (a.type === 'wait' && !bounded(a.ms, 0, 2000)) throw new Error('invalid_action_duration');
         if (a.type === 'text' && (typeof a.text !== 'string' || !a.text.length || a.text.length > 128 || /[\p{C}\p{Zl}\p{Zp}]/u.test(a.text))) throw new Error('invalid_action_text');

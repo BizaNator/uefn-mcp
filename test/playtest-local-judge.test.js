@@ -1,6 +1,6 @@
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, readdir, readFile } from 'node:fs/promises';
+import { mkdtemp, rm, readdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
@@ -9,6 +9,7 @@ import { z } from 'zod';
 import { LocalVisualJudge, refuseBackendListing, validateAnswer, parseJudgeJson, localJudgeConfig, playtestJudge, judgeMode } from '../src/playtest-local-judge.js';
 import { reviewScene, runPlaytest, playtestStatus } from '../src/playtest-runner.js';
 import { registerPlaytestClientTools } from '../src/playtest-tools.js';
+import { withProjectScope } from './fixtures/hosted-scope.js';
 
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAARgAAAEYAQAAAACv9dQhAAAATklEQVR42u3ZoQ3AMAADwU8X6f47RkpJigqKI52pD5l6rH5zxTAMwzAMwzBMVWtnfpr7rWzIMAzDMAzDMAzDMMzpZvgQGYZhGIZhGKaqB4heFTaRz7VhAAAAAElFTkSuQmCC', 'base64');
 const frame = () => ({ image: png, mimeType: 'image/png', out: { ok: true, source: 'fortnite', captured_at: new Date().toISOString(), width: 280, height: 280, sha256: createHash('sha256').update(png).digest('hex'), shot: `shot-${randomUUID()}`, window: { hwnd: '42', pid: 99, process_started: 'fixture-start' } } });
@@ -221,8 +222,8 @@ const SCENARIO = { name: 'Road cell check', initial: 'look', states: {
     rules: [{ when: { question: 'road', gte: 0.5 }, outcome: 'PASS', witness: { kind: 'log_contains', path: 'C:/Logs/never.log', text: 'never' } }, { when: { question: 'has_button', gte: 0.5 }, action: { type: 'click', box: 'button', presence: 'has_button' }, next: 'look' }] },
 } };
 
-function harness(answerFor) {
-  const calls = [], uploads = [];
+function harness(answerFor, env = LOCAL_ENV) {
+  const calls = [], uploads = [], order = [];
   let revision = 0;
   const id = `fixture-${randomUUID()}`;
   const hosted = {
@@ -230,16 +231,22 @@ function harness(answerFor) {
       calls.push({ name, args });
       if (name === 'playtest_run_create') return { run: { run_id: id, lifecycle: 'queued', revision } };
       if (name === 'playtest_run_get') return { run: { run_id: id, lifecycle: 'running', revision } };
-      if (name === 'playtest_run_update') return { run: { revision: ++revision } };
+      if (name === 'playtest_run_update') { if (args.lifecycle && args.lifecycle !== 'running') { terminal = true; order.push(`terminal:${args.lifecycle}`); } return { run: { revision: ++revision } }; }
       if (name === 'visual_review') throw new Error('hosted visual_review must not be called in local mode');
       return { status: 'ok' };
     },
-    upload: async (_s, value) => { uploads.push(value); return { revision: ++revision, evidence: { id: `e${uploads.length}` } }; },
+    // Models the hosted evidence route: a finished (terminal) run refuses evidence with 409.
+    upload: async (scope, value) => {
+      if (terminal) throw new Error('evidence_upload_http_409');
+      uploads.push({ ...value, scope }); order.push(`upload:${value.kind}:${value.filename}`);
+      return { revision: ++revision, evidence: { id: `e${uploads.length}`, kind: value.kind, bytes: value.bytes.length } };
+    },
   };
+  let terminal = false;
   const judged = [];
   const localJudge = { assertLocalModel: async () => {}, review: async payload => { judged.push(payload); return answerFor(payload, judged.length); } };
-  const deps = { env: LOCAL_ENV, hosted, localJudge, evidence: { resolve: () => null }, capture: async () => frame(), bridge: async () => { throw new Error('no input in local mode'); } };
-  return { id, calls, uploads, judged, deps };
+  const deps = { env, hosted: withProjectScope(hosted), localJudge, evidence: { resolve: () => null }, capture: async () => frame(), bridge: async () => { throw new Error('no input in local mode'); } };
+  return { id, calls, uploads, order, judged, deps };
 }
 async function completed(run_id) {
   for (let i = 0; i < 400; i++) { const s = await playtestStatus({ run_id }); if (s.state !== 'running') return s; await new Promise(r => setTimeout(r, 5)); }
@@ -265,8 +272,8 @@ test('local: off-box gateway is refused before run creation', async () => {
   assert.equal(h.calls.length, 0);
 });
 
-test('local: answers never drive rules, input or PASS; media stays local; receipts are advisory', async () => {
-  const h = harness(allYes);
+test('local-only (UEFN_PLAYTEST_LOCAL_MEDIA_ONLY=1): answers never drive rules, input or PASS; all media stays local; receipts are advisory', async () => {
+  const h = harness(allYes, { ...LOCAL_ENV, UEFN_PLAYTEST_LOCAL_MEDIA_ONLY: '1' });
   const started = await runPlaytest({ project_id: 'p', scenario: SCENARIO, limits: { max_steps: 3, max_seconds: 5, settle_ms: 0 }, report: false }, h.deps);
   const done = await completed(started.run_id);
   assert.equal(done.outcome, 'OBSERVED', 'PASS rule with a 0.99 answer is not applied; PASS needs a native witness');
@@ -277,12 +284,51 @@ test('local: answers never drive rules, input or PASS; media stays local; receip
   const files = await readdir(join(directory, started.run_id, 'local-media'));
   assert.ok(files.some(f => f.endsWith('-start.png')) && files.some(f => f.endsWith('-final.png')));
   const create = h.calls.find(c => c.name === 'playtest_run_create');
-  assert.equal(create.args.metadata.judge, 'local'); assert.equal(create.args.metadata.media, 'retained_locally'); assert.equal(create.args.metadata.judge_calibrated, false);
+  assert.equal(create.args.metadata.judge, 'local'); assert.equal(create.args.metadata.media, 'retained_locally'); assert.equal(create.args.metadata.screenshots, 'local'); assert.equal(create.args.metadata.judge_calibrated, false);
   const sent = JSON.stringify(h.calls.filter(c => c.name === 'playtest_run_update').map(c => c.args));
   assert.equal(sent.includes(png.toString('base64')), false, 'no image bytes in hosted updates');
   const obs = JSON.parse(await readFile(join(directory, started.run_id, '0001-observation.json'), 'utf8'));
   assert.equal(obs.calibrated, false); assert.equal(obs.advisory, true);
   assert.deepEqual(obs.checks_run, Object.keys(h.judged[0].questions));
+});
+
+test('VISL-560: a local-judge run with a hosted connection uploads exactly its selected frames, before terminal', async () => {
+  const h = harness(allYes);
+  const attachment = join(directory, 'attach.log'); await writeFile(attachment, 'local log line');
+  const started = await runPlaytest({ project_id: 'p', scenario: SCENARIO, limits: { max_steps: 3, max_seconds: 5, settle_ms: 0 }, attachments: [{ path: attachment, kind: 'client_log' }] }, h.deps);
+  const done = await completed(started.run_id);
+  assert.equal(done.state, 'completed', done.reason); assert.equal(h.judged.length, 3, 'inference stays local');
+  // Selected frames: start (step 1) and final; never the per-step judged images.
+  assert.deepEqual(h.uploads.map(u => u.filename), ['0001-start.png', '0003-final.png']);
+  assert.ok(h.uploads.every(u => u.kind === 'screenshot' && u.scope.project_id === 'p' && u.scope.run_id === started.run_id && u.scope.captured_at));
+  // Uploads are committed before the terminal update; a finished run would 409.
+  assert.deepEqual(h.order, ['upload:screenshot:0001-start.png', 'upload:screenshot:0003-final.png', 'terminal:completed']);
+  assert.deepEqual(done.evidence_warnings, []);
+  const hostedIds = done.evidence.filter(e => !String(e.id).startsWith('local:')).map(e => e.id);
+  assert.deepEqual(hostedIds, ['e1', 'e2']);
+  // Logs, attachments and receipts stay local.
+  assert.ok(done.evidence.filter(e => e.retained === 'local').length >= 1);
+  assert.ok(done.evidence.filter(e => e.retained === 'local').every(e => e.kind !== 'screenshot'));
+  const create = h.calls.find(c => c.name === 'playtest_run_create');
+  assert.equal(create.args.metadata.screenshots, 'run_evidence');
+  const report = h.calls.findIndex(c => c.name === 'playtest_report_generate');
+  assert.ok(report > h.calls.findIndex(c => c.name === 'playtest_run_update' && c.args.lifecycle && c.args.lifecycle !== 'running'), 'report after terminal, screenshots already committed');
+});
+
+test('VISL-560: a refused screenshot upload (finished run: 409) is not retried and fails the run like hosted runs', async () => {
+  const h = harness(allYes);
+  let attempts = 0;
+  h.deps.hosted.upload = async () => { attempts++; throw new Error('evidence_upload_http_409'); };
+  const started = await runPlaytest({ project_id: 'p', scenario: SCENARIO, limits: { max_steps: 2, max_seconds: 5, settle_ms: 0 }, report: false }, h.deps);
+  const done = await completed(started.run_id);
+  assert.equal(done.state, 'failed'); assert.match(done.reason, /evidence_upload_http_409/);
+  assert.equal(attempts, 1, 'the consumed frame is not re-sent');
+});
+
+test('UEFN_PLAYTEST_LOCAL_MEDIA_ONLY: malformed values refuse before capture or run create', async () => {
+  const h = harness(allYes, { ...LOCAL_ENV, UEFN_PLAYTEST_LOCAL_MEDIA_ONLY: 'maybe' });
+  await assert.rejects(runPlaytest({ project_id: 'p', scenario: SCENARIO, limits: { max_steps: 1, max_seconds: 2, settle_ms: 0 } }, h.deps), /invalid_UEFN_PLAYTEST_LOCAL_MEDIA_ONLY/);
+  assert.equal(h.calls.length, 0);
 });
 
 test('local: runner login/disconnect answers do not stop the run; invalid answers go to review', async () => {
@@ -295,7 +341,7 @@ test('local: runner login/disconnect answers do not stop the run; invalid answer
   done = await completed(started.run_id);
   assert.equal(done.outcome, 'CONTROLLER_REVIEW');
   assert.match(done.reason, /local_answers_invalid:road=incomplete_options/);
-  assert.equal(h.uploads.length, 0);
+  assert.ok(h.uploads.every(u => u.kind === 'screenshot'), 'only selected frames leave the client');
 });
 
 test('local: requested named checks are reported unsupported, not dropped (scenario run)', async () => {
@@ -319,7 +365,7 @@ test('hosted: scenario runs still send an empty checks list (unchanged)', async 
     if (name === 'visual_review') return { status: 'reviewed', model: 'jev-1.14.0', observations: [], answers: Object.fromEntries(Object.entries(args.questions).map(([q, v]) => [q, v.type === 'box' ? { type: 'box', box: null } : { type: 'noul', noul: 0.01 }])) };
     return { status: 'ok' };
   }, upload: async () => ({ revision: ++revision, evidence: { id: 'e' } }) };
-  const started = await runPlaytest({ project_id: 'p', scenario: SCENARIO, checks: ['layout'], limits: { max_steps: 1, max_seconds: 5, settle_ms: 0 }, report: false }, { env: {}, hosted, evidence: { resolve: () => null }, capture: async () => frame() });
+  const started = await runPlaytest({ project_id: 'p', scenario: SCENARIO, checks: ['layout'], limits: { max_steps: 1, max_seconds: 5, settle_ms: 0 }, report: false }, { env: {}, hosted: withProjectScope(hosted), evidence: { resolve: () => null }, capture: async () => frame() });
   await completed(started.run_id);
   const review = calls.find(c => c.name === 'visual_review');
   assert.deepEqual(review.args.checks, []);
@@ -350,8 +396,8 @@ function countingDeps(envVars) {
     if (name === 'playtest_run_update') return { run: { revision: ++revision } };
     if (name === 'visual_review') throw new Error('hosted visual_review must not be called');
     return {};
-  }, upload: async () => { throw new Error('no uploads in local mode'); } };
-  return { counts, deps: { env: { UEFN_PLAYTEST_JUDGE: 'local', ...envVars }, hosted, evidence: { resolve: () => null }, capture: async () => { counts.capture++; return frame(); } } };
+  }, upload: async () => { throw new Error('no uploads in local-only mode'); } };
+  return { counts, deps: { env: { UEFN_PLAYTEST_JUDGE: 'local', UEFN_PLAYTEST_LOCAL_MEDIA_ONLY: '1', ...envVars }, hosted: withProjectScope(hosted), evidence: { resolve: () => null }, capture: async () => { counts.capture++; return frame(); } } };
 }
 const PIN_ARGS = { project_id: 'p', scenario: PIN_SCENARIO, mode: 'observe', limits: { max_steps: 1, max_seconds: 10, settle_ms: 0 }, report: false };
 

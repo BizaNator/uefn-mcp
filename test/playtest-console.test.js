@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID, createHash } from 'node:crypto';
 import { runPlaytest, playtestStatus, stopPlaytest, reviewScene } from '../src/playtest-runner.js';
+import { withProjectScope } from './fixtures/hosted-scope.js';
 import { validateScenario } from '../src/playtest-rules.js';
 import { capturePlaytestFrame, listPlaytestSources } from '../src/playtest-capture.js';
 import {
@@ -66,7 +67,7 @@ function harness(options = {}) {
     },
     upload: async (_scope, value) => { uploads.push(value); return { revision: ++revision, evidence: { id: `evidence-${revision}` } }; },
   };
-  const deps = { env, hosted, consoleActionMap: map, evidence: { resolve: () => null }, ...(v7 ? {} : { consoleBridgeRouteStatus: FUTURE_TRANSPORT }),
+  const deps = { env, hosted: withProjectScope(hosted), consoleActionMap: map, evidence: { resolve: () => null }, ...(v7 ? {} : { consoleBridgeRouteStatus: FUTURE_TRANSPORT }),
     capture: async request => { captures.push(request); return frames(captures.length, request); },
     bridge: async request => {
       if (request.cmd === 'ping') { pings.push(request); return typeof bridgeHealth === 'function' ? bridgeHealth(request) : bridgeHealth; }
@@ -139,12 +140,29 @@ test('bridge v7: reserved ps_remote_play and chiaki are refused before capture o
 
 test('v6 generic window_input / gamepad health, or an unknown bridge version, is not console evidence', async () => {
   for (const [bridgeHealth, version] of [
-    [health({ version: 6, gamepad: { available: true } }), '6'], [health({ version: 8, gamepad: { available: true } }), '8'],
+    [health({ version: 6, gamepad: { available: true } }), '6'], [health({ version: 5, gamepad: { available: true } }), '5'],
     [health({ version: undefined }), 'unknown'], [{ capabilities: { window_input: 1 }, gamepad: { available: true } }, 'unknown'],
   ]) for (const mode of ['observe', 'control']) {
     const h = harness({ v7: true, health: bridgeHealth });
     await assert.rejects(runPlaytest(consoleArgs({ mode, scenario: mode === 'observe' ? undefined : pressScenario() }), h.deps),
       new RegExp(`console_capture_target_unverified: bridge_version_unsupported:${version}`), `${version}:${mode}`);
+    noEffect(h);
+  }
+});
+
+test('bridge >= 7 (e.g. 8): the newest pinned table applies; Xbox observes and control stays refused (capture-only)', async () => {
+  const v8 = () => health({ version: 8 });
+  const control = harness({ v7: true, health: v8() });
+  await assert.rejects(runPlaytest(consoleArgs(), control.deps), /console_control_transport_unverified: route_capture_only:xbox/);
+  noEffect(control);
+  const observe = harness({ v7: true, health: v8(), map: reviewedMap({ routes: { xbox: captureOnly } }) });
+  await runPlaytest(consoleArgs({ mode: 'observe', scenario: undefined, limits: { ...limits, max_steps: 1 } }), observe.deps);
+  const result = await completed(observe.id);
+  assert.equal(result.outcome, 'OBSERVED', result.reason);
+  assert.deepEqual(observe.inputs, []);
+  for (const route of ['ps_remote_play', 'chiaki']) {
+    const h = harness({ v7: true, health: v8() });
+    await assert.rejects(runPlaytest(consoleArgs({ source: `console:${route}`, platform: 'ps', mode: 'observe', scenario: undefined }), h.deps), new RegExp(`console_capture_target_unverified: route_reserved:${route}`));
     noEffect(h);
   }
 });
@@ -281,8 +299,10 @@ test('hypothetical control route: a fixed choice dispatches the reviewed report 
   assert.equal(result.console_route, 'xbox');
   assert.equal(h.inputs.length, 1);
   const [input] = h.inputs;
-  // Exactly the fields the bridge accepts; it derives the console target from the shot.
-  assert.deepEqual(Object.keys(input).sort(), [...CONSOLE_ROUTE_CONTRACT.control_input.request_fields].sort());
+  // Only fields the bridge accepts; it derives the console target from the shot. max_age_ms is
+  // optional since #261 (sent only when an input frame-age limit is configured).
+  assert.deepEqual(Object.keys(input).filter(k => !CONSOLE_ROUTE_CONTRACT.control_input.request_fields.includes(k)), []);
+  assert.deepEqual(Object.keys(input).sort(), ['action', 'cmd', 'shot', 'window']);
   assert.deepEqual(input.action, { type: 'gamepad', state: { buttons: ['a'] }, ms: 120 });
   assert.deepEqual(input.window, { hwnd: '77', pid: 501, process_started: '133000000000000000' });
   assert.equal(h.captures[0].source, 'console:xbox');

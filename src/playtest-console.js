@@ -175,9 +175,17 @@ const verifiedRecord = record => plain(record) && record.status === VERIFIED && 
 // version without a pinned table supports no console route; v6 generic window_input / gamepad
 // health is never console evidence. `deps.consoleBridgeRouteStatus` replaces the pinned table
 // for a future route-specific transport (fixture tests only; no tool argument reaches it).
+// A bridge at or above a pinned version uses the newest pinned table not above it (v7 today); the
+// positive proof stays per frame (assertConsoleFrame: capture_version, backend, capture_only,
+// allow-listed image/package, empty owner chain, not cloaked, non-shared class, exact selector).
+function pinnedRouteTable(version) {
+  if (!Number.isInteger(version)) return undefined;
+  const pinned = Object.keys(CONSOLE_ROUTE_CONTRACT.bridge_route_status).map(Number).filter(v => Number.isInteger(v) && v <= version);
+  return pinned.length ? CONSOLE_ROUTE_CONTRACT.bridge_route_status[String(Math.max(...pinned))] : undefined;
+}
 function bridgeRouteStatus(health, route, deps) {
   const version = health?.version;
-  const table = deps.consoleBridgeRouteStatus ?? (Number.isInteger(version) ? CONSOLE_ROUTE_CONTRACT.bridge_route_status[String(version)] : undefined);
+  const table = deps.consoleBridgeRouteStatus ?? pinnedRouteTable(version);
   if (!plain(table)) throw refusal(`console_capture_target_unverified: bridge_version_unsupported:${Number.isInteger(version) ? version : 'unknown'}`);
   const status = table[route];
   if (!plain(status) || status.capture === 'reserved') throw refusal(`console_capture_target_unverified: route_reserved:${route}`);
