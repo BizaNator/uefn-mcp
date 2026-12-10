@@ -61,6 +61,7 @@ export const COPIED_SKILLS = [
   'uefn-scene-graph-props/SKILL.md',
   'uefn-editor-production-pitfalls/SKILL.md',
   'uefn-ai-generated-heads/SKILL.md',
+  'unreal-uefn-migration/SKILL.md',
   'uefn-vcol-items/SKILL.md',
   'uefn-itemization/SKILL.md',
   'uefn-inventory/SKILL.md',

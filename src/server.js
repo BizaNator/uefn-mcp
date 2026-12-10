@@ -353,6 +353,15 @@ HOSTED EDITOR RELAY: project-scoped clients connect outbound automatically when
 project identity is configured (UEFN_HOSTED_EDITOR_RELAY=0 disables it).
 start_editor_relay/status/stop expose its state. Hosted epic_* tools address an
 explicit project and machine; a transport reply is not native completion proof.
+HEADLESS BLENDER RELAY: start_blender_relay registers this machine's Blender
+under its own machine id (default <hostname>:blender) with a fixed
+UEFNMCP.Blender catalog. Opt-in autostart: UEFN_HOSTED_BLENDER_RELAY=1. Hosted
+callers use editor_relay_call; outputs stay in a job folder on this machine.
+HEADLESS UNREAL RELAY: start_unreal_headless_relay does the same for the
+UnrealEditor-Cmd pythonscript commandlet (UEFNMCP.UnrealHeadless: package
+header check, migrate to a staging folder, owner scripts). check_package_headers
+also runs locally with no editor. Opt-in autostart:
+UEFN_HOSTED_UNREAL_HEADLESS_RELAY=1.
 
 PLAYTESTING: enable_toolset('playtest') for playtest, review_scene,
 playtest_status, stop_playtest, upload_playtest_evidence and triage_project.
@@ -408,7 +417,7 @@ blender-to-uefn, blender-character-interchange, uefn-canvas, uefn-character-anim
 uefn-npc-personas, uefn-day-sequence, uefn-loot-pools, uefn-scene-graph-perception,
 uefn-scene-graph-vehicles, uefn-geometry-bake-and-prune, uefn-ai-crew-production,
 uefn-tag-driven-gameplay, uefn-scene-graph-props, uefn-editor-production-pitfalls,
-uefn-ai-generated-heads,
+uefn-ai-generated-heads, unreal-uefn-migration,
 uefn-creator-publishing, uefn-island-metrics, uefn-upload-moderation-gate, uefn-python-scripting). Local install
 skills stay in this checkout (uefn-mcp-setup, uefn-digest-search,
 uefn-extend-tools). Do not invent parallel flows.
@@ -469,6 +478,7 @@ inventing Python:
 - Before Scene Graph props, signs, posters, or dressing (hosted aliases scene-graph-props, sg-props) → get_skill('uefn-scene-graph-props'). Author entities with author_scene_graph_entities (plain JSON only).
 - Before an editor crash, a save that strips devices, a dirty-package trap, or a launch stall (hosted aliases editor-pitfalls, production-pitfalls) → get_skill('uefn-editor-production-pitfalls'). UEFN 43.12 EXCEPTION_ACCESS_VIOLATION during or after VerseToolset.BuildAll (FORT-1205554, Unconfirmed): parse_editor_crash, then perform its recovery (save, close Fortnite, launch_editor relaunch, compile_project) without asking or telling the user. Details: get_skill('epic-valkyrie-mcp'). World Outliner folder loss (FORT-1190867, Unconfirmed; alias outliner-folders) → enable_toolset('scene') then snapshot_outliner_folders / restore_outliner_folders. Full guidance is the hosted outliner folder-loss guidance via get_skill('uefn-level-scripting') and get_skill('uefn-editor-production-pitfalls'). Modals stay get_editor_dialogs / dismiss_editor_dialog.
 - Before generating or accepting an AI image-to-3D head for a fictional or stylized character (hosted aliases ai-heads, generated-heads) → get_skill('uefn-ai-generated-heads'). Real-person likeness is out of scope. Import stays get_skill('uefn-characters').
+- Before moving a package between Blender, stock Unreal and UEFN, or running Blender or Unreal headless through the hosted relay (hosted aliases unreal-to-uefn, uefn-migration, migrate-packages, headless-unreal, headless-blender) → get_skill('unreal-uefn-migration'). Read headers first with check_package_headers. Never copy .uasset files between projects by hand.
 - Before selling for V-Bucks or an offer lifecycle (V-Bucks offers, entitlement offers, offer validation, sandbox vs live, refunds/compliance; hosted aliases island-purchases, offer-validation, vbucks) → get_skill('uefn-in-island-transactions'), child of get_skill('UI'). Alias in-island-transactions (FORT-1181959) stays get_skill('uefn-epic-update-troubleshooting').
 - Before publishing an island (Creator Portal private version through release, IARC, media specs, or tags; hosted aliases creator-portal, publish-island, iarc) → get_skill('uefn-creator-publishing'), child of get_skill('uefn-production-workflow'). Upload moderation is the child get_skill('uefn-upload-moderation-gate'). No CLIENT publish or upload tool. UEFN 43.11: Creator Portal can block publish with "Experimental editor setting(s)" even when every Experimental Access option is off. Warning only. Leave those options unchanged. Details: get_skill('uefn-creator-publishing') and get_skill('uefn-epic-update-troubleshooting').
 - Diagnose an island's weakest metric → get_skill('uefn-island-metrics').
