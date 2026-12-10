@@ -681,7 +681,10 @@ def _do_ping(req):
                             # absent means no frame-age check (owner ruling, off by default).
                             "input_max_age_optional": True,
                             # Largest accepted explicit max_age_ms (a type bound, not a policy cap).
-                            "input_max_age_ms": INPUT_MAX_AGE_LIMIT_MS}}
+                            "input_max_age_ms": INPUT_MAX_AGE_LIMIT_MS,
+                            # hold/ptt ms accepted (type bound: the runner's 1800 s run ceiling;
+                            # no policy cap). input_cancel interrupts a hold and releases the key.
+                            "hold_max_ms": HOLD_MS_TYPE_BOUND, "input_cancel": True, "input_status": True}}
     probe_gamepad = req.get("probe_gamepad") is True
     if not _WIN:
         out.update(usable=False, problem="the bridge only runs on Windows", screen=None)
@@ -1044,6 +1047,18 @@ def _do_window_screenshot(req):
             "dialogs": _other_windows(windows, identity), "base64": base64.b64encode(data).decode("ascii")}
 
 
+HOLD_MS_TYPE_BOUND = 1800000
+# input_cancel {input_id} is lock-free and marks that id cancelled; a window_input carrying the
+# same input_id checks it before dispatch and on every hold tick. Ids are caller-chosen per action,
+# so a late cancel can never reach a different action. Bounded FIFO.
+_INPUT_CANCELLED = []
+_INPUT_CANCEL_LOCK = threading.Lock()
+_CURRENT_INPUT_ID = [None]
+# input_status {input_id} (lock-free): "held" only after the guarded press of that input succeeded
+# on the verified window, until its release. A voice line starts playback only on held.
+_INPUT_HELD = {}
+
+
 # Type bound only (signed 32-bit ms); the age check itself is opt-in per request.
 INPUT_MAX_AGE_LIMIT_MS = 2**31 - 1
 
@@ -1082,22 +1097,60 @@ def _guard_input_window(identity):
         raise ValueError("window_focus_changed")
 
 
+def _input_id(value):
+    if value is None:
+        return None
+    if not isinstance(value, str) or not 1 <= len(value) <= 64 or not all(ch.isalnum() or ch in "-_" for ch in value):
+        raise ValueError("invalid_input_id")
+    return value
+
+
+def _cancel_input(input_id):
+    with _INPUT_CANCEL_LOCK:
+        if input_id not in _INPUT_CANCELLED:
+            _INPUT_CANCELLED.append(input_id)
+            del _INPUT_CANCELLED[:-32]
+
+
+def _require_not_cancelled():
+    current = _CURRENT_INPUT_ID[0]
+    if current is not None:
+        with _INPUT_CANCEL_LOCK:
+            if current in _INPUT_CANCELLED:
+                raise ValueError("input_cancelled")
+
+
 def _hold_input(press, release, duration, guard, require_fresh):
     guard()
     if _input_modifiers_down():
         raise ValueError("external_modifier_held")
     require_fresh()
+    _require_not_cancelled()
+    current = _CURRENT_INPUT_ID[0]
     try:
         press()
+        if current is not None:
+            # Positive confirmation: the press happened and the verified window still holds
+            # identity and foreground right after it.
+            guard()
+            with _INPUT_CANCEL_LOCK:
+                _INPUT_HELD.clear()
+                _INPUT_HELD[current] = "held"
         deadline = time.monotonic() + duration
         while True:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 break
             time.sleep(min(0.05, remaining))
+            _require_not_cancelled()
             guard()
     finally:
-        release()
+        try:
+            release()
+        finally:
+            if current is not None:
+                with _INPUT_CANCEL_LOCK:
+                    _INPUT_HELD[current] = "released"
 
 
 def _gamepad_adapter():
@@ -1210,8 +1263,16 @@ def _do_window_input(req):
     hit-testing are checked immediately before dispatch. Windows does not offer
     an atomic foreground+SendInput primitive; guards are repeated between events.
     """
-    if set(req) - {"cmd", "shot", "window", "action", "max_age_ms"}:
+    if set(req) - {"cmd", "shot", "window", "action", "max_age_ms", "input_id"}:
         raise ValueError("invalid_window_input")
+    _CURRENT_INPUT_ID[0] = _input_id(req.get("input_id"))
+    try:
+        return _do_window_input_inner(req)
+    finally:
+        _CURRENT_INPUT_ID[0] = None
+
+
+def _do_window_input_inner(req):
     selector = _selector(req.get("window"))
     if set(selector) != {"hwnd", "pid", "process_started"}:
         raise ValueError("window_input_requires_full_identity")
@@ -1251,7 +1312,9 @@ def _do_window_input(req):
         x, y, width, height = identity["rect"]
         if not x <= pos[0] < x + width or not y <= pos[1] < y + height:
             raise ValueError("input_outside_window")
-    if kind in ("hold", "ptt", "mouse_hold", "gamepad") and not _integer(action["ms"], 1, 2000):
+    if kind in ("hold", "ptt") and not _integer(action["ms"], 1, HOLD_MS_TYPE_BOUND):
+        raise ValueError("invalid_hold_duration")
+    if kind in ("mouse_hold", "gamepad") and not _integer(action["ms"], 1, 2000):
         raise ValueError("invalid_hold_duration")
     if kind == "mouse_hold":
         if not isinstance(action["button"], str) or action["button"] not in BUTTONS:
@@ -1463,6 +1526,31 @@ _LOCK = threading.Lock()  # one mouse, one keyboard: never interleave two reques
 
 def _run_one(req):
     cmd = req.get("cmd") or req.get("command")
+    if cmd == "input_status":
+        try:
+            if set(req) - {"cmd", "command", "input_id"}:
+                raise ValueError("invalid_input_status")
+            input_id = _input_id(req.get("input_id"))
+            if input_id is None:
+                raise ValueError("invalid_input_status")
+        except ValueError as exc:
+            return {"ok": False, "error": str(exc)}
+        with _INPUT_CANCEL_LOCK:
+            state = _INPUT_HELD.get(input_id, "pending")
+        return {"ok": True, "input_id": input_id, "state": state}
+    if cmd == "input_cancel":
+        # Lock-free on purpose: a running hold owns _LOCK. Releasing is done by the hold itself
+        # (its finally sends key-up) at the next 50 ms tick.
+        try:
+            if set(req) - {"cmd", "command", "input_id"}:
+                raise ValueError("invalid_input_cancel")
+            input_id = _input_id(req.get("input_id"))
+            if input_id is None:
+                raise ValueError("invalid_input_cancel")
+        except ValueError as exc:
+            return {"ok": False, "error": str(exc)}
+        _cancel_input(input_id)
+        return {"ok": True, "cancel_requested": True, "input_id": input_id}
     fn = _DISPATCH.get(cmd)
     if fn is None:
         return {"ok": False, "error": "unknown cmd: %r (have: %s)" % (cmd, ", ".join(sorted(_DISPATCH)))}
