@@ -36,6 +36,45 @@ export function unwrapHostedResult(result) {
   return data?.result ?? data;
 }
 
+async function evidenceAdmissionDiagnostic(response) {
+  const unknown = { message: 'Hosted evidence admission limit unavailable.' };
+  const contentType = response.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
+  if (contentType !== 'application/json' || !response.body) {
+    void response.body?.cancel().catch(() => {});
+    return unknown;
+  }
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let bytes = 0;
+  let json = '';
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      bytes += value.byteLength;
+      if (bytes > 4096) {
+        void reader.cancel().catch(() => {});
+        return unknown;
+      }
+      json += decoder.decode(value, { stream: true });
+    }
+    const { error } = JSON.parse(json + decoder.decode());
+    if (error?.code !== 'payload_too_large') return unknown;
+    const limit = Number.isSafeInteger(error.limit) && error.limit > 0 ? error.limit : undefined;
+    const count = error.reason === 'run_evidence_count_limit' ||
+      (error.reason === undefined && error.message === 'Run evidence limit reached.');
+    const byteLimit = error.reason === 'run_evidence_byte_limit';
+    if (!count && !byteLimit) return unknown;
+    const reason = count ? 'run_evidence_count_limit' : 'run_evidence_byte_limit';
+    const units = count ? 'items per run' : 'bytes per run';
+    const title = count ? 'Run evidence limit reached' : 'Run evidence byte budget reached';
+    const message = limit === undefined ? title + '.' : title + ' (' + limit + ' ' + units + ').';
+    return { message, reason, code: 'payload_too_large', ...(limit === undefined ? {} : { limit }) };
+  } catch { /* A broken diagnostic body leaves the original status authoritative. */ }
+  finally { reader.releaseLock(); }
+  return unknown;
+}
+
 export class PlaytestHostedClient {
   #token;
   #caller;
@@ -119,6 +158,10 @@ export class PlaytestHostedClient {
     const res = await this.fetch(url, { method: 'POST', redirect: 'error', signal: signal ? AbortSignal.any([timeout, signal]) : timeout,
       headers: { Authorization: `Bearer ${this.#token}`, 'Content-Type': contentType,
         ...(video ? { 'Content-Length': String(bytes.length) } : {}) }, body: bytes });
+    if (res.status === 413) {
+      const { message, ...receipt } = await evidenceAdmissionDiagnostic(res);
+      throw Object.assign(new Error('evidence_upload_http_413: ' + message), { status: 413, ...receipt });
+    }
     if (!res.ok) throw new Error(`evidence_upload_http_${res.status}`);
     const data = await res.json();
     if (data?.error) throw new Error('evidence_upload_failed');
