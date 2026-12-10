@@ -312,10 +312,63 @@ All of these still apply:
   - `input_ms`: bridge dispatch.
 
 An unavailable or mismatched route, an invalid choice, a judge timeout or a
-changed frame stops before input. Transport is the existing pinned
-OpenAI-compatible route (e.g. qwen3.8-27b on a direct vLLM engine). A
-TypeSafe-format `/v1/systemone` decision-model transport (decider-4b) is a
-separate later proposal.
+changed frame stops before input.
+
+#### Local judge transports (`UEFN_PLAYTEST_LOCAL_JUDGE_TRANSPORT`)
+
+- `openai` (default): `POST {url}/chat/completions` on a pinned direct
+  engine (e.g. qwen3.8-27b on vLLM). The supplemental `GET {url}/models`
+  check expects the OpenAI listing `{data:[{id, owned_by}]}`.
+- `systemone`: `POST {url}/systemone` in TypeSafe System One format (e.g.
+  Mapika decider-4b v3, FP8). The body is
+  `{model, state:{frame:<ref>}, questions, assets:{<ref>:{type:"image",format:"png",data_base64}}, independent:false}`
+  (joint mode). Only `noul`, `choice` and `score` are sent. The server has
+  no `box` support (it answers 422), so a benchmark scenario that needs a
+  box question or a point action is refused before run creation, with no
+  stripping; a direct `review` with a box question is refused too. Answers
+  are mapped into the existing shapes (`noul` to `p_yes`; `choice` and
+  `score` probabilities, with score keys `"0".."n-1"`) and pass the same
+  strict validation. The supplemental listing check accepts the decider's
+  `GET {url}/models` shape, `{models:[{name, description, release_date}]}`,
+  and requires the configured model name in it. Routers are still refused:
+  `x-sb-*` headers, `routes_offbox`/`offbox_tiers` fields, or
+  `provider-chain`/`alias` owners. Every response must name the configured
+  model id (provenance).
+
+The same operator pin applies to both: the judge URL must exactly match
+`UEFN_PLAYTEST_LOCAL_JUDGE_PINNED_URL`. Advisory and hosted runs are
+unchanged.
+
+#### Reserved image timing (run start, before run creation)
+
+- For `openai`/vLLM, read `{origin}/metrics` on the pinned origin
+  (`vllm:num_requests_running` and `vllm:num_requests_waiting` for the
+  pinned model). Refuse with `bench_engine_busy` if waiting > 0 or
+  running >= 2. Missing or unreadable metrics refuse with
+  `bench_engine_metrics_unavailable`, unless
+  `UEFN_PLAYTEST_BENCH_ALLOW_NO_METRICS=1`. This check is not applicable to
+  `systemone`.
+- Capture one fresh frame and time one image judgment of it. Refuse with
+  `bench_image_budget_exceeded` if it takes longer than
+  `UEFN_PLAYTEST_BENCH_IMAGE_BUDGET_MS` (default 2000).
+- The record (`image_ms`, `probe_ms`, `model_request_ms`, `budget_ms`,
+  `metrics`, `transport`) goes in run metadata as `bench_reserved`.
+
+#### Agreement gate (on by default; `UEFN_PLAYTEST_BENCH_AGREEMENT=0` is for tests only)
+
+- Before every input (`hold`/`key`; not `stop` or `wait`), a second fresh
+  frame of the same window is captured and judged. It must have a
+  distinct shot id and the same PID/HWND/process start and geometry.
+- Both judgments must select the same rule, each within 3000 ms.
+- Otherwise the run stops before input as CONTROLLER_REVIEW, with reason
+  `bench_disagreement`, `bench_judge_slow`, `bench_frame_not_distinct`,
+  `bench_frame_window_changed` or `bench_second_<reason>`. A login or
+  disconnect seen in the second frame stops as NOT_WITNESSED.
+- The press is guarded against the second frame, and the existing
+  exact-frame recapture rule still applies to it.
+- Both judgments are recorded (shot, sha256, `model_decision_ms`,
+  `probe_ms`, `model_request_ms`, chosen rule index) in
+  `step_timings[].agreement` and on the input event.
 
 ## Check packs, references and sampled frames
 
