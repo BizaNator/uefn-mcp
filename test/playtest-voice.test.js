@@ -14,6 +14,7 @@ import { EventEmitter } from 'node:events';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { PassThrough } from 'node:stream';
+import { withProjectScope } from './fixtures/hosted-scope.js';
 
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAARgAAAEYAQAAAACv9dQhAAAATklEQVR42u3ZoQ3AMAADwU8X6f47RkpJigqKI52pD5l6rH5zxTAMwzAMwzBMVWtnfpr7rWzIMAzDMAzDMAzDMMzpZvgQGYZhGIZhGKaqB4heFTaRz7VhAAAAAElFTkSuQmCC', 'base64');
 let directory, previous;
@@ -94,7 +95,7 @@ function harness({ bridge, audio, env = { UEFN_PLAYTEST_PTT_KEY: 'y' }, clipMs =
   const wavPath = join(directory, `line-${randomUUID()}.wav`);
   const ready = writeFile(wavPath, encodePcm16Wav({ sampleRate: 16000, channels: 1, samples: new Int16Array(Math.round(16 * clipMs)) }));
   const playClip = async (args, deps) => { await ready; return playClipToVirtualMic({ ...args, source: wavPath }, { ...deps, audio, workspace: directory }); };
-  return { id, calls, deps: { env, hosted, evidence: { resolve: () => null }, capture: async () => frame(), bridge, playClip } };
+  return { id, calls, deps: { env, hosted: withProjectScope(hosted), evidence: { resolve: () => null }, capture: async () => frame(), bridge, playClip } };
 }
 async function done(run_id) {
   for (let i = 0; i < 1000; i++) { const s = await playtestStatus({ run_id }); if (s.state !== 'running') return s; await new Promise(r => setTimeout(r, 5)); }
