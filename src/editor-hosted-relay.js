@@ -10,12 +10,14 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { currentCaller } from './request-context.js';
 import { currentProjectIdentity, detectProjectIdentity } from './project-identity.js';
 import { PlaytestHostedClient, redactEvidence } from './playtest-hosted.js';
+import { editorRelayHints } from './editor-relay-hints.js';
 import { discoverEditorCapabilities, withEditorCapabilityLock } from './editor-capabilities.js';
 import { EpicMcpClient } from './epic-mcp-client.js';
 import { UnrealMcpClient } from './unreal-mcp-client.js';
 import { editorIdentity, assertFreshEditor, bindEditorProject, islandFromEditorLogs, validateLiveNativeTool } from './editor-execution-guard.js';
 import { nativeInputSchema, schemaSha256 } from './epic-native-tools.js';
 import { capturePlaytestFrame } from './playtest-capture.js';
+import { rememberStagedEditorFrame, selectStagedEditorFrame } from './editor-frame-history.js';
 import {
   assertBoundCapture, assertClientToolSupported, boundPreflightPath, clientToolsForEngine,
   editorBindingFrom, projectCaptureWindow, refusal,
@@ -30,7 +32,14 @@ const key = (set, tool) => `${set}\0${tool}`;
 const summary = r => r ? { state: r.state, project_id: r.scope.project_id, org_id: r.scope.org_id, machine_id: r.machine_id, engine: r.engine, catalog_sha256: r.catalog_sha256, tools: r.catalog.length, completed: r.completed, active_call: r.activeCall || null, error: r.error, stop_requested: r.stop } : { state: 'stopped' };
 
 export function editorRelayStatus() { if (active && active.owner !== owner()) throw new Error('relay_caller_mismatch'); return summary(active); }
-export function stopEditorRelay() { if (active && active.owner !== owner()) throw new Error('relay_caller_mismatch'); if (active) active.stop = true; return summary(active); }
+export function stopEditorRelay() {
+  if (active && active.owner !== owner()) throw new Error('relay_caller_mismatch');
+  if (active) {
+    active.stop = true;
+    active.hints?.close();
+  }
+  return summary(active);
+}
 
 export function relayCatalog(discovery) {
   if (!discovery?.ok || discovery.catalog?.truncated) throw new Error('complete_live_editor_catalog_required');
@@ -69,17 +78,31 @@ export async function startEditorRelay(args = {}, deps = {}) {
     const registered = await hosted.call('editor_relay_register', { ...scope, machine_id, session_nonce, catalog });
     const r = { scope, hosted, client, identity, engine, catalog, machine_id, session_nonce, catalog_sha256: registered.catalog_sha256, owner: owner(), state: 'running', completed: 0, stop: false, allowed: new Set(catalog.map(t => key(t.toolset,t.tool))) };
     active = r;
-    r.task = runRelay(r, deps).catch(error => { r.state = 'failed'; r.error = redactEvidence(error.message); });
+    r.task = runRelay(r, deps).catch(error => { r.state = 'failed'; r.error = redactEvidence(error.message); })
+      .finally(() => r.hints?.close());
     return summary(r);
   } finally { starting = false; }
 }
 
 async function runRelay(r, deps) {
   const scope = { ...r.scope, machine_id: r.machine_id, session_nonce: r.session_nonce };
+  const claimed = new Set();
+  if (typeof r.hosted.openEditorRelayNotifications === 'function') {
+    r.hints = editorRelayHints(() => r.hosted.openEditorRelayNotifications(scope));
+    r.hints.start();
+  }
   while (!r.stop) {
+    r.hints?.beforePoll();
     const polled = await r.hosted.call('editor_relay_poll', scope);
     const command = polled.command;
-    if (!command) { await (deps.pause || pause)(1500); continue; }
+    if (!command) {
+      if (r.hints) await r.hints.waitForPoll(1500);
+      else if (!r.stop) await (deps.pause || pause)(1500);
+      continue;
+    }
+    if (typeof command.call_id !== 'string' || !command.call_id) throw new Error('invalid_editor_relay_claim');
+    if (claimed.has(command.call_id)) throw new Error('duplicate_editor_relay_claim');
+    claimed.add(command.call_id);
     r.activeCall = command.call_id;
     let status = 'error', result, heartbeat, dispatched = false;
     try {
@@ -103,6 +126,9 @@ async function runRelay(r, deps) {
           assertBoundCapture(frame, binding, 'uefn');
           callDeps.boundWindow = projectCaptureWindow(frame.out.window);
           parsed.source = 'uefn';
+          if (command.tool === 'run_playtest') {
+            callDeps.rememberEditorFrame = entry => rememberStagedEditorFrame(r, callDeps.boundWindow, entry);
+          }
         }
         if (command.tool === 'project_preflight' || command.tool === 'triage_project') parsed.projectPath = boundPreflightPath(parsed.projectPath, binding);
         if (r.stop) throw new Error('connector_stopped_before_dispatch');
@@ -165,4 +191,32 @@ export async function autoStartEditorRelay({ env = process.env, identity = curre
       await wait(delayMs);
     }
   }
+}
+
+export async function linkEditorFrame(args) {
+  if (currentCaller()) throw new Error('editor_frame_link_requires_local_stdio');
+  if (args.consent !== true) throw new Error('editor_frame_link_requires_explicit_consent');
+  const relay = active;
+  if (!relay || relay.owner !== owner() || relay.engine !== 'uefn' || relay.stop || relay.state !== 'running') {
+    throw new Error('editor_frame_link_requires_active_uefn_relay');
+  }
+  const { captured_at, ...selection } = selectStagedEditorFrame(relay, args);
+  await withEditorCapabilityLock(relay.client.url, () => assertFreshEditor(relay.client, relay.identity));
+  if (active !== relay || relay.stop || relay.state !== 'running') throw new Error('editor_frame_relay_changed');
+  const { scope, machine_id, session_nonce } = relay;
+  // An unconfirmed request may have committed. The operator can read the
+  // private history to reconcile it. Do not forward a raw session error.
+  const result = await relay.hosted.call('editor_relay_frame_link', { ...scope, ...selection, machine_id, session_nonce, consent: true })
+    .catch(() => { throw new Error('editor_frame_link_unconfirmed_check_hosted_frame_list'); });
+  const frame = result.frame;
+  const selected = {
+    ...scope, machine_id, run_id: selection.run_id, evidence_id: selection.evidence_id,
+    sha256: selection.sha256, captured_at, source: 'connector-attested-playtest-evidence',
+  };
+  if (!frame || Object.entries(selected).some(([field, value]) => frame[field] !== value)) throw new Error('editor_frame_link_receipt_mismatch');
+  const query = new URLSearchParams({ ...scope, run_id: selection.run_id });
+  return {
+    frame: { ...selected, evidence_path: '/portal/playtests/evidence/' + encodeURIComponent(selection.evidence_id) + '?' + query },
+    replayed: result.replayed === true,
+  };
 }

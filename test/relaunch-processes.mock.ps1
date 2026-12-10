@@ -7,7 +7,7 @@ if ($errors.Count) { throw ($errors | Out-String) }
 if (-not (Test-Path -LiteralPath $CandidatePath)) { throw 'Lifecycle helper missing' }
 . $CandidatePath
 function Check($Condition,$Message) { if (-not $Condition) { throw $Message } }
-# Real census logic against fake processes (EROS 2026-11-17: a process exiting mid-census).
+# Real census logic against fake processes (dev machine run 2026-11-17: a process exiting mid-census).
 $script:RealInventory=${function:Get-LifecycleInventory}
 function New-FakeProcess($Id,$Name,[bool]$ExitsOnRefresh,[bool]$Gone) {
   $p=[pscustomobject]@{Id=$Id;ProcessName=$Name;SessionId=4;StartTime=[datetime]'2026-11-17T00:00:00Z';HasExited=$false;ExitsOnRefresh=$ExitsOnRefresh;Gone=$Gone}
@@ -136,7 +136,7 @@ try {
   Reset-Case; $script:Dirty=@('/Game/Unsaved'); $r=Run-NoApproval; Check (-not $r.ok -and $script:CloseCalls -eq 0) 'dirty editor closed without force'; $count++
   Reset-Case; $script:Dirty=@('/Game/Unsaved'); $script:Listener=$false; $script:RelayReady=$true; $r=Run-NoApproval 'close' -Force; Check ($r.ok -and $r.closed -and $script:RelayCalls -eq 0) 'force did not close a dirty, relay-less editor'; $count++
   Reset-Case; $script:CloseExit=$false; $script:StopCalls=0; $r=Run-NoApproval 'close' -Force; Check ($script:StopCalls -eq 1 -and $r.forceKilled) "force did not kill a hung editor: $($r|ConvertTo-Json -Compress)"; $count++
-  # BMON-1293 EROS run: launch lost custody (editor on Home, empty command line); close must recover with force.
+  # BMON-1293 dev machine run: launch lost custody (editor on Home, empty command line); close must recover with force.
   $lost=@{pid=66;startTimeUtcTicks='666';exe=$editor;sessionId=4;commandLine=('"'+$editor+'"');name='UnrealEditorFortnite-Win64-Shipping'}
   $crash=@{pid=67;startTimeUtcTicks='667';exe='C:\x\CrashReportClientEditor.exe';sessionId=4;commandLine='"C:\x\CrashReportClientEditor.exe"';name='CrashReportClientEditor'}
   Reset-Case; $script:Processes=@($lost); $r=Run-NoApproval 'close'; Check (-not $r.ok -and $script:CloseCalls -eq 0 -and $r.error -match 'force=true' -and @($r.census).Count -eq 1) "lost-custody close without force was not refused with a hint: $($r|ConvertTo-Json -Compress -Depth 5)"; $count++
@@ -153,7 +153,7 @@ try {
   Reset-Case; $script:Processes=@($lost); $r=Run-NoApproval 'relaunch' -Force; Check ($r.ok -and $r.closed -and $r.launched -and $r.adopted -and $r.pid -eq 88 -and $script:StartCalls -eq 1) "force relaunch did not recover a lost editor: $($r|ConvertTo-Json -Compress -Depth 5)"; $count++
   Reset-Case; $script:Processes=@(); $script:StartMode='noproject'; $r=Run-NoApproval 'launch'; Check (-not $r.ok -and $r.uncertain -and $r.error -match 'without the project' -and $r.startedPid -eq 88 -and @($r.census).Count -eq 1) "editor started without the project was not diagnosed: $($r|ConvertTo-Json -Compress -Depth 5)"; $count++
   Reset-Case; $script:Processes=@(); $script:StartMode='handoff'; $r=Run-NoApproval 'launch'; Check (-not $r.ok -and $r.uncertain -and $r.error -match 'handoff' -and $r.census[0].pid -eq 91) "launcher handoff was not diagnosed: $($r|ConvertTo-Json -Compress -Depth 5)"; $count++
-  # EROS 2026-11-17: every UEFN launch starts CrashReportClientEditor -MONITOR=<editor pid>; it is a companion.
+  # Dev machine run 2026-11-17: every UEFN launch starts CrashReportClientEditor -MONITOR=<editor pid>; it is a companion.
   $editorOk=@{pid=77;startTimeUtcTicks='777';exe=$editor;sessionId=4;commandLine=('"'+$editor+'" "'+$project+'"');name='UnrealEditorFortnite-Win64-Shipping'}
   $companion=@{pid=78;startTimeUtcTicks='778';exe='C:\x\CrashReportClientEditor.exe';sessionId=4;commandLine='"C:\x\CrashReportClientEditor.exe" -MONITOR=77 -MONITORPIPE=x -RespawnedInstance';name='CrashReportClientEditor'}
   $loneCrc=@{pid=79;startTimeUtcTicks='779';exe='C:\x\CrashReportClientEditor.exe';sessionId=4;commandLine='"C:\x\CrashReportClientEditor.exe"';name='CrashReportClientEditor'}
