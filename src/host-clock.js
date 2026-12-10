@@ -8,7 +8,7 @@
 // their readings are on one clock. Two readings compare when host_id matches and the
 // monotonic_zero_utc values agree within CLOCK_ZERO_TOLERANCE_MS (a reboot moves it by far more).
 import { randomBytes } from 'node:crypto';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile, link, rename, rm } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
@@ -20,18 +20,53 @@ export function hostIdFile(env = process.env, home = homedir()) {
   return join(root, 'host-id');
 }
 
+const HOST_ID_RE = /^[a-f0-9]{32}$/;
+const readHostId = async file => String(await readFile(file, 'utf8').catch(() => '')).trim();
+let processHostId = null;
+
+/**
+ * Single-winner initialization: the candidate id is written to a private temp file, then linked to
+ * host-id, which fails with EEXIST when another writer won; every caller then returns the persisted
+ * value. A link publishes the complete file at once, so a reader never sees a partial id.
+ */
 export async function hostId({ env = process.env, home = homedir() } = {}) {
   const file = hostIdFile(env, home);
-  let id = String(await readFile(file, 'utf8').catch(() => '')).trim();
-  if (!/^[a-f0-9]{32}$/.test(id)) {
-    id = randomBytes(16).toString('hex');
-    // Under the node test runner, only an explicit UEFN_RECORDER_DIR is written (no files in the
-    // developer's real profile); the id is then per-process.
-    if (env.NODE_TEST_CONTEXT && !env.UEFN_RECORDER_DIR) return id;
-    await mkdir(join(file, '..'), { recursive: true });
-    await writeFile(file, `${id}\n`, 'utf8');
+  const existing = await readHostId(file);
+  if (HOST_ID_RE.test(existing)) return existing;
+  // Under the node test runner, only an explicit UEFN_RECORDER_DIR is written (no files in the
+  // developer's real profile); the id is then one per process.
+  if (env.NODE_TEST_CONTEXT && !env.UEFN_RECORDER_DIR) return (processHostId ||= randomBytes(16).toString('hex'));
+  const dir = join(file, '..');
+  await mkdir(dir, { recursive: true });
+  const candidate = randomBytes(16).toString('hex');
+  const temp = join(dir, `host-id.${randomBytes(8).toString('hex')}.tmp`);
+  await writeFile(temp, `${candidate}\n`, { encoding: 'utf8', flag: 'wx' });
+  try {
+    try {
+      await link(temp, file);
+    } catch (error) {
+      if (error?.code === 'EEXIST') {
+        const winner = await readHostId(file);
+        if (HOST_ID_RE.test(winner)) return winner;
+        // An existing but malformed file (not a race): replace it atomically, then read back.
+        await rename(temp, file);
+      } else if (['EPERM', 'ENOTSUP', 'EXDEV', 'ENOSYS'].includes(error?.code)) {
+        // No hard links on this volume: exclusive create (writers race on 'wx'; the loser reads back).
+        await writeFile(file, `${candidate}\n`, { encoding: 'utf8', flag: 'wx' }).catch(e => { if (e?.code !== 'EEXIST') throw e; });
+        for (let attempt = 0; attempt < 50; attempt++) {
+          const value = await readHostId(file);
+          if (HOST_ID_RE.test(value)) return value;
+          await new Promise(resolve => setTimeout(resolve, 10));
+        }
+        throw new Error('host_id_unreadable');
+      } else throw error;
+    }
+    const persisted = await readHostId(file);
+    if (!HOST_ID_RE.test(persisted)) throw new Error('host_id_unreadable');
+    return persisted;
+  } finally {
+    await rm(temp, { force: true });
   }
-  return id;
 }
 
 /** {host_id, monotonic:'hrtime_ns', monotonic_zero_utc, clock_id}; the first three match the recorder's `clock`. */
