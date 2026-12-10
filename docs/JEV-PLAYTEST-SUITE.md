@@ -355,19 +355,47 @@ rule below.
 
 The runner's input frame-age limit defaults to 3000 ms, which is unchanged
 when the variable is unset. `UEFN_PLAYTEST_INPUT_MAX_AGE_MS` (an integer,
-1000-60000) replaces it everywhere the runner uses it:
+1000-60000) sets how old the judged frame may be. An invalid value is
+refused before capture or run creation. The option applies to every
+control run, hosted or benchmark.
 
-- the freshness check on the judged frame;
-- the single exact-frame recapture rule: a judged frame older than the
-  limit gets one recapture, and changed pixels or identity stop before
-  input;
-- the `max_age_ms` sent with the bridge `window_input` call.
+**Bridge cap.** The bridge `window_input` call receives
+`max_age_ms = min(configured, bridge cap)`.
 
-For example, with 15000 a judgment that took 5 s presses on the judged
-frame with no recapture. Identity mismatches are still refused, in the
-runner's recapture check and in the bridge's window check. An invalid
-value is refused before capture or run creation. The option applies to
-every control run, hosted or benchmark.
+- The bridge cap is the `capabilities.input_max_age_ms` advertised in the
+  bridge `ping` (60000 for bridges from this change onward). Bridges that
+  advertise nothing get 3000. That includes the deployed Dec 1 bridge in
+  the UEFN project's `Content/Python`, which accepts only 1..3000.
+- The bridge itself now accepts `max_age_ms` up to 60000, in
+  `window_input` and the gamepad worker.
+
+**Which frame is pressed:**
+- A judged frame younger than the bridge cap is pressed directly.
+- A judged frame older than the bridge cap but younger than the configured
+  limit gets ONE fresh capture of the same window right before the press.
+  That capture must have the same HWND/PID/process start and geometry; the
+  bridge also re-checks the exe and the foreground root. The press uses
+  the fresh shot. Pixel changes are allowed here (owner ruling): the
+  decision is valid within the configured age.
+- A judged frame older than the configured limit falls under the existing
+  exact-frame recapture rule, which refuses if pixels or identity changed.
+
+**Records.** `step_timings` and the input event's `frame_ages` record
+`judged_frame_age_ms`, `press_frame_age_ms`, `bridge_max_age_ms`, and
+`press_refresh` when a fresh capture was taken.
+
+#### Window pin (`window` argument)
+
+The optional playtest argument `window: {hwnd, pid, process_started}` names
+the instance from the operator's yield. It is control mode only and is
+refused on the editor relay.
+
+- The first control capture, taken before run creation, must match it
+  exactly; otherwise the run is refused with `window_pin_mismatch` and no
+  run is created.
+- Every later capture, including press refreshes, must keep matching it.
+  A mismatch stops the run before input.
+- A malformed pin is refused with `invalid_window_pin`.
 
 ### Hosted-to-local judge fallback (owner-approved)
 

@@ -74,6 +74,31 @@ class ScopedInput(unittest.TestCase):
                 out = self.call({'type': 'key', 'key': 'w'})
                 self.assertFalse(out['ok'], out); self.assertEqual(self.events, [])
 
+    def test_window_input_accepts_configured_age_up_to_60000(self):
+        # BMON-1646 regression: the runner may send UEFN_PLAYTEST_INPUT_MAX_AGE_MS (e.g. 15000).
+        self.clock = 14.0  # the shot is 4 s old: refused at the default 3000, accepted at 15000
+        out = self.call({'type': 'key', 'key': 'w'}, max_age_ms=15000)
+        self.assertTrue(out['ok'], out)
+        self.assertEqual([e[0] for e in self.events], ['key', 'key'])
+        self.assertEqual(bridge.INPUT_MAX_AGE_CAP_MS, 60000)
+        with patch.object(bridge, '_WIN', False):
+            self.assertEqual(bridge._do_ping({})['capabilities']['input_max_age_ms'], 60000)
+
+    def test_window_input_age_bounds_and_identity_still_enforced_at_15000(self):
+        for age in (0, 60001, 1.5, '15000'):
+            with self.subTest(age=age):
+                bridge._SCOPED_SHOT_INPUT['fixture'] = dict(captured_monotonic=10.0, width=400, height=300, target='fortnite')
+                out = self.call({'type': 'key', 'key': 'w'}, max_age_ms=age)
+                self.assertFalse(out['ok'], out); self.assertIn('invalid_capture_age', out['error'])
+        bridge._SCOPED_SHOT_INPUT['fixture'] = dict(captured_monotonic=10.0, width=400, height=300, target='fortnite')
+        self.clock, self.identity['process_started'] = 14.0, '124'
+        out = self.call({'type': 'key', 'key': 'w'}, max_age_ms=15000)
+        self.assertFalse(out['ok'], out); self.assertEqual(self.events, [])
+        self.identity['process_started'] = '123'; self.clock = 26.0
+        bridge._SCOPED_SHOT_INPUT['fixture'] = dict(captured_monotonic=10.0, width=400, height=300, target='fortnite')
+        out = self.call({'type': 'key', 'key': 'w'}, max_age_ms=15000)
+        self.assertFalse(out['ok'], out); self.assertEqual(self.events, [])
+
     def test_hold_releases_key_when_owner_changes_focus(self):
         def interrupt(seconds):
             self.clock += seconds; self.foreground = '999'

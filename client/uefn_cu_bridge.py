@@ -665,10 +665,15 @@ def _button(req):
     return name, BUTTONS[name]
 
 
+# Upper bound the bridge accepts for window_input/gamepad max_age_ms (runner's configured input
+# frame age, UEFN_PLAYTEST_INPUT_MAX_AGE_MS). Advertised in ping capabilities; default stays 3000.
+INPUT_MAX_AGE_CAP_MS = 60000
+
+
 def _do_ping(req):
     out = {"ok": True, "pong": True, "version": BRIDGE_VERSION, "backend": "native", "pid": os.getpid(),
            "python": "%d.%d.%d" % sys.version_info[:3],
-           "capabilities": {"window_input": 1, "mouse_hold": True, "ptt": True}}
+           "capabilities": {"window_input": 1, "mouse_hold": True, "ptt": True, "input_max_age_ms": INPUT_MAX_AGE_CAP_MS}}
     probe_gamepad = req.get("probe_gamepad") is True
     if not _WIN:
         out.update(usable=False, problem="the bridge only runs on Windows", screen=None)
@@ -1115,7 +1120,7 @@ def _dispatch_gamepad(req):
     identity, captured, max_age = req["window"], req["captured"], req["max_age_ms"]
     if (not isinstance(identity, dict) or identity.get("executable") not in CAPTURE_TARGETS.values()
             or type(captured) not in (float, int)
-            or not _integer(max_age, 1, 3000) or not _integer(req["ms"], 1, 2000)):
+            or not _integer(max_age, 1, INPUT_MAX_AGE_CAP_MS) or not _integer(req["ms"], 1, 2000)):
         raise ValueError("invalid_gamepad_request")
     _selector({key: identity.get(key) for key in ("hwnd", "pid", "process_started")})
     report = adapter.build_report(req["state"])
@@ -1163,7 +1168,7 @@ def _do_window_input(req):
         raise ValueError("shot_stale")
     identity, shot = _SCOPED_SHOTS[sid], _SCOPED_SHOT_INPUT[sid]
     max_age = req.get("max_age_ms", 3000)
-    if not _integer(max_age, 1, 3000):
+    if not _integer(max_age, 1, INPUT_MAX_AGE_CAP_MS):
         raise ValueError("invalid_capture_age")
 
     def require_fresh():

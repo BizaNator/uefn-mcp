@@ -151,8 +151,9 @@ test('no extra gates: a single slow local judgment (3.1 s) still proceeds to a p
   assert.equal(['bench_reserved', 'bench_agreement'].some(k => k in meta), false);
 });
 
-test('input max age 15000: a 5 s judgment presses on the JUDGED frame (no recapture); bridge gets max_age_ms 15000', async () => {
+test('input max age 15000 with a bridge advertising a 60000 cap: a 5 s judgment presses on the JUDGED frame (no recapture); bridge gets max_age_ms 15000', async () => {
   const h = harness({ delay: n => (n === 1 ? 5000 : 0), env: { ...BENCH, UEFN_PLAYTEST_INPUT_MAX_AGE_MS: '15000' } });
+  const bridge = h.deps.bridge; h.deps.bridge = async req => (req.cmd === 'ping' ? { capabilities: { window_input: true, input_max_age_ms: 60000 } } : bridge(req));
   const st = await runPlaytest(ARGS, h.deps); const d = await done(st.run_id);
   assert.equal(d.outcome, 'OBSERVED', d.reason); assert.equal(h.inputs.length, 1);
   assert.equal(h.shots.length, 2, 'no recapture: one capture per step (go, after)');

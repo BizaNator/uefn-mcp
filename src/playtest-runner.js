@@ -52,7 +52,7 @@ function captureFresh(out, maximum = 5000, started = Infinity) {
   return Number.isFinite(at) && at <= now + 1000 && now - Math.min(at, started) <= maximum;
 }
 
-function assertMatchingInputCapture(judged, refreshed, window) {
+function assertMatchingInputCapture(judged, refreshed, window, { pixels = true } = {}) {
   const before = judged.out, after = refreshed?.out;
   if (!after?.shot || after.shot === before.shot) throw new Error('fresh_window_required_for_input');
   if (!isDeepStrictEqual(window, projectCaptureWindow(after.window))) throw new Error('input_recapture_window_changed');
@@ -61,6 +61,9 @@ function assertMatchingInputCapture(judged, refreshed, window) {
     || !['width', 'height', 'roi', 'origin', 'scale'].every(key => isDeepStrictEqual(before[key], after[key]))) {
     throw new Error('input_recapture_geometry_changed');
   }
+  // A press refresh within the configured input age (frame older than the bridge cap) checks
+  // identity and geometry only (owner ruling: the decision stays valid within the configured age).
+  if (!pixels) return;
   // Compare the exact judged bytes and the scoped capture PNG before JPEG
   // compression so encoding cannot mask a change in the captured pixels.
   if (judged.mimeType !== refreshed.mimeType || !['image', 'png'].every(key =>
@@ -68,6 +71,20 @@ function assertMatchingInputCapture(judged, refreshed, window) {
     throw new Error('input_recapture_image_changed');
   }
 }
+
+// Optional operator window pin {hwnd, pid, process_started}: the instance named in the operator's yield.
+const pinKey = w => ({ hwnd: String(w.hwnd), pid: Number(w.pid), process_started: String(w.process_started) });
+export function windowPin(value) {
+  if (value === undefined) return null;
+  const ok = value && typeof value === 'object' && !Array.isArray(value)
+    && Object.keys(value).length === 3 && ['hwnd', 'pid', 'process_started'].every(k => Object.hasOwn(value, k))
+    && ['string', 'number'].includes(typeof value.hwnd) && String(value.hwnd).length > 0
+    && Number.isInteger(value.pid) && value.pid > 0
+    && ['string', 'number'].includes(typeof value.process_started) && String(value.process_started).length > 0;
+  if (!ok) throw new Error('invalid_window_pin: {hwnd, pid, process_started} required');
+  return pinKey(value);
+}
+const pinMatches = (pin, window) => !!window && ['hwnd', 'pid', 'process_started'].every(k => window[k] !== undefined) && isDeepStrictEqual(pinKey(window), pin);
 
 const safeId = id => { if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(id)) throw new Error('invalid_run_id'); return id; };
 const jsonBytes = value => Buffer.byteLength(JSON.stringify(value));
@@ -303,17 +320,29 @@ async function startPlaytest(args, deps) {
   if (jsonBytes(metadata) > 24000) throw new Error('playtest_metadata_exceeds_24k');
   if ([...runs.values()].some(r => r.state === 'running' && r.mode === 'control' && mode === 'control')) throw new Error('local_input_runner_already_active');
   const bridge = deps.bridge || callBridge;
+  const pin = windowPin(args.window);
+  if (pin && mode !== 'control') throw new Error('window_pin_requires_control');
+  if (pin && deps.editorBinding) throw new Error('window_pin_not_on_editor_relay');
+  // The bridge's accepted max_age_ms: its advertised cap, else 3000 (deployed bridges before BMON-1646).
+  let bridgeCap = INPUT_CAPTURE_MAX_AGE_MS;
   if (mode === 'control') {
     const actions = new Set(Object.values(scenario.states).flatMap(state => state.rules.map(rule => rule.action?.type)));
     const gamepad = actions.has('gamepad');
     const health = await bridge(gamepad ? { cmd: 'ping', probe_gamepad: true } : { cmd: 'ping' });
     if (!health?.capabilities?.window_input) throw new Error('scoped_window_input_bridge_required: update the local bridge');
+    const advertised = health.capabilities.input_max_age_ms;
+    if (Number.isInteger(advertised) && advertised >= 1 && advertised <= 60000) bridgeCap = advertised;
     for (const type of ['mouse_hold', 'ptt']) {
       if (actions.has(type) && !health.capabilities[type]) throw new Error(`${type}_bridge_required: update the local bridge`);
     }
     if (gamepad && health.gamepad?.available !== true) {
       throw new Error(`gamepad_unavailable: ${health.gamepad?.reason || 'probe_not_supported'}; choose a keyboard/mouse scenario or use a supported Windows seat`);
     }
+  }
+  if (pin) {
+    // The FIRST control capture must be exactly the pinned instance, before run creation.
+    const first = await (deps.capture || capturePlaytestFrame)({ source, window: pin });
+    if (!pinMatches(pin, first?.out?.window)) throw new Error('window_pin_mismatch');
   }
   const hosted = deps.hosted || new PlaytestHostedClient();
   const judge = playtestJudge(hosted, deps);
@@ -331,7 +360,7 @@ async function startPlaytest(args, deps) {
   if (created.replayed || remote.lifecycle !== 'queued') return { ...remote, local_execution: 'not_replayed' };
   const dir = join(base(), id), prior = await claimExecution(dir, scope);
   if (prior) return { run_id: id, ...prior, local_execution: 'not_replayed' };
-  const r = { run_id: id, client_id, scope, hosted, judge, mediaLocal: judge.kind === 'local', benchmark, inputMaxAge, fallback, judgeSwitches: [], slowLatencies: [], stepTimings: [], owner: owner(), dir, state: 'running', mode, source, scenarioState: scenario?.initial, outcome: null, steps: 0, inputs: 0, revision: remote.revision ?? 0, started_at: new Date().toISOString(), evidence: [], timings: [], stop: false, dashboard_url: remote.dashboard_url || created.dashboard_url,
+  const r = { run_id: id, client_id, scope, hosted, judge, mediaLocal: judge.kind === 'local', benchmark, inputMaxAge, bridgeCap, pressMaxAge: Math.min(inputMaxAge, bridgeCap), windowPin: pin, fallback, judgeSwitches: [], slowLatencies: [], stepTimings: [], owner: owner(), dir, state: 'running', mode, source, scenarioState: scenario?.initial, outcome: null, steps: 0, inputs: 0, revision: remote.revision ?? 0, started_at: new Date().toISOString(), evidence: [], timings: [], stop: false, dashboard_url: remote.dashboard_url || created.dashboard_url,
     mutations: Promise.resolve(), logStart, events: [], eventBytes: 0, omittedEvents: 0, omittedFrames: 0, savedFrames: new WeakSet(), savedFrameCount: 0, evidenceBytes: 0, evidenceMetadataBytes: 0, evidenceWarnings: [] };
   runs.set(id, r); await persist(r);
   r.task = execute(r, args, scenario, limits, starts, { ...deps, bridge })
@@ -375,8 +404,9 @@ async function execute(r, args, scenario, limits, starts, deps) {
     // The switch is attempted between steps (never between judging and the press).
     if (r.pendingSwitch) await switchToLocalJudge(r, scenario, deps);
     const tick = Date.now();
-    const frame = await capture({ source: r.source, window: window || projectCaptureWindow(deps.boundWindow) }); r.lastFrame = frame;
+    const frame = await capture({ source: r.source, window: window || r.windowPin || projectCaptureWindow(deps.boundWindow) }); r.lastFrame = frame;
     if (deps.editorBinding) assertBoundCapture(frame, deps.editorBinding, r.source);
+    if (r.windowPin && !pinMatches(r.windowPin, frame.out.window)) throw new Error('window_pin_mismatch');
     if (r.stop) { r.outcome = 'STOPPED'; r.reason = 'local_stop'; break; }
     if (!captureFresh(frame.out)) throw new Error('stale_capture');
     if (frame.out.window) window = Object.fromEntries(['hwnd', 'pid', 'process_started'].map(k => [k, frame.out.window[k]]));
@@ -484,7 +514,12 @@ async function execute(r, args, scenario, limits, starts, deps) {
             delete action.box; delete action.presence;
           }
           let inputFrame = frame, inputCaptureStarted = tick;
-          if (!captureFresh(frame.out, r.inputMaxAge, tick) && canSendInput()) {
+          // judgedStale: older than the configured input age -> the existing exact-frame recapture rule.
+          // pressStale: within the configured age but older than the bridge cap -> one fresh capture of the
+          // same window right before the press (identity/geometry checked; pixels may change).
+          const judgedStale = !captureFresh(frame.out, r.inputMaxAge, tick);
+          const pressStale = !judgedStale && !captureFresh(frame.out, r.pressMaxAge, tick);
+          if ((judgedStale || pressStale) && canSendInput()) {
             // Check for a hosted stop before refreshing so dispatch needs no
             // network round trip after taking the new shot.
             if (await hostedStopRequested(r)) { r.outcome = 'STOPPED'; r.reason = 'hosted_stop'; benchStop('hosted_stop'); break; }
@@ -504,20 +539,23 @@ async function execute(r, args, scenario, limits, starts, deps) {
               }
               if (canSendInput()) {
                 if (deps.editorBinding) assertBoundCapture(inputFrame, deps.editorBinding, r.source);
-                assertMatchingInputCapture(frame, inputFrame, judgedWindow);
+                assertMatchingInputCapture(frame, inputFrame, judgedWindow, { pixels: judgedStale });
+                if (r.windowPin && !pinMatches(r.windowPin, inputFrame.out.window)) throw new Error('window_pin_mismatch');
               }
             }
           }
           if (!canSendInput()) { r.outcome = r.stop ? 'STOPPED' : 'NOT_WITNESSED'; r.reason = 'stopped_before_input'; benchStop('stopped_before_input'); break; }
-          if (!captureFresh(inputFrame.out, r.inputMaxAge, inputCaptureStarted)) throw new Error('fresh_window_required_for_input');
+          if (!captureFresh(inputFrame.out, r.pressMaxAge, inputCaptureStarted)) throw new Error('fresh_window_required_for_input');
           inputStarted = Date.now(); const prePressMs = inputStarted - prePressStarted - recaptureMs;
-          const receipt = await deps.bridge({ cmd: 'window_input', shot: inputFrame.out.shot, window, action, max_age_ms: r.inputMaxAge });
+          const ages = { judged_frame_age_ms: inputStarted - Date.parse(frame.out.captured_at), press_frame_age_ms: inputStarted - Date.parse(inputFrame.out.captured_at), bridge_max_age_ms: r.pressMaxAge, ...(pressStale ? { press_refresh: true } : {}) };
+          const receipt = await deps.bridge({ cmd: 'window_input', shot: inputFrame.out.shot, window, action, max_age_ms: r.pressMaxAge });
           const inputMs = Date.now() - inputStarted;
           if (!receipt?.ok) throw new Error(`scoped_input_refused: ${receipt?.error || 'unknown'}`);
           const recapture = inputFrame === frame ? {} : { recapture: { shot: inputFrame.out.shot, captured_at: inputFrame.out.captured_at, image_sha256: inputFrame.out.sha256 } };
-          const timing = r.benchmark ? { timings: { ...modelPhases, pre_press_ms: prePressMs, recapture_ms: recaptureMs, input_ms: inputMs } } : {};
+          const timing = r.benchmark ? { timings: { ...modelPhases, pre_press_ms: prePressMs, recapture_ms: recaptureMs, input_ms: inputMs, ...ages } } : {};
           if (r.benchmark) r.stepTimings.push({ step: r.steps, action: action.type === 'key' || action.type === 'hold' ? `${action.type}:${action.key}` : action.type, ...timing.timings });
-          r.inputs++; queueEvent(r, { type: 'input', step: r.steps, action, receipt, ...recapture, ...timing });
+          else if (r.fallback) r.stepTimings.push({ step: r.steps, action: action.type === 'key' || action.type === 'hold' ? `${action.type}:${action.key}` : action.type, ...ages });
+          r.inputs++; queueEvent(r, { type: 'input', step: r.steps, action, receipt, ...recapture, ...timing, frame_ages: ages });
         } catch (error) {
           if (r.benchmark) {
             const now = Date.now();
