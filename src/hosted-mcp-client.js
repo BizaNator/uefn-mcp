@@ -30,6 +30,8 @@ export const DEFAULT_HOSTED_MCP_URL = 'https://uefnmcp.com/mcp';
 export const MCP_ACCEPT = 'application/json, text/event-stream';
 export const MCP_PROTOCOL_VERSION = '2025-03-26';
 export const HOSTED_SEARCH_TOOL = 'search_verse_kb';
+export const STUDIO_UNREAD_ORG_ID = /^(personal_[A-Za-z0-9._-]+|org_[a-f0-9]{16,32})$/u;
+const STUDIO_UNREAD_META = 'com.uefnmcp/studio-unread';
 
 const HOSTED_TOOL_ALIASES = Object.freeze({
   search: HOSTED_SEARCH_TOOL,
@@ -420,6 +422,37 @@ function isSearchAlias(tool) {
   return Object.prototype.hasOwnProperty.call(HOSTED_TOOL_ALIASES, name);
 }
 
+function studioUnreadScope(orgId, args) {
+  if (typeof orgId !== 'string' || orgId.length > 128 || !STUDIO_UNREAD_ORG_ID.test(orgId)) return;
+  if (args?.org_id != null && args.org_id !== orgId) return;
+  if (args?.into_org_id != null && args.into_org_id !== orgId) return;
+  return orgId;
+}
+
+/** Keep the hosted result envelope while passing the unread bit as MCP metadata. */
+export function formatHostedMcpToolResult(call, studioUnreadOrgId, args) {
+  const upstream = call.result?._meta;
+  let response = call;
+  let metadata;
+  if (studioUnreadOrgId && upstream && Object.hasOwn(upstream, STUDIO_UNREAD_META)) {
+    const { [STUDIO_UNREAD_META]: unread, ...otherMetadata } = upstream;
+    const result = { ...call.result };
+    if (Object.keys(otherMetadata).length) result._meta = otherMetadata;
+    else delete result._meta;
+    response = { ...call, result };
+
+    const orgId = studioUnreadScope(studioUnreadOrgId, args);
+    if (call.ok && orgId && unread?.org_id === orgId && unread.unread === true) {
+      metadata = { [STUDIO_UNREAD_META]: { org_id: orgId, unread: true } };
+    }
+  }
+  return {
+    content: [{ type: 'text', text: JSON.stringify(response, null, 2) }],
+    isError: !call.ok,
+    ...(metadata ? { _meta: metadata } : {}),
+  };
+}
+
 /**
  * POST a JSON-RPC MCP message to the hosted Streamable HTTP endpoint.
  * `fetchImpl` is injectable for tests. `oauth` injects the VISL-432 login path.
@@ -427,6 +460,7 @@ function isSearchAlias(tool) {
 export async function callHostedMcp(tool, args = {}, {
   url,
   key,
+  studioUnreadOrgId,
   timeoutMs = 20_000,
   fetchImpl = globalThis.fetch,
   oauth = {},
@@ -457,6 +491,7 @@ export async function callHostedMcp(tool, args = {}, {
   let sessionId;
   let protocolVersion;
   let invocationOk = false;
+  const unreadOrgId = studioUnreadScope(studioUnreadOrgId, args);
 
   const post = async (message, { withSession = true } = {}) => {
     const res = await fetchImpl(endpoint, {
@@ -518,7 +553,11 @@ export async function callHostedMcp(tool, args = {}, {
         jsonrpc: '2.0',
         id: callId,
         method: 'tools/call',
-        params: { name, arguments: args && typeof args === 'object' ? args : {} },
+        params: {
+          name,
+          arguments: args && typeof args === 'object' ? args : {},
+          ...(unreadOrgId ? { _meta: { [STUDIO_UNREAD_META]: { org_id: unreadOrgId } } } : {}),
+        },
       });
       return { callId, ...posted };
     };

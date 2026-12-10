@@ -810,6 +810,8 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
       ['skills/uefn-concept-mode/SKILL.md', 'uefn-concept-mode'],
       ['skills/uefn-multiplayer-state/SKILL.md', 'uefn-multiplayer-state'],
       ['skills/uefn-welcome/SKILL.md', 'uefn-welcome'],
+      ['skills/uefn-production-workflow/SKILL.md', 'uefn-production-workflow'],
+      ['skills/uefn-environment-dressing/SKILL.md', 'uefn-environment-dressing'],
       ['skills/uefn-epic-update-troubleshooting/SKILL.md', 'uefn-epic-update-troubleshooting'],
       ['skills/uefn-editor-dialogs/SKILL.md', 'uefn-editor-dialogs'],
       ['skills/uefn-performance-audit/SKILL.md', 'uefn-performance-audit'],
@@ -877,8 +879,8 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
       assert.match(text, /get_skill\('uefn-production-loops'\)/);
       assert.match(text, /enable_toolset\('playtest'\)/);
     }
-    assert.match(read('docs/JEV-PLAYTEST-SUITE.md'), /kind":"deterministic"/);
-    assert.doesNotMatch(read('docs/JEV-PLAYTEST-SUITE.md'), /kind":"validation"/);
+    assert.match(read('docs/PLAYTESTING-SUITE.md'), /kind":"deterministic"/);
+    assert.doesNotMatch(read('docs/PLAYTESTING-SUITE.md'), /kind":"validation"/);
     const legacyPlaytesting = read('skills/uefn-jev-playtesting/SKILL.md');
     assert.match(legacyPlaytesting, /deprecated/i);
     assert.match(legacyPlaytesting, /get_skill\('uefn-playtesting'\)/);
@@ -1169,6 +1171,14 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
     assert.doesNotMatch(serverJs, /server\.tool\(\s*'publish_/);
     assert.doesNotMatch(serverJs, /server\.tool\(\s*'upload_/);
     assert.doesNotMatch(serverJs, /server\.tool\(\s*'offer_/);
+  });
+
+  it('public playtesting capabilities use generic names and the canonical hosted pointer', () => {
+    for (const rel of ['src/server.js', 'src/toolsets.js', 'src/playtest-tools.js', 'README.md', 'AGENTS.md', 'CLAUDE.md',
+      'docs/PLAYTESTING-SUITE.md', 'skills/uefn-playtesting/SKILL.md', 'plugins/uefnmcp/skills/uefn-playtesting/SKILL.md']) {
+      assert.doesNotMatch(read(rel), /\bJev\b|\bSol\b|uefn-jev-playtesting|jev-1\./i, rel);
+    }
+    assert.match(read('src/toolsets.js'), /hosted_skills: \['uefn-playtesting'/);
   });
 
   it('points Linux server cook failures (FORT-1201205) at the hosted publishing skill', () => {

@@ -10,6 +10,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { currentCaller } from './request-context.js';
 import { currentProjectIdentity } from './project-identity.js';
 import { PlaytestHostedClient, redactEvidence } from './playtest-hosted.js';
+import { editorRelayHints } from './editor-relay-hints.js';
 import { discoverEditorCapabilities, withEditorCapabilityLock } from './editor-capabilities.js';
 import { EpicMcpClient } from './epic-mcp-client.js';
 import { UnrealMcpClient } from './unreal-mcp-client.js';
@@ -31,7 +32,14 @@ const key = (set, tool) => `${set}\0${tool}`;
 const summary = r => r ? { state: r.state, project_id: r.scope.project_id, org_id: r.scope.org_id, machine_id: r.machine_id, engine: r.engine, catalog_sha256: r.catalog_sha256, tools: r.catalog.length, completed: r.completed, active_call: r.activeCall || null, error: r.error, stop_requested: r.stop } : { state: 'stopped' };
 
 export function editorRelayStatus() { if (active && active.owner !== owner()) throw new Error('relay_caller_mismatch'); return summary(active); }
-export function stopEditorRelay() { if (active && active.owner !== owner()) throw new Error('relay_caller_mismatch'); if (active) active.stop = true; return summary(active); }
+export function stopEditorRelay() {
+  if (active && active.owner !== owner()) throw new Error('relay_caller_mismatch');
+  if (active) {
+    active.stop = true;
+    active.hints?.close();
+  }
+  return summary(active);
+}
 
 export function relayCatalog(discovery) {
   if (!discovery?.ok || discovery.catalog?.truncated) throw new Error('complete_live_editor_catalog_required');
@@ -70,17 +78,31 @@ export async function startEditorRelay(args = {}, deps = {}) {
     const registered = await hosted.call('editor_relay_register', { ...scope, machine_id, session_nonce, catalog });
     const r = { scope, hosted, client, identity, engine, catalog, machine_id, session_nonce, catalog_sha256: registered.catalog_sha256, owner: owner(), state: 'running', completed: 0, stop: false, allowed: new Set(catalog.map(t => key(t.toolset,t.tool))) };
     active = r;
-    r.task = runRelay(r, deps).catch(error => { r.state = 'failed'; r.error = redactEvidence(error.message); });
+    r.task = runRelay(r, deps).catch(error => { r.state = 'failed'; r.error = redactEvidence(error.message); })
+      .finally(() => r.hints?.close());
     return summary(r);
   } finally { starting = false; }
 }
 
 async function runRelay(r, deps) {
   const scope = { ...r.scope, machine_id: r.machine_id, session_nonce: r.session_nonce };
+  const claimed = new Set();
+  if (typeof r.hosted.openEditorRelayNotifications === 'function') {
+    r.hints = editorRelayHints(() => r.hosted.openEditorRelayNotifications(scope));
+    r.hints.start();
+  }
   while (!r.stop) {
+    r.hints?.beforePoll();
     const polled = await r.hosted.call('editor_relay_poll', scope);
     const command = polled.command;
-    if (!command) { await (deps.pause || pause)(1500); continue; }
+    if (!command) {
+      if (r.hints) await r.hints.waitForPoll(1500);
+      else if (!r.stop) await (deps.pause || pause)(1500);
+      continue;
+    }
+    if (typeof command.call_id !== 'string' || !command.call_id) throw new Error('invalid_editor_relay_claim');
+    if (claimed.has(command.call_id)) throw new Error('duplicate_editor_relay_claim');
+    claimed.add(command.call_id);
     r.activeCall = command.call_id;
     let status = 'error', result, heartbeat, dispatched = false;
     try {

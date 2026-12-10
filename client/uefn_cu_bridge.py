@@ -391,6 +391,7 @@ if _WIN:
     # not send WM_GETTEXT, so a hung editor cannot block it. Titles only rank the
     # main editor window and label reported dialogs; they are never identity.
     GetWindowTextW = _proto(user32, "GetWindowTextW", ctypes.c_int, wt.HWND, wt.LPWSTR, ctypes.c_int)
+    GetClassNameW = _proto(user32, "GetClassNameW", ctypes.c_int, wt.HWND, wt.LPWSTR, ctypes.c_int)
     PatBlt = _proto(gdi32, "PatBlt", wt.BOOL, wt.HDC, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wt.DWORD)
     OpenProcess = _proto(kernel32, "OpenProcess", wt.HANDLE, wt.DWORD, wt.BOOL, wt.DWORD)
     CloseHandle = _proto(kernel32, "CloseHandle", wt.BOOL, wt.HANDLE)
@@ -462,6 +463,11 @@ if _WIN:
         GetWindowTextW(int(hwnd), buf, len(buf))
         return buf.value
 
+    def _window_class(hwnd):
+        buf = ctypes.create_unicode_buffer(256)
+        GetClassNameW(int(hwnd), buf, len(buf))
+        return buf.value
+
     def _list_capture_windows(target):
         """Every visible top-level window of the target executable, owned dialogs
         included, as (identity, title) pairs. Selection happens in
@@ -470,7 +476,7 @@ if _WIN:
         def callback(hwnd, _):
             try:
                 identity = _capture_window_identity(hwnd)
-                if identity["executable"].lower() == CAPTURE_TARGETS[target].lower():
+                if identity["executable"].lower() == CAPTURE_TARGETS[target].lower() and not _is_shell_window(hwnd):
                     found.append((identity, _window_title(hwnd)))
             except (ValueError, OSError):
                 pass  # ineligible/unknown windows are never capture targets
@@ -696,7 +702,29 @@ def _do_ping(req):
 # get_editor_dialogs target (src/editor-dialogs.js EDITOR_PROCESS_NAME).
 UEFN_EDITOR_EXE = "UnrealEditorFortnite-Win64-Shipping.exe"
 FORTNITE_CLIENT_EXE = "FortniteClient-Win64-Shipping.exe"
-CAPTURE_TARGETS = {"uefn": UEFN_EDITOR_EXE, "fortnite": FORTNITE_CLIENT_EXE}
+# Exact-window capture targets. uefn / fortnite are the editor and the game; the
+# rest are the owner-approved tools around them (MJ26 2026-11-16): OBS, P4V, Lore,
+# VS Code, the Epic Games Launcher and File Explorer windows. Capture stays
+# window-only: Explorer's desktop and taskbar windows are never targets.
+CAPTURE_TARGETS = {
+    "uefn": UEFN_EDITOR_EXE,
+    "fortnite": FORTNITE_CLIENT_EXE,
+    "obs": "obs64.exe",
+    "p4v": "p4v.exe",
+    "lore": "lore-desktop.exe",
+    "vscode": "Code.exe",
+    "epic_launcher": "EpicGamesLauncher.exe",
+    "explorer": "explorer.exe",
+}
+# Window classes of the Windows shell (desktop, wallpaper host, taskbars): never captured.
+SHELL_WINDOW_CLASSES = frozenset({"Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd"})
+
+
+def _is_shell_window(hwnd):
+    try:
+        return _window_class(hwnd) in SHELL_WINDOW_CLASSES
+    except (NameError, OSError, ValueError):
+        return False
 MAIN_WINDOW_TITLE = "Unreal Editor for Fortnite"
 PW_RENDERFULLCONTENT = 0x2
 PRINT_MODES = ("full_content", "legacy")
@@ -955,6 +983,8 @@ def _do_window_screenshot(req):
         identity = _capture_window_identity(expected["hwnd"])
         if any(identity.get(k) != expected[k] for k in expected):
             raise ValueError("window_identity_changed")
+        if _is_shell_window(expected["hwnd"]):
+            raise ValueError("window_target_mismatch")
     else:
         windows = _list_capture_windows(target)
         identity = _choose_capture_window(windows, target)

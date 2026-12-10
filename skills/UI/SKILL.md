@@ -21,7 +21,7 @@ Before inventing inventory / hotbars / OnReceive → `get_skill('uefn-inventory'
 
 **42.40 mobile HUD:** Touch Control Layout Override has Apply Canvas Transform; leave it unchecked for icon-only overrides so players' own layouts stay. Details: `get_skill('UI')`.
 
-**Known issue (FORT-1174190, Needs Triage):** since 42.40 an Override Touch Widget may not apply custom positions or icons at all, whatever Apply Canvas Transform is set to. Report it as a regression; do not keep reworking the widget. Details: `get_skill('UI')`.
+**Known issue (FORT-1174190, Closed as Fixed for 44.00):** from 42.40 until 44.00 an Override Touch Widget could fail to apply custom positions or icons, whatever Apply Canvas Transform was set to. On 44.00 or later, retest on a real touch device before reworking the widget. Details: `get_skill('UI')`.
 
 **Paid consumable (forum 2845808, TEST MODE):** record a pending operation before consuming the entitlement, then persist the benefit and clear that pending record together after a successful consume. A disconnect while the server stayed up recovered once. Full server termination is an open gap: no receipt, idempotency key, or atomic consume-and-persist API. Do not invent one. Details: `get_skill('UI')` (hosted `uefn-ui`) and `get_skill('uefn-multiplayer-state')`.
 Controller-first menus, HUD, prompts, toasts, and overlays (hosted aliases `uefn-ui-artist`, `ui-artist`) → `get_skill('uefn-ui-artist')`. Saved-contract readback stays `skills/uefn-ui-native-authoring`.

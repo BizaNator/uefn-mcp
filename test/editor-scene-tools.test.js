@@ -226,6 +226,9 @@ describe('asset / batch-property builders', () => {
     has(src, 'save_dirty_packages');
     notHas(src, 'save_dirty_packages_with_dialog');
     notHas(src, 'save_packages_with_dialog');
+    // MJ26: the forced pre-save reports which packages it wrote.
+    has(src, '"saved_names": _pkg_names(_dirty)');
+    has(src, '"saved_names_truncated"');
     const contentOnly = buildSaveEditor({ saveMapPackages: false, saveContentPackages: true });
     has(contentOnly, 'False');
     has(contentOnly, 'True');

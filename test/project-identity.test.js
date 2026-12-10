@@ -1,5 +1,6 @@
 import { describe, it, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
+import { resolve, sep } from 'path';
 import {
   detectProjectIdentity,
   isBogusProjectLabel,
@@ -11,11 +12,12 @@ import {
 } from '../src/project-identity.js';
 
 function fakeFs(files) {
+  const entries = Object.fromEntries(Object.entries(files).map(([path, text]) => [resolve(path), text]));
   return {
-    existsSync: (p) => Object.keys(files).some((f) => f === p || f.startsWith(p + '/')),
-    statSync: (p) => ({ isDirectory: () => !(p in files) }),
-    readdirSync: (p) => Object.keys(files).filter((f) => f.startsWith(p + '/')).map((f) => f.slice(p.length + 1)),
-    readFileSync: (p) => files[p],
+    existsSync: (p) => Object.keys(entries).some((f) => f === p || f.startsWith(p + sep)),
+    statSync: (p) => ({ isDirectory: () => !(p in entries) }),
+    readdirSync: (p) => Object.keys(entries).filter((f) => f.startsWith(p + sep)).map((f) => f.slice(p.length + 1)),
+    readFileSync: (p) => entries[p],
   };
 }
 
