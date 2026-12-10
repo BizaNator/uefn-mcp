@@ -142,7 +142,7 @@ source references/hashes; missing required grounding prevents generation.
 Call local `author_verse` (a hosted wrapper), or hosted `author_verse`, with:
 
 ```json
-{"project_id":"city","request_id":"shop-author-001","intent":"Create a Scene Graph component for the approved shop interaction using the project's current rules.","uefn_version":"43.00","architecture":"scene_graph","max_repairs":1}
+{"project_id":"city","request_id":"shop-author-001","intent":"Create a Scene Graph component for the approved shop interaction using the project's current rules.","uefn_version":"43.10","architecture":"scene_graph","max_repairs":1}
 ```
 
 Optional `files:[{path,source}]` supports at most 8 files and 64 KiB total source.
@@ -208,6 +208,78 @@ same request ID and arguments; changing the ID is not a retry-safety mechanism.
 Hosted `judge_state` supports text-only Noul/Choice/Score with project scope,
 request ID, context and questions. Local `triage_project` uses it to rank measured
 preflight causes, without repair or promotion of model relevance into fact.
+
+## Local judge (client config `UEFN_PLAYTEST_JUDGE=local`)
+
+The local judge is selected **only** by client configuration. No tool argument
+selects or overrides it; hosted `visual_review` stays the default.
+
+| Local environment | Default |
+|---|---|
+| `UEFN_PLAYTEST_JUDGE` | `hosted` (`local` opts in) |
+| `UEFN_PLAYTEST_LOCAL_JUDGE_PINNED_URL` | **required**; empty refuses local mode. Comma list of operator-verified direct-engine URLs |
+| `UEFN_PLAYTEST_LOCAL_JUDGE_URL` | `http://127.0.0.1:8205/v1`: a **direct** inference server, not a routing gateway |
+| `UEFN_PLAYTEST_LOCAL_JUDGE_MODEL` | `qwen3.8-27b` |
+| `UEFN_PLAYTEST_LOCAL_JUDGE_HOSTS` | empty; extra allowed host names, comma-separated |
+| `UEFN_PLAYTEST_LOCAL_JUDGE_BACKENDS` | empty; extra accepted `/models` `owned_by` values for direct servers |
+
+**Route authorization: the operator pin.**
+- The operator verifies that a URL is one direct engine with no off-box fallback, then pins it in client config with `UEFN_PLAYTEST_LOCAL_JUDGE_PINNED_URL`. Only a trailing slash is ignored.
+- Local mode requires the judge URL (`UEFN_PLAYTEST_LOCAL_JUDGE_URL`, or the default) to **exactly** match a pinned entry. Otherwise it is refused with `local_judge_route_not_pinned:not_pinned` or `local_judge_route_not_pinned:pin_mismatch`.
+- Nothing a server reports (its `/models` metadata, `owned_by`, or headers) can authorize a route.
+- The URL host must also be loopback, RFC 1918, link-local or ULA, or be listed in `UEFN_PLAYTEST_LOCAL_JUDGE_HOSTS`. URLs with credentials, a query or a fragment are refused.
+
+**Checked at the start of every run, with no cache.**
+- `playtest` checks before capture and before `playtest_run_create`; `review_scene` checks before capture.
+- Each check covers the pin and a **fresh** reachability probe of the pinned backend. A prior success is never reused, so a backend that went down after an earlier good run refuses the next run before any capture or hosted record.
+- The same check runs again before every frame.
+
+**Supplemental checks** (they can refuse, never authorize; errors are named `local_judge_supplemental_refused:<reason>`):
+- **Listing check.** `GET /models` must not look like a routing gateway. It is refused when:
+  - the listing carries gateway `x-sb-*` headers;
+  - a card has routing fields (`routes_offbox`, `offbox_tiers`), or is a `provider-chain` or `alias`;
+  - the model is not listed;
+  - `owned_by` is not a direct server (`vllm*`, `llamacpp`/`llama.cpp`, `llama-server`, `sglang`, or a value in `UEFN_PLAYTEST_LOCAL_JUDGE_BACKENDS`).
+  - An unreachable backend or a malformed listing refuses too (`local_judge_unreachable`, `local_judge_bad_response`).
+- **Response provenance.** A reply is refused and discarded when:
+  - it has no `model` id;
+  - it names another model;
+  - gateway headers show another backend or a fallback.
+
+On a dedicated inference box, the verified direct engine for `qwen3.8-27b` is its vLLM container on port 8205 (`http://<judge-host>:8205/v1` from LAN clients). The StudioBrain model-manager gateway on :7077 is **refused** and must not be pinned: it can fall back to another provider after it has received the image, and the supplemental listing check refuses it anyway.
+
+**Residual trust.** The client trusts the operator who pins the URL. The pin is the authorization. The client cannot inspect the process behind the port; the supplemental checks only catch a pinned endpoint that visibly behaves like a router or answers with another model.
+
+**Media stays local for the whole run.**
+- In local mode the runner uploads no frames, logs, preflight reports, runner-error receipts or attachments.
+- Everything that would have been uploaded is written under `<run dir>/local-media/`, with a local receipt `{id:"local:<sha>", retained:"local", local_path, sha256, bytes, kind}`.
+- The explicit `upload_playtest_evidence` and `share_playtest_clip` tools are separate deliberate calls and are unchanged.
+
+**What still leaves the client in local mode** (hosted run bookkeeping):
+1. `playtest_run_create`:
+   - project/org scope, `client_id`, `request_id`, scenario name, limits;
+   - `metadata`: caller `metadata`, `scenario_definition` (including question text), mode, source, island code, hostname, agent name, client version, `judge:"local"`, `media:"retained_locally"`, `judge_calibrated:false`, `judge_advisory:true`.
+2. `playtest_run_update` (every 5 steps and at the end):
+   - lifecycle and outcome, reason, metrics (steps, inputs, per-step ms);
+   - observation events: step, state, frame SHA-256, capture time, model id, served backend, `calibrated`/`advisory`/status flags, answer values, invalid answer ids/reasons, `checks_run`/`checks_unsupported`;
+   - the evidence manifest: source, status, `local:` ids;
+   - evidence warnings and omitted counts.
+3. `playtest_run_get` stop polls and `playtest_run_stop`, including the stop reason.
+4. `playtest_report_generate`, unless `report:false`. The report is built from the metadata above only, with no media.
+
+**Local answers are advisory.**
+- `mode:"control"` is refused before capture or run creation.
+- The runner records observations only. Local answers never drive rule transitions, `box` click targets, input, or the runner's login/disconnect stops.
+- A run ends `OBSERVED`, or `CONTROLLER_REVIEW` when any answer is invalid. `PASS` stays tied to an independent native witness and cannot come from a local answer.
+- Validation is strict. Missing, non-numeric or out-of-range values are rejected; so are a choice that does not cover exactly the declared options, does not sum to 1 (±0.02) or ties, a rubric of the wrong length, and a box without a presence value or with invalid geometry. Nothing is clamped or renormalised: a partial `{"world":0.6}` is rejected, not turned into confidence 1.
+- Receipts carry `calibrated:false` and `advisory:true`.
+- Requests use `temperature:0` and `chat_template_kwargs.enable_thinking:false`.
+
+**Unsupported checks are explicit.**
+- Local mode answers **typed questions only** (noul/choice/score/box; a box needs a presence noul).
+- `playtest` needs a scenario object whose initial state has typed questions. Those questions are asked each step, and rules and transitions are not applied.
+- The default observe flow (named `gameplay` pack) and `review_scene` with only named checks (`layout`, `concept_match`, ...) are refused **before capture** with `local_judge_requires_typed_questions: unsupported checks [...]`.
+- Results and observation events report `checks_run` (typed question ids) and `checks_unsupported` (named packs that were not evaluated).
 
 ## Check packs, references and sampled frames
 
@@ -321,7 +393,10 @@ model-selected tool names are not actions.
 |---|---|
 | click | `box` question ID, `presence` Noul ID; code uses guarded box center. |
 | key | One allowlisted `key`. |
-| hold | `key`, integer `ms` 1–2000; guaranteed key-up, focus guard every 50 ms. |
+| hold | `key`, integer `ms` 1–2000. The bridge attempts key-up in `finally` and rechecks focus during the hold. |
+| ptt | The game's configured push-to-talk `key`, integer `ms` 1–2000. Uses the same guarded key hold. |
+| mouse_hold | `box`, `presence`, `button` (`left`, `right` or `middle`) and integer `ms` 1–2000. Uses the guarded box center and rechecks the hit target during the hold. |
+| gamepad | Xbox 360 report `state` and integer `ms` 1–2000. Requires a working local ViGEm transport. |
 | text | 1–128 printable characters in `text`; guard per character. |
 | wait | Integer `ms` 0–2000. |
 | close_client | None. Normal WM_CLOSE to Fortnite only. |
@@ -330,9 +405,44 @@ Scenario keys: `w a s d e f r q x c v b m i`, digits, `tab`, `escape`, `enter`,
 `space`, arrows and `shift`. Extra fields and Ctrl/Alt/Win chords are rejected.
 Every input consumes a capture <=3000 ms old with exact HWND/PID/process-start,
 unchanged geometry and matching foreground root. Clicks must be in capture bounds
-and hit the same window. Focus is never stolen. Windows lacks atomic
+and hit the same window. Mouse holds use the same point checks. Focus is never stolen. Windows lacks atomic
 foreground-plus-input dispatch; repeated guards reduce the race, and an error
 after dispatch can have a partial effect. Never retry on the consumed shot.
+
+### Windows virtual gamepad
+
+Use `playtest` in `control` mode on a physical Windows seat with an existing
+ViGEmBus installation. The bridge uses the ViGEm client DLL from `vgamepad` if
+that package is already present in the bridge Python environment. Set
+`UEFN_VIGEM_CLIENT_DLL` in the bridge's environment to use a specific installed
+DLL by absolute path. Project setup copies the Python adapter alongside the
+bridge. Driver and DLL provisioning remain part of fleet setup.
+
+A control scenario that declares `gamepad` checks the bus before opening a
+hosted run. `gamepad_unavailable` includes the reason and leaves the caller free
+to select an explicit keyboard/mouse scenario. The support check opens and
+closes a bus connection without creating a controller. During an action, the
+bridge attaches a temporary controller, rechecks capture age and window guards,
+then holds one report. Cleanup sends a neutral report, removes the target and
+disconnects. The ViGEm worker has a six-second timeout and owns its bus handle.
+The bridge reports a timed-out action as `partial_or_unknown` and refuses a
+new gamepad request while worker termination is pending. XInput reports
+are visible system-wide during the action. A local
+receipt records transport dispatch, and the game's response needs its own witness.
+
+For example, a D-pad right hold can open Talk on a game with that binding.
+
+```json
+{"type":"gamepad","state":{"buttons":["dpad_right"]},"ms":600}
+```
+
+`state` accepts `buttons` (`a`, `b`, `x`, `y`, `lb`, `rb`, `ls`, `rs`, `start`,
+`back`, `dpad_up`, `dpad_down`, `dpad_left`, `dpad_right`), `left_stick` and
+`right_stick` as signed integer `[x,y]` pairs (`-32768`–`32767`), and
+`left_trigger` and `right_trigger` as integers (`0`–`255`). Omitted controls are
+neutral. Opposite directions on one D-pad axis are rejected. For voice checks,
+PTT dispatch and named-device clip playback need a receiving-client recording
+to establish audible delivery.
 
 | Limit | Default | Range |
 |---|---:|---:|
@@ -404,8 +514,8 @@ default is 8000. Client tool groups are distinct from Epic toolsets.
 | Profiling | Capture the same scenario before/after through discovered native tools; use build_performance_audit and its skill for saved traces/results. Real FPS/memory/cooked-size measurements need native data, not visual estimates. |
 | Blender / import | Version source/export manifests; iterate units/axes/pivots/materials/collision; discover receiving import schema. Retain hashes/paths, readback and validator. Blender Send to Unreal is separate tooling; UEFN support is not implied. |
 
-43.00 adds PCG, IK Retargeter, Sequencer, native profiling and Exec Python, but
-exact installed names must come from discovery. See `epic-valkyrie-mcp`,
+43.00 adds PCG, IK Retargeter, Sequencer, native profiling and Exec Python.
+43.10 adds the Fab Toolset. Exact installed names must come from discovery. See `epic-valkyrie-mcp`,
 `epic-unreal-mcp`, `uefn-production-loops` and project-specific pipelines.
 The retained 826-tool inventory contains PCG, Sequencer/ControlRig, profiling,
 Scene Capture and Python schemas; it has no tool name containing Retarget or
@@ -414,14 +524,14 @@ separate DCC/import pipeline.
 
 For mobile, use Epic's [Mobile Preview Session](https://dev.epicgames.com/documentation/fortnite/mobile-preview-session-in-unreal-editor-for-fortnite?lang=en-US)
 workflow and discover any installed native controls. Record preview mode/device
-profile and compare UI/framing with matching reference captures. A virtual
-controller is **not installed or witnessed by this suite**; external video
-capture does not inject touch/gamepad input. Do not call a desktop screenshot
-proof of mobile-device execution or performance.
+profile and compare UI/framing with matching reference captures. External video
+capture sources are observe-only. Use a physical mobile-device witness for
+mobile execution and performance.
 Epic limits Mobile Preview to Live Edit; it cannot launch published/private
 islands. Its cooked PC data does not establish physical-device memory/performance.
-Mouse clicks emulate touch buttons and WASD is supported; the current runner has
-no drag or virtual-gamepad action.
+On a scoped PC window, use mouse clicks for on-screen touch buttons or WASD for
+movement. The virtual gamepad requires that the scoped playtest window remain
+in the foreground.
 
 ## Private evidence and report lifecycle
 

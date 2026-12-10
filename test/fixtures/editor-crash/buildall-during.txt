@@ -1,0 +1,7 @@
+[2026.12.01-12.00.00:000][ 10]LogModelContextProtocol: Dispatch VerseToolset.VerseToolset.BuildAll
+[2026.12.01-12.00.02:000][ 12]LogWindows: Error: Fatal error
+Unhandled Exception: EXCEPTION_ACCESS_VIOLATION reading address 0x0000000000000010
+
+[Callstack] UnrealEditorFortnite-Engine-Win64-Shipping.dll!UnknownFunction (x10)
+[Callstack] UnrealEditorFortnite-Win64-Shipping.exe!UnknownFunction (x4)
+[Callstack] KERNEL32.DLL!UnknownFunction

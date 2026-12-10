@@ -1,9 +1,11 @@
 // Copyright (c) 2026 Biloxi Studios Inc. Licensed under the MIT License.
 //
 // Shared inlined Python for live-editor relay snippets.
-// uefn_pyrelay compiles each snippet in a fresh namespace, so helpers cannot
-// be imported — they are prepended here. New scene/library tools each live in
+// uefn_pyrelay executes snippets in a persistent namespace. Helpers are
+// prepended here; scoped variants keep synchronous UObject locals per-call. New scene/library tools each live in
 // their own src/*.js file (VISL-427); this module is the common prelude only.
+
+import { randomUUID } from 'node:crypto';
 
 export const EDITOR_PRELUDE = `
 import unreal, json
@@ -120,10 +122,40 @@ def _asset_brief(_data):
     return {"name": _name, "path": _pkg, "class": _cls, "load_path": _load}
 `;
 
+/**
+ * One editor undo step around a mutating snippet. The label is a Python
+ * string literal. A snippet that already opens ScopedEditorTransaction is
+ * left unchanged.
+ */
+export function wrapEditorTransaction(code, label) {
+  const source = String(code ?? '');
+  if (/^\s*with\s+unreal\.ScopedEditorTransaction\s*\(/.test(source)) return source;
+  const name = String(label || 'uefn-mcp').replace(/[\r\n]/g, ' ').slice(0, 80);
+  const indented = source.replace(/\n$/, '').split('\n').map((line) => (line.trim() === '' ? '' : `    ${line}`)).join('\n');
+  return `with unreal.ScopedEditorTransaction(${JSON.stringify(name)}):\n${indented}\n`;
+}
+
 export function withEditorPrelude(body) {
   return `${EDITOR_PRELUDE}\n${body}\n`;
 }
 
 export function withAssetPrelude(body) {
   return `${EDITOR_PRELUDE}\n${ASSET_PRELUDE_EXTRA}\n${body}\n`;
+}
+
+// Opt-in for synchronous, JSON-result tools only. Do not scope APIs that
+// intentionally retain asynchronous handles or alter the shared relay state.
+function withCallScope(source) {
+  const name = '_uefn_mcp_call_' + randomUUID().replaceAll('-', '');
+  const body = source.split('\n').map(line => '    ' + line).join('\n');
+  return 'def ' + name + '():\n' + body + '\n    return RESULT\n' +
+    'try:\n    RESULT = ' + name + '()\nfinally:\n    del ' + name + '\n';
+}
+
+export function withScopedEditorPrelude(body) {
+  return withCallScope(withEditorPrelude(body));
+}
+
+export function withScopedAssetPrelude(body) {
+  return withCallScope(withAssetPrelude(body));
 }

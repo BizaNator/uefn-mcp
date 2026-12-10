@@ -90,6 +90,21 @@ function firstText(result) {
   return '';
 }
 
+/** True when `detail` is the same text, or the JSON error object already unpacked into `error`. */
+function detailAlreadyUnpacked(error, detail) {
+  if (!detail || detail === error) return true;
+  try {
+    const parsed = JSON.parse(detail);
+    const err = parsed && typeof parsed.error === 'object' && parsed.error && !Array.isArray(parsed.error)
+      ? parsed.error
+      : null;
+    const message = err && typeof err.message === 'string' ? err.message.trim() : '';
+    return message !== '' && message === error;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Unwrap callHostedMcp's envelope into the compile verdict.
  * `ok` means a verdict (or a definite hosted error) came back; `passed` is the
@@ -100,13 +115,17 @@ export function summarizeCompileCheck(hosted) {
   if (!hosted.ok) {
     // An MCP isError carries its reason in the content (e.g. zod rejecting a
     // timeout under 30 s); surface it instead of the bare envelope label.
+    // callHostedMcp already unpacks `{error:{message,code}}` text into error/code,
+    // so do not append that JSON again.
     const detail = firstText(hosted.result);
+    const base = hosted.error || 'hosted compile_check failed';
     return {
       ok: false,
       remote: true,
-      error: detail
-        ? `${hosted.error || 'hosted compile_check failed'}: ${detail.slice(0, 400)}`
-        : hosted.error || 'hosted compile_check failed',
+      error: detail && !detailAlreadyUnpacked(base, detail)
+        ? `${base}: ${detail.slice(0, 400)}`
+        : base,
+      ...(hosted.code !== undefined ? { code: hosted.code } : {}),
       hint: hosted.hint,
       url: hosted.url,
       result: hosted.result,

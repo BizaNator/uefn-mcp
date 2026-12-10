@@ -79,7 +79,7 @@ export function epicUnreachableMessage(url, why) {
     path = parsed.path || '/mcp';
   } catch { /* keep the setup defaults */ }
   return `Cannot reach Epic MCP ${url} (${why}) — is UEFN open with the in-editor MCP server started? `
-    + 'UEFN 43.00+: MCP settings live in Editor Settings (Start/Stop MCP controls; no per-project toggle). '
+    + 'UEFN 43.00+: MCP settings live in Editor Settings (Start/Stop MCP controls; no per-project toggle). Current editor is 43.10. '
     + 'Before 43.00: enable "Python Editor Scripting" and "UEFN MCP Toolsets" (Project Settings > Beta Access), '
     + 'then Editor Preferences > Model Context Protocol > Auto Start Server (search "Model Context Protocol") '
     + `(setup writes this plus port ${port} / path ${path}: bAutoStartServer=True, ServerPortNumber=${port}, ServerUrlPath=${path}; relaunch UEFN after a change), `
@@ -216,7 +216,7 @@ export class EpicMcpClient {
    * Call one Valkyrie toolset tool through Epic's `call_tool` and return its
    * `returnValue`. Throws on transport, JSON-RPC, isError, or a non-JSON reply.
    */
-  async callToolset(toolsetName, toolName, args = {}) {
+  async callToolset(toolsetName, toolName, args = {}, { raw = false } = {}) {
     await this.connect();
     const id = this.nextId++;
     const out = await this._post({
@@ -240,6 +240,8 @@ export class EpicMcpClient {
     } catch {
       throw new Error(`${toolName}: unexpected reply ${text.slice(0, 400)}`);
     }
+    // raw: the parsed reply itself, for callers that must judge its exact shape.
+    if (raw) return json;
     // Same contract as the proven Python client: json.loads(text).get('returnValue').
     return json && typeof json === 'object' && !Array.isArray(json) ? json.returnValue : undefined;
   }

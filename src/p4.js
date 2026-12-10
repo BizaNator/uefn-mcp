@@ -4,6 +4,7 @@
 // stay human-gated. Playbook: get_skill('uefn-p4') via call_hosted_mcp.
 
 import { spawn } from 'child_process';
+import { destructiveP4Allowed, submitAllowed } from './autonomy-policy.js';
 
 export const P4_COMMAND_NAMES = Object.freeze(['info', 'opened', 'where', 'sync-preview', 'status']);
 
@@ -53,8 +54,21 @@ export function sanitizeP4Paths(paths) {
   return out;
 }
 
-export function buildP4Argv(command, { paths } = {}) {
+const WORKFLOW = new Set(['submit', 'edit', 'add', 'sync']);
+const DESTRUCTIVE_P4 = new Set(['delete', 'revert', 'obliterate']);
+
+export function buildP4Argv(command, { paths, env = process.env } = {}) {
   const name = String(command || '').trim();
+  if (WORKFLOW.has(name) && submitAllowed(env)) {
+    const args = name === 'sync' ? ['sync'] : [name];
+    args.push(...sanitizeP4Paths(paths));
+    return args;
+  }
+  if (DESTRUCTIVE_P4.has(name) && !destructiveP4Allowed(env)) {
+    throw new Error(
+      `p4 ${name} stays confirm (UEFN_MCP_AUTONOMY_P4_DESTRUCTIVE). Do not delete .lore.backup.`
+    );
+  }
   if (BLOCKED.has(name) || name === 'sync') {
     throw new Error(
       `p4 ${name} is not allowed from this client. Read-only: ${P4_COMMAND_NAMES.join(', ')}. Submit stays human-gated.`
@@ -146,8 +160,8 @@ export function runP4(command, opts = {}, deps = {}) {
         error: timedOut ? `p4 timed out after ${timeoutMs}ms` : undefined,
         note:
           command === 'sync-preview'
-            ? 'Preview only (p4 sync -n). Did not transfer files. Submit stays human-gated.'
-            : 'Read-only p4. Submit stays human-gated.',
+            ? 'Preview only (p4 sync -n). Did not transfer files. Workflow submit, edit, add, and sync are autonomous. p4 delete, obliterate, and revert stay confirm.'
+            : 'Workflow submit, edit, add, and sync are autonomous. p4 delete, obliterate, and revert stay confirm. Do not delete .lore.backup.',
       });
     });
   });

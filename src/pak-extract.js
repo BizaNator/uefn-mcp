@@ -24,7 +24,7 @@ import { hostedMcpConfigured, hostedMcpKeyPresent, resolveHostedAccessToken, res
 import { oauthTokenPresent } from './hosted-mcp-oauth.js';
 import { currentCaller } from './request-context.js';
 
-export const PAK_ICON_CLASSES = Object.freeze(['device', 'character', 'item', 'prop']);
+export const PAK_ICON_CLASSES = Object.freeze(['device', 'character', 'item', 'prop', 'sidekick']);
 export const PAK_SLUG_RE = /^[a-z0-9][a-z0-9-]{0,80}$/;
 export const PAK_EXTRACT_API_PATH = '/mcp-api/pak-extract';
 export const MAX_PAK_EXTRACT_LIMIT = 500;
@@ -62,7 +62,7 @@ export function validatePakExtractRequest(input) {
   const body = input;
   const iconClass = body.class;
   if (typeof iconClass !== 'string' || !PAK_ICON_CLASSES.includes(iconClass)) {
-    return { ok: false, error: 'class must be one of device, character, item, prop' };
+    return { ok: false, error: `class must be one of ${PAK_ICON_CLASSES.join(', ')}` };
   }
   let limit;
   if (body.limit != null) {
@@ -108,7 +108,7 @@ export function validatePakExtractRequest(input) {
 /** R2 object key: pak-extract/<class>/<slug>.png */
 export function pakResultKey(iconClass, slug) {
   if (!PAK_ICON_CLASSES.includes(iconClass)) {
-    throw new Error('class must be one of device, character, item, prop');
+    throw new Error(`class must be one of ${PAK_ICON_CLASSES.join(', ')}`);
   }
   if (typeof slug !== 'string' || !PAK_SLUG_RE.test(slug)) {
     throw new Error('slug must match ^[a-z0-9][a-z0-9-]{0,80}$');

@@ -2,8 +2,10 @@ import { readFileSync, statSync } from 'fs';
 import { CONFIG, SOURCES, resolveNewest, resolveNewestMeta, editorLogPath } from './config.js';
 import { describeLogMeta } from './get-log-tail.js';
 import { parseVerseBuildLine, parseRuntimeErrorLine, deduplicateErrors, matchKnownLogIssues, findLoreBackup } from './error-parser.js';
+import { leakedObjectsFromBuildLines } from './verse-push-warning.js';
 import { resolveOwnEditorLog } from './log-identity.js';
 import { checkVerseFileBudget, findTooManyStagedFiles, TOO_MANY_STAGED_FILES, TOO_MANY_STAGED_EXPLANATION } from './verse-file-budget.js';
+import { findVerseVmBeaconIssue } from './verse-vm-beacon.js';
 
 const BUILD_START_RE = /GatherAllVersePackages\(\) took/;
 // HAZARD (pre-existing, unchanged here): `VerseBuild: SUCCESS -- Build complete.` is
@@ -112,11 +114,18 @@ export function getVerseErrors() {
     }
   }
   const stamp = parseLogTimestamp(lines[lastBlock.endIdx]);
+  const leaked = leakedObjectsFromBuildLines(lines, lastBlock.startIdx);
   return {
     errors: deduplicateErrors(errors),
     warnings: deduplicateErrors(warnings),
     buildFound: true,
     buildStatus: lastBlock.status,
+    ...(leaked ? {
+      leaked_objects: true,
+      advice: leaked.advice,
+      ticket: leaked.ticket,
+      warning: leaked,
+    } : {}),
     // FRESHNESS — the parser reports the LAST build in the log, which is not
     // necessarily a build of your current edits. A stale "success" was read as
     // a passing build on the CCA project (2026-07-22) when the real compile had
@@ -182,6 +191,12 @@ export function getBuildStatus() {
     // file write before treating `status: success` as a green build.
     buildFinishedAt: result.buildFinishedAt,
     buildAgeSeconds: result.buildAgeSeconds,
+    ...(result.leaked_objects ? {
+      leaked_objects: true,
+      advice: result.advice,
+      ticket: result.ticket,
+      warning: result.warning,
+    } : {}),
     logFile: result.logFile,
     projectName: result.projectName,
     identityProven: result.identityProven,
@@ -269,6 +284,8 @@ export async function getSessionDiagnostics({
         }
         for (const issue of matchKnownLogIssues(line)) knownHits.push({ ...issue, source: key });
       }
+      const verseVmBeacon = findVerseVmBeaconIssue(lines);
+      if (verseVmBeacon) knownHits.push({ ...verseVmBeacon, source: key });
       const lastN = (arr) => arr.slice(-perCategory);
       return {
         key,
@@ -351,8 +368,17 @@ function mergeKnownIssues(hits) {
       if (hit.gameFeatureSet) row.gameFeatureSet = hit.gameFeatureSet;
       if (hit.retired) row.retired = true;
       if (hit.hint) row.hint = hit.hint;
+      if (hit.also) row.also = hit.also;
+      if (hit.blocks === false) row.blocks = false;
+      if (hit.policyGate === true) row.policyGate = true;
+      if (hit.roleNeeded?.length) row.roleNeeded = [...hit.roleNeeded];
+      if (hit.publisherOnly) row.publisherOnly = hit.publisherOnly;
       if (hit.moduleIds?.length) row.moduleIds = [...hit.moduleIds];
       if (hit.cookJobIds?.length) row.cookJobIds = [...hit.cookJobIds];
+      if (hit.serverSide === true) row.serverSide = true;
+      if (hit.classification) row.classification = hit.classification;
+      if (hit.transient === true) row.transient = true;
+      if (hit.verseFailure === false) row.verseFailure = false;
       byId.set(hit.id, row);
     } else {
       for (const signal of hit.signals || []) {
@@ -378,6 +404,9 @@ function mergeKnownIssues(hits) {
       }
     }
     if (hit.ticket && !row.ticket) row.ticket = hit.ticket;
+    if (hit.action && !row.action) row.action = hit.action;
+    if (typeof hit.deltaMs === 'number' && typeof row.deltaMs !== 'number') row.deltaMs = hit.deltaMs;
+    if (hit.status && !row.status) row.status = hit.status;
     if (hit.artifactId) {
       row.artifactIds = row.artifactIds || [];
       if (!row.artifactIds.includes(hit.artifactId)) row.artifactIds.push(hit.artifactId);

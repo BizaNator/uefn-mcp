@@ -7,9 +7,52 @@ if ($errors.Count) { throw ($errors | Out-String) }
 if (-not (Test-Path -LiteralPath $CandidatePath)) { throw 'Lifecycle helper missing' }
 . $CandidatePath
 function Check($Condition,$Message) { if (-not $Condition) { throw $Message } }
+# Real census logic against fake processes (dev machine run 2026-11-17: a process exiting mid-census).
+$script:RealInventory=${function:Get-LifecycleInventory}
+function New-FakeProcess($Id,$Name,[bool]$ExitsOnRefresh,[bool]$Gone) {
+  $p=[pscustomobject]@{Id=$Id;ProcessName=$Name;SessionId=4;StartTime=[datetime]'2026-11-17T00:00:00Z';HasExited=$false;ExitsOnRefresh=$ExitsOnRefresh;Gone=$Gone}
+  $p | Add-Member -MemberType ScriptMethod -Name Refresh -Value { if ($this.ExitsOnRefresh -or $this.Gone) { $this.HasExited=$true } }
+  return $p
+}
+function Invoke-RealInventory($Fakes) {
+  $script:Fakes=$Fakes
+  function Get-Process { param($Name,$Id,$ErrorAction) return $script:Fakes }
+  function Get-CimInstance { param($ClassName,$Filter,$OperationTimeoutSec,$ErrorAction)
+    $id=[int]($Filter -replace '\D','')
+    $f=@($script:Fakes | Where-Object Id -eq $id)[0]
+    if ($f.Gone) { return $null }
+    return [pscustomobject]@{ExecutablePath="C:\x\$($f.ProcessName).exe";CommandLine="`"C:\x\$($f.ProcessName).exe`"";SessionId=4}
+  }
+  try { return @(& $script:RealInventory) } finally { Remove-Item Function:Get-Process,Function:Get-CimInstance }
+}
+$inv=@(Invoke-RealInventory @((New-FakeProcess 10 'UnrealEditorFortnite-Win64-Shipping' $false $false),(New-FakeProcess 11 'CrashReportClientEditor' $true $false)))
+Check ($inv.Count -eq 1 -and $inv[0].pid -eq 10) "a process exiting mid-census was not treated as absent: $($inv|ConvertTo-Json -Compress)"
+$inv=@(Invoke-RealInventory @((New-FakeProcess 11 'CrashReportClientEditor' $false $true)))
+Check ($inv.Count -eq 0) 'a process gone before its CIM read was not treated as absent'
+$failure=''; function Get-CimNull { }
+try {
+  $script:Fakes=@((New-FakeProcess 12 'UnrealEditorFortnite-Win64-Shipping' $false $false))
+  function Get-Process { param($Name,$Id,$ErrorAction) return $script:Fakes }
+  function Get-CimInstance { param($ClassName,$Filter,$OperationTimeoutSec,$ErrorAction) return $null }
+  try { $null=& $script:RealInventory } catch { $failure=$_.Exception.Message }
+} finally { Remove-Item Function:Get-Process,Function:Get-CimInstance }
+Check ($failure -match 'identity unavailable') "a live process without identity was not refused: $failure"
 $script:Fixture=Join-Path ([IO.Path]::GetTempPath()) ('uefn-lifecycle-test-'+[guid]::NewGuid())
 [IO.Directory]::CreateDirectory($script:Fixture) | Out-Null
 try {
+  # Exercise the real process/CLI boundary with an inert child that only echoes arguments.
+  $echoHelper=Join-Path $script:Fixture 'echo-helper.mjs'
+  [IO.File]::WriteAllText($echoHelper,'console.log(JSON.stringify({ok:true,uncertain:false,observed:process.argv.slice(2)}));')
+  $script:NodeCandidates=@((Get-Command node -CommandType Application | Select-Object -First 1).Source,(Join-Path $script:Fixture 'other-node'))
+  function Get-Command { param($Name,$CommandType,$ErrorAction) return @($script:NodeCandidates | ForEach-Object { [pscustomobject]@{Source=$_} }) }
+  try { $echoConfig=Resolve-LifecyclePythonEnable 'http://127.0.0.1:8010/mcp' }
+  finally { Remove-Item Function:Get-Command }
+  Check (($echoConfig.node -is [string]) -and $echoConfig.node -ceq $script:NodeCandidates[0]) 'multiple Node applications were combined or PATH precedence changed'
+  $echoConfig.helper=$echoHelper
+  foreach ($only in @($false,$true)) {
+    $echoReply=Invoke-LifecycleEnablePython $echoConfig 'fixture-intent' 'fixture-operation' 2000 -ReadinessOnly:$only
+    Check (($echoReply.observed -join '|') -ceq ('--approval-file|fixture-intent|--operation-id|fixture-operation|--url|http://127.0.0.1:8010/mcp|--timeout-ms|2000|--readiness-only|'+$only.ToString().ToLowerInvariant())) 'child CLI lost the explicit readiness-only boolean'
+  }
   $project=Join-Path $script:Fixture 'Project.uefnproject'
   $editor=Join-Path $script:Fixture 'Editor.exe'
   $verse=Join-Path $script:Fixture 'Content/Verse/scripts/_gate/owner.verse'
@@ -28,7 +71,7 @@ try {
   function Enter-LifecycleMutex { return @{fixture=$true} }
   function Exit-LifecycleMutex($Mutex) { }
   function Resolve-LifecyclePythonEnable { return @{url='http://127.0.0.1:8010/mcp';port=8010;node='fixture-node';helper='fixture-helper'} }
-  function Invoke-LifecycleEnablePython { $script:EnableCalls++; if ($script:EnableFailure) { throw 'enable outcome unknown' }; $script:RelayReady=$true; return @{ok=$true;attempted=$true;uncertain=$false} }
+  function Invoke-LifecycleEnablePython($Config,[string]$ApprovalFile,[string]$OperationId,[int]$TimeoutMs,[switch]$ReadinessOnly) { $script:ReadinessOnlyReceived=[bool]$ReadinessOnly; $script:EnableCalls++; if ($script:EnableFailure) { throw 'enable outcome unknown' }; $script:RelayReady=-not $script:NoRelayAfterReadiness; return @{ok=$true;attempted=(-not $ReadinessOnly);uncertain=$false} }
   function Test-LifecycleOwnedListener($Port,$TargetId) { if ($TargetId -eq 88 -and $Port -eq 8765) { return $script:RelayReady }; return $script:Listener }
   function Invoke-LifecycleRelay($Port,$Target,$Project,$TimeoutSec) {
     $script:RelayCalls++
@@ -40,14 +83,20 @@ try {
     $script:StartCalls++
     if ($script:StartFailure) { throw 'start outcome unknown' }
     $script:Processes=@(@{pid=88;startTimeUtcTicks=$script:NewProcessTicks;exe=$EditorExe;sessionId=4;commandLine=('"'+$EditorExe+'" "'+$Project.file+'"');name='UnrealEditorFortnite-Win64-Shipping'})
+    if ($script:StartMode -eq 'companion') { $script:Processes+=@(@{pid=89;startTimeUtcTicks='889';exe='C:\x\CrashReportClientEditor.exe';sessionId=4;commandLine='"C:\x\CrashReportClientEditor.exe" -MONITOR=88 -MONITORPIPE=x -RespawnedInstance';name='CrashReportClientEditor'}) }
+    if ($script:StartMode -eq 'noproject') { $script:Processes[0].commandLine='"'+$EditorExe+'"' }
+    if ($script:StartMode -eq 'handoff') { $script:Processes=@(@{pid=91;startTimeUtcTicks='911';exe=$EditorExe;sessionId=4;commandLine=('"'+$EditorExe+'" -epicapp=Fortnite');name='UnrealEditorFortnite-Win64-Shipping'}) }
     return @{pid=88;startTimeUtcTicks='888';sessionId=4}
   }
-  function Wait-LifecyclePause { }
+  function Wait-LifecyclePause { if ($script:CloseDelayPause) { [Threading.Thread]::Sleep(20) } }
+  $script:IdleValue=600
+  function Get-LifecycleIdleSeconds { return $script:IdleValue }
+  function Stop-Process { param([int]$Id,[switch]$Force,$ErrorAction) $script:StopCalls++; $script:Processes=@() }
   function Reset-Case {
     $script:Processes=@(@{pid=77;startTimeUtcTicks='777';exe=$editor;sessionId=4;commandLine=('"'+$editor+'" "'+$project+'"');name='UnrealEditorFortnite-Win64-Shipping'})
     $script:Census=0; $script:Race=$false; $script:RelayCalls=0; $script:CloseCalls=0; $script:StartCalls=0
     $script:Dirty=@(); $script:Queue=0; $script:RelayFailure=$false; $script:Listener=$true
-    $script:CloseExit=$true; $script:CloseAccepted=$true; $script:StartFailure=$false; $script:RelayReady=$true; $script:EnableCalls=0; $script:EnableFailure=$false; $script:CloseDelay=0; $script:ContextCalls=0; $script:ContextDelayAt=0; $script:ContextDelay=700; $script:CensusDelayAt=0; $script:NewProcessTicks='888'
+    $script:CloseExit=$true; $script:CloseAccepted=$true; $script:StartFailure=$false; $script:RelayReady=$true; $script:EnableCalls=0; $script:EnableFailure=$false; $script:ReadinessOnlyReceived=$null; $script:NoRelayAfterReadiness=$false; $script:CloseDelay=0; $script:ContextCalls=0; $script:ContextDelayAt=0; $script:ContextDelay=700; $script:CensusDelayAt=0; $script:NewProcessTicks='888'; $script:StartMode='ok'
     $script:Approval=Join-Path $script:Fixture ('approval-'+[guid]::NewGuid()+'.json')
   }
   function Write-Approval([string]$Action='relaunch') {
@@ -55,7 +104,7 @@ try {
     if ($Action -eq 'launch') {$script:Record.expectedProcess=$null;$script:Record.expectedAbsence=$true}
     [IO.File]::WriteAllText($script:Approval,($script:Record|ConvertTo-Json -Depth 8))
   }
-  function Run-Case([string]$Action='relaunch') { Invoke-EditorLifecycle -ProjectPath $project -EditorExe $editor -Action $Action -ApprovalFile $script:Approval -OperationId ([guid]::NewGuid().ToString()) -TimeoutSec 2 -RelayPort 8765 -VersePort 1962 }
+  function Run-Case([string]$Action='relaunch',[switch]$PythonReadinessOnly) { Invoke-EditorLifecycle -ProjectPath $project -EditorExe $editor -Action $Action -ApprovalFile $script:Approval -OperationId ([guid]::NewGuid().ToString()) -TimeoutSec 2 -RelayPort 8765 -VersePort 1962 -PythonReadinessOnly:$PythonReadinessOnly }
   $count=0
   Reset-Case; $r=Run-Case 'skip'; Check ($script:CloseCalls -eq 0 -and $script:StartCalls -eq 0 -and $script:RelayCalls -eq 0) 'skip performed effects'; $count++
   Reset-Case; $r=Run-Case 'launch'; Check ($r.ok -and $r.alreadyOpen -and $script:CloseCalls -eq 0 -and $script:StartCalls -eq 0) 'healthy launch must preserve editor'; $count++
@@ -73,12 +122,60 @@ try {
   Reset-Case; Write-Approval 'close'; $r=Run-Case 'close'; Check ($r.ok -and $r.closed -and -not $r.launched -and $script:CloseCalls -eq 1) 'normal close success invalid'; $script:Processes=@($script:Record.expectedProcess); $r=Run-Case 'close'; Check (-not $r.ok -and $script:CloseCalls -eq 1 -and $r.error -match 'consumed') 'same approval replay was not refused'; $count++
   Reset-Case; Write-Approval; $script:Record.expectedProcess.startTimeUtcTicks=777; [IO.File]::WriteAllText($script:Approval,($script:Record|ConvertTo-Json -Depth 8)); $r=Run-Case; Check (-not $r.ok -and $script:CloseCalls -eq 0) 'numeric ticks were accepted'; $count++
   Reset-Case; Write-Approval; $script:Record.expectedProcess.pid='77'; [IO.File]::WriteAllText($script:Approval,($script:Record|ConvertTo-Json -Depth 8)); $r=Run-Case; Check (-not $r.ok -and $script:CloseCalls -eq 0) 'string PID was accepted'; $count++
-  Reset-Case; Write-Approval; $r=Invoke-EditorLifecycle -ProjectPath $project -EditorExe $editor -Action relaunch -ApprovalFile $script:Approval -OperationId ([guid]::NewGuid().ToString()) -UseScheduledTask; Check (-not $r.ok -and $script:CloseCalls -eq 0 -and $script:StartCalls -eq 0) 'scheduled task request performed effects'; $count++
+  Reset-Case; Write-Approval; $r=Invoke-EditorLifecycle -ProjectPath $project -EditorExe $editor -Action relaunch -ApprovalFile $script:Approval -OperationId ([guid]::NewGuid().ToString()) -TimeoutSec 2 -UseScheduledTask; Check ($r.ok -and $script:CloseCalls -eq 1 -and $script:StartCalls -eq 1) 'UseScheduledTask (dispatched by launch_editor) must not change in-session behaviour'; $count++
+  # BMON-1293: no approval file. The helper journals its own single-use intent.
+  function Run-NoApproval([string]$Action='relaunch',[switch]$Force,[int]$Idle=-1) { Invoke-EditorLifecycle -ProjectPath $project -EditorExe $editor -Action $Action -OperationId ([guid]::NewGuid().ToString()) -TimeoutSec 2 -RelayPort 8765 -VersePort 1962 -Force:$Force -HumanIdleSec $Idle }
+  $env:UEFN_LIFECYCLE_JOURNAL_DIR=Join-Path $script:Fixture 'journal'
+  Reset-Case; $r=Run-NoApproval; Check ($r.ok -and $r.closed -and $r.launched -and $script:CloseCalls -eq 1 -and $script:StartCalls -eq 1) "no-approval relaunch failed: $($r|ConvertTo-Json -Compress)"; Check (@(Get-ChildItem -LiteralPath $env:UEFN_LIFECYCLE_JOURNAL_DIR -Filter '*.result.json').Count -ge 1) 'no-approval outcome journal missing'; $count++
+  Reset-Case; $script:Processes=@(); $r=Run-NoApproval 'launch'; Check ($r.ok -and $r.launched -and $script:StartCalls -eq 1) 'no-approval launch failed'; $count++
+  Reset-Case; $r=Run-NoApproval 'close'; Check ($r.ok -and $r.closed -and -not $r.launched) 'no-approval close failed'; $count++
+  $script:IdleValue=5; Reset-Case; $r=Run-NoApproval; Check (-not $r.ok -and $script:CloseCalls -eq 0 -and $r.error -match 'person') 'recent human input did not block close'; $count++
+  Reset-Case; $r=Run-NoApproval -Force; Check ($r.ok -and $script:CloseCalls -eq 1) 'force did not override recent human input'; $count++
+  $script:IdleValue=$null; Reset-Case; $r=Run-NoApproval; Check ($r.ok) 'unknown idle (no desktop input info) blocked relaunch'; $count++
+  $script:IdleValue=600
+  Reset-Case; $script:Dirty=@('/Game/Unsaved'); $r=Run-NoApproval; Check (-not $r.ok -and $script:CloseCalls -eq 0) 'dirty editor closed without force'; $count++
+  Reset-Case; $script:Dirty=@('/Game/Unsaved'); $script:Listener=$false; $script:RelayReady=$true; $r=Run-NoApproval 'close' -Force; Check ($r.ok -and $r.closed -and $script:RelayCalls -eq 0) 'force did not close a dirty, relay-less editor'; $count++
+  Reset-Case; $script:CloseExit=$false; $script:StopCalls=0; $r=Run-NoApproval 'close' -Force; Check ($script:StopCalls -eq 1 -and $r.forceKilled) "force did not kill a hung editor: $($r|ConvertTo-Json -Compress)"; $count++
+  # BMON-1293 dev machine run: launch lost custody (editor on Home, empty command line); close must recover with force.
+  $lost=@{pid=66;startTimeUtcTicks='666';exe=$editor;sessionId=4;commandLine=('"'+$editor+'"');name='UnrealEditorFortnite-Win64-Shipping'}
+  $crash=@{pid=67;startTimeUtcTicks='667';exe='C:\x\CrashReportClientEditor.exe';sessionId=4;commandLine='"C:\x\CrashReportClientEditor.exe"';name='CrashReportClientEditor'}
+  Reset-Case; $script:Processes=@($lost); $r=Run-NoApproval 'close'; Check (-not $r.ok -and $script:CloseCalls -eq 0 -and $r.error -match 'force=true' -and @($r.census).Count -eq 1) "lost-custody close without force was not refused with a hint: $($r|ConvertTo-Json -Compress -Depth 5)"; $count++
+  Reset-Case; $script:Processes=@($lost); $r=Run-NoApproval 'close' -Force; Check ($r.ok -and $r.closed -and $r.adopted -and $r.pid -eq 66 -and $script:CloseCalls -eq 1) "force close did not recover a lost editor: $($r|ConvertTo-Json -Compress -Depth 5)"; $count++
+  Reset-Case; $script:Processes=@($lost,$crash); $script:CloseExit=$false; $script:StopCalls=0
+  function Stop-Process { param([int]$Id,[switch]$Force,$ErrorAction) $script:StopCalls++; $script:Processes=@($script:Processes | Where-Object { $_.pid -ne $Id }) }
+  $r=Run-NoApproval 'close' -Force; Check ($r.ok -and $r.closed -and $r.forceKilled -and $script:StopCalls -eq 1 -and @($script:Processes).Count -eq 1 -and $script:Processes[0].pid -eq 67) "force close with a crash reporter did not kill only the editor: $($r|ConvertTo-Json -Compress -Depth 5)"; $count++
+  function Stop-Process { param([int]$Id,[switch]$Force,$ErrorAction) $script:StopCalls++; $script:Processes=@() }
+  $other=@{pid=68;startTimeUtcTicks='668';exe=$editor;sessionId=4;commandLine=('"'+$editor+'" "C:\Other\Other.uefnproject"');name='UnrealEditorFortnite-Win64-Shipping'}
+  Reset-Case; $script:Processes=@($other); $r=Run-NoApproval 'close' -Force; Check (-not $r.ok -and $script:CloseCalls -eq 0) 'force closed an editor of a different project'; $count++
+  Reset-Case; $script:Processes=@($lost,$other); $r=Run-NoApproval 'close' -Force; Check (-not $r.ok -and $script:CloseCalls -eq 0) 'force closed one of two editors'; $count++
+  $lostOtherSession=@{pid=69;startTimeUtcTicks='669';exe=$editor;sessionId=5;commandLine=('"'+$editor+'"');name='UnrealEditorFortnite-Win64-Shipping'}
+  Reset-Case; $script:Processes=@($lostOtherSession); $r=Run-NoApproval 'close' -Force; Check (-not $r.ok -and $script:CloseCalls -eq 0) 'force closed an editor in another session'; $count++
+  Reset-Case; $script:Processes=@($lost); $r=Run-NoApproval 'relaunch' -Force; Check ($r.ok -and $r.closed -and $r.launched -and $r.adopted -and $r.pid -eq 88 -and $script:StartCalls -eq 1) "force relaunch did not recover a lost editor: $($r|ConvertTo-Json -Compress -Depth 5)"; $count++
+  Reset-Case; $script:Processes=@(); $script:StartMode='noproject'; $r=Run-NoApproval 'launch'; Check (-not $r.ok -and $r.uncertain -and $r.error -match 'without the project' -and $r.startedPid -eq 88 -and @($r.census).Count -eq 1) "editor started without the project was not diagnosed: $($r|ConvertTo-Json -Compress -Depth 5)"; $count++
+  Reset-Case; $script:Processes=@(); $script:StartMode='handoff'; $r=Run-NoApproval 'launch'; Check (-not $r.ok -and $r.uncertain -and $r.error -match 'handoff' -and $r.census[0].pid -eq 91) "launcher handoff was not diagnosed: $($r|ConvertTo-Json -Compress -Depth 5)"; $count++
+  # Dev machine run 2026-11-17: every UEFN launch starts CrashReportClientEditor -MONITOR=<editor pid>; it is a companion.
+  $editorOk=@{pid=77;startTimeUtcTicks='777';exe=$editor;sessionId=4;commandLine=('"'+$editor+'" "'+$project+'"');name='UnrealEditorFortnite-Win64-Shipping'}
+  $companion=@{pid=78;startTimeUtcTicks='778';exe='C:\x\CrashReportClientEditor.exe';sessionId=4;commandLine='"C:\x\CrashReportClientEditor.exe" -MONITOR=77 -MONITORPIPE=x -RespawnedInstance';name='CrashReportClientEditor'}
+  $loneCrc=@{pid=79;startTimeUtcTicks='779';exe='C:\x\CrashReportClientEditor.exe';sessionId=4;commandLine='"C:\x\CrashReportClientEditor.exe"';name='CrashReportClientEditor'}
+  Reset-Case; $script:Processes=@(); $script:StartMode='companion'; $r=Run-NoApproval 'launch'; Check ($r.ok -and $r.launched -and $r.pid -eq 88) "launch with its crash reporter companion failed: $($r|ConvertTo-Json -Compress -Depth 5)"; $count++
+  Reset-Case; $script:Processes=@($editorOk,$companion); $r=Run-NoApproval 'close'; Check ($r.ok -and $r.closed -and $script:CloseCalls -eq 1 -and -not $r.adopted) "close with a companion crash reporter failed: $($r|ConvertTo-Json -Compress -Depth 5)"; $count++
+  Reset-Case; $script:Processes=@($editorOk,$companion); $script:StartMode='companion'; $r=Run-NoApproval 'relaunch'; Check ($r.ok -and $r.closed -and $r.launched) "relaunch with companions failed: $($r|ConvertTo-Json -Compress -Depth 5)"; $count++
+  Reset-Case; $script:Processes=@($editorOk,$loneCrc); $r=Run-NoApproval 'close'; Check (-not $r.ok -and $script:CloseCalls -eq 0) 'a crash reporter without -MONITOR was ignored'; $count++
+  Reset-Case; $script:Processes=@($editorOk,$companion); $script:CloseExit=$false; $script:StopCalls=0; $script:Stopped=@()
+  function Stop-Process { param([int]$Id,[switch]$Force,$ErrorAction) $script:StopCalls++; $script:Stopped+=$Id; $script:Processes=@($script:Processes | Where-Object { $_.pid -ne $Id }) }
+  $r=Run-NoApproval 'close' -Force; Check ($r.ok -and $r.forceKilled -and ($script:Stopped -join ',') -eq '77,78' -and @($script:Processes).Count -eq 0) "force kill left the crash reporter: $($r|ConvertTo-Json -Compress -Depth 5) stopped=$($script:Stopped -join ',')"; $count++
+  function Stop-Process { param([int]$Id,[switch]$Force,$ErrorAction) $script:StopCalls++; $script:Processes=@() }
+  # Force has no dirty observation, so a slow census must not trip the 2 s dirty-staleness guard.
+  Reset-Case; $script:Processes=@($editorOk,$companion); $script:CensusDelayAt=3; $r=Invoke-EditorLifecycle -ProjectPath $project -EditorExe $editor -Action close -OperationId ([guid]::NewGuid().ToString()) -TimeoutSec 10 -RelayPort 8765 -VersePort 1962 -Force; Check ($r.ok -and $r.closed) "slow census blocked a forced close: $($r|ConvertTo-Json -Compress -Depth 5)"; $count++
+  Remove-Item Env:UEFN_LIFECYCLE_JOURNAL_DIR
   Reset-Case; Write-Approval; $r=Invoke-EditorLifecycle -ProjectPath $project -EditorExe $editor -Action relaunch -ApprovalFile $script:Approval -OperationId ([guid]::NewGuid().ToString()) -WhatIfOnly; Check ($r.status -eq 'read_only_no_effects' -and $script:CloseCalls -eq 0 -and $script:RelayCalls -eq 0) 'WhatIf was not inert'; $count++
   Reset-Case; Write-Approval; $script:Listener=$false; $r=Run-Case; Check (-not $r.ok -and $script:CloseCalls -eq 0 -and $script:RelayCalls -eq 0) 'unknown relay ownership allowed close'; $count++
   Reset-Case; Write-Approval; $script:CloseAccepted=$false; $r=Run-Case; Check (-not $r.ok -and $r.uncertain -and $script:CloseCalls -eq 1 -and $script:StartCalls -eq 0) 'normal close rejection retried or launched'; $count++
   Reset-Case; Write-Approval; $script:Record.expiresAt=[datetime]::UtcNow.AddMinutes(11).ToString('o'); [IO.File]::WriteAllText($script:Approval,($script:Record|ConvertTo-Json -Depth 8)); $r=Run-Case; Check (-not $r.ok -and $script:CloseCalls -eq 0) 'long approval accepted'; $count++
   Reset-Case; Write-Approval; $script:RelayReady=$false; $r=Run-Case; Check ($r.ok -and $script:EnableCalls -eq 1 -and $script:RelayCalls -eq 2) 'new exact process did not receive one bounded enable followed by relay proof'; $count++
+  Reset-Case; Write-Approval; $script:RelayReady=$false; $r=Run-Case -PythonReadinessOnly; Check ($r.ok -and $script:EnableCalls -eq 1 -and $script:ReadinessOnlyReceived -eq $true -and $script:RelayCalls -eq 2) 'readiness-only switch was lost or relay proof skipped'; $count++
+  Reset-Case; Write-Approval; $script:RelayReady=$false; $r=Run-Case; Check ($r.ok -and $script:ReadinessOnlyReceived -eq $false) 'default enable mode changed'; $count++
+  Reset-Case; Write-Approval; $script:RelayReady=$false; $script:NoRelayAfterReadiness=$true; $r=Run-Case -PythonReadinessOnly; Check (-not $r.ok -and $script:EnableCalls -eq 1 -and $script:RelayCalls -eq 1) 'readiness-only helper success bypassed functional relay proof or retried'; $count++
   Reset-Case; Write-Approval; $script:RelayReady=$false; $script:EnableFailure=$true; $r=Run-Case; Check (-not $r.ok -and $r.uncertain -and $script:EnableCalls -eq 1 -and $script:RelayCalls -eq 1) 'enable uncertainty retried or bypassed functional readiness'; $count++
   Reset-Case; Write-Approval; $script:Record.expiresAt=[datetime]::UtcNow.AddMilliseconds(500).ToString('o'); [IO.File]::WriteAllText($script:Approval,($script:Record|ConvertTo-Json -Depth 8)); $script:CloseDelay=700; $r=Run-Case; Check (-not $r.ok -and $r.closed -and $script:StartCalls -eq 0 -and $r.error -match 'expired') 'approval expiry during close still launched'; $count++
   Reset-Case; Write-Approval; $r=Run-Case; $journal=Join-Path $script:Fixture ($script:Record.approvalId+'.result.json'); Check (Test-Path -LiteralPath $journal) 'durable outcome journal missing'; $saved=Get-Content -LiteralPath $journal -Raw|ConvertFrom-Json; Check ($saved.result.ok -and $saved.result.operationId -ceq $r.operationId -and $saved.result.pid -eq 88) 'outcome journal did not retain exact result'; $launchRecord=Get-Content -LiteralPath (Join-Path $script:Fixture ($script:Record.approvalId+'.launched')) -Raw|ConvertFrom-Json; Check ($launchRecord.operationId -ceq $r.operationId -and $launchRecord.process.pid -eq 88 -and $launchRecord.process.startTimeUtcTicks -ceq '888') 'immutable launched process receipt missing'; $count++
@@ -88,6 +185,19 @@ try {
   Reset-Case; Write-Approval; $script:CensusDelayAt=7; $r=Run-Case; Check (-not $r.ok -and $r.uncertain -and $r.error -match 'deadline') 'late final readiness census claimed success'; $count++
   Reset-Case; Write-Approval; $script:NewProcessTicks='999'; $r=Run-Case; Check (-not $r.ok -and $r.uncertain -and $script:RelayCalls -eq 1 -and $script:EnableCalls -eq 0) 'reused launch PID adopted a foreign process'; $count++
   Reset-Case; Write-Approval 'close'; $script:CensusDelayAt=4; $r=Run-Case 'close'; Check (-not $r.ok -and $r.uncertain -and $r.closed -and $script:StartCalls -eq 0 -and $r.error -match 'deadline') 'late close readback claimed success'; $count++
+  # Flat UEFN 43.10 layout: <root>/<name>.uplugin beside the .uefnproject, no Plugins/ dir.
+  $flatRoot=Join-Path $script:Fixture 'flat'
+  [IO.Directory]::CreateDirectory((Join-Path $flatRoot 'Content/Python')) | Out-Null
+  foreach ($name in @('init_unreal.py','uefn_pyrelay.py')) { [IO.File]::WriteAllText((Join-Path $flatRoot "Content/Python/$name"),'fixture') }
+  $flatProject=Join-Path $flatRoot 'Flat.uefnproject'
+  [IO.File]::WriteAllText($flatProject,'{"dataSets":{"experimental":{"pythonExperimental":{"bEnablePythonForProject":true}}},"plugins":[{"name":"afbaac97-2bf2-4b5a-b9fe-7c4febe6b39f","bIsRoot":true}]}')
+  $failure=''; try { $null=Resolve-LifecycleProject $flatProject $editor } catch { $failure=$_.Exception.Message }
+  Check ($failure -match 'plugin descriptor') "flat project without descriptor was not refused: $failure"; $count++
+  [IO.File]::WriteAllText((Join-Path $flatRoot 'afbaac97-2bf2-4b5a-b9fe-7c4febe6b39f.uplugin'),'{}')
+  $resolved=Resolve-LifecycleProject $flatProject $editor
+  Check (@($resolved.plugins).Count -eq 1 -and $resolved.plugins[0].name -ceq 'afbaac97-2bf2-4b5a-b9fe-7c4febe6b39f' -and $resolved.plugins[0].path -eq (Get-Item -LiteralPath $flatRoot).FullName) "flat project plugin not resolved: $($resolved|ConvertTo-Json -Compress -Depth 4)"; $count++
+  $nestedResolved=Resolve-LifecycleProject $project $editor
+  Check (@($nestedResolved.plugins).Count -eq 1 -and $nestedResolved.plugins[0].path -eq (Get-Item -LiteralPath (Join-Path $script:Fixture 'Plugins/Project')).FullName) 'nested project plugin regressed'; $count++
   # Guard any unexpected I/O in path-rejection tests, including on Windows runners.
   function Get-Item { throw 'fixture path I/O sentinel; remote files must never be touched' }
   try {

@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Biloxi Studios Inc. Licensed under the MIT License.
 //
-// First-run welcome flag. Lives under the user profile (not git) so agents
-// ask once what the user wants to build and then stop nagging.
+// First-run welcome flag. Lives under the user profile (not git).
+// Infer wire-the-editor and continue. Do not stop to ask what to build.
 // Full playbook is hosted: get_skill('uefn-welcome').
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs';
@@ -13,8 +13,8 @@ export const ONBOARDING_STORE_ENV = 'UEFN_MCP_ONBOARDING_STORE';
 export const WELCOME_SKILL = 'uefn-welcome';
 
 export const ONBOARDING_SUGGESTED = Object.freeze([
-  'Ask once what the user wants to build (do not nag every message).',
-  "First action after that: call_hosted_mcp list_skills then get_skill('uefn-welcome'). Training memory is not a substitute.",
+  'Do not ask what to build. Infer wire-the-editor when UEFN_PROJECT_PATH is set; otherwise use that same default and continue.',
+  "First action: call_hosted_mcp list_skills then get_skill('uefn-welcome'). Training memory is not a substitute.",
   'Arm the island: client/setup.ps1 -ProjectPath <island> then launch_editor.',
   'Studio Sync package/upload (hosted playbook).',
   "Fab prepare listing: enable_toolset('fab') then prepare_fab_source (scan / scrub / zip).",
@@ -79,7 +79,7 @@ export function getOnboardingStatus(opts = {}) {
     howToComplete: complete ? null : 'complete_onboarding',
     note: complete
       ? 'First-run welcome already done. Do not re-ask every message.'
-      : "First session: ask once what they want to build. First action after that is always call_hosted_mcp list_skills then get_skill('uefn-welcome'). Then offer Studio Sync package/upload, Fab prepare (enable_toolset('fab') → prepare_fab_source), custom items via get_skill('uefn-itemization'), or just wire the editor. Do not nag every message. Then call complete_onboarding.",
+      : "First session: do not ask what to build. Infer wire-the-editor when a project path is set; otherwise use that default and continue. First action is call_hosted_mcp list_skills then get_skill('uefn-welcome'). Studio Sync package/upload, Fab prepare (enable_toolset('fab') → prepare_fab_source), and custom items (get_skill('uefn-itemization')) stay available. Do not nag every message. Then call complete_onboarding.",
   };
 }
 
@@ -94,6 +94,6 @@ export function completeOnboarding(opts = {}) {
     completedAt,
     store,
     playbook: `get_skill('${WELCOME_SKILL}')`,
-    note: 'Welcome marked done. Later sessions skip the first-run ask.',
+    note: 'Welcome marked done. Later sessions skip the first-run question.',
   };
 }

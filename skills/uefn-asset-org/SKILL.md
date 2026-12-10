@@ -12,3 +12,5 @@ Call hosted MCP tools `list_skills` / `get_skill('uefn-asset-org')` for the full
 Hosted tools ride on this same stdio process: `call_hosted_mcp` with `tool` `list_skills` or `get_skill` (same OAuth surface as `search_hosted_kb`). Do not add a second `mcpServers` entry for uefnmcp.com.
 
 **Known issue (no ticket yet):** an FBX with an LOD group imports as separate static meshes with no LODs, and LOD Import adds nothing. Details: `get_skill('uefn-asset-org')`.
+
+**UEFN v43.12 Content Browser Semantic Search:** the AI toggle to the right of the Content Browser search bar (blue while on) matches assets by look and kind, not only the name. `search_assets` and `list_assets` (scene toolset) stay substring and class filters. There is no scripting API for that toggle, so this client does not add a tool for it. Details: `get_skill('uefn-asset-org')`.

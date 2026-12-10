@@ -21,6 +21,7 @@ Typed observations and code drive the declared scenario. Source and native/runti
 evidence stay separate from visual judgments. Reference comparisons and native
 bounds alone do not certify Fortnite gameplay scale, clearance or navigation.
 Existing owner authorization and input-lane ownership determine control scope.
+Level and cinematic checks call `discover_editor_capabilities` before native tools, then `upload_playtest_evidence`. The offline catalog is not live proof. Do not auto-execute destructive native tools. Uncertainty is not retried.
 
 Runnable client contracts: [PLAYTESTING-SUITE.md](../../docs/PLAYTESTING-SUITE.md).
 The hosted playbook is authoritative for workflow; this file is only a pointer.

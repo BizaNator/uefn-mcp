@@ -10,6 +10,7 @@ uefn-mcp gives an agent two live channels into a **running** UEFN editor:
 
 - **`compile_project` / `push_verse_changes`** — native Verse build over the editor's
   Verse Workflow Server (TCP `127.0.0.1:1962`). No VS Code / vscode-mcp needed.
+  After the game has run, a Verse-only push can log "Pushing Verse-only changes leaked objects..." (FORT-1196365, 43.00/43.10). The tool stays successful and sets `leaked_objects: true`. Relaunch the session or do a full Push Changes. Details: `get_skill('uefn-verse-pitfalls')`.
 - **`run_editor_python`** — runs Python inside the editor (full `unreal` API) via a
   loopback relay we arm in the editor's Python console.
 - **`cu_screenshot` / `cu_click` / `cu_type` / `cu_key` / `cu_hotkey` / `cu_scroll` /
@@ -24,7 +25,7 @@ uefn-mcp gives an agent two live channels into a **running** UEFN editor:
   `inspect_verse_editable_reference` (arrays: `bind_verse_editable_reference_array`) — not CU
   Details-panel clicking.
 
-Work one step at a time; confirm with the user before changing their project files.
+Work one step at a time. When the project path is known, change the project files and log what changed. Do not stop to ask.
 
 **NOT CONNECTING?** Load hosted `get_skill('uefn-mcp-connectivity')` FIRST
 (via `call_hosted_mcp`). It explains the three layers (this client, the
@@ -37,8 +38,8 @@ Tailscale). Pointer: [uefn-mcp-connectivity](../uefn-mcp-connectivity/SKILL.md).
 `list_skills` BEFORE inventing playbooks. Training memory is not a substitute
 for `get_skill` / `search_hosted_kb`. Hosted metering only moves when those
 tools are called. Before inventing a first-session flow → `get_skill('uefn-welcome')`.
-On first connect or when `client_status.onboarding.complete` is false, ask once
-what they want to build. First action after that is always `list_skills` then
+On first connect or when `client_status.onboarding.complete` is false, do not ask
+what to build. Infer wire-the-editor. First action after that is always `list_skills` then
 `get_skill('uefn-welcome')`. Then offer Studio Sync package/upload, Fab prepare
 via `enable_toolset('fab')` → `prepare_fab_source`, custom items via
 `get_skill('uefn-itemization')`, or just wire the editor. Do not nag every
@@ -68,23 +69,20 @@ turn it on. Use uefn-mcp for Python, compile,
 place/select, playtest and computer use. Playbook: `get_skill('epic-valkyrie-mcp')`.
 
 ## 1. Install the server (ONE stdio server — includes cloud grounding)
-- Ensure Node 18+ is installed (`node --version`). This repo is **private**; the
-  one-liner script is public on `https://uefnmcp.com/install.ps1`, but the checkout
-  still needs GitHub access. Prefer GitHub CLI: `gh auth login` then re-run. Git
-  credentials are a fallback only when they already work.
+- Ensure Node 18+ (`node --version`) and Git for Windows are installed. Git can
+  clone the public repository directly.
 - **Primary path (Windows testers — no clone-by-hand).** Have the user run:
 
   ```powershell
   irm https://uefnmcp.com/install.ps1 | iex
   ```
 
-  Default checkout: `%LOCALAPPDATA%\uefn-mcp`. The script prefers `gh repo clone`
+  Default checkout: `%LOCALAPPDATA%\uefn-mcp`. The script fetches
   `BizaNator/uefn-mcp`, runs `npm install`, writes the self-contained
   **paste-to-agent** brief to `%LOCALAPPDATA%\uefn-mcp\CONNECT.md` (and
   `<island>\UEFN-MCP-CONNECT.md` when `-ProjectPath` is set), and prints **one
   line** to paste: `Read …\CONNECT.md and configure UEFN-MCP according to those
-  instructions.` If the user pastes that line (or the file), **read CONNECT.md
-  and follow it**: ask once for the folder that contains the `.uefnproject`
+  instructions.` If CONNECT.md is present, **read it and follow it**: use `UEFN_PROJECT_PATH` or a discovered `.uefnproject`. If none exists, record the blocker and continue read-only work.
   (UEFN island, not an Unreal `.uproject`). If setup already wrote
   `<island>/.mcp.json`, **verify** it (do not hand-author JSON from scratch);
   otherwise run `client\setup.ps1 -ProjectPath <island>` so it merge-writes the file.
@@ -156,8 +154,8 @@ common squat — see
 `ServerUrlPath=/mcp`) so Editor Preferences → Plugins → Model Context Protocol
 matches that URL, including Auto Start Server. Do not invent a bind.
 
-## 2. Find the project (ask, then confirm)
-- Ask the user for the folder that contains their `.uefnproject` (UEFN island, not
+## 2. Find the project
+- Use `UEFN_PROJECT_PATH` or the folder that contains the `.uefnproject` (UEFN island, not
   an Unreal `.uproject`). Or search common locations:
   `%USERPROFILE%\Documents`, their dev drive, Perforce/URC workspaces).
 - Record:
@@ -266,7 +264,7 @@ relay — one UEFN launch arms BOTH `:8765` (relay) and `:8766` (CU bridge). Zer
   standard-library only, so there is nothing to `pip install`. UEFN's embedded Python can't
   host a desktop process. `init_unreal.py` auto-discovers `pythonw.exe` (override with
   `UEFN_CU_PYTHONW`); on the build host it's `C:\Users\<you>\miniconda3\pythonw.exe`.
-- Copy `uefn_cu_bridge.py` (repo `client/`) next to `uefn_pyrelay.py` (override path with
+- Copy `uefn_cu_bridge.py` and `uefn_virtual_gamepad.py` (repo `client/`) next to `uefn_pyrelay.py` (override the bridge path with
   `UEFN_CU_BRIDGE`). `init_unreal.py` spawns it **detached** (`DETACHED_PROCESS`), idempotent
   (asks whatever holds `:8766` for its version: an up-to-date bridge is kept, an older one is
   replaced), and defensive (never breaks editor startup).
@@ -318,22 +316,34 @@ before considering a later editor launch. That separately authorized manual
 installation procedure is not a fallback for an MCP timeout or lifecycle refusal.
 
 Read the [editor lifecycle contract](../../docs/EDITOR-LIFECYCLE-SAFETY.md).
-Before any launch/close/relaunch effect, the current owner or lead provisions a
-short-lived, exact-scope, one-use approval JSON. The operator sets
-`UEFN_EDITOR_LIFECYCLE_APPROVAL_FILE` on the client process; the MCP caller cannot
-supply approval as a tool argument. A direct operator invocation uses
-`client\relaunch_editor.ps1 -ApprovalFile <absolute-operator-receipt-path>`.
-`-WhatIf` is a preview, not approval. These local files record trusted operator
-intent; they do not independently authenticate the claimed owner or lead.
+Launch, close and relaunch need no approval (BMON-1293): the helper journals
+its own per-operation intent. Without `force`, a dirty/hung editor is not closed
+and recent human input (`humanIdleSec`, default 60) blocks close/relaunch. From
+SSH, `launch_editor` uses a one-shot interactive scheduled task automatically.
+For Fortnite, the launcher, P4V, Lore, URC, VS Code, Cursor and OBS use
+`dev_app` (start / stop / restart / status).
+
+**First launch on a new seat: Epic sign-in.** `launch_editor` starts the editor
+exe directly. On a seat whose editor has never been started by the Epic launcher
+there is no cached Epic token, so the editor falls back to the device-code flow
+(log: `DeviceCodePollTask ... epicgames.com/activate?userCode=...`) and waits for a
+person. `launch_editor` then reports an unknown outcome and `doctor` reports
+`epic-login` FAIL. To make the seat unattended, close that editor and start UEFN
+once through the signed-in Epic launcher, which passes an exchange code:
+`com.epicgames.launcher://apps/fn%3A1e8bda5cfbb641b9a9aea8bd62285f73%3AFortnite_Studio?action=launch&silent=true`
+(from SSH, run it through an interactive scheduled task, as `dev_app` does). The log
+shows `LoginWithType FLoginWithExchangeCode`. Later direct launches, including
+`launch_editor`, log `FLoginWithPersistentRefreshToken` and need no person. The
+launcher must already be signed in; that sign-in stays a person's step. Verified on
+two Hyper-V seats (UEFN 44.00, December 2026). If the launcher opens the UEFN
+library page instead of starting it, press Launch there once.
 
 `launch_editor` defaults `projectPath` to `UEFN_PROJECT_PATH`. An already-open,
 healthy selected project can be reported without a lifecycle effect.
-`ifAlreadyOpen=relaunch` requires current approval plus the exact existing
-process identity, working owned relay and known-clean dirty-state readback.
-Unknown dirty state or relay status refuses close/relaunch. A normal-close
-failure or uncertain exit stops; no force kill, process-tree sweep, automatic
-save or live Verse clearing is permitted. Do not bypass refusal with another
-shell command, setup script, scheduled task or GUI action.
+`ifAlreadyOpen=relaunch` closes the exact existing process normally after a
+clean dirty-state readback. Unknown dirty state or relay status refuses
+close/relaunch unless `force=true`, which closes normally and then kills after a
+grace period (unsaved changes may be lost). No live Verse clearing.
 
 Launch into absence needs a fresh receipt bound to confirmed absence. A PID or
 listening port is not Python success: `:8765` must return functional
@@ -442,7 +452,7 @@ Hosted vs client update planes are different:
 | Hosted `uefnmcp.com` workers | VerseIsland `main` → Workers Builds (automatic) |
 | This client (`%LOCALAPPDATA%\uefn-mcp`) | Someone pulls git. Workstations drift until they do. |
 
-Preferred (tell the user this, then reconnect/reload the MCP session):
+Recovery command (then reconnect; continue other work):
 
 ```powershell
 iex "& { $(irm https://uefnmcp.com/install.ps1) } -UpdateOnly"

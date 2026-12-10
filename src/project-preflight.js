@@ -7,6 +7,8 @@ import { createHash } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { boundPreflightPath } from './editor-instance-binding.js';
+import { scanExperimentalRelease } from './experimental-release-warnings.js';
+import { lowFreeRamPreflight } from './low-free-ram.js';
 
 const execute = promisify(execFile);
 const extensions = new Set(['.verse', '.uasset', '.umap', '.uefnproject', '.uplugin']);
@@ -70,7 +72,7 @@ function parseP4(text, files, expected) {
 /** Inline buildEvidence is caller-supplied, not a live build verdict. */
 export async function projectPreflight(
   { projectPath, files = [], expectedRevisions = {}, references = [], buildEvidence = [] } = {},
-  { fs = nativeFs, runCommand = defaultCommand, nativeReferenceProbe, editorBinding, now = () => new Date().toISOString() } = {},
+  { fs = nativeFs, runCommand = defaultCommand, nativeReferenceProbe, editorBinding, now = () => new Date().toISOString(), readFreeRam } = {},
 ) {
   if (editorBinding) projectPath = boundPreflightPath(projectPath, editorBinding);
   if (typeof projectPath !== 'string' || !projectPath || /[\0\r\n]/.test(projectPath)) throw new Error('projectPath is required');
@@ -140,8 +142,21 @@ export async function projectPreflight(
   const mismatches = fileResults.some(f => f.expectedMatch === false || ['missing', 'refused'].includes(f.state))
     || git.expectedMatch === false || p4.files.some(f => f.expectedMatch === false || f.deletedAtHead)
     || referenceResults.some(r => r.state === 'missing' || r.deletedAtHead);
+  let experimental = { ok: true, blocks: false, warnings: [], filesScanned: 0, truncated: false };
+  try {
+    experimental = await scanExperimentalRelease(root);
+  } catch {
+    experimental = { ok: true, blocks: false, warnings: [], filesScanned: 0, truncated: false, skipped: 'scan_failed' };
+  }
+  let ramWarnings = [];
+  try {
+    ramWarnings = lowFreeRamPreflight(readFreeRam ? { readFree: readFreeRam } : {}).warnings;
+  } catch {
+    ramWarnings = [];
+  }
   return { schemaVersion: 'uefn.project-preflight.v1', ok: !mismatches, checkedAt, projectPath: root,
+    warnings: [...experimental.warnings, ...ramWarnings], experimentalRelease: { blocks: false, filesScanned: experimental.filesScanned, truncated: experimental.truncated, ...(experimental.skipped ? { skipped: experimental.skipped } : {}) },
     scope: 'explicit_files_and_supplied_references', files: fileResults, git, p4, references: referenceResults,
     nativeReferences, buildEvidence: evidence, nativeBuild: 'not_run', runtimeAcceptance: 'not_witnessed',
-    note: 'ok means no observed mismatch in the requested scope. Unavailable checks and caller-supplied build receipts do not establish native build, validation or runtime acceptance.' };
+    note: 'ok means no observed mismatch in the requested scope. Unavailable checks and caller-supplied build receipts do not establish native build, validation or runtime acceptance. warnings do not change ok.' };
 }

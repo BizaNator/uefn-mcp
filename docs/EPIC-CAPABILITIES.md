@@ -75,7 +75,8 @@ remain explicit. `ok` means no observed mismatch in this bounded scope,
 not complete validation.
 
 Epic's 43.00 release adds PCG, native profiling, Sequencer, IK Retargeter and
-other workflows. Their exact installed schemas must come from discovery,
+other workflows. 43.10 (12 November 2026) is the current editor and adds a Fab
+Toolset. Their exact installed schemas must come from discovery,
 not names guessed from release-note headings. See the hosted
 `get_skill('epic-valkyrie-mcp')` and `get_skill('epic-unreal-mcp')` playbooks.
 For PCG read the editor's `Skill_PCGGraphGeneration` and current example
@@ -95,6 +96,7 @@ failure after dispatch is `uncertain` with `automatic_retry_allowed:false` and
 invalidates the generated registrations. Refreshing tools does not reconcile or
 retry the operation.
 
-Sources: [UEFN 43.00 notes](https://dev.epicgames.com/documentation/fortnite/43-00-fortnite-ecosystem-updates-and-release-notes),
+Sources: [UEFN 43.10 notes](https://dev.epicgames.com/documentation/en-us/fortnite/43-10-fortnite-ecosystem-updates-and-release-notes),
+[UEFN 43.00 notes](https://dev.epicgames.com/documentation/fortnite/43-00-fortnite-ecosystem-updates-and-release-notes),
 [PCG workflow](https://dev.epicgames.com/documentation/fortnite/working-with-pcg-and-llms-using-uefn-mcp-for-fortnite),
 [Epic MCP operations](https://github.com/EpicGames/unreal-engine-skills-for-claude-code-plugin/blob/0e27bde2b55c5d3f6948532f4296aaa3654d8f4b/skills/unreal-mcp/references/operations.md).

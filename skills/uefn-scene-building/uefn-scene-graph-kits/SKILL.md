@@ -7,7 +7,7 @@ description: Build kits, buildings, towers, rides, doors and lit props as Scene 
 
 **When to use:** a kit or building assembled from many entities (runtime or editor-time), per-entity material parameters through generated slot fields and `MI_X{}`, keyframed doors / rides / movers, scene events inside a prefab, and deferred chunked runtime builds.
 
-**Not for:** the building grid, piece sizes and galleries (`get_skill('uefn-building')`); one prefab's Details-panel override, LUF transforms and prefab basics (`get_skill('uefn-scene-building')`); material graphs (`get_skill('uefn-materials')`); per-player state (`get_skill('uefn-multiplayer-state')`).
+**Not for:** the building grid, piece sizes and galleries (`get_skill('uefn-building')`); one prefab's Details-panel override, LUF transforms and prefab basics (`get_skill('uefn-scene-building')`); material graphs (`get_skill('uefn-materials')`); per-player state (`get_skill('uefn-multiplayer-state')`). Native vehicle spawners stay `get_skill('uefn-level-scripting')`.
 
 Child of `get_skill('uefn-scene-building')`. Sibling of `get_skill('uefn-building')`.
 
@@ -18,5 +18,8 @@ Hosted tools ride on this same stdio process: `call_hosted_mcp` with `tool` `lis
 Client tools: confirm generated slot and parameter names with `search_digest` / `get_symbol` (project Assets digest) before writing Verse; author entities and prefabs from a spec with `author_scene_graph_entities` (local skill `skills/scene-graph-author`; it has no material serializer); check snippets with `compile_check` before `compile_project`.
 
 **Known issue (no ticket yet):** a far `mesh_component` reached by vehicle can stay disabled (no mesh, no collision) and `Enable()` does not restore it. Details: `get_skill('uefn-scene-graph-kits')`.
+
+**Known issue (FORT-1204957, Needs Triage):** a `keyframed_movement_component` on a `fort_character` jitters during playback. Details: `get_skill('uefn-scene-graph-kits')`.
+**FORT-1204097 (Unconfirmed):** child entities parented under `fort_character.GetEntity[]` stop rendering on other clients after a short relevancy exit. `project_preflight` warns and does not change ok. Details: `get_skill('uefn-scene-graph-kits')`, child of `get_skill('uefn-scene-building')`.
 
 **Large runtime spawns:** never add a whole tree with one `AddEntities` call. Build it detached, then attach it through one session-wide budget: static pieces first in batches, logic entities whole and last. A one-frame spawn of ~115-entity interiors crashed an Xbox One S. Pattern and module: `get_skill('uefn-scene-graph-kits')`, "Large runtime spawns".

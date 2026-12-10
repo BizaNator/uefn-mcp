@@ -38,7 +38,7 @@
 //     (PrincessCastle, ArtDeco_Bank, PropSets, MilitaryBase, Glass, GrayBox, ...).
 //   So: place_prop now spawns the prop BLUEPRINT CLASS, not a raw StaticMesh.
 
-import { withAssetPrelude } from './editor-prelude.js';
+import { withAssetPrelude, withScopedAssetPrelude } from './editor-prelude.js';
 
 // ---------------------------------------------------------------------------
 // 1. list_assets — search the asset registry by path / keyword / class.
@@ -281,7 +281,7 @@ else:
 export function buildSaveEditor({ saveMapPackages = true, saveContentPackages = true } = {}) {
   const sm = saveMapPackages ? 'True' : 'False';
   const sc = saveContentPackages ? 'True' : 'False';
-  return withAssetPrelude(`
+  return withScopedAssetPrelude(`
 U = unreal.EditorLoadingAndSavingUtils
 _maps = list(U.get_dirty_map_packages() or []) if ${sm} else []
 _content = list(U.get_dirty_content_packages() or []) if ${sc} else []
@@ -329,6 +329,11 @@ else:
         "remaining_map": len(_rem_m),
         "remaining_content": len(_rem_c),
         "remaining_names": _pkg_names(_rem_m + _rem_c),
+        # Which packages this save wrote (first 40), so a caller can see side
+        # effects of the forced pre-save (e.g. a widget or the level it did not
+        # mean to touch) and check source control afterwards.
+        "saved_names": _pkg_names(_dirty),
+        "saved_names_truncated": len(_dirty) > 40,
         "error": _err,
         "save_map_packages": ${sm},
         "save_content_packages": ${sc},

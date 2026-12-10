@@ -4,6 +4,8 @@ import { z } from 'zod';
 import { EpicMcpClient, assertLoopbackEpicMcpUrl } from './epic-mcp-client.js';
 import { UnrealMcpClient } from './unreal-mcp-client.js';
 import { discoverEditorCapabilities, editorDiscoveryPayload, editorDiscoveryRows, invalidateEditorCapabilities, withEditorCapabilityLock } from './editor-capabilities.js';
+import { nativeDestructiveGate } from './autonomy-policy.js';
+import { fabGateForNativeTool } from './fab-toolset-policy.js';
 
 export function canonicalJson(value) {
   if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
@@ -77,6 +79,10 @@ export function createEditorNativeToolManager(server, { engines = ['uefn', 'unre
     }
   }
   async function execute(state, tool, args) {
+    const gate = nativeDestructiveGate(tool.tool || tool.dispatchName || tool.name);
+    if (!gate.allow) {
+      return { isError: true, content: [{ type: 'text', text: JSON.stringify({ ok: false, ...gate }) }] };
+    }
     return withEditorCapabilityLock(state.endpoint, async () => {
       if (!state.active || states.get(state.engine) !== state) return errorResult('native_catalog_replaced');
       let dispatched = false;
@@ -102,6 +108,16 @@ export function createEditorNativeToolManager(server, { engines = ['uefn', 'unre
         const live = tools.find(t => qualified(tool.toolset, t.name) === tool.tool);
         if (!live || schemaSha256(live.inputSchema) !== tool.schema_sha256) throw new Error('native_capability_schema_changed');
         nativeInputSchema(live.inputSchema).parse(args);
+        const fab = fabGateForNativeTool({
+          ...tool,
+          dispatchName: live.name,
+          description: live.description || tool.description || '',
+          annotations: live.annotations,
+          access_mode: live.annotations?.accessMode,
+        }, args);
+        if (!fab.ok) {
+          return { isError: true, content: [{ type: 'text', text: JSON.stringify({ ok: false, ...fab }) }] };
+        }
         state.client.timeoutMs = NATIVE_EXECUTION_TIMEOUT_MS;
         dispatched = true;
         const response = await state.client.request('tools/call', tool.toolset

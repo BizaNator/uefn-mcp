@@ -72,17 +72,22 @@ console.log('\n[2/3] Tool registration (InMemoryTransport)');
 const EXPECTED_TOOLS = [
   'get_verse_errors',
   'get_build_status',
+  'parse_editor_crash',
   'watch_build',
   'get_runtime_errors',
   'get_session_diagnostics',
   'check_verse_file_budget',
+  'moderation_gate',
   'get_log_tail',
   'compile_project',
   'compile_check',
   'push_verse_changes',
   'run_editor_python',
+  'route_python_script',
+  'read_epic_skill',
   'call_epic_mcp',
   'get_epic_tool_catalog',
+  'get_pending_retries',
   'list_level_actors',
   'get_actor_details',
   'list_device_classes',
@@ -105,15 +110,19 @@ const EXPECTED_TOOLS = [
   'get_level_info',
   'ping_editor',
   'check_validation',
+  'audit_textures',
   'list_assets',
   'search_assets',
   'scan_duplicate_folder_names',
+  'scan_material_function_instances',
   'place_prop',
   'get_actor_properties',
   'set_actor_property',
   'set_actor_properties',
   'duplicate_actor',
   'set_actor_folder',
+  'snapshot_outliner_folders',
+  'restore_outliner_folders',
   'inspect_verse_editable_reference',
   'bind_verse_editable_reference',
   'bind_verse_editable_reference_array',
@@ -156,6 +165,7 @@ const EXPECTED_TOOLS = [
   'call_hosted_mcp',
   'launch_editor',
   'epic_update_state',
+  'recover_epic_update',
   'editor_settings_list',
   'editor_settings_get',
   'editor_settings_preview',
@@ -175,6 +185,10 @@ const EXPECTED_TOOLS = [
   'placement_probe', 'review_placement',
   'playtest', 'review_scene', 'run_playtest', 'playtest_status', 'stop_playtest',
   'list_playtest_sources', 'capture_playtest_frame', 'list_playtest_scenarios', 'upload_playtest_evidence',
+  'check_clip',
+  'list_audio_devices',
+  'play_clip_to_virtual_mic',
+  'check_virtual_mic_loopback',
   'complete_onboarding',
   'list_toolsets',
   'get_toolset',
@@ -185,9 +199,10 @@ try {
   const { createUeFnMcpServer } = await import(pathToFileURL(join(ROOT, 'src/server.js')).href);
   const { Client } = await import('@modelcontextprotocol/sdk/client/index.js');
   const { InMemoryTransport } = await import('@modelcontextprotocol/sdk/inMemory.js');
-  // Full surface: VISL-450 default is a small core + named toolsets.
+  // Full stdio surface: VISL-450 default is a small core + named toolsets.
   // Smoke still proves every tool registers when the dump is restored.
-  const server = createUeFnMcpServer({ toolsets: 'all' });
+  // localClipInspection matches index.js so the stdio-only check_clip registers.
+  const server = createUeFnMcpServer({ toolsets: 'all', localClipInspection: true });
 
   // Connect via InMemoryTransport and list tools
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();

@@ -4,7 +4,7 @@ import { runBootUpdateCheck } from './src/client-update.js';
 import { autoStartEditorRelay } from './src/editor-hosted-relay.js';
 import { startLanServer } from './src/lan-server.js';
 
-const server = createUeFnMcpServer();
+const server = createUeFnMcpServer({ localClipInspection: true });
 const transport = new StdioServerTransport();
 await server.connect(transport);
 

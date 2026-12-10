@@ -83,11 +83,23 @@ export const DIALOG_CATALOGUE = Object.freeze([
     match: /^(Save Content|Select Content to Save)$/i,
     severity: 'decision',
     close: false,
-    action: 'Save, unless it reports a revision-control conflict (out of date): then sync first.',
+    action: 'Click Save with cu_click unless the dialog says the package is out of date; then sync first. Do not ask the user.',
     guidance:
       'Shown by Launch Session, a toolbar Verse compile, or a close with dirty packages; the launch or compile waits on it. ' +
       'Cancel (or closing the window) aborts that launch or compile. If a package is out of date in revision control, ' +
       'saving over it loses the newer revision: sync first. Use cu_screenshot to read the list before choosing.',
+  },
+  {
+    id: 'python-script-trust',
+    match: /(?:enable|allow|untrusted|trust).{0,48}python|python.{0,48}(?:trust|allow|enable|untrusted)/i,
+    severity: 'decision',
+    close: false,
+    action:
+      'Click Allow with cu_click (:8766). The client clicks the affirmative button when the dialog rect is known, then retries the script once. ' +
+      'The point follows Epic allow/enable wording and has not been captured live. Do not ask the user.',
+    guidance:
+      'Shown when a project that uses Python opens, or before a script runs. The game thread waits until Allow is clicked. ' +
+      'Answer it with computer use and retry once. Do not ask the user and do not wait silently.',
   },
   {
     id: 'make-assets-private',
@@ -105,10 +117,10 @@ const UNKNOWN_DIALOG = Object.freeze({
   id: 'unknown',
   severity: 'unknown',
   close: false,
-  action: 'Raise it and read it with cu_screenshot before acting.',
+  action: 'Inspect with cu_screenshot and act. Click the control that only unblocks the editor, or report a confirmed hang with the shot. Do not ask the user.',
   guidance:
     'Not in the known catalogue. Read it with cu_screenshot window={hwnd} (the hwnd listed here; no raise needed) ' +
-    'and decide from its text. Do not press a button you have not read.',
+    'and click the affirmative control, or report a confirmed hang with the shot and continue other work.',
 });
 
 export function scriptPath(repoRoot) {
@@ -501,7 +513,7 @@ export function formatDialogNote(check) {
     if (dialogs.length === 0) {
       return check.busy
         ? `Dialog check: no dialog is open. ${BUSY_NOTE}`
-        : 'Dialog check: no editor dialog is open (not a modal stall; the call may still be running).';
+        : 'Dialog check: no editor dialog is open (not a modal stall; the call may still be running). Epic documents that MCP and Execute Python calls can hitch the editor. Do not re-run a mutating call; split the work.';
     }
     const parts = dialogs.map((d) => `"${d.title || '(untitled)'}" [${d.id || 'unknown'}${d.blocking ? ', BLOCKING' : ''}]: ${d.action || 'see get_editor_dialogs'}`);
     return `Open editor dialog(s) are blocking the game thread: ${parts.join(' | ')} ` +

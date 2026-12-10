@@ -3,6 +3,7 @@ import { createInterface } from 'readline';
 import { CONFIG } from './config.js';
 import { parseVerseBuildLine, deduplicateErrors } from './error-parser.js';
 import { resolveOwnEditorLog } from './log-identity.js';
+import { annotateLeakedObjects, LEAKED_OBJECTS_RE } from './verse-push-warning.js';
 
 const BUILD_START_RE = /GatherAllVersePackages\(\) took/;
 // HAZARD (pre-existing, unchanged here): see the note in log-parser.js. This SUCCESS
@@ -42,6 +43,7 @@ export function watchBuild(timeoutMs = CONFIG.watchTimeout) {
     let buildStarted = false;
     const errors = [];
     const warnings = [];
+    let leakedLine = '';
     let watcher;
     let timeoutId;
     let processing = false;
@@ -73,6 +75,7 @@ export function watchBuild(timeoutMs = CONFIG.watchTimeout) {
 
         for await (let line of rl) {
           line = line.replace(/\r$/, '');
+          if (!leakedLine && LEAKED_OBJECTS_RE.test(line)) leakedLine = line;
           if (BUILD_START_RE.test(line)) {
             buildStarted = true;
             errors.length = 0;
@@ -90,7 +93,7 @@ export function watchBuild(timeoutMs = CONFIG.watchTimeout) {
           if (BUILD_SUCCESS_RE.test(line) || BUILD_FAILED_RE.test(line)) {
             const status = BUILD_SUCCESS_RE.test(line) ? 'success' : 'failed';
             cleanup();
-            resolve({
+            resolve(annotateLeakedObjects({
               status,
               errors: deduplicateErrors(errors),
               warnings: deduplicateErrors(warnings),
@@ -99,7 +102,7 @@ export function watchBuild(timeoutMs = CONFIG.watchTimeout) {
               logFile: logPath,
               projectName: identity.projectName,
               identityProven: identity.identityProven,
-            });
+            }, leakedLine));
             return;
           }
         }
