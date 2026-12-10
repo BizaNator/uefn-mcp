@@ -74,6 +74,13 @@ editor_relay_call({ _relay: { project_id, machine_id, request_id },
 A job can run longer than the hosted wait. Read it later with
 `editor_relay_result`.
 
+## Connection faults
+
+A lost connection while the connector waits for work no longer stops it. It backs
+off (2 s doubling to 60 s) for up to `UEFN_BLENDER_RECOVERY_SECONDS` (default 900)
+and shows `state: recovering` with a `fault` in `blender_relay_status`. A job is
+never run twice. Details: `docs/HEADLESS-RELAY-PLAN.md`, "Connection faults".
+
 ## Limits
 
 - There is no tool that runs Python sent from the hosted side. A caller picks a

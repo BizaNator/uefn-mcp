@@ -29,8 +29,9 @@ cloud agent ──editor_relay_call──▶ uefnmcp.com relay ◀──poll / c
 
 - **Outbound only.** The connector polls the hosted relay. No inbound port.
 - **One machine id per connector.** `<hostname>:blender` and
-  `<hostname>:unreal-headless` register beside any UEFN or Unreal editor
-  connector on the same PC. The hosted relay stores any catalog a machine
+  `<hostname>:unreal-headless-<version>` register beside any UEFN or Unreal editor
+  connector on the same PC. Each Unreal engine on a machine is its own
+  connector, with its own status. The hosted relay stores any catalog a machine
   registers, so a new toolset needs no Worker change.
 - **Fixed catalogs.** Toolsets `UEFNMCP.Blender` and `UEFNMCP.UnrealHeadless`.
   Each tool maps to a bundled script with validated arguments. There is no tool
@@ -113,6 +114,26 @@ connector never starts a shell.
    the job. Landing it is a separate, reviewed step.
 10. **Opt-in.** No connector starts unless the owner asks or sets its variable.
 
+### Connection faults
+
+- A transport failure on any hosted call (`fetch failed`, a reset or timed-out
+  connection, HTTP 404 for an expired session, 408, 425, 429 or 5xx) is retried
+  with backoff: 2 s doubling to 60 s, with jitter, for up to
+  `<PREFIX>_RECOVERY_SECONDS` (default 900). Status shows `state: recovering` and a
+  `fault` (call kind, attempts, cleaned error, next retry). After recovery the
+  fault moves to `last_fault` and `recoveries` counts it.
+- A refusal from the server (session mismatch, scope, sign-in) still stops the
+  connector. So does an outage longer than the window, with the fault kept in
+  status.
+- A job is never run twice. Only the completion report is re-sent, unchanged:
+  the server keeps the first one and answers a copy as a replay.
+- A lost poll reply: the server claimed a command, the connector never saw it, and
+  every later poll answers `busy`. The connector re-registers under a new session.
+  The server then marks that command `uncertain`; it is not run and not replayed.
+  Status shows `reconciliations` and `last_reconciliation`.
+- A heartbeat that fails in transit during a job is counted (`heartbeat_faults`),
+  not fatal.
+
 ## 6. How to add a tool
 
 1. Write the script under `skills/blender-to-uefn/scripts/` (Blender) or
@@ -141,6 +162,8 @@ connector never starts a shell.
 | `export_parts`, `verify_exports`, `audit_fbx_names` | Real-Blender run in the Windows workflow; not yet on a studio machine |
 | Unreal connector through uefnmcp.com on a Linux host | Proven: `unreal_info` and `check_package_headers` completed through the live relay |
 | Header reader on real packages | Proven: version streams named correctly, Private read correctly, against a reference the UEFN project loads |
+| Recovery from a lost connection while idle | Unit tests only (stand-in hosted side). A crew Blender connector stopped on one `fetch failed` at an earlier head |
+| Two Unreal engines on one host | Unit tests only. Needs a live check: two labelled connectors, each reading the same reference |
 | `migrate_to_staging` | Not run live. The missing project file and the exit code rule found in a local test are fixed; needs a rerun |
 | Headless Unreal on Windows | Not run. Install discovery is tested against a simulated launcher list |
 | Landing staged packages in a UEFN project | No tool yet |

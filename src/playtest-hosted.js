@@ -45,6 +45,8 @@ export class PlaytestHostedClient {
     if (rpc?.error || !rpc || !Object.hasOwn(rpc, 'result')) throw new Error(`hosted_rpc_failed: ${JSON.stringify(redactEvidence(rpc?.error || 'missing_response')).slice(0, 300)}`);
     return rpc.result;
   }
+  /** Drop the MCP session so the next call starts a new one. */
+  resetSession() { this.session = undefined; this.ready = false; }
   async connect() {
     if (this.ready) return;
     const auth = await this.auth({ url: this.url });

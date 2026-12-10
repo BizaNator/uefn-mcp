@@ -142,17 +142,46 @@ export async function jobFolders(r, callId, extra = []) {
   return { dir, out, rel: `jobs/${callId}`, relOut: `jobs/${callId}/out` };
 }
 
+// Transport failures the connector rides out. Anything else (a refused session,
+// a scope error, a tool error from the server) still stops it.
+const TRANSIENT = /fetch failed|ECONNRESET|ECONNREFUSED|ECONNABORTED|ETIMEDOUT|EPIPE|ENOTFOUND|EAI_AGAIN|ENETUNREACH|ENETDOWN|EHOSTUNREACH|UND_ERR|socket hang up|other side closed|TimeoutError|timed? ?out|aborted|hosted_http_(404|408|425|429|5\d\d)\b|missing_response/i;
+export function isTransientHostedError(error) {
+  if (!error || error.refusedBeforeEffect) return false;
+  const text = [error.name, error.message, error.code, error.cause?.code, error.cause?.name, error.cause?.message].filter(Boolean).join(' ');
+  if (/hosted_tool_failed|hosted_authentication_required|relay_caller_mismatch/.test(text)) return false;
+  return TRANSIENT.test(text);
+}
+
+/** Backoff for the Nth consecutive transient failure: 2 s doubling, capped at 60 s, with up to 20% jitter. */
+export function backoffMs(attempt, random = Math.random) {
+  const base = Math.min(60000, 2000 * 2 ** Math.max(0, attempt - 1));
+  return Math.round(base * (1 + 0.2 * random()));
+}
+
 /**
  * engine: { engine, toolset, machineSuffix, envPrefix, detect(args, env, deps) -> tool info,
- *           catalog(r) -> [{toolset, tool, inputSchema}], runTool(r, command, parsed, deps), summary(r) }
+ *           catalog(r) -> [{toolset, tool, inputSchema}], runTool(r, command, parsed, deps), summary(r),
+ *           label?(tool) -> short engine label for the default machine id, target?(tool) -> key two connectors may not share }
+ *
+ * Several connectors of one engine can run in one client, one per distinct
+ * engine target, each registered under its own machine id.
  */
 export function createJobRelay(spec) {
-  let active, starting = false;
-  const summary = r => r ? { state: r.state, engine: spec.engine, project_id: r.scope.project_id, org_id: r.scope.org_id, machine_id: r.machine_id, ...spec.summary(r), catalog_sha256: r.catalog_sha256, tools: r.catalog.length, owner_scripts: r.ownerScripts.length, completed: r.completed, active_call: r.activeCall || null, error: r.error, stop_requested: r.stop } : { state: 'stopped' };
-  const mine = () => { if (active && active.owner !== owner()) throw new Error('relay_caller_mismatch'); return active; };
+  const instances = new Map();
+  let starting = false;
+  const view = fault => fault ? { kind: fault.kind, error: fault.error, since: new Date(fault.since).toISOString(), attempts: fault.attempts, ...(fault.next_retry_at ? { next_retry_at: new Date(fault.next_retry_at).toISOString() } : {}), ...(fault.recovered_at ? { recovered_at: new Date(fault.recovered_at).toISOString() } : {}) } : null;
+  const summary = r => r ? { state: r.state, engine: spec.engine, project_id: r.scope.project_id, org_id: r.scope.org_id, machine_id: r.machine_id, ...spec.summary(r), catalog_sha256: r.catalog_sha256, tools: r.catalog.length, owner_scripts: r.ownerScripts.length, completed: r.completed, active_call: r.activeCall || null, error: r.error,
+    fault: view(r.fault), last_fault: view(r.lastFault), recoveries: r.recoveries, heartbeat_faults: r.heartbeatFaults, reconciliations: r.reconciliations, ...(r.lastReconciliation ? { last_reconciliation: r.lastReconciliation } : {}), stop_requested: r.stop } : { state: 'stopped' };
+  const running = () => [...instances.values()].filter(r => ['running', 'recovering'].includes(r.state));
+  const pick = (args = {}) => {
+    const mineOnly = [...instances.values()].filter(r => r.owner === owner());
+    if (instances.size && !mineOnly.length) throw new Error('relay_caller_mismatch');
+    if (args.machine_id) { const r = instances.get(args.machine_id); if (r && r.owner !== owner()) throw new Error('relay_caller_mismatch'); return r ? [r] : []; }
+    return mineOnly;
+  };
 
   async function start(args = {}, deps = {}) {
-    if (starting || active?.state === 'running') throw new Error(`${spec.engine}_relay_already_running`);
+    if (starting) throw new Error(`${spec.engine}_relay_already_starting`);
     if (!args.project_id) throw new Error('project_id_required');
     starting = true;
     try {
@@ -167,10 +196,16 @@ export function createJobRelay(spec) {
       const scriptDir = env[`${P}_SCRIPT_DIR`] || '';
       if (spec.noWhitespace && /\s/.test(scriptDir)) throw new Error(`${spec.engine}_script_dir_has_whitespace: move the owner scripts to a folder with no spaces`);
       const scripts = ownerScripts(scriptDir);
-      const machine_id = args.machine_id || env[spec.machineEnv] || `${hostname()}:${spec.machineSuffix}`;
+      const label = spec.label ? spec.label(tool) : '';
+      const machine_id = args.machine_id || env[spec.machineEnv] || `${hostname()}:${spec.machineSuffix}${label ? `-${label}` : ''}`;
       if (!/^[A-Za-z0-9_.:-]{1,128}$/.test(machine_id)) throw new Error('invalid_machine_id');
+      if (instances.get(machine_id) && ['running', 'recovering'].includes(instances.get(machine_id).state)) throw new Error(`${spec.engine}_relay_already_running: ${machine_id}`);
+      const target = spec.target ? spec.target(tool) : machine_id;
+      if (running().some(other => other.target === target)) throw new Error(`${spec.engine}_target_already_connected: another connector already serves this engine and project; stop it or pick another engine`);
       if (spec.noWhitespace && /\s/.test(roots[0])) throw new Error(`${spec.engine}_work_dir_has_whitespace: the work folder resolves to a path with spaces`);
-      const r = { tool, env, workDir: roots[0], roots, lexicalRoots, scriptDir, ownerScripts: scripts, machine_id, owner: owner(), state: 'running', completed: 0, stop: false };
+      const r = { tool, env, workDir: roots[0], roots, lexicalRoots, scriptDir, ownerScripts: scripts, machine_id, target, label, owner: owner(), state: 'running', completed: 0, stop: false,
+        fault: null, lastFault: null, recoveries: 0, heartbeatFaults: 0, reconciliations: 0,
+        recoveryMs: Math.max(60, Number(env[`${P}_RECOVERY_SECONDS`]) || 900) * 1000 };
       r.private = [[scriptDir, '<owner-scripts>'], ...(spec.privatePaths ? spec.privatePaths(r) : [])];
       r.input = inputResolver(r);
       r.catalog = spec.catalog(r);
@@ -180,17 +215,63 @@ export function createJobRelay(spec) {
       r.session_nonce = randomUUID();
       const registered = await hosted.call('editor_relay_register', { ...r.scope, machine_id, session_nonce: r.session_nonce, catalog: r.catalog });
       r.catalog_sha256 = registered.catalog_sha256;
-      active = r;
-      r.task = loop(r, deps).catch(error => { r.state = 'failed'; r.error = redactEvidence(error.message); });
+      instances.set(machine_id, r);
+      r.task = loop(r, deps).catch(error => { r.state = 'failed'; r.error = redactEvidence(scrubPaths(r, error.message)); });
       return summary(r);
     } finally { starting = false; }
   }
 
+  /** Run one hosted call, riding out transport failures with bounded backoff. Throws on anything else or when the window runs out. */
+  async function hostedCall(r, deps, name, payload, kind) {
+    for (;;) {
+      try {
+        const out = await r.hosted.call(name, payload);
+        if (r.fault) { r.lastFault = { ...r.fault, recovered_at: Date.now(), next_retry_at: undefined }; r.fault = null; r.recoveries++; }
+        if (r.state === 'recovering') r.state = 'running';
+        return out;
+      } catch (error) {
+        if (!isTransientHostedError(error)) throw error;
+        const now = Date.now();
+        if (!r.fault) r.fault = { kind, since: now, attempts: 0 };
+        r.fault.kind = kind; r.fault.attempts++;
+        r.fault.error = redactEvidence(scrubPaths(r, String(error.cause?.code ? `${error.message} (${error.cause.code})` : error.message))).slice(0, 300);
+        if (now - r.fault.since >= r.recoveryMs) throw new Error(`hosted_unreachable: ${kind} failed ${r.fault.attempts} times over ${Math.round((now - r.fault.since) / 1000)} s; last error ${r.fault.error}`);
+        r.state = 'recovering';
+        // A fresh MCP session on the next call, in case the old one is what broke.
+        r.hosted.resetSession?.();
+        const wait = (deps.backoffMs || backoffMs)(r.fault.attempts);
+        r.fault.next_retry_at = now + wait;
+        await (deps.pause || pause)(wait);
+        // A stop during an idle wait ends the loop; a completion still has to be delivered.
+        if (r.stop && kind === 'poll') return null;
+      }
+    }
+  }
+
+  async function reconcile(r, deps, scope) {
+    // The server says a command of this session is still running, but this connector holds none:
+    // a poll reply was lost after the server claimed the command. Re-register under a new session.
+    // The server then marks that command uncertain. It is never run here and never replayed.
+    const previous = r.session_nonce;
+    r.session_nonce = randomUUID();
+    const registered = await hostedCall(r, deps, 'editor_relay_register', { ...r.scope, machine_id: r.machine_id, session_nonce: r.session_nonce, catalog: r.catalog }, 'reconcile');
+    if (registered.catalog_sha256 !== r.catalog_sha256) throw new Error('live_catalog_mismatch');
+    scope.session_nonce = r.session_nonce;
+    r.reconciliations++;
+    r.lastReconciliation = { at: new Date().toISOString(), reason: 'server_reported_busy_with_no_local_job', previous_session: createHash('sha256').update(String(previous)).digest('hex').slice(0, 12), outcome: 'The lost command is marked uncertain by the server. It was not run here and will not be replayed.' };
+  }
+
   async function loop(r, deps) {
     const scope = { ...r.scope, machine_id: r.machine_id, session_nonce: r.session_nonce };
+    let lastReconcile = 0;
     while (!r.stop) {
-      const command = (await r.hosted.call('editor_relay_poll', scope)).command;
-      if (!command) { await (deps.pause || pause)(1500); continue; }
+      const polled = await hostedCall(r, deps, 'editor_relay_poll', scope, 'poll');
+      if (!polled) continue;
+      const command = polled.command;
+      if (!command) {
+        if (polled.status === 'busy' && !r.activeCall && Date.now() - lastReconcile > 30000) { lastReconcile = Date.now(); await reconcile(r, deps, scope); continue; }
+        await (deps.pause || pause)(1500); continue;
+      }
       r.activeCall = command.call_id;
       let status = 'error', result, heartbeat, dispatched = false;
       try {
@@ -201,8 +282,8 @@ export function createJobRelay(spec) {
         if (!/^[A-Za-z0-9_-]{1,128}$/.test(String(command.call_id))) throw new Error('invalid_call_id');
         if (!command.arguments || typeof command.arguments !== 'object' || Array.isArray(command.arguments)) throw new Error('invalid_arguments');
         const parsed = nativeInputSchema(registered.inputSchema).parse(command.arguments);
-        // Heartbeat never claims work while a job is running.
-        heartbeat = setInterval(() => { void r.hosted.call('editor_relay_poll', { ...scope, heartbeat_only: true }).catch(() => { r.stop = true; }); }, 20000);
+        // Heartbeat never claims work while a job is running. A transport blip is counted, not fatal; anything else stops the connector after this job.
+        heartbeat = setInterval(() => { void r.hosted.call('editor_relay_poll', { ...scope, heartbeat_only: true }).catch(error => { if (isTransientHostedError(error)) r.heartbeatFaults++; else r.stop = true; }); }, deps.heartbeatMs || 20000);
         dispatched = true;
         const raw = await spec.runTool(r, command, parsed, deps);
         status = raw.isError ? 'error' : 'completed';
@@ -214,16 +295,21 @@ export function createJobRelay(spec) {
         result = { error: redactEvidence(scrubPaths(r, error?.name === 'ZodError' ? 'invalid_arguments' : error.message)), automatic_retry_allowed: false };
         if (!harmless) r.stop = true;
       } finally { if (heartbeat) clearInterval(heartbeat); }
-      // One completion attempt. The server keeps the running claim if this fails.
-      await r.hosted.call('editor_relay_complete', { ...scope, call_id: command.call_id, dispatch_token: command.dispatch_token, status, result });
+      // The job ran once and is never run again. Only the report of its result is retried:
+      // the server keeps the first completion and answers an identical one as a replay.
+      await hostedCall(r, deps, 'editor_relay_complete', { ...scope, call_id: command.call_id, dispatch_token: command.dispatch_token, status, result }, 'complete');
       r.completed++; r.activeCall = null;
     }
     r.state = 'stopped';
   }
 
+  const one = (args, list) => {
+    if (list.length > 1 && !args.machine_id) throw new Error(`${spec.engine}_machine_id_required: ${list.map(r => r.machine_id).join(', ')}`);
+    return list[0];
+  };
   return {
     start,
-    status: () => summary(mine()),
-    stop: () => { const r = mine(); if (r) r.stop = true; return summary(r); },
+    status: (args = {}) => { const list = pick(args); return list.length > 1 && !args.machine_id ? { state: list.some(r => r.state === 'running' || r.state === 'recovering') ? 'running' : list[0].state, connectors: list.map(summary) } : summary(list[0]); },
+    stop: (args = {}) => { const r = one(args, pick(args).filter(x => ['running', 'recovering'].includes(x.state))) || pick(args)[0]; if (r) r.stop = true; return summary(r); },
   };
 }

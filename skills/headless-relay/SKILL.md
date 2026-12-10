@@ -78,6 +78,15 @@ UEFN project loads; the header check against the reference proves it.
   the script finished. Read the log in the job folder before trusting outputs.
 - `marker_found: false` means the script did not finish, whatever the exit code.
 - Paths in results are relative to the work folder: `jobs/<call id>/out`.
+- Connector status `recovering` with a `fault` means the hosted side is
+  unreachable and the connector is backing off. Wait; it resumes by itself.
+  `failed` with `hosted_unreachable` means the window ran out: report the fault and
+  ask the machine owner to start the connector again.
+- `reconciliations` above 0 means a command was lost in transit and marked
+  `uncertain` by the server. Never repeat it without asking: it may have been
+  claimed, and the connector did not run it.
+- Several Unreal engines on one machine are separate machine ids
+  (`<host>:unreal-headless-<version>`). Call each by its own id.
 
 ## When a connector will not start
 

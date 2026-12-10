@@ -79,8 +79,10 @@ test('migrate_to_staging runs the commandlet, needs the marker, and checks the s
   const h = harness([
     { call_id: 'm1', tool: 'migrate_to_staging', arguments: { packages: ['/Game/Props/SM_Crate'], reference: 'ref.uasset', require_private: true }, schema_sha256: sha('migrate_to_staging') },
     { call_id: 'm2', tool: 'migrate_to_staging', arguments: { packages: ['/Game/Props/SM_Crate'], reference: 'ref.uasset', require_private: true }, schema_sha256: sha('migrate_to_staging') },
-    { call_id: 'm3', tool: 'migrate_to_staging', arguments: { packages: ['/Game/Props/SM_Crate'] }, schema_sha256: sha('migrate_to_staging') },
+    { call_id: 'm3', tool: 'migrate_to_staging', arguments: { packages: ['/Game/Props/SM_Crate'], reference: 'ref.uasset' }, schema_sha256: sha('migrate_to_staging') },
     { call_id: 'm4', tool: 'migrate_to_staging', arguments: { packages: ['../../etc'] }, schema_sha256: sha('migrate_to_staging') },
+    { call_id: 'm5', tool: 'migrate_to_staging', arguments: { packages: ['/Game/Props/SM_Crate'], reference: 'ref.uasset', max_versions: { FortniteMain: 999 } }, schema_sha256: sha('migrate_to_staging') },
+    { call_id: 'm6', tool: 'migrate_to_staging', arguments: { packages: ['/Game/Props/SM_Crate'] }, schema_sha256: sha('migrate_to_staging') },
   ], { onRun: (argv, options) => {
     call++;
     if (call === 1) { stage(argv, options, pkg({ flags: 0x800 })); return { exit: 139, tail: 'LogPython: UEFNMCP_MIGRATE_OK files=1' }; }   // crash on quit after the marker
@@ -89,13 +91,15 @@ test('migrate_to_staging runs the commandlet, needs the marker, and checks the s
   } });
   writeFileSync(join(h.work, 'ref.uasset'), pkg());
   const started = await startUnrealHeadlessRelay({ project_id: 'city' }, h.deps);
-  assert.equal(started.engine_version, '5.8.4'); assert.match(started.machine_id, /:unreal-headless$/); assert.equal(started.tools, 3);
+  assert.equal(started.engine_version, '5.8.4'); assert.match(started.machine_id, /:unreal-headless-5\.8$/); assert.equal(started.tools, 3);
   assert.equal((await done()).state, 'stopped');
   assert.equal(h.runs.length, 3);
   const argv = h.runs[0].argv;
   assert.ok(argv[0].endsWith('Source.uproject')); assert.equal(argv[1], '-run=pythonscript'); assert.ok(argv[2].endsWith('migrate_to_staging.py'));
   for (const flag of ['-unattended', '-nullrhi', '-nop4']) assert.ok(argv.includes(flag));
-  assert.deepEqual(h.completed.map(c => c.status), ['completed', 'error', 'error', 'error']);
+  assert.deepEqual(h.completed.map(c => c.status), ['completed', 'error', 'error', 'error', 'error', 'error']);
+  assert.match(h.completed[4].result.error, /migrate_max_versions_not_accepted/, 'a typed-in limit is not a verified version choice');
+  assert.match(h.completed[5].result.error, /migrate_reference_required/);
   assert.equal(h.completed[0].result.marker_found, true); assert.equal(h.completed[0].result.headers.ok, true);
   assert.deepEqual(h.completed[1].result.headers.files[0].problems.map(p => p.code), ['saved_by_newer_engine', 'saved_by_newer_engine', 'not_private']);
   assert.equal(h.completed[2].result.marker_found, false);

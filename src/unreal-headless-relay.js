@@ -53,14 +53,17 @@ export function unrealHeadlessCatalog(scripts = []) {
 }
 
 /**
- * Engine version: the owner's own setting, then Build.version under the
- * engine root (UEFN_UNREAL_ENGINE_ROOT, needed when UEFN_UNREAL_CMD is a
- * wrapper script), then beside the binary. "unknown" is reported, never guessed.
+ * Engine version: the owner's own setting for the owner's command
+ * (UEFN_UNREAL_ENGINE_VERSION applies only to UEFN_UNREAL_CMD), then Build.version
+ * under the engine root (engine_root or UEFN_UNREAL_ENGINE_ROOT, needed when the
+ * command is a wrapper script), then beside the binary. "unknown" is reported,
+ * never guessed, and an unknown engine cannot migrate.
  */
-function engineVersion(cmd, env = {}) {
-  if (env.UEFN_UNREAL_ENGINE_VERSION) return String(env.UEFN_UNREAL_ENGINE_VERSION);
+function engineVersion(cmd, env = {}, { ownerCmd = true, root } = {}) {
+  if (ownerCmd && env.UEFN_UNREAL_ENGINE_VERSION) return String(env.UEFN_UNREAL_ENGINE_VERSION);
+  const engineRoot = root || env.UEFN_UNREAL_ENGINE_ROOT;
   const files = [
-    ...(env.UEFN_UNREAL_ENGINE_ROOT ? [join(env.UEFN_UNREAL_ENGINE_ROOT, 'Engine', 'Build', 'Build.version'), join(env.UEFN_UNREAL_ENGINE_ROOT, 'Build', 'Build.version')] : []),
+    ...(engineRoot ? [join(engineRoot, 'Engine', 'Build', 'Build.version'), join(engineRoot, 'Build', 'Build.version')] : []),
     join(dirname(cmd), '..', '..', 'Build', 'Build.version'),
   ];
   for (const file of files) {
@@ -113,6 +116,9 @@ function unrealCmd(args, env, deps) {
 
 async function detect(args, env, deps = {}) {
   const path = unrealCmd(args, env, deps);
+  if (args.engine_root && (!isAbsolute(args.engine_root) || !existsSync(args.engine_root))) throw new Error('unreal_engine_root_not_found');
+  // The owner's version setting describes the owner's command only, not an engine picked per connector.
+  const ownerCmd = !args.unreal_cmd && !args.unreal_version && Boolean(env.UEFN_UNREAL_CMD);
   const uproject = args.uproject || env.UEFN_UNREAL_UPROJECT;
   if (!uproject) throw new Error('unreal_uproject_required');
   if (!isAbsolute(uproject) || !/\.uproject$/i.test(uproject) || !existsSync(uproject)) throw new Error('unreal_uproject_not_found');
@@ -125,7 +131,7 @@ async function detect(args, env, deps = {}) {
   if (reference && (!isAbsolute(reference) || !/\.(uasset|umap)$/i.test(reference) || !existsSync(reference))) throw new Error('unreal_reference_package_not_found');
   const lockFile = env.UEFN_UNREAL_LOCK_FILE || '';
   if (lockFile && (!isAbsolute(lockFile) || !existsSync(dirname(lockFile)))) throw new Error('unreal_lock_folder_not_found');
-  return { path, uproject, version: engineVersion(path, env), extraArgs, reference, lockFile, allowSaveAll: env.UEFN_UNREAL_ALLOW_SAVE_ALL === '1' };
+  return { path, uproject, version: engineVersion(path, env, { ownerCmd, root: args.engine_root }), extraArgs, reference, lockFile, allowSaveAll: env.UEFN_UNREAL_ALLOW_SAVE_ALL === '1' };
 }
 
 async function headerLimits(r, parsed) {
@@ -195,6 +201,11 @@ async function runTool(r, command, parsed, deps) {
     return { isError: !result.ok, tool: command.tool, ...result, compared_against: parsed.reference ? 'reference package' : parsed.max_versions ? 'explicit limits' : 'nothing: versions are listed, not judged', proof: 'Package summary bytes only. Not a load, cook or validation result.' };
   }
   if (command.tool === 'migrate_to_staging') {
+    // Migrate re-saves every package with this engine, so only an engine whose version is known, checked
+    // against a package the destination is known to load, may migrate. No version limit is guessed or typed in.
+    if (!/^\d+\.\d+/.test(String(r.tool.version))) throw refuse('unreal_engine_version_unverified: set engine_root or UEFN_UNREAL_ENGINE_ROOT so Build.version can be read');
+    if (parsed.max_versions) throw refuse('migrate_max_versions_not_accepted: migration is judged only against a reference package the destination loads');
+    if (!parsed.reference && !r.tool.reference) throw refuse('migrate_reference_required: pass reference or set UEFN_UNREAL_REFERENCE_PACKAGE to a package the destination loads');
     const options = await headerLimits(r, parsed);
     const job = await jobFolders(r, command.call_id);
     // Unreal migrates only into a Content folder that has a project file beside it, so the job gets a stub project.
@@ -230,6 +241,9 @@ async function runTool(r, command, parsed, deps) {
 const relay = createJobRelay({
   engine: 'unreal-headless', noWhitespace: true, toolset: UNREAL_HEADLESS_TOOLSET, machineSuffix: 'unreal-headless', machineEnv: 'UEFN_HOSTED_UNREAL_HEADLESS_MACHINE_ID', envPrefix: 'UEFN_UNREAL',
   detect, catalog: r => unrealHeadlessCatalog(r.ownerScripts), runTool, summary: r => ({ engine_version: r.tool.version }),
+  // Each engine registers under its own label, for example <host>:unreal-headless-5.8, so two engines on one host are two connectors.
+  label: tool => (String(tool.version).match(/^(\d+\.\d+)/) || [])[1] || '',
+  target: tool => `${resolve(tool.path).toLowerCase()}|${resolve(tool.uproject).toLowerCase()}`,
   privatePaths: r => [[SCRIPTS, '<bundled-scripts>/'], [dirname(r.tool.uproject), '<project>'], [resolve(dirname(r.tool.path), '..', '..', '..'), '<engine>']],
 });
 export const startUnrealHeadlessRelay = relay.start;
