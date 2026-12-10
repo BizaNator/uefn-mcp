@@ -175,6 +175,8 @@ export const TOOLSETS = Object.freeze([
     ],
     already_in_core: ['place_device', 'place_verse_device', 'place_prop', 'select_actors', 'get_selected_actors'],
     hosted_skills: [
+      'uefn-production-workflow',
+      'uefn-environment-dressing',
       'uefn-scene-building',
       'uefn-building',
       'uefn-scene-graph-kits',

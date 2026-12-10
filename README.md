@@ -183,6 +183,8 @@ Computer-Use (`cu_*`) stays **CLIENT-only** — hosted MCP cannot drive a Window
 | `skills/uefn-lore` | HOSTED stub | `uefn-lore`. FORT-1205553 (Unconfirmed, watch-only; aliases `urc-hang`, `revision-control-hang`, `fort-1205553`): Unreal Revision Control is Lore-backed UEFN source control, not Perforce, and can hang on autosave, sync, or check-in. No tool and no fix. Do not disable revision control and do not delete `.lore` or `.urc`. Playbook: `get_skill('uefn-lore')` |
 | `skills/uefn-concept-mode` | HOSTED stub | `uefn-concept-mode` |
 | `skills/uefn-multiplayer-state` | HOSTED stub | `uefn-multiplayer-state` (paid consumable recovery with `UI` / hosted `uefn-ui`: no receipt, idempotency key, or atomic API) |
+| `skills/uefn-production-workflow` | HOSTED stub | Continuous authorized production, milestone testing, blocker recovery and actual screenshot/Thought delivery. Loaded from MCP startup guidance. |
+| `skills/uefn-environment-dressing` | HOSTED stub | Detailed themed environment checklist: ground, floors, walls, furnishings, streets, foliage, lighting, sound and gameplay. Contextual density, not clutter. |
 | `skills/uefn-welcome` | HOSTED stub | `uefn-welcome` (first-run ask-once welcome) |
 | `skills/uefn-epic-update-troubleshooting` | HOSTED stub | `uefn-epic-update-troubleshooting` (CLIENT tool: `epic_update_state`; script `Get-EpicUpdateState.ps1`). UEFN 43.11 Creator Portal "Experimental editor setting(s)" false positive. Watch only: Launch Session at 30% with Uploading Assets at 0 bytes (`[Commit-Progress] 0/N bytes` then `[AwaitPushChanges]`, one report). No client tool |
 | `skills/uefn-editor-dialogs` | HOSTED stub | `uefn-editor-dialogs` (CLIENT tools: `get_editor_dialogs`, `dismiss_editor_dialog`; script `editor_dialogs.ps1`) |
