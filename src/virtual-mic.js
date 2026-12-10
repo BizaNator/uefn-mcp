@@ -599,6 +599,9 @@ export function playWithScript({ device, path, wait, maxMs, expectedDeviceId, re
         fail(err);
         return;
       }
+      // Already settled (aborted or timed out before this receipt was handled): nobody will observe
+      // a completion promise, so do not create one (its rejection on close would be unhandled).
+      if (settled) return;
       const done = new Promise((resolveDone, rejectDone) => {
         const finish = (code) => {
           clearTimeout(timer);

@@ -11,6 +11,8 @@ import { runPlaytest, playtestStatus, stopPlaytest, pttKeySetting } from '../src
 import { validateScenario, HOLD_MS_TYPE_BOUND } from '../src/playtest-rules.js';
 import { playClipToVirtualMic, encodePcm16Wav, playWithScript } from '../src/virtual-mic.js';
 import { EventEmitter } from 'node:events';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { PassThrough } from 'node:stream';
 
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAARgAAAEYAQAAAACv9dQhAAAATklEQVR42u3ZoQ3AMAADwU8X6f47RkpJigqKI52pD5l6rH5zxTAMwzAMwzBMVWtnfpr7rWzIMAzDMAzDMAzDMMzpZvgQGYZhGIZhGKaqB4heFTaRz7VhAAAAAElFTkSuQmCC', 'base64');
@@ -329,4 +331,26 @@ test('playWithScript: abort kills the exact playback child before its first rece
   await assert.rejects(started.done);
   assert.equal(second.killed >= 1, true, 'killed during playback');
   await assert.rejects(playWithScript({ device: 'CABLE', path: 'x.wav', wait: true, maxMs: 1000, signal: AbortSignal.abort() }, { spawnImpl: () => { throw new Error('must not spawn'); }, scriptExists: () => true }), err => err.result?.code === 'playback_stopped');
+});
+
+test('playWithScript: receipt, then abort in the same turn, then close(1): no unhandled rejection (strict mode); still playback_stopped', () => {
+  const mic = pathToFileURL(fileURLToPath(new URL('../src/virtual-mic.js', import.meta.url))).href;
+  const script = `
+    import { EventEmitter } from 'node:events';
+    import { PassThrough } from 'node:stream';
+    import { playWithScript } from ${JSON.stringify(mic)};
+    const child = new EventEmitter(); child.stdout = new PassThrough(); child.stderr = new PassThrough();
+    child.kill = () => { setImmediate(() => { child.stdout.end(); child.emit('close', 1); }); return true; };
+    const controller = new AbortController();
+    const pending = playWithScript({ device: 'CABLE', path: 'x.wav', wait: true, maxMs: 60000, signal: controller.signal }, { spawnImpl: () => child, scriptExists: () => true });
+    // The successful receipt line arrives, and the abort happens before its callback runs.
+    child.stdout.write(JSON.stringify({ ok: true, played: true, started_at: new Date().toISOString(), ended_at: new Date().toISOString() }) + '\\n');
+    controller.abort();
+    try { await pending; console.log('resolved'); } catch (error) { console.log(error.result?.code); }
+    await new Promise(resolve => setTimeout(resolve, 100));   // let close(1) and any stray rejection run
+    console.log('clean-exit');
+  `;
+  const out = spawnSync(process.execPath, ['--unhandled-rejections=strict', '--input-type=module', '-e', script], { encoding: 'utf8', timeout: 30_000 });
+  assert.equal(out.status, 0, out.stderr);
+  assert.deepEqual(out.stdout.trim().split('\n'), ['playback_stopped', 'clean-exit']);
 });
