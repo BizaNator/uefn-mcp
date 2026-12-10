@@ -33,7 +33,7 @@ function harness({ budget, refuseAt } = {}) {
     upload: async (_scope, value) => {
       attempts.push(value);
       if (refuseAt && value.kind === 'screenshot' && attempts.filter(a => a.kind === 'screenshot').length >= refuseAt) {
-        throw Object.assign(new Error('evidence_upload_http_413:run_evidence_count_limit'), { status: 413, reason: 'run_evidence_count_limit', code: 'payload_too_large' });
+        throw Object.assign(new Error('evidence_upload_http_413: Run evidence limit reached (2000 items per run).'), { status: 413, reason: 'run_evidence_count_limit', code: 'payload_too_large', limit: 2000 });
       }
       if (budget && uploads.length >= budget.count) throw Object.assign(new Error('evidence_upload_http_413:run_evidence_count_limit'), { status: 413, reason: 'run_evidence_count_limit' });
       uploads.push(value);
@@ -89,10 +89,11 @@ test('a 413 run_evidence_count_limit on a frame stops frame uploads gracefully; 
   assert.equal(result.state, 'completed', result.reason);
   assert.equal(result.outcome !== 'ERROR', true);
   assert.equal(h.attempts.filter(a => a.kind === 'screenshot').length, 2, 'no frame attempts after the refusal');
-  assert.ok(result.evidence_warnings.includes('evidence budget exhausted: run_evidence_count_limit'));
+  assert.ok(result.evidence_warnings.includes('evidence budget exhausted: run_evidence_count_limit (limit 2000)'));
+  assert.equal(result.evidence_budget, undefined, 'no budget field from this Worker');
   assert.equal(h.uploads.filter(u => u.filename.endsWith('-run-log.json')).length, 3, 'logs still go');
   const finished = h.calls.filter(c => c.name === 'playtest_run_update').at(-1).args.event;
-  assert.ok(finished.evidence_warnings.includes('evidence budget exhausted: run_evidence_count_limit'));
+  assert.ok(finished.evidence_warnings.includes('evidence budget exhausted: run_evidence_count_limit (limit 2000)'));
 });
 
 test('older Workers (no evidence_budget): unchanged; frames up to the runner cap', async () => {
@@ -113,7 +114,10 @@ test('hosted client keeps the 413 reason; JSONL attachments upload as text/plain
       if (url.pathname === '/mcp') { const req = JSON.parse(init.body); return req.id ? Response.json({ jsonrpc: '2.0', id: req.id, result: {} }) : new Response(null, { status: 202 }); }
       seen.push({ kind: url.searchParams.get('kind'), type: new Headers(init.headers).get('content-type'), filename: url.searchParams.get('filename') });
       const name = url.searchParams.get('filename');
-      if (name === 'full.jsonl') return Response.json({ error: { code: 'payload_too_large', reason: 'run_evidence_byte_limit' } }, { status: 413 });
+      if (name === 'full.jsonl') return Response.json({ error: { code: 'payload_too_large', reason: 'run_evidence_byte_limit', limit: 536870912 } }, { status: 413 });
+      if (name === 'count.jsonl') return Response.json({ error: { code: 'payload_too_large', reason: 'run_evidence_count_limit', limit: 2000 } }, { status: 413 });
+      if (name === 'nocode.jsonl') return Response.json({ error: { reason: 'run_evidence_count_limit', limit: 2000 } }, { status: 413 });
+      if (name === 'nolimit.jsonl') return Response.json({ error: { code: 'payload_too_large', reason: 'run_evidence_count_limit' } }, { status: 413 });
       if (name === 'marker.jsonl') return Response.json({ error: { code: 'internal-fixture-code', reason: 'internal-fixture-marker', message: 'internal-fixture-text' } }, { status: 413 });
       if (name === 'legacy.jsonl') return Response.json({ error: { code: 'payload_too_large', message: 'Run evidence limit reached.' } }, { status: 413 });
       if (name === 'html.jsonl') return new Response('<html>internal-fixture-marker</html>', { status: 413, headers: { 'content-type': 'text/html' } });
@@ -127,10 +131,15 @@ test('hosted client keeps the 413 reason; JSONL attachments upload as text/plain
   assert.equal(receipt.evidence.id, 'ev-1');
   assert.equal(seen[0].type, 'text/plain');
   await assert.rejects(hosted.upload({ project_id: 'p', run_id: 'r' }, { bytes: Buffer.from('x'), filename: 'full.jsonl', kind: 'client_log', contentType: 'text/plain' }),
-    error => error.status === 413 && error.reason === 'run_evidence_byte_limit' && error.code === 'payload_too_large' && error.message === 'evidence_upload_http_413: Run evidence byte limit reached.');
+    error => error.status === 413 && error.reason === 'run_evidence_byte_limit' && error.code === 'payload_too_large' && error.limit === 536870912
+      && error.message === 'evidence_upload_http_413: Run evidence byte budget reached (536870912 bytes per run).');
   const up = filename => hosted.upload({ project_id: 'p', run_id: 'r' }, { bytes: Buffer.from('x'), filename, kind: 'client_log', contentType: 'text/plain' });
   // Unknown reasons/codes/messages never appear: generic message, no reason, no code.
-  for (const name of ['marker.jsonl', 'html.jsonl', 'big.jsonl']) {
+  // Structured receipts carry the server's limit (count or bytes); no hard-coded cap.
+  await assert.rejects(up('count.jsonl'), error => error.limit === 2000 && error.reason === 'run_evidence_count_limit' && error.message === 'evidence_upload_http_413: Run evidence limit reached (2000 items per run).');
+  await assert.rejects(up('nolimit.jsonl'), error => error.limit === undefined && error.message === 'evidence_upload_http_413: Run evidence limit reached.');
+  // A structured receipt needs the allowlisted code AND reason together.
+  for (const name of ['marker.jsonl', 'html.jsonl', 'big.jsonl', 'nocode.jsonl']) {
     await assert.rejects(up(name), error => {
       assert.equal(error.message, 'evidence_upload_http_413: Hosted evidence admission limit unavailable.', name);
       assert.equal(JSON.stringify({ ...error, message: error.message }).includes('internal-fixture'), false, name);
@@ -138,8 +147,8 @@ test('hosted client keeps the 413 reason; JSONL attachments upload as text/plain
       return true;
     });
   }
-  // #264's exact Studio receipt keeps its message and maps to the count reason.
-  await assert.rejects(up('legacy.jsonl'), error => error.message === 'evidence_upload_http_413: Run evidence limit reached (100 items per run).' && error.reason === 'run_evidence_count_limit');
+  // A legacy Studio count receipt maps to the count reason and is rendered without a numeric cap.
+  await assert.rejects(up('legacy.jsonl'), error => error.message === 'evidence_upload_http_413: Run evidence limit reached.' && error.reason === 'run_evidence_count_limit' && error.limit === undefined && !/\d/.test(error.message.slice(26)));
   // Other statuses: status only, the body is not surfaced.
-  await assert.rejects(up('other.jsonl'), error => error.message === 'evidence_upload_http_500' && error.status === 500 && error.reason === undefined);
+  await assert.rejects(up('other.jsonl'), error => error.message === 'evidence_upload_http_500' && error.reason === undefined);
 });

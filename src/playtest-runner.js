@@ -66,7 +66,7 @@ function assertMatchingInputCapture(judged, refreshed, window) {
 const safeId = id => { if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(id)) throw new Error('invalid_run_id'); return id; };
 const jsonBytes = value => Buffer.byteLength(JSON.stringify(value));
 const errorText = error => String(redactEvidence(error?.message || error)).slice(0, 1000);
-const snapshot = r => redactEvidence({ ...(r.checksUnsupported ? { checks_unsupported: r.checksUnsupported } : {}), ...(r.evidenceBudgetInitial ? { evidence_budget: { initial: r.evidenceBudgetInitial, reserved: r.evidenceReserve, hosted_uploads: r.hostedUploads || 0, frames_skipped: r.framesSkippedForBudget || 0, ...(r.evidenceBudgetExhausted ? { exhausted: r.evidenceBudgetExhausted } : {}) } } : {}), run_id: r.run_id, client_id: r.client_id, state: r.state, outcome: r.outcome, scenario_state: r.scenarioState, steps: r.steps, inputs: r.inputs, started_at: r.started_at, ended_at: r.ended_at, reason: r.reason, revision: r.revision, evidence: r.evidence, evidence_manifest: r.evidenceManifest, evidence_warnings: r.evidenceWarnings, omitted_hosted_events: r.omittedEvents, timings: r.timings, report: r.report, sync_error: r.syncError, dashboard_url: r.dashboard_url });
+const snapshot = r => redactEvidence({ ...(r.checksUnsupported ? { checks_unsupported: r.checksUnsupported } : {}), ...(r.evidenceBudgetInitial ? { evidence_budget: { initial: r.evidenceBudgetInitial, reserved: r.evidenceReserve, hosted_uploads: r.hostedUploads || 0, frames_skipped: r.framesSkippedForBudget || 0, ...(r.evidenceBudgetExhausted ? { exhausted: r.evidenceBudgetExhausted, ...(r.evidenceBudgetLimit ? { limit: r.evidenceBudgetLimit } : {}) } : {}) } } : {}), run_id: r.run_id, client_id: r.client_id, state: r.state, outcome: r.outcome, scenario_state: r.scenarioState, steps: r.steps, inputs: r.inputs, started_at: r.started_at, ended_at: r.ended_at, reason: r.reason, revision: r.revision, evidence: r.evidence, evidence_manifest: r.evidenceManifest, evidence_warnings: r.evidenceWarnings, omitted_hosted_events: r.omittedEvents, timings: r.timings, report: r.report, sync_error: r.syncError, dashboard_url: r.dashboard_url });
 
 const sha256 = z.string().regex(/^[a-f0-9]{64}$/);
 export const privateVersionReceiptSchema = z.strictObject({
@@ -282,7 +282,8 @@ async function saveFrame(r, frame, label) {
     if (error?.status === 413 && EVIDENCE_BUDGET_REASONS.has(error.reason)) {
       // Stop uploading frames; the run itself continues.
       r.evidenceBudgetExhausted = error.reason; r.omittedFrames++;
-      if (r.evidenceWarnings.length < 8) r.evidenceWarnings.push(`evidence budget exhausted: ${error.reason}`);
+      if (Number.isSafeInteger(error.limit)) r.evidenceBudgetLimit = error.limit;
+      if (r.evidenceWarnings.length < 8) r.evidenceWarnings.push(`evidence budget exhausted: ${error.reason}${Number.isSafeInteger(error.limit) ? ` (limit ${error.limit})` : ''}`);
       return null;
     }
     throw error;
