@@ -442,16 +442,24 @@ model-selected tool names are not actions.
 |---|---|
 | click | `box` question ID, `presence` Noul ID; code uses guarded box center. |
 | key | One allowlisted `key`. |
-| hold | `key`, integer `ms` 1–2000. The bridge attempts key-up in `finally` and rechecks focus during the hold. |
-| ptt | The game's configured push-to-talk `key`, integer `ms` 1–2000. Uses the same guarded key hold. |
+| hold | `key`, integer `ms` (required; 1–1,800,000, a type bound equal to the run ceiling, no policy cap). The bridge attempts key-up in `finally` and rechecks focus during the hold. Stop and the run deadline release it. |
+| ptt | The game's configured push-to-talk `key`, integer `ms` (required; same bound as `hold`). Uses the same guarded key hold. |
+| voice | `source` (a `play_clip_to_virtual_mic` source: clip id, hosted /voice/ wav, or a workspace wav) and `device` (playback name of the virtual cable). Optional: `key` (default `UEFN_PLAYTEST_PTT_KEY`; no built-in default), `gain_db` (-12 to +6), `lead_ms`/`tail_ms` (default 300). Holds the PTT key through the guarded bridge `ptt` while the clip plays. Playback starts only after the bridge confirms the guarded key-down on the verified window (`input_status` = `held`), plus `lead_ms`; the key is released `tail_ms` after playback ends. The measured clip length plus `lead_ms` and `tail_ms` must fit the run deadline (`voice_exceeds_run_deadline`). Focus/identity loss ends the hold and stops playback; stop and the run deadline release the key and stop playback. Needs a bridge with `hold_max_ms`, `input_cancel` and `input_status`. |
 | mouse_hold | `box`, `presence`, `button` (`left`, `right` or `middle`) and integer `ms` 1–2000. Uses the guarded box center and rechecks the hit target during the hold. |
 | gamepad | Xbox 360 report `state` and integer `ms` 1–2000. Requires a working local ViGEm transport. |
 | text | 1–128 printable characters in `text`; guard per character. |
 | wait | Integer `ms` 0–2000. |
 | close_client | None. Normal WM_CLOSE to Fortnite only. |
 
-Scenario keys: `w a s d e f r q x c v b m i`, digits, `tab`, `escape`, `enter`,
-`space`, arrows and `shift`. Extra fields and Ctrl/Alt/Win chords are rejected.
+Scenario keys: the bridge's set, `a`–`z`, digits, `tab`, `escape`/`esc`, `enter`,
+`space`, `backspace`, arrows and `shift`. Extra fields and Ctrl/Alt/Win chords are rejected.
+Bridges advertise `ping.capabilities.hold_max_ms`, `input_cancel` (lock-free cancel of a hold by
+its `input_id`; the key is released at the next 50 ms tick) and `input_status` (lock-free:
+`pending`, `held` only after the guarded press re-passed identity and foreground, then `released`). A bridge without them (for example a
+Dec 1 install) keeps `hold`/`ptt` at 2000 ms: longer holds and `voice` are refused before run
+creation with `<type>_duration_bridge_cap_2000` / `voice_bridge_required`; refresh that seat's
+capability receipt (`ping`) after updating its bridge.
+
 Every input consumes a scoped capture shot (one use) with exact executable,
 HWND/PID/process-start, unchanged geometry and matching foreground root.
 

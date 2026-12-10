@@ -541,18 +541,28 @@ async function listDevicesWithScript(timeoutMs = 30_000) {
   return parsed;
 }
 
-function playWithScript({ device, path, wait, maxMs, expectedDeviceId, reportTimeoutMs }) {
-  if (!existsSync(SCRIPT)) return Promise.reject(new Error('audio device script is not installed'));
+// signal: an AbortSignal that terminates this exact playback child (the process this call spawned)
+// at any point, including before its first receipt. With wait=true the script's first receipt only
+// arrives when playback ends, so a stop must not wait for it.
+export function playWithScript({ device, path, wait, maxMs, expectedDeviceId, reportTimeoutMs, signal }, { spawnImpl = spawn, scriptExists = () => existsSync(SCRIPT) } = {}) {
+  if (!scriptExists()) return Promise.reject(new Error('audio device script is not installed'));
+  if (signal?.aborted) return Promise.reject(Object.assign(new Error('playback stopped'), { result: { code: 'playback_stopped' } }));
   const args = buildDeviceScriptArgs({ scriptPath: SCRIPT, action: 'Play', device, wavPath: path, maxMs, wait, expectedDeviceId });
   const exe = powershellExe();
   return new Promise((resolvePlay, rejectPlay) => {
     let child;
     try {
-      child = spawn(exe, args, { windowsHide: true });
+      child = spawnImpl(exe, args, { windowsHide: true });
     } catch (err) {
       rejectPlay(err);
       return;
     }
+    const onAbort = () => {
+      try { child.kill(); } catch { /* already gone */ }
+      fail(Object.assign(new Error('playback stopped'), { result: { code: 'playback_stopped' } }));
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+    child.on('close', () => signal?.removeEventListener('abort', onAbort));
     const reader = createLineReader(child);
     let stderr = '';
     let settled = false;
@@ -589,6 +599,9 @@ function playWithScript({ device, path, wait, maxMs, expectedDeviceId, reportTim
         fail(err);
         return;
       }
+      // Already settled (aborted or timed out before this receipt was handled): nobody will observe
+      // a completion promise, so do not create one (its rejection on close would be unhandled).
+      if (settled) return;
       const done = new Promise((resolveDone, rejectDone) => {
         const finish = (code) => {
           clearTimeout(timer);
@@ -600,7 +613,7 @@ function playWithScript({ device, path, wait, maxMs, expectedDeviceId, reportTim
       });
       if (!settled) {
         settled = true;
-        resolvePlay({ started_at: parsed.started_at, done });
+        resolvePlay({ started_at: parsed.started_at, done, stop: () => { try { child.kill(); } catch { /* already gone */ } } });
       }
     }).catch((err) => fail(err));
   });
@@ -667,9 +680,10 @@ export async function playClipToVirtualMic(args = {}, deps = {}) {
     if (!prepared.ok) return prepared;
     if (prepared.cleanup) cleanups.push(prepared.cleanup);
     if (deps.beforePlayback) {
-      const readiness = await deps.beforePlayback();
+      const readiness = await deps.beforePlayback({ durationMs: prepared.durationMs });
       if (!readiness.ok) return failure(readiness);
     }
+    if (deps.signal?.aborted) return failure({ code: 'playback_stopped', error: 'Playback was stopped before it started.' });
     const session = await audio.play({
       device: match.device.name,
       deviceId: match.device.id,
@@ -677,8 +691,17 @@ export async function playClipToVirtualMic(args = {}, deps = {}) {
       ...(deps.playbackReportTimeoutMs !== undefined ? { reportTimeoutMs: deps.playbackReportTimeoutMs } : {}),
       path: prepared.path,
       wait: validation.wait,
+      // The backend terminates its own playback child on abort, during startup and playback.
+      ...(deps.signal ? { signal: deps.signal } : {}),
       maxMs: Math.min(deps.maxPlaybackMs ?? 200_000, prepared.durationMs + 20_000),
     });
+    // A caller's AbortSignal (e.g. a playtest stop or a released push-to-talk key) ends playback.
+    const onAbort = () => { try { session?.stop?.(); } catch { /* already gone */ } };
+    if (deps.signal) {
+      if (deps.signal.aborted) onAbort();
+      else deps.signal.addEventListener('abort', onAbort, { once: true });
+      cleanups.push(() => deps.signal.removeEventListener('abort', onAbort));
+    }
     const started_at = normalizeTimestamp(session?.started_at);
     if (!started_at) {
       deferRelease = true;
@@ -699,7 +722,14 @@ export async function playClipToVirtualMic(args = {}, deps = {}) {
         notice: PARTY_NOTICE,
       };
     }
-    const ended = await session.done;
+    let ended;
+    try {
+      ended = await session.done;
+    } catch (err) {
+      if (deps.signal?.aborted) return failure({ code: 'playback_stopped', error: 'Playback was stopped.', started_at });
+      throw err;
+    }
+    if (deps.signal?.aborted) return failure({ code: 'playback_stopped', error: 'Playback was stopped.', started_at });
     const ended_at = normalizeTimestamp(ended?.ended_at);
     if (!ended_at) return failure({ code: 'playback_failed', error: 'Playback did not report an end time.' });
     const duration_ms = Date.parse(ended_at) - Date.parse(started_at);
