@@ -11,7 +11,7 @@ Read the hosted playbook through `call_hosted_mcp`:
 {"tool":"get_skill","arguments":{"id":"uefn-playtesting"}}
 ```
 
-Call `list_skills` / `get_skill('uefn-playtesting')` if this pointer looks stale.
+Call `list_skills` / `get_skill('uefn-playtesting')` if this pointer looks stale. Pressing a project's debug menu rows by code, and reading their result lines, is `get_skill('uefn-debug-menus')` for the full body. `get_log_tail` reads the `VAL dbg` lines.
 Do not invent parallel flows.
 Use `enable_toolset` with `id:"playtest"` for the local capture/review/runner tools.
 Choose an observable check, then use `playtest`, `review_scene` or `review_placement`. Use `project_preflight` / `triage_project` for source checks
