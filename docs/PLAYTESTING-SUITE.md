@@ -295,22 +295,26 @@ On a dedicated inference box, the verified direct engine for `qwen3.8-27b` is it
 
 **Residual trust.** The client trusts the operator who pins the URL. The pin is the authorization. The client cannot inspect the process behind the port; the supplemental checks only catch a pinned endpoint that visibly behaves like a router or answers with another model.
 
-**Media stays local for the whole run.**
-- In local mode the runner uploads no frames, logs, preflight reports, runner-error receipts or attachments.
-- Everything that would have been uploaded is written under `<run dir>/local-media/`, with a local receipt `{id:"local:<sha>", retained:"local", local_path, sha256, bytes, kind}`.
+**Inference stays local; the run's selected screenshots go to its private evidence** (VISL-560).
+- Screenshot delivery is independent of the judge. A connected run with its project scope uploads its selected frames (start, transitions, final/error; at most 10 + 2) as `kind:"screenshot"` through the private run evidence path (`POST /mcp-api/playtests/evidence`) during the run, before the terminal update and the report, so the hosted report can show them.
+- The frames sent to the local judge each step are not uploaded. Logs, preflight reports, runner-error receipts and attachments stay local.
+- `UEFN_PLAYTEST_LOCAL_MEDIA_ONLY=1` (operator opt-out) keeps everything local, screenshots included. Malformed values are refused before capture or run creation. Run metadata records `screenshots:"run_evidence"` or `screenshots:"local"`.
+- Everything kept local is written under `<run dir>/local-media/`, with a local receipt `{id:"local:<sha>", retained:"local", local_path, sha256, bytes, kind}`.
+- A refused screenshot upload (for example `409` on a finished run) is not retried; the run ends with that reason, as for hosted runs.
 - The explicit `upload_playtest_evidence` and `share_playtest_clip` tools are separate deliberate calls and are unchanged.
 
 **What still leaves the client in local mode** (hosted run bookkeeping):
 1. `playtest_run_create`:
    - project/org scope, `client_id`, `request_id`, scenario name, limits;
-   - `metadata`: caller `metadata`, `scenario_definition` (including question text), mode, source, island code, hostname, agent name, client version, `judge:"local"`, `media:"retained_locally"`, `judge_calibrated:false`, `judge_advisory:true`.
+   - `metadata`: caller `metadata`, `scenario_definition` (including question text), mode, source, island code, hostname, agent name, client version, `judge:"local"`, `media:"retained_locally"`, `screenshots`, `judge_calibrated:false`, `judge_advisory:true`.
 2. `playtest_run_update` (every 5 steps and at the end):
    - lifecycle and outcome, reason, metrics (steps, inputs, per-step ms);
    - observation events: step, state, frame SHA-256, capture time, model id, served backend, `calibrated`/`advisory`/status flags, answer values, invalid answer ids/reasons, `checks_run`/`checks_unsupported`;
    - the evidence manifest: source, status, `local:` ids;
    - evidence warnings and omitted counts.
 3. `playtest_run_get` stop polls and `playtest_run_stop`, including the stop reason.
-4. `playtest_report_generate`, unless `report:false`. The report is built from the metadata above only, with no media.
+4. The selected screenshots as private run evidence, unless `UEFN_PLAYTEST_LOCAL_MEDIA_ONLY=1`.
+5. `playtest_report_generate`, unless `report:false`. The report is built from the metadata above and the committed screenshots (none in local-only mode).
 
 **Local answers are advisory.**
 - `mode:"control"` is refused before capture or run creation.
