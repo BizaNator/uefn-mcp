@@ -52,7 +52,7 @@ export const UPLOAD_LIMIT_BYTES = 100 * 1024 * 1024;
 
 export const INSTALL_DESCRIPTION = `Local Windows playtest setup. Fetch the official OBS Studio ${OBS_VERSION} zip from github.com/obsproject (about 236 MB, 620 MB unpacked), check it against a pinned SHA-256, and unpack it into this client's own folder as a private recorder. It runs in portable mode with its own settings, so an OBS already installed on this machine is never read, changed, or closed. No administrator prompt. Returns installed true when ready. While the download is still running it returns state and bytes_done: call again to follow it. dry_run returns the plan and downloads nothing.`;
 export const START_DESCRIPTION = 'Local Windows playtest recording. Start the private recorder if needed and record the Fortnite client or the UEFN editor window with three audio tracks: that application\'s own sound (game), the capture device named in voice_device (voice_in, silent when none is named), and a mix of both. No desktop sound and no default microphone are recorded. Returns take_id and film_started_at (UTC, an estimate with its method and uncertainty in film_start) for the report record. Stop with stop_recording. Needs install_recorder first.';
-export const STOP_DESCRIPTION = 'Stop the take started by start_recording, wait for the file to finalize, and write an MP4 viewing copy next to the MKV with the mix as its first audio stream. Returns both paths, the SHA-256 of the returned file, the audio streams of the returned file, the arguments to pass to check_clip, and a timeline without paths: take_id, the clock of the start estimate, and each file\'s hash, measured first video timestamp and duration, with the MP4\'s interval of the MKV. Closes the private recorder unless keep_open is true. Never closes another OBS.';
+export const STOP_DESCRIPTION = 'Stop the take started by start_recording, wait for the file to finalize, and write an MP4 viewing copy next to the MKV with the mix as its first audio stream. Returns both paths, the SHA-256 of the returned file, the audio streams of the returned file, the arguments to pass to check_clip, and a timeline without paths: take_id, the clock of the start estimate, and each file\'s hash, codecs, measured first video timestamp and duration, with the MP4\'s interval of the MKV. With still_at_ms it also writes one JPEG still of the first frame at or after that time from the first frame, with its measured frame time in the timeline. Closes the private recorder unless keep_open is true. Never closes another OBS.';
 export const STATUS_DESCRIPTION = 'Report whether the private recorder is installed, running, and recording, with the take\'s duration and size, and last_take (take_id, path, SHA-256 and timeline of the last stopped take, also one stopped by its time limit). Reads only. Starts nothing.';
 
 function fail(code, error, extra = {}) {
@@ -104,6 +104,8 @@ export function recorderConfigFiles({ port, password, takesDir, frame = '720p', 
       Output: { Mode: 'Advanced', FilenameFormatting: 'uefnmcp-%CCYY%MM%DD-%hh%mm%ss' },
       AdvOut: {
         RecType: 'Standard', RecFilePath: obsPath(takesDir), RecFormat2: 'mkv', RecTracks: String(TRACK_MASK), RecEncoder: encoder,
+        // FFmpeg's AAC on every machine, not Apple's when Apple's libraries happen to be installed: the same audio codec everywhere.
+        RecAudioEncoder: 'ffmpeg_aac',
         Track1Name: 'game', Track2Name: 'voice_in', Track3Name: 'mix',
       },
       Video: {
@@ -234,12 +236,40 @@ export function readProbe(meta) {
   };
 }
 
-/** Decode the first seconds of the first video stream. Nothing is written. */
+/** The codecs ffprobe reports: the first video stream, then every audio stream in file order. */
+export function readCodecs(meta) {
+  const streams = meta?.streams ?? [];
+  const video = streams.find(stream => stream.codec_type === 'video');
+  return {
+    video: video ? { codec: video.codec_name ?? null, pixel_format: video.pix_fmt ?? null, width: video.width ?? null, height: video.height ?? null } : null,
+    audio: streams.filter(stream => stream.codec_type === 'audio').map(stream => stream.codec_name ?? null),
+  };
+}
+
+/** Decode the first seconds of the first video stream and list the codecs. Nothing is written. */
 export async function probeMedia(path, { ffprobe = process.env.UEFN_PLAYTEST_FFPROBE || 'ffprobe' } = {}) {
+  const options = { windowsHide: true, timeout: 120_000, maxBuffer: 8 * 1024 * 1024 };
   const { stdout } = await runFile(ffprobe, ['-v', 'error', '-select_streams', 'v:0', '-read_intervals', '%+3', '-show_frames',
-    '-show_entries', 'frame=best_effort_timestamp_time,pts_time:stream=start_time:format=duration', '-of', 'json', path],
+    '-show_entries', 'frame=best_effort_timestamp_time,pts_time:stream=start_time:format=duration', '-of', 'json', path], options);
+  const codecs = await runFile(ffprobe, ['-v', 'error', '-show_entries', 'stream=codec_type,codec_name,pix_fmt,width,height', '-of', 'json', path], options);
+  return { ...readProbe(JSON.parse(stdout)), codecs: readCodecs(JSON.parse(codecs.stdout)) };
+}
+
+/**
+ * One JPEG of the first video frame at or after sourceMs, in the source file's own timestamps. FFmpeg seeks two seconds
+ * early, keeps the original timestamps and selects by time, and the frame time returned is the one FFmpeg reports for the
+ * frame it wrote, not the time asked for.
+ */
+export async function exportStill(source, target, sourceMs, { ffmpeg = process.env.UEFN_PLAYTEST_FFMPEG || 'ffmpeg' } = {}) {
+  const at = (sourceMs / 1000).toFixed(3);
+  const from = Math.max(0, sourceMs / 1000 - 2).toFixed(3);
+  const { stderr } = await runFile(ffmpeg, ['-nostdin', '-n', '-hide_banner', '-nostats', '-v', 'info', '-ss', from, '-copyts', '-i', source,
+    '-map', '0:v:0', '-vf', `select='gte(t,${at})',showinfo`, '-frames:v', '1', '-q:v', '3', '-f', 'image2', '-update', '1', target],
   { windowsHide: true, timeout: 120_000, maxBuffer: 8 * 1024 * 1024 });
-  return readProbe(JSON.parse(stdout));
+  const match = /pts_time:(-?[0-9.]+)/.exec(stderr);
+  const written = await stat(target).then(info => info.size > 0, () => false);
+  if (!match || !written) throw Object.assign(new Error('No video frame at or after that time'), { code: 'no_frame' });
+  return { pts_ms: round3(Number(match[1]) * 1000) };
 }
 
 /** Stream copy into MP4 with the audio streams in the given order of TRACK_NAMES. Nothing is re-encoded. */
@@ -305,7 +335,7 @@ async function describeMedia(host, path) {
 }
 
 /** The take's timeline. It names files by role and hash only: no paths, no credentials. */
-export function takeTimeline(take, source, copy) {
+export function takeTimeline(take, source, copy, still = null) {
   const offset = copy && source.first_presented_pts_ms !== null && copy.first_presented_pts_ms !== null
     ? round3(source.first_presented_pts_ms - copy.first_presented_pts_ms) : null;
   return {
@@ -314,11 +344,11 @@ export function takeTimeline(take, source, copy) {
     clock: take?.clock ?? null,
     film_start: take?.film_start ? { ...take.film_start, source_pts_ms: source.first_presented_pts_ms } : null,
     source: { role: 'source', container: 'mkv', ...source },
-    derivatives: copy ? [{
+    derivatives: (copy ? [{
       role: 'mp4_copy', container: 'mp4', ...copy, source_offset_ms: offset,
       source_interval_ms: offset === null || copy.duration_ms === null ? null
         : [round3(copy.first_presented_pts_ms + offset), round3(copy.duration_ms + offset)],
-    }] : [],
+    }] : []).concat(still ? [{ role: 'still', container: 'jpeg', ...still }] : []),
   };
 }
 
@@ -388,6 +418,7 @@ function defaultHost() {
     connect: connectObs,
     remux: remuxTake,
     probe: probeMedia,
+    still: exportStill,
     sleep: ms => new Promise(resolve => setTimeout(resolve, ms)),
     now: () => Date.now(),
     monotonic: () => process.hrtime.bigint(),
@@ -865,8 +896,25 @@ export async function stopRecording(args = {}, deps = {}) {
           }
         }
         if (result.remuxed) copyFile = await describeMedia(host, result.path);
+        let stillFile = null;
+        if (Number.isFinite(args.still_at_ms)) {
+          const first = sourceFile.first_presented_pts_ms;
+          const target = source.replace(/\.mkv$/i, '') + '.still.jpg';
+          try {
+            if (first === null) throw Object.assign(new Error('no first frame time'), { code: 'no_first_frame' });
+            const still = await host.still(source, target, first + args.still_at_ms);
+            const { bytes: stillBytes, sha256 } = await host.hashFile(target);
+            result.still = { path: target, content_type: 'image/jpeg', bytes: stillBytes, sha256 };
+            stillFile = { sha256, bytes: stillBytes, film_ms: args.still_at_ms, source_pts_ms: still.pts_ms, film_pts_ms: round3(still.pts_ms - first) };
+          } catch (err) {
+            result.still_note = err?.code === 'ENOENT' ? 'FFmpeg was not found (PATH or UEFN_PLAYTEST_FFMPEG), so no still was written.'
+              : err?.code === 'no_first_frame' ? 'The first frame time of the take was not measured, so a still time cannot be placed.'
+                : err?.code === 'no_frame' ? 'The take has no video frame at or after still_at_ms.'
+                  : 'FFmpeg could not write the still.';
+          }
+        }
         result.sha256 = (copyFile ?? sourceFile).sha256;
-        result.timeline = takeTimeline(take, sourceFile, copyFile);
+        result.timeline = takeTimeline(take, sourceFile, copyFile, stillFile);
         result.audio_streams = layout.streams;
         result.check_clip = { path: result.path, ...layout.check };
         if (result.bytes > UPLOAD_LIMIT_BYTES) {
@@ -938,6 +986,7 @@ export function registerPortableRecorder(server, deps = {}) {
   server.tool('stop_recording', STOP_DESCRIPTION, {
     keep_open: z.boolean().optional().describe('Leave the private recorder running for another take'),
     remux: z.boolean().optional().describe('Write an MP4 copy with FFmpeg. Default true'),
+    still_at_ms: z.number().int().min(0).max(240 * 60_000).optional().describe('Also write one JPEG of the first frame at or after this many milliseconds from the take\'s first frame, for a report still or thumbnail. Its measured frame time is in the timeline'),
   }, async args => reply(await stopRecording(args, deps)));
   server.tool('recording_status', STATUS_DESCRIPTION, {}, async args => reply(await recordingStatus(args, deps)));
 }

@@ -64,6 +64,14 @@ viewing copy next to it by stream copy (FFmpeg on `PATH` or
 audio stream, so a browser plays everything by default, then `game`, then
 `voice_in`.
 
+The codecs are fixed by the recorder's own profile: video is H.264 (`obs_x264`,
+yuv420p) and every audio track is AAC from FFmpeg's encoder (`ffmpeg_aac`), on
+every machine. OBS would otherwise pick Apple's or Fraunhofer's AAC when those
+libraries happen to be installed. The MP4 copy is written with its index at the
+front (`+faststart`), so it plays and uploads as a finished file. `timeline`
+reports the codecs ffprobe reads from each file: check them before an upload
+that needs H.264 and AAC.
+
 ## Calls
 
 1. `install_recorder` once per machine. `dry_run: true` returns the URL,
@@ -81,6 +89,14 @@ audio stream, so a browser plays everything by default, then `game`, then
    `check_clip` for this file. A file over the 100 MB limit of
    `upload_playtest_evidence` has `over_upload_limit: true`. The recorder is
    closed unless `keep_open` is true.
+
+   `still_at_ms` also writes one JPEG next to the MKV (`<take>.still.jpg`):
+   the first frame at or after that many milliseconds from the take's first
+   frame, decoded from the MKV, for a report still or a thumbnail. `still`
+   returns its `path`, `content_type` (`image/jpeg`), `bytes`, and `sha256`;
+   the timeline has its measured frame time. When no still can be written,
+   `still_note` says why (no FFmpeg, no measured first frame, or no frame at
+   or after that time) and the take is unchanged.
 4. `recording_status` reads whether the recorder is installed, running, and
    recording, and `last_take` (`take_id`, `path`, `sha256`, `timeline`) of the
    last stopped take, including one stopped by `max_minutes`. It starts
@@ -98,7 +114,9 @@ credential.
 | `clock` | `host_id` (a random id kept in the recorder folder, never a machine or user name), `monotonic` (`hrtime_ns`), and `monotonic_zero_utc`. Two monotonic readings compare only when `host_id` matches and `monotonic_zero_utc` agrees. | Fixed |
 | `film_start` | `utc` and `monotonic_ns` of the first frame, `method` `obs_output_duration`, `estimate: true`, `uncertainty_ms`, `observed` (the reply that first showed the take running: its UTC, monotonic reading, OBS's `output_duration_ms`, and `round_trip_ms`), and `source_pts_ms`, the MKV's first video timestamp that `utc` belongs to. | Estimated |
 | `source` | The MKV: `sha256`, `bytes`, `first_presented_pts_ms` (first decoded video frame), `video_start_ms`, and `duration_ms` (ffprobe's container duration, from the file's own time zero). | Measured |
-| `derivatives[]` | The MP4 copy, with the same fields, plus `source_offset_ms` (a time in the copy plus this is the same frame in the MKV) and `source_interval_ms` (the part of the MKV the copy covers, `[start, end)`). Empty when no MP4 was written. | Measured |
+| `source.codecs` | `video` (`codec`, `pixel_format`, `width`, `height` of the first video stream) and `audio` (the codec of each audio stream in file order), as ffprobe reads them. | Measured |
+| `derivatives[]` (`mp4_copy`) | The MP4 copy, with the same fields and `codecs`, plus `source_offset_ms` (a time in the copy plus this is the same frame in the MKV) and `source_interval_ms` (the part of the MKV the copy covers, `[start, end)`). Absent when no MP4 was written. | Measured |
+| `derivatives[]` (`still`) | The JPEG from `still_at_ms`: `sha256`, `bytes`, `film_ms` (the time asked, from the take's first frame), `source_pts_ms` (the MKV timestamp of the frame written, as FFmpeg reports it), and `film_pts_ms` (that frame's time from the take's first frame). `film_pts_ms` is at or after `film_ms` by less than one frame time. Its UTC is `film_start.utc + film_pts_ms`. | Measured |
 
 How the start is estimated: OBS reports how long the take has run, as frames
 written times the frame time. That length is taken from the middle of the
@@ -125,6 +143,13 @@ its duration the same way.
 
 Without ffprobe (`PATH` or `UEFN_PLAYTEST_FFPROBE`), hashes are still written,
 timestamps are `null`, and `probe_note` says why.
+
+Uploads: the recorder uploads nothing and holds no upload address. The MKV
+stays on the machine as the original. The MP4 copy is the file to send as video
+and the still is the file to send as a picture. An upload address or upload
+token is a capability: keep it out of tool arguments that are logged, out of
+returned evidence, and out of this timeline. Record only what the upload
+returns about the file (its id and its `sha256`) next to that file's role.
 
 ## Results that stop a take
 

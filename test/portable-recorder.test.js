@@ -7,7 +7,7 @@ import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { ObsRequestError } from '../src/obs-websocket.js';
 import {
-  clockIdentity, COLLECTION, estimateFilmStart, FRAMES, INPUTS, installRecorder, LAUNCH_ARGS, OBS_VERSION, OBS_ZIP_BYTES, OBS_ZIP_SHA256, OBS_ZIP_URL,
+  clockIdentity, COLLECTION, estimateFilmStart, exportStill, FRAMES, INPUTS, installRecorder, LAUNCH_ARGS, OBS_VERSION, OBS_ZIP_BYTES, OBS_ZIP_SHA256, OBS_ZIP_URL,
   obsInfoVersion, parseWindowValue, pickDeviceItem, pickWindowItem, probeMedia, PROFILE, readProbe, recorderConfigFiles, recorderInstalled,
   recorderPaths, recordingStatus, remuxTake, resolveKind, SCENE, startRecording, stopRecording, takeAudio, takeTimeline, TIMELINE_SCHEMA,
   TRACK_MASK, UPLOAD_LIMIT_BYTES, writeRecorderConfig,
@@ -163,6 +163,8 @@ test('the seeded settings skip the wizard, turn the control server on, and fix t
   assert.equal(basic.when, 'always');
   assert.match(basic.text, /Mode=Advanced/);
   assert.match(basic.text, /RecFormat2=mkv/);
+  // H.264 video and AAC audio, the codecs an upload of the MP4 copy expects.
+  assert.match(basic.text, /RecEncoder=obs_x264\nRecAudioEncoder=ffmpeg_aac\n/);
   assert.match(basic.text, new RegExp(`RecTracks=${TRACK_MASK}\\n`));
   assert.match(basic.text, /RecFilePath=C:\/Users\/someone\/takes\n/);
   assert.match(basic.text, /Track1Name=game\nTrack2Name=voice_in\nTrack3Name=mix/);
@@ -717,6 +719,55 @@ test('a take over the upload limit says so', async (t) => {
   assert.match(stopped.upload_note, /100 MB/);
 });
 
+test('a still at a film time is a JPEG with its measured frame time, and the codecs are recorded', async (t) => {
+  const root = await folder(t);
+  const paths = recorderPaths({ UEFN_RECORDER_DIR: root });
+  await installed(paths);
+  const take = join(root, 'takes', 'still.mkv');
+  const obs = fakeObs({ outputPath: take });
+  const { host } = fakeHost(paths, obs);
+  assert.equal((await startRecording({}, { paths, host })).ok, true);
+  await mkdir(dirname(take), { recursive: true });
+  await writeFile(take, 'mkv take');
+  const asked = [];
+  const codecs = { video: { codec: 'h264', pixel_format: 'yuv420p', width: 1280, height: 720 }, audio: ['aac', 'aac', 'aac'] };
+  const withStill = {
+    ...host,
+    async probe(path) { return { ...(await host.probe(path)), codecs }; },
+    // The frame written is the first one at or after the time asked: 2400 ms in the MKV lands on the frame at 2433.333.
+    async still(source, target, sourceMs) { asked.push({ source, target, sourceMs }); await writeFile(target, 'jpeg still'); return { pts_ms: 2433.333 }; },
+  };
+  const stopped = await stopRecording({ still_at_ms: 2000 }, { paths, host: withStill });
+  assert.equal(stopped.ok, true, JSON.stringify(stopped));
+  // still_at_ms counts from the take's first frame (400 ms in the MKV's own timestamps).
+  assert.deepEqual(asked, [{ source: take, target: take.replace(/\.mkv$/, '.still.jpg'), sourceMs: 2400 }]);
+  const sha = text => createHash('sha256').update(text).digest('hex');
+  assert.deepEqual(stopped.still, { path: take.replace(/\.mkv$/, '.still.jpg'), content_type: 'image/jpeg', bytes: 10, sha256: sha('jpeg still') });
+  const still = stopped.timeline.derivatives.find(entry => entry.role === 'still');
+  assert.deepEqual(still, { role: 'still', container: 'jpeg', sha256: sha('jpeg still'), bytes: 10, film_ms: 2000, source_pts_ms: 2433.333, film_pts_ms: 2033.333 });
+  assert.deepEqual(stopped.timeline.source.codecs, codecs);
+  assert.deepEqual(stopped.timeline.derivatives.find(entry => entry.role === 'mp4_copy').codecs, codecs);
+  assert.doesNotMatch(JSON.stringify(stopped.timeline), /still\.jpg|takes/);
+});
+
+test('a still that cannot be written leaves the take intact and says why', async (t) => {
+  const root = await folder(t);
+  const paths = recorderPaths({ UEFN_RECORDER_DIR: root });
+  await installed(paths);
+  const take = join(root, 'takes', 'short.mkv');
+  const obs = fakeObs({ outputPath: take });
+  const { host } = fakeHost(paths, obs);
+  assert.equal((await startRecording({}, { paths, host })).ok, true);
+  await mkdir(dirname(take), { recursive: true });
+  await writeFile(take, 'mkv take');
+  const late = { ...host, async still() { throw Object.assign(new Error('No video frame at or after that time'), { code: 'no_frame' }); } };
+  const stopped = await stopRecording({ remux: false, still_at_ms: 60_000 }, { paths, host: late });
+  assert.equal(stopped.ok, true);
+  assert.equal(stopped.still, undefined);
+  assert.match(stopped.still_note, /no video frame at or after still_at_ms/);
+  assert.deepEqual(stopped.timeline.derivatives, []);
+});
+
 test('the start estimate takes the middle of the request and counts the frame time and half the round trip', () => {
   const start = estimateFilmStart({ sentUtc: 1_800_000_010_000, sentMono: 5_000_000_000n, gotMono: 5_040_000_000n }, 1200, 30);
   assert.equal(start.utc, new Date(1_800_000_010_000 + 20 - 1200).toISOString());
@@ -779,6 +830,14 @@ test('a real take that starts 400 ms in keeps its timebase in the record and its
   const frames = JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'frame=pts_time', '-of', 'json', target], { encoding: 'utf8' })).frames;
   const late = Math.round(Number(frames[140].pts_time) * 1e6) / 1e3;
   assert.equal(Math.round((late + copy.source_offset_ms) * 1e3) / 1e3, 6000);
+  assert.deepEqual(line.source.codecs, { video: { codec: 'mpeg4', pixel_format: 'yuv420p', width: 160, height: 90 }, audio: ['aac', 'aac', 'aac'] });
+  assert.deepEqual(copy.codecs.audio, ['aac', 'aac', 'aac']);
+  // A still asked for at 6.010 s of the MKV is the next frame, 6.040 s, and FFmpeg's own report of it is what is kept.
+  const still = join(dir, 'take.still.jpg');
+  assert.deepEqual(await exportStill(source, still, 6010), { pts_ms: 6040 });
+  assert.deepEqual([...(await readFile(still)).subarray(0, 3)], [0xff, 0xd8, 0xff]);
+  assert.deepEqual(await exportStill(source, join(dir, 'first.jpg'), 0), { pts_ms: 400 });
+  await assert.rejects(exportStill(source, join(dir, 'late.jpg'), 60_000), { code: 'no_frame' });
 });
 
 test('only local stdio clients register the recorder tools, off until the playtest toolset is enabled', () => {
