@@ -57,6 +57,50 @@ test('an existing id (e.g. written by the recorder) is kept; a malformed file is
   assert.deepEqual(await readdir(env.UEFN_RECORDER_DIR), ['host-id']);
 });
 
+test('overlapping calls on an existing empty or partial host-id file repair it once and all return that id', async () => {
+  for (const [content, rounds] of [['', 20], ['3f2a', 10], ['\n', 5]]) {
+    for (let round = 0; round < rounds; round++) {
+      const env = fresh();
+      await mkdir(env.UEFN_RECORDER_DIR, { recursive: true });
+      await writeFile(hostIdFile(env), content);
+      const ids = await Promise.all(Array.from({ length: 16 }, () => hostId({ env })));
+      const persisted = (await readFile(hostIdFile(env), 'utf8')).trim();
+      assert.match(persisted, /^[a-f0-9]{32}$/);
+      assert.deepEqual(new Set(ids), new Set([persisted]), `${JSON.stringify(content)} round ${round}`);
+      assert.deepEqual(await readdir(env.UEFN_RECORDER_DIR), ['host-id'], 'no lock or temp files left');
+    }
+  }
+});
+
+test('separate processes racing on an existing empty host-id file converge on one id', async () => {
+  const env = fresh();
+  await mkdir(env.UEFN_RECORDER_DIR, { recursive: true });
+  await writeFile(hostIdFile(env), '');
+  const script = `import { hostId } from ${JSON.stringify(pathToFileURL(join(ROOT, 'src', 'host-clock.js')).href)}; process.stdout.write(await hostId({ env: { UEFN_RECORDER_DIR: process.env.DIR } }));`;
+  const run = () => new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, ['--input-type=module', '-e', script], { env: { PATH: process.env.PATH, DIR: env.UEFN_RECORDER_DIR } });
+    let out = ''; child.stdout.on('data', d => { out += d; }); child.on('error', reject);
+    child.on('close', code => (code === 0 ? resolve(out.trim()) : reject(new Error(`exit ${code}`))));
+  });
+  const ids = await Promise.all(Array.from({ length: 6 }, run));
+  const persisted = (await readFile(hostIdFile(env), 'utf8')).trim();
+  assert.deepEqual(new Set(ids), new Set([persisted]));
+  assert.deepEqual(await readdir(env.UEFN_RECORDER_DIR), ['host-id']);
+});
+
+test('a repair lock left behind is never taken over: a valid id is still read, a damaged one is a clear error', async () => {
+  const env = fresh();
+  await mkdir(env.UEFN_RECORDER_DIR, { recursive: true });
+  const lock = `${hostIdFile(env)}.repair`;
+  await writeFile(lock, '4242 2026-12-10T00:00:00.000Z\n');
+  await writeFile(hostIdFile(env), `${'b'.repeat(32)}\n`);
+  assert.equal(await hostId({ env }), 'b'.repeat(32));
+  await writeFile(hostIdFile(env), '');
+  await assert.rejects(hostId({ env }), error => error.code === 'host_id_repair_locked' && error.message.includes(lock));
+  assert.equal(await readFile(hostIdFile(env), 'utf8'), '', 'the damaged file is left for the person to see');
+  assert.deepEqual((await readdir(env.UEFN_RECORDER_DIR)).sort(), ['host-id', 'host-id.repair']);
+});
+
 test('under the test runner without an explicit folder nothing is written; the id is one per process', async () => {
   const env = { NODE_TEST_CONTEXT: 'child', LOCALAPPDATA: join(directory, 'should-not-exist') };
   const [a, b] = await Promise.all([hostId({ env }), hostId({ env })]);
