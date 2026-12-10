@@ -6,7 +6,8 @@ import { mkdtemp, rm, writeFile, appendFile, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
-import { runPlaytest, playtestStatus, HOST_MONOTONIC_CLOCK_ID, TIMELINE_SOURCE_KINDS } from '../src/playtest-runner.js';
+import { runPlaytest, playtestStatus, TIMELINE_SOURCE_KINDS } from '../src/playtest-runner.js';
+import { hostClockIdentity, sameClock, hostIdFile } from '../src/host-clock.js';
 
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAARgAAAEYAQAAAACv9dQhAAAATklEQVR42u3ZoQ3AMAADwU8X6f47RkpJigqKI52pD5l6rH5zxTAMwzAMwzBMVWtnfpr7rWzIMAzDMAzDMAzDMMzpZvgQGYZhGIZhGKaqB4heFTaRz7VhAAAAAElFTkSuQmCC', 'base64');
 let directory, previous;
@@ -36,7 +37,7 @@ function harness({ receipt = { ok: true }, log } = {}) {
     if (log) await appendFile(log, 'MISSION_DONE\n');   // the press makes the game log the marker
     return receipt;
   };
-  return { id, calls, deps: { env: {}, hosted, evidence: { resolve: () => null }, capture: async () => frame(), bridge } };
+  return { id, calls, deps: { env: { UEFN_RECORDER_DIR: join(directory, 'recorder') }, hosted, evidence: { resolve: () => null }, capture: async () => frame(), bridge } };
 }
 const scenarioWith = log => ({ name: 'Press then witness', initial: 'act', states: {
   act: { questions: { done: { type: 'noul', instructions: 'Done in @image:frame?' } }, rules: [{ action: { type: 'key', key: 'e' }, next: 'verify' }] },
@@ -60,12 +61,14 @@ test('frame capture, judge completion, bridge-confirmed input and the log witnes
     assert.ok(TIMELINE_SOURCE_KINDS.includes(e.source_kind));
     assert.equal(e.event_id, `${h.id}:${e.source_kind}:${e.source_sequence}`);
     assert.ok(Number.isFinite(Date.parse(e.normalized_utc)) && e.uncertainty_ms >= 0 && typeof e.tag === 'string');
-    assert.deepEqual(Object.keys(e).filter(k => !['event_id', 'source_kind', 'source_sequence', 'clock_id', 'original_time', 'normalized_utc', 'step', 'evidence_ids', 'tag', 'uncertainty_ms', 'bracket_ms'].includes(k)), []);
+    assert.deepEqual(Object.keys(e).filter(k => !['event_id', 'source_kind', 'source_sequence', 'clock_id', 'original_time', 'host_monotonic_ns', 'normalized_utc', 'step', 'evidence_ids', 'tag', 'uncertainty_ms', 'bracket_ms', 'bracket_ns'].includes(k)), []);
   }
   assert.deepEqual(tl.filter(e => e.source_kind === 'frame_capture').map(e => e.source_sequence), [1, 2]);
   // Host monotonic events share one clock_id and are ordered on it.
-  const host = tl.filter(e => e.clock_id === HOST_MONOTONIC_CLOCK_ID);
+  const clock = result.timeline_summary.clock;
+  const host = tl.filter(e => e.clock_id === clock.clock_id);
   assert.equal(host.length, 5);
+  for (const e of host) assert.equal(Number(BigInt(e.host_monotonic_ns) / 1000n) / 1000, e.original_time, 'ns alongside ms, same reading');
   for (let i = 1; i < host.length; i++) assert.ok(host[i].original_time >= host[i - 1].original_time, `${host[i].event_id} after ${host[i - 1].event_id}`);
   // Frame capture carries the bridge's own capture stamp.
   assert.equal(tl[0].normalized_utc, stamps[first]); assert.equal(tl[0].tag, 'frame:fortnite');
@@ -79,8 +82,14 @@ test('frame capture, judge completion, bridge-confirmed input and the log witnes
   assert.equal(logEvent.clock_id, 'game_log_bytes'); assert.ok(logEvent.original_time > 0); assert.equal(logEvent.tag, 'log_witness');
   const text = JSON.stringify(tl);
   assert.equal(text.includes(log), false); assert.equal(text.includes('MISSION_DONE'), false); assert.equal(/https?:/.test(text), false);
-  // Clock id is compatible with recorder anchors on this host (host_monotonic_ms) without naming the host.
-  assert.match(HOST_MONOTONIC_CLOCK_ID, /^host_monotonic_ms:[0-9a-f]{12}:boot=\d{4}-/);
+  // The shared local clock: the recorder's host_id file, hrtime_ns, monotonic_zero_utc; no host name.
+  assert.match(clock.clock_id, /^hrtime_ns:[0-9a-f]{32}$/); assert.equal(clock.monotonic, 'hrtime_ns');
+  assert.equal(clock.host_id, (await readFile(hostIdFile({ UEFN_RECORDER_DIR: join(directory, 'recorder') }), 'utf8')).trim());
+  assert.equal(input.bracket_ns.length, 2);
+  const [startSample, endSample] = result.timeline_summary.clock_samples;
+  assert.equal(startSample.at, 'run_start'); assert.equal(endSample.at, 'run_end');
+  assert.ok(BigInt(startSample.host_monotonic_ns) < BigInt(endSample.host_monotonic_ns));
+  assert.ok(BigInt(startSample.host_monotonic_ns) <= BigInt(host[0].host_monotonic_ns));
   // Kept locally as well.
   const local = JSON.parse(await readFile(join(directory, h.id, 'timeline.json'), 'utf8'));
   assert.equal(local.events.length, tl.length);
@@ -182,4 +191,26 @@ test('a failed timeline batch is reported: local vs hosted ranges and a dropped 
   assert.deepEqual(hostedSummary, summary);
   const local = JSON.parse(await readFile(join(directory, h.id, 'timeline.json'), 'utf8'));
   assert.deepEqual(local.summary, summary);
+});
+
+test('one shared clock with the recorder: the run adopts the recorder folder host_id; identities compare as the same clock', async () => {
+  const recorderDir = join(directory, `rec-${randomUUID()}`);
+  // As the recorder (#249 clockIdentity) leaves it: a random 32-hex id in <recorder>/host-id.
+  const recorderHostId = randomUUID().replaceAll('-', '');
+  await (await import('node:fs/promises')).mkdir(recorderDir, { recursive: true });
+  await writeFile(join(recorderDir, 'host-id'), `${recorderHostId}\n`);
+  const recorderClock = { host_id: recorderHostId, monotonic: 'hrtime_ns', monotonic_zero_utc: new Date(Date.now() - Number(process.hrtime.bigint() / 1_000_000n)).toISOString() };
+  const h = harness(); h.deps.env = { UEFN_RECORDER_DIR: recorderDir };
+  const scenario = { name: 'Press', initial: 'act', states: { act: { questions: {}, rules: [{ action: { type: 'key', key: 'e' }, next: 'end' }] }, end: { questions: {}, rules: [{ outcome: 'OBSERVED' }] } } };
+  await runPlaytest({ project_id: 'p', mode: 'control', scenario, limits: { max_steps: 2, max_seconds: 20, settle_ms: 0 }, report: false }, h.deps);
+  const result = await done(h.id);
+  const clock = result.timeline_summary.clock;
+  assert.equal(clock.host_id, recorderHostId);
+  assert.equal(clock.clock_id, `hrtime_ns:${recorderHostId}`);
+  assert.ok(sameClock(recorderClock, clock), JSON.stringify({ recorderClock, clock }));
+  assert.equal(sameClock({ ...recorderClock, host_id: 'f'.repeat(32) }, clock), false, 'another host');
+  assert.equal(sameClock({ ...recorderClock, monotonic_zero_utc: new Date(Date.parse(recorderClock.monotonic_zero_utc) - 60_000).toISOString() }, clock), false, 'another boot');
+  assert.ok(result.timeline.filter(e => e.source_kind !== 'game_log' && e.clock_id !== 'bridge_utc').every(e => e.clock_id === clock.clock_id));
+  // hostClockIdentity is stable across calls with the same folder.
+  assert.equal((await hostClockIdentity({ env: { UEFN_RECORDER_DIR: recorderDir } })).host_id, recorderHostId);
 });

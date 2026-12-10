@@ -1,5 +1,6 @@
 import { randomUUID, createHash } from 'node:crypto';
-import { hostname, homedir, uptime } from 'node:os';
+import { hostname, homedir } from 'node:os';
+import { hostClockIdentity, clockSample } from './host-clock.js';
 import { join, resolve } from 'node:path';
 import { mkdir, writeFile, rename, readFile, stat, open } from 'node:fs/promises';
 import { isDeepStrictEqual } from 'node:util';
@@ -179,25 +180,27 @@ async function claimExecution(dir, scope) {
 }
 
 // VISL-564 timeline: compact typed events under a stable event_id, staged in the run's hosted
-// event timeline before the terminal update. Host times use the system monotonic clock
-// (process.hrtime: CLOCK_MONOTONIC / QueryPerformanceCounter, since boot), so a recorder's
-// host_monotonic_ms anchors on the same host share clock_id. No raw logs, tokens or URLs.
+// event timeline before the terminal update. Host times use the shared local clock identity
+// (src/host-clock.js, the same host_id/hrtime_ns/monotonic_zero_utc as the recorder's take `clock`):
+// clock_id `hrtime_ns:<host_id>`, original_time in ms and host_monotonic_ns alongside.
+// No raw logs, tokens or URLs.
 export const TIMELINE_SOURCE_KINDS = ['frame_capture', 'model_decision', 'input_delivered', 'game_log'];
 const TIMELINE_MAX = 1000;
-const bootUtc = new Date(Math.round((Date.now() - uptime() * 1000) / 10_000) * 10_000).toISOString();
-export const HOST_MONOTONIC_CLOCK_ID = `host_monotonic_ms:${createHash('sha256').update(hostname()).digest('hex').slice(0, 12)}:boot=${bootUtc}`;
+export const HOST_CLOCK = 'host';   // marker: the run's shared host clock (r.clock.clock_id)
 export const hostMonotonicMs = () => Number(process.hrtime.bigint() / 1000n) / 1000;
 const roundMs = value => Math.round(value * 1000) / 1000;
-function timelineEvent(r, source_kind, { original_time, normalized_utc, clock_id = HOST_MONOTONIC_CLOCK_ID, step, evidence_ids, tag, uncertainty_ms, bracket_ms, frame } = {}) {
+function timelineEvent(r, source_kind, { original_time, normalized_utc, clock_id = HOST_CLOCK, step, evidence_ids, tag, uncertainty_ms, bracket_ms, frame } = {}) {
   if (!TIMELINE_SOURCE_KINDS.includes(source_kind)) throw new Error('invalid_timeline_source_kind');
   r.timelineSeq ||= {}; r.timeline ||= [];
   const source_sequence = (r.timelineSeq[source_kind] = (r.timelineSeq[source_kind] || 0) + 1);
+  const host = clock_id === HOST_CLOCK;
   const event = {
-    event_id: `${r.run_id}:${source_kind}:${source_sequence}`, source_kind, source_sequence, clock_id,
-    original_time: typeof original_time === 'number' ? roundMs(original_time) : original_time, normalized_utc,
+    event_id: `${r.run_id}:${source_kind}:${source_sequence}`, source_kind, source_sequence, clock_id: host ? r.clock.clock_id : clock_id,
+    original_time: typeof original_time === 'number' ? roundMs(original_time) : original_time,
+    ...(host && typeof original_time === 'number' ? { host_monotonic_ns: String(BigInt(Math.round(original_time * 1000)) * 1000n) } : {}), normalized_utc,
     ...(step !== undefined ? { step } : {}), ...(evidence_ids?.length ? { evidence_ids } : {}),
     tag: String(tag || source_kind).replace(/[^\w:.-]/g, '_').slice(0, 64), uncertainty_ms: roundMs(Math.max(0, uncertainty_ms ?? 0)),
-    ...(bracket_ms ? { bracket_ms: bracket_ms.map(roundMs) } : {}),
+    ...(bracket_ms ? { bracket_ms: bracket_ms.map(roundMs), ...(host ? { bracket_ns: bracket_ms.map(ms => String(BigInt(Math.round(ms * 1000)) * 1000n)) } : {}) } : {}),
   };
   if (r.timeline.length >= TIMELINE_MAX) { r.omittedTimeline = (r.omittedTimeline || 0) + 1; return event; }
   r.timeline.push(event);
@@ -252,7 +255,8 @@ async function flushTimeline(r, final = false) {
     const range = local_ranges[event.source_kind] ||= [event.source_sequence, event.source_sequence];
     range[0] = Math.min(range[0], event.source_sequence); range[1] = Math.max(range[1], event.source_sequence);
   }
-  r.timelineSummary = { type: 'timeline_summary', local_events, hosted_events: r.timelineHosted.events, local_ranges, hosted_ranges: r.timelineHosted.ranges,
+  r.clockSamples.push(clockSample('run_end'));
+  r.timelineSummary = { type: 'timeline_summary', clock: r.clock, clock_samples: r.clockSamples, local_events, hosted_events: r.timelineHosted.events, local_ranges, hosted_ranges: r.timelineHosted.ranges,
     dropped: local_events - r.timelineHosted.events + (r.omittedTimeline || 0), not_recorded: r.omittedTimeline || 0, complete: local_events === r.timelineHosted.events && !r.omittedTimeline,
     ...(r.lateEvidenceLinks?.length ? { late_evidence_links: r.lateEvidenceLinks.slice(0, 40) } : {}) };
   try { await update(r, { event: { type: 'batch', events: [r.timelineSummary] }, metrics: { steps: r.steps, inputs: r.inputs } }); }
@@ -498,7 +502,10 @@ async function startPlaytest(args, deps) {
   if (created.replayed || remote.lifecycle !== 'queued') return { ...remote, local_execution: 'not_replayed' };
   const dir = join(base(), id), prior = await claimExecution(dir, scope);
   if (prior) return { run_id: id, ...prior, local_execution: 'not_replayed' };
-  const r = { run_id: id, client_id, scope, hosted, judge, mediaLocal: judge.kind === 'local', screenshotsHosted: !mediaOnlyLocal && Boolean(scope.project_id), benchmark, ...ageLimits, windowPin: pin, fallback, judgeSwitches: [], slowLatencies: [], stepTimings: [], owner: owner(), dir, state: 'running', mode, source, scenarioState: scenario?.initial, outcome: null, steps: 0, inputs: 0, revision: remote.revision ?? 0, started_at: new Date().toISOString(), evidence: [], timings: [], stop: false, dashboard_url: remote.dashboard_url || created.dashboard_url,
+  // The shared local clock (same identity as the recorder's take clock) and a paired start sample.
+  const clock = await hostClockIdentity({ env: { ...process.env, ...(deps.env || {}) } })
+    .catch(() => ({ host_id: null, monotonic: 'hrtime_ns', monotonic_zero_utc: new Date(Date.now() - Number(process.hrtime.bigint() / 1_000_000n)).toISOString(), clock_id: `hrtime_ns:unpersisted-${randomUUID()}` }));
+  const r = { run_id: id, client_id, scope, hosted, judge, clock, clockSamples: [clockSample('run_start')], mediaLocal: judge.kind === 'local', screenshotsHosted: !mediaOnlyLocal && Boolean(scope.project_id), benchmark, ...ageLimits, windowPin: pin, fallback, judgeSwitches: [], slowLatencies: [], stepTimings: [], owner: owner(), dir, state: 'running', mode, source, scenarioState: scenario?.initial, outcome: null, steps: 0, inputs: 0, revision: remote.revision ?? 0, started_at: new Date().toISOString(), evidence: [], timings: [], stop: false, dashboard_url: remote.dashboard_url || created.dashboard_url,
     mutations: Promise.resolve(), logStart, events: [], eventBytes: 0, omittedEvents: 0, omittedFrames: 0, savedFrames: new WeakSet(), savedFrameCount: 0, evidenceBytes: 0, evidenceMetadataBytes: 0, evidenceWarnings: [] };
   if (deps.editorBinding && source === 'uefn' && mode === 'observe') r.rememberEditorFrame = deps.rememberEditorFrame;
   runs.set(id, r); await persist(r);
@@ -773,7 +780,7 @@ async function finish(r, args, deps, error) {
     // Own batches ahead of the terminal update, then the coverage summary; other events keep
     // travelling with the terminal record as before.
     await flushTimeline(r, true);
-    try { await writeFile(join(r.dir, 'timeline.json'), JSON.stringify(redactEvidence({ clock_id: HOST_MONOTONIC_CLOCK_ID, events: r.timeline, summary: r.timelineSummary }))); } catch (failure) { warning(failure); }
+    try { await writeFile(join(r.dir, 'timeline.json'), JSON.stringify(redactEvidence({ clock: r.clock, events: r.timeline, summary: r.timelineSummary }))); } catch (failure) { warning(failure); }
   }
   const event = { type: error ? 'error' : 'finished', reason: r.reason, events: r.events, evidence_manifest: r.evidenceManifest, evidence_warnings: r.evidenceWarnings, omitted_hosted_events: r.omittedEvents, omitted_frames: r.omittedFrames, ...(r.fallback ? { judge_switches: r.judgeSwitches } : {}) };
   if (jsonBytes(event) > 27000) { event.omitted_hosted_events += r.events.length; event.events = []; }
