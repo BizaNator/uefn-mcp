@@ -111,7 +111,7 @@ const pinMatches = (pin, window) => !!window && ['hwnd', 'pid', 'process_started
 const safeId = id => { if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(id)) throw new Error('invalid_run_id'); return id; };
 const jsonBytes = value => Buffer.byteLength(JSON.stringify(value));
 const errorText = error => String(redactEvidence(error?.message || error)).slice(0, 1000);
-const snapshot = r => redactEvidence({ ...(r.checksUnsupported ? { checks_unsupported: r.checksUnsupported } : {}), ...(r.timeline?.length ? { timeline: r.timeline.slice(-200), ...(r.omittedTimeline ? { omitted_timeline_events: r.omittedTimeline } : {}) } : {}), ...(r.benchmark || r.fallback ? { ...(r.benchmark ? { benchmark: true } : {}), step_timings: r.stepTimings } : {}), ...(r.fallback ? { judge_switches: r.judgeSwitches, judge: r.judge?.kind } : {}), run_id: r.run_id, client_id: r.client_id, state: r.state, outcome: r.outcome, scenario_state: r.scenarioState, steps: r.steps, inputs: r.inputs, started_at: r.started_at, ended_at: r.ended_at, reason: r.reason, revision: r.revision, evidence: r.evidence, evidence_manifest: r.evidenceManifest, evidence_warnings: r.evidenceWarnings, omitted_hosted_events: r.omittedEvents, timings: r.timings, report: r.report, sync_error: r.syncError, dashboard_url: r.dashboard_url });
+const snapshot = r => redactEvidence({ ...(r.checksUnsupported ? { checks_unsupported: r.checksUnsupported } : {}), ...(r.timeline?.length ? { timeline: r.timeline.slice(-200), ...(r.omittedTimeline ? { omitted_timeline_events: r.omittedTimeline } : {}), ...(r.timelineSummary ? { timeline_summary: r.timelineSummary } : {}) } : {}), ...(r.benchmark || r.fallback ? { ...(r.benchmark ? { benchmark: true } : {}), step_timings: r.stepTimings } : {}), ...(r.fallback ? { judge_switches: r.judgeSwitches, judge: r.judge?.kind } : {}), run_id: r.run_id, client_id: r.client_id, state: r.state, outcome: r.outcome, scenario_state: r.scenarioState, steps: r.steps, inputs: r.inputs, started_at: r.started_at, ended_at: r.ended_at, reason: r.reason, revision: r.revision, evidence: r.evidence, evidence_manifest: r.evidenceManifest, evidence_warnings: r.evidenceWarnings, omitted_hosted_events: r.omittedEvents, timings: r.timings, report: r.report, sync_error: r.syncError, dashboard_url: r.dashboard_url });
 
 const sha256 = z.string().regex(/^[a-f0-9]{64}$/);
 export const privateVersionReceiptSchema = z.strictObject({
@@ -188,7 +188,7 @@ const bootUtc = new Date(Math.round((Date.now() - uptime() * 1000) / 10_000) * 1
 export const HOST_MONOTONIC_CLOCK_ID = `host_monotonic_ms:${createHash('sha256').update(hostname()).digest('hex').slice(0, 12)}:boot=${bootUtc}`;
 export const hostMonotonicMs = () => Number(process.hrtime.bigint() / 1000n) / 1000;
 const roundMs = value => Math.round(value * 1000) / 1000;
-function timelineEvent(r, source_kind, { original_time, normalized_utc, clock_id = HOST_MONOTONIC_CLOCK_ID, step, evidence_ids, tag, uncertainty_ms, bracket_ms } = {}) {
+function timelineEvent(r, source_kind, { original_time, normalized_utc, clock_id = HOST_MONOTONIC_CLOCK_ID, step, evidence_ids, tag, uncertainty_ms, bracket_ms, frame } = {}) {
   if (!TIMELINE_SOURCE_KINDS.includes(source_kind)) throw new Error('invalid_timeline_source_kind');
   r.timelineSeq ||= {}; r.timeline ||= [];
   const source_sequence = (r.timelineSeq[source_kind] = (r.timelineSeq[source_kind] || 0) + 1);
@@ -199,9 +199,64 @@ function timelineEvent(r, source_kind, { original_time, normalized_utc, clock_id
     tag: String(tag || source_kind).replace(/[^\w:.-]/g, '_').slice(0, 64), uncertainty_ms: roundMs(Math.max(0, uncertainty_ms ?? 0)),
     ...(bracket_ms ? { bracket_ms: bracket_ms.map(roundMs) } : {}),
   };
-  if (r.timeline.length < TIMELINE_MAX) r.timeline.push(event); else r.omittedTimeline = (r.omittedTimeline || 0) + 1;
-  queueEvent(r, { type: 'timeline', ...event });
+  if (r.timeline.length >= TIMELINE_MAX) { r.omittedTimeline = (r.omittedTimeline || 0) + 1; return event; }
+  r.timeline.push(event);
+  // Own queue and budget: timeline events never compete with step events for the hosted batch.
+  (r.timelinePending ||= []).push(event);
+  if (frame) (r.frameEvents ||= new WeakMap()).set(frame, event);
   return event;
+}
+
+// A selected frame uploaded as private run evidence (#262) links its id to the frame_capture event.
+function linkFrameEvidence(r, frame, receipt) {
+  const id = receipt?.evidence?.id ?? receipt?.id;
+  if (!id || String(id).startsWith('local:')) return;
+  const event = r.frameEvents?.get(frame);
+  if (!event) return;
+  if (!r.timelineFlushed?.has(event)) event.evidence_ids = [...(event.evidence_ids || []), id];
+  else (r.lateEvidenceLinks ||= []).push({ event_id: event.event_id, evidence_id: id });
+}
+
+const TIMELINE_CHUNK_BYTES = 24_000;
+// Send pending timeline events in their own hosted batches. Until the final flush, the event of the
+// latest frame is held back so the final/error frame upload can still attach its evidence id.
+// The final flush ends with a timeline_summary so a reader can tell whether the hosted copy is complete.
+async function flushTimeline(r, final = false) {
+  const held = final ? null : r.frameEvents?.get(r.lastFrame);
+  const ready = (r.timelinePending || []).filter(event => event !== held);
+  r.timelineFlushed ||= new WeakSet(); r.timelineHosted ||= { events: 0, ranges: {} };
+  let chunk = [], bytes = 0;
+  const send = async () => {
+    if (!chunk.length) return;
+    const sent = chunk; chunk = []; bytes = 0;
+    try {
+      await update(r, { event: { type: 'batch', events: sent.map(event => ({ type: 'timeline', ...event })) }, metrics: { steps: r.steps, inputs: r.inputs } });
+    } catch (failure) { if (r.evidenceWarnings.length < 8) r.evidenceWarnings.push(errorText(failure).slice(0, 300)); return; }
+    for (const event of sent) {
+      r.timelineFlushed.add(event); r.timelineHosted.events++;
+      const range = r.timelineHosted.ranges[event.source_kind] ||= [event.source_sequence, event.source_sequence];
+      range[0] = Math.min(range[0], event.source_sequence); range[1] = Math.max(range[1], event.source_sequence);
+    }
+  };
+  for (const event of ready) {
+    const size = jsonBytes(event) + 32;
+    if (bytes + size > TIMELINE_CHUNK_BYTES) await send();
+    chunk.push(event); bytes += size;
+  }
+  await send();
+  r.timelinePending = (r.timelinePending || []).filter(event => !r.timelineFlushed.has(event));
+  if (!final) return;
+  const local_events = r.timeline?.length || 0;
+  const local_ranges = {};
+  for (const event of r.timeline || []) {
+    const range = local_ranges[event.source_kind] ||= [event.source_sequence, event.source_sequence];
+    range[0] = Math.min(range[0], event.source_sequence); range[1] = Math.max(range[1], event.source_sequence);
+  }
+  r.timelineSummary = { type: 'timeline_summary', local_events, hosted_events: r.timelineHosted.events, local_ranges, hosted_ranges: r.timelineHosted.ranges,
+    dropped: local_events - r.timelineHosted.events + (r.omittedTimeline || 0), not_recorded: r.omittedTimeline || 0, complete: local_events === r.timelineHosted.events && !r.omittedTimeline,
+    ...(r.lateEvidenceLinks?.length ? { late_evidence_links: r.lateEvidenceLinks.slice(0, 40) } : {}) };
+  try { await update(r, { event: { type: 'batch', events: [r.timelineSummary] }, metrics: { steps: r.steps, inputs: r.inputs } }); }
+  catch (failure) { if (r.evidenceWarnings.length < 8) r.evidenceWarnings.push(errorText(failure).slice(0, 300)); }
 }
 
 function queueEvent(r, event, local_artifact) {
@@ -305,6 +360,7 @@ async function saveFrame(r, frame, label) {
   const captured_at = eligible ? new Date(frame.out.captured_at).toISOString() : frame.out.captured_at;
   const receipt = await upload(r, { captured_at }, { bytes: frame.image, filename, kind: 'screenshot', contentType: frame.mimeType }, { screenshot: true });
   if (eligible) r.rememberEditorFrame({ frame, evidence: receipt.evidence, scope: r.scope, run_id: r.run_id, client_id: r.client_id, captured_at });
+  linkFrameEvidence(r, frame, receipt);
   return receipt;
 }
 
@@ -493,7 +549,7 @@ async function execute(r, args, scenario, limits, starts, deps) {
       // normalized_utc is the bridge's own capture stamp when it has one.
       const captureMono1 = hostMonotonicMs(), stamp = Date.parse(frame?.out?.captured_at);
       timelineEvent(r, 'frame_capture', { original_time: (captureMono0 + captureMono1) / 2, normalized_utc: Number.isFinite(stamp) ? new Date(stamp).toISOString() : new Date().toISOString(),
-        step: r.steps + 1, tag: `frame:${r.source}`, uncertainty_ms: (captureMono1 - captureMono0) / 2 });
+        step: r.steps + 1, tag: `frame:${r.source}`, uncertainty_ms: (captureMono1 - captureMono0) / 2, frame });
     }
     if (deps.editorBinding) assertBoundCapture(frame, deps.editorBinding, r.source);
     if (r.windowPin && !pinMatches(r.windowPin, frame.out.window)) throw new Error('window_pin_mismatch');
@@ -550,6 +606,7 @@ async function execute(r, args, scenario, limits, starts, deps) {
       } else {
       if (r.steps % 5 === 0) {
         if (r.events.length) { await update(r, { event: { type: 'batch', events: r.events }, metrics: { steps: r.steps, inputs: r.inputs } }); r.events = []; }
+        await flushTimeline(r);
         await persist(r);
       }
       await wait(limits.settle_ms);
@@ -681,6 +738,7 @@ async function execute(r, args, scenario, limits, starts, deps) {
     if (r.steps === 1) await saveFrame(r, frame, 'start');
     if (r.steps % 5 === 0) {
       if (r.events.length) { await update(r, { event: { type: 'batch', events: r.events }, metrics: { steps: r.steps, inputs: r.inputs } }); r.events = []; }
+      await flushTimeline(r);
       await persist(r);
     }
     await wait(limits.settle_ms);
@@ -712,14 +770,10 @@ async function finish(r, args, deps, error) {
   r.ended_at = new Date().toISOString();
   // Stage the timeline (and other queued events) before the terminal update freezes the run.
   if (r.timeline?.length) {
-    try { await writeFile(join(r.dir, 'timeline.json'), JSON.stringify(redactEvidence({ clock_id: HOST_MONOTONIC_CLOCK_ID, events: r.timeline }))); } catch (failure) { warning(failure); }
-    const staged = r.events.filter(e => e.type === 'timeline');
-    if (staged.length) {
-      // Timeline events go in their own batch ahead of the terminal update; other events keep
-      // travelling with the terminal record as before.
-      try { await update(r, { event: { type: 'batch', events: staged }, metrics: { steps: r.steps, inputs: r.inputs } }); r.events = r.events.filter(e => e.type !== 'timeline'); }
-      catch (failure) { warning(failure); }
-    }
+    // Own batches ahead of the terminal update, then the coverage summary; other events keep
+    // travelling with the terminal record as before.
+    await flushTimeline(r, true);
+    try { await writeFile(join(r.dir, 'timeline.json'), JSON.stringify(redactEvidence({ clock_id: HOST_MONOTONIC_CLOCK_ID, events: r.timeline, summary: r.timelineSummary }))); } catch (failure) { warning(failure); }
   }
   const event = { type: error ? 'error' : 'finished', reason: r.reason, events: r.events, evidence_manifest: r.evidenceManifest, evidence_warnings: r.evidenceWarnings, omitted_hosted_events: r.omittedEvents, omitted_frames: r.omittedFrames, ...(r.fallback ? { judge_switches: r.judgeSwitches } : {}) };
   if (jsonBytes(event) > 27000) { event.omitted_hosted_events += r.events.length; event.events = []; }

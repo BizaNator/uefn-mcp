@@ -120,3 +120,66 @@ test('a refused input emits no input_delivered event', async () => {
   assert.match(result.reason, /window_focus_changed/);
   assert.deepEqual(result.timeline.map(e => e.source_kind), ['frame_capture', 'model_decision']);
 });
+
+test('uploaded selected frames attach their evidence ids to the frame_capture events (hosted copy too)', async () => {
+  const log = join(directory, `game-${randomUUID()}.log`); await writeFile(log, 'boot\n');
+  const h = harness({ log });
+  const uploads = [];
+  const upload = h.deps.hosted.upload;
+  h.deps.hosted.upload = async (scope, value) => { const receipt = await upload(scope, value); uploads.push({ filename: value.filename, id: receipt.evidence.id }); return receipt; };
+  await runPlaytest({ project_id: 'p', mode: 'control', scenario: scenarioWith(log), limits: { max_steps: 3, max_seconds: 20, settle_ms: 0 }, report: false }, h.deps);
+  const result = await done(h.id);
+  const frames = result.timeline.filter(e => e.source_kind === 'frame_capture');
+  // Step 1's frame is saved as the transition screenshot (it also counts as the start frame).
+  const start = uploads.find(u => /^0001-(start|transition)\.png$/.test(u.filename)), final = uploads.find(u => u.filename.endsWith('-final.png'));
+  assert.ok(start && final, JSON.stringify(uploads));
+  assert.deepEqual(frames[0].evidence_ids, [start.id], 'the step-1 frame is its uploaded screenshot');
+  assert.deepEqual(frames[1].evidence_ids, [final.id], 'the last frame is the final screenshot');
+  const hosted = h.calls.filter(c => c.name === 'playtest_run_update').flatMap(c => c.args.event?.events || []).filter(e => e.type === 'timeline' && e.source_kind === 'frame_capture');
+  assert.deepEqual(hosted.map(e => e.evidence_ids), [[start.id], [final.id]]);
+  // Local-only ids (local:...) are never linked.
+  assert.ok(frames.every(e => (e.evidence_ids || []).every(id => !String(id).startsWith('local:'))));
+});
+
+test('timeline has its own hosted budget: step-event overflow does not drop timeline events; the summary says complete', async () => {
+  const h = harness();
+  // Large observations fill the shared step-event budget quickly.
+  const call = h.deps.hosted.call;
+  h.deps.hosted.call = async (name, args) => name === 'visual_review' ? { status: 'reviewed', model: 'jev-1.14.0', observations: [{ note: 'x'.repeat(3500) }], answers: {} } : call(name, args);
+  const scenario = { name: 'Wait loop', initial: 'w', states: { w: { questions: {}, rules: [{ action: { type: 'wait', ms: 0 }, next: 'w2' }] }, w2: { questions: {}, rules: [{ action: { type: 'wait', ms: 0 }, next: 'w' }] } } };
+  await runPlaytest({ project_id: 'p', mode: 'control', scenario, limits: { max_steps: 30, max_seconds: 20, settle_ms: 0, no_progress_steps: 100 }, report: false }, h.deps);
+  const result = await done(h.id);
+  assert.ok(result.omitted_hosted_events > 0, 'step events overflowed the shared budget');
+  const hosted = h.calls.filter(c => c.name === 'playtest_run_update').flatMap(c => c.args.event?.events || []);
+  const hostedTimeline = hosted.filter(e => e.type === 'timeline');
+  assert.equal(hostedTimeline.length, result.timeline.length);
+  assert.equal(result.timeline.length, 60, '30 frames + 30 decisions');
+  const summary = hosted.find(e => e.type === 'timeline_summary');
+  assert.equal(summary.complete, true); assert.equal(summary.dropped, 0);
+  assert.equal(summary.local_events, 60); assert.equal(summary.hosted_events, 60);
+  assert.deepEqual(summary.hosted_ranges, { frame_capture: [1, 30], model_decision: [1, 30] });
+  assert.deepEqual(result.timeline_summary, summary);
+});
+
+test('a failed timeline batch is reported: local vs hosted ranges and a dropped count, complete=false', async () => {
+  const h = harness();
+  const call = h.deps.hosted.call;
+  let failed = false;
+  h.deps.hosted.call = async (name, args) => {
+    if (name === 'playtest_run_update' && !failed && args.event?.events?.some(e => e.type === 'timeline')) { failed = true; throw new Error('hosted_update_http_503'); }
+    return call(name, args);
+  };
+  const scenario = { name: 'Press', initial: 'act', states: { act: { questions: {}, rules: [{ action: { type: 'key', key: 'e' }, next: 'end' }] }, end: { questions: {}, rules: [{ outcome: 'OBSERVED' }] } } };
+  await runPlaytest({ project_id: 'p', mode: 'control', scenario, limits: { max_steps: 2, max_seconds: 20, settle_ms: 0 }, report: false }, h.deps);
+  const result = await done(h.id);
+  const summary = result.timeline_summary;
+  assert.equal(summary.complete, false);
+  assert.equal(summary.local_events, result.timeline.length);
+  assert.equal(summary.dropped, summary.local_events - summary.hosted_events);
+  assert.ok(summary.dropped > 0);
+  assert.deepEqual(summary.local_ranges.frame_capture, [1, 2]);
+  const hostedSummary = h.calls.filter(c => c.name === 'playtest_run_update').flatMap(c => c.args.event?.events || []).find(e => e.type === 'timeline_summary');
+  assert.deepEqual(hostedSummary, summary);
+  const local = JSON.parse(await readFile(join(directory, h.id, 'timeline.json'), 'utf8'));
+  assert.deepEqual(local.summary, summary);
+});
