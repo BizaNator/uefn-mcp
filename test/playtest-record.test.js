@@ -115,3 +115,297 @@ test('recording belongs to the local stdio playtest toolset', () => {
   assert.equal(lan._registeredTools.record_playtest_clip, undefined);
   assert.equal(lan._registeredTools.share_playtest_clip, undefined);
 });
+
+// The clip through the private recorder (VISL-562): a scripted recorder, and the window the bridge names exactly.
+const TITLE = 'MyIsland - Unreal Editor for Fortnite';
+const titled = (pinned, extra = {}) => ({ out: { window: pinned, width: 640, height: 360, title: TITLE, title_unique: true, ...extra } });
+
+function scriptedRecorder({ status = {}, start = {}, stop, onStart, after } = {}) {
+  const calls = { status: 0, start: [], stop: [], cut: [] };
+  let opened = false;
+  const recorder = {
+    deps: { marker: 'recorder-deps' },
+    async status(_args, deps) {
+      assert.equal(deps.marker, 'recorder-deps');
+      calls.status++;
+      if (calls.status > 1 && after) return after;
+      return { ok: true, installed: true, running: false, recording: false, ...status };
+    },
+    async start(args, deps) {
+      calls.start.push({ args, take: deps.take });
+      if (start.ok === false) { opened = true; return start; }
+      await onStart?.(args);
+      return { ok: true, recording: true, take_id: 'take-1', film_started_at: '2026-12-10T23:00:00.000Z', ...start };
+    },
+    async stop(args, deps) {
+      assert.equal(deps.marker, 'recorder-deps');
+      calls.stop.push(args);
+      calls.cut.push(deps.copyDurationMs);
+      if (opened && !stop) return { ok: false, code: 'not_recording', error: 'no take' };
+      return stop(args);
+    },
+  };
+  return { recorder, calls };
+}
+
+const fakeCheck = (overrides = {}) => async ({ path, stems = [], allowVideoOnly }) => ({
+  verdict: 'PASS', findings: [], advisories: [], path,
+  video: { codec: 'h264', pixelFormat: 'yuv420p', durationSeconds: 3 }, audioTracks: allowVideoOnly ? [] : [{ track: 0 }],
+  stems: stems.map(stem => ({ ...stem, peakDbfs: stem.name === 'voice_in' ? -12 : -6 })),
+  ...(typeof overrides === 'function' ? overrides({ path, stems }) : overrides),
+});
+
+async function takeFiles(dir, contents = 'mp4 take') {
+  const source = join(dir, 'take.mkv');
+  const copy = join(dir, 'take.mp4');
+  await writeFile(source, 'mkv take');
+  await writeFile(copy, contents);
+  return { source, copy };
+}
+
+test('with the recorder, the clip has the game sound on its own track and keeps the original take', async t => {
+  try { execFileSync('ffprobe', ['-version']); }
+  catch (error) { if (error.code === 'ENOENT') return t.skip('FFmpeg and ffprobe required'); throw error; }
+  let encoders;
+  try { encoders = execFileSync('ffmpeg', ['-hide_banner', '-encoders'], { encoding: 'utf8' }); }
+  catch (error) { if (error.code === 'ENOENT') return t.skip('FFmpeg and ffprobe required'); throw error; }
+  if (!/\blibx264\b/.test(encoders)) return t.skip('FFmpeg with libx264 required');
+
+  const deps = await fixture(t);
+  const captures = [];
+  deps.capture = async ({ window: selection }) => { captures.push(selection); return titled(window); };
+  deps.encode = async () => assert.fail('the recorder path never uses the video-only encoder');
+  const waited = [];
+  deps.wait = async ms => { waited.push(ms); };
+  let takeDir;
+  const { recorder, calls } = scriptedRecorder({
+    onStart: async ({ output_dir }) => { takeDir = output_dir; },
+    stop: async () => {
+      // The viewing copy as stop_recording writes it: mix first, then game, then voice_in (silent: no voice device).
+      const { source } = await takeFiles(takeDir);
+      const copy = join(takeDir, 'take.mp4');
+      execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=size=640x360:rate=30',
+        '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000', '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000',
+        '-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo', '-t', '3', '-map', '0:v', '-map', '1:a', '-map', '2:a', '-map', '3:a',
+        '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-threads:v', '1', '-c:a', 'aac', '-movflags', '+faststart', copy]);
+      const data = await readFile(copy);
+      return {
+        ok: true, take_id: 'take-1', source_path: source, path: copy, bytes: data.length, sha256: createHash('sha256').update(data).digest('hex'),
+        audio_streams: [{ stream: 0, name: 'mix' }, { stream: 1, name: 'game' }, { stream: 2, name: 'voice_in', silent_by_design: true }],
+        check_clip: { path: copy, finalMixTrack: 0, stems: [{ track: 1, name: 'game' }] }, timeline: { schema: 'uefnmcp.take_timeline/1' },
+      };
+    },
+  });
+  deps.recorder = recorder;
+  const clip = await recordPlaytestClip({ ...args, poster: true }, deps);
+  assert.equal(clip.ok, true, JSON.stringify(clip));
+  assert.equal(clip.backend, 'recorder');
+  assert.equal(clip.take_id, 'take-1');
+  assert.equal(clip.startedAt, '2026-12-10T23:00:00.000Z');
+  assert.equal(clip.mimeType, 'video/mp4');
+  assert.deepEqual(clip.window, window);
+  // The recorder is held to the bridge's exact window, writes into this clip's own folder, and stops just after the clip.
+  assert.deepEqual(calls.start, [{ args: { source: 'uefn', output_dir: takeDir, max_minutes: 2 }, take: { windowExactTitle: TITLE } }]);
+  assert.ok(takeDir.startsWith(deps.outputRoot));
+  assert.deepEqual(waited, [3000]);
+  assert.deepEqual(calls.stop, [{ keep_open: false }]);
+  // The MP4 copy is cut to the clip length; the MKV keeps the whole take.
+  assert.deepEqual(calls.cut, [3000]);
+  // The window is checked again before the stop.
+  assert.deepEqual(captures, [{ hwnd: window.hwnd }, window]);
+  assert.equal(clip.audio.recorded, true);
+  assert.equal(clip.audio.game.track, 1);
+  assert.equal(clip.audio.game.silent, false);
+  assert.ok(clip.audio.game.peak_dbfs > -30);
+  assert.equal(clip.audio.voice_in, undefined);
+  assert.equal(clip.check.stems[0].name, 'game');
+  assert.deepEqual(clip.timeline, { schema: 'uefnmcp.take_timeline/1' });
+  assert.equal(clip.original.path, join(takeDir, 'take.mkv'));
+  assert.equal(await readFile(clip.original.path, 'utf8'), 'mkv take');
+  for (const media of [clip, clip.poster]) {
+    const data = await readFile(media.path);
+    assert.equal(media.bytes, data.length);
+    assert.equal(media.sha256, createHash('sha256').update(data).digest('hex'));
+  }
+});
+
+test('a recorder that was already running is left running after the clip', async t => {
+  const deps = await fixture(t);
+  deps.capture = async () => titled(window);
+  deps.wait = async () => {};
+  deps.check = fakeCheck();
+  let takeDir;
+  const { recorder, calls } = scriptedRecorder({
+    status: { running: true },
+    onStart: ({ output_dir }) => { takeDir = output_dir; },
+    stop: async () => {
+      const { source, copy } = await takeFiles(takeDir);
+      return { ok: true, source_path: source, path: copy, bytes: 8, sha256: 'a'.repeat(64), check_clip: { path: copy, finalMixTrack: 0, stems: [{ track: 1, name: 'game' }] } };
+    },
+  });
+  deps.recorder = recorder;
+  const clip = await recordPlaytestClip(args, deps);
+  assert.equal(clip.ok, true, JSON.stringify(clip));
+  assert.deepEqual(calls.stop, [{ keep_open: true }]);
+});
+
+test('without the recorder the clip is video only and says why there is no sound', async t => {
+  const reasons = [
+    ['window_title_unavailable', { capture: () => frame(window) }],
+    ['window_title_not_unique', { capture: () => titled(window, { title_unique: false }) }],
+    ['recorder_not_installed', { status: { installed: false } }],
+    ['recorder_busy_with_take', { status: { running: true, recording: true } }],
+    ['node_too_old', { status: { ok: false, code: 'node_too_old', error: 'Node.js 22 or later is needed.' } }],
+    ['window_ambiguous', { start: { ok: false, code: 'window_ambiguous', error: 'More than one window has that exact title.' } }],
+  ];
+  for (const [code, options] of reasons) {
+    const deps = await fixture(t);
+    deps.capture = async () => (options.capture ?? (() => titled(window)))();
+    deps.wait = async () => assert.fail('no take was started');
+    deps.check = fakeCheck();
+    deps.encode = async ({ path }) => { await writeFile(path, 'video only'); };
+    const { recorder, calls } = scriptedRecorder({
+      status: options.status, start: options.start ?? {},
+      after: { ok: true, installed: true, running: true, recording: false },
+    });
+    deps.recorder = recorder;
+    const clip = await recordPlaytestClip(args, deps);
+    assert.equal(clip.ok, true, `${code}: ${JSON.stringify(clip)}`);
+    assert.equal(clip.backend, 'printwindow');
+    assert.equal(clip.audio.recorded, false);
+    assert.equal(clip.audio.code, code);
+    assert.ok(clip.audio.note.length > 20, code);
+    // A recorder this clip opened is closed again when its take could not start.
+    assert.deepEqual(calls.stop, code === 'window_ambiguous' ? [{ keep_open: false }] : [], code);
+  }
+});
+
+test('a voice test needs the recorder and is not recorded without it', async t => {
+  const deps = await fixture(t);
+  deps.capture = async () => titled(window);
+  deps.encode = async () => assert.fail('a voice test is never recorded without its voice track');
+  deps.recorder = scriptedRecorder({ status: { installed: false } }).recorder;
+  const clip = await recordPlaytestClip({ ...args, voice_device: 'CABLE Output (VB-Audio Virtual Cable)' }, deps);
+  assert.equal(clip.ok, false);
+  assert.equal(clip.code, 'voice_test_needs_recorder');
+  assert.equal(clip.audio.code, 'recorder_not_installed');
+  assert.deepEqual(await readdir(deps.outputRoot), []);
+});
+
+test('a voice test fails when the voice did not reach its track, and keeps the take', async t => {
+  for (const [peak, ok] of [[-80, false], [null, false], [-14, true]]) {
+    const deps = await fixture(t);
+    deps.capture = async () => titled(window);
+    deps.wait = async () => {};
+    deps.check = fakeCheck(({ stems }) => ({
+      stems: stems.map(stem => ({ ...stem, peakDbfs: stem.name === 'voice_in' ? peak : -6 })),
+      findings: peak === -80 ? [{ code: 'stem_silent', detail: 'voice_in: peak at or below -60 dBFS' }] : [],
+      verdict: peak === -80 ? 'FAIL' : 'PASS',
+    }));
+    let takeDir;
+    const { recorder, calls } = scriptedRecorder({
+      onStart: ({ output_dir }) => { takeDir = output_dir; },
+      stop: async () => {
+        const { source, copy } = await takeFiles(takeDir);
+        return { ok: true, source_path: source, path: copy, bytes: 8, sha256: 'b'.repeat(64),
+          check_clip: { path: copy, finalMixTrack: 0, stems: [{ track: 1, name: 'game' }, { track: 2, name: 'voice_in' }] } };
+      },
+    });
+    deps.recorder = recorder;
+    const clip = await recordPlaytestClip({ ...args, voice_device: 'CABLE Output (VB-Audio Virtual Cable)' }, deps);
+    assert.equal(calls.start[0].args.voice_device, 'CABLE Output (VB-Audio Virtual Cable)');
+    assert.equal(clip.ok, ok, JSON.stringify(clip));
+    assert.equal(clip.audio.voice_in.track, 2);
+    assert.equal(clip.audio.voice_in.silent, peak === null ? null : peak <= -60);
+    if (!ok) assert.equal(clip.code, 'voice_not_recorded');
+    assert.equal(await readFile(clip.path, 'utf8'), 'mp4 take');
+  }
+});
+
+test('levels are reported, while other findings and a changed window make the clip fail', async t => {
+  const cases = [
+    ['level findings only', { findings: [{ code: 'mix_loudness', detail: 'quiet' }, { code: 'stem_silent', detail: 'game' }], verdict: 'FAIL' }, true],
+    ['a hard finding', { findings: [{ code: 'video_missing', detail: 'no video' }], verdict: 'FAIL' }, false],
+    ['not measured', { findings: [], verdict: 'INDETERMINATE' }, false],
+  ];
+  for (const [name, report, ok] of cases) {
+    const deps = await fixture(t);
+    deps.capture = async () => titled(window);
+    deps.wait = async () => {};
+    deps.check = fakeCheck(({ stems }) => ({ ...report, stems: stems.map(stem => ({ ...stem, peakDbfs: -70 })) }));
+    let takeDir;
+    deps.recorder = scriptedRecorder({
+      onStart: ({ output_dir }) => { takeDir = output_dir; },
+      stop: async () => {
+        const { source, copy } = await takeFiles(takeDir);
+        return { ok: true, source_path: source, path: copy, bytes: 8, sha256: 'c'.repeat(64), check_clip: { path: copy, finalMixTrack: 0, stems: [{ track: 1, name: 'game' }] } };
+      },
+    }).recorder;
+    const clip = await recordPlaytestClip(args, deps);
+    assert.equal(clip.ok, ok, name);
+    assert.equal(clip.audio.game.silent, true, name);
+    assert.match(clip.audio.note, /silent/, name);
+  }
+
+  const deps = await fixture(t);
+  let count = 0;
+  deps.capture = async () => (++count === 1 ? titled(window) : titled({ ...window, pid: 99 }));
+  deps.wait = async () => {};
+  deps.check = fakeCheck();
+  let takeDir;
+  deps.recorder = scriptedRecorder({
+    onStart: ({ output_dir }) => { takeDir = output_dir; },
+    stop: async () => {
+      const { source, copy } = await takeFiles(takeDir);
+      return { ok: true, source_path: source, path: copy, bytes: 8, sha256: 'd'.repeat(64), check_clip: { path: copy, finalMixTrack: 0, stems: [] } };
+    },
+  }).recorder;
+  const changed = await recordPlaytestClip(args, deps);
+  assert.equal(changed.ok, false);
+  assert.equal(changed.code, 'window_identity_changed');
+  assert.equal(await readFile(changed.path, 'utf8'), 'mp4 take');
+});
+
+test('a take whose inspection fails is kept and reported, and a failed stop is reported', async t => {
+  const deps = await fixture(t);
+  deps.capture = async () => titled(window);
+  deps.wait = async () => {};
+  deps.check = async () => { throw new Error('ffprobe was not found'); };
+  let takeDir;
+  deps.recorder = scriptedRecorder({
+    onStart: ({ output_dir }) => { takeDir = output_dir; },
+    stop: async () => {
+      const { source, copy } = await takeFiles(takeDir);
+      return { ok: true, source_path: source, path: copy, bytes: 8, sha256: 'e'.repeat(64), check_clip: { path: copy, finalMixTrack: 0, stems: [] } };
+    },
+  }).recorder;
+  const unchecked = await recordPlaytestClip(args, deps);
+  assert.equal(unchecked.ok, false);
+  assert.equal(unchecked.code, 'check_failed');
+  assert.match(unchecked.error, /ffprobe was not found/);
+  assert.equal(await readFile(unchecked.path, 'utf8'), 'mp4 take');
+  assert.equal(unchecked.original.path, join(takeDir, 'take.mkv'));
+
+  deps.recorder = scriptedRecorder({ stop: async () => ({ ok: false, code: 'take_not_finalized', error: 'OBS stopped but the recording file is missing or empty.' }) }).recorder;
+  const unstopped = await recordPlaytestClip(args, deps);
+  assert.equal(unstopped.ok, false);
+  assert.equal(unstopped.code, 'take_not_finalized');
+  assert.equal(unstopped.audio.recorded, false);
+});
+
+test('cancelling during the clip stops the take and removes it', async t => {
+  const deps = await fixture(t);
+  const controller = new AbortController();
+  deps.signal = controller.signal;
+  deps.capture = async () => titled(window);
+  deps.check = async () => assert.fail('a cancelled take is not inspected');
+  let takeDir;
+  const { recorder, calls } = scriptedRecorder({
+    onStart: ({ output_dir }) => { takeDir = output_dir; setImmediate(() => controller.abort()); },
+    stop: async () => { await takeFiles(takeDir); return { ok: true, path: join(takeDir, 'take.mp4') }; },
+  });
+  deps.recorder = recorder;
+  await assert.rejects(recordPlaytestClip(args, deps), { name: 'AbortError' });
+  assert.deepEqual(calls.stop, [{ keep_open: false }]);
+  assert.deepEqual(await readdir(deps.outputRoot), []);
+});

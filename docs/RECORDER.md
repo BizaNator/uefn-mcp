@@ -5,8 +5,10 @@ record a playtest take with sound. They are in the `playtest` toolset on the
 local Windows stdio client. The LAN server does not register them and lists
 them under `missing`.
 
-`record_playtest_clip` stays the short, picture-only capture (2 to 120
-seconds). Use the recorder when a take needs sound or runs longer.
+`record_playtest_clip` (2 to 120 seconds) records through this recorder when
+it is installed, so a short clip has sound too: see "Short clips" below. Use
+`start_recording` and `stop_recording` for a longer take, or one that spans
+several steps.
 
 ## What it is
 
@@ -159,6 +161,46 @@ and the still is the file to send as a picture. An upload address or upload
 token is a capability: keep it out of tool arguments that are logged, out of
 returned evidence, and out of this timeline. Record only what the upload
 returns about the file (its id and its `sha256`) next to that file's role.
+
+## Short clips
+
+`record_playtest_clip` uses the recorder when all of these hold:
+
+- the capture bridge reports the pinned window's full title, and no other
+  window of that application has the same title (`title_unique`), so the
+  recorder can be held to that one window;
+- the recorder is installed and is not already recording a take.
+
+The take is then held to that exact window. Its picture and its sound come from
+the window with that whole title, never from another window of the same
+application, and a title that names two windows refuses the take
+(`window_ambiguous`). After the clip time the window is checked again, then the
+take stops. A recorder the clip started is closed again; one that was already
+running stays open. The MP4 copy is cut to the clip length from the start of
+the take, so it stays within the upload bounds. The MKV keeps the whole take
+and is returned as `original.path`.
+
+The result has `backend: "recorder"`, `take_id`, `timeline`, and `audio`:
+`recorded: true`, the audio streams, and `game` (its track, `peak_dbfs`, and
+`silent` at or below -60 dBFS). A silent game track is reported in
+`audio.note` and does not fail the clip. Mix loudness findings are reported in
+`check` and do not fail it either. Any other `check_clip` finding, an
+INDETERMINATE check, or a window that changed (`window_identity_changed`) makes
+`ok` false, and the take is kept. Cancelling the call stops the take and
+removes it.
+
+A voice test passes `voice_device`. The device is recorded on `voice_in`, and
+the clip fails with `voice_not_recorded` when that track is silent or missing.
+A voice test needs the recorder: without it the result is
+`voice_test_needs_recorder` and nothing is recorded.
+
+When the recorder cannot take the clip before it starts, the clip is recorded
+as before, picture only, with `backend: "printwindow"` and `audio:
+{ recorded: false, code, note }`. The codes are `window_title_unavailable` (an
+older bridge, or the window is not listed), `window_title_not_unique`,
+`recorder_not_installed`, `recorder_busy_with_take`, and any code
+`start_recording` returns, such as `window_ambiguous`, `window_not_found`,
+`app_audio_not_found`, or `node_too_old`.
 
 ## Results that stop a take
 

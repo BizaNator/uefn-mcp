@@ -169,6 +169,17 @@ export function pickWindowItem(items, { exe, titleHint } = {}) {
   return { value: chosen.value, title: chosen.title, candidates: candidates.length };
 }
 
+/** Window items of one executable whose whole title, trimmed, is exactly the given title. */
+export function exactWindowItems(items, exe, title) {
+  const wanted = String(exe || '').toLowerCase();
+  const exact = String(title ?? '').trim();
+  if (!exact) return [];
+  return (Array.isArray(items) ? items : [])
+    .filter(item => item && item.itemEnabled !== false && typeof item.itemValue === 'string')
+    .map(item => ({ value: item.itemValue, ...parseWindowValue(item.itemValue) }))
+    .filter(item => item.exe && item.exe.toLowerCase() === wanted && item.title.trim() === exact);
+}
+
 /** Match a capture device by the name list_audio_devices returned. Some Windows APIs cut names at 31 characters. */
 export function pickDeviceItem(items, name) {
   const list = (Array.isArray(items) ? items : []).filter(item => item && typeof item.itemName === 'string' && typeof item.itemValue === 'string');
@@ -275,12 +286,17 @@ export async function exportStill(source, target, sourceMs, { ffmpeg = process.e
   return { pts_ms: round3(Number(match[1]) * 1000) };
 }
 
-/** Stream copy into MP4 with the audio streams in the given order of TRACK_NAMES. Nothing is re-encoded. */
-export async function remuxTake(source, target, order, { ffmpeg = process.env.UEFN_PLAYTEST_FFMPEG || 'ffmpeg' } = {}) {
+/**
+ * Stream copy into MP4 with the audio streams in the given order of TRACK_NAMES. Nothing is re-encoded. With durationMs
+ * the copy ends there, counted from the start of the copy (record_playtest_clip asks for its clip length); the MKV keeps
+ * the whole take.
+ */
+export async function remuxTake(source, target, order, { ffmpeg = process.env.UEFN_PLAYTEST_FFMPEG || 'ffmpeg', durationMs } = {}) {
   const audio = order.flatMap((name, index) => ['-map', `0:a:${TRACK_NAMES.indexOf(name)}`,
     `-metadata:s:a:${index}`, `title=${name}`, `-metadata:s:a:${index}`, `handler_name=${name}`,
     `-disposition:a:${index}`, index === 0 ? 'default' : '0']);
-  await runFile(ffmpeg, ['-nostdin', '-n', '-v', 'error', '-i', source, '-map', '0:v:0', ...audio, '-c', 'copy', '-movflags', '+faststart', target],
+  const cut = Number.isFinite(durationMs) && durationMs > 0 ? ['-t', (durationMs / 1000).toFixed(3)] : [];
+  await runFile(ffmpeg, ['-nostdin', '-n', '-v', 'error', '-i', source, '-map', '0:v:0', ...audio, '-c', 'copy', ...cut, '-movflags', '+faststart', target],
     { windowsHide: true, timeout: 10 * 60_000, maxBuffer: 1024 * 1024 });
 }
 
@@ -682,7 +698,18 @@ export async function prepareTake(obs, take, host) {
   let window = null;
   if (take.windowProperty !== null) {
     const items = (await obs.call('GetInputPropertiesListPropertyItems', { inputName: INPUTS.window, propertyName: 'window' })).propertyItems;
-    window = pickWindowItem(items, { exe: take.exe, titleHint: take.windowTitle });
+    if (take.windowExactTitle !== undefined) {
+      // Held to one exact window (record_playtest_clip): the title must match in full and name exactly one window.
+      const matches = exactWindowItems(items, take.exe, take.windowExactTitle);
+      if (matches.length !== 1) {
+        return fail(matches.length ? 'window_ambiguous' : 'window_not_found', matches.length
+          ? `More than one ${take.exe} window has that exact title, so the recorder cannot be held to one of them.`
+          : `The recorder does not list the ${take.exe} window with that exact title. Leave it un-minimized and call again.`);
+      }
+      window = { value: matches[0].value, title: matches[0].title, candidates: 1 };
+    } else {
+      window = pickWindowItem(items, { exe: take.exe, titleHint: take.windowTitle });
+    }
     if (!window) {
       return fail('window_not_found', `No open ${take.exe} window${take.windowTitle ? ` with "${take.windowTitle}" in its title` : ''}. Start it, leave it un-minimized, and call again.`);
     }
@@ -705,7 +732,8 @@ export async function prepareTake(obs, take, host) {
   await ensureInput(obs, host, known, { name: INPUTS.game, kind: kinds.appAudio, createKind: create.appAudio, settings: take.appAudioSettings ?? { priority: 2 }, audio: true });
   if (take.windowProperty !== null) {
     const items = (await obs.call('GetInputPropertiesListPropertyItems', { inputName: INPUTS.game, propertyName: 'window' })).propertyItems;
-    const audio = (items || []).some(item => item.itemValue === window.value) ? window : pickWindowItem(items, { exe: take.exe, titleHint: take.windowTitle });
+    const same = (items || []).some(item => item.itemValue === window.value);
+    const audio = same ? window : take.windowExactTitle !== undefined ? null : pickWindowItem(items, { exe: take.exe, titleHint: take.windowTitle });
     if (!audio) return fail('app_audio_not_found', `OBS does not list ${take.exe} as an audio source yet. Let it make a sound once, then call again.`);
     await obs.call('SetInputSettings', { inputName: INPUTS.game, inputSettings: { window: audio.value }, overlay: true });
   }
@@ -926,7 +954,7 @@ export async function stopRecording(args = {}, deps = {}) {
           const target = source.replace(/\.mkv$/i, '') + '.mp4';
           const copy = takeAudio(withVoice, true);
           try {
-            await host.remux(source, target, copy.streams.map(entry => entry.name));
+            await host.remux(source, target, copy.streams.map(entry => entry.name), ...(deps.copyDurationMs ? [{ durationMs: deps.copyDurationMs }] : []));
             result.path = target;
             result.bytes = await stat(target).then(info => info.size);
             result.remuxed = true;
