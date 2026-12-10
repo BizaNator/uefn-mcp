@@ -20,19 +20,58 @@ test('two hosted calls reuse one authenticated MCP session', async () => {
   const client = new PlaytestHostedClient({ url: 'https://example.test/mcp', fetchImpl: mock.fetchImpl, auth: async () => { authCalls++; return { ok: true, token: 'inert-test-token' }; } });
   assert.equal((await client.call('playtest_run_create', { request_id: 'one' })).called, 'playtest_run_create');
   assert.equal((await client.call('playtest_run_get', { run_id: 'one' })).called, 'playtest_run_get');
-  assert.equal(authCalls, 1);
+  assert.equal(authCalls, 3); // Initial sign-in plus silent refresh before each new call.
   assert.deepEqual(mock.requests.map(r => r.message.method), ['initialize', 'notifications/initialized', 'tools/call', 'tools/call']);
   for (const request of mock.requests.slice(1)) assert.equal(request.headers.get('mcp-session-id'), 'one-session');
   assert.equal(mock.requests[2].message.id + 1, mock.requests[3].message.id);
   assert.ok(mock.requests.every(r => r.redirect === 'error'));
 });
 
-test('ambiguous hosted mutation error is not replayed or reauthenticated', async () => {
+test('ambiguous hosted mutation error is not replayed or reauthenticated after dispatch', async () => {
   const mock = server({ failTool: true }); let authCalls = 0;
   const client = new PlaytestHostedClient({ url: 'https://example.test/mcp', fetchImpl: mock.fetchImpl, auth: async () => { authCalls++; return { ok: true, token: 'fixture' }; } });
   await assert.rejects(client.call('playtest_run_update', { event_id: 'retained-event' }), /connection lost/);
   assert.equal(mock.requests.filter(r => r.message.method === 'tools/call').length, 1);
-  assert.equal(authCalls, 1);
+  assert.equal(authCalls, 2);
+});
+
+test('new outbound requests silently rotate OAuth without reinitializing or replaying', async () => {
+  const mock = server(); const options = [];
+  const client = new PlaytestHostedClient({ url: 'https://example.test/mcp', fetchImpl: mock.fetchImpl,
+    auth: async args => { options.push(args); return { ok: true, token: `account-token-${options.length}` }; } });
+  await client.call('editor_relay_poll', {});
+  await client.call('editor_relay_complete', { call_id: 'once' });
+  assert.equal(mock.requests.filter(r => r.message.method === 'initialize').length, 1);
+  assert.equal(mock.requests[2].headers.get('authorization'), 'Bearer account-token-2');
+  assert.equal(mock.requests[3].headers.get('authorization'), 'Bearer account-token-3');
+  assert.equal(options[0].oauth.interactive, true);
+  assert.ok(options.slice(1).every(args => args.oauth.interactive === false));
+  assert.equal(mock.requests.filter(r => r.message.params?.name === 'editor_relay_complete').length, 1);
+});
+
+test('failed silent refresh refuses before a new mutation is dispatched', async () => {
+  const mock = server(); let calls = 0;
+  const client = new PlaytestHostedClient({ url: 'https://example.test/mcp', fetchImpl: mock.fetchImpl,
+    auth: async () => ++calls === 1 ? { ok: true, token: 'initial' } : { ok: false } });
+  await assert.rejects(client.call('editor_relay_complete', {}), /authentication_required/);
+  assert.equal(mock.requests.filter(r => r.message.method === 'tools/call').length, 0);
+});
+
+test('retained LAN clients never refresh through another caller or the owner', async () => {
+  const mock = server(); let ownerAuthCalls = 0; let client;
+  await runWithCaller({ uid: 'member', token: 'member-original' }, async () => {
+    client = new PlaytestHostedClient({ url: 'https://example.test/mcp', fetchImpl: mock.fetchImpl,
+      auth: async () => { ownerAuthCalls++; return { ok: true, token: 'owner-must-never-be-used' }; } });
+    await client.call('editor_relay_poll', {});
+  });
+  const before = mock.requests.length;
+  await assert.rejects(client.call('editor_relay_complete', {}), /caller_authentication_required/);
+  await assert.rejects(runWithCaller({ uid: 'member', token: '' }, () => client.call('editor_relay_complete', {})), /caller_authentication_required/);
+  await assert.rejects(runWithCaller({ uid: 'other', token: 'other' }, () => client.call('editor_relay_complete', {})), /caller_authentication_required/);
+  assert.equal(mock.requests.length, before);
+  assert.equal(ownerAuthCalls, 0);
+  await runWithCaller({ uid: 'member', token: 'member-refreshed' }, () => client.call('editor_relay_poll', {}));
+  assert.equal(mock.requests.at(-1).headers.get('authorization'), 'Bearer member-refreshed');
 });
 
 test('LAN hosted calls use the caller bearer and never owner credentials', async () => {
@@ -72,4 +111,26 @@ test('evidence redaction removes nested credentials without removing model measu
   assert.equal(result.authorization, '[REDACTED]');
   assert.ok(!JSON.stringify(result).includes('unsafe'));
   assert.equal(result.probability, .9);
+});
+
+test('relay WebSocket uses the registered HTTPS origin without forwarding URL parameters', async () => {
+  const mock = server();
+  const url = new URL('https://example.test/mcp?existing_session=fixture');
+  const attempts = [];
+  const socket = {};
+  const client = new PlaytestHostedClient({
+    url,
+    fetchImpl: mock.fetchImpl,
+    auth: async () => ({ ok: true, token: 'fixture-bearer' }),
+    createWebSocket: (target, options) => { attempts.push({ url: String(target), headers: options.headers }); return socket; },
+  });
+  const scope = { org_id: 'personal_fixture', project_id: 'city', machine_id: 'fixture', session_nonce: 'fixture-session-1234' };
+  assert.equal(client.openEditorRelayNotifications(scope), null);
+  await client.call('editor_relay_register', scope);
+  assert.equal(client.openEditorRelayNotifications(scope), socket);
+  assert.equal(attempts[0].url, 'wss://example.test/mcp/editor-relay/notifications');
+  assert.equal(attempts[0].headers.Authorization, 'Bearer fixture-bearer');
+  url.hostname = 'different.test';
+  assert.equal(client.openEditorRelayNotifications(scope), null);
+  assert.equal(attempts.length, 1);
 });

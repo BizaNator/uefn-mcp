@@ -634,7 +634,7 @@ describe('extractor discovery without a live pak', () => {
 
     const root = mkdtempSync(join(tmpdir(), 'pak-launch-'));
     const outFile = join(root, 'argv.json');
-    const bin = join(root, 'AssetExtractor');
+    const bin = join(root, 'AssetExtractor.cjs');
     writeFileSync(bin, `#!/usr/bin/env node
 const { writeFileSync } = require('fs');
 writeFileSync(process.env.OUT_FILE, JSON.stringify(process.argv.slice(2)));

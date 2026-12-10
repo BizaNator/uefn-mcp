@@ -3,6 +3,7 @@ import { hostname, homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { mkdir, writeFile, rename, readFile, stat, open } from 'node:fs/promises';
 import { isDeepStrictEqual } from 'node:util';
+import { z } from 'zod';
 import { currentCaller } from './request-context.js';
 import { callBridge } from './cu-bridge-client.js';
 import { capturePlaytestFrame } from './playtest-capture.js';
@@ -47,6 +48,26 @@ const safeId = id => { if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.t
 const jsonBytes = value => Buffer.byteLength(JSON.stringify(value));
 const errorText = error => String(redactEvidence(error?.message || error)).slice(0, 1000);
 const snapshot = r => redactEvidence({ ...(r.checksUnsupported ? { checks_unsupported: r.checksUnsupported } : {}), run_id: r.run_id, client_id: r.client_id, state: r.state, outcome: r.outcome, scenario_state: r.scenarioState, steps: r.steps, inputs: r.inputs, started_at: r.started_at, ended_at: r.ended_at, reason: r.reason, revision: r.revision, evidence: r.evidence, evidence_manifest: r.evidenceManifest, evidence_warnings: r.evidenceWarnings, omitted_hosted_events: r.omittedEvents, timings: r.timings, report: r.report, sync_error: r.syncError, dashboard_url: r.dashboard_url });
+
+const sha256 = z.string().regex(/^[a-f0-9]{64}$/);
+export const privateVersionReceiptSchema = z.strictObject({
+  project_id: z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/),
+  epic_project_id: z.string().regex(/^(?!0{32}$)[a-f0-9]{32}$/),
+  private_version: z.int().positive(),
+  build_manifest_sha256: sha256,
+  masked_receipt_sha256: sha256,
+});
+
+function privateVersionReceipt(args) {
+  if (args.private_version_receipt === undefined) return undefined;
+  const parsed = privateVersionReceiptSchema.safeParse(args.private_version_receipt);
+  if (!parsed.success) throw new Error('invalid_private_version_receipt');
+  if (parsed.data.project_id !== String(args.project_id).trim().toLowerCase()) throw new Error('private_version_receipt_project_mismatch');
+  if ((args.mode ?? 'observe') !== 'observe' || (args.scenario ?? 'observe') !== 'observe' || args.code !== undefined) {
+    throw new Error('private_version_receipt_requires_observe_without_code');
+  }
+  return { schema_version: 1, source: 'operator', ...parsed.data };
+}
 
 // Stop, evidence and event writes all advance the same hosted revision. Never
 // replay an uncertain write, and never allow a delayed receipt to move it back.
@@ -180,7 +201,11 @@ async function saveFrame(r, frame, label) {
   const extension = frame.mimeType === 'image/jpeg' ? 'jpg' : 'png';
   const filename = `${String(r.steps).padStart(4, '0')}-${label}.${extension}`;
   await writeFile(join(r.dir, filename), frame.image);
-  return upload(r, { ...r.scope, run_id: r.run_id, client_id: r.client_id, captured_at: frame.out.captured_at }, { bytes: frame.image, filename, kind: 'screenshot', contentType: frame.mimeType });
+  const eligible = r.rememberEditorFrame && r.verifiedEditorFrame === frame;
+  const captured_at = eligible ? new Date(frame.out.captured_at).toISOString() : frame.out.captured_at;
+  const receipt = await upload(r, { captured_at }, { bytes: frame.image, filename, kind: 'screenshot', contentType: frame.mimeType });
+  if (eligible) r.rememberEditorFrame({ frame, evidence: receipt.evidence, scope: r.scope, run_id: r.run_id, client_id: r.client_id, captured_at });
+  return receipt;
 }
 
 export async function reviewScene(args = {}, deps = {}) {
@@ -223,6 +248,7 @@ export async function runPlaytest(args, deps = {}) {
 
 async function startPlaytest(args, deps) {
   if (!args?.project_id) throw new Error('project_id_required');
+  const versionReceipt = privateVersionReceipt(args);
   // Judge selection is client configuration only (UEFN_PLAYTEST_JUDGE); no tool argument selects it.
   const judgeKind = judgeMode(deps.env || process.env);
   if (judgeKind === 'local') {
@@ -252,7 +278,7 @@ async function startPlaytest(args, deps) {
   if (limits.max_steps > 500) throw new Error('hosted_limit_max_steps_500');
   if (scenario && jsonBytes(scenario) > 16000) throw new Error('scenario_definition_exceeds_16k');
   if (args.attachments !== undefined && (!Array.isArray(args.attachments) || args.attachments.length > 16 || args.attachments.some(a => !a || Object.keys(a).some(k => !['path', 'kind'].includes(k)) || typeof a.path !== 'string' || a.path.length > 4096 || (a.kind !== undefined && (typeof a.kind !== 'string' || a.kind.length > 64))))) throw new Error('invalid_playtest_attachments');
-  const metadata = redactEvidence({ ...args.metadata, scenario_definition: scenario, mode, source, judge: judgeKind, ...(judgeKind === 'local' ? { media: 'retained_locally', judge_calibrated: false, judge_advisory: true, checks_unsupported: Array.isArray(args.checks) ? args.checks.filter(c => typeof c === 'string') : [] } : {}), island_code: args.code, hostname: hostname(), agent: args.agent || process.env.BRAINMON_AGENT_NAME || process.env.AGENT_NAME || null, client_version: '1.0.0' });
+  const metadata = redactEvidence({ ...args.metadata, scenario_definition: scenario, mode, source, judge: judgeKind, ...(judgeKind === 'local' ? { media: 'retained_locally', judge_calibrated: false, judge_advisory: true, checks_unsupported: Array.isArray(args.checks) ? args.checks.filter(c => typeof c === 'string') : [] } : {}), island_code: args.code, private_version_receipt: versionReceipt, hostname: hostname(), agent: args.agent || process.env.BRAINMON_AGENT_NAME || process.env.AGENT_NAME || null, client_version: '1.0.0' });
   if (jsonBytes(metadata) > 24000) throw new Error('playtest_metadata_exceeds_24k');
   if ([...runs.values()].some(r => r.state === 'running' && r.mode === 'control' && mode === 'control')) throw new Error('local_input_runner_already_active');
   const bridge = deps.bridge || callBridge;
@@ -286,6 +312,7 @@ async function startPlaytest(args, deps) {
   if (prior) return { run_id: id, ...prior, local_execution: 'not_replayed' };
   const r = { run_id: id, client_id, scope, hosted, judge, mediaLocal: judge.kind === 'local', owner: owner(), dir, state: 'running', mode, source, scenarioState: scenario?.initial, outcome: null, steps: 0, inputs: 0, revision: remote.revision ?? 0, started_at: new Date().toISOString(), evidence: [], timings: [], stop: false, dashboard_url: remote.dashboard_url || created.dashboard_url,
     mutations: Promise.resolve(), logStart, events: [], eventBytes: 0, omittedEvents: 0, omittedFrames: 0, savedFrames: new WeakSet(), savedFrameCount: 0, evidenceBytes: 0, evidenceMetadataBytes: 0, evidenceWarnings: [] };
+  if (deps.editorBinding && source === 'uefn' && mode === 'observe') r.rememberEditorFrame = deps.rememberEditorFrame;
   runs.set(id, r); await persist(r);
   r.task = execute(r, args, scenario, limits, starts, { ...deps, bridge })
     .then(() => finish(r, args, deps), error => finish(r, args, deps, error))
@@ -344,6 +371,7 @@ async function execute(r, args, scenario, limits, starts, deps) {
     queueEvent(r, event, localArtifact);
     if (answers.runner_login?.noul >= 0.7) { r.outcome = 'NOT_WITNESSED'; r.reason = 'owner_sign_in_required'; break; }
     if (answers.runner_disconnect?.noul >= 0.8) { r.outcome = 'NOT_WITNESSED'; r.reason = 'client_disconnected'; break; }
+    if (r.rememberEditorFrame) r.verifiedEditorFrame = frame;
     if (scenario) {
       const decision = decideStep(state, answers);
       if (decision.kind === 'review') { r.outcome = 'CONTROLLER_REVIEW'; r.reason = decision.reason; break; }

@@ -72,6 +72,8 @@ class DeviceToolset:
     @staticmethod
     def get_default_object(): return Tool()
 fake.DeviceToolset = DeviceToolset
+if not hasattr(fake, 'SystemLibrary'): fake.SystemLibrary = types.SimpleNamespace()
+fake.SystemLibrary.get_engine_version = staticmethod(lambda: '6.0.0-1+++Fortnite+Release-43.10-CL-1')  # a 43.x editor: original enumeration
 sys.modules['unreal'] = fake
 namespace = {}
 try:
@@ -258,6 +260,8 @@ class DeviceToolset:
     @staticmethod
     def get_default_object(): return Tool()
 fake.DeviceToolset = DeviceToolset
+if not hasattr(fake, 'SystemLibrary'): fake.SystemLibrary = types.SimpleNamespace()
+fake.SystemLibrary.get_engine_version = staticmethod(lambda: '6.0.0-1+++Fortnite+Release-43.10-CL-1')  # a 43.x editor: original enumeration
 sys.modules['unreal'] = fake
 namespace = {}
 output = {}

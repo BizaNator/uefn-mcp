@@ -58,12 +58,17 @@ function identityFingerprint(client) {
   const instance = client.instance || (client.sessionId ? { sessionId: client.sessionId } : null);
   return instance ? canonicalJson({ serverInfo: client.serverInfo || null, instance }) : null;
 }
-const errorResult = code => ({ isError: true, content: [{ type: 'text', text: JSON.stringify({ error: code, recovery: 'Refresh editor tools and reconcile the current editor/project before another call. No automatic execution retry.' }) }] });
+export const NATIVE_DISCOVERY_TIMEOUT_MS = 15_000;
+export const NATIVE_EXECUTION_TIMEOUT_MS = 120_000;
+const errorResult = (code, dispatched = false) => ({ isError: true, content: [{ type: 'text', text: JSON.stringify({ error: code,
+  state: dispatched ? 'uncertain' : 'not_dispatched', automatic_retry_allowed: false,
+  recovery: 'Refresh editor tools and reconcile the current editor/project before another call. No automatic execution retry.' }) }] });
 
 export function createEditorNativeToolManager(server, { engines = ['uefn', 'unreal'], clientFactory } = {}) {
   if (!engines.length || engines.some(engine => !['uefn', 'unreal'].includes(engine))) throw new Error('invalid_native_engines');
   const states = new Map(); let refreshQueue = Promise.resolve();
-  const makeClient = engine => clientFactory ? clientFactory({ engine, timeoutMs: 15000 }) : new (engine === 'unreal' ? UnrealMcpClient : EpicMcpClient)({ timeoutMs: 15000 });
+  const makeClient = engine => clientFactory ? clientFactory({ engine, timeoutMs: NATIVE_DISCOVERY_TIMEOUT_MS })
+    : new (engine === 'unreal' ? UnrealMcpClient : EpicMcpClient)({ timeoutMs: NATIVE_DISCOVERY_TIMEOUT_MS });
   function clear(engine) {
     const old = states.get(engine);
     if (old) {
@@ -80,7 +85,9 @@ export function createEditorNativeToolManager(server, { engines = ['uefn', 'unre
     }
     return withEditorCapabilityLock(state.endpoint, async () => {
       if (!state.active || states.get(state.engine) !== state) return errorResult('native_catalog_replaced');
+      let dispatched = false;
       try {
+        state.client.timeoutMs = NATIVE_DISCOVERY_TIMEOUT_MS;
         // Initialize on the same session to refresh identity. A restarted server
         // that rejects the old session is unavailable, never an execution retry.
         state.client.connected = false;
@@ -111,6 +118,8 @@ export function createEditorNativeToolManager(server, { engines = ['uefn', 'unre
         if (!fab.ok) {
           return { isError: true, content: [{ type: 'text', text: JSON.stringify({ ok: false, ...fab }) }] };
         }
+        state.client.timeoutMs = NATIVE_EXECUTION_TIMEOUT_MS;
+        dispatched = true;
         const response = await state.client.request('tools/call', tool.toolset
           ? { name: 'call_tool', arguments: { toolset_name: tool.toolset, tool_name: tool.dispatchName, arguments: args } }
           : { name: tool.dispatchName, arguments: args });
@@ -120,7 +129,9 @@ export function createEditorNativeToolManager(server, { engines = ['uefn', 'unre
       } catch (error) {
         clear(state.engine);
         const known = /^native_[a-z_]+$/.test(error.message) ? error.message : 'native_editor_call_failed';
-        return errorResult(known);
+        return errorResult(known, dispatched);
+      } finally {
+        state.client.timeoutMs = NATIVE_DISCOVERY_TIMEOUT_MS;
       }
     });
   }
