@@ -128,3 +128,37 @@ test('the supervisor connects once a project is open, keeps one connector, and r
   assert.equal(registered.length, 2);
   stopEditorRelay();
 });
+
+test('a Portal launch request opens the matching local project once and reports back without a path', async () => {
+  const { takeLaunches, findLocalProject } = await import('../src/machine-launch.js');
+  const reports = [];
+  const hosted = { call: async (name, args) => { reports.push([name, args]); return {}; } };
+  const answer = { studios: [{ org_id: 'org_b', ok: true }, { org_id: 'org_a', ok: true, launch: { launch_id: '11111111-1111-4111-8111-111111111111', project_id: 'City' } }] };
+  const opened = [];
+  const first = takeLaunches(answer, { hosted, uefnRunning: async () => false, find: async id => (id === 'City' ? 'C:\\Users\\me\\City\\City.uefnproject' : null),
+    launch: async opts => { opened.push(opts); return { ok: true }; } });
+  assert.equal(first.state, 'launching');
+  // A second answer while the first launch runs is refused, not stacked.
+  assert.equal(takeLaunches(answer, { hosted, uefnRunning: async () => false, launch: async () => ({ ok: true }) }).state, 'busy');
+  await first.done;
+  assert.deepEqual(opened, [{ projectPath: 'C:\\Users\\me\\City\\City.uefnproject', action: 'launch' }]);
+  assert.deepEqual(reports.at(-1), ['studio_machine_launch_report', { org_id: 'org_a', launch_id: '11111111-1111-4111-8111-111111111111', outcome: 'opened' }]);
+  // A failure says why in a few words, with no path.
+  reports.length = 0;
+  const failed = takeLaunches(answer, { hosted, uefnRunning: async () => false, find: async () => 'x', launch: async () => ({ ok: false, error: 'Refused: a person used C:\\Users\\me\\Desktop in the last 2 minutes' }) });
+  await failed.done;
+  assert.equal(reports[0][1].outcome, 'failed');
+  assert.doesNotMatch(reports[0][1].note, /Users|C:\\/);
+  // Not on this PC, or UEFN already open.
+  reports.length = 0;
+  await takeLaunches(answer, { hosted, uefnRunning: async () => false, find: async () => null, launch: async () => ({ ok: true }) }).done;
+  await takeLaunches(answer, { hosted, uefnRunning: async () => true, launch: async () => ({ ok: true }) }).done;
+  assert.deepEqual(reports.map(r => r[1].note), ['That project is not on this PC.', 'UEFN is already open on this PC.']);
+  assert.equal(takeLaunches({ studios: [{ org_id: 'a', ok: true }] }, { hosted }).state, 'none');
+  // Matching on disk: GUID, island code or name, case and braces ignored.
+  const files = { A: '/p/A/A.uefnproject', B: '/p/B/B.uefnproject' };
+  const bodies = { [files.A]: JSON.stringify({ title: 'Overruled' }), [files.B]: JSON.stringify({ ProjectId: '{0B0E6A46-1111-4222-8333-944455556666}' }) };
+  const opts = { folders: ['/p/A', '/p/B', '/p/none'], find: f => files[f.split('/').pop()] || null, read: f => bodies[f] };
+  assert.equal(await findLocalProject('0b0e6a46-1111-4222-8333-944455556666', opts), files.B);
+  assert.equal(await findLocalProject('nothing-here', opts), null);
+});

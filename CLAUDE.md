@@ -43,6 +43,9 @@ Windows first-run: `irm https://uefnmcp.com/install.ps1 | iex` then one stdio
   connector up with no agent app open. One presence process per user
   (lock in `%LOCALAPPDATA%\uefn-mcp`); it never opens the browser. Opt out:
   `-NoBackgroundPresence` or `UEFN_MACHINE_PRESENCE=0`. `src/machine-presence.js`.
+  The same process opens UEFN when the PC's own account asks from the
+  Portal (Machines, Open UEFN; `src/machine-launch.js`, `launch_editor`
+  without force) and reports opened or failed with no path.
 - Client checkout auto-updates on stdio boot when safe (clean `main`,
   behind). After a pull, reconnect so new code loads. If
   `client_status.update.stale` or the pull was refused, continue other work and
