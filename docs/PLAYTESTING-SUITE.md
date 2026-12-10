@@ -106,6 +106,20 @@ same project scope and call ID; never equate queue acceptance with native succes
 `error` and `uncertain` remain MCP errors. Reuse the request ID to reconcile
 uncertain transport, rather than dispatching an operation again.
 
+To add an already-staged editor screenshot to the private project frame
+history, use the same running connector and its relay-bound Observe run. The
+operator first approves the exact screenshot. In the workstation's local
+stdio session, enable the `playtest` toolset and call `link_editor_frame` with
+`run_id`, `evidence_id`, and `sha256` from the selected `playtest_status`
+evidence row, plus `consent: true`. This reuses the staged bytes without taking
+a new capture or sending editor input. Start a fresh eligible run if the
+old screenshot lacks provenance from the current connector session.
+
+The link requires hosted support for `editor_relay_frame_link`. If its
+receipt is uncertain, reconcile the exact evidence through
+`editor_relay_frame_list` with the same project and machine. A successful link
+includes the existing private Portal evidence path.
+
 Hosted `playtest`, `playtest_status`, `stop_playtest`, `review_scene`,
 `placement_probe`, `review_placement`, `project_preflight` and `triage_project`
 use the same queue under `UEFNMCP.Client`. Their native fields are flat, with

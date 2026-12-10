@@ -1,4 +1,4 @@
-import { startEditorRelay, stopEditorRelay, editorRelayStatus } from './editor-hosted-relay.js';
+import { startEditorRelay, stopEditorRelay, editorRelayStatus, linkEditorFrame } from './editor-hosted-relay.js';
 import { authorVerse, buildSceneGraph } from './grounded-authoring.js';
 import { z } from 'zod';
 import { randomUUID } from 'node:crypto';
@@ -63,6 +63,10 @@ export function registerPlaytestClientTools(server, { localClipInspection = fals
   });
   if (localClipInspection) {
     registerPlaytestRecord(server);
+    server.tool('link_editor_frame', 'LOCAL STDIO: approve one already staged screenshot from the active relay-bound Observe run for its private Studio project frame history. Select the exact run ID, evidence ID, and digest from playtest_status. Requires operator consent. No capture, upload, or input.', {
+      run_id: z.string().min(1).max(128), evidence_id: z.string().min(1).max(128),
+      sha256: z.string().regex(/^[a-f0-9]{64}$/), consent: z.literal(true),
+    }, guarded(linkEditorFrame));
     server.tool('share_playtest_clip', 'Explicitly publish a checked MP4 as a public share and optionally file it into a named Studio gallery. Returns a share ID even when gallery filing fails. For private run evidence, use upload_playtest_evidence with kind=video.', {
       ...scope, path: z.string().min(1).max(4096), sha256, title: z.string().max(200).optional(),
       studio_gallery: z.string().min(1).max(200).optional(), pin: z.boolean().optional(),

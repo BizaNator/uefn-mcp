@@ -17,6 +17,7 @@ import { UnrealMcpClient } from './unreal-mcp-client.js';
 import { editorIdentity, assertFreshEditor, bindEditorProject, validateLiveNativeTool } from './editor-execution-guard.js';
 import { nativeInputSchema, schemaSha256 } from './epic-native-tools.js';
 import { capturePlaytestFrame } from './playtest-capture.js';
+import { rememberStagedEditorFrame, selectStagedEditorFrame } from './editor-frame-history.js';
 import {
   assertBoundCapture, assertClientToolSupported, boundPreflightPath, clientToolsForEngine,
   editorBindingFrom, projectCaptureWindow, refusal,
@@ -125,6 +126,9 @@ async function runRelay(r, deps) {
           assertBoundCapture(frame, binding, 'uefn');
           callDeps.boundWindow = projectCaptureWindow(frame.out.window);
           parsed.source = 'uefn';
+          if (command.tool === 'run_playtest') {
+            callDeps.rememberEditorFrame = entry => rememberStagedEditorFrame(r, callDeps.boundWindow, entry);
+          }
         }
         if (command.tool === 'project_preflight' || command.tool === 'triage_project') parsed.projectPath = boundPreflightPath(parsed.projectPath, binding);
         if (r.stop) throw new Error('connector_stopped_before_dispatch');
@@ -167,4 +171,32 @@ export async function autoStartEditorRelay() {
   const project_id = process.env.UEFN_HOSTED_PROJECT_ID || identity?.uefn_project_id || identity?.island_code;
   if (!project_id) return { state: 'disabled', reason: 'no_project_identity' };
   return startEditorRelay({ project_id, org_id: process.env.UEFN_HOSTED_ORG_ID, machine_id: process.env.UEFN_HOSTED_MACHINE_ID || hostname() });
+}
+
+export async function linkEditorFrame(args) {
+  if (currentCaller()) throw new Error('editor_frame_link_requires_local_stdio');
+  if (args.consent !== true) throw new Error('editor_frame_link_requires_explicit_consent');
+  const relay = active;
+  if (!relay || relay.owner !== owner() || relay.engine !== 'uefn' || relay.stop || relay.state !== 'running') {
+    throw new Error('editor_frame_link_requires_active_uefn_relay');
+  }
+  const { captured_at, ...selection } = selectStagedEditorFrame(relay, args);
+  await withEditorCapabilityLock(relay.client.url, () => assertFreshEditor(relay.client, relay.identity));
+  if (active !== relay || relay.stop || relay.state !== 'running') throw new Error('editor_frame_relay_changed');
+  const { scope, machine_id, session_nonce } = relay;
+  // An unconfirmed request may have committed. The operator can read the
+  // private history to reconcile it. Do not forward a raw session error.
+  const result = await relay.hosted.call('editor_relay_frame_link', { ...scope, ...selection, machine_id, session_nonce, consent: true })
+    .catch(() => { throw new Error('editor_frame_link_unconfirmed_check_hosted_frame_list'); });
+  const frame = result.frame;
+  const selected = {
+    ...scope, machine_id, run_id: selection.run_id, evidence_id: selection.evidence_id,
+    sha256: selection.sha256, captured_at, source: 'connector-attested-playtest-evidence',
+  };
+  if (!frame || Object.entries(selected).some(([field, value]) => frame[field] !== value)) throw new Error('editor_frame_link_receipt_mismatch');
+  const query = new URLSearchParams({ ...scope, run_id: selection.run_id });
+  return {
+    frame: { ...selected, evidence_path: '/portal/playtests/evidence/' + encodeURIComponent(selection.evidence_id) + '?' + query },
+    replayed: result.replayed === true,
+  };
 }
