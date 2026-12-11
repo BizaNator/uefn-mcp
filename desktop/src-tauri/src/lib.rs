@@ -260,13 +260,19 @@ async fn run_update(app: &AppHandle, manual: bool) {
         !url.path().starts_with("/download/desktop/") || url.query().is_some() || url.fragment().is_some() {
         return set_update(app, "failed", version);
     }
+    if !state.lock().unwrap().client.idle_now() {
+        return set_update(app, "ready", version);
+    }
     let bytes = match update.download(|_, _| {}, || {}).await {
         Ok(bytes) => bytes,
         Err(_) => return set_update(app, "failed", version),
     };
     {
         let mut shared = state.lock().unwrap();
-        if shared.quitting || (!manual && !shared.settings.auto_update) { return; }
+        if shared.quitting || (!manual && !shared.settings.auto_update) {
+            drop(shared);
+            return set_update(app, "ready", version);
+        }
         if !shared.client.stop_when_idle() {
             drop(shared);
             return set_update(app, "ready", version);

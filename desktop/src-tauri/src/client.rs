@@ -168,6 +168,13 @@ impl Supervisor {
 
     pub fn has_child(&self) -> bool { self.child.is_some() }
 
+    /// Check whether an install is possible now without holding admission during the download.
+    pub fn idle_now(&mut self) -> bool {
+        if !self.has_child() { return false; }
+        let parked = self.control("park");
+        self.control("resume") && parked
+    }
+
     /// Only the owned child can confirm the paused admission gate and a fresh closed-editor census.
     pub fn stop_when_idle(&mut self) -> bool {
         if self.child.is_none() || !self.control("park") || !self.control("stop") {

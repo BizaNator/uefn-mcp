@@ -222,3 +222,31 @@ test('starting the desktop app preserves existing sign-in choices without touchi
   await off.open({ env: { UEFN_DESKTOP_APP_EXE: 'C:\\Apps\\uefnmcp.exe' }, autostart: async desired => { if (desired !== undefined) asked++; return false; } }).prepare(scope);
   assert.equal(asked, 0);
 });
+
+test('inventory withdrawal is explicit and an older signed endpoint retries once without the unknown field', async t => {
+  const {open}=fixture(t);
+  const calls=[];
+  let probes=0;
+  const args={machine_id:scope.machineId};
+  const hosted=transport((_, fields)=>Object.hasOwn(fields,'capabilities')
+    ? {error:{code:-32602,message:'Unexpected property capabilities'}}
+    : {result:{structuredContent:response()}}, calls);
+  const capabilityReport=()=>{ probes++; return ['uefn','lore']; };
+  await hosted.checkInMachine(args,{privacy:open(),capabilityReport});
+  await hosted.checkInMachine(args,{privacy:open(),capabilityReport});
+  assert.equal(probes,1);
+  assert.deepEqual(calls.map(call=>call.capabilities),[['uefn','lore'],undefined,undefined]);
+  assert.ok(calls.every(call=>call.machine_id===scope.machineId));
+
+  const sent=[];
+  const supported=transport(()=>({result:{structuredContent:response()}}),sent);
+  const privacy=open();
+  await supported.checkInMachine(args,{privacy,capabilityReport:()=>[]});
+  await supported.checkInMachine(args,{privacy,capabilityReport:()=>{ throw Error('probe unavailable'); }});
+  assert.deepEqual(sent.map(call=>call.capabilities),[[],undefined]);
+
+  const denied=[];
+  const unavailable=transport(()=>({error:{code:-32000,message:'capabilities are temporarily unavailable'}}),denied);
+  await assert.rejects(unavailable.checkInMachine(args,{privacy,capabilityReport}));
+  assert.equal(denied.length,1);
+});

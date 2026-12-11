@@ -17,7 +17,14 @@ What it does:
   against the public key baked in at build time (`UEFNMCP_UPDATER_PUBKEY`). A build without the key
   has no updater and hides the update row. Manual and automatic installation both wait for the owned presence process to confirm that UEFN is closed and its work has drained.
 
-The app holds no credential and never calls the hosted service. Sign-in stays with the client.
+The app reuses the native client sign-in for this Windows profile. If the app says “Not signed in
+yet,” use your usual native MCP client's first hosted call to sign in in the system browser.
+Presence then uses that profile's saved sign-in. The chat window uses its own Portal web session.
+It never sends browser cookies to the Node client.
+
+If the profile already has a background client running, the app waits for it to release the
+per-user presence lock. Installing or opening the app keeps the profile's existing sign-in
+startup setting.
 
 ## Layout
 
