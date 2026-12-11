@@ -46,17 +46,26 @@ and stop; a stale bridge on :8766 cannot break it. The bridge stays as it is for
   subscribe. Smooth and fast enough to watch a playtest. Only the picture path changes: the session,
   the seat, the input messages, the banner and every screen stay the same.
 
-Step 1 ships first because every part of it is already in reach.
+Step 1 ships first (owner, 11 Dec 2026) because every part of it is already in reach. It is also
+the fallback on a slow or spotty connection once step 2 exists: the PC measures how long frames
+take to be acknowledged and lowers JPEG quality, then picture scale, then frame rate, down to one
+small picture a second, and raises them again when the link recovers.
 
-### 3. What a viewer sees
+Step 2 is specified after step 1 ships. The bar for it is a remote playtest that feels like
+Moonlight; Sunshine and Moonlight are to be looked at as the host and protocol before anything is
+written.
 
-- The PC's own account sees the whole desktop of the signed-in Windows session.
-- Another Studio member sees only the windows of the allowed apps (the list `window-capture.js`
-  already has: UEFN, Fortnite, the Epic launcher, Lore, P4V, OBS, VS Code). Everything else is
-  blanked.
+### 3. What a viewer sees (owner, 11 Dec 2026)
+
+- Any PC in a Studio shows its whole desktop to the people of that Studio who may watch it. A
+  blocked agent is as often stuck on a web sign-in or a project folder as on UEFN.
+- "Privacy mode" is one more switch on the PC, off by default. On, a viewer sees only the windows of
+  the allowed apps (the list `window-capture.js` already has: UEFN, Fortnite, the Epic launcher,
+  Lore, P4V, OBS, VS Code) and everything else is blanked.
 - Nobody sees the Windows lock screen or an administrator prompt: Windows does not let a normal app
   capture or drive them. The view says "This PC is locked" or "Windows is asking for administrator
-  approval at the PC" instead of showing a black picture.
+  approval at the PC" instead of showing a black picture. Not in the first version (owner, 11 Dec
+  2026). See "Later: an optional helper installed as SYSTEM".
 
 ### 4. Who may watch and control
 
@@ -109,6 +118,18 @@ Either way: `bye { reason }`.
    notice.
 4. Hand back with a note, delivered to the agent's inbox.
 5. Step 2 video.
+
+## Later: an optional helper installed as SYSTEM
+
+Not built and not planned for the first version. If it is added:
+
+- It is an extra, off unless the PC owner installs it with one administrator prompt.
+- The app, the client, presence and the editor relay stay exactly where they are, in the signed-in
+  user's session. They never move into session 0, where a service cannot see the desktop and could
+  not reach UEFN. Agents' connections are not touched.
+- The service does one job: when the picture is the lock screen or an administrator prompt, it starts
+  a small capture-and-input helper on that secure desktop in the active session and relays it to the
+  app. This is how RustDesk and TeamViewer do it.
 
 ## Open
 
