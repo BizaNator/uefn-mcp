@@ -514,6 +514,7 @@ function Assert-ReleasePath([string]$Root, [string]$RelativePath) {
 }
 
 function Expand-VerifiedRelease([string]$Archive, [string]$Destination, [string]$Tag) {
+  Add-Type -AssemblyName System.IO.Compression
   Add-Type -AssemblyName System.IO.Compression.FileSystem
   $zip = [IO.Compression.ZipFile]::OpenRead($Archive)
   $paths = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)

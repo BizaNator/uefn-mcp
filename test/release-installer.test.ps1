@@ -7,6 +7,7 @@ $destination = Join-Path $temp 'installed'
 $archive = Join-Path $temp 'release.zip'
 $global:UefnReleaseFixture = @{ Requests = 0; BadChecksum = $false; Tag = $null; Archive = $archive }
 [IO.Directory]::CreateDirectory($destination) | Out-Null
+Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 
 function Assert-Equal($Actual, $Expected) {
