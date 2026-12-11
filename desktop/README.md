@@ -108,3 +108,9 @@ update path. Desktop keeps retrying and takes over once the newer resident can r
 its own lock. If automatic updates are off, use the normal installer update for that
 client. Desktop migrates the existing standard sign-in entry after it owns presence.
 The per-user opt-out and custom startup entries stay in effect.
+
+Owner decision, 11 Dec 2026: when the older resident cannot hand off by itself (no release contract,
+as in client v1.0.21), the app does not wait for it to update. `takeOverInstalledClient` in
+`scripts/presence-child.mjs` stops that exact process and takes the lock, unless it is in the middle
+of a sync or command: any child process other than its tray icon or a console host, or any `p4.exe`
+or `lore.exe` on the PC, means busy, and the app asks again on its next client start.
