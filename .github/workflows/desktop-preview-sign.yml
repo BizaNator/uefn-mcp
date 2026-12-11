@@ -1,0 +1,64 @@
+name: Verify and sign Desktop PR preview
+
+on:
+  workflow_run:
+    workflows: [Desktop app]
+    types: [completed]
+
+permissions:
+  actions: read
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: desktop-preview-sign-${{ github.event.workflow_run.id }}-${{ github.event.workflow_run.run_attempt }}
+  cancel-in-progress: false
+
+jobs:
+  sign:
+    if: >-
+      github.repository == 'BizaNator/uefn-mcp' &&
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - name: Check out the trusted signer revision
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+          check-latest: false
+      - name: Install the locked signer and independent verifier
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund --prefix .github/desktop-preview-signer
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends minisign
+
+      - name: Seal the exact approved installer
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UEFNMCP_UPDATER_PUBKEY: ${{ vars.UEFNMCP_UPDATER_PUBKEY }}
+          UEFNMCP_DESKTOP_ALPHA_SIGNING: ${{ vars.UEFNMCP_DESKTOP_ALPHA_SIGNING }}
+          UEFNMCP_DESKTOP_BETA_SIGNING: ${{ vars.UEFNMCP_DESKTOP_BETA_SIGNING }}
+        run: python3 desktop/scripts/preview-sign.py prepare --source "$GITHUB_WORKSPACE" --stage "$RUNNER_TEMP/desktop-candidate"
+
+      - name: Sign opaque installer bytes and verify with the updater key
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          UEFNMCP_UPDATER_PUBKEY: ${{ vars.UEFNMCP_UPDATER_PUBKEY }}
+        run: python3 desktop/scripts/preview-sign.py sign --source "$GITHUB_WORKSPACE" --stage "$RUNNER_TEMP/desktop-candidate"
+
+      - name: Keep the verified installer as a PR test artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: uefnmcp-desktop-pr-verified-${{ github.event.workflow_run.id }}-${{ github.event.workflow_run.run_attempt }}
+          path: ${{ runner.temp }}/desktop-candidate/
+          if-no-files-found: error
+          retention-days: 7
