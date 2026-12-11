@@ -75,13 +75,13 @@
     "cloaked": false,
     "owner_chain_empty": true,
     "excluded_window_classes": [
-      "applicationframewindow",
       "progman",
       "workerw",
       "shell_traywnd",
       "shell_secondarytraywnd"
     ],
-    "capture_only_field": "capture_only"
+    "capture_only_field": "capture_only",
+    "xbox_frame_host_identity": "ApplicationFrameHost.exe with a distinct, visible Gaming App child verified by the capture bridge"
   },
   "control_input": {
     "command": "window_input",

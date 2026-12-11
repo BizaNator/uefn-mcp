@@ -48,7 +48,8 @@ The installer can't do these — they require interactive sign-in, hardware, and
 3. **Auto-login recommended** (`AutoAdminLogon=1`) so the box boots straight into the
    interactive desktop session — the CU bridge must run in that session (session 1) to see and
    drive the screen. On a dedicated build host this is already set.
-4. **Node 18+**, **Git for Windows**, and Python (miniconda or python.org).
+4. **Node 18+** and Python (miniconda or python.org). Git for Windows is needed
+   only for Git checkouts.
    The `BizaNator/uefn-mcp` repository is public.
    `client\setup.ps1` locates Python from `%USERPROFILE%` and `PATH` and does **not**
    install Node/Python/Git/gh themselves. Override with `UEFN_CU_PYTHON` /
@@ -68,12 +69,11 @@ Default checkout: **`%LOCALAPPDATA%\uefn-mcp`**. The site serves this repo's
 irm https://uefnmcp.com/install.ps1 | iex
 ```
 
-The installer uses `gh repo clone` for a first checkout if already authenticated.
-Otherwise it uses Git. Updates prefer
-`git fetch origin` + `git merge --ff-only origin/main` (`npm run update` /
-`install.ps1 -UpdateOnly`). Do **not** run `gh repo sync .` (destination must
-be `owner/repo`; this repo is not a fork). If cloning fails, the installer
-reports the repository access error and cleans up the partial checkout.
+The installer looks for the latest public release and checks the ZIP against
+the release's SHA-256 list. Use `-UseGit` for a new Git checkout. Existing Git
+checkouts update with `git fetch origin` and `git merge --ff-only origin/main`.
+For archive and Git installs, use `install.ps1 -UpdateOnly` to update. Use
+`-SkipFetch` to use the current files offline.
 
 Hosted workers auto-deploy from VerseIsland (Workers Builds). This client does
 not auto-deploy. Stdio boot ff-pulls when safe (default ON). Opt out with

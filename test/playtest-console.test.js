@@ -398,6 +398,29 @@ test('a frame failing the #257 capture identity stops before judgment, input or 
   }
 });
 
+test('the Xbox frame-host witness is admitted for observation only, and hosted-child drift stops the run', async () => {
+  const app = { hwnd: '79', pid: 502, process_started: '133000000000000001', executable: 'XboxPcApp.exe',
+    package_family: 'Microsoft.GamingApp_8wekyb3d8bbwe' };
+  const hostedFrame = (hosted_app) => frame({ captureOnly: true, window: {
+    executable: 'ApplicationFrameHost.exe', window_class: 'ApplicationFrameWindow', hosted_app,
+  } });
+  const admitted = harness({ v7: true, frames: () => hostedFrame(app) });
+  await runPlaytest(consoleArgs({ mode: 'observe', scenario: undefined }), admitted.deps);
+  assert.equal((await completed(admitted.id)).outcome, 'OBSERVED');
+  assert.equal(admitted.inputs.length, 0);
+  assert.ok(screenshots(admitted).length > 0);
+
+  const denied = harness({ v7: true, frames: () => hostedFrame(app) });
+  await assert.rejects(runPlaytest(consoleArgs(), denied.deps), /console_control_transport_unverified/);
+  assert.equal(denied.captures.length, 0);
+  assert.equal(denied.inputs.length, 0);
+
+  const drift = harness({ v7: true, frames: n => hostedFrame(n === 1 ? app : { ...app, process_started: '133000000000000002' }) });
+  await runPlaytest(consoleArgs({ mode: 'observe', scenario: undefined, limits: { max_steps: 2 } }), drift.deps);
+  assert.match((await completed(drift.id)).reason, /console_window_lost/);
+  assert.equal(drift.inputs.length, 0);
+});
+
 test('a stale console frame stops before judgment, input or image evidence', async () => {
   const h = harness({ frames: () => frame({ captured_at: new Date(Date.now() - 10_000).toISOString() }) });
   await runPlaytest(consoleArgs(), h.deps);

@@ -708,9 +708,13 @@ identity, the control input shape and the action-map binding.
 
 | Route (`source`) | Platform | Bridge v7 (#257) status | Process image |
 |---|---|---|---|
-| `console:xbox` | xbox | capture supported, `capture_only:true`, every input refused | `XboxPcApp.exe` / `XboxPcAppCE.exe`, package family `Microsoft.GamingApp_8wekyb3d8bbwe` |
+| `console:xbox` | xbox | capture supported, `capture_only:true`, every input refused | Gaming App package, directly owned or a verified child of Windows Application Frame Host |
 | `console:ps_remote_play` | ps | reserved (refused) | `RemotePlay.exe` |
 | `console:chiaki` | ps | reserved (refused) | `chiaki.exe` |
+
+Dragoncrew captured Xbox Remote Play from its application frame. The bridge
+checks the hosted Gaming App child independently of the frame host. If the
+child identity changes during the run, observation stops.
 
 The contract's `bridge_route_status` table records which routes each bridge
 version positively supports. Bridge v7's ping lists no routes, so the runner

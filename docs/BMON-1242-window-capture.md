@@ -90,6 +90,49 @@ bridge, but does not make unsupported renderers compatible.
 
 ## Timeout and compatibility
 
+### Console app windows (BMON-1312)
+
+Bridge v7 exposes the `xbox` capture target. The route IDs shared with the
+[console runner draft](https://github.com/BizaNator/uefn-mcp/pull/256) are:
+
+| Route ID | Capture status |
+| --- | --- |
+| `xbox` | Requires `XboxPcApp.exe` or `XboxPcAppCE.exe` from package family `Microsoft.GamingApp_8wekyb3d8bbwe` |
+| `ps_remote_play` | Disabled pending verification of the local PS Remote Play installation |
+| `chiaki` | Disabled pending verification of the local Chiaki installation |
+
+The `xbox` target can capture Remote Play content when it is rendered in an
+eligible native Xbox app window. General-purpose browser, shared shell, and
+WebView host windows are outside this target. Console capture uses a visible,
+unowned, uncloaked top-level window in the same interactive session. For an
+explicit selector, pass all three fields from a prior shot: `hwnd`, `pid`, and
+`process_started`. Multiple eligible processes or tied windows require a
+selector. Title text cannot establish app identity.
+
+The Xbox response carries `capture_version: 1`, `backend: "printwindow"`,
+and `capture_only: true`. Its `window` includes the full selector plus
+`executable`, `window_class`, `owner_chain`, `cloaked`, and `package_family`.
+Capture leaves the foreground alone. Xbox shot IDs support window-local
+recapture and refuse every `window_input` action with `console_capture_only`.
+Console controller support requires the separate reviewed BMON-1311 and
+BMON-1313 contracts.
+
+Dragoncrew witnessed window-only Xbox Remote Play capture through an
+`ApplicationFrameWindow`. The bridge accepts that class only for the Windows
+system Application Frame Host with one distinct visible app content window
+owned by an approved Xbox executable and Gaming App package. The host and
+child identities are rechecked after capture. A matching title, a generic
+frame, another package or ambiguous child ownership is insufficient. The
+frame remains capture-only, like the directly owned Xbox app window.
+
+References: [Windows window cloaking](https://learn.microsoft.com/en-us/windows/win32/api/dwmapi/ne-dwmapi-dwmwindowattribute),
+[installed package identity](https://learn.microsoft.com/en-us/windows/win32/api/appmodel/nf-appmodel-getpackagefamilyname),
+[Xbox Remote Play](https://www.xbox.com/en-US/consoles/remote-play),
+[PS Remote Play for PC](https://www.playstation.com/en-ca/support/games/playstation-remote-play-on-pc-and-mac/),
+and [Chiaki Windows builds](https://github.com/chiaki-ng/chiaki-ng/blob/main/.github/workflows/build-msys2.yml).
+
+### Existing editor capture paths
+
 Independent timeout diagnostics use the same verified UEFN capture contract and
 write a fresh PNG only after validation. They never capture the whole virtual
 desktop, replay the timed-out editor command, or claim that it stopped.

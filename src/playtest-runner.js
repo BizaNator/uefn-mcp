@@ -8,6 +8,7 @@ import { z } from 'zod';
 import { currentCaller } from './request-context.js';
 import { callBridge } from './cu-bridge-client.js';
 import { capturePlaytestFrame } from './playtest-capture.js';
+import { CLIENT_VERSION } from './client-version.js';
 import { readLocalReference } from './playtest-reference.js';
 import { MAX_IMAGE_BYTES } from './window-capture.js';
 import { PlaytestHostedClient, redactEvidence } from './playtest-hosted.js';
@@ -670,7 +671,7 @@ async function startPlaytest(args, deps) {
   if (limits.max_steps > 500) throw new Error('hosted_limit_max_steps_500');
   if (scenario && jsonBytes(scenario) > 16000) throw new Error('scenario_definition_exceeds_16k');
   if (args.attachments !== undefined && (!Array.isArray(args.attachments) || args.attachments.length > 16 || args.attachments.some(a => !a || Object.keys(a).some(k => !['path', 'kind'].includes(k)) || typeof a.path !== 'string' || a.path.length > 4096 || (a.kind !== undefined && (typeof a.kind !== 'string' || a.kind.length > 64))))) throw new Error('invalid_playtest_attachments');
-  const metadata = redactEvidence({ ...args.metadata, scenario_definition: scenario, mode, source, platform, ...(consoleRun ? { console: { route: consoleRun.route, capture_target: consoleRun.target, capture_receipt: consoleRun.capture_receipt, control_receipt: consoleRun.control_receipt, action_map_review: consoleRun.map.review, input_vocabulary: 'controller' } } : {}), judge: judgeKind, ...(fallbackConfig ? { judge_fallback: fallback ? { enabled: true, to: 'local', slow_ms: fallback.slow_ms } : { enabled: false, reason: fallbackOff } } : {}), ...(judgeKind === 'local' ? { media: 'retained_locally', screenshots: mediaOnlyLocal ? 'local' : 'run_evidence', judge_calibrated: false, judge_advisory: !benchmark, ...(benchmark ? { benchmark: true } : {}), checks_unsupported: Array.isArray(args.checks) ? args.checks.filter(c => typeof c === 'string') : [] } : {}), island_code: args.code, private_version_receipt: versionReceipt, hostname: hostname(), agent: args.agent || process.env.BRAINMON_AGENT_NAME || process.env.AGENT_NAME || null, client_version: '1.0.0' });
+  const metadata = redactEvidence({ ...args.metadata, scenario_definition: scenario, mode, source, platform, ...(consoleRun ? { console: { route: consoleRun.route, capture_target: consoleRun.target, capture_receipt: consoleRun.capture_receipt, control_receipt: consoleRun.control_receipt, action_map_review: consoleRun.map.review, input_vocabulary: 'controller' } } : {}), judge: judgeKind, ...(fallbackConfig ? { judge_fallback: fallback ? { enabled: true, to: 'local', slow_ms: fallback.slow_ms } : { enabled: false, reason: fallbackOff } } : {}), ...(judgeKind === 'local' ? { media: 'retained_locally', screenshots: mediaOnlyLocal ? 'local' : 'run_evidence', judge_calibrated: false, judge_advisory: !benchmark, ...(benchmark ? { benchmark: true } : {}), checks_unsupported: Array.isArray(args.checks) ? args.checks.filter(c => typeof c === 'string') : [] } : {}), island_code: args.code, private_version_receipt: versionReceipt, hostname: hostname(), agent: args.agent || process.env.BRAINMON_AGENT_NAME || process.env.AGENT_NAME || null, client_version: CLIENT_VERSION });
   if (jsonBytes(metadata) > 24000) throw new Error('playtest_metadata_exceeds_24k');
   if ([...runs.values()].some(r => r.state === 'running' && r.mode === 'control' && mode === 'control')) throw new Error('local_input_runner_already_active');
   const bridge = deps.bridge || callBridge;
@@ -796,7 +797,10 @@ async function execute(r, args, scenario, limits, starts, deps) {
     if (deps.editorBinding) assertBoundCapture(frame, deps.editorBinding, r.source);
     if (!captureFresh(frame.out)) throw new Error('stale_capture');
     if (r.windowPin && !pinMatches(r.windowPin, frame.out.window)) throw new Error('window_pin_mismatch');
-    if (r.console) assertConsoleFrame(frame, r.console, window);
+    if (r.console) {
+      assertConsoleFrame(frame, r.console, window, r.hostedConsoleApp);
+      r.hostedConsoleApp = frame.out.window.hosted_app ?? null;
+    }
     r.lastFrame = frame;
     {
       // Capture moment on the host monotonic clock: the call's midpoint, +/- half its duration.

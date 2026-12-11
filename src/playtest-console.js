@@ -19,6 +19,7 @@
 
 import { readFile } from 'node:fs/promises';
 import { isDeepStrictEqual } from 'node:util';
+import { isXboxCaptureIdentity } from './window-capture.js';
 import { refusal } from './editor-instance-binding.js';
 import { validGamepadState, CONTROLLER_CHOICES, CONSOLE_ROUTE_CONTRACT } from './playtest-rules.js';
 
@@ -234,16 +235,15 @@ export async function assertConsoleReady({ platform, source, scenario, mode }, d
 // route's capture target, an allow-listed image, an uncloaked unowned app window, carry the
 // route's capture_only flag, and keep the run's HWND/PID/process start. A capture_only frame
 // can never feed a control run.
-export function assertConsoleFrame(frame, consoleRun, pinnedWindow) {
+export function assertConsoleFrame(frame, consoleRun, pinnedWindow, pinnedApp) {
   const out = frame?.out, w = out?.window, route = CONSOLE_ROUTES[consoleRun.route];
   const bad = () => refusal('console_capture_identity_unverified');
   if (!out || out.capture_version !== IDENTITY.capture_version || out.target !== route.capture_target || out.backend !== IDENTITY.backend) throw bad();
   if (consoleRun.capture_only && out[IDENTITY.capture_only_field] !== true) throw bad();
   if (out[IDENTITY.capture_only_field] === true && consoleRun.mode === 'control') throw refusal('console_capture_only');
   if (!w || IDENTITY.selector_fields.some(k => w[k] === undefined || w[k] === null)) throw refusal('console_window_lost');
-  if (!route.executables.includes(w.executable) || w.cloaked !== IDENTITY.cloaked || !Array.isArray(w.owner_chain) || w.owner_chain.length !== 0
-    || !text(w.window_class) || IDENTITY.excluded_window_classes.includes(w.window_class.toLowerCase())
-    || (route.package_family && String(w.package_family || '').toLowerCase() !== route.package_family)) throw bad();
+  if (consoleRun.route !== 'xbox' || !isXboxCaptureIdentity(w)) throw bad();
+  if (pinnedApp !== undefined && !isDeepStrictEqual(pinnedApp, w.hosted_app ?? null)) throw refusal('console_window_lost');
   if (pinnedWindow && !isDeepStrictEqual(pinnedWindow, Object.fromEntries(IDENTITY.selector_fields.map(k => [k, w[k]])))) throw refusal('console_window_lost');
 }
 

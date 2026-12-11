@@ -460,17 +460,18 @@ response's `_meta["com.uefnmcp/studio-unread"]`. Use
 
 ## Installation
 
-On a **Windows** box with **Node 18+**, Git and UEFN, run:
+On a **Windows** box with **Node 18+** and UEFN, run:
 
 ```powershell
 irm https://uefnmcp.com/install.ps1 | iex
 ```
 
-The installer clones the public repository over HTTPS. If you already have an
-authenticated GitHub CLI, it can use that for the initial clone. Updates fetch
-`origin/main` and fast-forward to it (`npm run update` / `install.ps1 -UpdateOnly`).
-Updates refuse non-target or detached branches, tracked changes, and local
-commits. A failed or refused update exits with the Git or safety diagnosis.
+The installer downloads the latest release from the [public repository](https://github.com/BizaNator/uefn-mcp/releases)
+and verifies its ZIP against the release's `SHA256SUMS` before installing.
+Use `-UseGit` to clone instead. Git is also the fallback when GitHub reports
+that no public release exists. Existing Git checkouts still update with
+`git fetch` and a fast-forward-only merge, refusing divergent or dirty
+checkouts. `-SkipFetch` uses the files already in the install directory.
 
 That script (this repo's [`install.ps1`](install.ps1), mirrored on the site) will:
 
@@ -533,18 +534,20 @@ With `-ProjectPath`, the installer merge-writes `<island>/.cursor/mcp.json` (sam
 
 Hosted `uefnmcp.com` workers auto-deploy from VerseIsland `main` (Workers Builds).
 The Windows client at `%LOCALAPPDATA%\uefn-mcp` does **not** — it stays on the
-SHA last pulled. Preferred (continue other work, then reconnect/reload MCP):
+release last installed or Git revision last pulled. To update, then reconnect/reload MCP:
 
 ```powershell
 iex "& { $(irm https://uefnmcp.com/install.ps1) } -UpdateOnly"
 ```
 
-Alternates: `npm run update` or
+From the installed directory, you can also run
 `powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1 -UpdateOnly`.
+For Git checkouts only, `npm run update` is another option.
 
-That `git fetch` + fast-forwards to `origin/main`, runs `npm install` only if
-the lockfile changed, and prints old/new SHA. It does **not** arm a project
-unless you also pass `-ProjectPath`.
+Release updates verify the new ZIP before applying it and preserve local
+settings, OAuth files, and installed dependencies. The installer runs npm if
+the dependency lockfile changes or dependencies are absent. It arms a project
+during an update only when you also pass `-ProjectPath`.
 
 Do **not** run `gh repo sync .` (invalid destination; needs `owner/repo`) and
 do not pass a filesystem path to `gh repo sync`. Prefer the site one-liner.
