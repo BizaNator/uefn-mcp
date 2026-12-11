@@ -16,7 +16,7 @@ import { closeSync, constants, fstatSync, openSync, readSync, realpathSync } fro
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { callBridge } from './cu-bridge-client.js';
-import { captureWindow, captureWindowSelector } from './window-capture.js';
+import { isReadOnlyXboxShot, captureWindow, captureWindowSelector } from './window-capture.js';
 import { isComputerUseConflict, scheduleComputerUseRetry } from './pending-retries.js';
 export { DEFAULT_MAX_EDGE } from './window-capture.js';
 
@@ -91,6 +91,7 @@ export async function cuScreenshot(options = {}) {
 
 export async function cuClick({ x, y, button = 'left', clicks = 1, shot, window, timeoutMs = 15_000 } = {}) {
   try {
+    if (isReadOnlyXboxShot(shot)) throw new Error('xbox_input_requires_bridge_v10');
     const scoped = typeof shot === 'string' && /^w[a-zA-Z0-9-]{1,80}$/.test(shot);
     const selector = window === undefined ? undefined : captureWindowSelector(window);
     if (selector && (!scoped || !selector.pid || !selector.process_started)) throw new Error('window_click_requires_scoped_shot_and_full_identity');
@@ -105,7 +106,9 @@ export async function cuClick({ x, y, button = 'left', clicks = 1, shot, window,
 }
 
 export async function cuMove({ x, y, duration = 0, shot, timeoutMs = 15_000 } = {}) {
-  try { return textResult(yieldOrResult('cu_move', await callBridge(compact({ cmd: 'move', x, y, duration, shot }), { timeoutMs }))); }
+  try {
+    if (isReadOnlyXboxShot(shot)) throw new Error('xbox_input_requires_bridge_v10');
+    return textResult(yieldOrResult('cu_move', await callBridge(compact({ cmd: 'move', x, y, duration, shot }), { timeoutMs }))); }
   catch (err) { return errResult(err); }
 }
 
@@ -141,6 +144,7 @@ export function scrollRequest({ amount, x, y, shot }) {
 
 export async function cuScroll({ amount, x, y, shot, timeoutMs = 15_000 } = {}) {
   try {
+    if (isReadOnlyXboxShot(shot)) throw new Error('xbox_input_requires_bridge_v10');
     if (x !== undefined && y !== undefined) {
       // The wheel goes to whatever is under the cursor. A v1 bridge accepts x,y on
       // scroll but never moves there, so put the cursor on the point first. (A v2
@@ -153,7 +157,9 @@ export async function cuScroll({ amount, x, y, shot, timeoutMs = 15_000 } = {}) 
 }
 
 export async function cuDrag({ x1, y1, x2, y2, button = 'left', duration = 0.25, shot, timeoutMs = 20_000 } = {}) {
-  try { return textResult(yieldOrResult('cu_drag', await callBridge(compact({ cmd: 'drag', x1, y1, x2, y2, button, duration, shot }), { timeoutMs }))); }
+  try {
+    if (isReadOnlyXboxShot(shot)) throw new Error('xbox_input_requires_bridge_v10');
+    return textResult(yieldOrResult('cu_drag', await callBridge(compact({ cmd: 'drag', x1, y1, x2, y2, button, duration, shot }), { timeoutMs }))); }
   catch (err) { return errResult(err); }
 }
 

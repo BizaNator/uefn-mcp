@@ -15,7 +15,7 @@ Call `list_skills` / `get_skill('uefn-console-playtest')` if this pointer looks 
 Do not invent parallel flows.
 
 The Xbox route (console:xbox) captures the app window. A client release with
-the scoped bridge v9 update accepts controller, click, key and text from a
+the scoped bridge v10 update accepts controller, click, key and text from a
 recent single-use shot with verified Xbox focus. Playtest mode control sends
 typed controller choices only after identifying the Fortnite playtest screen.
 DragonCamp witnessed Xbox input in field use. Report the installed version
