@@ -1,6 +1,6 @@
 {
   "name": "uefn-mcp",
-  "version": "1.0.18",
+  "version": "1.0.20",
   "description": "Local (stdio) MCP client for UEFN: Verse compile and build logs, live-editor automation, and a bridge to the hosted uefnmcp.com knowledge base.",
   "license": "MIT",
   "author": "Biloxi Studios Inc.",
