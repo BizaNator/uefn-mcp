@@ -1,0 +1,286 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { clientFiles, verifyNode, NODE_EXE_SHA256 } from '../desktop/scripts/stage-client.mjs';
+
+test('the desktop app ships the client without tests, CI or the app project itself', () => {
+  assert.deepEqual(
+    clientFiles(['index.js', 'src/a.js', 'scripts/presence.mjs', 'test/a.test.js', '.github/workflows/ci.yml',
+      'desktop/ui/app.js', 'client/relay-v2/x.py', 'client/setup.ps1', '']),
+    ['index.js', 'src/a.js', 'scripts/presence.mjs', 'client/setup.ps1']);
+});
+
+test('the bundled Node runtime is refused unless it matches the pinned hash', () => {
+  assert.throws(() => verifyNode(Buffer.from('not node'), 'x64'), /mismatch/);
+  assert.throws(() => verifyNode(Buffer.from('x'), 'mips'), /No pinned/);
+  for (const hash of Object.values(NODE_EXE_SHA256)) assert.match(hash, /^[0-9a-f]{64}$/);
+});
+
+test('app, installer and Rust package versions agree, and the app never asks a page for an address', () => {
+  const read = path => readFileSync(new URL('../desktop/' + path, import.meta.url), 'utf8');
+  const config = JSON.parse(read('src-tauri/tauri.conf.json'));
+  assert.equal(config.version, JSON.parse(read('package.json')).version);
+  assert.match(read('src-tauri/Cargo.toml'), new RegExp(`^version = "${config.version}"$`, 'm'));
+  assert.equal(config.plugins.updater.requireSignedVersion, true);
+  assert.deepEqual(config.plugins.updater.endpoints, ['https://uefnmcp.com/download/desktop/latest.json']);
+  const capability = JSON.parse(read('src-tauri/capabilities/default.json'));
+  assert.deepEqual(capability.windows, ['settings']); // the chat window loads the Portal and gets no commands
+});
+
+test('the updater feed points at uefnmcp.com and refuses an unsigned installer', async () => {
+  const { latestJson } = await import('../desktop/scripts/make-latest.mjs');
+  const feed = latestJson({ version: '0.1.0', installer: 'UEFNMCP_0.1.0_x64-setup.exe', signature: 'sig\n', now: new Date(0) });
+  assert.deepEqual(feed, { version: '0.1.0', pub_date: '1970-01-01T00:00:00.000Z',
+    platforms: { 'windows-x86_64': { signature: 'sig', url: 'https://uefnmcp.com/download/desktop/UEFNMCP_0.1.0_x64-setup.exe' } } });
+  assert.throws(() => latestJson({ version: '0.1.0', installer: 'UEFNMCP_0.1.0_x64-setup.exe', signature: ' ' }), /not signed/);
+  assert.throws(() => latestJson({ version: '0.1', installer: 'a-setup.exe', signature: 's' }), /invalid desktop release/);
+  assert.throws(() => latestJson({ version: '0.1.0', installer: '../evil.exe', signature: 's' }), /installer name/);
+  const preview = latestJson({ version: '0.1.1-beta.1', installer: 'UEFNMCP_0.1.1-beta.1_x64-setup.exe', signature: 's' });
+  assert.equal(preview.platforms['windows-x86_64'].url, 'https://uefnmcp.com/download/desktop/beta/UEFNMCP_0.1.1-beta.1_x64-setup.exe');
+  assert.throws(() => latestJson({ version: '0.1.1-rc.1', installer: 'a-setup.exe', signature: 's' }), /invalid desktop release/);
+
+});
+
+test('the desktop control pipe refuses incompatible or busy presence before any stop', async () => {
+  const { handleControl } = await import('../desktop/scripts/presence-child.mjs');
+  let stops = 0;
+  let idle = false;
+  let parked = false;
+  const stop = Object.assign(() => { stops++; }, {
+    parkForUpdate: async () => { parked = idle; return parked; },
+    recheckUpdateIdle: async () => parked && idle,
+    resumeAfterUpdate: () => { parked = false; },
+  });
+  assert.equal(await handleControl(() => assert.fail('legacy child must stay running'), 'stop'), false);
+  assert.equal(await handleControl(stop, 'park'), false);
+  assert.equal(await handleControl(stop, 'stop'), false);
+  idle = true;
+  assert.equal(await handleControl(stop, 'park'), true);
+  idle = false;
+  assert.equal(await handleControl(stop, 'stop'), false);
+  assert.equal(await handleControl(stop, 'resume'), true);
+  assert.equal(parked, false);
+  idle = true;
+  assert.equal(await handleControl(stop, 'park'), true);
+  assert.equal(await handleControl(stop, 'stop'), true);
+  assert.equal(stops, 1);
+});
+
+test('desktop update binds notice, verified close and reopening to one attempt and version', async t => {
+  const { mkdtempSync, readFileSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const child = await import('../desktop/scripts/presence-child.mjs');
+  const env = { LOCALAPPDATA: mkdtempSync(join(tmpdir(), 'desk-update-')) };
+  t.after(() => rmSync(env.LOCALAPPDATA, { recursive: true, force: true }));
+  const calls = [];
+  let now = Date.now();
+  let elapsed = 0;
+  let park = false;
+  let verified = false;
+  let hold = false;
+  const fileTime = "134168400000000000";
+  const projectPath = 'C:/Islands/Demo/Demo.uefnproject';
+  const a = '00000000-0000-4000-8000-000000000001';
+  const b = '00000000-0000-4000-8000-000000000002';
+  const control = child.createUpdateControl({ parkForDesktopMaintenance: () => park }, {
+    env, now: () => now, monotonic: () => elapsed, uefnRunning: async () => true,
+    openProjectFile: async () => projectPath,
+    readRuntime: async () => ({ id: 'exact-editor', pid: 77, fileTime }),
+    holdRuntime: async (id, operation) => {
+      assert.equal(id, 'exact-editor');
+      hold = true;
+      try { return await operation(); } finally { hold = false; }
+    },
+    launchEditor: async options => {
+      if (options.action === 'close') assert.equal(hold, true);
+      calls.push(options);
+      return { ok: verified, closed: verified };
+    },
+  });
+  const report = () => JSON.parse(readFileSync(child.closeFile(env), 'utf8'));
+  const { pendingRestartNotice } = await import('../src/client-status.js');
+  assert.equal(await control('notice', a, '60'), true);
+  assert.equal(pendingRestartNotice({ env, now }).pendingRestart.seconds_left, 60);
+  now += 60_000;
+  assert.equal(await control('close', a, '1.2.3'), false, 'wall-clock movement cannot skip the minute');
+  assert.equal(await control('clear', a), true);
+  now += 60_000;
+  assert.equal(await control('close', a, '1.2.3'), false);
+
+  assert.equal(await control('notice', b, '60'), true);
+  now += 60_000;
+  elapsed += 60_000;
+  assert.equal(await control('close', b, '1.2.3'), false);
+  assert.deepEqual(calls, []);
+  park = true;
+  assert.equal(await control('close', b, '1.2.3'), true);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(report().state, 'failed');
+  assert.equal(await control('commit', b, '1.2.3'), false);
+
+  assert.equal(await control('notice', a, '60'), true);
+  now += 60_000;
+  elapsed += 60_000;
+  verified = true;
+  assert.equal(await control('close', a, '1.2.3'), true);
+  assert.equal(await control('close', a, '1.2.3'), false);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(report().id, a);
+  assert.equal(report().state, 'closed');
+  assert.deepEqual(calls.at(-1), { projectPath, action: 'close', saveBeforeClose: true, allowSavedHungClose: true, expectedEditorPid: 77, expectedStartFileTime: fileTime, useScheduledTask: false,
+    desktopUpdateRecovery: true, secondDesktopSaveFailure: false, desktopUpdateAttempt: a, desktopUpdateVersion: '1.2.3' });
+  assert.equal(await control('commit', b, '1.2.3'), false);
+  assert.equal(await control('reopen', 'read', '1.2.3'), false);
+  assert.equal(await control('commit', a, '1.2.3'), true);
+  assert.equal(await control('reopen', 'read', '1.2.2'), false);
+  assert.equal(await control('reopen', 'read', '1.2.3'), true);
+  assert.equal(await control('reopen', 'read', '1.2.3'), false);
+  assert.deepEqual(calls.at(-1), { projectPath, action: 'launch', useScheduledTask: false });
+});
+
+test('desktop signing runs only on protected release tags and preserves the Node latest release', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const workflow = await readFile(new URL('../.github/workflows/desktop.yml', import.meta.url), 'utf8');
+  const [unsigned, signed] = workflow.split('  signed-release:');
+  assert.doesNotMatch(unsigned, /TAURI_SIGNING_PRIVATE_KEY/);
+  assert.match(signed, /github.ref_protected/);
+  assert.match(signed, /merge-base --is-ancestor/);
+  assert.match(signed, /github-release\.mjs attach/);
+  const release = await readFile(new URL('../desktop/scripts/github-release.mjs', import.meta.url), 'utf8');
+  assert.match(release, /'--verify-tag', '--latest=false'/);
+});
+
+test('a build publishes its exact installer first and then only its own channel feed', async () => {
+  const { publish, channelOf, feedUrl } = await import('../desktop/scripts/publish.mjs');
+  const { latestJson } = await import('../desktop/scripts/make-latest.mjs');
+  assert.equal(channelOf('0.2.0'), 'release');
+  assert.equal(channelOf('0.2.0-beta.3'), 'beta');
+  assert.equal(channelOf('0.2.0-alpha.41'), 'alpha');
+  assert.throws(() => channelOf('0.2.0-rc.1'));
+  assert.equal(feedUrl('release'), 'https://uefnmcp.com/download/desktop/latest.json');
+  assert.equal(feedUrl('alpha'), 'https://uefnmcp.com/download/desktop/alpha/latest.json');
+
+  const installer = 'UEFNMCP_0.2.0-beta.3_x64-setup.exe';
+  const feed = JSON.stringify(latestJson({ version: '0.2.0-beta.3', installer, signature: 'sig' }));
+  const sent = [];
+  const io = { read: path => (path.endsWith('latest.json') ? feed : Buffer.from('exe')),
+    send: async (url, init) => {
+      sent.push([init.method, url, init.headers || {}]);
+      if (sent.length === 1) return new Response(null, { status: 404 });
+      if (init.method === 'GET') return new Response(url.endsWith('latest.json') ? feed : 'exe');
+      return new Response('{}');
+    } };
+  const done = await publish({ dir: 'out', channel: 'beta', key: 'k', ...io });
+  assert.equal(done.channel, 'beta');
+  assert.deepEqual(sent.map(([method, url]) => [method, url]), [
+    ['GET', 'https://uefnmcp.com/download/desktop/beta/' + installer],
+    ['PUT', 'https://uefnmcp.com/download/desktop/beta/' + installer],
+    ['GET', 'https://uefnmcp.com/download/desktop/beta/' + installer],
+    ['PUT', 'https://uefnmcp.com/download/desktop/beta/latest.json'],
+    ['GET', 'https://uefnmcp.com/download/desktop/beta/latest.json'],
+  ]);
+  assert.equal(sent[1][2]['Content-Length'], '3');
+  assert.equal(sent[1][2]['X-Desktop-Signature'], 'sig');
+  assert.match(sent[1][2]['X-Desktop-SHA256'], /^[0-9a-f]{64}$/);
+  assert.equal(sent[2][2].Authorization, undefined);
+  assert.equal(sent[3][2]['X-Desktop-Readback-SHA256'], done.sha256);
+  assert.equal(sent[1][2].Authorization, 'Bearer k');
+  assert.equal(sent[3][2].Authorization, 'Bearer k');
+  const invalidReadback = [];
+  await assert.rejects(publish({ dir: 'out', channel: 'beta', key: 'k', ...io,
+    send: async (_url, init) => { invalidReadback.push(init.method); return new Response(init.method === 'GET' ? 'bad' : '{}'); },
+  }), /installer readback digest differs/);
+  assert.deepEqual(invalidReadback, ['GET']);
+  await assert.rejects(publish({ dir: 'out', channel: 'release', key: 'k', ...io }), /not a release build/);
+  await assert.rejects(publish({ dir: 'out', channel: 'beta', key: '', ...io }), /PUBLISH_KEY/);
+  let traversed = false;
+  await assert.rejects(publish({ dir: 'out', channel: 'beta', key: 'k', ...io, read: () => feed.replace(installer, '../private-file'),
+    send: async () => { traversed = true; return new Response('{}'); } }), /exact signed installer/);
+  assert.equal(traversed, false);
+  await assert.rejects(publish({ dir: 'out', channel: 'beta', key: 'k', ...io, send: async () => new Response('no', { status: 401 }) }), /installer readback: 401/);
+});
+
+test('an unverified save or replacement editor never triggers a force-close retry', async t => {
+  const { mkdtempSync, readFileSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const child = await import('../desktop/scripts/presence-child.mjs');
+  const env = { LOCALAPPDATA: mkdtempSync(join(tmpdir(), 'desk-frozen-')) };
+  t.after(() => rmSync(env.LOCALAPPDATA, { recursive: true, force: true }));
+  const calls = [];
+  const runtime = { id: 'r1', pid: 77, fileTime: '134000000000000000' };
+  const deps = { env, id: 'attempt', uefnRunning: async () => true, openProjectFile: async () => 'C:/Islands/Demo/Demo.uefnproject',
+    readRuntime: async () => runtime, holdRuntime: async (_id, work) => work(),
+    launchEditor: async opts => {
+      calls.push(opts.force ? 'force' : 'save-close');
+      assert.equal(opts.expectedEditorPid, 77);
+      return { ok: false, closed: false };
+    } };
+  await child.saveAndClose(deps);
+  assert.deepEqual(calls, ['save-close']);
+  assert.equal(JSON.parse(readFileSync(child.closeFile(env), 'utf8')).state, 'failed');
+
+  calls.length = 0;
+  let reads = 0;
+  await child.saveAndClose({ ...deps, readRuntime: async () => (++reads > 1 ? { ...runtime, id: 'r2' } : runtime) });
+  assert.deepEqual(calls, []);
+  assert.equal(JSON.parse(readFileSync(child.closeFile(env), 'utf8')).state, 'failed');
+});
+
+test('only a confirmed responsive save rejection at least 15 minutes earlier arms another attempt', async t => {
+  const { mkdtempSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const child = await import('../desktop/scripts/presence-child.mjs');
+  const env = { LOCALAPPDATA: mkdtempSync(join(tmpdir(), 'desktop-save-retry-')) };
+  t.after(() => rmSync(env.LOCALAPPDATA, { recursive: true, force: true }));
+  let elapsed = 0;
+  let seen;
+  let status = 'save_failed_responsive';
+  const calls = [];
+  const control = child.createUpdateControl({ parkForDesktopMaintenance: () => true }, {
+    env, monotonic: () => elapsed, uefnRunning: async () => true,
+    openProjectFile: async () => 'C:/Islands/Demo/Demo.uefnproject',
+    readRuntime: async () => ({ id: 'same-editor', pid: 77, fileTime: '134000000000000000' }),
+    holdRuntime: async (_id, operation) => operation(),
+    launchEditor: async opts => {
+      calls.push(opts.secondDesktopSaveFailure);
+      seen = opts;
+      return { ok: false, uncertain: false, status };
+    },
+  });
+  const attempt = async (suffix, version = '1.2.3') => {
+    const id = '00000000-0000-4000-8000-' + String(suffix).padStart(12, '0');
+    assert.equal(await control('notice', id, '60'), true);
+    elapsed += 60_000;
+    assert.equal(await control('close', id, version), true);
+    await new Promise(resolve => setImmediate(resolve));
+  };
+  await attempt(1);
+  assert.equal(seen.desktopUpdateVersion, '1.2.3');
+  await attempt(2); // only one minute elapsed, even when "Install now" initiated it.
+  assert.deepEqual(calls, [false]);
+  elapsed += 13 * 60_000;
+  status = 'refused';
+  await attempt(3);
+  assert.deepEqual(calls, [false, true]);
+  await attempt(4); // a generic lifecycle failure does not arm the next attempt.
+  assert.deepEqual(calls, [false, true, false]);
+  status = 'save_failed_responsive';
+  await attempt(5);
+  elapsed += 14 * 60_000;
+  await attempt(6, '1.2.4');
+  assert.equal(calls.at(-1), false);
+  assert.equal(await control('invalidate', 'read'), true);
+  elapsed += 14 * 60_000;
+  await attempt(7, '1.2.4');
+  assert.equal(calls.at(-1), false);
+});
+
+test('Desktop startup requests cooperative handoff before it can migrate a legacy registration', () => {
+  const startup = readFileSync(new URL('../desktop/scripts/presence-child.mjs', import.meta.url), 'utf8').split('async function run()')[1];
+  assert.match(startup, /await requestDesktopPresenceHandoff\(\)[\s\S]*await startMachinePresence[\s\S]*if \(!stop\) return;[\s\S]*if \(previous\) void migrateDesktopPresenceAutostart\(previous\)/);
+  assert.doesNotMatch(startup, /taskkill|Stop-Process/);
+  assert.ok(clientFiles(['client/desktop-presence-peer.ps1']).includes('client/desktop-presence-peer.ps1'));
+});

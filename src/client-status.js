@@ -74,6 +74,21 @@ export function describeBridge(health, shipped) {
   return out;
 }
 
+/**
+ * The desktop app gave notice of a possible verified save and close.
+ */
+export function pendingRestartNotice({ env = process.env, now = Date.now(), read = readFileSync } = {}) {
+  try {
+    const notice = JSON.parse(read(join(env.LOCALAPPDATA || homedir(), 'uefn-mcp', 'update-notice.json'), 'utf8'));
+    const deadline = Number(notice?.deadline_ms);
+    if (!Number.isFinite(deadline) || now > deadline || deadline - now > 60_000) return {};
+    return { pendingRestart: { kind: 'desktop_update', seconds_left: Math.max(0, Math.round((deadline - now) / 1000)),
+      agentAction: 'The desktop app may save and close UEFN at the deadline if the project can be verified. Finish or pause editor work now. Do not start a session, push, sync or long editor call. Carry on after UEFN is back.' } };
+  } catch {
+    return {};
+  }
+}
+
 export async function clientStatus(opts = {}) {
   const layout = resolveProjectLayout({ projectPath: opts.project || process.env.UEFN_PROJECT_PATH,
     contentRoot: opts.contentRoot, verseRoot: opts.verseRoot });
@@ -134,6 +149,7 @@ export async function clientStatus(opts = {}) {
 
   return {
     role: 'client',
+    ...pendingRestartNotice(opts),
     machine: {
       platform: process.platform,
       node: process.version,

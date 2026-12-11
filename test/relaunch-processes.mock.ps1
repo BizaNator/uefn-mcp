@@ -6,6 +6,8 @@ $ast=[System.Management.Automation.Language.Parser]::ParseFile($CandidatePath,[r
 if ($errors.Count) { throw ($errors | Out-String) }
 if (-not (Test-Path -LiteralPath $CandidatePath)) { throw 'Lifecycle helper missing' }
 . $CandidatePath
+# Compile the Windows declarations without calling the host APIs.
+Initialize-LifecycleInput
 function Check($Condition,$Message) { if (-not $Condition) { throw $Message } }
 # Real census logic against fake processes (dev machine run 2026-11-17: a process exiting mid-census).
 $script:RealInventory=${function:Get-LifecycleInventory}
@@ -103,10 +105,39 @@ try {
     if ($script:RollbackFailure) { throw 'startup preferences changed outside the operation' }
     return @{status=$(if ($Disposition -eq 'verified') {'verified'} else {'restored'});backupPath=$null}
   }
-  function Invoke-LifecycleRelay($Port,$Target,$Project,$TimeoutSec) {
+  function Invoke-LifecycleRelay($Port,$Target,$Project,$TimeoutSec,[bool]$SaveBeforeClose=$false) {
     $script:RelayCalls++
     if ($script:RelayFailure) { throw 'relay request timed out; do not resend' }
-    return @{nonceVerified=$true;pid=$Target.pid;pluginVerified=$true;dirtyMapPackages=@($script:Dirty);dirtyContentPackages=@();queueSize=$script:Queue}
+    if ($SaveBeforeClose) {
+      $script:SaveCalls++
+      if ($script:SaveConfirmed) { $script:Dirty=@() }
+    }
+    return @{saveVerified=($SaveBeforeClose -and $script:SaveConfirmed);saveFailed=($SaveBeforeClose -and $script:SaveRejected);nonceVerified=$true;pid=$Target.pid;pluginVerified=$true;dirtyMapPackages=@($script:Dirty);dirtyContentPackages=@();queueSize=$script:Queue}
+  }
+  function Get-LifecycleOwnedWindowState($Target) { return $script:WindowState }
+  function Assert-LifecycleDesktopAdmission($Target,[string]$Attempt,[string]$Version) {
+    $script:AdmissionChecks++
+    if ($script:Revoked -and $script:AdmissionChecks -gt 1) { throw 'Desktop update admission revoked' }
+    Check ($Attempt -ceq '00000000-0000-4000-8000-000000000077' -and $Version -ceq '0.1.1-alpha.1') 'automatic recovery escaped its exact attempt and signed version'
+  }
+  function Stop-LifecycleScopedWindow($Target,$Controller,$Context,$InputTick,[int]$State) {
+    $script:RecoveryCalls++
+    Check ($Target.pid -eq 77 -and $Context.sessionId -eq 4 -and $Controller.UserSid -ceq 'fixture-user' -and
+           $InputTick -eq 42 -and $State -eq $script:WindowState) 'automatic recovery escaped its exact editor or window state'
+    $script:Processes=@()
+    return $true
+  }
+  function Test-LifecycleSavedCloseGrace($Watch) { return $script:ElapsedFallback }
+  function Get-LifecycleInputTick {
+    if ($script:UnknownInput) { return $null }
+    if ($script:ChangedInput -and $script:CloseCalls -gt 0) { return 43 }
+    return 42
+  }
+  function Stop-LifecycleSavedFrozen($Target,$Controller,$Context,$SavedInputTick) {
+    $script:FrozenCalls++
+    Check ($Target.pid -eq $script:Processes[0].pid -and $Context.sessionId -eq 4 -and $SavedInputTick -eq 42) 'freeze attempt escaped saved exact process'
+    if ($script:Frozen) { $script:Processes=@() }
+    return $script:Frozen
   }
   function Send-LifecycleClose($Target) { $script:CloseCalls++; if ($script:CloseDelay) { [Threading.Thread]::Sleep($script:CloseDelay) }; if ($script:CloseExit) { $script:Processes=@() }; return $script:CloseAccepted }
   function Start-LifecycleProcess($Project,$EditorExe,$Profile) {
@@ -123,9 +154,10 @@ try {
   $script:IdleValue=600
   function Get-LifecycleIdleSeconds { return $script:IdleValue }
   function Stop-Process { param([int]$Id,[switch]$Force,$ErrorAction) $script:StopCalls++; $script:Processes=@() }
+  $runtimeStart=[datetime]::Parse('2026-12-01T12:00:00+00:00').ToUniversalTime()
   function Reset-Case {
-    $script:Processes=@(@{pid=77;startTimeUtcTicks='777';exe=$editor;sessionId=4;commandLine=('"'+$editor+'" "'+$project+'"');name='UnrealEditorFortnite-Win64-Shipping'})
-    $script:Census=0; $script:Race=$false; $script:RelayCalls=0; $script:CloseCalls=0; $script:StartCalls=0
+    $script:Processes=@(@{pid=77;startTimeUtcTicks=$runtimeStart.Ticks.ToString();exe=$editor;sessionId=4;commandLine=('"'+$editor+'" "'+$project+'"');name='UnrealEditorFortnite-Win64-Shipping'})
+    $script:Census=0; $script:Race=$false; $script:RelayCalls=0; $script:SaveCalls=0; $script:SaveConfirmed=$false; $script:SaveRejected=$false; $script:WindowState=1; $script:RecoveryCalls=0; $script:AdmissionChecks=0; $script:Revoked=$false; $script:FrozenCalls=0; $script:StopCalls=0; $script:ElapsedFallback=$false; $script:Frozen=$false; $script:UnknownInput=$false; $script:ChangedInput=$false; $script:CloseCalls=0; $script:StartCalls=0
     $script:Dirty=@(); $script:Queue=0; $script:RelayFailure=$false; $script:Listener=$true
     $script:CloseExit=$true; $script:CloseAccepted=$true; $script:StartFailure=$false; $script:RelayReady=$true; $script:EnableCalls=0; $script:EnableFailure=$false; $script:ReadinessOnlyReceived=$null; $script:NoRelayAfterReadiness=$false; $script:CloseDelay=0; $script:ContextCalls=0; $script:ContextDelayAt=0; $script:ContextDelay=700; $script:CensusDelayAt=0; $script:NewProcessTicks='888'; $script:StartMode='ok'
     $script:Approval=Join-Path $script:Fixture ('approval-'+[guid]::NewGuid()+'.json')
@@ -138,7 +170,11 @@ try {
     if ($Action -eq 'launch') {$script:Record.expectedProcess=$null;$script:Record.expectedAbsence=$true}
     [IO.File]::WriteAllText($script:Approval,($script:Record|ConvertTo-Json -Depth 8))
   }
-  function Run-Case([string]$Action='relaunch',[switch]$PythonReadinessOnly) { Invoke-EditorLifecycle -ProjectPath $project -EditorExe $editor -Action $Action -ApprovalFile $script:Approval -OperationId ([guid]::NewGuid().ToString()) -TimeoutSec 2 -RelayPort 8765 -VersePort 1962 -PythonReadinessOnly:$PythonReadinessOnly }
+  function Run-Case([string]$Action='relaunch',[switch]$PythonReadinessOnly,[switch]$SaveBeforeClose,[switch]$AllowSavedHungClose,[switch]$WrongRuntime,[switch]$DesktopUpdateRecovery,[switch]$SecondDesktopSaveFailure) {
+    $expected=if ($AllowSavedHungClose -or $DesktopUpdateRecovery) { $(if ($WrongRuntime) { $runtimeStart.AddSeconds(1) } else { $runtimeStart }).ToFileTimeUtc().ToString() }
+    $timeout=if ($AllowSavedHungClose) { 1 } else { 2 }
+    Invoke-EditorLifecycle -ProjectPath $project -EditorExe $editor -Action $Action -ApprovalFile $script:Approval -OperationId ([guid]::NewGuid().ToString()) -TimeoutSec $timeout -RelayPort 8765 -VersePort 1962 -PythonReadinessOnly:$PythonReadinessOnly -SaveBeforeClose:$SaveBeforeClose -AllowSavedHungClose:$AllowSavedHungClose -DesktopUpdateRecovery:$DesktopUpdateRecovery -SecondDesktopSaveFailure:$SecondDesktopSaveFailure -DesktopUpdateAttempt 00000000-0000-4000-8000-000000000077 -DesktopUpdateVersion 0.1.1-alpha.1 -ExpectedEditorPid 77 -ExpectedStartFileTime $expected
+  }
   $count=0
   Reset-Case; $r=Run-Case 'skip'; Check ($script:CloseCalls -eq 0 -and $script:StartCalls -eq 0 -and $script:RelayCalls -eq 0) 'skip performed effects'; $count++
   Reset-Case; $r=Run-Case 'launch'; Check ($r.ok -and $r.alreadyOpen -and $script:CloseCalls -eq 0 -and $script:StartCalls -eq 0) 'healthy launch must preserve editor'; $count++
@@ -148,6 +184,48 @@ try {
   Reset-Case; Write-Approval; $script:Queue=1; $r=Run-Case; Check (-not $r.ok -and $script:CloseCalls -eq 0) 'queued work closed'; $count++
   Reset-Case; Write-Approval; $script:Race=$true; $r=Run-Case; Check (-not $r.ok -and $script:CloseCalls -eq 0) 'PID reuse closed'; $count++
   Reset-Case; Write-Approval; $r=Run-Case; Check ($r.ok -and $r.closed -and $r.launched -and $script:CloseCalls -eq 1 -and $script:StartCalls -eq 1 -and $script:RelayCalls -eq 2) "valid relaunch failed: $($r|ConvertTo-Json -Compress)"; Check (Test-Path -LiteralPath (Join-Path $script:Fixture $script:Record.approvalId)) 'approval marker missing'; $count++
+  Reset-Case; Write-Approval 'close'; $script:Dirty=@('/Game/Unsaved'); $script:SaveConfirmed=$true
+  $r=Run-Case 'close' -SaveBeforeClose
+  Check ($r.ok -and $r.closed -and $script:SaveCalls -eq 1 -and $script:RelayCalls -eq 2 -and $script:CloseCalls -eq 1) 'verified save must get a separate fresh clean proof before graceful close'; $count++
+  Reset-Case; Write-Approval 'close'; $script:Dirty=@('/Game/Unsaved')
+  $r=Run-Case 'close' -SaveBeforeClose
+  Check (-not $r.ok -and $script:SaveCalls -eq 1 -and $script:CloseCalls -eq 0) 'unverified save allowed close'; $count++
+  Reset-Case; Write-Approval 'close'; $script:Listener=$false
+  $r=Run-Case 'close' -SaveBeforeClose
+  Check (-not $r.ok -and $script:SaveCalls -eq 0 -and $script:CloseCalls -eq 0) 'foreign relay allowed save'; $count++
+  Reset-Case; Write-Approval 'close'; $script:SaveConfirmed=$true; $script:CloseExit=$false; $script:ElapsedFallback=$true; $script:Frozen=$true
+  $r=Run-Case 'close' -SaveBeforeClose -AllowSavedHungClose
+  Check ($r.ok -and $r.closed -and $r.status -ceq 'closed_saved_frozen' -and $r.savedFrozenTerminated -and $script:SaveCalls -eq 1 -and $script:FrozenCalls -eq 1) 'eligible exact saved and frozen editor did not advance'; $count++
+  Reset-Case; Write-Approval 'close'; $script:SaveConfirmed=$true
+  $r=Run-Case 'close' -SaveBeforeClose -AllowSavedHungClose -WrongRuntime
+  Check (-not $r.ok -and $script:SaveCalls -eq 0 -and $script:CloseCalls -eq 0) 'replacement editor lifetime received old update custody'; $count++
+  Reset-Case; Write-Approval 'close'; $script:CloseExit=$false; $script:ElapsedFallback=$true; $script:Frozen=$true
+  $r=Run-Case 'close' -SaveBeforeClose -AllowSavedHungClose
+  Check (-not $r.ok -and $script:FrozenCalls -eq 0 -and $script:CloseCalls -eq 0) 'a freeze before verified save allowed termination'; $count++
+  Reset-Case; Write-Approval 'close'; $script:SaveConfirmed=$true; $script:CloseExit=$false; $script:ElapsedFallback=$true; $script:Frozen=$true; $script:ChangedInput=$true
+  $r=Run-Case 'close' -SaveBeforeClose -AllowSavedHungClose
+  Check (-not $r.ok -and $script:FrozenCalls -eq 0 -and $script:CloseCalls -eq 1) 'new interaction since save allowed termination'; $count++
+  Reset-Case; Write-Approval 'close'; $script:SaveConfirmed=$true; $script:CloseExit=$false; $script:ElapsedFallback=$true
+  $r=Run-Case 'close' -SaveBeforeClose -AllowSavedHungClose
+  Check (-not $r.ok -and $script:FrozenCalls -eq 1 -and $script:StopCalls -eq 0) 'a responsive process or save dialog fell through to forced stop'; $count++
+  Reset-Case; Write-Approval 'close'; $script:WindowState=2
+  $r=Run-Case 'close' -SaveBeforeClose -DesktopUpdateRecovery
+  Check ($r.ok -and $r.closed -and $r.status -ceq 'closed_frozen_save_unconfirmed' -and $script:SaveCalls -eq 0 -and $script:RecoveryCalls -eq 1) 'native frozen window did not take its scoped recovery'; $count++
+  Reset-Case; Write-Approval 'close'; $script:SaveRejected=$true
+  $r=Run-Case 'close' -SaveBeforeClose -DesktopUpdateRecovery
+  Check (-not $r.ok -and $r.status -ceq 'save_failed_responsive' -and $script:SaveCalls -eq 1 -and $script:RecoveryCalls -eq 0) 'first real save rejection advanced recovery'; $count++
+  Reset-Case; Write-Approval 'close'; $script:SaveRejected=$true
+  $r=Run-Case 'close' -SaveBeforeClose -DesktopUpdateRecovery -SecondDesktopSaveFailure
+  Check ($r.ok -and $r.status -ceq 'closed_after_repeated_save_failure' -and $script:SaveCalls -eq 1 -and $script:RecoveryCalls -eq 1) 'second real save rejection did not use exact recovery'; $count++
+  Reset-Case; Write-Approval 'close'; $script:SaveRejected=$true; $script:WindowState=0
+  $r=Run-Case 'close' -SaveBeforeClose -DesktopUpdateRecovery -SecondDesktopSaveFailure
+  Check (-not $r.ok -and $r.status -cne 'save_failed_responsive' -and $script:RecoveryCalls -eq 0) 'unknown editor state became responsive or frozen'; $count++
+  Reset-Case; Write-Approval 'close'; $script:SaveRejected=$true; $script:Revoked=$true
+  $r=Run-Case 'close' -SaveBeforeClose -DesktopUpdateRecovery -SecondDesktopSaveFailure
+  Check (-not $r.ok -and $script:RecoveryCalls -eq 0 -and $script:AdmissionChecks -eq 2) 'revoked consent still terminated the editor'; $count++
+  Reset-Case; Write-Approval 'close'; $script:SaveRejected=$true; $script:Listener=$false
+  $r=Run-Case 'close' -SaveBeforeClose -DesktopUpdateRecovery -SecondDesktopSaveFailure
+  Check (-not $r.ok -and $r.status -cne 'save_failed_responsive' -and $script:SaveCalls -eq 0 -and $script:RecoveryCalls -eq 0) 'foreign relay arming counted as a real save failure'; $count++
   Reset-Case; Write-Approval 'close'; $script:CloseExit=$false; $r=Run-Case 'close'; Check (-not $r.ok -and $r.uncertain -and $script:CloseCalls -eq 1 -and $script:StartCalls -eq 0) 'close timeout retried/started/claimed success'; $count++
   Reset-Case; $script:Processes=@(); Write-Approval 'launch'; $r=Run-Case 'launch'; Check ($r.ok -and $r.launched -and -not $r.closed -and $script:StartCalls -eq 1) 'approved absence launch failed'; $r=Run-Case 'relaunch'; Check (-not $r.ok -and $script:CloseCalls -eq 0) 'approval replay accepted'; $count++
   Reset-Case; Write-Approval; $script:Record.expiresAt=[datetime]::UtcNow.AddSeconds(-1).ToString('o'); [IO.File]::WriteAllText($script:Approval,($script:Record|ConvertTo-Json -Depth 8)); $r=Run-Case; Check (-not $r.ok -and $script:CloseCalls -eq 0) 'expired approval closed'; $count++

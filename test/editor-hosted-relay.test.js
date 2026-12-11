@@ -414,13 +414,17 @@ test('a healthy v2 socket uses text ping/pong and waits without polling', async 
     }
     const command = { call_id: 'one', dispatch_token: 'claim' };
     socket.emit('message', JSON.stringify({ type: 'command', command }), false);
+    assert.equal(transport.closeIfIdle(), false, 'queued claim must drain first');
     assert.deepEqual(await next, command);
     const receipt = { ...command, status: 'completed', result: 'ok' };
     const finished = transport.complete(receipt, () => false);
+    assert.equal(transport.closeIfIdle(), false, 'pending receipt must drain first');
     socket.emit('message', '{"type":"completed","call_id":"one","status":"completed"}', false);
     await finished;
     assert.deepEqual(sent.slice(0, -1), Array(12).fill('ping'));
     assert.deepEqual(JSON.parse(sent.at(-1)), { type: 'complete', ...receipt });
+    assert.equal(transport.closeIfIdle(), true);
+    assert.equal(await transport.next(), undefined);
   } finally {
     transport.close();
   }

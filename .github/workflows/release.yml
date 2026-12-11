@@ -32,7 +32,7 @@ jobs:
           mkdir -p dist
           # Keep the source-only relay candidate out of installable release ZIPs.
           git ls-files -z \
-            | grep -zv -E '^(test/|client/relay-v2/|\.github/)' \
+            | grep -zv -E '^(test/|client/relay-v2/|\.github/|desktop/)' \
             | xargs -0 zip -q -X "dist/${ZIP}"
           printf '%s\n' "${TAG}" > dist/VERSION
           (cd dist && zip -q -X "${ZIP}" VERSION && rm VERSION)
