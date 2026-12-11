@@ -240,6 +240,108 @@ class WindowClick(unittest.TestCase):
         capture.assert_not_called()
         self.assertEqual(self.events, [2, 4])
 
+    def gameplay_action(self, intent):
+        self.use_fortnite_shot()
+        self.popup["rect"] = [100, 100, 26, 26]
+        self.current = copy.deepcopy(self.popup)
+        meta = bridge._SCOPED_SHOT_INPUT["w-popup"]
+        original = bytes([16, 22, 230, 255, 220, 245, 38, 255] * 200)
+        targets = [[8, 8, 4, 4]] if intent == "preview_cell" else [[5, 6, 4, 4], [9, 8, 4, 4], [13, 10, 4, 4]]
+        self.gameplay_state = [0, 0, 4, 4]
+        self.gameplay_target = targets[0]
+        meta.update(roi=[2, 3, 20, 20], scale=1, width=20, height=20,
+                    gameplay_guards=bridge._gameplay_guards({"state": self.gameplay_state, "targets": targets},
+                                                            original, 20, 20))
+        bridge._SHOTS.add(102, 103, 1, sid="w-popup")
+        # Alter one ambient pixel outside all guards from the original image.
+        self.pixels = original[:4*19] + bytes([99, 33, 170, 255]) + original[4*20:]
+        self.stack.enter_context(patch.object(bridge, "_capture_window_pixels",
+                                              side_effect=lambda *_: (self.pixels, 20, 20, 1, "full_content")))
+        window = {key: self.current[key] for key in ("hwnd", "pid", "process_started")}
+        action = {"cmd": "fortnite_gameplay", "intent": intent, "shot": "w-popup", "window": window}
+        if intent == "preview_cell":
+            return {**action, "x": 9, "y": 9}
+        return {**action, "x1": 6, "y1": 7, "x2": 14, "y2": 11, "duration": .16, "input_id": "gameplay-pan"}
+
+    def test_gameplay_preview_allows_animation_for_one_explicit_managed_click(self):
+        action = self.gameplay_action("preview_cell")
+        self.clock += 6.78
+        self.assertEqual(bridge._run_one(action)["error"], "fortnite_gameplay_requires_operator_seat")
+        self.assertEqual(self.managed_pointer(action, lambda *_: False)["error"], "operator_seat_not_held")
+        self.assertEqual(self.managed_pointer({**action, "clicks": 2}, lambda *_: True)["error"],
+                         "invalid_fortnite_gameplay_intent")
+        self.assertEqual(self.events, [])
+        result = self.managed_pointer(action, lambda *_: True)
+        self.assertEqual(result["outcome"], "input_sent")
+        self.assertEqual(self.point, (111, 112))
+        self.assertEqual(self.events, [2, 4])
+        self.assertEqual(self.managed_pointer(action, lambda *_: True)["error"], "shot_stale")
+
+    def test_gameplay_refuses_an_unselected_expired_wrong_window_or_occluded_shot(self):
+        action = self.gameplay_action("preview_cell")
+        shot = bridge._SCOPED_SHOT_INPUT["w-popup"]
+        guards = shot.pop("gameplay_guards")
+        self.assertEqual(self.managed_pointer(action, lambda *_: True)["error"], "fortnite_gameplay_requires_guarded_crop")
+        shot["gameplay_guards"] = guards
+        self.clock += 11
+        self.assertEqual(self.managed_pointer(action, lambda *_: True)["error"], "shot_stale")
+        self.clock -= 11
+        self.assertEqual(self.managed_pointer({**action, "window": {**action["window"], "pid": 99}},
+                                              lambda *_: True)["error"], "window_identity_changed")
+        with patch.object(bridge, "_input_window_at_point_root", return_value="foreign"):
+            self.assertEqual(self.managed_pointer(action, lambda *_: True)["error"], "input_point_occluded")
+        bridge._SCOPED_SHOTS["w-new"] = copy.deepcopy(self.current)
+        self.addCleanup(bridge._SCOPED_SHOTS.pop, "w-new", None)
+        self.assertEqual(self.managed_pointer(action, lambda *_: True)["error"], "shot_stale")
+        self.assertEqual(self.events, [])
+        self.assertIsNone(self.point)
+
+    def test_gameplay_refresh_rejects_blank_or_changed_geometry_before_pointer(self):
+        action = self.gameplay_action("preview_cell")
+        original = bridge._SCOPED_SHOT_INPUT["w-popup"].copy()
+        self.clock += 6.78
+        with patch.object(bridge, "_capture_window_pixels", return_value=(bytes(1600), 20, 20, 1, "full_content")):
+            self.assertEqual(self.managed_pointer(action, lambda *_: True)["error"], "window_capture_blank")
+        bridge._SCOPED_SHOT_INPUT["w-popup"] = original.copy()
+        with patch.object(bridge, "_capture_window_pixels", return_value=(bytes(1600), 20, 20, 2, "full_content")):
+            self.assertEqual(self.managed_pointer(action, lambda *_: True)["error"], "window_capture_geometry_changed")
+        self.assertIsNone(self.point)
+        self.assertEqual(self.events, [])
+
+    def test_gameplay_refuses_overlay_in_target_or_changed_turn_guard(self):
+        action = self.gameplay_action("preview_cell")
+        original = bridge._SCOPED_SHOT_INPUT["w-popup"].copy()
+        original_pixels = self.pixels
+        self.clock += 6.78
+        for expected, box in (("fortnite_gameplay_target_changed", self.gameplay_target),
+                              ("fortnite_gameplay_state_changed", self.gameplay_state)):
+            with self.subTest(expected=expected):
+                bridge._SCOPED_SHOT_INPUT["w-popup"] = original.copy()
+                x, y, _, _ = box
+                offset = (y * 20 + x) * 4
+                self.pixels = original_pixels[:offset] + bytes([99, 77, 220, 255]) + original_pixels[offset + 4:]
+                self.assertEqual(self.managed_pointer(action, lambda *_: True)["error"], expected)
+                self.assertIsNone(self.point)
+                self.assertEqual(self.events, [])
+
+    def test_gameplay_pan_uses_only_right_button_and_releases_on_cancellation(self):
+        action = self.gameplay_action("pan_camera")
+        self.clock += 6.78
+        self.assertEqual(self.managed_pointer({**action, "duration": 1.1}, lambda *_: True)["error"], "invalid_camera_drag")
+        self.assertEqual(self.managed_pointer({**action, "x2": 4}, lambda *_: True)["error"], "fortnite_gameplay_point_outside_guard")
+        self.assertEqual(self.events, [])
+
+        def sleep(seconds):
+            self.sleep(seconds)
+            if self.events:
+                bridge._cancel_input(action["input_id"])
+
+        with patch.object(bridge, "_INPUT_CANCELLED", []), patch.object(bridge.time, "sleep", sleep):
+            result = self.managed_pointer(action, lambda *_: True)
+        self.assertEqual(result["error"], "input_cancelled")
+        self.assertEqual(result["outcome"], "partial_or_unknown")
+        self.assertEqual(self.events, [8, 16])
+
     def test_owned_popup_may_keep_its_owner_foreground_but_must_win_hit_testing(self):
         self.assertTrue(self.click()['ok'])
         self.assertEqual(self.point, (101, 101))

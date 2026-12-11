@@ -74,7 +74,7 @@ import zlib
 # version is lower than the deployed script's, and doctor.ps1 / client_status report it.
 BRIDGE_VERSION = 12
 # Lets the launcher replace older builds of the same wire protocol.
-BRIDGE_BUILD = "managed-fortnite-pointer"
+BRIDGE_BUILD = "managed-fortnite-gameplay-intent"
 
 HOST = "127.0.0.1"
 PORT = int(os.environ.get("CU_BRIDGE_PORT") or 8766)
@@ -1150,8 +1150,38 @@ def _do_screenshot(req):
     raise ValueError("scoped_capture_required")
 
 
+def _gameplay_guard_hash(pixels, width, box):
+    x, y, w, h = box
+    rows = (pixels[(row * width + x) * 4:(row * width + x + w) * 4] for row in range(y, y + h))
+    patch = b"".join(rows)
+    if capture_blank_reason(patch, w, h):
+        raise ValueError("fortnite_gameplay_guard_blank")
+    # Compare the visible RGB values; PrintWindow's alpha can be irrelevant.
+    return hashlib.sha256(patch[0::4] + patch[1::4] + patch[2::4]).hexdigest()
+
+
+def _gameplay_guards(raw, pixels, width, height):
+    if not isinstance(raw, dict) or set(raw) != {"state", "targets"}:
+        raise ValueError("invalid_fortnite_gameplay_guards")
+    targets = raw["targets"]
+    if not isinstance(targets, list) or len(targets) not in (1, 3):
+        raise ValueError("invalid_fortnite_gameplay_guards")
+    boxes = [raw["state"], *targets]
+    for box in boxes:
+        if (not isinstance(box, list) or len(box) != 4 or
+                not all(_integer(value, 0, max(width, height)) for value in box)):
+            raise ValueError("invalid_fortnite_gameplay_guards")
+        x, y, w, h = box
+        if w < 4 or h < 4 or x + w > width or y + h > height:
+            raise ValueError("invalid_fortnite_gameplay_guards")
+    sx, sy, sw, sh = boxes[0]
+    if any(x < sx + sw and sx < x + w and y < sy + sh and sy < y + h for x, y, w, h in targets):
+        raise ValueError("invalid_fortnite_gameplay_guards")
+    return [(box, _gameplay_guard_hash(pixels, width, box)) for box in boxes]
+
+
 def _do_window_screenshot(req):
-    if set(req) - {"cmd", "target", "window", "roi", "shot", "max_edge", "capture_timeout"}:
+    if set(req) - {"cmd", "target", "window", "roi", "shot", "max_edge", "capture_timeout", "gameplay_guards"}:
         raise ValueError("scoped_capture_required")
     target = req.get("target", "uefn")
     if isinstance(target, str) and target in DISABLED_CONSOLE_CAPTURE_TARGETS:
@@ -1192,6 +1222,8 @@ def _do_window_screenshot(req):
     if not isinstance(roi, list) or len(roi) != 4 or not all(_integer(x, 0, 100000) for x in roi) or min(roi[2:]) < 1 or roi[0]+roi[2] > rect[2] or roi[1]+roi[3] > rect[3]:
         raise ValueError("invalid_scoped_roi")
     prior = req.get("shot")
+    if "gameplay_guards" in req and (target != "fortnite" or "roi" not in req or roi == [0, 0, *rect[2:]]):
+        raise ValueError("fortnite_gameplay_requires_selected_crop")
     if "roi" in req and not prior:
         raise ValueError("scoped_roi_requires_shot")
     if prior is not None:
@@ -1205,6 +1237,7 @@ def _do_window_screenshot(req):
         raise ValueError("invalid_capture_pixels")
     if capture_blank_reason(bgra, ow, oh):
         raise ValueError("window_capture_blank")
+    gameplay_guards = _gameplay_guards(req["gameplay_guards"], bgra, ow, oh) if "gameplay_guards" in req else None
     data = encode_png(bgra, ow, oh)
     if len(data) > MAX_CAPTURE_BYTES:
         raise ValueError("capture_output_too_large")
@@ -1215,7 +1248,8 @@ def _do_window_screenshot(req):
     digest = hashlib.sha256(data).hexdigest()
     _SCOPED_SHOTS[sid] = identity
     _SCOPED_SHOT_INPUT[sid] = {"captured_monotonic": captured_monotonic,
-                              "width": ow, "height": oh, "target": target, "roi": roi, "edge": edge, "sha256": digest, "scale": scale}
+                              "width": ow, "height": oh, "target": target, "roi": roi, "edge": edge, "sha256": digest,
+                              "scale": scale, "gameplay_guards": gameplay_guards}
     if target == "xbox":
         # Legacy callers can reuse the shot without reusing a scoped input nonce.
         _XBOX_LEGACY_SHOTS[sid] = _SCOPED_SHOT_INPUT[sid]
@@ -1236,6 +1270,8 @@ def _do_window_screenshot(req):
             "scale": round(scale, 6), "origin": [x, y], "shot": sid, "print_mode": print_mode,
             "dialogs": [] if console_capture else _other_windows(windows, identity),
             "base64": base64.b64encode(data).decode("ascii")}
+    if gameplay_guards is not None:
+        result["gameplay_guards"] = True
     if console_capture:
         result["xbox_input_scoped"] = True
         result["xbox_pointer_scoped"] = True
@@ -1606,7 +1642,80 @@ def _verify_shot_crop(identity, shot, timeout):
         raise ValueError("window_pixels_changed")
 
 
-def _do_window_click(req, *, legacy_xbox=False, managed=False):
+# The live crop is sampled under the seat's dispatch lock. The original selected
+# point also remains time-bounded, so a fresh bitmap cannot authorize an old plan.
+FORTNITE_GAMEPLAY_OBSERVATION_MS = 10000
+
+
+def _refresh_gameplay_crop(identity, shot):
+    captured = shot["captured_monotonic"]
+    _require_input_fresh(captured, FORTNITE_GAMEPLAY_OBSERVATION_MS)
+    remaining = captured + FORTNITE_GAMEPLAY_OBSERVATION_MS / 1000 - time.monotonic()
+    if remaining <= 0:
+        raise ValueError("shot_stale")
+    pixels, width, height, scale, mode = _capture_window_pixels(identity, shot["roi"], shot["edge"], min(3, remaining))
+    if ((scale, width, height) != (shot["scale"], shot["width"], shot["height"])
+            or len(pixels) != width * height * 4 or mode not in PRINT_MODES):
+        raise ValueError("window_capture_geometry_changed")
+    if capture_blank_reason(pixels, width, height):
+        raise ValueError("window_capture_blank")
+    for index, (box, original_hash) in enumerate(shot["gameplay_guards"]):
+        if _gameplay_guard_hash(pixels, width, box) != original_hash:
+            raise ValueError("fortnite_gameplay_state_changed" if index == 0 else "fortnite_gameplay_target_changed")
+    _require_input_fresh(captured, FORTNITE_GAMEPLAY_OBSERVATION_MS)
+
+
+def _do_fortnite_gameplay(req):
+    intent = req.get("intent")
+    common = {"cmd", "intent", "shot", "window"}
+    fields = {"preview_cell": {"x", "y"}, "pan_camera": {"x1", "y1", "x2", "y2", "duration", "input_id"}}
+    if not isinstance(intent, str) or intent not in fields or set(req) != common | fields[intent]:
+        raise ValueError("invalid_fortnite_gameplay_intent")
+    sid = req.get("shot")
+    identity = _SCOPED_SHOTS.get(sid) if isinstance(sid, str) else None
+    shot = _SCOPED_SHOT_INPUT.get(sid) if identity else None
+    if not shot:
+        raise ValueError("shot_stale")
+    if shot["target"] != "fortnite" or not _capture_executable(identity, "fortnite"):
+        raise ValueError("window_target_mismatch")
+    guards = shot.get("gameplay_guards")
+    if not guards:
+        raise ValueError("fortnite_gameplay_requires_guarded_crop")
+    selector = _selector(req.get("window"))
+    if set(selector) != {"hwnd", "pid", "process_started"} or any(identity[key] != value for key, value in selector.items()):
+        raise ValueError("window_identity_changed")
+    for newer_sid in reversed(_SCOPED_SHOTS):
+        if newer_sid == sid:
+            break
+        if _SCOPED_SHOTS[newer_sid] == identity:
+            raise ValueError("shot_stale")
+    _require_input_fresh(shot["captured_monotonic"], FORTNITE_GAMEPLAY_OBSERVATION_MS)
+
+    if intent == "preview_cell":
+        points = [(req["x"], req["y"])]
+    else:
+        start, end = (req["x1"], req["y1"]), (req["x2"], req["y2"])
+        for x, y in (start, end):
+            _check_shot_coordinates(shot, x, y, True)
+        points = [start, tuple((a + b) / 2 for a, b in zip(start, end)), end]
+    if len(guards) != len(points) + 1:
+        raise ValueError("fortnite_gameplay_requires_target_guards")
+    for (x, y), ((gx, gy, gw, gh), _) in zip(points, guards[1:]):
+        _check_shot_coordinates(shot, x, y, True)
+        if not gx <= x < gx + gw or not gy <= y < gy + gh:
+            raise ValueError("fortnite_gameplay_point_outside_guard")
+
+    if intent == "preview_cell":
+        return _do_window_click({"cmd": "window_click", "shot": sid, "window": selector,
+                                 "x": req["x"], "y": req["y"]}, gameplay=True)
+    duration = req["duration"]
+    if type(duration) not in (int, float) or not 0 < duration <= 1 or not _input_id(req["input_id"]):
+        raise ValueError("invalid_camera_drag")
+    drag = {key: req[key] for key in fields["pan_camera"]}
+    return _do_scoped_pointer({**drag, "shot": sid, "button": "right"}, "fortnite", gameplay=True)
+
+
+def _do_window_click(req, *, legacy_xbox=False, managed=False, gameplay=False):
     """Bind cu_click to one recent scoped screenshot. No activation or retry."""
     if not legacy_xbox and set(req) - {"cmd", "shot", "window", "x", "y", "button", "clicks"}:
         raise ValueError("invalid_window_click")
@@ -1659,7 +1768,7 @@ def _do_window_click(req, *, legacy_xbox=False, managed=False):
 
     def require_fresh():
         if target != "xbox":
-            _require_input_fresh(captured, 3000)
+            _require_input_fresh(captured, FORTNITE_GAMEPLAY_OBSERVATION_MS if gameplay else 3000)
 
     def guard():
         _guard_input_window(identity, target, allow_owner_foreground=owned_popup)
@@ -1686,7 +1795,10 @@ def _do_window_click(req, *, legacy_xbox=False, managed=False):
 
     try:
         settle = 0.03
-        if refresh_allowed and not owned_popup and time.monotonic() - captured + settle > 3:
+        if gameplay:
+            _refresh_gameplay_crop(identity, shot)
+            guard()
+        elif refresh_allowed and not owned_popup and time.monotonic() - captured + settle > 3:
             # Refresh before moving so ordinary hover feedback cannot make a
             # stable main-window control appear to have changed.
             captured = time.monotonic()
@@ -1733,7 +1845,7 @@ def _do_xbox_pointer(req, *, legacy_xbox=False):
     return _do_scoped_pointer(req, "xbox", legacy_xbox=legacy_xbox)
 
 
-def _do_scoped_pointer(req, target, *, legacy_xbox=False):
+def _do_scoped_pointer(req, target, *, legacy_xbox=False, gameplay=False):
     """Dispatch a pointer gesture only inside the window and observed crop."""
     if target == "xbox" and not legacy_xbox and set(req) - {
         "cmd", "shot", "input_id", "gesture", "x", "y", "x1", "y1", "x2", "y2", "duration", "amount", "button",
@@ -1847,15 +1959,19 @@ def _do_scoped_pointer(req, target, *, legacy_xbox=False):
 
     if target == "fortnite":
         captured = shot["captured_monotonic"]
-        if time.monotonic() - captured > 3:
+        max_age = FORTNITE_GAMEPLAY_OBSERVATION_MS if gameplay else 3000
+        if gameplay:
+            _refresh_gameplay_crop(identity, shot)
+            check(end)
+        elif time.monotonic() - captured > 3:
             captured = time.monotonic()
             _verify_shot_crop(identity, shot, 3)
             check(end)
-        _require_input_fresh(captured, 3000)
+        _require_input_fresh(captured, max_age)
     move(start)
     check(start)
     if target == "fortnite":
-        _require_input_fresh(captured, 3000)
+        _require_input_fresh(captured, max_age)
     if cursor_pos() != start:
         raise ValueError("input_cursor_moved")
     if _input_mouse_buttons_down():
@@ -2023,13 +2139,14 @@ def _do_quit(req):
 
 _DISPATCH = {
     "window_input": _do_window_input,
+    "fortnite_gameplay": _do_fortnite_gameplay,
     "window_click": _do_window_click,
     "xbox_pointer": _do_xbox_pointer,
     "ping": _do_ping, "screenshot": _do_screenshot, "window_screenshot": _do_window_screenshot, "click": _do_click, "move": _do_move, "drag": _do_drag,
     "scroll": _do_scroll, "type": _do_type, "key": _do_key, "hotkey": _do_hotkey, "position": _do_position,
     "quit": _do_quit,
 }
-_CU_INPUT_COMMANDS = {"window_input", "window_click", "xbox_pointer", "click", "move", "drag",
+_CU_INPUT_COMMANDS = {"fortnite_gameplay", "window_input", "window_click", "xbox_pointer", "click", "move", "drag",
                       "scroll", "type", "key", "hotkey"}
 _NEEDS_DESKTOP = _CU_INPUT_COMMANDS | {"screenshot", "window_screenshot", "position"}
 _LOCK = threading.Lock()  # one mouse, one keyboard: never interleave two requests
@@ -2133,6 +2250,8 @@ def _run_one(req, *, seat_required=False, admit_operator_seat=None, operator_sea
         cmd = req.get("action_cmd")
         if not isinstance(cmd, str) or cmd not in _CU_INPUT_COMMANDS:
             return {"ok": False, "error": "operator_seat_action_invalid"}
+    if cmd == "fortnite_gameplay" and not managed_dispatch:
+        return {"ok": False, "error": "fortnite_gameplay_requires_operator_seat"}
     fn = _DISPATCH.get(cmd)
     if fn is None:
         return {"ok": False, "error": "unknown cmd: %r (have: %s)" % (cmd, ", ".join(sorted(_DISPATCH)))}

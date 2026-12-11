@@ -10,7 +10,7 @@ import { isLoopbackEpicHost } from './epic-mcp-client.js';
 import { DEFAULT_HOSTED_MCP_URL } from './hosted-mcp-client.js';
 import { PlaytestHostedClient } from './playtest-hosted.js';
 
-const INPUT_COMMANDS = new Set(['window_input', 'window_click', 'xbox_pointer', 'click', 'move',
+const INPUT_COMMANDS = new Set(['fortnite_gameplay', 'window_input', 'window_click', 'xbox_pointer', 'click', 'move',
   'drag', 'scroll', 'type', 'key', 'hotkey']);
 const MAX_BRIDGE_LINE_BYTES = 64 * 1024;
 const RECEIPT_MAX_LENGTH = 256;

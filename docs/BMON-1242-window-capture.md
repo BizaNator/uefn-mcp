@@ -196,3 +196,33 @@ bridge so both processes can read the local registration. An already-running
 v11 bridge reports the managed dispatch command as unsupported until the client
 update and normal editor restart replace it. Neither the receipt nor the
 machine capability is written to disk.
+
+### A deliberate Fortnite preview or camera pan
+
+Use these intents only with the active managed operator seat and a current,
+unobstructed Fortnite game view. Start with `cu_screenshot` targeting
+`fortnite`, then take a window-local crop from that shot. Find stable, visible
+features within the crop for both the intended board area and the current
+turn or mode. Retake the same crop and pass `gameplayGuards`. Its `state`
+box and `targets` boxes use `[x, y, width, height]` in the rendered crop's
+pixels. Keep the state box separate from all target boxes. Choose features
+with visible detail. Blank or flat patches cannot establish a target.
+
+- For one preview click, select one target box around the chosen point. Use
+  `cu_click` with `gameplayIntent: "preview_cell"`, the new shot, the exact
+  `hwnd`, `pid`, and `process_started`, and the point inside the box. Verify
+  the current turn and armed piece and that no preview is pending. Never
+  repeat the click to confirm placement or spend resources.
+- For one camera pan, disarm first and close trays and menus. Select three
+  target boxes around the start, midpoint, and end of a short path inside
+  the visible board. Use `cu_drag` with `gameplayIntent: "pan_camera"`, the
+  new shot and exact window, both crop-relative endpoints, `button: "right"`,
+  and a duration of one second or less.
+
+The guarded observation expires after ten seconds and can be used once. The
+bridge checks the exact state and target patches again after seat admission
+under the local input lock. Ambient pixels outside those patches may change.
+A changed or obscured feature calls for a new operator observation and
+selection. The bridge cannot infer game state that the selected patches do
+not show. Confirm the preview or camera result in the game trace and visible
+view after input. Ordinary clicks and drags keep their existing checks.

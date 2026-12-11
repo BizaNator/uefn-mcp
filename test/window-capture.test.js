@@ -289,3 +289,35 @@ test('a scoped Fortnite drag forwards the original shot and a cancellable input 
   assert.equal(request.shot,shot);
   assert.match(request.input_id,/^[a-f0-9-]{36}$/);
 });
+
+
+test('Fortnite gameplay intents require exact pins and never fall through to legacy input', async () => {
+  seen=[];
+  const exact = {hwnd:'101',pid:42,process_started:'123'};
+  const click={shot:'w-test',window:exact,x:2,y:3,gameplayIntent:'preview_cell'};
+  const drag={shot:'w-test',window:exact,x1:2,y1:3,x2:4,y2:5,button:'right',gameplayIntent:'pan_camera'};
+  assert.equal((await cu.cuClick({...click,clicks:2})).isError,true);
+  assert.equal((await cu.cuClick({...click,window:undefined})).isError,true);
+  assert.equal((await cu.cuDrag({...drag,button:'left'})).isError,true);
+  assert.deepEqual(seen,[]);
+  reply=()=>({ok:false,error:'unknown cmd'});
+  await cu.cuClick(click);
+  await cu.cuDrag(drag);
+  assert.deepEqual(seen.map(r=>r.cmd),['fortnite_gameplay','fortnite_gameplay']);
+  assert.deepEqual(seen.map(r=>[r.intent,r.window]),[['preview_cell',exact],['pan_camera',exact]]);
+  assert.match(seen[1].input_id,/^[a-f0-9-]{36}$/);
+});
+
+test('guarded Fortnite crop requires an explicit bridge acknowledgment', async () => {
+  const window = {...identity, rect:[-100,50,800,600], executable:'FortniteClient-Win64-Shipping.exe'};
+  const gameplayGuards={state:[30,20,10,10],targets:[[70,80,10,10]]};
+  seen=[];
+  reply=()=>({...good(),target:'fortnite',window});
+  const options={target:'fortnite',shot:'w-prior',roi:[0,0,560,280],gameplayGuards};
+  assert.equal((await cu.cuScreenshot(options)).isError,true);
+  assert.deepEqual(seen[0].gameplay_guards,gameplayGuards);
+  reply=()=>({...good(),target:'fortnite',window,gameplay_guards:true});
+  const guarded=await cu.cuScreenshot(options);
+  assert.equal(guarded.isError,false);
+  assert.equal(JSON.parse(guarded.content[0].text).gameplay_guards,true);
+});

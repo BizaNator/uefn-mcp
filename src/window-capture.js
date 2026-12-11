@@ -100,7 +100,7 @@ function dialogsOf(list, window) {
   });
 }
 
-export async function captureWindow({ target = 'uefn', window, roi, shot, region, monitor, maxEdge = DEFAULT_MAX_EDGE,
+export async function captureWindow({ target = 'uefn', window, roi, shot, gameplayGuards, region, monitor, maxEdge = DEFAULT_MAX_EDGE,
   format = 'png', quality = DEFAULT_JPEG_QUALITY, captureTimeout, timeoutMs = 30000 } = {}) {
   if (!WINDOW_CAPTURE_TARGETS.includes(target) || region !== undefined || monitor !== undefined) fail('scoped_capture_required');
   const consoleCapture = Object.hasOwn(CONSOLE_IMAGES, target);
@@ -116,12 +116,17 @@ export async function captureWindow({ target = 'uefn', window, roi, shot, region
   if (roi !== undefined) req.roi = roi;
   if (shot !== undefined) req.shot = shot;
   if (captureTimeout !== undefined) req.capture_timeout = captureTimeout;
+  if (gameplayGuards !== undefined) {
+    if (target !== 'fortnite' || !roi || !shot) fail('fortnite_gameplay_requires_selected_crop');
+    req.gameplay_guards = gameplayGuards;
+  }
   // The bridge's own capture child must time out before this socket does.
   const out = await callBridge(req, { timeoutMs: Math.max(timeoutMs, Math.ceil((captureTimeout ?? 0) * 1000) + 2000) });
   if (!out || out.ok !== true) {
     const code = typeof out?.error === 'string' && /^[a-z_]{1,64}$/.test(out.error) ? out.error : 'scoped_capture_unavailable';
     fail(code);
   }
+  if (gameplayGuards !== undefined && out.gameplay_guards !== true) fail('fortnite_gameplay_guards_unverified');
   const w = out.window;
   const imageMatches = consoleCapture ? isXboxCaptureIdentity(w) : w?.executable === CAPTURE_EXECUTABLES[target];
   if (out.capture_version !== 1 || out.target !== target || out.backend !== 'printwindow'
@@ -175,6 +180,7 @@ export async function captureWindow({ target = 'uefn', window, roi, shot, region
     out: { ok: true, capture_version: 1, target,
     window: { hwnd:w.hwnd, pid:w.pid, process_started:w.process_started, executable:w.executable, rect:w.rect, owner_chain:w.owner_chain, ...consoleIdentity },
     title, title_unique: titleUnique,
+    ...(gameplayGuards !== undefined ? { gameplay_guards: true } : {}),
     roi:out.roi, backend:out.backend, print_mode:out.print_mode, captured_at:out.captured_at, format,
     sha256: format === 'png' ? out.sha256 : createHash('sha256').update(image).digest('hex'), png_sha256: out.sha256,
     width:out.width, height:out.height, bytes:image.length, scale:out.scale, origin:out.origin, shot:out.shot, dialogs } };
