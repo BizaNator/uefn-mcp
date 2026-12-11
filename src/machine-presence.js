@@ -179,10 +179,10 @@ export async function startMachinePresence(deps = {}) {
     const tickGeneration = ++generation;
     const scheduleStill = input => {
       void uploadStill({ ...input, current: () => !stopped && generation === tickGeneration && privacy.allowed('stills') })
-        .then(({ state }) => {
+        .then(({ state, reason }) => {
           if (!['busy', 'waiting_retry'].includes(state) && state !== stillState) {
             stillState = state;
-            if (state === 'capture_failed' || state === 'upload_failed') log(`stills=${state}`);
+            log(`stills=${state}${reason ? ` reason=${reason}` : ''}`);
           }
         }).catch(() => log('stills=error'));
     };
@@ -195,7 +195,7 @@ export async function startMachinePresence(deps = {}) {
       .finally(() => { busy = false; });
     if (result.relay) lastRelay = result.relay;
     tray?.status(result.state==='ok' && result.checkin?.error ? 'trouble' : result.state, result.checkin?.checked_in);
-    const line = `${result.state}${result.relay?.state ? ` relay=${result.relay.state}` : ''}${result.checkin?.error ? ` checkin_error=${result.checkin.error}` : result.checkin?.checked_in != null ? ` studios=${result.checkin.checked_in}` : ''}`;
+    const line = `${result.state}${result.relay?.state ? ` relay=${result.relay.state}${result.relay.error ? `(${String(result.relay.error).slice(0, 120)})` : ''}` : ''}${result.checkin?.error ? ` checkin_error=${result.checkin.error}` : result.checkin?.checked_in != null ? ` studios=${result.checkin.checked_in}` : ''}`;
     if (line !== last) { log(line); last = line; }
     return result;
   };
