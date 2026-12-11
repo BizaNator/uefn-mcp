@@ -8,6 +8,7 @@
 // person is using this desktop, and a normal close never answers a save prompt), runs
 // p4 sync in the island folder, and reports each step, then done or failed. One command
 // at a time. A report carries no path or user name.
+import { isLoreIsland, runLore } from './lore-cli.js';
 import { readdirSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
@@ -87,7 +88,7 @@ export async function projectFileFor(projectId, deps = {}) {
  * uefnRunning, progress(step) called as each step starts. The editor closes normally:
  * an unsaved-work prompt makes the close fail and is never answered here.
  */
-export async function runMachineCommand({ command, projectFile }, deps) {
+export async function runMachineCommand({ command, projectFile, projectId }, deps) {
   if (!MACHINE_COMMANDS.includes(command)) return { ok: false, note: 'Unknown command.' };
   const progress = deps.progress || (() => {});
   const open = await deps.uefnRunning();
@@ -95,6 +96,7 @@ export async function runMachineCommand({ command, projectFile }, deps) {
   if (command === 'close' && !open) return { ok: false, note: 'UEFN is not open on this PC.' };
   if (!projectFile && command !== 'sync') return { ok: false, note: 'That project is not on this PC.' };
   const steps = [];
+  let syncBackend;
   if (open && command !== 'open') {
     await progress('closing');
     const closed = await deps.launch({ projectPath: projectFile, action: 'close' });
@@ -104,33 +106,49 @@ export async function runMachineCommand({ command, projectFile }, deps) {
   }
   if (command === 'sync' || command === 'sync_reopen') {
     if (!projectFile) return { ok: false, steps, note: 'No island folder on this PC to sync.' };
-    // Sync only the island folder, and only once Perforce maps it and the editor is really closed.
-    const scope = `${dirname(projectFile)}${projectFile.includes('\\') ? '\\' : '/'}...`;
+    const folder = dirname(projectFile);
+    // Sync only the island folder, and only once its revision control knows it and the editor is really closed.
+    // Perforce first (a Perforce workspace keeps working as before); a Lore island (.urc) syncs with lore.exe.
+    const scope = `${folder}${projectFile.includes('\\') ? '\\' : '/'}...`;
     let mapped;
-    try { mapped = await deps.p4('where', { cwd: dirname(projectFile), paths: [scope] }); } catch (error) { mapped = { ok: false, error: error?.message }; }
-    if (!mapped?.ok || !String(mapped.stdout || '').trim() || /not in client view|not under client/i.test(`${mapped.stdout} ${mapped.stderr}`)) {
-      return { ok: false, steps, note: 'This island folder is not in the Perforce workspace, so nothing was synced.' };
+    try { mapped = await deps.p4('where', { cwd: folder, paths: [scope] }); } catch (error) { mapped = { ok: false, error: error?.message }; }
+    const inP4 = mapped?.ok && String(mapped.stdout || '').trim() && !/not in client view|not under client/i.test(`${mapped.stdout} ${mapped.stderr}`);
+    const mapResult = [mapped?.error, mapped?.stderr, mapped?.stdout].filter(Boolean).join(' ');
+    const noPerforceMapping = /not in client view|not under client|no such file\(s\)|\bENOENT\b/i.test(mapResult)
+      || (mapped?.ok && !String(mapped.stdout || '').trim());
+    if (!inP4 && !noPerforceMapping) {
+      return { ok: false, steps, note: 'Could not check the Perforce mapping, so nothing was synced.' };
+    }
+    const inLore = !inP4 && deps.perforceOnly !== true && (deps.isLoreIsland || isLoreIsland)(folder);
+    if (inLore && !projectId) return { ok: false, steps, note: 'Select a registered project to sync with Lore.' };
+    if (!inP4 && !inLore) {
+      return { ok: false, steps, note: deps.perforceOnly === true
+        ? 'This island folder is not in the Perforce workspace, so nothing was synced.'
+        : 'This island folder is not in Perforce or Lore, so nothing was synced.' };
     }
     if (await deps.uefnRunning()) return { ok: false, steps, note: 'UEFN is still open, so nothing was synced.' };
-    await progress('syncing');
-    const beat = setInterval(() => { void progress('syncing'); }, PROGRESS_EVERY_MS);
+    syncBackend = inP4 ? 'perforce' : 'lore';
+    await progress('syncing', syncBackend);
+    const beat = setInterval(() => { void progress('syncing', syncBackend); }, PROGRESS_EVERY_MS);
     let synced;
     try {
-      synced = await deps.p4('sync', { cwd: dirname(projectFile), paths: [scope], timeoutMs: P4_SYNC_TIMEOUT_MS });
+      synced = inP4
+        ? await deps.p4('sync', { cwd: folder, paths: [scope], timeoutMs: P4_SYNC_TIMEOUT_MS })
+        : await (deps.lore || runLore)(['sync'], { cwd: folder, timeoutMs: P4_SYNC_TIMEOUT_MS, beforeSync: async () => !await deps.uefnRunning() });
     } catch (error) {
       synced = { ok: false, error: error?.message };
     } finally {
       clearInterval(beat);
     }
-    if (!synced?.ok) return { ok: false, steps, note: shortReason(synced?.error || synced?.stderr, 'p4 sync did not finish.') };
+    if (!synced?.ok) return { ok: false, steps, note: shortReason(synced?.error || synced?.stderr, inP4 ? 'p4 sync did not finish.' : 'Lore sync did not finish.') };
     steps.push('synced');
-    if (command === 'sync') return { ok: true, steps };
+    if (command === 'sync') return { ok: true, steps, ...(syncBackend === 'lore' ? { syncBackend } : {}) };
   }
-  await progress('opening');
+  await progress('opening', syncBackend);
   const opened = await deps.launch({ projectPath: projectFile, action: 'launch' });
   if (!opened?.ok) return { ok: false, steps, note: shortReason(opened?.error, 'The editor did not start.') };
   steps.push('opened');
-  return { ok: true, steps };
+  return { ok: true, steps, ...(syncBackend === 'lore' ? { syncBackend } : {}) };
 }
 
 let running;
@@ -147,6 +165,14 @@ const knownNotes = new Set([
   'No island folder on this PC to sync.',
   'UEFN did not close. It may be asking to save work.',
   'This island folder is not in the Perforce workspace, so nothing was synced.',
+  'This island folder is not in Perforce or Lore, so nothing was synced.',
+  'Lore sync did not finish.',
+  'Lore sync timed out.',
+  'Select a registered project to sync with Lore.',
+  'Could not verify Lore workspace status, so nothing was synced.',
+  'Lore has local changes or diverged revisions. Nothing was synced.',
+  'The installed Lore CLI was not found.',
+  'Could not check the Perforce mapping, so nothing was synced.',
   'UEFN is still open, so nothing was synced.',
   'p4 sync did not finish.',
   'The editor did not start.',
@@ -227,10 +253,12 @@ function takeCommand(asked, deps, receipts, key, scope) {
     try {
       const projectFile = await projectFileFor(project_id, deps);
       const p4 = deps.p4 || (async (cmd, opts) => (await import('./p4.js')).runP4(cmd, opts));
-      const result = await runMachineCommand({ command, projectFile }, {
-        ...deps, p4, progress: step => reportCommand(deps, asked.org_id, command_id, { outcome: 'working', step }),
+      const result = await runMachineCommand({ command, projectFile, projectId: project_id }, {
+        ...deps, p4, progress: (step, backend) => reportCommand(deps, asked.org_id, command_id, {
+          outcome: 'working', step, ...(backend === 'lore' ? { note: 'Syncing with Lore.' } : {}),
+        }),
       });
-      if (result.ok) terminal = { outcome: 'done' };
+      if (result.ok) terminal = { outcome: 'done', ...(result.syncBackend === 'lore' ? { note: 'Synced with Lore.' } : {}) };
       else if (knownNotes.has(result.note)) terminal = { outcome: 'failed', note: result.note };
     } catch { /* Retain the ambiguous outcome without retrying the editor action. */ }
     try { receipts.save(key, fingerprint, terminal, delivery); } catch { /* The started marker still fences a restart. */ }
