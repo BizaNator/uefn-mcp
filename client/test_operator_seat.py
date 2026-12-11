@@ -1,9 +1,12 @@
 """Seat checks at the desktop dispatch lock, using inert actions and receipts."""
 
+import ast
 import hashlib
 import json
+import os
 import threading
 import unittest
+from pathlib import Path
 from unittest.mock import Mock, patch
 
 import uefn_cu_bridge as bridge
@@ -120,3 +123,35 @@ class OperatorSeatTest(unittest.TestCase):
             })
             self.assertEqual(bridge._run_one(dict(payload, action_cmd="click"), **scope)["error"],
                              "operator_seat_action_invalid")
+
+
+class OperatorSeatBridgeUpgradeTest(unittest.TestCase):
+    def test_normal_editor_start_replaces_v11_with_shipped_v12(self):
+        client_dir = Path(__file__).resolve().parent
+        startup = client_dir / "init_unreal.py"
+        functions = {"_script_bridge_version", "_launch_cu_bridge"}
+        parsed = ast.parse(startup.read_text(encoding="utf-8"))
+        startup_functions = ast.Module(
+            body=[node for node in parsed.body if isinstance(node, ast.FunctionDef) and node.name in functions],
+            type_ignores=[],
+        )
+        bridge_path = str(client_dir / "uefn_cu_bridge.py")
+        running = {"pong": True, "version": 11}
+        retire = Mock(return_value=True)
+        config = {
+            "_bridge": bridge_path, "_bridge_origin": "test fixture",
+            "_session": 1, "_BRIDGE_PORT": 8766,
+            "_bridge_ping": lambda: running, "_retire_bridge": retire,
+            "_find_pythonw": lambda: "fixture-pythonw", "os": os,
+            "print": Mock(),
+        }
+        exec(compile(startup_functions, str(startup), "exec"), config)
+        self.assertEqual(config["_script_bridge_version"](bridge_path), 12)
+        with patch("subprocess.Popen") as launch:
+            config["_launch_cu_bridge"]()
+            retire.assert_called_once_with()
+            self.assertEqual(launch.call_args.args[0], ["fixture-pythonw", bridge_path])
+            running["version"] = 12
+            config["_launch_cu_bridge"]()
+            self.assertEqual(retire.call_count, 1)
+            self.assertEqual(launch.call_count, 1)
