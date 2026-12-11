@@ -379,6 +379,8 @@ if _WIN:
 
     # Capture identities never inspect command lines, accounts, or window titles.
     EnumWindows = _proto(user32, "EnumWindows", wt.BOOL, ctypes.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM), wt.LPARAM)
+    EnumChildWindows = _proto(user32, "EnumChildWindows", wt.BOOL, ctypes.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM), wt.LPARAM)
+    GetSystemDirectoryW = _proto(kernel32, "GetSystemDirectoryW", wt.UINT, wt.LPWSTR, wt.UINT)
     IsWindow = _proto(user32, "IsWindow", wt.BOOL, wt.HWND)
     IsWindowVisible = _proto(user32, "IsWindowVisible", wt.BOOL, wt.HWND)
     IsIconic = _proto(user32, "IsIconic", wt.BOOL, wt.HWND)
@@ -431,11 +433,64 @@ if _WIN:
             raise ValueError("window_identity_unavailable")
         details = {"window_class": window_class, "cloaked": bool(cloak.value)}
         if executable in CONSOLE_CAPTURE_TARGETS["xbox"]:
-            family = ctypes.create_unicode_buffer(256)
-            length = wt.UINT(len(family))
-            if GetPackageFamilyName(handle, ctypes.byref(length), family) == 0:
-                details["package_family"] = family.value
+            details["package_family"] = _package_family(handle)
         return details
+
+    def _package_family(handle):
+        family = ctypes.create_unicode_buffer(256)
+        length = wt.UINT(len(family))
+        if GetPackageFamilyName(handle, ctypes.byref(length), family) == 0:
+            return family.value
+        return None
+
+    def _process_identity(handle):
+        path = ctypes.create_unicode_buffer(32768)
+        size = wt.DWORD(len(path))
+        creation, exit_time, kernel, user = wt.FILETIME(), wt.FILETIME(), wt.FILETIME(), wt.FILETIME()
+        if not QueryFullProcessImageNameW(handle, 0, path, ctypes.byref(size)) or not GetProcessTimes(
+                handle, ctypes.byref(creation), ctypes.byref(exit_time), ctypes.byref(kernel), ctypes.byref(user)):
+            raise ValueError("window_identity_unavailable")
+        return path.value, str((creation.dwHighDateTime << 32) | creation.dwLowDateTime)
+
+    def _xbox_frame_child(hwnd, frame_pid, host_path):
+        system_dir = ctypes.create_unicode_buffer(32768)
+        length = GetSystemDirectoryW(system_dir, len(system_dir))
+        if not 0 < length < len(system_dir) or ntpath.normcase(host_path) != ntpath.normcase(
+                ntpath.join(system_dir.value, FRAME_HOST_IMAGE)):
+            raise ValueError("window_target_mismatch")
+
+        # A shell frame's caption is shared. Bind its visible app content to the
+        # installed package, and refuse a second visible hosted app window.
+        children = []
+        def callback(child, _):
+            if (IsWindowVisible(child) and int(GetAncestor(child, 2) or 0) == hwnd
+                    and _window_class(child).casefold() == "windows.ui.core.corewindow"):
+                child_pid = wt.DWORD()
+                if GetWindowThreadProcessId(child, ctypes.byref(child_pid)) and child_pid.value != frame_pid:
+                    children.append((int(child), child_pid.value))
+            return len(children) < 2
+
+        cb = ctypes.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)(callback)
+        EnumChildWindows(hwnd, cb, 0)  # return value is unused by Win32
+        if len(children) != 1:
+            raise ValueError("window_target_mismatch")
+        child, pid = children[0]
+        child_session = wt.DWORD()
+        if not ProcessIdToSessionId(pid, ctypes.byref(child_session)) or child_session.value != session_id():
+            raise ValueError("window_target_mismatch")
+        handle = OpenProcess(0x1000, False, pid)
+        if not handle:
+            raise ValueError("window_target_mismatch")
+        try:
+            path, started = _process_identity(handle)
+            image = CONSOLE_IMAGES.get(ntpath.basename(path).casefold())
+            family = _package_family(handle)
+            if image not in CONSOLE_CAPTURE_TARGETS["xbox"] or (family or "").casefold() != XBOX_PACKAGE_FAMILY:
+                raise ValueError("window_target_mismatch")
+        finally:
+            CloseHandle(handle)
+        return {"hwnd": str(child), "pid": pid, "process_started": started,
+                "executable": image, "package_family": family}
 
     def _capture_window_identity(hwnd):
         try:
@@ -455,15 +510,15 @@ if _WIN:
         if not handle:
             raise ValueError("window_identity_unavailable")
         try:
-            path = ctypes.create_unicode_buffer(32768)
-            size = wt.DWORD(len(path))
-            creation, exit_time, kernel, user = wt.FILETIME(), wt.FILETIME(), wt.FILETIME(), wt.FILETIME()
-            if not QueryFullProcessImageNameW(handle, 0, path, ctypes.byref(size)) or not GetProcessTimes(handle, ctypes.byref(creation), ctypes.byref(exit_time), ctypes.byref(kernel), ctypes.byref(user)):
-                raise ValueError("window_identity_unavailable")
-            started = str((creation.dwHighDateTime << 32) | creation.dwLowDateTime)
-            executable = ntpath.basename(path.value)
+            path, started = _process_identity(handle)
+            executable = ntpath.basename(path)
             canonical = CONSOLE_IMAGES.get(executable.casefold())
             details = _console_window_details(hwnd, pid.value, handle, canonical) if canonical else {}
+            if executable.casefold() == FRAME_HOST_IMAGE.casefold():
+                details = _console_window_details(hwnd, pid.value, handle, FRAME_HOST_IMAGE)
+                if details["window_class"].casefold() != FRAME_HOST_CLASS:
+                    raise ValueError("window_target_mismatch")
+                details["hosted_app"] = _xbox_frame_child(hwnd, pid.value, path)
         finally:
             CloseHandle(handle)
         owners, owner = [], int(GetWindow(hwnd, 4) or 0)  # GW_OWNER
@@ -757,7 +812,9 @@ DISABLED_CONSOLE_CAPTURE_TARGETS = frozenset({"ps_remote_play", "chiaki"})
 SCREENSHOT_TARGETS = {**{target: (image,) for target, image in CAPTURE_TARGETS.items()}, **CONSOLE_CAPTURE_TARGETS}
 CONSOLE_IMAGES = {image.casefold(): image for images in CONSOLE_CAPTURE_TARGETS.values() for image in images}
 XBOX_PACKAGE_FAMILY = "microsoft.gamingapp_8wekyb3d8bbwe"
-CONSOLE_EXCLUDED_CLASSES = frozenset(name.casefold() for name in SHELL_WINDOW_CLASSES | {"ApplicationFrameWindow"})
+FRAME_HOST_IMAGE = "ApplicationFrameHost.exe"
+FRAME_HOST_CLASS = "applicationframewindow"
+CONSOLE_EXCLUDED_CLASSES = frozenset(name.casefold() for name in SHELL_WINDOW_CLASSES)
 MAIN_WINDOW_TITLE = "Unreal Editor for Fortnite"
 PW_RENDERFULLCONTENT = 0x2
 PRINT_MODES = ("full_content", "legacy")
@@ -814,6 +871,16 @@ def _capture_executable(identity, target):
     """Return the canonical image name only for a matching capture identity."""
     executable = identity.get("executable")
     if not isinstance(executable, str):
+        return None
+    window_class = identity.get("window_class")
+    if target == "xbox" and isinstance(window_class, str) and window_class.casefold() == FRAME_HOST_CLASS:
+        app = identity.get("hosted_app")
+        if (executable.casefold() == FRAME_HOST_IMAGE.casefold() and identity.get("cloaked") is False
+                and identity.get("owner_chain") == [] and isinstance(app, dict)
+                and app.get("hwnd") != identity.get("hwnd") and app.get("pid") != identity.get("pid")
+                and app.get("executable") in CONSOLE_CAPTURE_TARGETS["xbox"]
+                and str(app.get("package_family", "")).casefold() == XBOX_PACKAGE_FAMILY):
+            return FRAME_HOST_IMAGE
         return None
     for image in SCREENSHOT_TARGETS.get(target, ()):
         if image.casefold() == executable.casefold():

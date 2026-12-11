@@ -117,11 +117,13 @@ recapture and refuse every `window_input` action with `console_capture_only`.
 Console controller support requires the separate reviewed BMON-1311 and
 BMON-1313 contracts.
 
-Rinellasky's Dragoncrew used the windowed Windows Xbox app and controller in
-production through a shared `ApplicationFrameWindow`. This bridge requires an
-eligible native Xbox app window and refuses that shared frame. The new bridge
-path is verified with synthetic windows and controller doubles. A native check
-of this path requires source review and a named custody handoff.
+Dragoncrew witnessed window-only Xbox Remote Play capture through an
+`ApplicationFrameWindow`. The bridge accepts that class only for the Windows
+system Application Frame Host with one distinct visible app content window
+owned by an approved Xbox executable and Gaming App package. The host and
+child identities are rechecked after capture. A matching title, a generic
+frame, another package or ambiguous child ownership is insufficient. The
+frame remains capture-only, like the directly owned Xbox app window.
 
 References: [Windows window cloaking](https://learn.microsoft.com/en-us/windows/win32/api/dwmapi/ne-dwmapi-dwmwindowattribute),
 [installed package identity](https://learn.microsoft.com/en-us/windows/win32/api/appmodel/nf-appmodel-getpackagefamilyname),

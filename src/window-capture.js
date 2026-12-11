@@ -31,9 +31,22 @@ const CONSOLE_IMAGES = {
   xbox: ['XboxPcApp.exe', 'XboxPcAppCE.exe'],
 };
 export const WINDOW_CAPTURE_TARGETS = Object.freeze([...CAPTURE_TARGET_NAMES, ...Object.keys(CONSOLE_IMAGES)]);
-const CONSOLE_EXCLUDED_CLASSES = new Set(['applicationframewindow', 'progman', 'workerw', 'shell_traywnd', 'shell_secondarytraywnd']);
+const CONSOLE_EXCLUDED_CLASSES = new Set(['progman', 'workerw', 'shell_traywnd', 'shell_secondarytraywnd']);
 const integer = (n, lo, hi) => Number.isSafeInteger(n) && n >= lo && n <= hi;
 const decimal = s => typeof s === 'string' && /^[1-9][0-9]{0,19}$/.test(s);
+export function isXboxCaptureIdentity(w) {
+  if (!w || w.cloaked !== false || !Array.isArray(w.owner_chain) || w.owner_chain.length !== 0
+    || typeof w.window_class !== 'string' || !w.window_class || w.window_class.length > 254
+    || CONSOLE_EXCLUDED_CLASSES.has(w.window_class.toLowerCase())) return false;
+  const xboxPackage = app => CONSOLE_IMAGES.xbox.includes(app?.executable)
+    && typeof app.package_family === 'string'
+    && app.package_family.toLowerCase() === 'microsoft.gamingapp_8wekyb3d8bbwe';
+  if (w.window_class.toLowerCase() !== 'applicationframewindow') return xboxPackage(w);
+  const app = w.hosted_app;
+  return w.executable === 'ApplicationFrameHost.exe' && xboxPackage(app)
+    && decimal(app.hwnd) && app.hwnd !== w.hwnd && integer(app.pid, 1, 0xffffffff) && app.pid !== w.pid
+    && decimal(app.process_started);
+}
 const vector = (a, n) => Array.isArray(a) && a.length === n && a.every(v => integer(v, -100000, 100000));
 const fail = code => { throw new Error(code); };
 // Match Python's existing scaled_size (ties to even), including thin ROIs.
@@ -102,7 +115,7 @@ export async function captureWindow({ target = 'uefn', window, roi, shot, region
     fail(code);
   }
   const w = out.window;
-  const imageMatches = consoleCapture ? CONSOLE_IMAGES[target].includes(w?.executable) : w?.executable === CAPTURE_EXECUTABLES[target];
+  const imageMatches = consoleCapture ? isXboxCaptureIdentity(w) : w?.executable === CAPTURE_EXECUTABLES[target];
   if (out.capture_version !== 1 || out.target !== target || out.backend !== 'printwindow'
     || !w || !imageMatches || !decimal(w.hwnd) || !integer(w.pid, 1, 0xffffffff) || !decimal(w.process_started)
     || !vector(w.rect, 4) || w.rect[2] < 1 || w.rect[3] < 1 || w.rect[2] * w.rect[3] > 16777216
@@ -114,10 +127,7 @@ export async function captureWindow({ target = 'uefn', window, roi, shot, region
     || !['full_content', 'legacy'].includes(out.print_mode)
     || typeof out.shot !== 'string' || !/^w[a-zA-Z0-9-]{1,80}$/.test(out.shot)
     || typeof out.captured_at !== 'string' || !Number.isFinite(Date.parse(out.captured_at))) fail('unverified_window_capture');
-  if (consoleCapture && (out.capture_only !== true || w.cloaked !== false || w.owner_chain.length !== 0 || typeof w.window_class !== 'string'
-    || w.window_class.length < 1 || w.window_class.length > 254 || CONSOLE_EXCLUDED_CLASSES.has(w.window_class.toLowerCase())
-    || (target === 'xbox' && (typeof w.package_family !== 'string'
-      || w.package_family.toLowerCase() !== 'microsoft.gamingapp_8wekyb3d8bbwe')))) fail('unverified_window_capture');
+  if (consoleCapture && out.capture_only !== true) fail('unverified_window_capture');
   if (wanted && Object.keys(wanted).some(k => w[k] !== wanted[k])) fail('window_identity_changed');
   const dialogs = dialogsOf(out.dialogs);
   if (consoleCapture && dialogs.length) fail('unverified_window_capture');
@@ -148,7 +158,12 @@ export async function captureWindow({ target = 'uefn', window, roi, shot, region
   const title = typeof out.title === 'string' && out.title.length <= 256 ? out.title : null;
   const titleUnique = title !== null && out.title_unique === true;
   const consoleIdentity = consoleCapture ? { window_class: w.window_class, cloaked: false } : {};
-  if (target === 'xbox') consoleIdentity.package_family = w.package_family;
+  if (target === 'xbox') {
+    if (w.executable === 'ApplicationFrameHost.exe') {
+      const { hwnd, pid, process_started, executable, package_family } = w.hosted_app;
+      consoleIdentity.hosted_app = { hwnd, pid, process_started, executable, package_family };
+    } else consoleIdentity.package_family = w.package_family;
+  }
   return { png, image, mimeType, out: { ok: true, capture_version: 1, target,
     ...(consoleCapture ? { capture_only: true } : {}),
     window: { hwnd:w.hwnd, pid:w.pid, process_started:w.process_started, executable:w.executable, rect:w.rect, owner_chain:w.owner_chain, ...consoleIdentity },

@@ -167,3 +167,17 @@ test('the window title and its uniqueness pass through for a title-bound recorde
  m=await meta({...good(),title:'x'.repeat(300),title_unique:true});assert.equal(m.title,null);assert.equal(m.title_unique,false);
  m=await meta({...good(),title:null,title_unique:true});assert.equal(m.title_unique,false);
 });
+
+test('Xbox frame host has a distinct packaged child and remains capture-only', async () => {
+ const hostedApp = {hwnd:'201',pid:49,process_started:'321',executable:'XboxPcApp.exe',package_family:'Microsoft.GamingApp_8wekyb3d8bbwe'};
+ const frame = {...identity, executable:'ApplicationFrameHost.exe',window_class:'ApplicationFrameWindow',cloaked:false,hosted_app:hostedApp};
+ reply=()=>({...good(), target:'xbox', capture_only:true,window:frame});
+ let result=await cu.cuScreenshot({target:'xbox'});
+ assert.equal(result.isError,false);
+ assert.deepEqual(JSON.parse(result.content[0].text).window.hosted_app,hostedApp);
+ for (const window of [{...frame,hosted_app:undefined},{...frame,hosted_app:{...hostedApp,pid:42}},{...frame,hosted_app:{...hostedApp,package_family:'Other.App'}},{...frame,executable:'AnotherHost.exe'}]) {
+  reply=()=>({...good(),target:'xbox',capture_only:true,window});
+  result=await cu.cuScreenshot({target:'xbox'});
+  assert.equal(result.isError,true);
+ }
+});

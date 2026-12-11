@@ -102,6 +102,33 @@ class Capture(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'unknown shot id'):
                     bridge._point({'shot': out['shot'], 'x': 0, 'y': 0})
 
+    def test_xbox_frame_host_requires_distinct_packaged_child_and_never_grants_input(self):
+        child = dict(hwnd='211', pid=43, process_started='456', executable='XboxPcApp.exe',
+                     package_family='Microsoft.GamingApp_8wekyb3d8bbwe')
+        self.w.update(executable='ApplicationFrameHost.exe', window_class='ApplicationFrameWindow',
+                      cloaked=False, hosted_app=child)
+        selector = {key: self.w[key] for key in ('hwnd', 'pid', 'process_started')}
+        out = bridge._do_window_screenshot({'target': 'xbox', 'window': selector})
+        self.assertEqual(out['window']['hosted_app'], child)
+        self.assertIs(out['capture_only'], True)
+        with self.assertRaisesRegex(ValueError, 'console_capture_only'):
+            bridge._do_window_input({'shot': out['shot'], 'window': selector})
+        for wrong in [dict(child, package_family='Other.App'), dict(child, executable='Other.exe'),
+                      dict(child, pid=self.w['pid']), dict(child, hwnd=self.w['hwnd'])]:
+            self.w['hosted_app'] = wrong
+            with self.assertRaisesRegex(ValueError, 'window_target_mismatch'):
+                bridge._do_window_screenshot({'target': 'xbox', 'window': selector})
+        self.w['hosted_app'] = child
+
+        def replace(*args):
+            pixels = self.pixels(*args)
+            self.w['hosted_app'] = dict(child, process_started='789')
+            return pixels
+
+        with patch.object(bridge, '_capture_window_pixels', replace):
+            with self.assertRaisesRegex(ValueError, 'window_identity_changed'):
+                bridge._do_window_screenshot({'target': 'xbox', 'window': selector})
+
     def test_unverified_console_installations_are_disabled_before_capture(self):
         for target, image in [('ps_remote_play', 'RemotePlay.exe'), ('chiaki', 'chiaki.exe')]:
             with self.subTest(target=target):
