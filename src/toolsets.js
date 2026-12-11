@@ -328,6 +328,7 @@ export const TOOLSETS = Object.freeze([
       'uefn-creator-publishing',
       'uefn-island-metrics',
       'uefn-upload-moderation-gate',
+      'uefn-publishing-package',
     ],
     hosted_tools: ['list_skills', 'get_skill', 'search_lore', 'get_lore_entry', 'list_agent_types', 'write_design_doc'],
     notes:
