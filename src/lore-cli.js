@@ -80,12 +80,47 @@ function runLoreProcess(exe, args, { cwd, timeoutMs, env, capture }, spawnProces
   });
 }
 
+const SCAN_COUNTS = ['adds', 'deletes', 'modifies', 'moves', 'copies'];
+const aheadFlag = value => value === 0 || value === 1;
+const zeroRevision = value => typeof value === 'string' && /^0{64}$/.test(value);
+
+/** Epic Lore emits JSON events, one per line. Retain only the safety result. */
 function workingTree(output) {
+  let revision;
+  let summary;
+  let complete = false;
+  let changed = false;
   try {
-    const report = JSON.parse(output);
-    if (!report || ![report.repo_id, report.branch, report.revision].every(value => typeof value === 'string' && value.length)
-        || !Array.isArray(report.changes) || ![report.ahead, report.behind].every(value => Number.isSafeInteger(value) && value >= 0)) return null;
-    return report;
+    for (const line of output.split(/\r?\n/)) {
+      if (!line.trim()) continue;
+      const event = JSON.parse(line);
+      if (!event || typeof event.tagName !== 'string' || complete) return null;
+      switch (event.tagName) {
+        case 'repositoryStatusRevision':
+          if (revision || typeof event.data?.repository !== 'string' || !event.data.repository ||
+              typeof event.data?.branchName !== 'string' || !event.data.branchName ||
+              typeof event.data?.revisionMerged !== 'string' ||
+              !aheadFlag(event.data.isLocalAhead) || !aheadFlag(event.data.isRemoteAhead)) return null;
+          revision = event.data;
+          break;
+        case 'repositoryStatusFile':
+          changed = true;
+          break;
+        case 'repositoryStatusSummary':
+          if (summary || !SCAN_COUNTS.every(key => Number.isSafeInteger(event.data?.[key]) && event.data[key] >= 0)) return null;
+          summary = event.data;
+          break;
+        case 'error':
+          return null;
+        case 'complete':
+          if (event.data?.status !== 0) return null;
+          complete = true;
+          break;
+      }
+    }
+    if (!revision || !summary || !complete) return null;
+    return changed || SCAN_COUNTS.some(key => summary[key] !== 0) || !zeroRevision(revision.revisionMerged) ||
+      Boolean(revision.isLocalAhead && revision.isRemoteAhead) ? 'blocked' : 'clean';
   } catch { return null; }
 }
 
@@ -98,10 +133,10 @@ export async function runLore(args, { cwd, timeoutMs = 30_000, env = process.env
   const exe = (deps.findExe || loreExe)(island, env);
   if (!exe) return { ok: false, error: 'The installed Lore CLI was not found.' };
   const spawnProcess = deps.spawn || spawn;
-  const status = await runLoreProcess(exe, ['status', '--json'], { cwd: island, timeoutMs: STATUS_TIMEOUT_MS, env, capture: true }, spawnProcess);
+  const status = await runLoreProcess(exe, ['--json', '--dry-run', 'status', '--scan'], { cwd: island, timeoutMs: STATUS_TIMEOUT_MS, env, capture: true }, spawnProcess);
   const tree = status.ok ? workingTree(status.output) : null;
   if (!tree) return { ok: false, error: 'Could not verify Lore workspace status, so nothing was synced.' };
-  if (tree.changes.length || (tree.ahead && tree.behind)) {
+  if (tree === 'blocked') {
     return { ok: false, error: 'Lore has local changes or diverged revisions. Nothing was synced.' };
   }
   if (beforeSync && !await beforeSync()) {
