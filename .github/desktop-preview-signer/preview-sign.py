@@ -27,7 +27,7 @@ BOOTSTRAP_PR = 310
 # the same unsigned PR builder. Their protected-tag publishing jobs differ.
 BOOTSTRAP_RECIPE_HASHES = {
     "b3a719ed10198c51c8ea045c562f52ed991959fccec7679484df6bc2adfa51f0",
-    "a66ccea1887893eddc46295f68d0fb50daca06114f3cbd57f547568d6b3f6117",
+    "a9ad252e81145adcd8ef0a08a1b2be6c50acd08eda595ebe78fb1f4a95ff7ab2",
 }
 MAX_ARCHIVE = 512 * 1024 * 1024
 SHA = re.compile(r"[0-9a-f]{40}")
