@@ -239,8 +239,10 @@ fn open_portal(app: AppHandle, window: WebviewWindow, place: String) -> Result<(
     open_place(&app, &place)
 }
 
+// Async on purpose: on Windows a window built inside a synchronous command deadlocks the webview
+// and stays white (seen on the first real install, 11 Dec 2026).
 #[tauri::command]
-fn open_chat(app: AppHandle, window: WebviewWindow) -> Result<(), String> {
+async fn open_chat(app: AppHandle, window: WebviewWindow) -> Result<(), String> {
     settings_window(&window)?;
     show_chat(&app);
     Ok(())
