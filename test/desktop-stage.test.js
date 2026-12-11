@@ -186,7 +186,7 @@ test('an update never waits on a frozen editor: after the failed save and close,
   const calls = [];
   const runtime = { id: 'r1', pid: 77, fileTime: '134000000000000000' };
   const deps = { env, id: 'attempt', uefnRunning: async () => true, openProjectFile: async () => 'C:\\Islands\\Demo\\Demo.uefnproject',
-    readRuntime: async () => runtime, holdRuntime: async (_id, work) => work(),
+    readRuntime: async () => runtime, holdRuntime: async (_id, work) => work(), editorResponding: async () => false,
     launchEditor: async opts => { calls.push(opts.force ? 'force' : 'save-close'); assert.equal(opts.expectedEditorPid, 77); return { ok: opts.force === true, closed: opts.force === true }; } };
   assert.equal(await child.saveAndClose(deps), true);
   assert.deepEqual(calls, ['save-close', 'force']);
@@ -199,4 +199,24 @@ test('an update never waits on a frozen editor: after the failed save and close,
     launchEditor: async opts => { calls.push(opts.force ? 'force' : 'save-close'); return { ok: false }; } });
   assert.deepEqual(calls, ['save-close']);
   assert.equal(JSON.parse(readFileSync(child.closeFile(env), 'utf8')).state, 'failed');
+});
+
+test('a responsive editor whose save failed gets one retry, then the same process is closed by force', async () => {
+  const { mkdtempSync, readFileSync, existsSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const child = await import('../desktop/scripts/presence-child.mjs');
+  const env = { LOCALAPPDATA: mkdtempSync(join(tmpdir(), 'desk-retry-')) };
+  const calls = [];
+  const runtime = { id: 'r1', pid: 77, fileTime: '134000000000000000' };
+  const deps = { env, id: 'a1', uefnRunning: async () => true, openProjectFile: async () => 'C:\\Islands\\Demo\\Demo.uefnproject',
+    readRuntime: async () => runtime, holdRuntime: async (_id, work) => work(), editorResponding: async () => true,
+    launchEditor: async opts => { calls.push(opts.force ? 'force' : 'save-close'); return { ok: opts.force === true, closed: opts.force === true }; } };
+  await child.saveAndClose(deps);
+  assert.deepEqual(calls, ['save-close']);
+  assert.equal(JSON.parse(readFileSync(child.closeFile(env), 'utf8')).state, 'failed');
+  await child.saveAndClose({ ...deps, id: 'a2' });
+  assert.deepEqual(calls, ['save-close', 'save-close', 'force']);
+  assert.equal(JSON.parse(readFileSync(child.closeFile(env), 'utf8')).state, 'closed');
+  assert.equal(existsSync(child.retryFile(env)), false);
 });

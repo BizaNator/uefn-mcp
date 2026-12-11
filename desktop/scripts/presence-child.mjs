@@ -27,6 +27,19 @@ export const closeFile = env => join(dataDir(env), 'desktop-update-close.json');
 /** The project that was open when the update closed UEFN, reopened once after the app restarts. */
 export const reopenFile = env => join(dataDir(env), 'desktop-update-reopen.json');
 
+/** One editor lifetime whose save failed while it still responded: the next attempt forces. */
+export const retryFile = env => join(dataDir(env), 'desktop-update-save-retry.json');
+const readRetry = env => { try { return JSON.parse(readFileSync(retryFile(env), 'utf8')); } catch { return null; } };
+
+/** False only when Windows says this process's window stopped responding (frozen). */
+export function editorResponding(pid, { run = execFile, platform = process.platform } = {}) {
+  if (platform !== 'win32' || !Number.isInteger(pid)) return Promise.resolve(true);
+  return new Promise(done => {
+    run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `(Get-Process -Id ${pid}).Responding`],
+      { timeout: 15_000, windowsHide: true }, (error, stdout) => done(error ? true : !/false/i.test(String(stdout))));
+  });
+}
+
 function writeJson(path, value) {
   mkdirSync(resolve(path, '..'), { recursive: true });
   writeFileSync(path + '.tmp', JSON.stringify(value));
@@ -84,10 +97,17 @@ export async function saveAndClose(deps = {}) {
         expectedStartFileTime: runtime.fileTime, useScheduledTask: false };
       const saved = await launch({ ...pinned, saveBeforeClose: true, allowSavedHungClose: true }).catch(() => null);
       if (saved?.ok && saved.closed === true) return saved;
-      // Owner rule, 11 Dec 2026: an update never waits on the editor. The save came first; an
-      // editor that could not be saved or closed (frozen, or stuck on a dialog) is closed by force,
-      // still only this exact process.
+      // Owner rules, 11 Dec 2026: an update never waits on the editor, and the save comes first.
+      // A frozen editor is closed by force at once. An editor that still responds but could not
+      // be saved gets one more try on the app's next attempt (15 minutes), then force too.
+      // Always this exact process only.
       if ((await readRuntime())?.id !== runtime.id) return saved;
+      const retried = readRetry(env)?.runtime === runtime.id;
+      if (!retried && await (deps.editorResponding || editorResponding)(runtime.pid)) {
+        writeJson(retryFile(env), { runtime: runtime.id, at: Date.now() });
+        return saved;
+      }
+      try { rmSync(retryFile(env), { force: true }); } catch { /* none */ }
       return launch({ ...pinned, force: true });
     });
     if (!closed?.ok || closed.closed !== true) {
