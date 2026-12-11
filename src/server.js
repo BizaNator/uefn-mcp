@@ -2918,7 +2918,7 @@ server.tool(
 
 server.tool(
   'p4_sync_cycle',
-  'CLIENT: p4 sync with the editor closed, the way Perforce needs it. Closes UEFN normally if it is open (no force: an unsaved-work prompt makes the close fail and is never answered, and it refuses while a person used this desktop in the last minutes), runs p4 sync in the island folder, then reopens the project unless reopen is false. Steps and a short reason come back. p4 sync follows UEFN_MCP_AUTONOMY_P4_SUBMIT (autonomous by default). A remote agent asks a PC for the same thing with hosted studio_machine_command (command sync or sync_reopen); book the PC first with studio_machine_book. Playbook: get_skill uefn-crew-machines and uefn-p4.',
+  'CLIENT: p4 sync with the editor closed, the way Perforce needs it. Closes UEFN normally if it is open (no force: an unsaved-work prompt makes the close fail and is never answered, and it refuses while a person used this desktop in the last minutes), runs p4 sync in the island folder, then reopens the project unless reopen is false. Steps and a short reason come back. p4 sync follows UEFN_MCP_AUTONOMY_P4_SUBMIT (autonomous by default). Use hosted studio_machine_command for remote sync; its supported clients can also use Lore. Playbook: get_skill uefn-crew-machines and uefn-p4.',
   {
     projectPath: z.string().optional().describe('Island folder or .uefnproject. Default: UEFN_PROJECT_PATH, then the island UEFN opened last on this PC'),
     reopen: z.boolean().optional().describe('Reopen the project after the sync. Default true'),
@@ -2939,6 +2939,7 @@ server.tool(
         uefnRunning: () => uefnRunning(),
         launch: opts => launchEditor(opts),
         p4: (command, opts) => runP4(command, opts),
+        perforceOnly: true,
         progress: step => { steps.push(step); },
       });
       const out = { ok: result.ok, started: steps, done: result.steps || [], ...(result.note ? { note: result.note } : {}), project: projectFile ? projectFile.split(/[\\/]/).pop() : null };
