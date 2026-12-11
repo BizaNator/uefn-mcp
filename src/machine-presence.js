@@ -21,7 +21,7 @@
 // Opt out: UEFN_MACHINE_PRESENCE=0 (all parts), UEFN_HOSTED_EDITOR_RELAY=0 (connector and pictures),
 // UEFN_MACHINE_STILLS=0 (pictures only).
 // Sends no IP address, user name or file path.
-import { closeSync, mkdirSync, openSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { closeSync, mkdirSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir, hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFile } from 'node:child_process';
@@ -61,14 +61,34 @@ export function releasePresenceLock({ path = lockPath(), pid = process.pid } = {
   if (Number(String(safeRead(path)).trim()) === pid) { try { unlinkSync(path); } catch { /* gone */ } }
 }
 
+// Transfer a live lock without making it available to a third resident.
+export function transferPresenceLock(from, to, { path = lockPath() } = {}) {
+  if (![from, to].every(pid => Number.isSafeInteger(pid) && pid > 0) || Number(safeRead(path)) !== from) return false;
+  const next = `${path}.${process.pid}.handoff`;
+  try {
+    writeFileSync(next, String(to), { flag: 'wx' });
+    renameSync(next, path);
+    return true;
+  } catch {
+    try { unlinkSync(next); } catch { /* unavailable */ }
+    return false;
+  }
+}
+
 function safeRead(path) { try { return readFileSync(path, 'utf8'); } catch { return ''; } }
 
 /** True when a UEFN editor process runs on this PC (Windows only; false elsewhere). */
-export function uefnRunning({ platform = process.platform, run = execFile } = {}) {
+export function uefnRunning({ platform = process.platform, run = execFile, failClosed = false } = {}) {
   if (platform !== 'win32') return Promise.resolve(false);
   return new Promise(resolve => {
-    run('tasklist', ['/FI', 'IMAGENAME eq UnrealEditorFortnite-Win64-Shipping.exe', '/NH', '/FO', 'CSV'], { timeout: 10_000, windowsHide: true },
-      (error, stdout) => resolve(!error && /UnrealEditorFortnite/i.test(String(stdout))));
+    const args = failClosed ? ['/NH', '/FO', 'CSV']
+      : ['/FI', 'IMAGENAME eq UnrealEditorFortnite-Win64-Shipping.exe', '/NH', '/FO', 'CSV'];
+    run('tasklist', args, { timeout: 10_000, windowsHide: true }, (error, stdout) => {
+      const rows = String(stdout || '').split(/\r?\n/).map(row => row.trim()).filter(Boolean);
+      if (!error && rows.some(row => /^"UnrealEditorFortnite[^"]*"/i.test(row))) return resolve(true);
+      // A valid process census is locale-independent. Errors and unclear output defer the updater.
+      resolve(failClosed && (Boolean(error) || !rows.length || !rows.every(row => /^"[^"]+","[\d,.]+",/.test(row))));
+    });
   });
 }
 
@@ -132,12 +152,13 @@ export async function startMachinePresence(deps = {}) {
   const env = deps.env || process.env;
   if (env.UEFN_MACHINE_PRESENCE === '0') return null;
   const lock = deps.lock || { take: () => takePresenceLock(), release: () => releasePresenceLock() };
-  if (!lock.take()) return null;
-  const { superviseEditorRelay, withTimedEditor } = await import('./editor-hosted-relay.js');
-  const { takeCommands } = await import('./machine-launch.js');
+  if (!deps.beforeAcquire && !lock.take()) return null;
+  const { superviseEditorRelay, withTimedEditor, relayIdleForPresenceUpdate } = await import('./editor-hosted-relay.js');
+  const { takeCommands, machineCommandRunning } = await import('./machine-launch.js');
   const { PlaytestHostedClient } = await import('./playtest-hosted.js');
   const { resolveHostedAccessToken } = await import('./hosted-mcp-client.js');
   const { createStillUploader, captureEditorStill } = await import('./machine-stills.js');
+  const { createMachineCapabilityReport } = await import('./machine-capabilities.js');
   const hosted = deps.hosted || new PlaytestHostedClient();
   const receipts = deps.receipts || createMachineCommandReceipts({
     path: join(env.LOCALAPPDATA || homedir(), 'uefn-mcp', 'machine-command-receipts.json'),
@@ -161,6 +182,12 @@ export async function startMachinePresence(deps = {}) {
     dir: join(env.LOCALAPPDATA || homedir(), 'uefn-mcp', 'studio-notice-receipts'), env, diagnostic: log,
   });
   const privacyRoot = join(env.LOCALAPPDATA || homedir(), 'uefn-mcp');
+  // The standby process imports the installed modules before advertising it can take custody.
+  if (deps.beforeAcquire) {
+    await deps.beforeAcquire();
+    if (!lock.take()) return null;
+    await deps.beforeActivate?.();
+  }
   let tray;
   if (deps.tray !== false && env.UEFN_MACHINE_TRAY !== '0') {
     try { tray = startPrivacyTray({ dir: join(privacyRoot, 'machine-privacy-tray'), env }); } catch { log('privacy_tray_unavailable'); }
@@ -168,12 +195,13 @@ export async function startMachinePresence(deps = {}) {
   const privacy = deps.privacy || createMachinePrivacy({
     dir: join(privacyRoot, 'machine-privacy'), env, diagnostic: log, tray,
   });
-  // Installed apps change rarely: detect at start, then at most once an hour.
-  const { createMachineCapabilityReport } = await import('./machine-capabilities.js');
   const capabilities = deps.capabilities || createMachineCapabilityReport({ env });
   let last = '';
   let lastRelay = null;
   let busy = false;
+  let updatePaused = false;
+  let stillWork = 0;
+  let commandReports = 0;
   let generation = 0;
   let stopped = false;
   let lastStill = '';
@@ -187,18 +215,27 @@ export async function startMachinePresence(deps = {}) {
     log(line);
   };
   const tick = async () => {
-    if (busy) return { state: 'busy' }; // a slow minute never stacks a second pass
+    if (busy || updatePaused || stopped) return { state: 'busy' }; // a slow minute never stacks a second pass
     busy = true;
     const tickGeneration = ++generation;
     const scheduleStill = input => {
-      void uploadStill({ ...input, current: () => !stopped && generation === tickGeneration && privacy.allowed('stills') })
-        .then(logStill, () => logStill({ state: 'error' }));
+      stillWork++;
+      void Promise.resolve().then(() => uploadStill({ ...input, current: () => !stopped && generation === tickGeneration && privacy.allowed('stills') }))
+        .then(logStill, () => logStill({ state: 'error' })).finally(() => { stillWork--; });
     };
     const result = await presenceTick({ ...deps, env, hosted, receipts, signedIn, version, lastRelay, scheduleStill, notifications, privacy, capabilities, checkUefn: deps.checkUefn || (() => uefnRunning()), superviseRelay: deps.superviseRelay || superviseEditorRelay,
-      takeLaunches: deps.takeLaunches || ((answer, context) => takeCommands(answer, {
-        ...context, hosted, receipts, uefnRunning: () => uefnRunning(),
-        launch: async opts => (await import('./launch-editor.js')).launchEditor(opts),
-      })) })
+      takeLaunches: (answer, context) => {
+        const dispatch = deps.takeLaunches || ((data, binding) => takeCommands(data, {
+          ...binding, hosted, receipts, uefnRunning: () => uefnRunning(),
+          launch: async opts => (await import('./launch-editor.js')).launchEditor(opts),
+        }));
+        const command = dispatch(answer, context);
+        if (command?.done) {
+          commandReports++;
+          void Promise.resolve(command.done).catch(() => {}).finally(() => { commandReports--; });
+        }
+        return command;
+      } })
       .catch(error => ({ state: 'error', error: String(error?.message || error) }))
       .finally(() => { busy = false; });
     if (stopped) return result;
@@ -218,6 +255,25 @@ export async function startMachinePresence(deps = {}) {
   const timer = setInterval(() => { void tick(); }, deps.intervalMs || PRESENCE_INTERVAL_MS);
   timer.unref?.();
   const stop = () => { stopped = true; clearInterval(timer); notifications.stop?.(); privacy.stop?.(); tray?.stop(); lock.release(); };
+  const verifyClosed = deps.confirmEditorClosed || (async () => !await uefnRunning({ failClosed: true }));
+  stop.recheckUpdateIdle = async () => updatePaused && !stopped && !busy && !stillWork
+    && !commandReports && !machineCommandRunning() && relayIdleForPresenceUpdate() && !receipts.pending().length && await verifyClosed();
+  stop.parkForUpdate = async () => {
+    if (stopped || updatePaused || busy || stillWork || commandReports || machineCommandRunning()
+      || !relayIdleForPresenceUpdate() || receipts.pending().length) return false;
+    updatePaused = true;
+    try {
+      if (!await stop.recheckUpdateIdle()) {
+        updatePaused = false;
+        return false;
+      }
+      return true;
+    } catch {
+      updatePaused = false;
+      return false;
+    }
+  };
+  stop.resumeAfterUpdate = () => { updatePaused = false; };
   process.once?.('exit', stop);
   return stop;
 }

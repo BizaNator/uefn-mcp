@@ -6,6 +6,8 @@ $temp = Join-Path ([IO.Path]::GetTempPath()) ('uefn-mcp-installer-test-' + [guid
 $destination = Join-Path $temp 'installed'
 $archive = Join-Path $temp 'release.zip'
 $oldPath = $env:PATH
+$oldOs = $env:OS
+$oldAutoUpdate = $env:UEFN_MCP_AUTO_UPDATE
 $oldNpmReceipt = $env:UEFN_TEST_NPM_RECEIPT
 $global:UefnReleaseFixture = @{ Requests = 0; BadChecksum = $false; Tag = $null; Archive = $archive }
 [IO.Directory]::CreateDirectory($destination) | Out-Null
@@ -160,9 +162,64 @@ try {
     if ($_.Exception.Message -notlike '*Working tree has tracked changes*') { throw }
   }
   Assert-Equal (Get-Content -LiteralPath (Join-Path $checkout 'package-lock.json') -Raw) ($newLock.Replace('1.0.1', '9.0.0'))
+  # Internal resident mode shares the verified release publisher and never enters startup/setup.
+  $env:OS = 'Windows_NT'
+  $env:UEFN_MCP_AUTO_UPDATE = ''
+  $installedScript = Join-Path $destination 'install.ps1'
+  Copy-Item -LiteralPath $installer -Destination $installedScript -Force
+  $global:UefnReleaseFixture.BadChecksum = $false
+  New-ReleaseFixture 'v1.0.2'
+  $exchange = Join-Path $temp 'activation'
+  [IO.Directory]::CreateDirectory($exchange) | Out-Null
+  [IO.File]::WriteAllText((Join-Path $exchange 'apply'), '')
+  [IO.File]::WriteAllText((Join-Path $exchange 'commit'), '')
+  & $installedScript -PresenceUpdateExchange $exchange | Out-Null
+  Assert-Equal (Get-Content -LiteralPath (Join-Path $exchange 'activate')) 'v1.0.2'
+  Assert-Equal (Get-Content -LiteralPath (Join-Path $destination 'VERSION')) 'v1.0.2'
+  Assert-Equal (Get-Content -LiteralPath (Join-Path $destination 'hosted-mcp-oauth.json')) 'synthetic-session'
+  Assert-Equal (Get-Content -LiteralPath (Join-Path $destination 'node_modules/sentinel')) 'deps'
+
+  Copy-Item -LiteralPath $installer -Destination $installedScript -Force
+  New-ReleaseFixture 'v1.0.3'
+  $exchange = Join-Path $temp 'cancelled'
+  [IO.Directory]::CreateDirectory($exchange) | Out-Null
+  [IO.File]::WriteAllText((Join-Path $exchange 'apply'), '')
+  $cancelJob = Start-Job -ScriptBlock {
+    param($Path)
+    $limit = [DateTime]::UtcNow.AddSeconds(25)
+    while (!(Test-Path (Join-Path $Path 'published')) -and [DateTime]::UtcNow -lt $limit) { Start-Sleep -Milliseconds 100 }
+    if (!(Test-Path (Join-Path $Path 'published'))) { throw 'Publication marker missing' }
+    [IO.File]::WriteAllText((Join-Path $Path 'abort'), '')
+  } -ArgumentList $exchange
+  try {
+    try {
+      & $installedScript -PresenceUpdateExchange $exchange | Out-Null
+      throw 'Expected the resident update to roll back'
+    } catch {
+      if ($_.Exception.Message -notlike '*Presence update cancelled*') { throw }
+    }
+    Receive-Job $cancelJob -Wait -ErrorAction Stop
+  } finally { Remove-Job $cancelJob -Force }
+  Assert-Equal (Get-Content -LiteralPath (Join-Path $destination 'VERSION')) 'v1.0.2'
+  Assert-Equal (Get-Content -LiteralPath (Join-Path $destination 'index.js')) 'v1.0.2'
+  Assert-Equal (Test-Path -LiteralPath (Join-Path $exchange 'activate')) $false
+  Assert-Equal (Test-Path -LiteralPath (Join-Path $destination '.uefn-mcp-release-lock')) $false
+  Assert-Equal (Get-FileHash -LiteralPath $installedScript).Hash (Get-FileHash -LiteralPath $installer).Hash
+  $count = $global:UefnReleaseFixture.Requests
+  $env:UEFN_MCP_AUTO_UPDATE = 'off'
+  try {
+    & $installedScript -PresenceUpdateExchange $exchange | Out-Null
+    throw 'Expected the resident path to honor opt-out'
+  } catch {
+    if ($_.Exception.Message -notlike '*Presence update is disabled*') { throw }
+  }
+  Assert-Equal $global:UefnReleaseFixture.Requests $count
   Write-Host 'Release installer fixtures passed.'
+
 } finally {
   $env:PATH = $oldPath
+  $env:OS = $oldOs
+  $env:UEFN_MCP_AUTO_UPDATE = $oldAutoUpdate
   $env:UEFN_TEST_NPM_RECEIPT = $oldNpmReceipt
   Remove-Variable -Name UefnReleaseFixture -Scope Global
   Remove-Item -LiteralPath $temp -Force -Recurse
