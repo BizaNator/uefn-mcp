@@ -80,8 +80,11 @@ export async function saveAndClose(deps = {}) {
     // Block ordinary editor tools for this exact runtime until save and close finish.
     const closed = await (deps.holdRuntime || holdEditorRuntime)(runtime.id, async () => {
       if ((await readRuntime())?.id !== runtime.id) return null;
+      // A responsive prompt or an unverified save may still contain work.
+      // The lifecycle helper alone handles a confirmed, saved and frozen editor.
       return launch({ projectPath: projectFile, action: 'close', saveBeforeClose: true,
-        allowSavedHungClose: true, expectedEditorPid: runtime.pid, expectedStartFileTime: runtime.fileTime, useScheduledTask: false });
+        allowSavedHungClose: true, expectedEditorPid: runtime.pid, expectedStartFileTime: runtime.fileTime,
+        useScheduledTask: false });
     });
     if (!closed?.ok || closed.closed !== true) {
       return report('failed', 'The exact UEFN project could not be saved and closed safely.');

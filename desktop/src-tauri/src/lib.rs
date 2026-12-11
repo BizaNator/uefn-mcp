@@ -23,6 +23,7 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use tauri_plugin_updater::UpdaterExt;
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
 pub const PORTAL: &str = "https://uefnmcp.com/portal";
@@ -367,8 +368,6 @@ async fn run_update(app: &AppHandle, manual: bool) {
 async fn find_channel_update(
     app: &AppHandle, key: &str, selected: &str,
 ) -> Result<Option<tauri_plugin_updater::Update>, ()> {
-    use tauri_plugin_updater::UpdaterExt;
-
     let allowed: &[&str] = match selected {
         "alpha" => &["alpha", "beta", "release"],
         "beta" => &["beta", "release"],

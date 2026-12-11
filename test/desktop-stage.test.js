@@ -193,3 +193,30 @@ test('a build publishes its exact installer first and then only its own channel 
   assert.equal(traversed, false);
   await assert.rejects(publish({ dir: 'out', channel: 'beta', key: 'k', ...io, send: async () => new Response('no', { status: 401 }) }), /installer: 401/);
 });
+
+test('an unverified save or replacement editor never triggers a force-close retry', async t => {
+  const { mkdtempSync, readFileSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const child = await import('../desktop/scripts/presence-child.mjs');
+  const env = { LOCALAPPDATA: mkdtempSync(join(tmpdir(), 'desk-frozen-')) };
+  t.after(() => rmSync(env.LOCALAPPDATA, { recursive: true, force: true }));
+  const calls = [];
+  const runtime = { id: 'r1', pid: 77, fileTime: '134000000000000000' };
+  const deps = { env, id: 'attempt', uefnRunning: async () => true, openProjectFile: async () => 'C:/Islands/Demo/Demo.uefnproject',
+    readRuntime: async () => runtime, holdRuntime: async (_id, work) => work(),
+    launchEditor: async opts => {
+      calls.push(opts.force ? 'force' : 'save-close');
+      assert.equal(opts.expectedEditorPid, 77);
+      return { ok: false, closed: false };
+    } };
+  await child.saveAndClose(deps);
+  assert.deepEqual(calls, ['save-close']);
+  assert.equal(JSON.parse(readFileSync(child.closeFile(env), 'utf8')).state, 'failed');
+
+  calls.length = 0;
+  let reads = 0;
+  await child.saveAndClose({ ...deps, readRuntime: async () => (++reads > 1 ? { ...runtime, id: 'r2' } : runtime) });
+  assert.deepEqual(calls, []);
+  assert.equal(JSON.parse(readFileSync(child.closeFile(env), 'utf8')).state, 'failed');
+});
