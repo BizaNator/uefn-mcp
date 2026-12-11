@@ -2,10 +2,12 @@
 import { createHash, randomUUID } from 'node:crypto';
 import * as fs from 'node:fs/promises';
 import { join } from 'node:path';
+import { authoredGraphSnapshot } from './authored-verse-graph.js';
 import { isAuthoredVersePath, LEGACY_VERSE_FILE_BYTES, MAX_VERSE_FILE_BYTES, scanAuthoredVerse } from './authored-verse-files.js';
 
 const MANIFEST = 'studio_project_verse_manifest';
 const SYNC = 'studio_project_verse_sync';
+const SHARE_GRAPH = 'studio_verse_graph_share';
 const MAX_FILES = 1_000;
 const MAX_CHANGES = 8;
 const MAX_BYTES = 96 * 1024;
@@ -68,7 +70,11 @@ function readManifest(result) {
   }
   const maxBytes = result.max_file_bytes ?? LEGACY_VERSE_FILE_BYTES;
   if (!Number.isSafeInteger(maxBytes) || maxBytes < 1) return null;
-  return { revision: result.revision, contents, maxFileBytes: Math.min(MAX_VERSE_FILE_BYTES, maxBytes) };
+  const graph = fileHash(result.manifest_sha256) && revision(result.graph_revision)
+    ? { revision: result.graph_revision, current: result.graph_authored_manifest }
+    : null;
+  return { revision: result.revision, contents, maxFileBytes: Math.min(MAX_VERSE_FILE_BYTES, maxBytes),
+    manifestHash: result.manifest_sha256, graph };
 }
 
 function reconcile(state, contents) {
@@ -133,6 +139,22 @@ export function createAuthoredVerseSync({ binding, hosted, verify, cacheDir, now
     return parsed;
   }
 
+  async function shareGraph(local, authored, graph) {
+    if (!graph || !fileHash(authored.manifestHash) || !local.complete || local.files.size !== local.observed.size) return;
+    const localHash = digest([...local.files.values()].map(({ path, sha256 }) => [path, sha256]).sort());
+    if (localHash !== authored.manifestHash) return;
+    if (graph.current?.revision === authored.revision && graph.current?.sha256 === localHash) return;
+    const snapshot = authoredGraphSnapshot(local.files, localHash, now());
+    if (String(hosted.url || '') !== namespace || !await verify()) return;
+    await hosted.call(SHARE_GRAPH, {
+      org_id, project_id,
+      request_id: digest([org_id, project_id, authored.revision, localHash, graph.revision]),
+      expected_revision: graph.revision,
+      authored_manifest: { revision: authored.revision, sha256: localHash },
+      snapshot,
+    });
+  }
+
   return async function tick() {
     if (busy || unavailable || now() < retryAt) return;
     busy = true;
@@ -158,6 +180,7 @@ export function createAuthoredVerseSync({ binding, hosted, verify, cacheDir, now
       const { upserts, deletes, remainder } = selectBatch(state, remote.contents, local);
       if (!upserts.length && !deletes.length) {
         await saveState(cacheDir, file, state);
+        await shareGraph(local, remote, remote.graph);
         idleSignature = signature;
         return;
       }
@@ -174,7 +197,10 @@ export function createAuthoredVerseSync({ binding, hosted, verify, cacheDir, now
       state.upserts = [];
       state.deletes = [];
       await saveState(cacheDir, file, state);
-      if (!remainder) idleSignature = signature;
+      if (!remainder) {
+        await shareGraph(local, { revision: result.revision, manifestHash: result.manifest_sha256 }, remote.graph);
+        idleSignature = signature;
+      }
     } catch (error) {
       const issue = error?.hosted;
       if (issue?.code === 'forbidden' || (!established && (issue?.code === 'not_found'

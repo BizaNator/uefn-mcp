@@ -49,21 +49,35 @@ test('scan only authored Content roots and never follow foreign, generated, raw,
   assert.equal(await scanAuthoredVerse(foreign), null);
 });
 
-function hosting(maxFileBytes) {
+function hosting(maxFileBytes, withGraph = false) {
   let version = 0;
+  let graphRevision = 0;
+  let graphManifest = null;
   const files = new Map();
   const calls = [];
+  const manifestDigest = () => hash(JSON.stringify([...files].sort()));
   const hosted = {
     url: 'https://synthetic.invalid/mcp',
     drop: false,
+    dropGraph: false,
     async call(tool, input) {
       calls.push({ tool, input });
       assert.equal(input.org_id, 'org_fixture');
       assert.equal(input.project_id, 'project-current');
-      assert.equal(input.machine_id, 'machine-fixture');
+      if (tool !== 'studio_verse_graph_share') assert.equal(input.machine_id, 'machine-fixture');
       if (tool === 'studio_project_verse_manifest') {
         return { schema_version: 1, revision: version, max_file_bytes:maxFileBytes,
+          ...(withGraph ? {manifest_sha256:manifestDigest(),graph_revision:graphRevision,graph_authored_manifest:graphManifest} : {}),
           files: [...files].map(([path, sha256]) => ({ path, sha256 })) };
+      }
+      if (tool === 'studio_verse_graph_share' && withGraph) {
+        assert.equal(input.expected_revision,graphRevision);
+        assert.deepEqual(input.authored_manifest,{revision:version,sha256:manifestDigest()});
+        assert.deepEqual(input.snapshot.source_revision,{kind:'sha256',value:manifestDigest()});
+        graphRevision++;
+        graphManifest=input.authored_manifest;
+        if (hosted.dropGraph) { hosted.dropGraph=false; throw new Error('graph acknowledgment lost'); }
+        return {revision:graphRevision};
       }
       assert.equal(tool, 'studio_project_verse_sync');
       assert.equal(input.expected_revision, version);
@@ -77,7 +91,7 @@ function hosting(maxFileBytes) {
       }
       version++;
       if (hosted.drop) { hosted.drop = false; throw new Error('lost response'); }
-      return { schema_version: 1, revision: version, changed: true };
+      return { schema_version: 1, revision: version, changed: true, ...(withGraph?{manifest_sha256:manifestDigest()}:{}) };
     },
   };
   return { hosted, files, calls };
@@ -202,6 +216,62 @@ test('a project switch after local reading prevents the pending write', async t 
   await tick();
   assert.equal(calls.length, 1);
   assert.equal(files.size, 0);
+});
+
+test('bounded batches publish one redacted graph only for the exact final authored manifest', async t => {
+  const { root, put, cacheDir } = await fixture(t);
+  const {hosted,calls}=hosting(64*1024,true);
+  const tick=createAuthoredVerseSync({binding:binding(root),hosted,cacheDir,verify:()=>true});
+  const graphCalls=()=>calls.filter(call=>call.tool==='studio_verse_graph_share');
+  for (let i=0;i<9;i++) await put('Content/Private Local File '+i+'.verse',
+    '# Body text should never be in the graph payload\nDevice'+i+' := class(creative_device):\n  Work():void = {}');
+  await tick();
+  assert.equal(graphCalls().length,0);
+  await tick();
+  const [{input}]=graphCalls();
+  assert.equal(input.expected_revision,0);
+  assert.equal(input.authored_manifest.revision,2);
+  assert.equal(input.snapshot.stats.files,9);
+  assert.ok(input.snapshot.graph.nodes.length>0);
+  const wire=JSON.stringify(input);
+  assert.doesNotMatch(wire,/Private Local File|Body text|Content\//);
+  const after=calls.length;
+  await tick();
+  assert.equal(calls.length,after);
+});
+
+test('a committed graph survives lost response and a reconnect without repeating its write', async t => {
+  const {root,put,cacheDir}=await fixture(t);
+  const {hosted,calls}=hosting(64*1024,true);
+  await put('Content/Main.verse','Device := class(creative_device):\n  Work():void = {}');
+  const graphCalls=()=>calls.filter(call=>call.tool==='studio_verse_graph_share');
+  hosted.dropGraph=true;
+  await createAuthoredVerseSync({binding:binding(root),hosted,cacheDir,verify:()=>true})();
+  assert.equal(graphCalls().length,1);
+  const newTick=createAuthoredVerseSync({binding:binding(root,'nonce-after-drop'),hosted,cacheDir,verify:()=>true});
+  await newTick();
+  await newTick();
+  assert.equal(graphCalls().length,1);
+  await fs.rm(join(root,'Content/Main.verse'));
+  await newTick();
+  assert.equal(graphCalls().length,2);
+  assert.equal(graphCalls().at(-1).input.snapshot.stats.files,0);
+  assert.equal(graphCalls().at(-1).input.authored_manifest.revision,2);
+  assert.equal(graphCalls().at(-1).input.expected_revision,1);
+});
+
+test('an unrelated remote source or incomplete local scan cannot get a matching graph marker', async t => {
+  const {root,put,cacheDir}=await fixture(t);
+  const {hosted,calls,files}=hosting(64*1024,true);
+  files.set('content/unseen.verse',hash('other working copy'));
+  await put('Content/Main.verse','Device := class(creative_device):\n  Work():void = {}');
+  const tick=createAuthoredVerseSync({binding:binding(root),hosted,cacheDir,verify:()=>true});
+  await tick();
+  assert.equal(calls.filter(call=>call.tool==='studio_verse_graph_share').length,0);
+  files.delete('content/unseen.verse');
+  await put('Content/Oversize.verse','# a'.repeat(30_000));
+  await tick();
+  assert.equal(calls.filter(call=>call.tool==='studio_verse_graph_share').length,0);
 });
 
 test('the normal presence supervisor only sends authorship for its connected, proven island', async t => {

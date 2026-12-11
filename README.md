@@ -914,5 +914,11 @@ The editor relay status reports eligible and oversized file counts. A scan
 with an oversized file defers removals and preserves previously synced versions. The local sync cache
 keeps relative paths and hashes for retry and deletion tracking.
 
+Once the local sources match the hosted project manifest, the runner also
+publishes the redacted dependency graph for that source revision. The graph
+is built from the same file bytes and shares symbols and edges without source
+snippets or local paths. Incomplete scans leave the last published graph in
+place.
+
 Machine presence and the editor relay control this background sync. Setting
 `UEFN_MACHINE_PRESENCE=0` or `UEFN_HOSTED_EDITOR_RELAY=0` stops it.

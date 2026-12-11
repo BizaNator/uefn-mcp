@@ -6,6 +6,22 @@
 // never in the payload; the "Open source" button asks the host to call
 // verse_graph_symbol with include_source=true, which only happens on a click.
 
+import { audit, CAVEAT, graphStats, traverse } from './graph.js';
+
+export function verseGraphPanelData(graph, { view, seeds, depth, nodeBudget, policy } = {}) {
+  const startSeeds = seeds?.length ? seeds
+    : graph.nodes.filter(node => ['class', 'struct', 'interface', 'enum', 'module'].includes(node.kind)
+      && graph.byId.get(node.parent)?.kind === 'file').map(node => node.id).slice(0, 60);
+  return {
+    verse_graph: true,
+    view: view || 'graph',
+    stats: graphStats(graph),
+    graph: traverse(graph, { seeds: startSeeds, direction: 'both', depth: depth || 2, nodeBudget: nodeBudget || 300 }),
+    audit: audit(graph, { policy, limit: 200 }),
+    caveat: CAVEAT,
+  };
+}
+
 export const PANEL_URI = 'ui://uefn-mcp/verse-graph.html';
 export const PANEL_MIME = 'text/html;profile=mcp-app';
 
