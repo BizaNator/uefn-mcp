@@ -23,6 +23,14 @@ try {
     New-Item -ItemType Directory -Path $profileDir | Out-Null
     [Environment]::SetEnvironmentVariable($name, $profileDir)
   }
+  # Epic's Windows known-folder lookup can be unavailable on the Actions service account.
+  # Use the CLI's explicit per-process override, keeping all state inside the sandbox.
+  foreach ($name in 'LORE_GLOBAL_PATH','LORE_AUTH_PATH','LORE_AUTH_STORE') {
+    if (!$prior.ContainsKey($name)) { $prior[$name] = [Environment]::GetEnvironmentVariable($name) }
+  }
+  $env:LORE_GLOBAL_PATH = Join-Path $sandbox 'lore-global'
+  $env:LORE_AUTH_PATH = Join-Path $sandbox 'lore-auth'
+  $env:LORE_AUTH_STORE = 'fallback'
   Invoke-WebRequest -Uri $release -UseBasicParsing -OutFile $zip -TimeoutSec 55
   if ((Get-FileHash -Path $zip -Algorithm SHA256).Hash -ine $zipPin) { throw 'Epic ZIP hash mismatch' }
   Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -36,7 +44,7 @@ try {
 
   function Run-Lore {
     $stdout = & $lore @args
-    if ($LASTEXITCODE -ne 0) { throw "Lore fixture exit code $LASTEXITCODE" }
+    if ($LASTEXITCODE -ne 0) { throw "Lore fixture exit code $LASTEXITCODE for $($args[0])" }
     $stdout
   }
   $version = (Run-Lore --version) -join ' '
