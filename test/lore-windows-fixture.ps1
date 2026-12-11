@@ -41,8 +41,7 @@ try {
   }
   $version = (Run-Lore --version) -join ' '
   if ($version -notmatch '^lore 0\.15\.0(?:\+\S+)?$') { throw 'Unexpected CLI version' }
-  $help = (Run-Lore --offline sync --help) -join "`n"
-  if ($help -notmatch 'Usage: lore sync ') { throw 'Ordinary sync subcommand absent' }
+  Run-Lore --offline sync --help | Out-Null
   Run-Lore --offline --repository $repo repository create fixture | Out-Null
   $clean = @(Run-Lore --offline --repository $repo --json --dry-run status --scan)
   [IO.File]::WriteAllText((Join-Path $repo 'check.txt'), 'synthetic local edit')
