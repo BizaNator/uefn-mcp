@@ -1,0 +1,52 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "UEFNMCP",
+  "version": "0.1.1-alpha.1",
+  "identifier": "com.uefnmcp.desktop",
+  "build": {
+    "frontendDist": "../ui"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [
+      {
+        "label": "settings",
+        "title": "UEFNMCP",
+        "width": 520,
+        "height": 720,
+        "minWidth": 420,
+        "minHeight": 560,
+        "visible": false,
+        "center": true
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src ipc: http://ipc.localhost"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "publisher": "Biloxi Studios Inc.",
+    "shortDescription": "UEFNMCP for Windows",
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/icon.ico", "icons/icon.png"],
+    "resources": {
+      "resources/": "./"
+    },
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser"
+      }
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDM0Mzg4MzZDOEM4ODNBN0UKUldSK09vaU1iSU00TkxsVlU2c1RQeGFpNS9ha3RmSmhMc0RVMXBQRkFFUUN1WVg1MmVORWdxdFEK",
+      "requireSignedVersion": true,
+      "endpoints": ["https://uefnmcp.com/download/desktop/latest.json"],
+      "windows": {
+        "installMode": "passive"
+      }
+    }
+  }
+}

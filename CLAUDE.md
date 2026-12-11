@@ -81,6 +81,10 @@ Windows first-run: `irm https://uefnmcp.com/install.ps1 | iex` then one stdio
   with hosted `studio_machine_book` (auto release after 5 quiet or missed
   minutes). Prefer headless and relay tools to computer use, and yield with
   growing backoff while a person is using the desktop.
+- The Windows desktop app (`desktop/`, Tauri 2) runs this same client inside it: tray, settings
+  window, Portal chat window and signed updates. It starts presence with `UEFN_MACHINE_TRAY=app`
+  (the app draws the tray from the same state and request files, no PowerShell icon) and
+  `UEFN_DESKTOP_APP_EXE` (the sign-in entry starts the app with `--hidden`). Read `desktop/README.md`.
 - Client checkout auto-updates on stdio boot when safe (clean `main`,
   behind). Windows background presence also checks while idle, with no
   UEFN process, live relay, pending command receipt or capture. The check

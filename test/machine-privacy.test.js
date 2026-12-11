@@ -180,6 +180,49 @@ test('known corrupt persisted settings fail closed instead of resetting commands
   assert.deepEqual((await restart.prepare(scope)).privacy_acks,[]);
 });
 
+test('the desktop app hosts the tray files and owns the sign-in entry', async () => {
+  const { startPrivacyTray } = await import('../src/machine-privacy.js');
+  const { mkdtempSync, readFileSync: read, writeFileSync: write, existsSync: exists } = await import('node:fs');
+  const { tmpdir: tmp } = await import('node:os');
+  const { join: joinPath } = await import('node:path');
+  const dir = mkdtempSync(joinPath(tmp(), 'tray-app-'));
+  let launched = 0;
+  const tray = startPrivacyTray({ dir, env: { UEFN_MACHINE_TRAY: 'app' }, platform: 'win32', launch: () => { launched++; return { on() {}, unref() {}, kill() {} }; } });
+  assert.equal(launched, 0);
+  tray.publish({ scope: 's', privacy: { autostart: true }, trayRequest: undefined });
+  tray.status('ok', 2);
+  const state = JSON.parse(read(joinPath(dir, `tray-${process.pid}.json`), 'utf8'));
+  assert.equal(state.status, 'ok');
+  assert.equal(state.studios, 2);
+  write(joinPath(dir, `tray-${process.pid}.request.json`), JSON.stringify({ scope: 's', request_id: 'r', patch: { stills: false } }));
+  assert.deepEqual(tray.request('s').patch, { stills: false });
+  tray.stop();
+  assert.equal(exists(joinPath(dir, `tray-${process.pid}.json`)), false);
+
+  let entry = '';
+  const registry = windowsAutostart({ env: { UEFN_DESKTOP_APP_EXE: 'C:\\Apps\\UEFNMCP\\uefnmcp.exe' }, run: async (exe, argv) => {
+    const script = Buffer.from(argv.at(-1), 'base64').toString('utf16le');
+    const encoded = /FromBase64String\('([^']+)'\)/.exec(script)?.[1];
+    if (encoded) entry = Buffer.from(encoded, 'base64').toString('utf8');
+    return { stdout: 'on' };
+  } });
+  await registry(true);
+  assert.equal(entry, '"C:\\Apps\\UEFNMCP\\uefnmcp.exe" --hidden');
+});
+
+test('starting the desktop app preserves existing sign-in choices without touching the Registry', async t => {
+  const on = fixture(t);
+  await on.open({ env: { UEFN_DESKTOP_APP_EXE: 'C:\\Apps\\uefnmcp.exe' } }).prepare(scope);
+  assert.deepEqual(on.registry, []);
+  const plain = fixture(t);
+  await plain.open().prepare(scope);
+  assert.deepEqual(plain.registry, []);
+  const off = fixture(t);
+  let asked = 0;
+  await off.open({ env: { UEFN_DESKTOP_APP_EXE: 'C:\\Apps\\uefnmcp.exe' }, autostart: async desired => { if (desired !== undefined) asked++; return false; } }).prepare(scope);
+  assert.equal(asked, 0);
+});
+
 test('inventory withdrawal is explicit and an older signed endpoint retries once without the unknown field', async t => {
   const {open}=fixture(t);
   const calls=[];

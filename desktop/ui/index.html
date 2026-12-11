@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>UEFNMCP</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <span id="dot" class="dot off" aria-hidden="true"></span>
+  <div>
+    <h1>UEFNMCP</h1>
+    <p id="words" role="status">Starting</p>
+  </div>
+</header>
+
+<main>
+  <section id="countdown" class="countdown" hidden>
+    <strong id="countdown-words"></strong>
+    <span>UEFN saves its work, closes, and opens again after the update. Agents on this PC have been told.</span>
+    <div><button id="delay-update">Wait 15 minutes</button></div>
+  </section>
+  <section aria-labelledby="open-h">
+    <h2 id="open-h">Open</h2>
+    <div class="row buttons">
+      <button data-open="chat">Chat</button>
+      <button data-open="machines">Machines</button>
+      <button data-open="home">Portal</button>
+    </div>
+  </section>
+
+  <section aria-labelledby="pc-h">
+    <h2 id="pc-h">This PC</h2>
+    <p class="hint" id="signin-hint" hidden>These switches work once this PC is signed in. Sign-in happens the first time an agent app uses UEFNMCP on this PC.</p>
+    <label class="switch"><input type="checkbox" data-privacy="autostart"><span>Start at sign-in</span><small>UEFNMCP starts with Windows, in the tray.</small></label>
+    <label class="switch"><input type="checkbox" data-privacy="remote_commands"><span>Allow remote open, close and sync</span><small>People and agents in your Studios can open, close and sync UEFN on this PC.</small></label>
+    <label class="switch"><input type="checkbox" data-privacy="stills"><span>Take timed pictures</span><small>A picture of the UEFN window goes to that project's Studio while a project is open.</small></label>
+    <div class="row" id="pause-row">
+      <span>Pause commands and pictures</span>
+      <span class="buttons">
+        <button data-pause="60">1 hour</button>
+        <button data-pause="480">8 hours</button>
+        <button data-pause="1440">1 day</button>
+      </span>
+    </div>
+    <div class="row" id="resume-row" hidden>
+      <span id="paused-words">Paused</span>
+      <button id="resume">Resume now</button>
+    </div>
+  </section>
+
+  <section aria-labelledby="app-h">
+    <h2 id="app-h">App</h2>
+    <label class="switch"><input type="checkbox" id="auto-update"><span>Install updates automatically</span><small>The app gives 60 seconds of notice and attempts to save UEFN. A frozen editor or repeated save failure can cause unsaved work to be lost.</small></label>
+    <label class="row"><span>Update channel</span>
+      <select id="channel"><option value="release">Release</option><option value="beta">Beta</option><option value="alpha">Alpha</option></select>
+    </label>
+    <div class="row">
+      <span id="update-words">Version</span>
+      <button id="check-update">Check for updates</button>
+    </div>
+    <div class="row">
+      <span id="client-words">Client</span>
+      <button id="restart-client">Restart the client</button>
+    </div>
+  </section>
+</main>
+<script src="app.js"></script>
+</body>
+</html>

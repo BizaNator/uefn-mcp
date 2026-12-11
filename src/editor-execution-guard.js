@@ -122,7 +122,7 @@ export async function readEditorPortRuntime(host, port, {
     const ticks = BigInt(start_ticks);
     const startedAt = Number((ticks - 621355968000000000n) / 10_000n);
     const fileTime = String(ticks - 504911232000000000n);
-    return startedAt > 0 ? { id, startedAt, fileTime } : null;
+    return startedAt > 0 ? { id, pid: owner, startedAt, fileTime } : null;
   } catch { return null; }
 }
 
