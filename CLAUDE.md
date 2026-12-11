@@ -48,6 +48,12 @@ Windows first-run: `irm https://uefnmcp.com/install.ps1 | iex` then one stdio
   Studio's Timed pictures interval (`src/machine-stills.js`).
   The updated `:8766` bridge loads after project setup and an editor restart.
   Set `UEFN_MACHINE_STILLS=0` to opt this PC out.
+  The same check-in carries the notification kinds enabled by the Studio owner
+  for enrolled Windows PCs. Each PC stores local delivery receipts apart by hosted
+  account, endpoint and machine. A Windows submission or an explicit opt-out
+  permits acknowledgment on the next check-in. A crash recovery uses the same
+  toast tag with the popup suppressed. Private messages use a generic inbox prompt
+  (`src/studio-notify.js`). `UEFN_STUDIO_NOTIFY=0` keeps this PC quiet.
   Remote commands are on at the server (owner, 10 Dec 2026) and on the PC
   unless it sets `UEFN_MACHINE_COMMANDS=0`; the same process runs machine commands from any Studio member (a person
   on Machines or an agent with hosted `studio_machine_command`) unless the PC
