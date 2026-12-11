@@ -1165,19 +1165,24 @@ Step 'npm install'
 
 $nodeModules = Join-Path $RepoRoot 'node_modules'
 $skipNpmBecauseLock = $UpdateOnly -and (Test-Path -LiteralPath $nodeModules) -and ($script:LockfileChanged -ne $true)
+# Windows npm.ps1 rebuilds argv from the calling statement and can pass "pm" instead of "install".
+$npmCommand = Get-Command npm.cmd -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+if (-not $npmCommand) {
+  $npmCommand = Get-Command npm -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+}
 
 if ($SkipNpm) {
   Info 'skipped (-SkipNpm)'
 } elseif ($skipNpmBecauseLock) {
   Info 'package-lock.json unchanged -- skipped npm install'
-} elseif (-not (Get-Command npm -ErrorAction SilentlyContinue)) {
+} elseif (-not $npmCommand) {
   Warn "npm not on PATH -- install Node 18+ then run 'npm install' in $RepoRoot"
 } elseif ($PSCmdlet.ShouldProcess($RepoRoot, 'npm install')) {
   Push-Location $RepoRoot
   try {
     $prev = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
-    try { & npm install } finally { $ErrorActionPreference = $prev }
+    try { & $npmCommand.Source install } finally { $ErrorActionPreference = $prev }
     if ($LASTEXITCODE -eq 0) { Ok "node deps installed in $RepoRoot" }
     else { Warn "npm install returned $LASTEXITCODE" }
   } finally { Pop-Location }
