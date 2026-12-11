@@ -47,6 +47,7 @@ pub struct Paths {
 }
 
 pub fn locate(app: &AppHandle) -> Paths {
+    #[cfg(debug_assertions)]
     if let Some(dir) = std::env::var_os("UEFNMCP_CLIENT_DIR") {
         return Paths { node: PathBuf::from("node"), client: PathBuf::from(dir) };
     }

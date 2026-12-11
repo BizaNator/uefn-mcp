@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
 pub const PORTAL: &str = "https://uefnmcp.com/portal";
 const UPDATE_EVERY: Duration = Duration::from_secs(6 * 60 * 60);
@@ -62,17 +62,26 @@ fn settings_path() -> std::path::PathBuf {
 }
 
 fn load_settings() -> AppSettings {
-    std::fs::read(settings_path())
-        .ok()
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .unwrap_or_default()
+    match std::fs::read(settings_path()) {
+        Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or(AppSettings { auto_update: false }),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => AppSettings::default(),
+        Err(_) => AppSettings { auto_update: false },
+    }
 }
 
-fn save_settings(settings: &AppSettings) {
-    let _ = std::fs::create_dir_all(client::data_dir());
-    if let Ok(bytes) = serde_json::to_vec(settings) {
-        let _ = client::atomic_write(&settings_path(), &bytes);
-    }
+fn save_settings(settings: &AppSettings) -> Result<(), String> {
+    let path = settings_path();
+    let bytes = serde_json::to_vec(settings).map_err(|_| "settings_unavailable")?;
+    std::fs::create_dir_all(client::data_dir()).map_err(|_| "settings_unavailable")?;
+    client::atomic_write(&path, &bytes).map_err(|_| "settings_unavailable".into())
+}
+
+/// Custom app commands also require the bundled settings origin at the Rust boundary.
+fn settings_window(window: &WebviewWindow) -> Result<(), String> {
+    let url = window.url().map_err(|_| "settings_only")?;
+    let local = matches!((url.scheme(), url.host_str()),
+        ("tauri", Some("localhost")) | ("http", Some("tauri.localhost")) | ("https", Some("tauri.localhost")));
+    if window.label() == "settings" && local { Ok(()) } else { Err("settings_only".into()) }
 }
 
 /// One view of everything the tray and the settings window show.
@@ -92,13 +101,15 @@ pub fn snapshot(app: &AppHandle) -> Value {
 }
 
 #[tauri::command]
-fn get_state(app: AppHandle) -> Value {
-    snapshot(&app)
+fn get_state(app: AppHandle, window: WebviewWindow) -> Result<Value, String> {
+    settings_window(&window)?;
+    Ok(snapshot(&app))
 }
 
 /// field: autostart | remote_commands | stills (bool) or paused_until (minutes from now, or null to resume).
 #[tauri::command]
-fn set_privacy(app: AppHandle, field: String, value: Value) -> Result<Value, String> {
+fn set_privacy(app: AppHandle, window: WebviewWindow, field: String, value: Value) -> Result<Value, String> {
+    settings_window(&window)?;
     {
         let state = app.state::<State>();
         let mut shared = state.lock().unwrap();
@@ -111,37 +122,44 @@ fn set_privacy(app: AppHandle, field: String, value: Value) -> Result<Value, Str
 }
 
 #[tauri::command]
-fn set_auto_update(app: AppHandle, on: bool) -> Value {
+fn set_auto_update(app: AppHandle, window: WebviewWindow, on: bool) -> Result<Value, String> {
+    settings_window(&window)?;
     {
         let state = app.state::<State>();
         let mut shared = state.lock().unwrap();
-        shared.settings.auto_update = on;
-        save_settings(&shared.settings);
+        let settings = AppSettings { auto_update: on };
+        save_settings(&settings)?;
+        shared.settings = settings;
     }
-    snapshot(&app)
+    Ok(snapshot(&app))
 }
 
 #[tauri::command]
-fn restart_client(app: AppHandle) -> Value {
+fn restart_client(app: AppHandle, window: WebviewWindow) -> Result<Value, String> {
+    settings_window(&window)?;
     app.state::<State>().lock().unwrap().client.restart();
     refresh(&app);
-    snapshot(&app)
+    Ok(snapshot(&app))
 }
 
 #[tauri::command]
-fn open_portal(app: AppHandle, place: String) -> Result<(), String> {
+fn open_portal(app: AppHandle, window: WebviewWindow, place: String) -> Result<(), String> {
+    settings_window(&window)?;
     open_place(&app, &place)
 }
 
 #[tauri::command]
-fn open_chat(app: AppHandle) {
+fn open_chat(app: AppHandle, window: WebviewWindow) -> Result<(), String> {
+    settings_window(&window)?;
     show_chat(&app);
+    Ok(())
 }
 
 #[tauri::command]
-async fn check_update(app: AppHandle) -> Value {
+async fn check_update(app: AppHandle, window: WebviewWindow) -> Result<Value, String> {
+    settings_window(&window)?;
     run_update(&app, true).await;
-    snapshot(&app)
+    Ok(snapshot(&app))
 }
 
 /// Only fixed Portal places open from the app: a page can never hand it an address.
