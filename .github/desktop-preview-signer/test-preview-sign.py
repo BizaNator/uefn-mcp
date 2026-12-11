@@ -16,6 +16,14 @@ HEAD = "a" * 40
 BASE = "b" * 40
 
 
+class WorkflowTests(unittest.TestCase):
+    def test_windows_package_checks_out_the_pr_head_verified_by_signer(self):
+        workflow = (Path(__file__).resolve().parents[1] / "workflows" / "desktop.yml").read_text()
+        windows = workflow.split("\n  windows:\n", 1)[1].split("\n  signed-release:\n", 1)[0]
+        checkout = windows.split("      - uses: actions/checkout@", 1)[1].split("\n      - ", 1)[0]
+        self.assertIn("\n          ref: ${{ github.event.pull_request.head.sha || github.sha }}\n", checkout + "\n")
+
+
 class AuthorizationTests(unittest.TestCase):
     def setUp(self):
         base = {"repo": REPO, "ref": "main", "sha": BASE}
