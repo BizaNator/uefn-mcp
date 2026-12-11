@@ -10,7 +10,7 @@ import { join } from 'path';
 import { indexProject, loadGraph, defaultRoot, readSymbolSource } from './store.js';
 import { search, symbol, traverse, explain, impact, audit, findNode, graphStats, RELATIONS, RESOLUTIONS, CAVEAT } from './graph.js';
 import { bootstrapBrief, readCachedBrief } from './bootstrap.js';
-import { PANEL_URI, PANEL_MIME, PANEL_HTML, panelToolMeta, panelResourceMeta, panelText } from './panel.js';
+import { PANEL_URI, PANEL_MIME, PANEL_HTML, panelToolMeta, panelResourceMeta, panelText, verseGraphPanelData } from './panel.js';
 
 export const GRAPH_TOOLS = Object.freeze([
   'verse_graph_index',
@@ -172,10 +172,7 @@ export function registerVerseGraphTools(server, { runEditor } = {}) {
     _meta: panelToolMeta(),
   }, wrap(async ({ view, seeds, depth, node_budget, root }) => {
     const g = await graphFor(root);
-    const startSeeds = seeds && seeds.length ? seeds
-      : g.nodes.filter((n) => ['class', 'struct', 'interface', 'enum', 'module'].includes(n.kind) && g.byId.get(n.parent)?.kind === 'file').map((n) => n.id).slice(0, 60);
-    const graph = traverse(g, { seeds: startSeeds, direction: 'both', depth: depth || 2, nodeBudget: node_budget || 300 });
-    const payload = { verse_graph: true, view: view || 'graph', stats: graphStats(g), graph, audit: audit(g, { policy: await policyFor(g), limit: 200 }), caveat: CAVEAT };
+    const payload = verseGraphPanelData(g, { view, seeds, depth, nodeBudget: node_budget, policy: await policyFor(g) });
     return { content: [{ type: 'text', text: panelText(payload) }], structuredContent: payload };
   }));
 }
