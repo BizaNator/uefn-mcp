@@ -15,7 +15,7 @@ export const CHANNELS = ['release', 'beta', 'alpha'];
 /** The channel a version belongs to: 1.2.3 release, 1.2.3-beta.N beta, 1.2.3-alpha.N alpha. */
 export function channelOf(version) {
   const match = /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-(alpha|beta)\.(?:0|[1-9]\d*))?$/.exec(version);
-  if (!match) throw new Error('unexpected version ' + version);
+  if (!match || version.length >= 64) throw new Error('unexpected desktop version');
   return match[1] || 'release';
 }
 
@@ -41,6 +41,13 @@ async function readbackSha256(response, size) {
   }
 }
 
+function sameFeed(expected, actual) {
+  return expected.version === actual?.version && expected.pub_date === actual.pub_date &&
+    expected.notes === actual.notes &&
+    expected.platforms?.['windows-x86_64']?.url === actual.platforms?.['windows-x86_64']?.url &&
+    expected.platforms?.['windows-x86_64']?.signature === actual.platforms?.['windows-x86_64']?.signature;
+}
+
 export async function publish({ dir, channel, key, send = fetch, read = readFileSync }) {
   if (!CHANNELS.includes(channel)) throw new Error('unknown channel ' + channel);
   if (!key) throw new Error('UEFNMCP_DESKTOP_PUBLISH_KEY is not set');
@@ -58,20 +65,28 @@ export async function publish({ dir, channel, key, send = fetch, read = readFile
   if (!Buffer.isBuffer(bytes) || !bytes.length) throw new Error('installer bytes unavailable');
   const digest = createHash('sha256').update(bytes).digest('hex');
   const headers = { Authorization: 'Bearer ' + key };
+  const readPublic = url => send(url, { method: 'GET', redirect: 'error', cache: 'no-store' });
   const check = (response, what) => {
     if (!response.ok) throw new Error(`${what}: ${response.status}`);
   };
-  check(await send(url, {
-    method: 'PUT', redirect: 'error', body: bytes,
-    headers: { ...headers, 'Content-Length': String(bytes.length), 'Content-Type': 'application/octet-stream',
-      'X-Desktop-SHA256': digest, 'X-Desktop-Signature': artifact.signature },
-  }), 'installer');
-  const served = await send(url, { method: 'GET', redirect: 'error', cache: 'no-store' });
+  // A retry first verifies immutable bytes already served at this exact version.
+  let served = await readPublic(url);
+  if (served.status === 404) {
+    check(await send(url, {
+      method: 'PUT', redirect: 'error', body: bytes,
+      headers: { ...headers, 'Content-Length': String(bytes.length), 'Content-Type': 'application/octet-stream',
+        'X-Desktop-SHA256': digest, 'X-Desktop-Signature': artifact.signature },
+    }), 'installer');
+    served = await readPublic(url);
+  }
   if (await readbackSha256(served, bytes.length) !== digest) throw new Error('installer readback digest differs');
   check(await send(feedUrl(channel), {
     method: 'PUT', redirect: 'error', body: text, headers: { ...headers, 'Content-Type': 'application/json',
       'X-Desktop-Readback-SHA256': digest },
   }), channel + ' feed');
+  const servedFeed = await readPublic(feedUrl(channel));
+  check(servedFeed, channel + ' feed readback');
+  if (!sameFeed(feed, await servedFeed.json())) throw new Error('channel feed readback differs');
   return { version: feed.version, installer, channel, sha256: digest };
 }
 

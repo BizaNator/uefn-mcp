@@ -165,34 +165,38 @@ test('a build publishes its exact installer first and then only its own channel 
   const io = { read: path => (path.endsWith('latest.json') ? feed : Buffer.from('exe')),
     send: async (url, init) => {
       sent.push([init.method, url, init.headers || {}]);
-      return new Response(init.method === 'GET' ? 'exe' : '{}');
+      if (sent.length === 1) return new Response(null, { status: 404 });
+      if (init.method === 'GET') return new Response(url.endsWith('latest.json') ? feed : 'exe');
+      return new Response('{}');
     } };
   const done = await publish({ dir: 'out', channel: 'beta', key: 'k', ...io });
   assert.equal(done.channel, 'beta');
   assert.deepEqual(sent.map(([method, url]) => [method, url]), [
+    ['GET', 'https://uefnmcp.com/download/desktop/beta/' + installer],
     ['PUT', 'https://uefnmcp.com/download/desktop/beta/' + installer],
     ['GET', 'https://uefnmcp.com/download/desktop/beta/' + installer],
     ['PUT', 'https://uefnmcp.com/download/desktop/beta/latest.json'],
+    ['GET', 'https://uefnmcp.com/download/desktop/beta/latest.json'],
   ]);
-  assert.equal(sent[0][2]['Content-Length'], '3');
-  assert.equal(sent[0][2]['X-Desktop-Signature'], 'sig');
-  assert.match(sent[0][2]['X-Desktop-SHA256'], /^[0-9a-f]{64}$/);
-  assert.equal(sent[1][2].Authorization, undefined);
-  assert.equal(sent[2][2]['X-Desktop-Readback-SHA256'], done.sha256);
-  assert.equal(sent[0][2].Authorization, 'Bearer k');
-  assert.equal(sent[2][2].Authorization, 'Bearer k');
+  assert.equal(sent[1][2]['Content-Length'], '3');
+  assert.equal(sent[1][2]['X-Desktop-Signature'], 'sig');
+  assert.match(sent[1][2]['X-Desktop-SHA256'], /^[0-9a-f]{64}$/);
+  assert.equal(sent[2][2].Authorization, undefined);
+  assert.equal(sent[3][2]['X-Desktop-Readback-SHA256'], done.sha256);
+  assert.equal(sent[1][2].Authorization, 'Bearer k');
+  assert.equal(sent[3][2].Authorization, 'Bearer k');
   const invalidReadback = [];
   await assert.rejects(publish({ dir: 'out', channel: 'beta', key: 'k', ...io,
     send: async (_url, init) => { invalidReadback.push(init.method); return new Response(init.method === 'GET' ? 'bad' : '{}'); },
   }), /installer readback digest differs/);
-  assert.deepEqual(invalidReadback, ['PUT', 'GET']);
+  assert.deepEqual(invalidReadback, ['GET']);
   await assert.rejects(publish({ dir: 'out', channel: 'release', key: 'k', ...io }), /not a release build/);
   await assert.rejects(publish({ dir: 'out', channel: 'beta', key: '', ...io }), /PUBLISH_KEY/);
   let traversed = false;
   await assert.rejects(publish({ dir: 'out', channel: 'beta', key: 'k', ...io, read: () => feed.replace(installer, '../private-file'),
     send: async () => { traversed = true; return new Response('{}'); } }), /exact signed installer/);
   assert.equal(traversed, false);
-  await assert.rejects(publish({ dir: 'out', channel: 'beta', key: 'k', ...io, send: async () => new Response('no', { status: 401 }) }), /installer: 401/);
+  await assert.rejects(publish({ dir: 'out', channel: 'beta', key: 'k', ...io, send: async () => new Response('no', { status: 401 }) }), /installer readback: 401/);
 });
 
 test('an unverified save or replacement editor never triggers a force-close retry', async t => {

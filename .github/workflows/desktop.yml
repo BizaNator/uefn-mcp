@@ -53,6 +53,7 @@ jobs:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/desktop-v') && github.ref_protected
     runs-on: windows-latest
     permissions:
+      actions: read
       contents: write
     steps:
       - uses: actions/checkout@v4
@@ -64,24 +65,70 @@ jobs:
           node-version: 22
       - uses: dtolnay/rust-toolchain@stable
       - name: Verify the approved release ref
+        id: release
         shell: bash
         run: |
           set -euo pipefail
           version=$(node -p "require('./desktop/src-tauri/tauri.conf.json').version")
-          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-(alpha|beta)\.(0|[1-9][0-9]*))?$ ]]
+          [ "${#version}" -lt 64 ]
+          channel="${BASH_REMATCH[5]:-release}"
           [ "desktop-v${version}" = "${GITHUB_REF_NAME}" ]
+          [ "$(git rev-parse HEAD)" = "$(git rev-parse "refs/tags/${GITHUB_REF_NAME}^{commit}")" ]
           git merge-base --is-ancestor HEAD origin/main
+          printf 'version=%s\nchannel=%s\nsource=%s\n' "$version" "$channel" "$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Find the verified bundle from this run
+        id: retry
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          count=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts?name=desktop-signed-release" --jq '[.artifacts[] | select(.expired == false)] | length')
+          [[ "$count" == 0 || "$count" == 1 ]]
+          echo "bundle=$count" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@v4
+        if: steps.retry.outputs.bundle == '1'
+        with:
+          name: desktop-signed-release
+          path: dist-desktop
+          github-token: ${{ github.token }}
+          run-id: ${{ github.run_id }}
+      - name: Recover the exact bundle from an existing GitHub release
+        id: recovery
+        if: steps.retry.outputs.bundle == '0'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          rc=0
+          gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${GITHUB_REF_NAME}" > release-query.json 2> release-query.err || rc=$?
+          if [ "$rc" = 0 ]; then
+            gh release download "$GITHUB_REF_NAME" --pattern '*' --dir dist-desktop
+            echo 'restored=1' >> "$GITHUB_OUTPUT"
+          elif grep -Fq '(HTTP 404)' release-query.err; then
+            echo 'restored=0' >> "$GITHUB_OUTPUT"
+          else
+            echo 'Could not determine whether this tag was already released.' >&2
+            exit "$rc"
+          fi
       - run: node desktop/scripts/stage-client.mjs
+        if: steps.recovery.outputs.restored == '0'
       - name: Bundled client smoke
+        if: steps.recovery.outputs.restored == '0'
         shell: bash
         run: |
           cd desktop/src-tauri/resources
           ./node/node.exe --input-type=module -e "await import('./client/src/machine-presence.js'); await import('./client/src/machine-privacy.js'); console.log('client loads')"
       - run: npm ci
+        if: steps.recovery.outputs.restored == '0'
         working-directory: desktop
       - run: cargo test --locked
+        if: steps.recovery.outputs.restored == '0'
         working-directory: desktop/src-tauri
       - name: Build and sign the Tauri update artifact
+        if: steps.recovery.outputs.restored == '0'
         working-directory: desktop
         shell: bash
         env:
@@ -100,8 +147,66 @@ jobs:
           UEFNMCP_UPDATER_PUBKEY: ${{ vars.UEFNMCP_UPDATER_PUBKEY }}
           UEFNMCP_DESKTOP_DIST: ../../dist-desktop
         run: cargo test --locked --test release_signature -- --ignored
-      - name: Attach installer and updater feed to the protected tag
+      - name: Seal provenance and checksums
+        if: steps.recovery.outputs.restored == '0'
+        shell: bash
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+          SOURCE: ${{ steps.release.outputs.source }}
+          UEFNMCP_UPDATER_PUBKEY: ${{ vars.UEFNMCP_UPDATER_PUBKEY }}
+        run: node desktop/scripts/release-bundle.mjs seal dist-desktop "$VERSION" "$SOURCE"
+      - name: Check immutable release provenance
+        shell: bash
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+          SOURCE: ${{ steps.release.outputs.source }}
+          UEFNMCP_UPDATER_PUBKEY: ${{ vars.UEFNMCP_UPDATER_PUBKEY }}
+        run: node desktop/scripts/release-bundle.mjs verify dist-desktop "$VERSION" "$SOURCE"
+      - uses: actions/upload-artifact@v4
+        if: steps.retry.outputs.bundle == '0'
+        with:
+          name: desktop-signed-release
+          path: dist-desktop/*
+          if-no-files-found: error
+      - name: Attach or verify the immutable GitHub release
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "${GITHUB_REF_NAME}" dist-desktop/* --title "UEFNMCP for Windows ${GITHUB_REF_NAME#desktop-v}" --generate-notes --verify-tag --latest=false
+          CHANNEL: ${{ steps.release.outputs.channel }}
+          VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          set -euo pipefail
+          prerelease=false
+          preview=()
+          if [ "$CHANNEL" != release ]; then prerelease=true; preview+=(--prerelease); fi
+          rc=0
+          gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${GITHUB_REF_NAME}" > release-query.json 2> release-query.err || rc=$?
+          if [ "$rc" != 0 ]; then
+            if ! grep -Fq '(HTTP 404)' release-query.err; then
+              echo 'Could not verify an existing Desktop release.' >&2
+              exit "$rc"
+            fi
+            gh release create "$GITHUB_REF_NAME" --draft --title "UEFNMCP for Windows $VERSION" --generate-notes --verify-tag --latest=false "${preview[@]}"
+            gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${GITHUB_REF_NAME}" > release-query.json
+          fi
+          [ "$(jq -r '.prerelease' release-query.json)" = "$prerelease" ]
+          draft=$(jq -r '.draft' release-query.json)
+          if [ "$draft" = true ]; then
+            for path in dist-desktop/*; do
+              name=${path##*/}
+              if ! jq -e --arg name "$name" '.assets[] | select(.name == $name)' release-query.json >/dev/null; then
+                gh release upload "$GITHUB_REF_NAME" "$path"
+              fi
+            done
+          else
+            [ "$draft" = false ]
+          fi
+          gh release download "$GITHUB_REF_NAME" --pattern '*' --dir github-readback
+          diff -qr -- dist-desktop github-readback
+          if [ "$draft" = true ]; then gh release edit "$GITHUB_REF_NAME" --draft=false --latest=false; fi
+      - name: Publish and read back the selected HTTPS channel
+        shell: bash
+        env:
+          CHANNEL: ${{ steps.release.outputs.channel }}
+          UEFNMCP_DESKTOP_PUBLISH_KEY: ${{ secrets.UEFNMCP_DESKTOP_PUBLISH_KEY }}
+        run: node desktop/scripts/publish.mjs dist-desktop "$CHANNEL"

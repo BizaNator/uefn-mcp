@@ -62,7 +62,7 @@ The installer lands in `desktop/src-tauri/target/release/bundle/nsis/`. It insta
 needs no administrator prompt. It is not Microsoft-signed, so Windows SmartScreen shows "unknown
 publisher" once on install.
 
-Ordinary PR and manual builds run without signing credentials. The protected stable tag
+Ordinary PR and manual builds run without signing credentials. The protected Desktop tag
 workflow signs the release and verifies the exact installer against the configured update public
 key before publishing it. Preview channels need their own signed installer and feed. A Tauri
 signature authenticates the updater artifact and leaves Windows publisher verification separate.
@@ -73,8 +73,18 @@ Release, Beta and Alpha use separate HTTPS feeds on uefnmcp.com. A channel's pub
 writes its signed installer before switching its own feed. Preview subscribers can also
 receive a newer Beta or Release build through that build's own feed. `scripts/publish.mjs` is the
 publisher client and requires the hosted publication integration and its scoped credential.
-The protected stable tag attaches the signed installer and feed to GitHub Releases without
-changing the Node client's latest release. Preview feeds remain inactive until approved delivery.
+A protected `desktop-v<version>` tag must point to a commit on main and match the app version in
+`src-tauri/tauri.conf.json`. The release workflow accepts plain versions, `x.y.z-alpha.N`, and
+`x.y.z-beta.N`. It checks the actual signed Windows installer, stores a signed bundle with checksum
+and source receipts on GitHub, and publishes only the matching HTTPS feed. Alpha and Beta are GitHub
+prereleases. Desktop tags leave the ordinary Node client release pointer alone.
+
+The protected publishing step uses `UEFNMCP_DESKTOP_PUBLISH_KEY` to authenticate only the canonical
+installer and feed uploads. It verifies both via public HTTPS reads. If Site publishing is unavailable,
+the workflow fails after recording the verified GitHub bundle. After the publishing configuration is
+restored, rerun that same protected tag job. It reuses the original bundle and will stop on conflicting
+bytes or an advanced channel. The archived `latest.json`, signed versioned installer, signature,
+`SHA256SUMS` and `release-receipt.json` identify the exact retry inputs.
 
 ## Develop without Windows
 
@@ -88,8 +98,7 @@ Presence only publishes tray state on Windows, so elsewhere the window shows "St
 
 ## Not here yet
 
-Publishing the tag's files to `uefnmcp.com/download/desktop/` (today they are attached to the GitHub
-release), live view, remote control and take over.
+Live view, remote control and take over.
 
 ## Taking over from the PowerShell install
 
