@@ -1,6 +1,6 @@
 {
   "schema": "uefn-console-route-contract/1",
-  "status": "Xbox (native Xbox app window, bridge v11) supports capture and control, verified by Bulkshit Dragon's dragoncamp crew in real-world use. PS routes (ps_remote_play, chiaki) are reserved by the bridge.",
+  "status": "Xbox input requires the scoped bridge v11. Bulkshit Dragon's dragoncamp crew previously verified Xbox window capture and control in real-world use. PS routes (ps_remote_play, chiaki) are reserved by the bridge.",
   "owners": {
     "capture": "BMON-1312",
     "action_map": "BMON-1311",
