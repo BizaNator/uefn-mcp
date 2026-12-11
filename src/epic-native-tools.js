@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { EpicMcpClient, assertLoopbackEpicMcpUrl } from './epic-mcp-client.js';
 import { UnrealMcpClient } from './unreal-mcp-client.js';
-import { discoverEditorCapabilities, editorDiscoveryPayload, editorDiscoveryRows, invalidateEditorCapabilities, withEditorCapabilityLock } from './editor-capabilities.js';
+import { describeEditorToolset, discoverEditorCapabilities, editorDescribeTool, editorDiscoveryPayload, editorDiscoveryRows, invalidateEditorCapabilities, withEditorCapabilityLock } from './editor-capabilities.js';
 import { nativeDestructiveGate } from './autonomy-policy.js';
 import { fabGateForNativeTool } from './fab-toolset-policy.js';
 
@@ -102,8 +102,9 @@ export function createEditorNativeToolManager(server, { engines = ['uefn', 'unre
         }
         if (cursor) throw new Error('native_catalog_pagination_exceeded');
         if (tool.toolset) {
-          if (!tools.some(t => t.name === 'describe_toolset') || !tools.some(t => t.name === 'call_tool')) throw new Error('native_toolset_discovery_unavailable');
-          tools = editorDiscoveryRows(editorDiscoveryPayload(await state.client.request('tools/call', { name: 'describe_toolset', arguments: { toolset_name: tool.toolset } })), 'tools');
+          const describeTool = editorDescribeTool(tools);
+          if (!describeTool || !tools.some(t => t.name === 'call_tool')) throw new Error('native_toolset_discovery_unavailable');
+          tools = await describeEditorToolset((m, p) => state.client.request(m, p), describeTool, tool.toolset);
         }
         const live = tools.find(t => qualified(tool.toolset, t.name) === tool.tool);
         if (!live || schemaSha256(live.inputSchema) !== tool.schema_sha256) throw new Error('native_capability_schema_changed');

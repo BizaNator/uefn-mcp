@@ -24,10 +24,62 @@ const HOST_ID_RE = /^[a-f0-9]{32}$/;
 const readHostId = async file => String(await readFile(file, 'utf8').catch(() => '')).trim();
 let processHostId = null;
 
+const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+/** Wait briefly for another writer's id to appear: a 'wx' write is visible before its content is. */
+async function settled(file, tries) {
+  for (let attempt = 0; attempt < tries; attempt++) {
+    const value = await readHostId(file);
+    if (HOST_ID_RE.test(value)) return value;
+    await pause(10);
+  }
+  return null;
+}
+
+/**
+ * Repair of an existing malformed file, single-winner: only the caller that creates host-id.repair
+ * exclusively may replace host-id, and it does so only when host-id is still malformed under that
+ * lock. A valid id is never replaced, so every caller returns the same one. A lock left by a repair
+ * that did not finish is not taken over (two takers could both replace the file): the caller gets
+ * host_id_repair_locked instead.
+ */
+async function repair(file, dir, candidate) {
+  const lock = `${file}.repair`;
+  for (let attempt = 0; attempt < 300; attempt++) {
+    const value = await readHostId(file);
+    if (HOST_ID_RE.test(value)) return value;
+    let held = false;
+    try {
+      await writeFile(lock, `${process.pid} ${new Date().toISOString()}\n`, { encoding: 'utf8', flag: 'wx' });
+      held = true;
+    } catch (error) {
+      if (error?.code !== 'EEXIST') throw error;
+    }
+    if (held) {
+      const temp = join(dir, `host-id.${randomBytes(8).toString('hex')}.tmp`);
+      try {
+        const again = await readHostId(file);
+        if (HOST_ID_RE.test(again)) return again;
+        await writeFile(temp, `${candidate}\n`, { encoding: 'utf8', flag: 'wx' });
+        await rename(temp, file);
+        const persisted = await readHostId(file);
+        if (!HOST_ID_RE.test(persisted)) throw new Error('host_id_unreadable');
+        return persisted;
+      } finally {
+        await rm(temp, { force: true });
+        await rm(lock, { force: true });
+      }
+    }
+    await pause(10);
+  }
+  throw Object.assign(new Error(`host_id_repair_locked: the recorder's host-id file is damaged and another repair did not finish. Close other UEFN MCP clients on this PC, delete ${lock}, and try again.`), { code: 'host_id_repair_locked' });
+}
+
 /**
  * Single-winner initialization: the candidate id is written to a private temp file, then linked to
  * host-id, which fails with EEXIST when another writer won; every caller then returns the persisted
- * value. A link publishes the complete file at once, so a reader never sees a partial id.
+ * value. A link publishes the complete file at once, so a reader never sees a partial id. An
+ * existing file that stays malformed is repaired by repair(), also single-winner.
  */
 export async function hostId({ env = process.env, home = homedir() } = {}) {
   const file = hostIdFile(env, home);
@@ -46,20 +98,14 @@ export async function hostId({ env = process.env, home = homedir() } = {}) {
       await link(temp, file);
     } catch (error) {
       if (error?.code === 'EEXIST') {
-        const winner = await readHostId(file);
-        if (HOST_ID_RE.test(winner)) return winner;
-        // An existing but malformed file (not a race): replace it atomically, then read back.
-        await rename(temp, file);
-      } else if (['EPERM', 'ENOTSUP', 'EXDEV', 'ENOSYS'].includes(error?.code)) {
+        return (await settled(file, 20)) ?? await repair(file, dir, candidate);
+      }
+      if (['EPERM', 'ENOTSUP', 'EXDEV', 'ENOSYS'].includes(error?.code)) {
         // No hard links on this volume: exclusive create (writers race on 'wx'; the loser reads back).
         await writeFile(file, `${candidate}\n`, { encoding: 'utf8', flag: 'wx' }).catch(e => { if (e?.code !== 'EEXIST') throw e; });
-        for (let attempt = 0; attempt < 50; attempt++) {
-          const value = await readHostId(file);
-          if (HOST_ID_RE.test(value)) return value;
-          await new Promise(resolve => setTimeout(resolve, 10));
-        }
-        throw new Error('host_id_unreadable');
-      } else throw error;
+        return (await settled(file, 50)) ?? await repair(file, dir, candidate);
+      }
+      throw error;
     }
     const persisted = await readHostId(file);
     if (!HOST_ID_RE.test(persisted)) throw new Error('host_id_unreadable');

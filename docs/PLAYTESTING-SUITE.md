@@ -336,7 +336,7 @@ Local mode stays advisory by default: `control` is refused while
 `UEFN_PLAYTEST_JUDGE=local`. For an operator-run character-control
 benchmark only, setting `UEFN_PLAYTEST_LOCAL_CONTROL_BENCHMARK=1` in the
 client environment lets validated local answers drive a `control`
-scenario. The benchmark is a local-operator path only. Before any route probe,
+scenario. Before any route probe,
 capture or run record, it requires:
 
 - any caller: local stdio, or an authenticated LAN/HTTP caller (owner

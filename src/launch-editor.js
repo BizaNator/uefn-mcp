@@ -132,6 +132,7 @@ export function parseRelaunchResult({ stdout = '', stderr = '', exitCode = 0 } =
   const ready = expected.action === 'close'
     ? doc.closed === true && doc.launched === false
     : doc.relay === true && doc.verseWorkflow === true
+      && doc.projectOpenVerified !== false && doc.launchedElevated !== true
       && Number.isInteger(doc.pid) && doc.pid > 0 && Number.isInteger(doc.sessionId) && doc.sessionId > 0;
   const ok = exitCode === 0 && doc.ok === true && doc.uncertain === false && ready;
   return { ...doc, ok, retryAllowed:false, exitCode, log,
@@ -174,7 +175,7 @@ export async function runViaScheduledTask(exe, args, { timeoutMs, operationId, s
   write(files.cmd, scheduledTaskWrapper({ exe, args, ...files }));
   const schtasks = (a) => spawnSyncFn('schtasks', a, { encoding: 'utf8', windowsHide: true, timeout: 30000 });
   try {
-    const created = schtasks(['/Create', '/TN', task, '/TR', `"${files.cmd}"`, '/SC', 'ONCE', '/ST', '23:59', '/IT', '/F']);
+    const created = schtasks(['/Create', '/TN', task, '/TR', `"${files.cmd}"`, '/SC', 'ONCE', '/ST', '23:59', '/IT', '/RL', 'LIMITED', '/F']);
     if (created.status !== 0) throw new Error(`Interactive scheduled task could not be created: ${String(created.stderr || created.stdout).trim()}`);
     const ran = schtasks(['/Run', '/TN', task]);
     if (ran.status !== 0) throw new Error(`Interactive scheduled task could not start (is the user logged on?): ${String(ran.stderr || ran.stdout).trim()}`);
@@ -193,10 +194,9 @@ export async function runViaScheduledTask(exe, args, { timeoutMs, operationId, s
   }
 }
 
-/** No inline Python execution, settings writes or automatic retry. No approval
- * file: the Windows helper journals its own intent, performs process/custody
- * checks, refuses when a person used the desktop recently (unless force), and
- * with force closes a dirty/hung editor (graceful close, then kill).
+/** The Windows helper journals its intent, checks process custody, and prepares
+ * startup settings after editor exit. Recent desktop input blocks closing
+ * unless force, which can also close a dirty/hung editor (graceful, then kill).
  */
 export async function launchEditor(opts = {}) {
   const env = opts.env || process.env;

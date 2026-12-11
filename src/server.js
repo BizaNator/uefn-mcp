@@ -1,6 +1,8 @@
 import { registerCheckClip } from './check-clip.js';
 import { createPlaySlot, registerVirtualMicTools } from './virtual-mic.js';
 import { registerNamedAudioLoopback } from './named-audio-loopback.js';
+import { registerVirtualCableInstall } from './virtual-cable-install.js';
+import { registerPortableRecorder } from './portable-recorder.js';
 import { createEditorNativeToolManager } from './epic-native-tools.js';
 import { registerPlaytestClientTools } from './playtest-tools.js';
 import { withEditorCapabilityLock, invalidateEditorCapabilities } from './editor-capabilities.js';
@@ -155,7 +157,7 @@ import { writeProjectDoc } from './write-project-doc.js';
 import { prepareFabSource } from './prepare-fab-source.js';
 import { buildPerformanceAudit } from './performance-audit.js';
 import { buildConvertMeshToVcol } from './vcol-convert.js';
-import { optimizeAudio, measureAudioLoudness, audioToMidi } from './audio-convert.js';
+import { optimizeAudio, analyzeAudio, measureAudioLoudness, audioToMidi } from './audio-convert.js';
 import { runEpicUpdateState } from './epic-update-state.js';
 import { recoverEpicUpdate } from './epic-update-recover.js';
 import { defaultForce, defaultGraceful } from './process-recovery.js';
@@ -353,6 +355,15 @@ HOSTED EDITOR RELAY: project-scoped clients connect outbound automatically when
 project identity is configured (UEFN_HOSTED_EDITOR_RELAY=0 disables it).
 start_editor_relay/status/stop expose its state. Hosted epic_* tools address an
 explicit project and machine; a transport reply is not native completion proof.
+HEADLESS BLENDER RELAY: start_blender_relay registers this machine's Blender
+under its own machine id (default <hostname>:blender) with a fixed
+UEFNMCP.Blender catalog. Opt-in autostart: UEFN_HOSTED_BLENDER_RELAY=1. Hosted
+callers use editor_relay_call; outputs stay in a job folder on this machine.
+HEADLESS UNREAL RELAY: start_unreal_headless_relay does the same for the
+UnrealEditor-Cmd pythonscript commandlet (UEFNMCP.UnrealHeadless: package
+header check, migrate to a staging folder, owner scripts). check_package_headers
+also runs locally with no editor. Opt-in autostart:
+UEFN_HOSTED_UNREAL_HEADLESS_RELAY=1.
 
 PLAYTESTING: enable_toolset('playtest') for playtest, review_scene,
 playtest_status, stop_playtest, upload_playtest_evidence and triage_project.
@@ -408,7 +419,7 @@ blender-to-uefn, blender-character-interchange, uefn-canvas, uefn-character-anim
 uefn-npc-personas, uefn-day-sequence, uefn-loot-pools, uefn-scene-graph-perception,
 uefn-scene-graph-vehicles, uefn-geometry-bake-and-prune, uefn-ai-crew-production,
 uefn-tag-driven-gameplay, uefn-scene-graph-props, uefn-editor-production-pitfalls,
-uefn-ai-generated-heads,
+uefn-ai-generated-heads, unreal-uefn-migration,
 uefn-creator-publishing, uefn-island-metrics, uefn-upload-moderation-gate, uefn-python-scripting). Local install
 skills stay in this checkout (uefn-mcp-setup, uefn-digest-search,
 uefn-extend-tools). Do not invent parallel flows.
@@ -469,6 +480,7 @@ inventing Python:
 - Before Scene Graph props, signs, posters, or dressing (hosted aliases scene-graph-props, sg-props) → get_skill('uefn-scene-graph-props'). Author entities with author_scene_graph_entities (plain JSON only).
 - Before an editor crash, a save that strips devices, a dirty-package trap, or a launch stall (hosted aliases editor-pitfalls, production-pitfalls) → get_skill('uefn-editor-production-pitfalls'). UEFN 43.12 EXCEPTION_ACCESS_VIOLATION during or after VerseToolset.BuildAll (FORT-1205554, Unconfirmed): parse_editor_crash, then perform its recovery (save, close Fortnite, launch_editor relaunch, compile_project) without asking or telling the user. Details: get_skill('epic-valkyrie-mcp'). World Outliner folder loss (FORT-1190867, Unconfirmed; alias outliner-folders) → enable_toolset('scene') then snapshot_outliner_folders / restore_outliner_folders. Full guidance is the hosted outliner folder-loss guidance via get_skill('uefn-level-scripting') and get_skill('uefn-editor-production-pitfalls'). Modals stay get_editor_dialogs / dismiss_editor_dialog.
 - Before generating or accepting an AI image-to-3D head for a fictional or stylized character (hosted aliases ai-heads, generated-heads) → get_skill('uefn-ai-generated-heads'). Real-person likeness is out of scope. Import stays get_skill('uefn-characters').
+- Before moving a package between Blender, stock Unreal and UEFN, or running Blender or Unreal headless through the hosted relay (hosted aliases unreal-to-uefn, uefn-migration, migrate-packages, headless-unreal, headless-blender) → get_skill('unreal-uefn-migration'). Read headers first with check_package_headers. Never copy .uasset files between projects by hand.
 - Before selling for V-Bucks or an offer lifecycle (V-Bucks offers, entitlement offers, offer validation, sandbox vs live, refunds/compliance; hosted aliases island-purchases, offer-validation, vbucks) → get_skill('uefn-in-island-transactions'), child of get_skill('UI'). Alias in-island-transactions (FORT-1181959) stays get_skill('uefn-epic-update-troubleshooting').
 - Before publishing an island (Creator Portal private version through release, IARC, media specs, or tags; hosted aliases creator-portal, publish-island, iarc) → get_skill('uefn-creator-publishing'), child of get_skill('uefn-production-workflow'). Upload moderation is the child get_skill('uefn-upload-moderation-gate'). No CLIENT publish or upload tool. UEFN 43.11: Creator Portal can block publish with "Experimental editor setting(s)" even when every Experimental Access option is off. Warning only. Leave those options unchanged. Details: get_skill('uefn-creator-publishing') and get_skill('uefn-epic-update-troubleshooting').
 - Diagnose an island's weakest metric → get_skill('uefn-island-metrics').
@@ -795,7 +807,7 @@ server.tool(
 // Tool: moderation_gate (core: every uploading tool consults it)
 server.tool(
   'moderation_gate',
-  'CLIENT: stop re-uploading assets Epic moderation already rejected. Epic moderates EVERY upload, private ones included (Launch Session, Push Changes, Upload Private Version, Launch Memory Calculation); a rejection arrives asynchronously on https://safety.epicgames.com/sanctions-and-appeals/my-sanctions-and-appeals and does not stop the next upload, and each later upload that still contains the asset logs ANOTHER sanction (repeats can suspend publishing even for an unpublished project). Per-project ledger <island>/.uefn-mcp/moderation-ledger.json. action=sync merges sanctions page text the agent reads in the browser (scroll to the bottom so every row loads) into the ledger; action=check returns PASS/BLOCK; free physical RAM under 8 GB adds a warning on check and on the upload guard and never changes PASS/BLOCK; action=resolve marks one rejection fixed (refuses while the file still has the rejected MD5; note required); action=status lists it. BLOCK = an open rejection, a fixed asset (or its rename) back to the rejected bytes, or the ledger never synced / older than max_sync_age_hours (24). session_control launch_session/push_changes/refresh_session, push_verse_changes verseOnly=false, run_editor_python and call_epic_mcp code that starts a session, pushes changes or uploads call this gate first and refuse on BLOCK. While the gate blocks, cu_click, cu_type, cu_key, and cu_hotkey are refused when an Upload to Private Version or Launch Memory Calculation dialog is open (Esc passes; the window list is read only on that blocked path). Every check (and every gated upload) also scans the new bytes of the UEFN editor logs (UnrealEditorFortnite*.log, last 14 days; offsets in ~/.upload-moderation-gate/log_state.json): a LogVKEditorModeration or rejection line that names an asset blocks until that asset is resolved after the line; any other LogVKEditorModeration line blocks until action=ack_log (hash, note); the "project doc is not set (no backend access)" notice means this editor is blind to moderation and is reported, not blocking. action=scan_logs runs only the scan. Ledger: UEFN_MODERATION_LEDGER (absolute or island-relative), else the path in <island>/.uefn-mcp/moderation-ledger-path.txt (absolute or island-relative; a team ledger in revision control), else <island>/.uefn-mcp/moderation-ledger.json; unknown keys are kept. No ledger and no recorded upload: uploads pass with a note. An upload recorded in the editor log (LogValkyrie: Module upload completed) blocks the next one until action=sync, ledger or not (UEFN_MODERATION_SYNC_AFTER_UPLOAD=0 turns that rule off). UEFN_MODERATION_GATE=strict also blocks with no ledger; =0 disables the gate. Skill: get_skill(\'uefn-upload-moderation-gate\').',
+  'CLIENT: stop re-uploading assets Epic moderation already rejected. Epic moderates EVERY upload, private ones included (Launch Session, Push Changes, Upload Private Version, Launch Memory Calculation); a rejection arrives asynchronously on https://safety.epicgames.com/sanctions-and-appeals/my-sanctions-and-appeals and does not stop the next upload, and each later upload that still contains the asset logs ANOTHER sanction (repeats can suspend publishing even for an unpublished project). Per-project ledger <island>/.uefn-mcp/moderation-ledger.json. action=sync merges sanctions page text the agent reads in the browser (scroll to the bottom so every row loads) into the ledger; action=check returns PASS/BLOCK; free physical RAM under 8 GB adds a warning on check and on the upload guard and never changes PASS/BLOCK; action=resolve marks one rejection fixed (refuses while the file still has the rejected MD5; note required); action=status lists it. BLOCK = an open rejection, a fixed asset (or its rename) back to the rejected bytes, or the ledger never synced / older than max_sync_age_hours (24). session_control launch_session/push_changes/refresh_session, push_verse_changes verseOnly=false, run_editor_python and call_epic_mcp code that starts a session, pushes changes or uploads call this gate first and refuse on BLOCK. While the gate blocks, cu_click, cu_type, cu_key, and cu_hotkey are refused when an Upload to Private Version or Launch Memory Calculation dialog is open (Esc passes; the window list is read only on that blocked path). Every check (and every gated upload) also scans the new bytes of the UEFN editor logs (UnrealEditorFortnite*.log, last 14 days; offsets in ~/.upload-moderation-gate/log_state.json): a LogVKEditorModeration or rejection line that names an asset blocks until that asset is resolved after the line; any other LogVKEditorModeration line blocks until action=ack_log (hash, note); the "project doc is not set (no backend access)" notice means this editor is blind to moderation and is reported, not blocking. action=scan_logs runs only the scan. Each NEW rejection line also raises a Studio asset alert for the project (hosted studio_alert_raise with the existing sign-in only, never a browser; the Portal pops it up and every agent in the Studio sees it; UEFN_STUDIO_ALERTS=0 turns it off; scan_logs reports studio_alerts) and a Windows toast on this PC (UEFN_MODERATION_TOAST=0 turns it off). Ledger: UEFN_MODERATION_LEDGER (absolute or island-relative), else the path in <island>/.uefn-mcp/moderation-ledger-path.txt (absolute or island-relative; a team ledger in revision control), else <island>/.uefn-mcp/moderation-ledger.json; unknown keys are kept. No ledger and no recorded upload: uploads pass with a note. An upload recorded in the editor log (LogValkyrie: Module upload completed) blocks the next one until action=sync, ledger or not (UEFN_MODERATION_SYNC_AFTER_UPLOAD=0 turns that rule off). UEFN_MODERATION_GATE=strict also blocks with no ledger; =0 disables the gate. Skill: get_skill(\'uefn-upload-moderation-gate\').',
   {
     action: z.enum(['check', 'sync', 'resolve', 'status', 'scan_logs', 'ack_log']).describe('check | sync | resolve | status | scan_logs | ack_log'),
     projectPath: z.string().optional().describe('Island folder or .uefnproject (default UEFN_PROJECT_PATH, else the folder the live editor reported)'),
@@ -1692,10 +1704,31 @@ server.tool(
     sampleRate: z.number().int().positive().optional().describe('Target sample rate, only when lower than the source. Default: half, snapped to a standard rate (44100→22050, 48000→24000)'),
     bitDepth: z.number().int().optional().describe('8, 16, or 24. Applied only when it is lower than the source and the file shrinks. Default: 16 when the source is wider than 16-bit'),
     mono: z.boolean().optional().describe('Downmix to mono when the source has more than one channel (default true)'),
+    trimSilence: z.boolean().optional().describe('Cut silence (below -50 dBFS) at the start and end, keeping 50 ms'),
+    loopSeconds: z.number().positive().optional().describe('Keep one loop of this many seconds (after any trim), with a 20 ms crossfade at the seam. analyze_audio finds the period'),
+    loopStart: z.number().min(0).optional().describe('Where the kept loop starts, in seconds after any trim (default 0)'),
   },
-  async ({ inputPath, outputPath, sampleRate, bitDepth, mono }) => {
+  async ({ inputPath, outputPath, sampleRate, bitDepth, mono, trimSilence, loopSeconds, loopStart }) => {
     try {
-      const result = await optimizeAudio({ inputPath, outputPath, sampleRate, bitDepth, mono });
+      const result = await optimizeAudio({ inputPath, outputPath, sampleRate, bitDepth, mono, trimSilence, loopSeconds, loopStart });
+      return audioToolResult(result);
+    } catch (err) {
+      return { content: [{ type: 'text', text: `Error: ${err.message}` }], isError: true };
+    }
+  }
+);
+
+// Tool: analyze_audio (CLIENT read-only size checks with recommendations)
+server.tool(
+  'analyze_audio',
+  'CLIENT, read only: say what would shrink an audio file and why. Reports duration, sample rate, channels, peak, content bandwidth, edge silence and silent gaps (below -50 dBFS), whether left and right are really the same (mono safe), and a repeat period when the sound loops (spectrum and envelope match; confirm by ear). Returns recommendations with estimated cooked 16-bit PCM bytes saved, and `apply`: the optimize_audio arguments that make every fix in one call. Writes nothing. When the studio setting auto_optimize (project_identify, studio_settings) is false, missing or unknown, show the recommendations and wait for the person; only when true, the agent may run optimize_audio with `apply` on a copy. enable_toolset(audio) first. Machine Python (numpy, soundfile). How-to: get_skill(uefn-audio-optimize).',
+  {
+    inputPath: z.string().describe('Audio file to check (.wav, .aif, .flac, .ogg). Not modified.'),
+    purpose: z.enum(['auto', 'music', 'ambience', 'voice', 'sfx']).optional().describe('What the sound is for. voice, sfx and ambience also suggest mono; voice and ambience suggest a lower sample rate'),
+  },
+  async ({ inputPath, purpose }) => {
+    try {
+      const result = await analyzeAudio({ inputPath, purpose });
       return audioToolResult(result);
     } catch (err) {
       return { content: [{ type: 'text', text: `Error: ${err.message}` }], isError: true };
@@ -2664,7 +2697,7 @@ server.tool(
 
 server.tool(
   'launch_editor',
-  'CLIENT: inspect, launch, relaunch or close the requested UEFN island through client/relaunch_editor.ps1, without asking (no approval file; BMON-1293). Close is a normal close and never clears Verse; force=true also closes a dirty/hung/relay-less editor (graceful close, then kill) and skips the recent-human-input guard. Without force, close/relaunch is refused if a person used the desktop in the last humanIdleSec (default 60). From SSH (session 0) it runs automatically through a one-shot interactive scheduled task. Python project setup and functional relay response are mandatory after launch. Other dev apps (Fortnite, P4V, VS Code, Cursor, OBS, launcher...): dev_app. Unknown outcomes require reconciliation before another attempt.',
+  'CLIENT: inspect, launch, relaunch or close the requested UEFN island through client/relaunch_editor.ps1, without asking (no approval file; BMON-1293). Launch or relaunch prepares the interactive Windows user startup INI after editor exit, backs up changes and verifies the exact project through its Python relay. A new editor must run at medium integrity. Close is a normal close and never clears Verse; force=true also closes a dirty/hung/relay-less editor (graceful close, then kill) and skips the recent-human-input guard. Without force, close/relaunch is refused if a person used the desktop in the last humanIdleSec (default 60). From SSH (session 0) it runs automatically through a one-shot interactive scheduled task. Python project setup and functional relay response are mandatory after launch. Other dev apps (Fortnite, P4V, VS Code, Cursor, OBS, launcher...): dev_app. Unknown outcomes require reconciliation before another attempt.',
   {
     projectPath: z.string().optional().describe('Island folder or exact .uefnproject path; default UEFN_PROJECT_PATH'),
     action: z.enum(['skip', 'launch', 'relaunch', 'close']).optional().describe('skip is read-only; launch never replaces an existing editor; relaunch/close close the exact editor normally (no approval needed)'),
@@ -2925,6 +2958,8 @@ registerVirtualMicTools(server, micPlayback);
 if (options.localClipInspection) {
   registerCheckClip(server);
   registerNamedAudioLoopback(server, micPlayback);
+  registerVirtualCableInstall(server, micPlayback);
+  registerPortableRecorder(server);
 }
 registerVerseGraphTools(server, {
   runEditor: (code) => runEditorPython(code, { timeoutMs: 60_000 }),
