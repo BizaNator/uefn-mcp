@@ -161,13 +161,30 @@ test('a build publishes its exact installer first and then only its own channel 
   const installer = 'UEFNMCP_0.2.0-beta.3_x64-setup.exe';
   const feed = JSON.stringify(latestJson({ version: '0.2.0-beta.3', installer, signature: 'sig' }));
   const sent = [];
-  const io = { read: path => (path.endsWith('latest.json') ? feed : Buffer.from('exe')), size: () => 3,
-    send: async (url, init) => { sent.push([init.method, url, init.headers.Authorization]); return new Response('{}'); } };
+  const io = { read: path => (path.endsWith('latest.json') ? feed : Buffer.from('exe')),
+    send: async (url, init) => {
+      sent.push([init.method, url, init.headers || {}]);
+      return new Response(init.method === 'GET' ? 'exe' : '{}');
+    } };
   const done = await publish({ dir: 'out', channel: 'beta', key: 'k', ...io });
   assert.equal(done.channel, 'beta');
-  assert.deepEqual(sent.map(([, url]) => url), ['https://uefnmcp.com/download/desktop/beta/' + installer,
-    'https://uefnmcp.com/download/desktop/beta/latest.json']);
-  assert.ok(sent.every(([method, , auth]) => method === 'PUT' && auth === 'Bearer k'));
+  assert.deepEqual(sent.map(([method, url]) => [method, url]), [
+    ['PUT', 'https://uefnmcp.com/download/desktop/beta/' + installer],
+    ['GET', 'https://uefnmcp.com/download/desktop/beta/' + installer],
+    ['PUT', 'https://uefnmcp.com/download/desktop/beta/latest.json'],
+  ]);
+  assert.equal(sent[0][2]['Content-Length'], '3');
+  assert.equal(sent[0][2]['X-Desktop-Signature'], 'sig');
+  assert.match(sent[0][2]['X-Desktop-SHA256'], /^[0-9a-f]{64}$/);
+  assert.equal(sent[1][2].Authorization, undefined);
+  assert.equal(sent[2][2]['X-Desktop-Readback-SHA256'], done.sha256);
+  assert.equal(sent[0][2].Authorization, 'Bearer k');
+  assert.equal(sent[2][2].Authorization, 'Bearer k');
+  const invalidReadback = [];
+  await assert.rejects(publish({ dir: 'out', channel: 'beta', key: 'k', ...io,
+    send: async (_url, init) => { invalidReadback.push(init.method); return new Response(init.method === 'GET' ? 'bad' : '{}'); },
+  }), /installer readback digest differs/);
+  assert.deepEqual(invalidReadback, ['PUT', 'GET']);
   await assert.rejects(publish({ dir: 'out', channel: 'release', key: 'k', ...io }), /not a release build/);
   await assert.rejects(publish({ dir: 'out', channel: 'beta', key: '', ...io }), /PUBLISH_KEY/);
   let traversed = false;
