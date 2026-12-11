@@ -2338,7 +2338,7 @@ const cuWindowSelector = z.object({
 }).strict();
 server.tool(
   'cu_screenshot',
-  'CLIENT: capture one allow-listed window using PrintWindow. Targets include UEFN, Fortnite, approved desktop tools (obs, p4v, lore, vscode, epic_launcher, explorer), and the native Xbox app (xbox). Default target uefn selects the main editor and lists its dialogs. Use dialogs[].selector and a fresh shot for a guarded popup click. After a popup or Launcher transition, reacquire the editor. See client_status.computerUse.fallback for the installed Launcher fallback. Xbox capture requires bridge v7 and an app-owned visible window. For an explicit Xbox selection supply hwnd, pid and process_started from a prior shot. From bridge v10, Xbox shots also accept cu_click and window input. Capture leaves focus alone, refuses blank images, and excludes desktop and taskbar surfaces. Returns a bounded PNG or JPEG with window identity, shot ID, origin and scale. For a crop, supply a window-local ROI with its prior shot. Prefer Epic capture APIs where their installed schema supports the task.',
+  'CLIENT: capture one allow-listed window using PrintWindow. Targets include UEFN, Fortnite, approved desktop tools (obs, p4v, lore, vscode, epic_launcher, explorer), and the native Xbox app (xbox). Default target uefn selects the main editor and lists its dialogs. Use dialogs[].selector and a fresh shot for a guarded popup click. After a popup or Launcher transition, reacquire the editor. See client_status.computerUse.fallback for the installed Launcher fallback. Xbox capture requires bridge v7 and an app-owned visible window. For an explicit Xbox selection supply hwnd, pid and process_started from a prior shot. From bridge v11, Xbox shots also accept cu_click and window input. Capture leaves focus alone, refuses blank images, and excludes desktop and taskbar surfaces. Returns a bounded PNG or JPEG with window identity, shot ID, origin and scale. For a crop, supply a window-local ROI with its prior shot. Prefer Epic capture APIs where their installed schema supports the task.',
   {
     target: z.enum(WINDOW_CAPTURE_TARGETS).optional(),
     window: cuWindowSelector.optional().describe('Copy dialogs[].selector for a popup. For Xbox supply hwnd, pid, and process_started from a prior shot.'),
@@ -2381,7 +2381,7 @@ server.tool(
     shot: z.string().optional().describe('Shot id from the cu_screenshot the coordinates were read off. Required whenever that screenshot was downscaled or cropped (it says so); omit for absolute desktop pixels'),
     duration: z.number().optional().describe('Glide duration in seconds (default 0 = instant)'),
   },
-  async ({ x, y, shot, duration }) => cuMove({ x, y, shot, duration })
+  async ({ x, y, shot, duration }, { signal } = {}) => cuMove({ x, y, shot, duration, signal })
 );
 
 // Tool: cu_type (MUTATING — OS keyboard text)
@@ -2473,7 +2473,7 @@ server.tool(
     y: z.number().optional().describe('Optional Y pixel to scroll at (default current cursor); in the screenshot named by shot, else absolute'),
     shot: z.string().optional().describe('Shot id from the cu_screenshot the coordinates were read off. Required whenever that screenshot was downscaled or cropped (it says so); omit for absolute desktop pixels'),
   },
-  async ({ amount, x, y, shot }) => cuScroll({ amount, x, y, shot })
+  async ({ amount, x, y, shot }, { signal } = {}) => cuScroll({ amount, x, y, shot, signal })
 );
 
 // Tool: cu_drag (MUTATING — press-move-release)
@@ -2489,7 +2489,7 @@ server.tool(
     button: z.enum(['left', 'right', 'middle']).optional().describe('Mouse button (default left)'),
     duration: z.number().optional().describe('Drag duration in seconds (default 0.25)'),
   },
-  async ({ x1, y1, x2, y2, shot, button, duration }) => cuDrag({ x1, y1, x2, y2, shot, button, duration })
+  async ({ x1, y1, x2, y2, shot, button, duration }, { signal } = {}) => cuDrag({ x1, y1, x2, y2, shot, button, duration, signal })
 );
 
 // ===========================================================================

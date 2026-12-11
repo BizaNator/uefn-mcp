@@ -72,7 +72,7 @@ import zlib
 
 # Bumped whenever behaviour changes. init_unreal.py replaces a running bridge whose
 # version is lower than the deployed script's, and doctor.ps1 / client_status report it.
-BRIDGE_VERSION = 10
+BRIDGE_VERSION = 11
 
 HOST = "127.0.0.1"
 PORT = int(os.environ.get("CU_BRIDGE_PORT") or 8766)
@@ -787,7 +787,19 @@ if _WIN:
 # ---------------------------------------------------------------------------
 # Commands
 # ---------------------------------------------------------------------------
+def _refuse_legacy_xbox_shot(req):
+    sid = req.get("shot")
+    if not isinstance(sid, str):
+        return
+    identity = _SCOPED_SHOTS.get(sid) or {}
+    executable = identity.get("executable")
+    if (_SCOPED_SHOT_INPUT.get(sid, {}).get("target") == "xbox"
+            or executable in (*CONSOLE_CAPTURE_TARGETS["xbox"], FRAME_HOST_IMAGE)):
+        raise ValueError("xbox_requires_scoped_input")
+
+
 def _point(req, xk="x", yk="y"):
+    _refuse_legacy_xbox_shot(req)
     return _SHOTS.to_screen(req.get("shot"), req[xk], req[yk])
 
 
@@ -1208,7 +1220,8 @@ def _do_window_screenshot(req):
     x, y = rect[0] + roi[0], rect[1] + roi[1]
     sid = "w" + uuid.uuid4().hex
     console_capture = target in CONSOLE_CAPTURE_TARGETS
-    _SHOTS.add(x, y, scale, sid=sid)
+    if not console_capture:
+        _SHOTS.add(x, y, scale, sid=sid)
     digest = hashlib.sha256(data).hexdigest()
     _SCOPED_SHOTS[sid] = identity
     _SCOPED_SHOT_INPUT[sid] = {"captured_monotonic": captured_monotonic,
@@ -1231,6 +1244,7 @@ def _do_window_screenshot(req):
             "base64": base64.b64encode(data).decode("ascii")}
     if console_capture:
         result["xbox_input_scoped"] = True
+        result["xbox_pointer_scoped"] = True
     return result
 
 
@@ -1682,7 +1696,121 @@ def _do_window_click(req):
             "clicked": list(pos), "button": name, "clicks": clicks}
 
 
+def _do_xbox_pointer(req):
+    """One scoped move, wheel or drag from a recent Xbox screenshot."""
+    if set(req) - {"cmd", "shot", "input_id", "gesture", "x", "y", "x1", "y1", "x2", "y2",
+                   "duration", "amount", "button"}:
+        raise ValueError("invalid_xbox_pointer")
+    sid = req.get("shot")
+    identity = _SCOPED_SHOTS.get(sid) if isinstance(sid, str) else None
+    shot = _SCOPED_SHOT_INPUT.get(sid) if identity else None
+    if not shot:
+        raise ValueError("shot_stale")
+    if shot["target"] != "xbox" or not _capture_executable(identity, "xbox"):
+        raise ValueError("window_target_mismatch")
+    gesture = req.get("gesture")
+    if gesture not in ("move", "scroll", "drag"):
+        raise ValueError("invalid_xbox_pointer")
+    input_id = _input_id(req.get("input_id"))
+    duration = req.get("duration", 0)
+    if type(duration) not in (float, int) or not 0 <= duration <= 2:
+        raise ValueError("invalid_xbox_pointer_duration")
+
+    def check(pos):
+        _require_input_fresh(shot["captured_monotonic"], 3000)
+        with _INPUT_CANCEL_LOCK:
+            if input_id is not None and input_id in _INPUT_CANCELLED:
+                raise ValueError("input_cancelled")
+        _guard_input_window(identity, "xbox")
+        if _input_modifiers_down():
+            raise ValueError("external_modifier_held")
+        x, y = identity["rect"][:2]
+        rx, ry, width, height = shot["roi"]
+        if not x + rx <= pos[0] < x + rx + width or not y + ry <= pos[1] < y + ry + height:
+            raise ValueError("input_outside_capture")
+        _guard_scoped_point(identity, "xbox", pos)
+
+    def point(xkey="x", ykey="y"):
+        x, y = req.get(xkey), req.get(ykey)
+        if not _integer(x, 0, shot["width"] - 1) or not _integer(y, 0, shot["height"] - 1):
+            raise ValueError("input_outside_capture")
+        return _scoped_input_point(sid, identity, shot, x, y)
+
+    def move(pos):
+        check(pos)
+        move_abs(*pos)
+        check(pos)
+        if cursor_pos() != pos:
+            raise ValueError("input_cursor_moved")
+
+    def travel(start, end):
+        steps = max(1, round(duration / 0.02))
+        previous = start
+        for step in range(1, steps + 1):
+            if duration:
+                time.sleep(duration / steps)
+            check(previous)
+            if cursor_pos() != previous:
+                raise ValueError("input_cursor_moved")
+            next_pos = tuple(round(a + (b - a) * step / steps) for a, b in zip(start, end))
+            move(next_pos)
+            previous = next_pos
+
+    if gesture == "drag":
+        start, end = point("x1", "y1"), point("x2", "y2")
+        name, (down, up) = _button(req)
+    elif gesture == "scroll":
+        end = cursor_pos() if "x" not in req and "y" not in req else point()
+        delta = req.get("amount")
+        if not _integer(delta, -10 * WHEEL_DELTA, 10 * WHEEL_DELTA):
+            raise ValueError("invalid_xbox_wheel_delta")
+    else:
+        end = point()
+
+    check(end)
+    if gesture == "drag":
+        check(start)
+    elif gesture == "move" and duration:
+        start = cursor_pos()
+        check(start)  # Do not glide through another app to enter Xbox.
+    if _input_mouse_buttons_down():
+        raise ValueError("external_mouse_button_held")
+    del _SCOPED_SHOT_INPUT[sid]
+
+    if gesture == "move":
+        if duration:
+            travel(start, end)
+        else:
+            move(end)
+        return {"ok": True, "pos": list(end)}
+    if gesture == "scroll":
+        # The placement and wheel event belong to one guarded request.
+        move(end)
+        check(end)
+        if cursor_pos() != end:
+            raise ValueError("input_cursor_moved")
+        if delta:
+            _mouse(M_WHEEL, data=delta)
+        return {"ok": True, "scrolled": delta, "at": list(end)}
+
+    move(start)
+    check(start)
+    if cursor_pos() != start:
+        raise ValueError("input_cursor_moved")
+    if _input_mouse_buttons_down():
+        raise ValueError("external_mouse_button_held")
+    try:
+        _mouse(down)
+        travel(start, end)
+    except (RuntimeError, ValueError) as exc:
+        return {"ok": False, "error": str(exc), "outcome": "partial_or_unknown"}
+    finally:
+        _mouse(up)
+    return {"ok": True, "from": list(start), "to": list(end), "button": name}
+
+
 def _do_click(req):
+    _refuse_legacy_xbox_shot(req)
     identity = _SCOPED_SHOTS.get(req.get("shot"))
     if identity and identity["executable"] == UEFN_EDITOR_EXE and identity["owner_chain"]:
         raise ValueError("owned_window_requires_scoped_click")
@@ -1726,6 +1854,7 @@ def _do_drag(req):
 
 
 def _do_scroll(req):
+    _refuse_legacy_xbox_shot(req)
     delta = wheel_delta(req)
     pos = None
     if req.get("x") is not None and req.get("y") is not None:
@@ -1819,11 +1948,12 @@ def _do_quit(req):
 _DISPATCH = {
     "window_input": _do_window_input,
     "window_click": _do_window_click,
+    "xbox_pointer": _do_xbox_pointer,
     "ping": _do_ping, "screenshot": _do_screenshot, "window_screenshot": _do_window_screenshot, "click": _do_click, "move": _do_move, "drag": _do_drag,
     "scroll": _do_scroll, "type": _do_type, "key": _do_key, "hotkey": _do_hotkey, "position": _do_position,
     "quit": _do_quit,
 }
-_NEEDS_DESKTOP = {"screenshot", "window_screenshot", "window_input", "window_click", "click", "move", "drag", "scroll", "type", "key", "hotkey", "position"}
+_NEEDS_DESKTOP = {"screenshot", "window_screenshot", "window_input", "window_click", "xbox_pointer", "click", "move", "drag", "scroll", "type", "key", "hotkey", "position"}
 _LOCK = threading.Lock()  # one mouse, one keyboard: never interleave two requests
 
 
