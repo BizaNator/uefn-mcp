@@ -67,17 +67,6 @@ try {
     throw 'Native dry-run did not refuse its missing remote while preserving the fixture file'
   }
   $dry | Set-Content -LiteralPath (Join-Path $ReceiptDir 'sync-dry-run.ndjson') -Encoding UTF8
-  # Exercise the ordinary sync parser with the native dry-run option and no remote.
-  $dry = @(& $lore --offline --dry-run --repository $repo --json sync)
-  $dryExit = $LASTEXITCODE
-  $dryEvents = @($dry | ForEach-Object { ConvertFrom-Json $_ })
-  $dryComplete = @($dryEvents | Where-Object tagName -ceq 'complete')
-  if ($dryExit -ne 111 -or $dryComplete.Count -ne 1 -or $dryComplete[0].data.status -ne 111 -or
-    $dryComplete[0].data.error.message -cne 'No remote configured' -or
-    [IO.File]::ReadAllText((Join-Path $repo 'check.txt')) -cne 'synthetic local edit') {
-    throw 'Native dry-run did not refuse its missing remote while preserving the fixture file'
-  }
-  $dry | Set-Content -LiteralPath (Join-Path $ReceiptDir 'sync-dry-run.ndjson') -Encoding UTF8
   $prior['UEFN_MCP_LORE_FIXTURES'] = $env:UEFN_MCP_LORE_FIXTURES
   $env:UEFN_MCP_LORE_FIXTURES = $ReceiptDir
   & node --test test/lore-cli.test.js
