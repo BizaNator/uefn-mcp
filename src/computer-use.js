@@ -82,22 +82,27 @@ function compact(obj) {
 const XBOX_POINTER_SHOT = 'xbox-pointer:';
 const xboxPointerShot = shot => typeof shot === 'string' && shot.startsWith(XBOX_POINTER_SHOT);
 
-async function scopedXboxPointer(gesture, shot, fields, { signal, timeoutMs }) {
+async function cancellablePointer(payload, { signal, timeoutMs }) {
   if (signal?.aborted) throw new Error('input_cancelled');
   const inputId = randomUUID();
   const cancel = () => callBridge({ cmd: 'input_cancel', input_id: inputId }, { timeoutMs: 1500 }).catch(() => null);
   const abort = () => { void cancel(); };
   signal?.addEventListener('abort', abort, { once: true });
   try {
-    const result = await callBridge(compact({ cmd: 'xbox_pointer', gesture, shot: shot.slice(XBOX_POINTER_SHOT.length),
-      input_id: inputId, ...fields }), { timeoutMs });
-    return textResult(result);
+    return await callBridge(compact({ ...payload, input_id: inputId }), { timeoutMs });
   } catch (error) {
     await cancel();
     throw error;
   } finally {
     signal?.removeEventListener('abort', abort);
   }
+}
+
+async function scopedXboxPointer(gesture, shot, fields, options) {
+  const result = await cancellablePointer({
+    cmd: 'xbox_pointer', gesture, shot: shot.slice(XBOX_POINTER_SHOT.length), ...fields,
+  }, options);
+  return textResult(result);
 }
 
 /** Strict window capture: no desktop fallback, focus, restore, or input. */
@@ -192,7 +197,12 @@ export async function cuScroll({ amount, x, y, shot, signal, timeoutMs = 15_000 
 export async function cuDrag({ x1, y1, x2, y2, button = 'left', duration = 0.25, shot, signal, timeoutMs = 20_000 } = {}) {
   try {
     if (xboxPointerShot(shot)) return await scopedXboxPointer('drag', shot, { x1, y1, x2, y2, button, duration }, { signal, timeoutMs });
-    return textResult(yieldOrResult('cu_drag', await callBridge(compact({ cmd: 'drag', x1, y1, x2, y2, button, duration, shot }), { timeoutMs }))); }
+    const payload = compact({ cmd: 'drag', x1, y1, x2, y2, button, duration, shot });
+    const result = typeof shot === 'string' && /^w[a-zA-Z0-9-]{1,80}$/.test(shot)
+      ? await cancellablePointer(payload, { signal, timeoutMs })
+      : await callBridge(payload, { timeoutMs });
+    return textResult(yieldOrResult('cu_drag', result));
+  }
   catch (err) { return errResult(err); }
 }
 

@@ -53,9 +53,11 @@ class WindowClick(unittest.TestCase):
         return bridge._run_one({'cmd': 'window_click', 'shot': 'w-popup', 'x': 1, 'y': 1, **overrides})
 
     def managed_click(self, redeem):
-        action = {"cmd": "window_click", "shot": "w-popup", "x": 1, "y": 1}
+        return self.managed_pointer({"cmd": "window_click", "shot": "w-popup", "x": 1, "y": 1}, redeem)
+
+    def managed_pointer(self, action, redeem):
         raw = json.dumps(action, separators=(",", ":"))
-        payload = {"cmd": "operator_seat_dispatch", "action_cmd": "window_click",
+        payload = {"cmd": "operator_seat_dispatch", "action_cmd": action["cmd"],
                    "seat_dispatch_receipt": "fixture-receipt", "seat_org_id": "fixture-org",
                    "seat_action": raw}
         return bridge._run_one(payload, seat_required=True, admit_operator_seat=redeem)
@@ -135,6 +137,108 @@ class WindowClick(unittest.TestCase):
             capture.assert_not_called()
         self.assertIsNone(self.point)
         self.assertEqual(self.events, [])
+
+    def use_fortnite_shot(self):
+        self.popup.update(executable="FortniteClient-Win64-Shipping.exe", owner_chain=[])
+        self.current = copy.deepcopy(self.popup)
+        bridge._SCOPED_SHOT_INPUT["w-popup"]["target"] = "fortnite"
+        self.stack.enter_context(patch.object(bridge, "_input_foreground_root", return_value="203"))
+
+    def test_managed_fortnite_late_click_revalidates_at_both_field_timings(self):
+        self.use_fortnite_shot()
+        original = bridge._SCOPED_SHOT_INPUT["w-popup"].copy()
+        for before, admission in ((1.638, 3.334), (1.663, 5.117)):
+            with self.subTest(elapsed=before + admission):
+                bridge._SCOPED_SHOT_INPUT["w-popup"] = original.copy()
+                self.clock = 10 + before
+                self.events.clear()
+
+                def redeem(*_):
+                    self.clock += admission
+                    return True
+
+                self.assertTrue(self.managed_click(redeem)["ok"])
+                self.assertEqual(self.events, [2, 4])
+                self.assertEqual(self.managed_click(redeem)["error"], "shot_stale")
+
+    def test_fortnite_refresh_denies_changed_pixels_and_leaves_unmanaged_click_stale(self):
+        self.use_fortnite_shot()
+        self.clock += 4.972
+        self.assertEqual(self.click()["error"], "shot_stale")
+        self.assertEqual(self.managed_click(lambda *_: False)["error"], "operator_seat_not_held")
+        self.pixels = b"z" * 16
+        self.assertEqual(self.managed_click(lambda *_: True)["error"], "window_pixels_changed")
+        self.assertIsNone(self.point)
+        self.assertEqual(self.events, [])
+
+    def test_managed_other_application_remains_stale(self):
+        self.popup.update(executable="obs64.exe", owner_chain=[])
+        self.current = copy.deepcopy(self.popup)
+        bridge._SCOPED_SHOT_INPUT["w-popup"]["target"] = "obs"
+        self.clock += 6.780
+        with patch.object(bridge, "_capture_window_pixels") as capture:
+            self.assertEqual(self.managed_click(lambda *_: True)["error"], "shot_stale")
+            capture.assert_not_called()
+        self.assertEqual(self.events, [])
+
+    def test_managed_fortnite_drag_checks_exact_crop_and_releases_on_focus_loss(self):
+        self.use_fortnite_shot()
+        self.clock += 6.780
+        action = {"cmd": "drag", "shot": "w-popup", "x1": 0, "y1": 0,
+                  "x2": 1, "y2": 1, "duration": .16}
+        original = bridge._SCOPED_SHOT_INPUT["w-popup"].copy()
+        original_pixels = self.pixels
+        self.pixels = b"z" * 16
+        self.assertEqual(self.managed_pointer(action, lambda *_: True)["error"], "window_pixels_changed")
+        self.assertIsNone(self.point)
+        self.assertEqual(self.events, [])
+        self.pixels = original_pixels
+        bridge._SCOPED_SHOT_INPUT["w-popup"] = original.copy()
+        with patch.object(bridge, "_input_window_at_point_root", return_value="foreign"):
+            self.assertEqual(self.managed_pointer(action, lambda *_: True)["error"], "input_point_occluded")
+        self.assertEqual(self.events, [])
+        self.assertIsNone(self.point)
+
+        with patch.object(bridge, "_input_foreground_root", side_effect=lambda: "foreign" if self.events else "203"):
+            result = self.managed_pointer(action, lambda *_: True)
+        self.assertEqual(result["error"], "window_focus_changed")
+        self.assertEqual(result["outcome"], "partial_or_unknown")
+        self.assertEqual(self.events, [2, 4])
+
+        bridge._SCOPED_SHOT_INPUT["w-popup"] = original.copy()
+        self.events.clear()
+        result = self.managed_pointer(action, lambda *_: True)
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["from"], [100, 100])
+        self.assertEqual(result["to"], [101, 101])
+        self.assertEqual(self.events, [2, 4])
+
+    def test_managed_fortnite_drag_releases_its_button_on_cancellation(self):
+        self.use_fortnite_shot()
+        action = {"cmd": "drag", "shot": "w-popup", "x1": 0, "y1": 0, "x2": 1, "y2": 1,
+                  "duration": .16, "input_id": "fortnite-drag-cancel"}
+
+        def sleep(seconds):
+            self.sleep(seconds)
+            if self.events:
+                bridge._cancel_input(action["input_id"])
+
+        with patch.object(bridge, "_INPUT_CANCELLED", []), patch.object(bridge.time, "sleep", sleep):
+            result = self.managed_pointer(action, lambda *_: True)
+        self.assertEqual(result["error"], "input_cancelled")
+        self.assertEqual(result["outcome"], "partial_or_unknown")
+        self.assertEqual(self.events, [2, 4])
+
+    def test_unmanaged_fortnite_legacy_drag_retains_its_existing_path(self):
+        self.use_fortnite_shot()
+        self.clock += 6.780
+        action = {"cmd": "drag", "shot": "w-popup", "x1": 0, "y1": 0, "x2": 1, "y2": 1}
+        with patch.object(bridge, "glide", create=True) as glide, patch.object(
+                bridge, "_capture_window_pixels") as capture:
+            self.assertTrue(bridge._run_one(action)["ok"])
+        glide.assert_called_once_with(101, 101, .25)
+        capture.assert_not_called()
+        self.assertEqual(self.events, [2, 4])
 
     def test_owned_popup_may_keep_its_owner_foreground_but_must_win_hit_testing(self):
         self.assertTrue(self.click()['ok'])

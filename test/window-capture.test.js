@@ -273,3 +273,19 @@ test('aborting an in-flight Xbox drag cancels its exact bridge request', async (
  assert.deepEqual(await cancelled,{cmd:'input_cancel',input_id:seen[0].input_id});
  assert.equal(seen.length,2);
 });
+
+
+test('a scoped Fortnite drag forwards the original shot and a cancellable input ID', async () => {
+  const window = {...identity, executable:'FortniteClient-Win64-Shipping.exe'};
+  seen=[];
+  reply=()=>({...good(),target:'fortnite',window});
+  const captured=await cu.cuScreenshot({target:'fortnite'});
+  assert.equal(captured.isError,false);
+  const shot=JSON.parse(captured.content[0].text).shot;
+  reply=()=>({ok:true});
+  await cu.cuDrag({shot,x1:2,y1:3,x2:4,y2:5});
+  const request=seen.at(-1);
+  assert.equal(request.cmd,'drag');
+  assert.equal(request.shot,shot);
+  assert.match(request.input_id,/^[a-f0-9-]{36}$/);
+});

@@ -74,7 +74,7 @@ import zlib
 # version is lower than the deployed script's, and doctor.ps1 / client_status report it.
 BRIDGE_VERSION = 12
 # Lets the launcher replace older builds of the same wire protocol.
-BRIDGE_BUILD = "managed-click-freshness"
+BRIDGE_BUILD = "managed-fortnite-pointer"
 
 HOST = "127.0.0.1"
 PORT = int(os.environ.get("CU_BRIDGE_PORT") or 8766)
@@ -1597,6 +1597,15 @@ def _do_window_input_inner(req):
             "action": kind, "shot": sid, "window": selector}
 
 
+def _verify_shot_crop(identity, shot, timeout):
+    if timeout <= 0:
+        raise ValueError("shot_stale")
+    pixels, width, height, _, _ = _capture_window_pixels(identity, shot["roi"], shot["edge"], timeout)
+    if ((width, height) != (shot["width"], shot["height"])
+            or hashlib.sha256(encode_png(pixels, width, height)).hexdigest() != shot["sha256"]):
+        raise ValueError("window_pixels_changed")
+
+
 def _do_window_click(req, *, legacy_xbox=False, managed=False):
     """Bind cu_click to one recent scoped screenshot. No activation or retry."""
     if not legacy_xbox and set(req) - {"cmd", "shot", "window", "x", "y", "button", "clicks"}:
@@ -1646,18 +1655,11 @@ def _do_window_click(req, *, legacy_xbox=False, managed=False):
     if not x <= pos[0] < x + width or not y <= pos[1] < y + height:
         raise ValueError("input_outside_window")
     captured = shot["captured_monotonic"]
-    refresh_allowed = managed and target == "uefn"
+    refresh_allowed = managed and target in ("uefn", "fortnite")
 
     def require_fresh():
         if target != "xbox":
             _require_input_fresh(captured, 3000)
-
-    def verify_pixels(timeout):
-        if timeout <= 0:
-            raise ValueError("shot_stale")
-        pixels, w, h, _, _ = _capture_window_pixels(identity, shot["roi"], shot["edge"], timeout)
-        if (w, h) != (shot["width"], shot["height"]) or hashlib.sha256(encode_png(pixels, w, h)).hexdigest() != shot["sha256"]:
-            raise ValueError("window_pixels_changed")
 
     def guard():
         _guard_input_window(identity, target, allow_owner_foreground=owned_popup)
@@ -1688,18 +1690,18 @@ def _do_window_click(req, *, legacy_xbox=False, managed=False):
             # Refresh before moving so ordinary hover feedback cannot make a
             # stable main-window control appear to have changed.
             captured = time.monotonic()
-            verify_pixels(3)
+            _verify_shot_crop(identity, shot, 3)
             guard()
         move_abs(*pos)
         time.sleep(settle)
         if refresh_allowed and owned_popup and time.monotonic() - captured > 3:
             guard_cursor()
             captured = time.monotonic()
-            verify_pixels(3)
+            _verify_shot_crop(identity, shot, 3)
         elif owned_popup:
             # Entering a popup may repaint its controls without changing HWND.
             guard_cursor()
-            verify_pixels(captured + 3 - time.monotonic())
+            _verify_shot_crop(identity, shot, captured + 3 - time.monotonic())
         for index in range(clicks):
             if index:
                 time.sleep(interval)
@@ -1728,9 +1730,14 @@ def _check_shot_coordinates(shot, x, y, legacy):
 
 
 def _do_xbox_pointer(req, *, legacy_xbox=False):
-    """One verified move, wheel or drag from an Xbox screenshot."""
-    if not legacy_xbox and set(req) - {"cmd", "shot", "input_id", "gesture", "x", "y", "x1", "y1", "x2", "y2",
-                   "duration", "amount", "button"}:
+    return _do_scoped_pointer(req, "xbox", legacy_xbox=legacy_xbox)
+
+
+def _do_scoped_pointer(req, target, *, legacy_xbox=False):
+    """Dispatch a pointer gesture only inside the window and observed crop."""
+    if target == "xbox" and not legacy_xbox and set(req) - {
+        "cmd", "shot", "input_id", "gesture", "x", "y", "x1", "y1", "x2", "y2", "duration", "amount", "button",
+    }:
         raise ValueError("invalid_xbox_pointer")
     sid = req.get("shot")
     identity = _SCOPED_SHOTS.get(sid) if isinstance(sid, str) else None
@@ -1738,22 +1745,26 @@ def _do_xbox_pointer(req, *, legacy_xbox=False):
     shot = shots.get(sid) if identity else None
     if not shot:
         raise ValueError("shot_stale")
-    if shot["target"] != "xbox" or not _capture_executable(identity, "xbox"):
+    if shot["target"] != target or not _capture_executable(identity, target):
         raise ValueError("window_target_mismatch")
-    gesture = (req.get("cmd") or req.get("command")) if legacy_xbox else req.get("gesture")
+    gesture = "drag" if target == "fortnite" else req.get("gesture")
+    if legacy_xbox:
+        gesture = req.get("cmd") or req.get("command")
     if gesture not in ("move", "scroll", "drag"):
         raise ValueError("invalid_xbox_pointer")
     input_id = _input_id(req.get("input_id"))
-    duration = req.get("duration", .25 if legacy_xbox and gesture == "drag" else 0)
-    if (type(duration) not in (float, int) or not math.isfinite(duration)
-            or duration < 0 or (not legacy_xbox and duration > 2)):
-        raise ValueError("invalid_xbox_pointer_duration")
+    default_duration = .25 if gesture == "drag" and (legacy_xbox or target == "fortnite") else 0
+    duration = req.get("duration", default_duration)
+    max_duration = 20 if target == "fortnite" else 2
+    if (type(duration) not in (float, int) or duration < 0
+            or (not legacy_xbox and duration > max_duration) or not math.isfinite(duration)):
+        raise ValueError("invalid_xbox_pointer_duration" if target == "xbox" else "invalid_drag_duration")
 
     def check(pos):
         with _INPUT_CANCEL_LOCK:
             if input_id is not None and input_id in _INPUT_CANCELLED:
                 raise ValueError("input_cancelled")
-        _guard_input_window(identity, "xbox")
+        _guard_input_window(identity, target)
         capture_root = _input_mouse_capture_root()
         if capture_root is not None and capture_root != identity["hwnd"]:
             raise ValueError("input_mouse_captured_elsewhere")
@@ -1763,12 +1774,17 @@ def _do_xbox_pointer(req, *, legacy_xbox=False):
         rx, ry, width, height = shot["roi"]
         if not x + rx <= pos[0] < x + rx + width or not y + ry <= pos[1] < y + ry + height:
             raise ValueError("input_outside_capture")
-        _guard_scoped_point(identity, "xbox", pos)
+        _guard_scoped_point(identity, target, pos)
 
     def point(xkey="x", ykey="y"):
         x, y = req.get(xkey), req.get(ykey)
-        _check_shot_coordinates(shot, x, y, legacy_xbox)
-        return _scoped_input_point(sid, identity, shot, x, y)
+        _check_shot_coordinates(shot, x, y, legacy_xbox or target == "fortnite")
+        px, py = _scoped_input_point(sid, identity, shot, x, y)
+        if target == "fortnite":
+            ox, oy = identity["rect"][:2]
+            rx, ry, width, height = shot["roi"]
+            return (min(ox + rx + width - 1, px), min(oy + ry + height - 1, py))
+        return px, py
 
     def move(pos):
         check(pos)
@@ -1829,8 +1845,17 @@ def _do_xbox_pointer(req, *, legacy_xbox=False):
             _mouse(M_WHEEL, data=delta)
         return {"ok": True, "scrolled": delta, "at": None if legacy_xbox and use_cursor else list(end)}
 
+    if target == "fortnite":
+        captured = shot["captured_monotonic"]
+        if time.monotonic() - captured > 3:
+            captured = time.monotonic()
+            _verify_shot_crop(identity, shot, 3)
+            check(end)
+        _require_input_fresh(captured, 3000)
     move(start)
     check(start)
+    if target == "fortnite":
+        _require_input_fresh(captured, 3000)
     if cursor_pos() != start:
         raise ValueError("input_cursor_moved")
     if _input_mouse_buttons_down():
@@ -1881,9 +1906,13 @@ def _do_move(req):
     return {"ok": True, "pos": [x, y]}
 
 
-def _do_drag(req):
+def _do_drag(req, *, managed=False):
     if _known_legacy_xbox_shot(req):
         return _do_xbox_pointer(req, legacy_xbox=True)
+    sid = req.get("shot")
+    identity = _SCOPED_SHOTS.get(sid) if isinstance(sid, str) else None
+    if managed and identity and _capture_executable(identity, "fortnite"):
+        return _do_scoped_pointer(req, "fortnite")
     name, (down, up) = _button(req)
     x1, y1 = _point(req, "x1", "y1")
     x2, y2 = _point(req, "x2", "y2")
@@ -2124,7 +2153,7 @@ def _run_one(req, *, seat_required=False, admit_operator_seat=None, operator_sea
                                             lambda *args: _redeem_operator_seat(state, *args))
                 else:
                     req = _admit_seat_input(req, seat_required, admit_operator_seat)
-            if managed_dispatch and fn is _do_window_click:
+            if managed_dispatch and (fn is _do_window_click or fn is _do_drag):
                 return fn(req, managed=True)
             return fn(req)
     except (ValueError, KeyError, RuntimeError) as exc:

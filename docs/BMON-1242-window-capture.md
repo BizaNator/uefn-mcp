@@ -181,13 +181,14 @@ noninteractive sign-in. The caller's bearer remains in the client. An expired,
 changed or consumed receipt fails before the desktop handler runs. If another
 operator takes over while a request waits, the earlier request is rejected.
 
-On a shared PC, if seat admission takes longer than a UEFN click shot's
-freshness window, the bridge captures the same window-local crop again and
-compares its dimensions and image digest before pressing the mouse button.
-It reports `window_pixels_changed` if the crop changed. For an animated editor
-viewport, take a normal `cu_screenshot` first. Pass that shot to a second
+On a shared PC, if seat admission outlasts the screenshot freshness window,
+a UEFN or Fortnite click and a Fortnite drag recapture the same window-local
+crop. The bridge compares dimensions and image digest before pressing a mouse
+button. A drag keeps checking the exact window and hit target during movement,
+and releases the button on interruption. It reports `window_pixels_changed`
+if the crop changed. For an animated viewport, take a normal `cu_screenshot` first. Pass that shot to a second
 `cu_screenshot` with a window-local `roi` around the static control. Use the
-new shot and coordinates within the crop for `cu_click`. If the control
+new shot and coordinates within the crop for `cu_click` or both endpoints of a Fortnite `cu_drag`. If the control
 changed, take another screenshot and choose the point from the new image.
 
 The supervised machine owner must use the same Windows account as the desktop
