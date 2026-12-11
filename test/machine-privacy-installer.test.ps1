@@ -18,7 +18,16 @@ function Execute-InstallerSetup {
   [CmdletBinding(SupportsShouldProcess=$true)]
   param([switch]$Remove,[switch]$PreserveAbsent)
   function New-Item { param($Path, [switch]$Force) if (-not $script:registry.ContainsKey($Path)) { $script:registry[$Path]=@{} } }
-  function Get-ItemPropertyValue { param($LiteralPath, $Name, $ErrorAction) if ($script:registry.ContainsKey($LiteralPath)) { $script:registry[$LiteralPath][$Name] } }
+  function Get-ItemPropertyValue {
+    param($LiteralPath, $Name, $ErrorAction)
+    if (-not $script:registry.ContainsKey($LiteralPath)) {
+      throw [System.Management.Automation.ItemNotFoundException]::new('Missing key')
+    }
+    if (-not $script:registry[$LiteralPath].ContainsKey($Name)) {
+      throw [System.Management.Automation.PSArgumentException]::new('Missing value within key')
+    }
+    $script:registry[$LiteralPath][$Name]
+  }
   function Set-ItemProperty { param($Path,$Name,$Value) $script:registry[$Path][$Name]=$Value }
   function Remove-ItemProperty { param($Path,$Name,$ErrorAction) if ($script:registry.ContainsKey($Path)) { $script:registry[$Path].Remove($Name) } }
   function Start-Process { param($FilePath, $ArgumentList, $WindowStyle, $WorkingDirectory) $script:launches++ }
@@ -37,7 +46,9 @@ try {
   Execute-InstallerSetup
   if ($script:launches -ne 1 -or $script:registry[$run]['UEFN-MCP-Presence']) { throw 'Ordinary update revived an opted-out resident.' }
   $script:registry.Clear()
+  $script:registry[$run]=@{}
+  $script:registry[$policy]=@{}
   Execute-InstallerSetup -PreserveAbsent
-  if ($script:launches -ne 1 -or $script:registry[$policy]['AutostartOff'] -ne 1) { throw 'Upgrade revived the sign-in entry removed by an older client.' }
+  if ($script:launches -ne 1 -or $script:registry[$run]['UEFN-MCP-Presence'] -or $script:registry[$policy]['AutostartOff'] -ne 1) { throw 'Upgrade revived the sign-in entry removed by an older client.' }
   'Machine privacy startup policy fixture passed.'
 } finally { $env:OS = $script:OS }
