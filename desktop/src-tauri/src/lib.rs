@@ -369,7 +369,11 @@ pub fn run() {
                 loop {
                     run_update(&updater, false).await;
                     // An update that is waiting for UEFN to close is tried again sooner.
-                    let waiting = updater.state::<State>().lock().unwrap().update.state == "ready" && install;
+                    let waiting = {
+                        let state = updater.state::<State>();
+                        let shared = state.lock().unwrap();
+                        shared.update.state == "ready" && shared.settings.auto_update
+                    };
                     tokio_sleep(if waiting { UPDATE_RETRY } else { UPDATE_EVERY }).await;
                 }
             });
