@@ -1,51 +1,71 @@
 // Copyright (c) 2026 Biloxi Studios Inc. Licensed under the MIT License.
 
-// Epic's Lore (Unreal Revision Control) command line, for machine sync on Lore-backed islands.
-// lore.exe ships inside the Fortnite install (FortniteGame\Binaries\Win64). Only `sync` is run
-// here: no --reset or --force, so local modified files are never discarded.
-
 import { spawn } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { join, win32 } from 'node:path';
 
-/** True when the island folder is a Lore working copy (`.urc`, or `.lore` on older builds). */
+/** Lore keeps the working-copy metadata inside the island folder. */
 export function isLoreIsland(folder, exists = existsSync) {
   return Boolean(folder) && (exists(join(folder, '.urc')) || exists(join(folder, '.lore')));
 }
 
-/** lore.exe: UEFN_LORE, else the Fortnite install's copy, else PATH. */
-export function loreExe(env = process.env, exists = existsSync, read = path => readFileSync(path, 'utf8')) {
-  if (env.UEFN_LORE) return env.UEFN_LORE;
+function installedExecutable(island, candidate, resolveFile) {
+  if (!candidate || !win32.isAbsolute(candidate) || win32.basename(candidate).toLowerCase() !== 'lore.exe') return null;
+  try {
+    const file = resolveFile(candidate);
+    const relative = win32.relative(island, file);
+    if (win32.isAbsolute(relative) || relative === '..' || relative.startsWith('..\\')) return file;
+  } catch { /* The candidate isn't an installed file. */ }
+  return null;
+}
+
+function resolveFile(candidate) {
+  const file = realpathSync.native(candidate);
+  if (!statSync(file).isFile()) throw new Error('Not an executable file');
+  return file;
+}
+
+/** Resolve the installed tool before running it with the island as its working directory. */
+export function loreExe(island, env = process.env, { resolve = resolveFile, read = path => readFileSync(path, 'utf8') } = {}) {
+  if (env.UEFN_LORE) return installedExecutable(island, env.UEFN_LORE, resolve);
   const roots = [];
   try {
     const data = JSON.parse(read(win32.join(env.ProgramData || 'C:\\ProgramData', 'Epic', 'UnrealEngineLauncher', 'LauncherInstalled.dat')));
-    for (const row of data.InstallationList || []) if (String(row.AppName) === 'Fortnite' && row.InstallLocation) roots.push(row.InstallLocation);
-  } catch { /* no launcher list */ }
+    for (const row of data.InstallationList || []) if (row.AppName === 'Fortnite' && win32.isAbsolute(row.InstallLocation || '')) roots.push(row.InstallLocation);
+  } catch { /* Fall back to the usual installation folders. */ }
   for (const base of [env.ProgramFiles, 'C:\\Program Files'].filter(Boolean)) roots.push(win32.join(base, 'Epic Games', 'Fortnite'));
-  for (const root of roots) {
-    const exe = win32.join(root, 'FortniteGame', 'Binaries', 'Win64', 'lore.exe');
-    if (exists(exe)) return exe;
+  const candidates = roots.map(root => win32.join(root, 'FortniteGame', 'Binaries', 'Win64', 'lore.exe'));
+  for (const item of (env.PATH || env.Path || '').split(';')) {
+    const dir = item.trim().replace(/^"(.*)"$/, '$1');
+    if (win32.isAbsolute(dir)) candidates.push(win32.join(dir, 'lore.exe'));
   }
-  return 'lore.exe';
+  for (const candidate of candidates) {
+    const exe = installedExecutable(island, candidate, resolve);
+    if (exe) return exe;
+  }
+  return null;
 }
 
-/** Run `lore.exe <args>` in cwd. Resolves { ok, stdout, stderr, error } and never throws. */
+/** Sync uses a fixed argument list. Wait for exit before giving up the machine command. */
 export function runLore(args, { cwd, timeoutMs = 30_000, env = process.env } = {}, deps = {}) {
-  const exe = deps.exe || loreExe(env);
+  let island;
+  try { island = (deps.resolveIsland || realpathSync.native)(cwd); } catch { return Promise.resolve({ ok: false, error: 'Lore sync did not finish.' }); }
+  const exe = (deps.findExe || loreExe)(island, env);
+  if (!exe) return Promise.resolve({ ok: false, error: 'The installed Lore CLI was not found.' });
   return new Promise(resolve => {
     let child;
-    try {
-      child = (deps.spawn || spawn)(exe, args, { cwd, windowsHide: true });
-    } catch (error) {
-      resolve({ ok: false, error: `Cannot run lore: ${error.message}` });
-      return;
-    }
-    let stdout = '';
-    let stderr = '';
-    const timer = setTimeout(() => { try { child.kill(); } catch { /* gone */ } resolve({ ok: false, stdout, stderr, error: 'Lore sync timed out.' }); }, timeoutMs);
-    child.stdout?.on('data', d => { stdout += d; });
-    child.stderr?.on('data', d => { stderr += d; });
-    child.on('error', error => { clearTimeout(timer); resolve({ ok: false, stdout, stderr, error: error.message }); });
-    child.on('close', code => { clearTimeout(timer); resolve({ ok: code === 0, code, stdout, stderr }); });
+    try { child = (deps.spawn || spawn)(exe, args, { cwd: island, env, windowsHide: true, stdio: 'ignore' }); }
+    catch { resolve({ ok: false, error: 'Lore sync did not finish.' }); return; }
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      try { child.kill(); } catch { /* Keep custody until the child closes. */ }
+    }, timeoutMs);
+    child.on('error', () => { /* Node emits close after the child terminates or fails to spawn. */ });
+    child.once('close', code => {
+      clearTimeout(timer);
+      resolve(timedOut ? { ok: false, error: 'Lore sync timed out.' }
+        : code === 0 ? { ok: true } : { ok: false, error: 'Lore sync did not finish.' });
+    });
   });
 }

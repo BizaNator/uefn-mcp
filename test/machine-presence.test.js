@@ -219,6 +219,12 @@ test('sync and reopen closes the editor normally, syncs only the mapped island f
   assert.deepEqual([viaLore.ok, viaLore.steps, loreCalls], [true, ['synced'], [[['sync'], true]]]);
   const loreFail = await runMachineCommand({ command: 'sync', projectFile: file }, { ...loreDeps, lore: async () => ({ ok: false, stderr: '' }) });
   assert.deepEqual([loreFail.ok, loreFail.note], [false, 'Lore sync did not finish.']);
+  const unavailableMapping = await runMachineCommand({ command: 'sync', projectFile: file }, {
+    ...loreDeps,
+    p4: async () => ({ ok: false, stderr: 'Perforce password invalid' }),
+    lore: async () => assert.fail('An ambiguous Perforce response must not switch revision systems.'),
+  });
+  assert.equal(unavailableMapping.note, 'Could not check the Perforce mapping, so nothing was synced.');
   const neither = await runMachineCommand({ command: 'sync', projectFile: file }, { ...loreDeps, isLoreIsland: () => false });
   assert.equal(neither.note, 'This island folder is not in Perforce or Lore, so nothing was synced.');
   // close on a closed editor is refused.

@@ -112,6 +112,12 @@ export async function runMachineCommand({ command, projectFile }, deps) {
     let mapped;
     try { mapped = await deps.p4('where', { cwd: folder, paths: [scope] }); } catch (error) { mapped = { ok: false, error: error?.message }; }
     const inP4 = mapped?.ok && String(mapped.stdout || '').trim() && !/not in client view|not under client/i.test(`${mapped.stdout} ${mapped.stderr}`);
+    const mapResult = [mapped?.error, mapped?.stderr, mapped?.stdout].filter(Boolean).join(' ');
+    const noPerforceMapping = /not in client view|not under client|no such file\(s\)|\bENOENT\b/i.test(mapResult)
+      || (mapped?.ok && !String(mapped.stdout || '').trim());
+    if (!inP4 && !noPerforceMapping) {
+      return { ok: false, steps, note: 'Could not check the Perforce mapping, so nothing was synced.' };
+    }
     const inLore = !inP4 && (deps.isLoreIsland || isLoreIsland)(folder);
     if (!inP4 && !inLore) {
       return { ok: false, steps, note: 'This island folder is not in Perforce or Lore, so nothing was synced.' };
@@ -155,6 +161,8 @@ const knownNotes = new Set([
   'This island folder is not in Perforce or Lore, so nothing was synced.',
   'Lore sync did not finish.',
   'Lore sync timed out.',
+  'The installed Lore CLI was not found.',
+  'Could not check the Perforce mapping, so nothing was synced.',
   'UEFN is still open, so nothing was synced.',
   'p4 sync did not finish.',
   'The editor did not start.',
