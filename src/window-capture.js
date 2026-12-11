@@ -131,8 +131,13 @@ export async function captureWindow({ target = 'uefn', window, roi, shot, region
     if (image.length > MAX_IMAGE_BYTES) fail('capture_output_too_large');
   }
   // Project only the finite contract; do not pass unrelated bridge fields to MCP.
+  // Title and whether it is unique among this executable's windows: a title-bound recorder (OBS) can then be held to
+  // this exact window. An older bridge sends neither: title null, title_unique false.
+  const title = typeof out.title === 'string' && out.title.length <= 256 ? out.title : null;
+  const titleUnique = title !== null && out.title_unique === true;
   return { png, image, mimeType, out: { ok: true, capture_version: 1, target,
     window: { hwnd:w.hwnd, pid:w.pid, process_started:w.process_started, executable:w.executable, rect:w.rect, owner_chain:w.owner_chain },
+    title, title_unique: titleUnique,
     roi:out.roi, backend:out.backend, print_mode:out.print_mode, captured_at:out.captured_at, format,
     sha256: format === 'png' ? out.sha256 : createHash('sha256').update(image).digest('hex'), png_sha256: out.sha256,
     width:out.width, height:out.height, bytes:image.length, scale:out.scale, origin:out.origin, shot:out.shot, dialogs } };
