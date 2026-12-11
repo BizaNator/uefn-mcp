@@ -6,7 +6,7 @@
 
 This client does not ship the binary, a download URL, or a machine path.
 
-Build it from the AssetExtractor project. In the hosted repository that project is `hydra/` (the AssetExtractor there). Build that project and point this client at the output. A generic CUE4Parse command-line tool is not a drop-in unless it accepts the flags below and prints the JSON manifest.
+Build it from the AssetExtractor project. In the hosted repository that project is in the hosted project folder (the AssetExtractor there). Build that project and point this client at the output. A generic CUE4Parse command-line tool is not a drop-in unless it accepts the flags below and prints the JSON manifest.
 
 Set `UEFNMCP_PAK_EXTRACTOR` to one of:
 
@@ -27,7 +27,7 @@ Expected names the client looks for, in order:
 
 The client spawns the program with an argument array (no shell string):
 
-- `--class` — `device`, `character`, `item`, or `prop`
+- `--class` — `device`, `character`, `item`, `prop`, or `sidekick`
 - `--paks` — the `FortniteGame/Content/Paks` directory (`UEFNMCP_FORTNITE_PAKS`, or that folder under `UEFNMCP_FORTNITE_DIR` / the `UEFN_EDITOR_EXE` install)
 - `--out` — local directory
 - `--limit` — optional integer from 1 to 500

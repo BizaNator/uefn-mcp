@@ -125,3 +125,11 @@ test('dialog hwnd from get_editor_dialogs is an exact selector; dialogs are repo
  out=await cu.cuScreenshot();assert.equal(out.isError,false);
  assert.deepEqual(JSON.parse(out.content[0].text).dialogs,[{hwnd:'203',rect:[400,400,654,300],owned:true,title:'Save Content'}]);
 });
+test('the window title and its uniqueness pass through for a title-bound recorder; an older bridge gives none',async()=>{
+ const meta=async r=>{reply=()=>r;const out=await cu.cuScreenshot({window:{hwnd:'101',pid:42,process_started:'123'}});assert.equal(out.isError,false);return JSON.parse(out.content[0].text);};
+ let m=await meta({...good(),title:'Island - Unreal Editor for Fortnite',title_unique:true});assert.equal(m.title,'Island - Unreal Editor for Fortnite');assert.equal(m.title_unique,true);
+ m=await meta({...good(),title:'Island - Unreal Editor for Fortnite',title_unique:false});assert.equal(m.title_unique,false);
+ m=await meta(good());assert.equal(m.title,null);assert.equal(m.title_unique,false);
+ m=await meta({...good(),title:'x'.repeat(300),title_unique:true});assert.equal(m.title,null);assert.equal(m.title_unique,false);
+ m=await meta({...good(),title:null,title_unique:true});assert.equal(m.title_unique,false);
+});

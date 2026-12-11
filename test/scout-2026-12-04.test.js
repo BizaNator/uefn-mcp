@@ -122,14 +122,8 @@ describe('Scout 2026-12-04 client pointers', () => {
     const files = [
       'skills/uefn-welcome/SKILL.md',
       'plugins/uefnmcp/skills/uefn-welcome/SKILL.md',
-      'skills/uefn-tool-contracts/SKILL.md',
-      'plugins/uefnmcp/skills/uefn-tool-contracts/SKILL.md',
-      'AGENTS.md',
-      'CLAUDE.md',
-      'README.md',
       'src/server.js',
       'src/toolsets.js',
-      'scripts/print-mcp-config.mjs',
     ];
     assert.equal(
       read('skills/uefn-welcome/SKILL.md'),

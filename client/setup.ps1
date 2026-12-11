@@ -37,7 +37,7 @@
   ProjectPath. The runtime scripts NO LONGER depend on this -- see -SharedScripts.
 
 .PARAMETER SharedScripts
-  Additionally drop uefn_pyrelay.py + uefn_cu_bridge.py into the SHARED SCRIPT ROOT
+  Additionally copy the relay, CU bridge and gamepad adapter into the SHARED SCRIPT ROOT
   (see -SharedScriptsRoot) for a fleet-shared copy several projects can share.
   Purely additive: the in-project copies are installed either way and still win.
 
@@ -48,6 +48,14 @@
   watchdog's home and has nothing to do with script resolution.
   Never point it at a mapped/subst drive letter; those are session-scoped and
   resolve for the editor but not for agent shells.
+
+.PARAMETER VerseRoot
+  Explicit Verse source directory. Overrides automatic standard/owned-plugin
+  discovery. UEFN_PROJECT_ROOT is the environment equivalent.
+
+.PARAMETER ContentRoot
+  Explicit authored Content directory for MCP configuration. When VerseRoot is
+  absent, its Verse subdirectory is used. UEFN_CONTENT_ROOT is the equivalent.
 
 .PARAMETER EditorExe
   UnrealEditorFortnite shipping exe used for relaunch. Defaults to the standard Epic install path.
@@ -104,6 +112,8 @@ param(
   [string]$ProjectPath,
 
   [string]$PipelineRoot,
+  [string]$VerseRoot,
+  [string]$ContentRoot,
 
   [string]$EditorExe = 'C:\Program Files\Epic Games\Fortnite\FortniteGame\Binaries\Win64\UnrealEditorFortnite-Win64-Shipping.exe',
 
@@ -260,18 +270,19 @@ if ($PSCmdlet.ShouldProcess($python, "pip install pillow")) {
 }
 
 # ---------------------------------------------------------------------------
-# Deploy ALL THREE runtime scripts into <Project>\Content\Python\
+# Deploy the runtime scripts into <Project>\Content\Python\
 #
 # This is what makes the project self-contained. init_unreal.py resolves the
 # relay and the bridge as: env override -> in-project -> pipeline root, so
-# installing all three side by side means the installer writes exactly the paths
+# installing the scripts side by side means the installer writes exactly the paths
 # the hook reads. No shared drive, no env var, and no coincidence required.
 # ---------------------------------------------------------------------------
 Step "Deploy relay + CU bridge + init_unreal into <Project>\Content\Python\"
 
 $pyDir = Join-Path $ProjectPath 'Content\Python'
 
-$scripts = @('uefn_pyrelay.py', 'uefn_cu_bridge.py', 'init_unreal.py')
+$runtimeScripts = @('uefn_pyrelay.py', 'uefn_virtual_gamepad.py', 'uefn_cu_bridge.py')
+$scripts = $runtimeScripts + 'init_unreal.py'
 foreach ($name in $scripts) {
   if (-not (Test-Path -LiteralPath (Join-Path $ClientDir $name))) {
     throw "missing source script: $(Join-Path $ClientDir $name)"
@@ -319,9 +330,9 @@ if (-not $SharedScripts) {
       Warn "$sd is not a real local/mapped volume - it is session-scoped and will NOT resolve from agent shells. Use a real local path or a UNC."
     }
   }
-  if ($PSCmdlet.ShouldProcess($SharedScriptsRoot, "mirror uefn_pyrelay.py, uefn_cu_bridge.py")) {
+  if ($PSCmdlet.ShouldProcess($SharedScriptsRoot, "mirror $($runtimeScripts -join ', ')")) {
     New-Item -ItemType Directory -Force -Path $SharedScriptsRoot | Out-Null
-    foreach ($name in @('uefn_pyrelay.py', 'uefn_cu_bridge.py')) {
+    foreach ($name in $runtimeScripts) {
       Copy-Item -LiteralPath (Join-Path $ClientDir $name) -Destination (Join-Path $SharedScriptsRoot $name) -Force
       Ok "mirrored $name -> $SharedScriptsRoot"
     }
@@ -329,7 +340,7 @@ if (-not $SharedScripts) {
       Info "set UEFN_PIPELINE_ROOT=$SharedScriptsRoot on this box so the hook searches here"
     }
   } else {
-    Info "(WhatIf) would mirror uefn_pyrelay.py + uefn_cu_bridge.py -> $SharedScriptsRoot"
+    Info "(WhatIf) would mirror $($runtimeScripts -join ', ') -> $SharedScriptsRoot"
   }
 }
 
@@ -398,8 +409,8 @@ $indexJs = Join-Path $RepoRoot 'index.js'
 $mcpJson = Join-Path $ProjectPath '.mcp.json'
 $cursorMcp = Join-Path $ProjectPath '.cursor\mcp.json'
 if (-not $EpicMcpUrl) { $EpicMcpUrl = 'http://127.0.0.1:8010/mcp' }
-Info "Epic authored / import root: $(Join-Path $ProjectPath 'Content')  (never drop imported assets at the island root)"
-Info "Verse convention (not Epic): $(Join-Path $ProjectPath 'Content\Verse')  -- do not import assets into Verse"
+Info "Epic-enforced authored / import root: printer resolves the selected standard/plugin Content folder; -ContentRoot or UEFN_CONTENT_ROOT overrides it. Never import at the island root."
+Info "Verse source: printer resolves standard/owned-plugin layout; -VerseRoot or UEFN_PROJECT_ROOT overrides it. Do not import assets into Verse."
 Info "Epic MCP URL          : $EpicMcpUrl  (print-mcp-config --write merges EditorPerProjectUserSettings.ini ServerPortNumber/ServerUrlPath to match; port 8000 is the trap)"
 
 if ($PSCmdlet.ShouldProcess($mcpJson, "merge-write .mcp.json + .cursor/mcp.json")) {
@@ -413,12 +424,15 @@ if ($PSCmdlet.ShouldProcess($mcpJson, "merge-write .mcp.json + .cursor/mcp.json"
     $prev = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
     try {
-      & node $printer --index $indexJs --project $ProjectPath --hosted-url 'https://uefnmcp.com/mcp' --repo $RepoRoot --epic-url $EpicMcpUrl --write --quiet
+      $rootArgs = @()
+      if ($VerseRoot) { $rootArgs += @('--verse-root', $VerseRoot) }
+      if ($ContentRoot) { $rootArgs += @('--content-root', $ContentRoot) }
+      & node $printer --index $indexJs --project $ProjectPath --hosted-url 'https://uefnmcp.com/mcp' --repo $RepoRoot --epic-url $EpicMcpUrl --write --quiet @rootArgs
       if ($LASTEXITCODE -eq 0) {
         Ok "wrote $mcpJson"
         Ok "wrote $cursorMcp"
       } else {
-        Warn "print-mcp-config --write exited $LASTEXITCODE"
+        throw "print-mcp-config --write exited $LASTEXITCODE; inspect layout diagnostics before using this project binding."
       }
     } finally {
       $ErrorActionPreference = $prev
@@ -623,15 +637,15 @@ Write-Host ((@(
   '',
   '  uefn-mcp env (already in the island .mcp.json; override only when a default does not fit):',
   ('    UEFN_PROJECT_PATH   = ' + $ProjectPath),
-  ('    UEFN_CONTENT_ROOT   = ' + $ProjectPath + '\Content\          (Epic-enforced authored / import root -- never the island root)'),
-  ('    UEFN_PROJECT_ROOT   = ' + $ProjectPath + '\Content\Verse\    (this product''s Verse-source convention, not an Epic requirement; do not import assets here)'),
+  '    UEFN_CONTENT_ROOT   = resolved authored Content folder in the generated MCP configuration (standard/plugin or explicit override)',
+  '    UEFN_PROJECT_ROOT   = resolved standard/owned-plugin Verse root in the generated MCP configuration (explicit override wins)',
   '    HOSTED_MCP_URL defaults to https://uefnmcp.com/mcp  (empty disables; HOSTED_MCP_KEY optional CI override)',
   '    VERSE_WORKFLOW_HOST=127.0.0.1  VERSE_WORKFLOW_PORT=1962',
   ('    UEFN_RELAY_HOST=127.0.0.1      UEFN_RELAY_PORT=' + $RelayPort),
   ('    CU_BRIDGE_HOST=127.0.0.1       CU_BRIDGE_PORT=' + $CuPort),
   '',
   ('  Scripts deployed to: ' + $pyDir),
-  '    uefn_pyrelay.py / uefn_cu_bridge.py / init_unreal.py  (in-project = self-contained)',
+  '    uefn_pyrelay.py / uefn_cu_bridge.py / uefn_virtual_gamepad.py / init_unreal.py',
   '',
   '  Not connecting? Tell the agent to load hosted get_skill(''uefn-mcp-connectivity'') FIRST: it maps the three',
   '    layers (this client, uefnmcp.com, Epic''s UEFN MCP) and walks a fix for each (client_status, doctor, /lan-status).',

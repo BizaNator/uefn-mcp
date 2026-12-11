@@ -24,6 +24,15 @@ from collections import Counter, namedtuple
 
 import unreal
 
+# UEFN 44.00 crashes when editor Python enumerates every actor of a large level
+# (FORT-1209377), so the placed-actor sweeps below use _uefn_level_actors().
+# vcol-convert.js injects that helper. When this file is run on its own
+# (runpy), load it from the sibling uefn_safe_actors.py.
+if "_uefn_level_actors" not in globals():
+    import runpy
+    globals().update(runpy.run_path(os.path.join(
+        os.path.dirname(os.path.abspath(__file__)), "uefn_safe_actors.py")))
+
 # ---------------------------------------------------------------------------
 # Defaults — MCP injects CONFIG = {meshPath, destDir, familyMi, ...}
 # ---------------------------------------------------------------------------
@@ -948,7 +957,7 @@ def remap_placed(src_mesh_path, dest_mesh, mi, params, apply):
     """Swap StaticMesh on actors still using the source mesh. Optional CPD."""
     n = 0
     src = unreal.EditorAssetLibrary.load_asset(src_mesh_path)
-    for actor in unreal.EditorLevelLibrary.get_all_level_actors():
+    for actor in _uefn_level_actors():
         try:
             comps = actor.get_components_by_class(unreal.StaticMeshComponent)
         except Exception:
@@ -1174,7 +1183,7 @@ def replace_world_with_prop(src_mesh_path, dest_mesh_path, prop_pkg, params, mi_
         (dest_mesh_path or "").split("/")[-1],
     }
     victims = []
-    for actor in EAS.get_all_level_actors():
+    for actor in _uefn_level_actors():
         if skip_label(actor.get_actor_label()):
             continue
         if actor.get_class() == cls:

@@ -23,5 +23,5 @@ trace establishes only its own evidence, not runtime acceptance. PCG Data View i
 Cinematic, level, and profiling checks call `discover_editor_capabilities` before native tools, then use private `upload_playtest_evidence`. The offline catalog is a snapshot, not live availability. Do not auto-execute destructive native tools. Uncertainty is not retried.
 
 Read [EPIC-CAPABILITIES.md](../../../../docs/EPIC-CAPABILITIES.md) for discovery/cache and
-preflight semantics, and [JEV-PLAYTEST-SUITE.md](../../../../docs/JEV-PLAYTEST-SUITE.md)
+preflight semantics, and [PLAYTESTING-SUITE.md](../../../../docs/PLAYTESTING-SUITE.md)
 for runnable examples. Full workflow bodies stay hosted.

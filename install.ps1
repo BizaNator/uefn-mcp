@@ -26,10 +26,9 @@
   -InstallDir is passed. When invoked via irm | iex, the default install dir is
   %LOCALAPPDATA%\uefn-mcp.
 
-  BizaNator/uefn-mcp is a PRIVATE GitHub repo. This script is public on
-  https://uefnmcp.com/install.ps1, but the checkout still needs GitHub access.
-  Prefer `gh repo clone` for a first checkout. Updates prefer
-  `git fetch origin` + `git merge --ff-only origin/main`. Do NOT run
+  The public default repository does not require a GitHub login. The installer
+  can use Git for a first checkout or an existing authenticated GitHub CLI.
+  Updates prefer `git fetch origin` + `git merge --ff-only origin/main`. Do NOT run
   `gh repo sync .` or `gh repo sync <filesystem-path>` -- gh's destination
   is owner/repo, and BizaNator/uefn-mcp is not a fork (no parent to sync).
   When git cannot fetch a GitHub remote, retry over HTTPS with a `gh auth token`
@@ -59,7 +58,7 @@
   GitHub owner/name for `gh repo clone`. Default: BizaNator/uefn-mcp
 
 .PARAMETER RepoUrl
-  Git remote used only when git credentials already work.
+  Git remote used for the direct Git clone.
   Default: https://github.com/BizaNator/uefn-mcp.git
 
 .PARAMETER Branch
@@ -538,18 +537,15 @@ function Test-GitCanFetch {
   }
 }
 
-function Get-PrivateRepoAuthError {
+function Get-RepoAccessError {
   $slug = Get-RepoSlug
   return @(
-    "BizaNator/uefn-mcp is a private GitHub repo. https://uefnmcp.com/install.ps1 is public, but this box still needs GitHub access to clone $slug.",
+    "Could not clone $slug. Check Git and access to the configured repository:",
+    '  git ls-remote <repo-url>',
     '',
-    '  1. Install GitHub CLI (https://cli.github.com/) if needed:  winget install GitHub.cli',
-    '  2. Sign in:  gh auth login',
-    "     GitHub.com -> HTTPS -> login with a browser, using an account that can read $slug",
-    '  3. Re-run:  irm https://uefnmcp.com/install.ps1 | iex',
-    '',
-    'Or configure Git Credential Manager so this already works, then re-run:',
-    "  git ls-remote https://github.com/$slug.git"
+    'The public default repository does not require a GitHub login.',
+    'For a private mirror, configure Git credentials or run gh auth login with an account that has access.',
+    'Then rerun the installer.'
   ) -join "`n"
 }
 
@@ -598,7 +594,7 @@ function Move-CloneIntoPlace {
   }
 }
 
-function Invoke-ClonePrivateRepo {
+function Invoke-CloneRepo {
   param(
     [string]$DestDir,
     [string]$OAuthBackup
@@ -617,12 +613,12 @@ function Invoke-ClonePrivateRepo {
         if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }
       }
     } else {
-      Info 'gh not installed or not logged in (gh auth status) -- will try git if credentials already work'
+      Info 'no authenticated GitHub CLI session -- trying Git'
     }
 
     if (-not $cloned) {
       if (Test-GitCanFetch -Url $RepoUrl) {
-        Info "git clone $RepoUrl (credentials already work)"
+        Info "git clone $RepoUrl"
         $code = Invoke-Git @('clone', '--branch', $Branch, '--single-branch', $RepoUrl, $tmp)
         if ($code -eq 0 -and (Test-ValidCheckout $tmp)) {
           $cloned = $true
@@ -630,14 +626,14 @@ function Invoke-ClonePrivateRepo {
           Warn "git clone exited $code"
         }
       } else {
-        Info 'git cannot reach the private repo (no stored credentials)'
+        Info 'git cannot reach the configured repository'
       }
     }
 
     if (-not $cloned) {
       if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }
       Remove-PartialCheckout -Dir $DestDir -OAuthBackup $OAuthBackup
-      throw (Get-PrivateRepoAuthError)
+      throw (Get-RepoAccessError)
     }
 
     Move-CloneIntoPlace -TempDir $tmp -DestDir $DestDir -OAuthBackup $OAuthBackup
@@ -807,7 +803,7 @@ if ($UpdateOnly) {
   Write-Host '=== uefn-mcp workstation bootstrap ===' -ForegroundColor Magenta
 }
 Info ("install dir : {0}" -f $RepoRoot)
-Info ("repo        : {0} (private GitHub)" -f $script:RepoSlug)
+Info ("repo        : {0}" -f $script:RepoSlug)
 Info ("branch      : {0}" -f $Branch)
 Info ("hosted url  : {0}" -f $HostedMcpUrl)
 Info ("epic url    : {0}" -f $EpicMcpUrl)
@@ -836,15 +832,11 @@ if ($needFetch) {
   $gitOk = [bool](Get-Command git -ErrorAction SilentlyContinue)
   if ($ghOk) {
     Ok 'gh authenticated (clone via gh; updates prefer git fetch + ff-only)'
-  } elseif (Get-Command gh -ErrorAction SilentlyContinue) {
-    Warn 'gh is installed but not logged in (gh auth status failed)'
-  } else {
-    Info 'gh not on PATH -- install GitHub CLI for the smoothest private-repo clone'
   }
   if ($gitOk) { Ok 'git on PATH' }
   if (-not $ghOk -and -not $gitOk) {
-    Fail 'Need GitHub CLI (gh auth login) or Git with credentials for the private repo.'
-    throw (Get-PrivateRepoAuthError)
+    Fail 'Install Git for Windows or use an authenticated GitHub CLI.'
+    throw (Get-RepoAccessError)
   }
 } else {
   Info 'fetch skipped -- GitHub access not required for this run'
@@ -913,9 +905,9 @@ if ($SkipFetch) {
           Remove-Item -LiteralPath $RepoRoot -Force
         }
       }
-      Invoke-ClonePrivateRepo -DestDir $RepoRoot -OAuthBackup $oauthBackup
+      Invoke-CloneRepo -DestDir $RepoRoot -OAuthBackup $oauthBackup
     } else {
-      Info "(WhatIf) would gh repo clone $script:RepoSlug into $RepoRoot (git only if credentials already work)"
+      Info "(WhatIf) would clone $script:RepoSlug into $RepoRoot"
     }
   }
 }

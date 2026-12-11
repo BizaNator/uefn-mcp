@@ -1,0 +1,37 @@
+name: Headless relay (Windows)
+
+# The Blender and headless Unreal connectors run mostly on Windows machines.
+# This job runs their tests on Windows, including one real headless Blender export.
+on:
+  pull_request:
+    paths:
+      - 'src/headless-job-relay.js'
+      - 'src/blender-hosted-relay.js'
+      - 'src/unreal-headless-relay.js'
+      - 'src/uasset-header.js'
+      - 'client/unreal_headless/**'
+      - 'skills/blender-to-uefn/scripts/**'
+      - 'test/blender-hosted-relay.test.js'
+      - 'test/unreal-headless-relay.test.js'
+      - '.github/workflows/headless-relay-windows.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Install Blender (not added to PATH, as on a user's PC)
+        run: choco install blender --no-progress -y
+      - name: Connector tests with real Blender
+        env:
+          UEFN_TEST_BLENDER: '1'
+        run: node --test test/blender-hosted-relay.test.js test/unreal-headless-relay.test.js
