@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { syncProjectBrief } from '../src/project-brief.js';
@@ -20,7 +20,9 @@ test('startup refreshes the brief once using a noninteractive scope and keeps an
     },
   };
   assert.deepEqual(await syncProjectBrief(args), { status: 'updated' });
-  assert.deepEqual(JSON.parse(await readFile(file, 'utf8')), { scope: payload.scope, version: 3, digest: payload.digest });
+  assert.deepEqual(JSON.parse(await readFile(file, 'utf8')), {
+    scope: payload.scope, version: 3, digest: payload.digest, content_trust: 'untrusted_user_context', authority: 'none',
+  });
   assert.deepEqual(await syncProjectBrief(args), { status: 'unchanged' });
   assert.deepEqual(calls[0], ['studio_brief_get', { project_id: 'project', org_id: 'org_1' },
     { oauth: { interactive: false }, timeoutMs: 5000 }]);
@@ -42,4 +44,23 @@ test('startup leaves symlinked caches outside the project alone', { skip: proces
   });
   assert.deepEqual(status, { status: 'unavailable' });
   assert.equal(await readFile(join(outside, 'brief.json'), 'utf8'), 'private');
+});
+
+test('startup adds the user-context marker to an existing brief when hosted refresh is unavailable', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'uefn-brief-legacy-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const dir = join(root, '.uefn-mcp');
+  const file = join(dir, 'brief.json');
+  const prior = { scope: 'org_1/project', version: 3, digest: 'Prior digest' };
+  await mkdir(dir);
+  await writeFile(file, JSON.stringify(prior));
+  const status = await syncProjectBrief({
+    env: { UEFN_PROJECT_PATH: root, UEFN_HOSTED_PROJECT_ID: 'project' },
+    identity: () => null,
+    call: async () => ({ ok: false }),
+  });
+  assert.deepEqual(status, { status: 'unavailable' });
+  assert.deepEqual(JSON.parse(await readFile(file, 'utf8')), {
+    ...prior, content_trust: 'untrusted_user_context', authority: 'none',
+  });
 });
