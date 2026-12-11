@@ -8,8 +8,20 @@ import { fetchWhoami, whoamiUrlFor } from './lan-auth.js';
 import { currentCaller } from './request-context.js';
 import { MAX_PLAYTEST_VIDEO_BYTES, readCheckedPlaytestVideo } from './check-clip.js';
 import { CLIENT_VERSION } from './client-version.js';
+import { cleanHealth } from './machine-health.js';
 
 const require = createRequire(import.meta.url);
+const BASE_MACHINE_HEALTH = ['cpu_pct', 'ram_pct', 'gpu_pct', 'disk_free_gb', 'disk_total_gb', 'temp_c'];
+
+function checkinHasScope(current, last) {
+  return Boolean(current && last && current.endpoint === last.endpoint
+    && current.credentialKey === last.credentialKey && current.machineId === last.machineId);
+}
+
+function healthValidationFailure(error, message) {
+  return (/\bhealth\b/.test(message) && /-32602|invalid (?:arguments|params)|input validation error/i.test(message))
+    || (error?.hosted?.code === 'bad_request' && message === 'Invalid PC health snapshot.');
+}
 function openWebSocket(url, options) {
   // Keep the existing HTTPS session usable if a client has not installed the socket dependency yet.
   const WebSocket = require('ws');
@@ -182,7 +194,8 @@ export class PlaytestHostedClient {
   }
   /** Use the exact check-in credential to identify and report any delivered command. */
   #checkinCompatibility;
-  async checkInMachine(args, { replayPending = false, notifications, privacy, capabilityReport, editorLog } = {}) {
+  #expandedHealthScope;
+  async checkInMachine(args, { replayPending = false, notifications, privacy, capabilityReport, editorLog, healthReport } = {}) {
     await this.connect();
     await this.#authorize();
     const credential = { token: this.#token, session: this.session, url: String(this.url) };
@@ -196,7 +209,7 @@ export class PlaytestHostedClient {
       return (await account).uid;
     };
     const matchesRegistration = matches => matches(credential.url, credential.token, identify);
-    const checkinScope = (notifications || privacy || capabilityReport) && !this.#caller && endpoint.protocol === 'https:'
+    const checkinScope = (notifications || privacy || capabilityReport || healthReport) && !this.#caller && endpoint.protocol === 'https:'
       && !endpoint.username && !endpoint.password && !endpoint.search && !endpoint.hash && /^\/mcp\/?$/.test(endpoint.pathname)
       ? { endpoint: credential.url, credentialKey: createHash('sha256').update(credential.token).digest('hex'), machineId: args.machine_id }
       : null;
@@ -220,28 +233,43 @@ export class PlaytestHostedClient {
         inventory = privacy?.allowed('capabilities') === false ? [] : capabilityReport();
       }
     } catch { /* Keep presence independent of local inventory probes. */ }
-    const officialLogEndpoint = !this.#caller && ['uefnmcp.com', 'verseisland.com'].includes(endpoint.hostname)
+    const officialTelemetryEndpoint = !this.#caller && ['uefnmcp.com', 'verseisland.com'].includes(endpoint.hostname)
       && endpoint.protocol === 'https:' && !endpoint.port && !endpoint.username && !endpoint.password
       && !endpoint.search && !endpoint.hash && /^\/mcp\/?$/.test(endpoint.pathname);
     let logField;
     if (editorLog) {
       try {
-        if (officialLogEndpoint && !compatibility?.editorLog && privacy?.allowed('capabilities') !== false) {
+        if (officialTelemetryEndpoint && !compatibility?.editorLog && privacy?.allowed('capabilities') !== false) {
           logField = await editorLog.prepare(matchesRegistration);
           if (privacy?.allowed('capabilities') === false) { editorLog.suspend(); logField = undefined; }
         } else editorLog.suspend();
       } catch { editorLog.suspend(); }
     }
-    const { editor_log: _unscopedLog, ...presenceFields } = args;
+    let health;
+    let baseHealth;
+    if (healthReport) {
+      try {
+        if (officialTelemetryEndpoint && !compatibility?.health && privacy?.allowed('capabilities') !== false) {
+          const values = cleanHealth(await healthReport());
+          if (privacy?.allowed('capabilities') === false) healthReport.suspend?.();
+          else {
+            const base = Object.fromEntries(BASE_MACHINE_HEALTH
+              .filter(key => Object.hasOwn(values, key)).map(key => [key, values[key]]));
+            baseHealth = Object.keys(base).length ? base : undefined;
+            health = checkinHasScope(checkinScope, this.#expandedHealthScope) && Object.keys(values).length > Object.keys(base).length
+              ? values : baseHealth;
+          }
+        } else healthReport.suspend?.();
+      } catch { /* Leave a failed health sample out of the signed check-in. */ }
+    }
+    const { editor_log: _unscopedLog, health: _unscopedHealth, ...presenceFields } = args;
     const fields = () => ({
       ...presenceFields, ...privacyFields, ...(acks === undefined ? {} : { notice_acks: acks }),
       ...(Array.isArray(inventory) ? { capabilities: inventory } : {}),
       ...(logField ? { editor_log: logField } : {}),
+      ...(health ? { health } : {}),
     });
-    let checkin;
-    try {
-      checkin = await request('studio_machine_checkin_all', fields());
-    } catch (error) {
+    const retryLegacy = error => {
       // A strict legacy argument validator must explicitly reject the optional field before dispatch.
       const message = String(error?.hosted?.message || error?.message || '');
       const unsupportedNotices = acks !== undefined && /\bnotice_acks\b/.test(message);
@@ -249,19 +277,38 @@ export class PlaytestHostedClient {
       const unsupportedInventory = Array.isArray(inventory) && /\bcapabilities\b/.test(message);
       const unsupportedEditorLog = Boolean(logField) && /\beditor_log\b/.test(message)
         && /-32602|invalid (?:arguments|params)|input validation error/i.test(message);
-      if (!(unsupportedNotices || unsupportedPrivacy || unsupportedInventory || unsupportedEditorLog) ||
+      const unsupportedHealth = Boolean(health) && healthValidationFailure(error, message);
+      if (!(unsupportedNotices || unsupportedPrivacy || unsupportedInventory || unsupportedEditorLog || unsupportedHealth) ||
           !/unrecognized|unknown|unexpected|not allowed|additional propert/i.test(message)) throw error;
       this.#checkinCompatibility = { endpoint: credential.url, retryAt: Date.now() + 5 * 60_000,
         notices: Boolean(compatibility?.notices || unsupportedNotices),
         privacy: Boolean(compatibility?.privacy || unsupportedPrivacy),
         inventory: Boolean(compatibility?.inventory || unsupportedInventory),
-        editorLog: Boolean(compatibility?.editorLog || unsupportedEditorLog) };
+        editorLog: Boolean(compatibility?.editorLog || unsupportedEditorLog),
+        health: Boolean(compatibility?.health || unsupportedHealth) };
       if (unsupportedNotices) acks = undefined;
       if (unsupportedPrivacy) privacyFields = undefined;
       if (unsupportedInventory) inventory = undefined;
       // Retry only a strict argument rejection that happened before dispatch.
       if (unsupportedEditorLog) { editorLog.suspend(); logField = undefined; }
+      if (unsupportedHealth) { healthReport.suspend?.(); health = undefined; }
+      return request('studio_machine_checkin_all', fields());
+    };
+    let checkin;
+    try {
       checkin = await request('studio_machine_checkin_all', fields());
+    } catch (error) {
+      const message = String(error?.hosted?.message || error?.message || '');
+      if (health && health !== baseHealth && healthValidationFailure(error, message)) {
+        // A rollback can invalidate the previous check-in's explicit v2 capability. Keep the six
+        // original scalars on the retry, dropping health only if the legacy tool rejects it too.
+        this.#expandedHealthScope = undefined;
+        health = baseHealth;
+        checkin = await request('studio_machine_checkin_all', fields()).catch(retryLegacy);
+      } else checkin = await retryLegacy(error);
+    }
+    if (healthReport && officialTelemetryEndpoint) {
+      this.#expandedHealthScope = checkin?.machine_health_version === 2 ? checkinScope : undefined;
     }
     if (logField) {
       if (!checkin?.editor_log || checkin.editor_log.skipped === 'unsupported') {

@@ -113,6 +113,7 @@ export async function presenceTick(deps = {}) {
     deps.notifications?.stop?.();
     deps.privacy?.stop?.();
     deps.editorLog?.suspend();
+    deps.health?.suspend?.();
     return { state: 'not_signed_in' };
   }
   const machine_id = deps.machineId || env.UEFN_HOSTED_MACHINE_ID || hostname();
@@ -147,7 +148,7 @@ export async function presenceTick(deps = {}) {
         accept: deps.editorLog.accept,
         suspend: deps.editorLog.suspend,
       } : undefined;
-      ({ checkin, ...commandContext } = await deps.hosted.checkInMachine(args, { replayPending, notifications: deps.notifications, privacy: deps.privacy, capabilityReport: deps.capabilities, editorLog }));
+      ({ checkin, ...commandContext } = await deps.hosted.checkInMachine(args, { replayPending, notifications: deps.notifications, privacy: deps.privacy, capabilityReport: deps.capabilities, editorLog, healthReport: deps.health }));
       rememberSharedOperatorPC({ endpoint: commandContext.ownerEndpoint, machineId: machine_id, checkin });
     } else {
       checkin = await deps.hosted.call('studio_machine_checkin_all', args);
@@ -225,6 +226,8 @@ export async function startMachinePresence(deps = {}) {
     dir: join(privacyRoot, 'machine-privacy'), env, diagnostic: log, tray,
   });
   const capabilities = deps.capabilities || createMachineCapabilityReport({ env });
+  const { createMachineHealthReport } = await import('./machine-health.js');
+  const health = deps.health === undefined ? createMachineHealthReport({ env }) : deps.health;
   const { createEditorLogStream, createEditorLogDelivery } = await import('./editor-log-stream.js');
   const logStream = deps.logStream === undefined ? createEditorLogStream() : deps.logStream;
   const editorLog = createEditorLogDelivery(logStream, { env });
@@ -256,7 +259,7 @@ export async function startMachinePresence(deps = {}) {
       void Promise.resolve().then(() => uploadStill({ ...input, current: () => !stopped && generation === tickGeneration && privacy.allowed('stills') }))
         .then(logStill, () => logStill({ state: 'error' })).finally(() => { stillWork--; });
     };
-    const result = await presenceTick({ ...deps, env, hosted, receipts, signedIn, version, lastRelay, scheduleStill, notifications, privacy, capabilities, editorLog, editorLogAuthority, checkUefn: deps.checkUefn || (() => uefnRunning()), superviseRelay: deps.superviseRelay || superviseEditorRelay,
+    const result = await presenceTick({ ...deps, env, hosted, receipts, signedIn, version, lastRelay, scheduleStill, notifications, privacy, capabilities, health, editorLog, editorLogAuthority, checkUefn: deps.checkUefn || (() => uefnRunning()), superviseRelay: deps.superviseRelay || superviseEditorRelay,
       takeLaunches: (answer, context) => {
         const dispatch = deps.takeLaunches || ((data, binding) => takeCommands(data, {
           ...binding, hosted, receipts, uefnRunning: () => uefnRunning(),
@@ -287,7 +290,7 @@ export async function startMachinePresence(deps = {}) {
   await tick();
   const timer = setInterval(() => { void tick(); }, deps.intervalMs || PRESENCE_INTERVAL_MS);
   timer.unref?.();
-  const stop = () => { stopped = true; clearInterval(timer); notifications.stop?.(); privacy.stop?.(); tray?.stop(); lock.release(); };
+  const stop = () => { stopped = true; clearInterval(timer); notifications.stop?.(); privacy.stop?.(); health?.suspend?.(); tray?.stop(); lock.release(); };
   const verifyClosed = deps.confirmEditorClosed || (async () => !await uefnRunning({ failClosed: true }));
   const presenceIdle = () => !stopped && !busy && !stillWork && !commandReports &&
     !machineCommandRunning() && !receipts.pending().length;
