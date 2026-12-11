@@ -14,9 +14,9 @@
 //   3. When a person in the Portal or an agent of this account sent this PC a command (open,
 //      close, p4 sync with the editor closed, or sync and reopen), the check-in answer says so
 //      once; src/machine-launch.js runs it with the local launcher and p4 and reports each step.
-//   4. While UEFN is open, one picture of the UEFN editor window goes to each Studio that
-//      asks for one, at that Studio's interval (src/machine-stills.js), for its Machines page.
-// Opt out: UEFN_MACHINE_PRESENCE=0 (all parts), UEFN_HOSTED_EDITOR_RELAY=0 (connector only),
+//   4. A verified, unlocked UEFN project can send an editor-window picture to its own
+//      Studio at that Studio's interval (src/machine-stills.js).
+// Opt out: UEFN_MACHINE_PRESENCE=0 (all parts), UEFN_HOSTED_EDITOR_RELAY=0 (connector and pictures),
 // UEFN_MACHINE_STILLS=0 (pictures only).
 // Sends no IP address, user name or file path.
 import { closeSync, mkdirSync, openSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';

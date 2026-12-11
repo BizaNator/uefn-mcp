@@ -8,7 +8,7 @@ import { hostname, homedir } from 'node:os';
 import { join, normalize } from 'node:path';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { currentCaller } from './request-context.js';
-import { currentProjectIdentity, detectProjectIdentity } from './project-identity.js';
+import { currentProjectIdentity, detectProjectIdentity, normalizeGuid } from './project-identity.js';
 import { PlaytestHostedClient, redactEvidence } from './playtest-hosted.js';
 import { editorRelayTransport } from './editor-relay-hints.js';
 import { createAuthoredVerseSync } from './authored-verse-sync.js';
@@ -311,16 +311,21 @@ export async function withTimedEditor(routing, matchesRegistration, identifyStil
       || r.machine_id !== routing.machine_id || r.scope.org_id !== routing.org_id
       || r.scope.project_id !== routing.project_id || !await matchesRegistration(r.matchesRegistration)) return null;
 
+  const onDiskGuid = path => detectProjectIdentity({ env: { UEFN_PROJECT_PATH: path }, editor: null })?.uefn_project_id;
+  const guid = onDiskGuid(r.localProjectPath);
+  if (!guid) return null;
+  const resolved = await identifyStillProject({ org_id: routing.org_id, project_id: routing.project_id });
+  if (!current() || resolved?.found !== true || resolved.org_id !== routing.org_id
+      || resolved.project?.canonical_id !== routing.project_id || resolved.project.merged_into
+      || normalizeGuid(resolved.project.uefn_project_id) !== guid) return null;
   const verify = async () => {
     if (!current()) return false;
     await assertFreshEditor(r.client, r.identity);
     await assertDispatchRuntime(r, r.runDeps.runtimeProbe);
     const path = await verifiedEditorProjectPath(r.client, r.pathProof);
     const comparable = value => process.platform === 'win32' ? normalize(value).toLowerCase() : normalize(value);
-    return current() && path && comparable(path) === comparable(r.localProjectPath);
+    return current() && path && comparable(path) === comparable(r.localProjectPath) && onDiskGuid(path) === guid;
   };
-  const resolved = await bindEditorProject(r.client, { call: (_name, args) => identifyStillProject(args) }, routing, r.pathProof);
-  if (!current() || resolved.org_id !== routing.org_id || resolved.project_id !== routing.project_id) return null;
   return withEditorCapabilityLock(r.client.url, () => lockDispatchRuntime(r, r.runDeps, async () => {
     if (!await verify()) return null;
     const frame = await capture({ pid: r.client.instance.processId, process_started: r.runtime.fileTime });

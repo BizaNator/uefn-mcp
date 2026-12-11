@@ -1,5 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { EventEmitter, once } from 'node:events';
 import WebSocket, { WebSocketServer } from 'ws';
 import { editorRelayTransport } from '../src/editor-relay-hints.js';
@@ -62,8 +65,13 @@ test('only eligible loopback Windows UEFN probes derive a process-specific ID', 
   assert.equal(await readEditorRuntime(client, 'uefn', runtimeProbe({ hostKey: 'bad' })), null);
 });
 
-test('timed capture requires the enrolled canonical Studio, current project and unchanged editor process', async () => {
-  const client = { ...makeClient(async () => {}), instance: { ...discovery.identity.instance, projectFile: '/fixture/City.uefnproject' } };
+test('timed capture requires the enrolled canonical Studio, current project and unchanged editor process', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'timed-picture-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const projectFile = join(dir, 'City.uefnproject');
+  const guid = '7457519bef99428995f74a1d97a16c38';
+  await writeFile(projectFile, JSON.stringify({ bindings: { projectId: guid } }));
+  const client = { ...makeClient(async () => {}), instance: { ...discovery.identity.instance, projectFile } };
   const runtimeDiscovery = { ...discovery, identity: { ...discovery.identity, instance: client.instance } };
   let ticks = startTicks;
   let captures = 0;
@@ -78,7 +86,11 @@ test('timed capture requires the enrolled canonical Studio, current project and 
     },
     registerEditorRelay: async () => ({ registered: { catalog_sha256: 'fixture' }, matchesRegistration: matcher }),
   };
-  const identify = async () => { identifies++; return project; };
+  const identify = async input => {
+    identifies++;
+    assert.deepEqual(input, { org_id: scoped.org_id, project_id: scoped.project_id });
+    return { ...project, project: { ...project.project, uefn_project_id: guid } };
+  };
   const capture = async selector => {
     captures++;
     assert.deepEqual(selector, { pid: 42, process_started: String(BigInt(startTicks) - 504911232000000000n) });
@@ -89,8 +101,9 @@ test('timed capture requires the enrolled canonical Studio, current project and 
   try {
     assert.equal(await withTimedEditor({ ...scoped, org_id: 'another-studio' }, matcher, identify, capture), null);
     assert.equal(await withTimedEditor(scoped, () => false, identify, capture), null);
-    assert.equal(await withTimedEditor(scoped, matcher, async () => ({ ...project, found: false }), capture)
-      .catch(error => error.message), 'live_editor_project_resolution_failed');
+    assert.equal(await withTimedEditor(scoped, matcher, async () => project, capture), null);
+    assert.equal(await withTimedEditor(scoped, matcher,
+      async () => ({ ...project, project: { ...project.project, uefn_project_id: guid, merged_into: 'retired' } }), capture), null);
     assert.equal(captures, 0);
     assert.equal(identifies, 0);
     assert.equal((await withTimedEditor(scoped, matcher, identify, capture)).current(), true);

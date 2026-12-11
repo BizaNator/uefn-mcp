@@ -194,7 +194,10 @@ export class PlaytestHostedClient {
       account ??= fetchWhoami(whoamiUrlFor(credential.url), credential.token, this.fetch, this.timeoutMs);
       return (await account).uid;
     };
-    const stillContext = this.#caller ? {} : {
+    const stillEndpoint = new URL(credential.url);
+    const secureStills = !this.#caller && stillEndpoint.protocol === 'https:' && !stillEndpoint.username
+      && !stillEndpoint.password && /^\/mcp\/?$/.test(stillEndpoint.pathname);
+    const stillContext = !secureStills ? {} : {
       matchesRegistration: matches => matches(credential.url, credential.token, identify),
       identifyStillProject: fields => request('project_identify', fields),
       sendStill: fields => request('studio_machine_still_upload', fields),
