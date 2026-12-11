@@ -69,6 +69,15 @@ match the app version and point to a commit on main, fails without the key, and 
 a GitHub release. Tauri verifies the update against its baked-in key. Windows SmartScreen publisher
 trust remains separate.
 
+## Channels
+
+The next release's number lives in `tauri.conf.json`. Every push to main that touches the app or the
+client builds `<version>-alpha.<run>` and publishes it to the Alpha feed; a manual run of the workflow
+on main with `channel` set publishes Alpha or Beta; a `desktop-v<version>` tag publishes the release to
+Release, Beta and Alpha. `scripts/publish.mjs` puts the installer and the feeds on uefnmcp.com
+(VerseIsland `uefnmcp-site`, `src/desktop-download.ts`) with the secret `UEFNMCP_DESKTOP_PUBLISH_KEY`.
+Without that secret a channel build is made and kept as a workflow artifact, not published.
+
 ## Develop without Windows
 
 `cargo test` in `src-tauri` runs anywhere. To run the window against a checkout:

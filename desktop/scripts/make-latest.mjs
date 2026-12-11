@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 export const DOWNLOAD_BASE = 'https://uefnmcp.com/download/desktop/';
 
 export function latestJson({ version, installer, signature, notes, now = new Date() }) {
-  if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error('version must be x.y.z');
+  if (!/^\d+\.\d+\.\d+(?:-(?:alpha|beta)\.\d+)?$/.test(version)) throw new Error('version must be x.y.z, x.y.z-alpha.N or x.y.z-beta.N');
   if (!/^[A-Za-z0-9._-]+-setup\.exe$/.test(installer)) throw new Error('unexpected installer name');
   if (!signature.trim()) throw new Error('the installer is not signed');
   return {
@@ -25,7 +25,8 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const nsis = join(bundle, 'nsis');
   const installer = readdirSync(nsis).find(name => name.endsWith('-setup.exe'));
   if (!installer) throw new Error('no installer in ' + nsis);
-  const version = JSON.parse(readFileSync(new URL('../src-tauri/tauri.conf.json', import.meta.url), 'utf8')).version;
+  // A channel build overrides the version at build time; the feed has to carry the same one.
+  const version = process.env.DESKTOP_VERSION || JSON.parse(readFileSync(new URL('../src-tauri/tauri.conf.json', import.meta.url), 'utf8')).version;
   const feed = latestJson({ version, installer, signature: readFileSync(join(nsis, installer + '.sig'), 'utf8'),
     notes: process.env.UEFNMCP_RELEASE_NOTES });
   mkdirSync(out, { recursive: true });

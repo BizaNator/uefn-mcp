@@ -5,7 +5,16 @@ on:
     paths: ['desktop/**', 'src/machine-privacy.js', 'src/machine-presence.js', 'scripts/presence.mjs', '.github/workflows/desktop.yml']
   push:
     tags: ['desktop-v*']
+    # Every change to the app on main goes to the Alpha channel on its own.
+    branches: [main]
+    paths: ['desktop/**', 'src/**', 'scripts/presence.mjs', 'package.json', '.github/workflows/desktop.yml']
   workflow_dispatch:
+    inputs:
+      channel:
+        description: Publish this build of main to a channel (none builds only)
+        type: choice
+        options: [none, alpha, beta]
+        default: none
 
 permissions:
   contents: read
@@ -16,7 +25,7 @@ concurrency:
 
 jobs:
   windows:
-    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && (inputs.channel == 'none' || github.ref != 'refs/heads/main'))
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -60,6 +69,54 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: uefnmcp-desktop-signed
+          path: dist-desktop/*
+          if-no-files-found: error
+
+  # Alpha on every push to main, Alpha or Beta by hand. The version is the next release's number
+  # from tauri.conf.json with -alpha.N or -beta.N, so a channel build never outranks its release.
+  channel:
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.channel != 'none'))
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri
+      - run: node desktop/scripts/stage-client.mjs
+      - run: npm ci
+        working-directory: desktop
+      - run: cargo test --locked
+        working-directory: desktop/src-tauri
+      - name: Build, sign and publish to the channel
+        working-directory: desktop
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          UEFNMCP_DESKTOP_PUBLISH_KEY: ${{ secrets.UEFNMCP_DESKTOP_PUBLISH_KEY }}
+          CHANNEL: ${{ github.event_name == 'push' && 'alpha' || inputs.channel }}
+          UEFNMCP_RELEASE_NOTES: UEFNMCP for Windows, build ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          test -n "$TAURI_SIGNING_PRIVATE_KEY"
+          export UEFNMCP_UPDATER_PUBKEY="$(node -p "require('./src-tauri/tauri.conf.json').plugins.updater.pubkey")"
+          export DESKTOP_VERSION="$(node -p "require('./src-tauri/tauri.conf.json').version")-${CHANNEL}.${GITHUB_RUN_NUMBER}"
+          npx tauri build --config "{\"version\":\"${DESKTOP_VERSION}\"}"
+          node scripts/make-latest.mjs src-tauri/target/release/bundle ../dist-desktop
+          if [ -n "$UEFNMCP_DESKTOP_PUBLISH_KEY" ]; then
+            node scripts/publish.mjs ../dist-desktop "$CHANNEL"
+          else
+            echo "::warning::UEFNMCP_DESKTOP_PUBLISH_KEY is not set, so this build was not published."
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: uefnmcp-desktop-channel
           path: dist-desktop/*
           if-no-files-found: error
 
@@ -112,3 +169,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release create "${GITHUB_REF_NAME}" dist-desktop/* --title "UEFNMCP for Windows ${GITHUB_REF_NAME#desktop-v}" --generate-notes --verify-tag --latest=false
+      - name: Publish to the Release, Beta and Alpha feeds on uefnmcp.com
+        working-directory: desktop
+        shell: bash
+        env:
+          UEFNMCP_DESKTOP_PUBLISH_KEY: ${{ secrets.UEFNMCP_DESKTOP_PUBLISH_KEY }}
+        run: node scripts/publish.mjs ../dist-desktop release
