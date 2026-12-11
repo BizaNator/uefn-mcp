@@ -9,7 +9,7 @@ const MAX_DIGEST_BYTES = 1536;
 
 function versionedBrief(value) {
   return value && Number.isSafeInteger(value.version) && value.version >= 0
-    && typeof value.scope === 'string' && value.scope.length > 0 && value.scope.length <= 160
+    && typeof value.scope === 'string' && value.scope.length > 0 && value.scope.length <= 224
     && typeof value.digest === 'string' && Buffer.byteLength(value.digest) <= MAX_DIGEST_BYTES;
 }
 
