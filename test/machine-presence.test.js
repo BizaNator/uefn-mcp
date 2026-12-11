@@ -210,6 +210,17 @@ test('sync and reopen closes the editor normally, syncs only the mapped island f
   calls.length = 0; open = false;
   const p4fail = await runMachineCommand({ command: 'sync_reopen', projectFile: file }, { ...deps, p4: async cmd => (cmd === 'where' ? { ok: true, stdout: 'mapped' } : { ok: false, stderr: 'Perforce password (P4PASSWD) invalid or unset.' }) });
   assert.deepEqual([p4fail.ok, p4fail.note, calls.length], [false, 'Perforce password (P4PASSWD) invalid or unset.', 0]);
+  // A Lore island (.urc) that Perforce does not map syncs with lore.exe, never with --reset or --force.
+  const loreCalls = [];
+  const loreDeps = { ...deps, uefnRunning: async () => false, isLoreIsland: () => true,
+    p4: async cmd => ({ ok: false, stderr: 'file(s) not in client view.' }),
+    lore: async (args, opts) => { loreCalls.push([args, Boolean(opts.cwd)]); return { ok: true }; } };
+  const viaLore = await runMachineCommand({ command: 'sync', projectFile: file }, loreDeps);
+  assert.deepEqual([viaLore.ok, viaLore.steps, loreCalls], [true, ['synced'], [[['sync'], true]]]);
+  const loreFail = await runMachineCommand({ command: 'sync', projectFile: file }, { ...loreDeps, lore: async () => ({ ok: false, stderr: '' }) });
+  assert.deepEqual([loreFail.ok, loreFail.note], [false, 'Lore sync did not finish.']);
+  const neither = await runMachineCommand({ command: 'sync', projectFile: file }, { ...loreDeps, isLoreIsland: () => false });
+  assert.equal(neither.note, 'This island folder is not in Perforce or Lore, so nothing was synced.');
   // close on a closed editor is refused.
   assert.equal((await runMachineCommand({ command: 'close', projectFile: file }, { ...deps, uefnRunning: async () => false })).note, 'UEFN is not open on this PC.');
 });

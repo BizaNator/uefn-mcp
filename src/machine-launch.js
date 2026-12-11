@@ -8,6 +8,7 @@
 // person is using this desktop, and a normal close never answers a save prompt), runs
 // p4 sync in the island folder, and reports each step, then done or failed. One command
 // at a time. A report carries no path or user name.
+import { isLoreIsland, runLore } from './lore-cli.js';
 import { readdirSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
@@ -104,25 +105,31 @@ export async function runMachineCommand({ command, projectFile }, deps) {
   }
   if (command === 'sync' || command === 'sync_reopen') {
     if (!projectFile) return { ok: false, steps, note: 'No island folder on this PC to sync.' };
-    // Sync only the island folder, and only once Perforce maps it and the editor is really closed.
-    const scope = `${dirname(projectFile)}${projectFile.includes('\\') ? '\\' : '/'}...`;
+    const folder = dirname(projectFile);
+    // Sync only the island folder, and only once its revision control knows it and the editor is really closed.
+    // Perforce first (a Perforce workspace keeps working as before); a Lore island (.urc) syncs with lore.exe.
+    const scope = `${folder}${projectFile.includes('\\') ? '\\' : '/'}...`;
     let mapped;
-    try { mapped = await deps.p4('where', { cwd: dirname(projectFile), paths: [scope] }); } catch (error) { mapped = { ok: false, error: error?.message }; }
-    if (!mapped?.ok || !String(mapped.stdout || '').trim() || /not in client view|not under client/i.test(`${mapped.stdout} ${mapped.stderr}`)) {
-      return { ok: false, steps, note: 'This island folder is not in the Perforce workspace, so nothing was synced.' };
+    try { mapped = await deps.p4('where', { cwd: folder, paths: [scope] }); } catch (error) { mapped = { ok: false, error: error?.message }; }
+    const inP4 = mapped?.ok && String(mapped.stdout || '').trim() && !/not in client view|not under client/i.test(`${mapped.stdout} ${mapped.stderr}`);
+    const inLore = !inP4 && (deps.isLoreIsland || isLoreIsland)(folder);
+    if (!inP4 && !inLore) {
+      return { ok: false, steps, note: 'This island folder is not in Perforce or Lore, so nothing was synced.' };
     }
     if (await deps.uefnRunning()) return { ok: false, steps, note: 'UEFN is still open, so nothing was synced.' };
     await progress('syncing');
     const beat = setInterval(() => { void progress('syncing'); }, PROGRESS_EVERY_MS);
     let synced;
     try {
-      synced = await deps.p4('sync', { cwd: dirname(projectFile), paths: [scope], timeoutMs: P4_SYNC_TIMEOUT_MS });
+      synced = inP4
+        ? await deps.p4('sync', { cwd: folder, paths: [scope], timeoutMs: P4_SYNC_TIMEOUT_MS })
+        : await (deps.lore || runLore)(['sync'], { cwd: folder, timeoutMs: P4_SYNC_TIMEOUT_MS });
     } catch (error) {
       synced = { ok: false, error: error?.message };
     } finally {
       clearInterval(beat);
     }
-    if (!synced?.ok) return { ok: false, steps, note: shortReason(synced?.error || synced?.stderr, 'p4 sync did not finish.') };
+    if (!synced?.ok) return { ok: false, steps, note: shortReason(synced?.error || synced?.stderr, inP4 ? 'p4 sync did not finish.' : 'Lore sync did not finish.') };
     steps.push('synced');
     if (command === 'sync') return { ok: true, steps };
   }
@@ -145,6 +152,9 @@ const knownNotes = new Set([
   'No island folder on this PC to sync.',
   'UEFN did not close. It may be asking to save work.',
   'This island folder is not in the Perforce workspace, so nothing was synced.',
+  'This island folder is not in Perforce or Lore, so nothing was synced.',
+  'Lore sync did not finish.',
+  'Lore sync timed out.',
   'UEFN is still open, so nothing was synced.',
   'p4 sync did not finish.',
   'The editor did not start.',
