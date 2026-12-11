@@ -138,12 +138,12 @@ describe('studio check routes', () => {
       'skills/uefn-production-loops/SKILL.md',
       'skills/uefn-performance-audit/SKILL.md',
       'skills/uefn-tool-contracts/SKILL.md',
-      'skills/epic-uefn-mcp/SKILL.md',
+      'skills/epic-valkyrie-mcp/SKILL.md',
       'plugins/uefnmcp/skills/uefn-playtesting/SKILL.md',
       'plugins/uefnmcp/skills/uefn-production-loops/SKILL.md',
       'plugins/uefnmcp/skills/uefn-performance-audit/SKILL.md',
       'plugins/uefnmcp/skills/uefn-tool-contracts/SKILL.md',
-      'plugins/uefnmcp/skills/epic-uefn-mcp/SKILL.md',
+      'plugins/uefnmcp/skills/epic-valkyrie-mcp/SKILL.md',
     ]) {
       const text = read(rel);
       assert.ok(text.split('\n').length < 30, rel);

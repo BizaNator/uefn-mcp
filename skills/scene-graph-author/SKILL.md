@@ -118,7 +118,7 @@ Set the projection in Verse at runtime. Before writing the call, confirm the sym
    `client_status` reports both (`epic` port + Editor Preferences match, `relay`). The Epic URL resolves from the
    `epic_url` argument, then `UEFN_EPIC_MCP_URL`, then the island `.mcp.json` `uefn-epic.url`
    (`UEFN_PROJECT_PATH`), then the default. Epic toolsets need
-   `bEnableToolsetsForProject = true` in the `.uefnproject` (see `skills/epic-uefn-mcp`).
+   `bEnableToolsetsForProject = true` in the `.uefnproject` (see `skills/epic-valkyrie-mcp`).
    **If `ValkyrieToolset.EntityToolset` is missing from Epic's `list_toolsets`:** check `bEnableToolsetsForProject = true`
    in the `.uefnproject` and the engine version string. On one pair of editors, both on engine `6.0.0-58813929`
    (Release-42.30), one listed EntityToolset and the other listed neither EntityToolset nor
@@ -131,7 +131,7 @@ Set the projection in Verse at runtime. Before writing the call, confirm the sym
    `call_epic_mcp` (`toolset_name` `ValkyrieToolset.ValkyriePythonToolset`) and call it with `action=call`,
    `name=call_tool`, and arguments `{toolset_name, tool_name, arguments}`. Then `list_toolsets` again and
    `describe_toolset` `ValkyrieToolset.EntityToolset`. uefn-mcp `enable_toolset` toggles this client's groups (step 1
-   is `scene`). The longer symptom tree is hosted: `get_skill('epic-uefn-mcp')` and
+   is `scene`). The longer symptom tree is hosted: `get_skill('epic-valkyrie-mcp')` and
    `get_skill('uefn-mcp-connectivity')`.
    This client calls EntityToolset `FindEntities`, `CreateEntity`, `AddComponent`, `SetComponentProperty`, and
    `GetComponentProperty` (`src/scene-graph-author.js`). Prefab creation on the python relay uses
@@ -240,6 +240,6 @@ routes until a UEFN release exposes message text.
 ## Related
 
 * `get_scene_graph` (scene group) to inspect entities and prefab instances afterwards.
-* `skills/epic-uefn-mcp` for Epic toolsets and port setup.
+* `skills/epic-valkyrie-mcp` for Epic toolsets and port setup.
 * Hosted playbooks: `call_hosted_mcp` `get_skill('uefn-itemization')` for Scene Graph custom items.
 * See also: Camera projection, above.

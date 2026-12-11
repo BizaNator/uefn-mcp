@@ -7,7 +7,7 @@ description: Use before setting up an Epic Fortnite persona_component or Persona
 
 **When to use:** Epic Fortnite persona_component / Persona Modifier and LLM conversations — setup, Prompt Editor, Verse behavior, structured output, events, errors, limits, and Developer Rules. Hosted aliases `persona`, `personas`, `conversations`, `uefn-conversations`, `llm-npc`, `llm-characters`, `structured-output`, and `prompt-editor`. Child of `get_skill('uefn-characters')`.
 
-**What it does not do:** scripted dialogue trees stay the Conversation device section of `get_skill('uefn-level-scripting')`. Caption widgets (CommitSayEvent shows, StopSayEvent hides) stay `get_skill('UI')` (hosted `uefn-ui`). Editor-agent prompting on Epic MCP stays `get_skill('epic-uefn-mcp')`. Import and NPC definition stay `get_skill('uefn-character-import')`. No CLIENT tool.
+**What it does not do:** scripted dialogue trees stay the Conversation device section of `get_skill('uefn-level-scripting')`. Caption widgets (CommitSayEvent shows, StopSayEvent hides) stay `get_skill('UI')` (hosted `uefn-ui`). Editor-agent prompting on Epic MCP stays `get_skill('epic-valkyrie-mcp')`. Import and NPC definition stay `get_skill('uefn-character-import')`. No CLIENT tool.
 
 Call hosted MCP tools `list_skills` / `get_skill('uefn-npc-personas')` for the full playbook. Do not invent parallel flows.
 

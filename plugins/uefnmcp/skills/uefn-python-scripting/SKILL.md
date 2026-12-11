@@ -11,4 +11,4 @@ Call hosted MCP tools `list_skills` / `get_skill('uefn-python-scripting')` for t
 
 Hosted tools ride on this same stdio process: `call_hosted_mcp` with `tool` `list_skills` or `get_skill`. Do not add a second `mcpServers` entry for uefnmcp.com.
 
-**CLIENT:** `route_python_script` (read-only) chooses one tool call, programmatic scripting, or Execute Python. `read_epic_skill` reads bundled editor AgentSkill assets such as `Skill_PCGGraphGeneration` and does not write them. `call_epic_mcp` stays on 127.0.0.1:8010. `RunPCGInstantGraph` is a direct call. PCG workflows stay on `get_skill('uefn-production-loops')`. LLM session practice stays on `get_skill('epic-uefn-mcp')`.
+**CLIENT:** `route_python_script` (read-only) chooses one tool call, programmatic scripting, or Execute Python. `read_epic_skill` reads bundled editor AgentSkill assets such as `Skill_PCGGraphGeneration` and does not write them. `call_epic_mcp` stays on 127.0.0.1:8010. `RunPCGInstantGraph` is a direct call. PCG workflows stay on `get_skill('uefn-production-loops')`. LLM session practice stays on `get_skill('epic-valkyrie-mcp')`.

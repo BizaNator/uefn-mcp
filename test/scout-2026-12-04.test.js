@@ -47,9 +47,9 @@ describe('Scout 2026-12-04 client pointers', () => {
     assert.match(handler, /This is not a UEFN claim/);
   });
 
-  it('points the PCG dotted-name aliases at epic-uefn-mcp and keeps the existing split', () => {
-    const skill = read('skills/epic-uefn-mcp/SKILL.md');
-    assert.equal(read('plugins/uefnmcp/skills/epic-uefn-mcp/SKILL.md'), skill);
+  it('points the PCG dotted-name aliases at epic-valkyrie-mcp and keeps the existing split', () => {
+    const skill = read('skills/epic-valkyrie-mcp/SKILL.md');
+    assert.equal(read('plugins/uefnmcp/skills/epic-valkyrie-mcp/SKILL.md'), skill);
     assert.match(skill, /pcg-dotted-tool/);
     assert.match(skill, /dotted-tool-name/);
     assert.match(skill, /v44\.10 \(December 17\)/);
@@ -58,23 +58,14 @@ describe('Scout 2026-12-04 client pointers', () => {
     assert.match(skill, /Do not send one dotted string/);
     assert.match(skill, /not the editor fix and was not re-tested/);
     assert.match(skill, /Not tested in a live UEFN editor/);
-    assert.match(skill, /get_skill\('epic-uefn-mcp'\)/);
-    assert.match(skill, /Hosted aliases epic-valkyrie-mcp, valkyrie, and uefn-epic/);
+    assert.match(skill, /get_skill\('epic-valkyrie-mcp'\)/);
     assert.ok(skill.split('\n').length < 30);
-    const legacy = read('skills/epic-valkyrie-mcp/SKILL.md');
-    assert.equal(read('plugins/uefnmcp/skills/epic-valkyrie-mcp/SKILL.md'), legacy);
-    assert.match(legacy, /^name: epic-valkyrie-mcp$/m);
-    assert.match(legacy, /get_skill\('epic-uefn-mcp'\)/);
-    assert.match(legacy, /valkyrie/);
-    assert.match(legacy, /uefn-epic/);
-    assert.doesNotMatch(legacy, /read_graph_dsl|lore-repository-not-found|v44\.10/);
-    assert.ok(legacy.split('\n').length < 30);
     for (const line of linesWith(skill, '2876693')) assert.doesNotMatch(line, ASK);
     const loops = read('skills/uefn-production-loops/SKILL.md');
     const pluginLoops = read('plugins/uefnmcp/skills/uefn-production-loops/SKILL.md');
     assert.equal(pluginLoops.replaceAll('../../../../docs/', '../../docs/'), loops);
     assert.match(loops, /pcg-dotted-tool/);
-    assert.match(loops, /get_skill\('epic-uefn-mcp'\)/);
+    assert.match(loops, /get_skill\('epic-valkyrie-mcp'\)/);
     const client = read('src/epic-mcp-client.js');
     assert.match(client, /v44\.10 \(December 17/);
     assert.match(client, /not the editor fix/);
