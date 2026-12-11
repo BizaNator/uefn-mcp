@@ -48,6 +48,17 @@ Windows first-run: `irm https://uefnmcp.com/install.ps1 | iex` then one stdio
   Studio's Timed pictures interval (`src/machine-stills.js`).
   The updated `:8766` bridge loads after project setup and an editor restart.
   Set `UEFN_MACHINE_STILLS=0` to opt this PC out.
+  The PC owner's privacy switches (owner, 11 Dec 2026: default on, with pause or
+  disable, synced to the Portal): start at sign-in, remote open/close/sync, timed
+  pictures, and a pause of up to 7 days. Preferences are stored by verified
+  account and PC in the current Windows profile, set from the UEFNMCP tray icon
+  (`scripts/tray.ps1`, started hidden by presence on Windows; `UEFN_MACHINE_TRAY=0`
+  keeps it off) or from that PC's card on Machines. The next supported signed
+  check-in applies and reports the change. Disabling Windows sign-in launch
+  keeps the resident process alive until it exits and is preserved on installer
+  updates. Launch `node scripts/presence.mjs` from the installed client to
+  open the tray manually. Commands and timed pictures honor off and pause while heartbeat
+  and scoped editor relay continue (`src/machine-privacy.js`).
   The same check-in carries the notification kinds enabled by the Studio owner
   for enrolled Windows PCs. Each PC stores local delivery receipts apart by hosted
   account, endpoint and machine. A Windows submission or an explicit opt-out

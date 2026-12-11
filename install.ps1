@@ -136,7 +136,8 @@
   It keeps this PC on every Studio's Machines page and the editor connector up with
   no agent app open. It does nothing until a hosted sign-in exists and never opens
   the browser. Sends no IP address, user name or file path. Remove later with
-  -NoBackgroundPresence (deletes the entry) or set UEFN_MACHINE_PRESENCE=0.
+  -NoBackgroundPresence (deletes the entry and keeps it off on future updates)
+  or set UEFN_MACHINE_PRESENCE=0. The PC owner's saved setting also survives updates.
 
 .PARAMETER VerbosePaste
   Dump the full mcpServers JSON + paste-to-agent brief to the console
@@ -969,16 +970,36 @@ function Register-DailyUpdateTask {
 }
 
 function Set-BackgroundPresence {
-  param([string]$Dir, [switch]$Remove)
+  param([string]$Dir, [switch]$Remove, [switch]$PreserveAbsent)
   $runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
   $name = 'UEFN-MCP-Presence'
+  $policyKey = 'HKCU:\Software\UEFN-MCP\MachinePrivacy'
   if ($Remove) {
     if ($PSCmdlet.ShouldProcess($name, 'remove sign-in entry')) {
+      if ($env:OS -eq 'Windows_NT') {
+        New-Item -Path $policyKey -Force | Out-Null
+        Set-ItemProperty -Path $policyKey -Name 'AutostartOff' -Value 1
+      }
       Remove-ItemProperty -Path $runKey -Name $name -ErrorAction SilentlyContinue
       Ok 'background presence sign-in entry removed (-NoBackgroundPresence)'
     }
     return
   }
+  if ($env:OS -eq 'Windows_NT' -and (Get-ItemPropertyValue -LiteralPath $policyKey -Name 'AutostartOff' -ErrorAction SilentlyContinue) -eq 1) {
+    Info 'background presence remains off in this Windows profile'
+    return
+  }
+  if ($PreserveAbsent -and $env:OS -eq 'Windows_NT' -and
+      -not (Get-ItemPropertyValue -LiteralPath $runKey -Name $name -ErrorAction SilentlyContinue)) {
+    # Older releases only removed the Run value. Migrate that opt-out on update.
+    if ($PSCmdlet.ShouldProcess($name, 'preserve absent sign-in registration')) {
+      New-Item -Path $policyKey -Force | Out-Null
+      Set-ItemProperty -Path $policyKey -Name 'AutostartOff' -Value 1
+    }
+    Info 'existing installation has no background presence sign-in entry'
+    return
+  }
+
   $script = Join-Path $Dir 'scripts\presence.mjs'
   $node = (Get-Command node -ErrorAction SilentlyContinue).Source
   if (-not (Test-Path -LiteralPath $script) -or -not $node) {
@@ -1049,6 +1070,7 @@ Ok ("node {0}" -f (& node -p "process.versions.node"))
 $publicRelease = $false
 $gitDir = Join-Path $RepoRoot '.git'
 $releaseVersion = Join-Path $RepoRoot 'VERSION'
+$existingBeforeUpdate = $UpdateOnly -and (Test-ValidCheckout $RepoRoot)
 $releaseCandidate = -not $SkipFetch -and -not $UseGit -and
   $script:RepoSlug -eq 'BizaNator/uefn-mcp' -and $RepoUrl -eq 'https://github.com/BizaNator/uefn-mcp.git' -and
   $Branch -eq 'main' -and -not (Test-Path -LiteralPath $gitDir) -and
@@ -1233,10 +1255,10 @@ if ($RegisterDailyUpdate) {
   Register-DailyUpdateTask -Dir $RepoRoot
 }
 
-# On by default, including -UpdateOnly, so existing installs pick it up on their next update.
+# New installs start by default. Updates preserve this Windows profile's prior sign-in choice.
 Step 'Background presence (this PC on the portal with no agent app open)'
 if ($NoBackgroundPresence) { Set-BackgroundPresence -Dir $RepoRoot -Remove }
-else { Set-BackgroundPresence -Dir $RepoRoot }
+else { Set-BackgroundPresence -Dir $RepoRoot -PreserveAbsent:$existingBeforeUpdate }
 
 $fromSha = $script:UpdatedFromSha
 $toSha = $script:UpdatedToSha

@@ -80,6 +80,7 @@ export async function presenceTick(deps = {}) {
   if (env.UEFN_MACHINE_PRESENCE === '0') return { state: 'disabled' };
   if (!(await deps.signedIn())) {
     deps.notifications?.stop?.();
+    deps.privacy?.stop?.();
     return { state: 'not_signed_in' };
   }
   const machine_id = deps.machineId || env.UEFN_HOSTED_MACHINE_ID || hostname();
@@ -97,7 +98,7 @@ export async function presenceTick(deps = {}) {
     if (deps.hosted.checkInMachine) {
       let replayPending = false;
       try { replayPending = Boolean(deps.receipts?.pending().length); } catch { /* Check-in itself needs no local receipt file. */ }
-      ({ checkin, ...commandContext } = await deps.hosted.checkInMachine(args, { replayPending, notifications: deps.notifications }));
+      ({ checkin, ...commandContext } = await deps.hosted.checkInMachine(args, { replayPending, notifications: deps.notifications, privacy: deps.privacy }));
       rememberSharedOperatorPC({ endpoint: commandContext.ownerEndpoint, machineId: machine_id, checkin });
     } else {
       checkin = await deps.hosted.call('studio_machine_checkin_all', args);
@@ -108,7 +109,8 @@ export async function presenceTick(deps = {}) {
   // Studio notifications new since this PC's last check-in: one toast each.
   // A command for this PC (open, close, sync, sync_reopen): start it in the background.
   // Remote commands run when the server hands one out, unless this PC opts out (UEFN_MACHINE_COMMANDS=0).
-  const launch = deps.takeLaunches && !checkin?.error && env.UEFN_MACHINE_COMMANDS !== '0' ? deps.takeLaunches(checkin, commandContext) : null;
+  const launch = deps.takeLaunches && !checkin?.error && env.UEFN_MACHINE_COMMANDS !== '0' &&
+    (deps.privacy?.allowed('remote_commands') ?? true) ? deps.takeLaunches(checkin, commandContext) : null;
   // One reconnect loop: this supervisor, once a minute, only while UEFN runs.
   const relay = running
     ? await deps.superviseRelay().catch(error => ({ state: 'error', error: String(error?.message || error).slice(0, 200) }))
@@ -117,7 +119,7 @@ export async function presenceTick(deps = {}) {
   // scheduling a picture. Capture/upload never owns the presence tick.
   if (before?.state === 'running' && relay?.state === 'running'
     && before.project_id === relay.project_id && before.org_id === relay.org_id
-    && (!launch || launch.state === 'none')) {
+    && (!launch || launch.state === 'none') && (deps.privacy?.allowed('stills') ?? true)) {
     deps.scheduleStill?.({ checkin, relay, machine_id, matchesRegistration: commandContext?.matchesRegistration,
       identifyStillProject: commandContext?.identifyStillProject, sendStill: commandContext?.sendStill });
   }
@@ -153,8 +155,17 @@ export async function startMachinePresence(deps = {}) {
         return captureEditorStill(captureWindow, timedEditor);
       }) });
   const { createStudioNotifications } = await import('./studio-notify.js');
+  const { createMachinePrivacy, startPrivacyTray } = await import('./machine-privacy.js');
   const notifications = deps.notifications || createStudioNotifications({
     dir: join(env.LOCALAPPDATA || homedir(), 'uefn-mcp', 'studio-notice-receipts'), env, diagnostic: log,
+  });
+  const privacyRoot = join(env.LOCALAPPDATA || homedir(), 'uefn-mcp');
+  let tray;
+  if (deps.tray !== false && env.UEFN_MACHINE_TRAY !== '0') {
+    try { tray = startPrivacyTray({ dir: join(privacyRoot, 'machine-privacy-tray'), env }); } catch { log('privacy_tray_unavailable'); }
+  }
+  const privacy = deps.privacy || createMachinePrivacy({
+    dir: join(privacyRoot, 'machine-privacy'), env, diagnostic: log, tray,
   });
   let last = '';
   let lastRelay = null;
@@ -167,7 +178,7 @@ export async function startMachinePresence(deps = {}) {
     busy = true;
     const tickGeneration = ++generation;
     const scheduleStill = input => {
-      void uploadStill({ ...input, current: () => !stopped && generation === tickGeneration })
+      void uploadStill({ ...input, current: () => !stopped && generation === tickGeneration && privacy.allowed('stills') })
         .then(({ state }) => {
           if (!['busy', 'waiting_retry'].includes(state) && state !== stillState) {
             stillState = state;
@@ -175,7 +186,7 @@ export async function startMachinePresence(deps = {}) {
           }
         }).catch(() => log('stills=error'));
     };
-    const result = await presenceTick({ ...deps, env, hosted, receipts, signedIn, version, lastRelay, scheduleStill, notifications, checkUefn: deps.checkUefn || (() => uefnRunning()), superviseRelay: deps.superviseRelay || superviseEditorRelay,
+    const result = await presenceTick({ ...deps, env, hosted, receipts, signedIn, version, lastRelay, scheduleStill, notifications, privacy, checkUefn: deps.checkUefn || (() => uefnRunning()), superviseRelay: deps.superviseRelay || superviseEditorRelay,
       takeLaunches: deps.takeLaunches || ((answer, context) => takeCommands(answer, {
         ...context, hosted, receipts, uefnRunning: () => uefnRunning(),
         launch: async opts => (await import('./launch-editor.js')).launchEditor(opts),
@@ -183,6 +194,7 @@ export async function startMachinePresence(deps = {}) {
       .catch(error => ({ state: 'error', error: String(error?.message || error) }))
       .finally(() => { busy = false; });
     if (result.relay) lastRelay = result.relay;
+    tray?.status(result.state==='ok' && result.checkin?.error ? 'trouble' : result.state, result.checkin?.checked_in);
     const line = `${result.state}${result.relay?.state ? ` relay=${result.relay.state}` : ''}${result.checkin?.error ? ` checkin_error=${result.checkin.error}` : result.checkin?.checked_in != null ? ` studios=${result.checkin.checked_in}` : ''}`;
     if (line !== last) { log(line); last = line; }
     return result;
@@ -190,7 +202,7 @@ export async function startMachinePresence(deps = {}) {
   await tick();
   const timer = setInterval(() => { void tick(); }, deps.intervalMs || PRESENCE_INTERVAL_MS);
   timer.unref?.();
-  const stop = () => { stopped = true; clearInterval(timer); notifications.stop?.(); lock.release(); };
+  const stop = () => { stopped = true; clearInterval(timer); notifications.stop?.(); privacy.stop?.(); tray?.stop(); lock.release(); };
   process.once?.('exit', stop);
   return stop;
 }
