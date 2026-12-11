@@ -89,7 +89,7 @@ try {
   }
   $env:PATH = "$launcherDir$([IO.Path]::PathSeparator)$oldPath"
   & $installer -InstallDir $destination -UpdateOnly -SkipSetup -SkipTask | Out-Null
-  Assert-Equal ((Get-Content -LiteralPath $env:UEFN_TEST_NPM_RECEIPT -Raw).Trim()) 'install'
+  Assert-Equal ((Get-Content -LiteralPath $env:UEFN_TEST_NPM_RECEIPT -Raw).Trim()) 'install --no-save --package-lock=true'
   Assert-Equal (Get-Content -LiteralPath (Join-Path $destination 'VERSION')) 'v1.0.0'
   Assert-Equal (Get-Content -LiteralPath (Join-Path $destination 'hosted-mcp-oauth.json')) 'synthetic-session'
   [IO.Directory]::CreateDirectory((Join-Path $destination 'node_modules')) | Out-Null
@@ -119,6 +119,47 @@ try {
   Assert-Rejected 'SHA256 mismatch'
   Assert-Equal (Get-Content -LiteralPath (Join-Path $destination 'index.js')) 'v1.0.1'
   Assert-Equal (Get-Content -LiteralPath (Join-Path $destination 'VERSION')) 'v1.0.1'
+  # Exercise the ordinary Git installer and a second update with native npm.
+  $env:PATH = $oldPath
+  $source = Join-Path $temp 'source'
+  $checkout = Join-Path $temp 'checkout'
+  git init -q -b main $source
+  git -C $source config user.email 'installer-fixture@example.com'
+  git -C $source config user.name 'Installer Fixture'
+  [IO.File]::WriteAllText((Join-Path $source '.gitignore'), "node_modules/`nCONNECT.md`n")
+  [IO.File]::WriteAllText((Join-Path $source 'index.js'), '// initial file')
+  [IO.File]::WriteAllText((Join-Path $source 'package.json'), '{"name":"installer-fixture","version":"1.0.0"}')
+  # Valid but deliberately noncanonical ordering, as can happen across npm versions.
+  $lock = '{"packages":{"":{"version":"1.0.0","name":"installer-fixture"}},"requires":true,"lockfileVersion":3,"version":"1.0.0","name":"installer-fixture"}'
+  [IO.File]::WriteAllText((Join-Path $source 'package-lock.json'), $lock)
+  git -C $source add .
+  git -C $source commit -qm 'Initial fixture'
+  git clone -q $source $checkout
+  & $installer -InstallDir $checkout -UseGit -SkipSetup -SkipTask | Out-Null
+  Assert-Equal (Get-Content -LiteralPath (Join-Path $checkout 'package-lock.json') -Raw) $lock
+  Assert-Equal ((git -C $checkout status --porcelain=v1 --untracked-files=no) -join '') ''
+  [IO.File]::WriteAllText((Join-Path $source 'index.js'), '// updated file')
+  git -C $source commit -qam 'Normal remote update'
+  & $installer -InstallDir $checkout -UseGit -UpdateOnly -SkipSetup -SkipTask | Out-Null
+  Assert-Equal (git -C $checkout rev-parse HEAD) (git -C $source rev-parse HEAD)
+  # The Node path used at MCP boot must run native npm on Windows, too.
+  $newLock = $lock.Replace('1.0.0', '1.0.1')
+  [IO.File]::WriteAllText((Join-Path $source 'package-lock.json'), $newLock)
+  [IO.File]::WriteAllText((Join-Path $source 'package.json'), '{"name":"installer-fixture","version":"1.0.1"}')
+  git -C $source commit -qam 'Dependency metadata update'
+  $updateScript = Join-Path (Split-Path -Parent $PSScriptRoot) 'scripts/update-client.mjs'
+  $update = (& node $updateScript --dir $checkout --json | Out-String) | ConvertFrom-Json
+  if (-not $update.npmInstalled) { throw $update.note }
+  Assert-Equal (Get-Content -LiteralPath (Join-Path $checkout 'package-lock.json') -Raw) $newLock
+  Assert-Equal ((git -C $checkout status --porcelain=v1 --untracked-files=no) -join '') ''
+  [IO.File]::WriteAllText((Join-Path $checkout 'package-lock.json'), $newLock.Replace('1.0.1', '9.0.0'))
+  try {
+    & $installer -InstallDir $checkout -UseGit -UpdateOnly -SkipSetup -SkipTask | Out-Null
+    throw 'Expected Git updater to refuse a user edit'
+  } catch {
+    if ($_.Exception.Message -notlike '*Working tree has tracked changes*') { throw }
+  }
+  Assert-Equal (Get-Content -LiteralPath (Join-Path $checkout 'package-lock.json') -Raw) ($newLock.Replace('1.0.1', '9.0.0'))
   Write-Host 'Release installer fixtures passed.'
 } finally {
   $env:PATH = $oldPath

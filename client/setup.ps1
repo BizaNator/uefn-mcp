@@ -480,13 +480,13 @@ Step "npm install (uefn-mcp node deps)"
 if ($SkipNpm) {
   Info "skipped (-SkipNpm)"
 } elseif (-not (Get-Command npm -ErrorAction SilentlyContinue)) {
-  Warn "npm not on PATH -- install Node 18+ then run 'npm install' in $RepoRoot"
+  Warn "npm not on PATH -- install Node 18+ then run 'npm install --no-save --package-lock=true' in $RepoRoot"
 } elseif ($PSCmdlet.ShouldProcess($RepoRoot, "npm install")) {
   Push-Location $RepoRoot
   try {
     # npm.cmd, not npm: PowerShell resolves `npm` to npm 10's npm.ps1 shim, which rebuilds argv
     # by slicing the statement text -- under `& npm install` that yields `Unknown command: "pm"`.
-    & npm.cmd install
+    & npm.cmd install --no-save --package-lock=true
     if ($LASTEXITCODE -eq 0) { Ok "node deps installed" } else { Warn "npm install returned $LASTEXITCODE" }
   } finally { Pop-Location }
 }
