@@ -284,3 +284,32 @@ test('Desktop startup requests cooperative handoff before it can migrate a legac
   assert.doesNotMatch(startup, /taskkill|Stop-Process/);
   assert.ok(clientFiles(['client/desktop-presence-peer.ps1']).includes('client/desktop-presence-peer.ps1'));
 });
+
+test('legacy fallback delegates a bounded holder PID only and defers a cooperative resident', async t => {
+  const { mkdtempSync, mkdirSync, writeFileSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { takeOverInstalledClient } = await import('../desktop/scripts/presence-child.mjs');
+  const env = { LOCALAPPDATA: mkdtempSync(join(tmpdir(), 'desk-legacy-')) };
+  t.after(() => rmSync(env.LOCALAPPDATA, { recursive: true, force: true }));
+  const dir = join(env.LOCALAPPDATA, 'uefn-mcp');
+  mkdirSync(dir);
+  const path = join(dir, 'presence.lock');
+  writeFileSync(path, '4242');
+  let calls = 0;
+  const run = (file, args, options, done) => {
+    calls++;
+    assert.equal(file, 'powershell.exe');
+    assert.equal(args.at(-2), '-Holder');
+    assert.equal(args.at(-1), '4242');
+    assert.match(args[3], /desktop-legacy-presence[.]ps1$/);
+    assert.equal(options.timeout, 20_000);
+    done(null, JSON.stringify({ pid: 4242, node: 'node.exe', launcher: 'presence.mjs' }));
+  };
+  assert.equal((await takeOverInstalledClient({ env, run, platform: 'win32' }))?.pid, 4242);
+  writeFileSync(join(dir, 'desktop-presence-capability.json'), '{"pid":4242}');
+  assert.equal(await takeOverInstalledClient({ env, run, platform: 'win32' }), null);
+  assert.equal(await takeOverInstalledClient({ env, run, platform: 'linux' }), null);
+  assert.equal(await takeOverInstalledClient({ env: { ...env, UEFN_MACHINE_PRESENCE: '0' }, run, platform: 'win32' }), null);
+  assert.equal(calls, 1);
+});

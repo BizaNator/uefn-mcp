@@ -124,6 +124,18 @@ export async function requestDesktopPresenceHandoff({
   }
 }
 
+/** Add the normal startup migration proof after the pinned legacy helper confirmed exit. */
+export function recordLegacyDesktopPresenceRelease(previous, {
+  env = process.env, pid = process.pid, app = env.UEFN_DESKTOP_APP_EXE,
+} = {}) {
+  const dir = profile(env);
+  if (!dir || !app || !previous || !validPid(previous.pid) || lockPid(dir) !== previous.pid ||
+      typeof previous.node !== 'string' || typeof previous.launcher !== 'string') return null;
+  const receipt = { id: randomUUID(), token: randomUUID(), oldPid: previous.pid, childPid: pid };
+  write(dir, receiptName, receipt);
+  return { ...previous, ...receipt, app };
+}
+
 /** Change only the prior standard startup entry, after Desktop has acquired custody. */
 export async function migrateDesktopPresenceAutostart(capability, {
   env = process.env, platform = process.platform, invoke = promisify(execFile), pid = process.pid,

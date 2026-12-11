@@ -108,3 +108,11 @@ update path. Desktop keeps retrying and takes over once the newer resident can r
 its own lock. If automatic updates are off, use the normal installer update for that
 client. Desktop migrates the existing standard sign-in entry after it owns presence.
 The per-user opt-out and custom startup entries stay in effect.
+
+For a standard per-user v1.0.21 install without cooperative handoff, Desktop can take
+over a confirmed idle resident. It checks the installed version, exact Node command,
+Windows account, interactive session and process lifetime against the presence lock.
+Running UEFN, a sync, a command or an undelivered receipt postpones takeover. The fallback
+stops only the verified resident process. Desktop migrates a standard existing sign-in entry
+only after it owns the lock and preserves a missing, custom or opted-out entry. v1.0.21 does
+not expose an atomic idle lease, so its process and receipt checks are observations.
