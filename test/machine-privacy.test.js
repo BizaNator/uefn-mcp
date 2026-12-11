@@ -1,146 +1,166 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import {
-  applyPrivacyRequests, autostartCommand, commandsAllowed, DEFAULT_PRIVACY, PAUSE_MAX_MS, privacyReport, readPrivacy,
-  setAutostart, stillsAllowed, writePrivacy,
-} from '../src/machine-privacy.js';
-import { presenceTick, startMachinePresence, startTray, trayStatus } from '../src/machine-presence.js';
+import { createMachinePrivacy, windowsAutostart, MAX_PAUSE_MS } from '../src/machine-privacy.js';
+import { PlaytestHostedClient } from '../src/playtest-hosted.js';
+import { presenceTick } from '../src/machine-presence.js';
 
-const T0 = Date.parse('2026-12-11T17:00:00Z');
-
-test('a missing or broken privacy file reads as every switch on; a pause is capped at 7 days', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'privacy-'));
-  const path = join(dir, 'privacy.json');
-  assert.deepEqual(readPrivacy({ path, now: T0 }), DEFAULT_PRIVACY);
-  writeFileSync(path, '{not json');
-  assert.deepEqual(readPrivacy({ path, now: T0 }), DEFAULT_PRIVACY);
-  writeFileSync(path, JSON.stringify({ stills: false, remote_commands: 'no', paused_until: T0 + 365 * 86_400_000, updated_at: T0 }));
-  const p = readPrivacy({ path, now: T0 });
-  assert.equal(p.stills, false);
-  assert.equal(p.remote_commands, true, 'only a boolean turns a switch off');
-  assert.equal(p.paused_until, T0 + PAUSE_MAX_MS);
-  // A pause that has passed reads as none.
-  writeFileSync(path, JSON.stringify({ paused_until: T0 - 1 }));
-  assert.equal(readPrivacy({ path, now: T0 }).paused_until, null);
-  writePrivacy({ ...DEFAULT_PRIVACY, autostart: false, updated_at: T0 }, { path });
-  assert.equal(JSON.parse(readFileSync(path, 'utf8')).autostart, false);
-  assert.equal(existsSync(`${path}.${process.pid}.tmp`), false);
+const time = 1_800_000_000_000;
+const a = 'org_aaaaaaaaaaaaaaaa', b = 'org_bbbbbbbbbbbbbbbb';
+const scope = { endpoint:'https://fixture.invalid/mcp', machineId:'fixture-pc', credentialKey:'one' };
+const identity = { account_uid:'discord:42', machine_id:scope.machineId };
+const id = n => '1942bf3f-5ac1-49bd-b2a0-'+String(n).padStart(12,'0');
+const row = (org_id,n,patch,requested_at=time+n) => ({
+  org_id, ok:true, privacy_request:{request_id:id(n),requested_at,...patch},
 });
-
-test('commands and pictures stop while off or paused, and the report holds no path', () => {
-  const on = { ...DEFAULT_PRIVACY };
-  assert.equal(commandsAllowed(on, T0), true);
-  assert.equal(stillsAllowed(on, T0), true);
-  assert.equal(commandsAllowed({ ...on, remote_commands: false }, T0), false);
-  assert.equal(stillsAllowed({ ...on, stills: false }, T0), false);
-  const paused = { ...on, paused_until: T0 + 60_000 };
-  assert.equal(commandsAllowed(paused, T0), false);
-  assert.equal(stillsAllowed(paused, T0), false);
-  assert.equal(commandsAllowed(paused, T0 + 60_001), true);
-  assert.deepEqual(Object.keys(privacyReport(on)).sort(), ['autostart', 'paused_until', 'remote_commands', 'stills', 'updated_at']);
-});
-
-test('the newest Machines request wins, a settled one is not applied twice, and the stamp clears every Studio', () => {
-  const local = { ...DEFAULT_PRIVACY, updated_at: T0 };
-  const checkin = { studios: [
-    { org_id: 'a', ok: true, privacy_request: { stills: false, requested_at: T0 + 10 } },
-    { org_id: 'b', ok: true, privacy_request: { stills: true, remote_commands: false, requested_at: T0 + 20 } },
-    { org_id: 'c', ok: false, privacy_request: { autostart: false, requested_at: T0 + 30 } },
-    { org_id: 'd', ok: true, privacy_request: { autostart: false, requested_at: T0 - 5 } },
-  ] };
-  const { privacy, changed } = applyPrivacyRequests(local, checkin, T0 + 5);
-  assert.equal(changed, true);
-  assert.equal(privacy.stills, true);
-  assert.equal(privacy.remote_commands, false);
-  assert.equal(privacy.autostart, true, 'a refused Studio and a settled request change nothing');
-  assert.equal(privacy.updated_at, T0 + 20);
-  assert.equal(applyPrivacyRequests(privacy, checkin, T0 + 30).changed, false);
-  // A pause and a resume from Machines.
-  const paused = applyPrivacyRequests(local, { studios: [{ ok: true, privacy_request: { paused_until: T0 + 3_600_000, requested_at: T0 + 1 } }] }, T0 + 2).privacy;
-  assert.equal(paused.paused_until, T0 + 3_600_000);
-  const resumed = applyPrivacyRequests(paused, { studios: [{ ok: true, privacy_request: { paused_until: 0, requested_at: T0 + 3 } }] }, T0 + 4).privacy;
-  assert.equal(resumed.paused_until, null);
-});
-
-test('start at sign-in adds or removes the same per-user entry the installer writes, on Windows only', async () => {
-  assert.equal(await setAutostart(true, { platform: 'linux' }), 'skipped');
-  const calls = [];
-  const reg = present => (file, args, opts, done) => { calls.push(args); done(args[0] === 'query' && !present ? Object.assign(new Error('x'), { code: 1 }) : null); };
-  assert.equal(await setAutostart(false, { platform: 'win32', run: reg(true), command: 'cmd' }), 'off');
-  assert.deepEqual(calls.at(-1), ['delete', 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run', '/v', 'UEFN-MCP-Presence', '/f']);
-  assert.equal(await setAutostart(true, { platform: 'win32', run: reg(false), command: 'cmd' }), 'on');
-  assert.deepEqual(calls.at(-1).slice(0, 4), ['add', 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run', '/v', 'UEFN-MCP-Presence']);
-  assert.equal(await setAutostart(true, { platform: 'win32', run: reg(true), command: 'cmd' }), 'unchanged');
-  assert.match(autostartCommand({ node: 'C:\\node\\node.exe', script: 'C:\\uefn-mcp\\scripts\\presence.mjs' }),
-    /^powershell\.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -Command "& 'C:\\node\\node\.exe' 'C:\\uefn-mcp\\scripts\\presence\.mjs'"$/);
-});
-
-const tickDeps = (privacy, checkin = { checked_in: 1, studios: [] }) => {
-  const calls = [];
-  let written = null;
-  return {
-    calls, written: () => written,
-    deps: {
-      env: {}, signedIn: async () => true, machineId: 'EROS', checkUefn: async () => true,
-      lastRelay: { state: 'running', project_id: 'city', org_id: 'o' },
-      superviseRelay: async () => ({ state: 'running', project_id: 'city', org_id: 'o' }),
-      hosted: { call: async (name, args) => { calls.push(args); return checkin; } },
-      privacy: { read: () => privacy, write: next => { written = next; } },
-      now: () => T0,
-      takeLaunches: () => { calls.push('launch'); return { state: 'started' }; },
-      scheduleStill: () => { calls.push('still'); },
-    },
+const response = (...studios) => ({privacy_identity:identity,studios});
+function fixture(t){
+  const root=mkdtempSync(join(tmpdir(),'machine-privacy-test-'));
+  t.after(()=>rmSync(root,{force:true,recursive:true}));
+  let startup=true;
+  let at=time;
+  const registry=[];
+  const dir=join(root,'policy');
+  const autostart=async desired=>{
+    if(desired!==undefined){ registry.push(desired); startup=desired; }
+    return startup;
   };
-};
+  const open=options=>createMachinePrivacy({dir,platform:'win32',env:{},now:()=>at,autostart,...options});
+  return {open,registry,dir,advance:ms=>at+=ms};
+}
 
-test('a tick sends the switches, and runs no command and takes no picture while they are off or paused', async () => {
-  const on = tickDeps({ ...DEFAULT_PRIVACY, updated_at: 5 });
-  await presenceTick(on.deps);
-  assert.deepEqual(on.calls[0].privacy, { autostart: true, remote_commands: true, stills: true, paused_until: null, updated_at: 5 });
-  assert.ok(on.calls.includes('launch'));
-  const off = tickDeps({ ...DEFAULT_PRIVACY, remote_commands: false, stills: false });
-  await presenceTick(off.deps);
-  assert.ok(!off.calls.includes('launch'));
-  assert.ok(!off.calls.includes('still'));
-  const paused = tickDeps({ ...DEFAULT_PRIVACY, paused_until: T0 + 60_000 });
-  const result = await presenceTick({ ...paused.deps, takeLaunches: () => { paused.calls.push('launch'); return { state: 'none' }; } });
-  assert.ok(!paused.calls.includes('launch') && !paused.calls.includes('still'));
-  assert.equal(trayStatus(result, T0).state, 'paused');
+test('authenticated PC-wide latest policy has an exact acknowledgement and survives restarts',async t=>{
+  const {open,registry,dir,advance}=fixture(t);
+  const p=open();
+  assert.deepEqual(await p.prepare(scope),{privacy:{autostart:true,remote_commands:true,stills:true,paused_until:null,revision:0},privacy_acks:[]});
+  const earlier=row(a,1,{stills:false});
+  const latest=row(b,2,{remote_commands:false,autostart:false,paused_until:time+3600_000});
+  await p.accept(response(latest,earlier),scope);
+  assert.deepEqual(registry,[false]);
+  const observed=await p.prepare(scope);
+  assert.deepEqual(observed,{privacy:{autostart:false,remote_commands:false,stills:true,paused_until:time+3600_000,revision:1},
+    privacy_acks:[{org_id:a,request_id:id(1),outcome:'superseded'},{org_id:b,request_id:id(2),outcome:'applied'}]});
+  assert.equal(p.allowed('remote_commands'),false);
+  assert.equal(p.allowed('stills'),false);
+  assert.doesNotMatch(readFileSync(join(dir,readdirSync(dir)[0]),'utf8'),/discord:42|fixture-pc|fixture.invalid/);
+  const restart=open();
+  const rotated={...scope,credentialKey:'two'};
+  assert.equal((await restart.prepare(rotated)).privacy.remote_commands,false);
+  assert.equal((await restart.prepare(rotated)).privacy_acks.length,0);
+  assert.equal(restart.allowed('stills'),false);
+  await restart.accept(response(earlier,latest),rotated);
+  assert.deepEqual(await restart.prepare(rotated),observed);
+  assert.deepEqual(registry,[false]);
+  advance(3600_001);
+  assert.equal(restart.allowed('stills'),true);
+  assert.equal(restart.allowed('remote_commands'),false);
 });
 
-test('a tick applies the owner\'s Machines request and says so, so presence reports it straight back', async () => {
-  const t = tickDeps({ ...DEFAULT_PRIVACY, updated_at: 1 }, { checked_in: 1, studios: [{ ok: true, privacy_request: { remote_commands: false, requested_at: T0 - 10 } }] });
-  const result = await presenceTick(t.deps);
-  assert.equal(result.privacyChanged, true);
-  assert.equal(t.written().remote_commands, false);
-  assert.ok(!t.calls.includes('launch'), 'the switch holds from this tick on');
-  assert.equal(trayStatus(result, T0).state, 'limited');
+test('foreign identity, ineligible rows and bad pause cannot touch local preference or HKCU',async t=>{
+  const {open,registry}=fixture(t);
+  const p=open();
+  await p.prepare(scope);
+  const off=row(a,1,{autostart:false});
+  await p.accept({...response(off),privacy_identity:{...identity,machine_id:'unrelated'}},scope);
+  assert.deepEqual(registry,[]);
+  assert.equal(p.allowed('remote_commands'),false);
+  const other={...scope,credentialKey:'another'};
+  await p.prepare(other);
+  await p.accept(response({...off,ok:false},row(b,2,{paused_until:time+MAX_PAUSE_MS+1})),other);
+  assert.deepEqual(registry,[]);
+  assert.deepEqual((await p.prepare(other)).privacy_acks,[]);
 });
 
-test('start at sign-in follows a switch flipped in the tray, and a first run reads what the installer left', async () => {
-  let stored = { ...DEFAULT_PRIVACY };
-  const set = [];
-  const privacy = { read: () => stored, write: next => { stored = next; }, autostart: on => { set.push(on); }, autostartPresent: async () => false };
-  const stop = await startMachinePresence({ env: {}, lock: { take: () => true, release: () => {} }, signedIn: async () => false,
-    hosted: { call: async () => ({}) }, receipts: { pending: () => [] }, log: () => {}, privacy, writeStatus: () => {}, watchPrivacy: false,
-    startTray: () => null, notifications: { stop() {} }, intervalMs: 60_000 });
-  stop();
-  assert.equal(stored.autostart, false, 'installed with -NoBackgroundPresence: reads off, nothing added');
-  assert.deepEqual(set, []);
+test('HKCU failure and explicit environment override report failure without approving the preference',async t=>{
+  const {open}=fixture(t);
+  const p=open({env:{UEFN_MACHINE_STILLS:'0'},autostart:async desired=>{
+    if(desired!==undefined) throw Error('mock without access');
+    return true;
+  }});
+  await p.prepare(scope);
+  await p.accept(response(row(a,1,{autostart:false})),scope);
+  assert.deepEqual((await p.prepare(scope)).privacy_acks,[{org_id:a,request_id:id(1),outcome:'failed'}]);
+  assert.equal((await p.prepare(scope)).privacy.autostart,true);
+  await p.accept(response(row(b,2,{stills:true})),scope);
+  assert.equal((await p.prepare(scope)).privacy_acks.at(-1).outcome,'failed');
+  assert.equal(p.allowed('stills'),false);
 });
 
-test('the tray starts on Windows only, and UEFN_MACHINE_TRAY=0 keeps it off', () => {
-  const spawned = [];
-  const spawnTray = (file, args) => { spawned.push([file, args]); return { on() {}, unref() {}, kill() {} }; };
-  assert.equal(startTray({ platform: 'linux', stateDir: 'x', spawnTray }), null);
-  assert.equal(startTray({ platform: 'win32', env: { UEFN_MACHINE_TRAY: '0' }, stateDir: 'x', spawnTray }), null);
-  const tray = startTray({ platform: 'win32', env: { SystemRoot: 'C:\\Windows' }, stateDir: 'C:\\Users\\a\\AppData\\Local\\uefn-mcp', spawnTray });
-  assert.ok(tray);
-  assert.match(spawned[0][0], /powershell\.exe$/);
-  assert.ok(spawned[0][1].includes('-STA'));
-  assert.match(spawned[0][1][spawned[0][1].indexOf('-File') + 1], /tray\.ps1$/);
-  assert.equal(spawned[0][1][spawned[0][1].indexOf('-ParentPid') + 1], String(process.pid));
+test('Windows helper writes only the per-user Run entry, verifies the registered value and never restarts a process',async()=>{
+  const scripts=[];
+  const registry=windowsAutostart({env:{},entry:'fixture entry',run:async(exe,argv,options)=>{
+    assert.match(exe,/System32.*WindowsPowerShell.*powershell\.exe$/);
+    assert.equal(options.windowsHide,true);
+    scripts.push(Buffer.from(argv.at(-1),'base64').toString('utf16le'));
+    return {stdout:scripts.length===2?'on':'off'};
+  }});
+  assert.equal(await registry(),false);
+  assert.equal(await registry(true),true);
+  assert.equal(await registry(false),false);
+  assert.doesNotMatch(scripts.join(' '), /LocalMachine|Start-Process|schtasks/i);
+  assert.match(scripts[1],/GetValue\(\$runName\) -ceq \$cmd/);
+  assert.match(scripts[2],/AutostartOff/);
+});
+
+function transport(handler, calls){
+  return new PlaytestHostedClient({url:scope.endpoint,auth:async()=>({ok:true,token:'privacy-fixture-secret'}),
+    fetchImpl:async(url,opts)=>{
+      assert.equal(String(url),scope.endpoint);
+      const rpc=JSON.parse(opts.body);
+      if(rpc.method==='notifications/initialized') return new Response(null,{status:202});
+      if(rpc.method==='initialize') return Response.json({jsonrpc:'2.0',id:rpc.id,result:{}});
+      assert.equal(rpc.params.name,'studio_machine_checkin_all');
+      calls.push(rpc.params.arguments);
+      return Response.json({jsonrpc:'2.0',id:rpc.id,...handler(calls.length,rpc.params.arguments)});
+    }});
+}
+
+test('an owner pause applies before normal command/still dispatch and only uses the signed heartbeat',async t=>{
+  const {open}=fixture(t);
+  const calls=[];
+  const hosted=transport(n=>({result:{structuredContent:n===1?response(row(a,1,{paused_until:time+3600_000})):response()}}),calls);
+  const relay={state:'running',org_id:a,project_id:'test_project'};
+  let launched=0, still=0;
+  const options={hosted,signedIn:async()=>true,env:{},machineId:scope.machineId,privacy:open(),lastRelay:relay,
+    checkUefn:async()=>true,superviseRelay:async()=>relay,takeLaunches:()=>{launched++;},scheduleStill:()=>{still++;}};
+  assert.equal((await presenceTick(options)).state,'ok');
+  assert.equal((await presenceTick(options)).state,'ok');
+  assert.equal(launched,0);
+  assert.equal(still,0);
+  assert.equal(calls.length,2);
+  assert.equal(calls[1].privacy.paused_until,time+3600_000);
+  assert.deepEqual(calls[1].privacy_acks,[{org_id:a,request_id:id(1),outcome:'applied'}]);
+});
+
+test('strict legacy privacy rejection preserves existing notice check-in and stops probing for five minutes',async t=>{
+  const {open}=fixture(t);
+  const calls=[];
+  const hosted=transport((_,args)=>args.privacy?{error:{code:-32602,message:'Unexpected property privacy'}}:
+    {result:{structuredContent:{studios:[]}}},calls);
+  const notifications={prepare:()=>[],accept:()=>{}};
+  const privacy=open();
+  const args={machine_id:scope.machineId};
+  await hosted.checkInMachine(args,{privacy,notifications});
+  await hosted.checkInMachine(args,{privacy,notifications});
+  assert.equal(calls.length,3);
+  assert.deepEqual(calls.map(value=>Boolean(value.privacy)),[true,false,false]);
+  assert.ok(calls.every(value=>Array.isArray(value.notice_acks)));
+  assert.equal(await open({platform:'linux'}).prepare(scope),undefined);
+});
+
+test('tray owner action is scoped, blocks a pending restriction, and commits on the current check-in',async t=>{
+  const {open}=fixture(t);
+  let current, incoming;
+  const tray={clear(){current=undefined;},publish(value){current=value;},request(scope){if(incoming?.scope===scope) return incoming;}};
+  const p=open({tray});
+  await p.prepare(scope);
+  await p.accept(response(),scope);
+  assert.match(current.scope,/^[a-f0-9]{64}$/);
+  incoming={scope:'foreign',request_id:id(3),patch:{stills:false}};
+  assert.equal(p.allowed('stills'),true);
+  incoming.scope=current.scope;
+  assert.equal(p.allowed('stills'),false);
+  assert.equal((await p.prepare(scope)).privacy.stills,false);
 });

@@ -9,53 +9,52 @@
     - Allow remote open, close and sync
     - Take timed pictures
     - Pause everything for 1 hour, 8 hours or 1 day, and Resume
-  Each switch is on by default. A change is written to privacy.json in -StateDir; presence reads it
-  within a few seconds and sends it to the Studios, where the PC's card on Machines shows it. A change
-  made on Machines comes back the same way and shows here.
-  It reads and writes only privacy.json and reads presence-status.json. It sends nothing itself.
+  Each switch is on by default. While signed in, the icon sends a locally scoped request to presence,
+  which commits settings on the next check-in. Changes requested on Machines show here after the PC applies them.
+  The tray does not call the network.
   Opt out: UEFN_MACHINE_TRAY=0.
 #>
 param(
   [Parameter(Mandatory = $true)][int]$ParentPid,
-  [Parameter(Mandatory = $true)][string]$StateDir,
-  [string]$MachinesUrl = 'https://uefnmcp.com/portal/machines'
+  [Parameter(Mandatory = $true)][string]$StateFile,
+  [Parameter(Mandatory = $true)][string]$RequestFile
 )
-
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 
-$privacyFile = Join-Path $StateDir 'privacy.json'
-$statusFile = Join-Path $StateDir 'presence-status.json'
-$maxPauseMs = 7 * 24 * 60 * 60 * 1000
+$MachinesUrl = 'https://uefnmcp.com/portal/machines'
+$parentStarted = (Get-Process -Id $ParentPid -ErrorAction Stop).StartTime
+$script:state = $null
+$script:pending = $null
 
 function Now-Ms { [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() }
 
 function Read-Json([string]$path) {
-  try { if (Test-Path -LiteralPath $path) { return Get-Content -LiteralPath $path -Raw -Encoding UTF8 | ConvertFrom-Json } } catch { }
+  try { if ([IO.File]::Exists($path)) { return [IO.File]::ReadAllText($path) | ConvertFrom-Json } } catch {}
   return $null
 }
 
-# Every switch reads on unless the file says otherwise; a pause that has passed reads as none.
-function Read-Privacy {
-  $raw = Read-Json $privacyFile
-  $p = [ordered]@{ autostart = $true; remote_commands = $true; stills = $true; paused_until = $null; updated_at = 0 }
-  if ($raw) {
-    foreach ($k in 'autostart', 'remote_commands', 'stills') {
-      if ($raw.PSObject.Properties.Name -contains $k -and $raw.$k -is [bool]) { $p[$k] = $raw.$k }
-    }
-    if ($raw.paused_until -and [double]$raw.paused_until -gt (Now-Ms)) { $p.paused_until = [int64]$raw.paused_until }
-    if ($raw.updated_at) { $p.updated_at = [int64]$raw.updated_at }
+function Request-Privacy([string]$field, $value) {
+  if (-not $script:state) { return }
+  $patch = @{}
+  $previous = Read-Json $RequestFile
+  if ($previous -and $previous.scope -eq $script:state.scope -and $previous.request_id -ne $script:state.trayRequest) {
+    foreach ($entry in $previous.patch.PSObject.Properties) { $patch[$entry.Name] = $entry.Value }
   }
-  return $p
-}
-
-function Write-Privacy($p) {
-  $p.updated_at = Now-Ms
-  if (-not (Test-Path -LiteralPath $StateDir)) { New-Item -ItemType Directory -Path $StateDir -Force | Out-Null }
-  $tmp = "$privacyFile.tray.tmp"
-  ($p | ConvertTo-Json -Compress) | Set-Content -LiteralPath $tmp -Encoding UTF8
-  Move-Item -LiteralPath $tmp -Destination $privacyFile -Force
+  $patch[$field] = $value
+  $command = @{scope=$script:state.scope; request_id=[guid]::NewGuid().ToString(); patch=$patch}
+  $tmp = "$RequestFile.tmp"
+  try {
+    [IO.File]::WriteAllText($tmp, (ConvertTo-Json -InputObject $command -Compress), (New-Object Text.UTF8Encoding($false)))
+    if ([IO.File]::Exists($RequestFile)) { [IO.File]::Replace($tmp, $RequestFile, $null) }
+    else { [IO.File]::Move($tmp, $RequestFile) }
+    $script:pending = @{ field=$field; value=$value; id=$command.request_id; expires=(Now-Ms) + 90000 }
+  } catch {
+    $statusItem.Text = 'Could not save the local change'
+  } finally {
+    if ([IO.File]::Exists($tmp)) { [IO.File]::Delete($tmp) }
+  }
 }
 
 # A plain round badge: green checked in, orange paused or a switch off, grey signed out or not checked in.
@@ -104,9 +103,13 @@ function Add-Switch([string]$label, [string]$key) {
   $item.Tag = $key
   $item.add_Click({
     param($sender)
-    $p = Read-Privacy
-    $p[$sender.Tag] = -not $p[$sender.Tag]
-    Write-Privacy $p
+    if ($script:state) {
+      $previous = Read-Json $RequestFile
+      $shown = $script:state.privacy.($sender.Tag)
+      if ($previous -and $previous.scope -eq $script:state.scope -and $previous.request_id -ne $script:state.trayRequest -and
+          $previous.patch.PSObject.Properties.Name -contains $sender.Tag) { $shown = $previous.patch.($sender.Tag) }
+      Request-Privacy $sender.Tag (-not $shown)
+    }
     Update-Tray
   })
   [void]$menu.Items.Add($item)
@@ -117,29 +120,29 @@ $remoteItem = Add-Switch 'Allow remote open, close and sync' 'remote_commands'
 $stillsItem = Add-Switch 'Take timed pictures' 'stills'
 [void]$menu.Items.Add((New-Object System.Windows.Forms.ToolStripSeparator))
 
-$pauseItem = New-Object System.Windows.Forms.ToolStripMenuItem 'Pause everything'
+$pauseItem = New-Object System.Windows.Forms.ToolStripMenuItem 'Pause commands and timed pictures'
 foreach ($choice in @(@('For 1 hour', 60), @('For 8 hours', 480), @('For 1 day', 1440))) {
   $sub = New-Object System.Windows.Forms.ToolStripMenuItem $choice[0]
   $sub.Tag = [int64]$choice[1]
   $sub.add_Click({
     param($sender)
-    $p = Read-Privacy
-    $p.paused_until = [math]::Min((Now-Ms) + $sender.Tag * 60000, (Now-Ms) + $maxPauseMs)
-    Write-Privacy $p
+    Request-Privacy 'paused_until' ((Now-Ms) + $sender.Tag * 60000)
     Update-Tray
   })
   [void]$pauseItem.DropDownItems.Add($sub)
 }
 [void]$menu.Items.Add($pauseItem)
 $resumeItem = $menu.Items.Add('Resume now')
-$resumeItem.add_Click({ $p = Read-Privacy; $p.paused_until = $null; Write-Privacy $p; Update-Tray })
+$resumeItem.add_Click({ Request-Privacy 'paused_until' $null; Update-Tray })
 $tray.ContextMenuStrip = $menu
 $tray.add_MouseClick({ param($s, $e) if ($e.Button -eq [System.Windows.Forms.MouseButtons]::Left) { Start-Process $MachinesUrl } })
 
 function Update-Tray {
-  $p = Read-Privacy
-  $s = Read-Json $statusFile
-  $paused = $null -ne $p.paused_until
+  $script:state = Read-Json $StateFile
+  $s = $script:state
+  $p = $s.privacy
+  $paused = $null -ne $p.paused_until -and $p.paused_until -gt (Now-Ms)
+  foreach ($item in @($autoItem,$remoteItem,$stillsItem,$pauseItem,$resumeItem)) { $item.Enabled = [bool]$s }
   $autoItem.Checked = $p.autostart
   $remoteItem.Checked = $p.remote_commands
   $stillsItem.Checked = $p.stills
@@ -155,6 +158,14 @@ function Update-Tray {
     default { 'Not signed in yet' }
   }
   if ($state -eq 'paused' -and -not $paused) { $state = 'ok' }
+  if ($state -notin @('ok','paused','limited','trouble')) { $state = 'signed_out' }
+  if ($script:pending -and $p) {
+    if ($s.trayRequest -eq $script:pending.id -and $p.($script:pending.field) -eq $script:pending.value) { $script:pending = $null }
+    elseif ($s.trayRequest -eq $script:pending.id -or (Now-Ms) -ge $script:pending.expires) {
+      $script:pending = $null
+      $words = 'Local change could not be confirmed'
+    } else { $words = 'Applying on the next signed check-in' }
+  }
   $statusItem.Text = "UEFNMCP: $words"
   $tray.Icon = $icons[$state]
   $text = "UEFNMCP: $words"
@@ -165,11 +176,11 @@ function Update-Tray {
 $timer = New-Object System.Windows.Forms.Timer
 $timer.Interval = 2000
 $timer.add_Tick({
-  if (-not (Get-Process -Id $ParentPid -ErrorAction SilentlyContinue)) {
-    $timer.Stop(); $tray.Visible = $false; $tray.Dispose(); [System.Windows.Forms.Application]::Exit(); return
+  $live = Get-Process -Id $ParentPid -ErrorAction SilentlyContinue
+  if (-not $live -or $live.StartTime -ne $parentStarted) {
+    $timer.Stop(); $tray.Visible = $false; [System.Windows.Forms.Application]::Exit(); return
   }
   try { Update-Tray } catch { }
 })
-Update-Tray
-$timer.Start()
-[System.Windows.Forms.Application]::Run()
+try { Update-Tray; $timer.Start(); [System.Windows.Forms.Application]::Run() }
+finally { $timer.Dispose(); $tray.Dispose(); $menu.Dispose(); foreach ($icon in $icons.Values) { $icon.Dispose() } }

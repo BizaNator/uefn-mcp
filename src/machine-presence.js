@@ -18,20 +18,15 @@
 //      Studio at that Studio's interval (src/machine-stills.js).
 //   5. Owner-enabled Studio notices use the same authenticated check-in and local Windows
 //      submission receipts (src/studio-notify.js). Opt out: UEFN_STUDIO_NOTIFY=0.
-//   6. The PC owner's privacy switches (src/machine-privacy.js): start at sign-in, remote
-//      commands, timed pictures, pause. Read every tick, sent in the check-in, applied from a
-//      Machines request; set from the tray icon (scripts/tray.ps1). Tray opt out: UEFN_MACHINE_TRAY=0.
 // Opt out: UEFN_MACHINE_PRESENCE=0 (all parts), UEFN_HOSTED_EDITOR_RELAY=0 (connector and pictures),
 // UEFN_MACHINE_STILLS=0 (pictures only).
 // Sends no IP address, user name or file path.
 import { closeSync, mkdirSync, openSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir, hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { execFile, spawn } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
+import { execFile } from 'node:child_process';
 import { rememberSharedOperatorPC } from './operator-seat.js';
 import { createMachineCommandReceipts } from './machine-command-receipts.js';
-import { applyPrivacyRequests, autostartPresent, commandsAllowed, isPaused, privacyPath, privacyReport, readPrivacy, setAutostart, stillsAllowed, writePresenceStatus, writePrivacy } from './machine-privacy.js';
 
 export const PRESENCE_INTERVAL_MS = 60_000;
 
@@ -85,6 +80,7 @@ export async function presenceTick(deps = {}) {
   if (env.UEFN_MACHINE_PRESENCE === '0') return { state: 'disabled' };
   if (!(await deps.signedIn())) {
     deps.notifications?.stop?.();
+    deps.privacy?.stop?.();
     return { state: 'not_signed_in' };
   }
   const machine_id = deps.machineId || env.UEFN_HOSTED_MACHINE_ID || hostname();
@@ -94,18 +90,15 @@ export async function presenceTick(deps = {}) {
   // closed, or a connector that is reconnecting, still shows on Machines.
   let checkin;
   let commandContext;
-  // The owner's switches on this PC, as the tray or the last Machines request left them.
-  let privacy = deps.privacy ? deps.privacy.read() : null;
   try {
     const args = {
       machine_id, label: machine_id.slice(0, 80), client_version: deps.version || '',
       uefn_running: running, ...(before?.state === 'running' && before.project_id ? { project_id: String(before.project_id).slice(0, 63) } : {}),
-      ...(privacy ? { privacy: privacyReport(privacy) } : {}),
     };
     if (deps.hosted.checkInMachine) {
       let replayPending = false;
       try { replayPending = Boolean(deps.receipts?.pending().length); } catch { /* Check-in itself needs no local receipt file. */ }
-      ({ checkin, ...commandContext } = await deps.hosted.checkInMachine(args, { replayPending, notifications: deps.notifications }));
+      ({ checkin, ...commandContext } = await deps.hosted.checkInMachine(args, { replayPending, notifications: deps.notifications, privacy: deps.privacy }));
       rememberSharedOperatorPC({ endpoint: commandContext.ownerEndpoint, machineId: machine_id, checkin });
     } else {
       checkin = await deps.hosted.call('studio_machine_checkin_all', args);
@@ -113,24 +106,11 @@ export async function presenceTick(deps = {}) {
   } catch (error) {
     checkin = { error: String(error?.message || error).slice(0, 200) };
   }
-  // A change the owner asked for on Machines: apply it here; the next check-in reports it back.
-  let privacyChanged = false;
-  if (deps.privacy && privacy && !checkin?.error) {
-    const applied = applyPrivacyRequests(privacy, checkin, deps.now?.() ?? Date.now());
-    if (applied.changed) {
-      try {
-        deps.privacy.write(applied.privacy);
-        privacy = applied.privacy;
-        privacyChanged = true;
-      } catch { /* the request stays pending in the Studio and is tried again next minute */ }
-    }
-  }
-  const now = deps.now?.() ?? Date.now();
   // Studio notifications new since this PC's last check-in: one toast each.
   // A command for this PC (open, close, sync, sync_reopen): start it in the background.
   // Remote commands run when the server hands one out, unless this PC opts out (UEFN_MACHINE_COMMANDS=0).
-  // Off or paused on this PC: no command runs, whatever an older Studio sends.
-  const launch = deps.takeLaunches && !checkin?.error && env.UEFN_MACHINE_COMMANDS !== '0' && commandsAllowed(privacy, now) ? deps.takeLaunches(checkin, commandContext) : null;
+  const launch = deps.takeLaunches && !checkin?.error && env.UEFN_MACHINE_COMMANDS !== '0' &&
+    (deps.privacy?.allowed('remote_commands') ?? true) ? deps.takeLaunches(checkin, commandContext) : null;
   // One reconnect loop: this supervisor, once a minute, only while UEFN runs.
   const relay = running
     ? await deps.superviseRelay().catch(error => ({ state: 'error', error: String(error?.message || error).slice(0, 200) }))
@@ -139,12 +119,11 @@ export async function presenceTick(deps = {}) {
   // scheduling a picture. Capture/upload never owns the presence tick.
   if (before?.state === 'running' && relay?.state === 'running'
     && before.project_id === relay.project_id && before.org_id === relay.org_id
-    && (!launch || launch.state === 'none') && stillsAllowed(privacy, now)) {
+    && (!launch || launch.state === 'none') && (deps.privacy?.allowed('stills') ?? true)) {
     deps.scheduleStill?.({ checkin, relay, machine_id, matchesRegistration: commandContext?.matchesRegistration,
       identifyStillProject: commandContext?.identifyStillProject, sendStill: commandContext?.sendStill });
   }
-  return { state: 'ok', machine_id, relay, checkin, ...(launch && launch.state !== 'none' ? { launch: launch.state } : {}),
-    ...(privacy ? { privacy } : {}), ...(privacyChanged ? { privacyChanged: true } : {}) };
+  return { state: 'ok', machine_id, relay, checkin, ...(launch && launch.state !== 'none' ? { launch: launch.state } : {}) };
 }
 
 /** Start presence in this process when it can hold the lock. Returns a stop function, or null. */
@@ -176,28 +155,18 @@ export async function startMachinePresence(deps = {}) {
         return captureEditorStill(captureWindow, timedEditor);
       }) });
   const { createStudioNotifications } = await import('./studio-notify.js');
+  const { createMachinePrivacy, startPrivacyTray } = await import('./machine-privacy.js');
   const notifications = deps.notifications || createStudioNotifications({
     dir: join(env.LOCALAPPDATA || homedir(), 'uefn-mcp', 'studio-notice-receipts'), env, diagnostic: log,
   });
-  // The owner's switches live in one file per PC user; the tray icon writes it, so does an applied Machines request.
-  const privacy = deps.privacy || {
-    read: () => readPrivacy({ path: privacyPath(env) }),
-    write: next => writePrivacy(next, { path: privacyPath(env) }),
-    autostart: on => setAutostart(on),
-    autostartPresent: () => autostartPresent(),
-  };
-  // First run with no switch ever changed: start-at-sign-in reads as whatever the installer left
-  // (-NoBackgroundPresence means off), so the first report is true and nothing is added behind anyone's back.
-  try {
-    const first = privacy.read();
-    if (!first.updated_at) {
-      const present = await privacy.autostartPresent?.();
-      if (typeof present === 'boolean' && present !== first.autostart) privacy.write({ ...first, autostart: present });
-    }
-  } catch { /* switches read on */ }
-  let lastAutostart = (() => { try { return privacy.read().autostart; } catch { return true; } })();
-  // Only the Windows tray reads the status file.
-  const status = deps.writeStatus || (process.platform !== 'win32' ? () => {} : value => writePresenceStatus(value, { path: join(env.LOCALAPPDATA || homedir(), 'uefn-mcp', 'presence-status.json') }));
+  const privacyRoot = join(env.LOCALAPPDATA || homedir(), 'uefn-mcp');
+  let tray;
+  if (deps.tray !== false && env.UEFN_MACHINE_TRAY !== '0') {
+    try { tray = startPrivacyTray({ dir: join(privacyRoot, 'machine-privacy-tray'), env }); } catch { log('privacy_tray_unavailable'); }
+  }
+  const privacy = deps.privacy || createMachinePrivacy({
+    dir: join(privacyRoot, 'machine-privacy'), env, diagnostic: log, tray,
+  });
   let last = '';
   let lastRelay = null;
   let busy = false;
@@ -209,7 +178,7 @@ export async function startMachinePresence(deps = {}) {
     busy = true;
     const tickGeneration = ++generation;
     const scheduleStill = input => {
-      void uploadStill({ ...input, current: () => !stopped && generation === tickGeneration })
+      void uploadStill({ ...input, current: () => !stopped && generation === tickGeneration && privacy.allowed('stills') })
         .then(({ state }) => {
           if (!['busy', 'waiting_retry'].includes(state) && state !== stillState) {
             stillState = state;
@@ -225,62 +194,15 @@ export async function startMachinePresence(deps = {}) {
       .catch(error => ({ state: 'error', error: String(error?.message || error) }))
       .finally(() => { busy = false; });
     if (result.relay) lastRelay = result.relay;
+    tray?.status(result.state==='ok' && result.checkin?.error ? 'trouble' : result.state, result.checkin?.checked_in);
     const line = `${result.state}${result.relay?.state ? ` relay=${result.relay.state}` : ''}${result.checkin?.error ? ` checkin_error=${result.checkin.error}` : result.checkin?.checked_in != null ? ` studios=${result.checkin.checked_in}` : ''}`;
     if (line !== last) { log(line); last = line; }
-    status(trayStatus(result));
-    // Start at sign-in switched in the tray or on Machines: add or remove the sign-in entry once.
-    if (result.privacy && result.privacy.autostart !== lastAutostart) {
-      lastAutostart = result.privacy.autostart;
-      await Promise.resolve(privacy.autostart?.(lastAutostart)).catch(() => {});
-    }
-    // An applied Machines request is reported back now, not a minute later.
-    if (result.privacyChanged && !stopped) setTimeout(() => { void tick(); }, 2_000).unref?.();
     return result;
   };
   await tick();
   const timer = setInterval(() => { void tick(); }, deps.intervalMs || PRESENCE_INTERVAL_MS);
   timer.unref?.();
-  // A switch flipped in the tray reaches the Studios within a few seconds, not at the next minute.
-  const privacyFile = privacyPath(env);
-  let lastStamp = privacy.read().updated_at;
-  const watch = deps.watchPrivacy === false ? null : setInterval(() => {
-    let stamp;
-    try { stamp = privacy.read().updated_at; } catch { return; }
-    if (stamp !== lastStamp) { lastStamp = stamp; void tick(); }
-  }, 2_000);
-  watch?.unref?.();
-  const tray = deps.startTray ? deps.startTray() : startTray({ env, stateDir: join(privacyFile, '..') });
-  const stop = () => { stopped = true; clearInterval(timer); if (watch) clearInterval(watch); tray?.stop?.(); notifications.stop?.(); lock.release(); };
+  const stop = () => { stopped = true; clearInterval(timer); notifications.stop?.(); privacy.stop?.(); tray?.stop(); lock.release(); };
   process.once?.('exit', stop);
   return stop;
-}
-
-/** A few words for the tray tooltip and icon colour. */
-export function trayStatus(result, now = Date.now()) {
-  const p = result?.privacy;
-  const studios = result?.checkin?.checked_in;
-  const state = result?.state === 'not_signed_in' ? 'signed_out'
-    : result?.state !== 'ok' || result?.checkin?.error ? 'trouble'
-    : p && isPaused(p, now) ? 'paused'
-    : p && (!p.remote_commands || !p.stills) ? 'limited' : 'ok';
-  return { state, studios: typeof studios === 'number' ? studios : null, uefn: result?.relay?.state === 'running', at: now };
-}
-
-/**
- * The Windows tray icon (scripts/tray.ps1): status, Open Machines, the three switches, pause and resume.
- * It ends with this process. Windows only; UEFN_MACHINE_TRAY=0 keeps it off (some company antivirus flags
- * hidden PowerShell windows).
- */
-export function startTray({ env = process.env, platform = process.platform, stateDir, spawnTray } = {}) {
-  if (platform !== 'win32' || env.UEFN_MACHINE_TRAY === '0') return null;
-  try {
-    const script = fileURLToPath(new URL('../scripts/tray.ps1', import.meta.url));
-    const powershell = join(env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
-    const args = ['-NoProfile', '-STA', '-WindowStyle', 'Hidden', '-ExecutionPolicy', 'Bypass', '-File', script,
-      '-ParentPid', String(process.pid), '-StateDir', stateDir];
-    const child = (spawnTray || spawn)(powershell, args, { windowsHide: true, stdio: 'ignore', detached: false });
-    child.on?.('error', () => {});
-    child.unref?.();
-    return { stop: () => { try { child.kill(); } catch { /* gone */ } } };
-  } catch { return null; }
 }

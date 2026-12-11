@@ -1,123 +1,300 @@
-// A PC owner's privacy switches, one set per PC across every Studio (owner, 11 Dec 2026:
-// "everything should default on, with optional pause or disable/synced to portal").
-//
-//   autostart        presence starts at Windows sign-in (HKCU Run UEFN-MCP-Presence)
-//   remote_commands  a person or agent may open, close or p4 sync UEFN on this PC
-//   stills           timed pictures of the UEFN window
-//   paused_until     epoch ms: no commands and no pictures until then (at most 7 days)
-//
-// The PC's copy is the truth: %LOCALAPPDATA%\uefn-mcp\privacy.json, written by the tray icon
-// (scripts/tray.ps1) or by presence when it applies a change the owner asked for on Machines.
-// Presence reports it in every check-in; a Studio refuses commands and takes no pictures while
-// they are off or paused. A missing or broken file reads as every switch on.
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
-import { execFile } from 'node:child_process';
+// The local policy applies to one authenticated hosted account and this machine.
+// Only the Windows sign-in entry is intrinsically per Windows profile.
+import { execFile, spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { join, win32 } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 
-export const PAUSE_MAX_MS = 7 * 24 * 60 * 60 * 1000;
-export const SWITCHES = ['autostart', 'remote_commands', 'stills'];
-const RUN_KEY = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run';
-const RUN_NAME = 'UEFN-MCP-Presence';
+const UUID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+const ORG = /^(?:org_[a-f0-9]{16,32}|personal_[A-Za-z0-9._-]+)$/;
+const UID = /^[^\s\x00-\x1f\x7f]{1,128}$/;
+const MAX_STUDIOS = 50;
+export const MAX_PAUSE_MS = 7 * 24 * 60 * 60_000;
+const fields = ['autostart', 'remote_commands', 'stills', 'paused_until'];
+const booleanFields = fields.slice(0, 3);
+const instant = value => Number.isSafeInteger(value) && value >= 0;
+const prefs = value => value && booleanFields.every(key => typeof value[key] === 'boolean')
+  && (value.paused_until === null || instant(value.paused_until)) && instant(value.revision);
+const identityHash = scope => createHash('sha256').update(JSON.stringify(scope)).digest('hex');
+const fallback = { autostart: true, remote_commands: true, stills: true, paused_until: null, revision: 0 };
 
-export const stateDir = (env = process.env) => join(env.LOCALAPPDATA || homedir(), 'uefn-mcp');
-export const privacyPath = (env = process.env) => join(stateDir(env), 'privacy.json');
-export const statusPath = (env = process.env) => join(stateDir(env), 'presence-status.json');
-
-/** Every switch on, nothing paused. */
-export const DEFAULT_PRIVACY = Object.freeze({ autostart: true, remote_commands: true, stills: true, paused_until: null, updated_at: 0 });
-
-/** Read the PC's switches. Anything missing or unreadable reads on; a pause is capped at 7 days from now. */
-export function readPrivacy({ path = privacyPath(), now = Date.now() } = {}) {
-  let raw = {};
-  try { raw = JSON.parse(readFileSync(path, 'utf8')) || {}; } catch { /* defaults */ }
-  return normalize(raw, now);
-}
-
-function normalize(raw, now) {
-  const out = { ...DEFAULT_PRIVACY };
-  for (const key of SWITCHES) if (typeof raw?.[key] === 'boolean') out[key] = raw[key];
-  const until = Number(raw?.paused_until);
-  out.paused_until = Number.isFinite(until) && until > now ? Math.min(until, now + PAUSE_MAX_MS) : null;
-  const at = Number(raw?.updated_at);
-  out.updated_at = Number.isFinite(at) && at > 0 ? Math.floor(at) : 0;
-  return out;
-}
-
-/** Write atomically, so the tray never reads half a file. */
-export function writePrivacy(privacy, { path = privacyPath() } = {}) {
-  mkdirSync(dirname(path), { recursive: true });
-  const tmp = `${path}.${process.pid}.tmp`;
-  writeFileSync(tmp, JSON.stringify(privacy, null, 2));
-  renameSync(tmp, path);
-}
-
-export const isPaused = (p, now = Date.now()) => typeof p?.paused_until === 'number' && p.paused_until > now;
-export const commandsAllowed = (p, now = Date.now()) => !p || (p.remote_commands !== false && !isPaused(p, now));
-export const stillsAllowed = (p, now = Date.now()) => !p || (p.stills !== false && !isPaused(p, now));
-
-/** What goes in the check-in: the switches and when they last changed on this PC. No path, no user name. */
-export function privacyReport(p) {
-  return { autostart: p.autostart, remote_commands: p.remote_commands, stills: p.stills, paused_until: p.paused_until, updated_at: p.updated_at };
-}
-
-/**
- * Apply the newest change the owner asked for on Machines (one per Studio may come back; each
- * Studio clears its own once this PC reports an updated_at at or after it). A request older than
- * the PC's last change is already settled and is not applied again.
- */
-export function applyPrivacyRequests(local, checkin, now = Date.now()) {
-  const asks = (checkin?.studios || []).filter(s => s?.ok && s.privacy_request && typeof s.privacy_request === 'object')
-    .map(s => s.privacy_request).filter(r => Number(r.requested_at) > (local.updated_at || 0))
-    .sort((a, b) => Number(a.requested_at) - Number(b.requested_at));
-  if (!asks.length) return { privacy: local, changed: false };
-  const next = { ...local };
-  for (const ask of asks) {
-    for (const key of SWITCHES) if (typeof ask[key] === 'boolean') next[key] = ask[key];
-    if (typeof ask.paused_until === 'number') next.paused_until = ask.paused_until > now ? Math.min(ask.paused_until, now + PAUSE_MAX_MS) : null;
-  }
-  // Stamp at or after the newest request, so every Studio that asked clears it on the next check-in.
-  next.updated_at = Math.max(now, ...asks.map(a => Number(a.requested_at)));
-  return { privacy: next, changed: true };
-}
-
-const presenceScript = () => join(dirname(fileURLToPath(import.meta.url)), '..', 'scripts', 'presence.mjs');
-
-/** The same sign-in entry install.ps1 writes. */
-export function autostartCommand({ node = process.execPath, script = presenceScript() } = {}) {
-  return `powershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -Command "& '${node}' '${script}'"`;
-}
-
-/**
- * Add or remove the per-user sign-in entry (Windows only, no administrator rights).
- * Resolves to 'on', 'off', 'unchanged' or 'skipped'.
- */
-export function setAutostart(on, { platform = process.platform, run = execFile, command = autostartCommand() } = {}) {
-  if (platform !== 'win32') return Promise.resolve('skipped');
-  const reg = (args) => new Promise(resolve => run('reg.exe', args, { timeout: 10_000, windowsHide: true }, error => resolve(!error)));
-  return reg(['query', RUN_KEY, '/v', RUN_NAME]).then(async present => {
-    if (on === present) return 'unchanged';
-    const ok = on
-      ? await reg(['add', RUN_KEY, '/v', RUN_NAME, '/t', 'REG_SZ', '/d', command, '/f'])
-      : await reg(['delete', RUN_KEY, '/v', RUN_NAME, '/f']);
-    return ok ? (on ? 'on' : 'off') : 'unchanged';
-  });
-}
-
-/** Whether the sign-in entry exists (Windows only; null elsewhere or when it cannot be read). */
-export function autostartPresent({ platform = process.platform, run = execFile } = {}) {
-  if (platform !== 'win32') return Promise.resolve(null);
-  return new Promise(resolve => run('reg.exe', ['query', RUN_KEY, '/v', RUN_NAME], { timeout: 10_000, windowsHide: true },
-    error => resolve(!error ? true : error.code === 1 ? false : null)));
-}
-
-/** For the tray tooltip: how presence is doing, in a few words. */
-export function writePresenceStatus(status, { path = statusPath() } = {}) {
+function atomicWrite(path, data) {
+  const tmp = path + '.' + process.pid + '.tmp';
   try {
-    mkdirSync(dirname(path), { recursive: true });
-    const tmp = `${path}.${process.pid}.tmp`;
-    writeFileSync(tmp, JSON.stringify(status));
+    writeFileSync(tmp, JSON.stringify(data), { mode: 0o600, flush: true });
     renameSync(tmp, path);
-  } catch { /* the tray shows its last state */ }
+  } finally {
+    try { rmSync(tmp, { force: true }); } catch { /* Leave the durable state untouched on failure. */ }
+  }
+}
+
+function readState(path) {
+  try {
+    if (statSync(path).size > 20 * 1024) throw Error('privacy_state_too_large');
+    const data = JSON.parse(readFileSync(path, 'utf8'));
+    if (!prefs(data.privacy) || !Array.isArray(data.acks) || data.acks.length > MAX_STUDIOS) throw Error('privacy_state_invalid');
+    return data;
+  } catch (error) {
+    if (error.code === 'ENOENT') return { privacy: { ...fallback }, acks: [] };
+    throw error;
+  }
+}
+
+function requests(checkin, now) {
+  if (!Array.isArray(checkin?.studios) || checkin.studios.length > MAX_STUDIOS) return [];
+  const result = new Map();
+  for (const row of checkin.studios) {
+    const request = row?.privacy_request;
+    if (row?.ok !== true || typeof row.org_id !== 'string' || !ORG.test(row.org_id) ||
+        !request || typeof request.request_id !== 'string' || !UUID.test(request.request_id) ||
+        !instant(request.requested_at)) continue;
+    const patch = Object.fromEntries(fields.filter(key => Object.hasOwn(request, key)).map(key => [key, request[key]]));
+    if (!Object.keys(patch).length || booleanFields.some(key => Object.hasOwn(patch,key) && typeof patch[key] !== 'boolean') ||
+        (Object.hasOwn(patch,'paused_until') && patch.paused_until !== null &&
+          (!instant(patch.paused_until) || patch.paused_until > now + MAX_PAUSE_MS))) continue;
+    if (result.has(row.org_id)) return [];
+    result.set(row.org_id, { org_id: row.org_id, request_id: request.request_id, requested_at: request.requested_at, patch });
+  }
+  const order = (a,b) => a.requested_at - b.requested_at || (a.request_id < b.request_id ? -1 : a.request_id === b.request_id ? 0 : 1);
+  return [...result.values()].sort(order);
+}
+
+const PS_PREFIX = [
+  '$ErrorActionPreference = "Stop"',
+  '$runName = "UEFN-MCP-Presence"',
+  '$runPath = "Software\\Microsoft\\Windows\\CurrentVersion\\Run"',
+  '$policyPath = "Software\\UEFN-MCP\\MachinePrivacy"',
+  '$profile = [Microsoft.Win32.Registry]::CurrentUser',
+].join('; ');
+const defaultEntry = () => {
+  const quote = value => "'" + value.replace(/'/g, "''") + "'";
+  const launcher = fileURLToPath(new URL('../scripts/presence.mjs', import.meta.url));
+  return 'powershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -Command "& ' +
+    quote(process.execPath) + ' ' + quote(launcher) + '"';
+};
+
+/** Read the actual HKCU Run entry. Setting it affects future sign-ins in this profile only. */
+export function windowsAutostart({ env=process.env, run=promisify(execFile), entry=defaultEntry() }={}) {
+  return async desired => {
+    const encoded = Buffer.from(entry, 'utf8').toString('base64');
+    const write = desired === undefined ? '' : desired ? [
+      '$run = $profile.CreateSubKey($runPath)',
+      `$cmd = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String('${encoded}'))`,
+      '$run.SetValue($runName, $cmd)',
+      '$profile.CreateSubKey($policyPath).DeleteValue("AutostartOff", $false)',
+    ].join('; ') : [
+      '$profile.CreateSubKey($policyPath).SetValue("AutostartOff", 1)',
+      '$run = $profile.OpenSubKey($runPath, $true); if ($run) { $run.DeleteValue($runName, $false) }',
+    ].join('; ');
+    const match = desired === true ? '$current.GetValue($runName) -ceq $cmd' : '$null -ne $current.GetValue($runName)';
+    const ask = `$current = $profile.OpenSubKey($runPath); if ($current -and (${match})) { "on" } else { "off" }`;
+    const script = Buffer.from([PS_PREFIX, write, ask].filter(Boolean).join('; '),'utf16le').toString('base64');
+    const executable = win32.join(env.SystemRoot || 'C:\\Windows','System32','WindowsPowerShell','v1.0','powershell.exe');
+    const { stdout } = await run(executable,['-NoProfile','-NonInteractive','-EncodedCommand',script],{windowsHide:true,timeout:3000,maxBuffer:4096});
+    const observed = String(stdout).trim();
+    if (observed !== 'on' && observed !== 'off') throw Error('autostart_unverified');
+    const enabled = observed === 'on';
+    if (desired !== undefined && desired !== enabled) throw Error('autostart_unverified');
+    return enabled;
+  };
+}
+
+export function createMachinePrivacy({ dir, env=process.env, platform=process.platform, now=Date.now,
+  autostart=windowsAutostart({env}), diagnostic=()=>{}, tray }={}) {
+  let active;
+  let account;
+  let conflict = false;
+  let local;
+  let observedStartup;
+  let startupReadAt=-Infinity;
+  let statePath;
+  let scopeToken;
+  const matches = scope => active && scope && active.endpoint===scope.endpoint &&
+    active.machineId===scope.machineId && active.credentialKey===scope.credentialKey;
+  const log = code => { try { diagnostic(code); } catch { /* Keep presence available. */ } };
+  const persist = () => { mkdirSync(dir,{recursive:true,mode:0o700}); atomicWrite(statePath,local); };
+  const policy = () => {
+    const value = local?.privacy ?? fallback;
+    return { ...value, autostart: observedStartup ?? false,
+      remote_commands:value.remote_commands && env.UEFN_MACHINE_COMMANDS !== '0',
+      stills:value.stills && env.UEFN_MACHINE_STILLS !== '0' && env.UEFN_HOSTED_EDITOR_RELAY !== '0' };
+  };
+  const hasLocalPolicy = () => { try { return statSync(dir).isDirectory(); } catch { return false; } };
+  const stop = () => { active=undefined; account=undefined; conflict=false; local=undefined; statePath=undefined; scopeToken=undefined; tray?.clear(); };
+  const publishTray = () => { if (local) tray?.publish({ scope: scopeToken, privacy: policy(), trayRequest: local.trayRequest }); };
+  function reconcile() {
+    const previous = local.report;
+    const value = policy();
+    if (!previous || fields.some(key => previous[key] !== value[key])) {
+      if (previous) local.privacy.revision++;
+      local.report = policy();
+      persist();
+    }
+  }
+
+  async function apply(patch, requestId, scope) {
+    const prior=local;
+    if (patch.remote_commands === true && env.UEFN_MACHINE_COMMANDS === '0' ||
+        patch.stills === true && (env.UEFN_MACHINE_STILLS === '0' || env.UEFN_HOSTED_EDITOR_RELAY === '0')) {
+      throw Error('local_override');
+    }
+    const desired={...prior.privacy,...patch};
+    prior.intent={ request_id:requestId, patch };
+    persist();
+    if (Object.hasOwn(patch,'autostart')) {
+      observedStartup=await autostart(patch.autostart);
+      startupReadAt=now();
+      if (!matches(scope) || conflict || local!==prior) return false;
+    }
+    const changed=fields.some(key=>prior.privacy[key]!==desired[key]) || prior.report?.autostart!==observedStartup;
+    if (changed) desired.revision++;
+    prior.privacy=desired;
+    prior.report=policy();
+    delete prior.intent;
+    return true;
+  }
+
+  async function applyTray(scope) {
+    const command=tray?.request(scopeToken);
+    if (!command || local.trayRequest===command.request_id) return;
+    // Record only a valid foreground owner's action for the currently verified scope.
+    const { request_id, patch }=command;
+    if (typeof request_id!=='string' || !UUID.test(request_id) || !patch || typeof patch!=='object') return;
+    const normalized=Object.fromEntries(fields.filter(key=>Object.hasOwn(patch,key)).map(key=>[key,patch[key]]));
+    if (Object.keys(normalized).length===0 || Object.keys(normalized).length!==Object.keys(patch).length ||
+        booleanFields.some(key=>Object.hasOwn(normalized,key) && typeof normalized[key]!=='boolean') ||
+        Object.hasOwn(normalized,'paused_until') && normalized.paused_until!==null &&
+          (!instant(normalized.paused_until) || normalized.paused_until>now()+MAX_PAUSE_MS)) return;
+    try {
+      if (!await apply(normalized,request_id,scope)) return;
+      local.last={request_id,requested_at:now()};
+    } catch { log('privacy_apply_failed'); }
+    if (!matches(scope) || !local) return;
+    delete local.intent;
+    local.trayRequest=request_id;
+    persist();
+    publishTray();
+  }
+
+  async function prepare(scope) {
+    if (!dir || platform !== 'win32') return undefined;
+    if (!matches(scope)) { stop(); active=scope; }
+    try {
+      if (now()-startupReadAt>=5*60_000) {
+        observedStartup=await autostart();
+        startupReadAt=now();
+      }
+      if (!matches(scope) || conflict) return undefined;
+      if (!account || !local) {
+        // Discover identity through the existing signed check-in without opening a
+        // permissive dispatch gap over durable opt-outs on client restart.
+        const initial=policy();
+        if (hasLocalPolicy()) { initial.remote_commands=false; initial.stills=false; }
+        return { privacy:initial, privacy_acks:[] };
+      }
+      await applyTray(scope);
+      reconcile();
+      publishTray();
+      return { privacy:policy(), privacy_acks:local.acks };
+    } catch { log('privacy_read_unavailable'); return undefined; }
+  }
+
+  async function accept(checkin, scope) {
+    const identity = checkin?.privacy_identity;
+    if (!matches(scope) || conflict || !identity) return;
+    if (identity.machine_id !== scope.machineId || typeof identity.account_uid !== 'string' ||
+        !UID.test(identity.account_uid) || account && account !== identity.account_uid) {
+      conflict=true; local=undefined; return;
+    }
+    if (!account || !local) {
+      account=identity.account_uid;
+      scopeToken=identityHash([scope.endpoint,account,scope.machineId]);
+      statePath=join(dir,scopeToken+'.json');
+      try { local=readState(statePath); } catch { log('privacy_state_unavailable'); return; }
+    }
+    publishTray();
+    const offered=requests(checkin,now());
+    const existing=new Map(local.acks.map(ack=>[ack.org_id,ack]));
+    const pending=offered.filter(request=>existing.get(request.org_id)?.request_id!==request.request_id);
+    const newest=pending.at(-1);
+    if (!newest) return;
+    const previous=local.last;
+    let outcome='superseded';
+    if (!previous || newest.requested_at>previous.requested_at ||
+      newest.requested_at===previous.requested_at && newest.request_id>previous.request_id) {
+      // Persist the incoming intent before touching HKCU. Retrying the same
+      // offered ID after a crash is safe and can finish the old transaction.
+      try {
+        if (!await apply(newest.patch,newest.request_id,scope)) return;
+        outcome='applied';
+      } catch { outcome='failed'; log('privacy_apply_failed'); }
+      if (!matches(scope) || conflict || account!==identity.account_uid) return;
+      delete local.intent;
+      local.last={request_id:newest.request_id,requested_at:newest.requested_at};
+    }
+    for (const request of pending) {
+      existing.delete(request.org_id);
+      existing.set(request.org_id,{org_id:request.org_id,request_id:request.request_id,
+        outcome:request===newest?outcome:'superseded'});
+    }
+    local.acks=[...existing.values()].slice(-MAX_STUDIOS);
+    try { persist(); publishTray(); } catch { local=undefined; log('privacy_state_unavailable'); }
+  }
+
+  function allowed(feature) {
+    if (platform !== 'win32') return true;
+    if (conflict || !local && hasLocalPolicy()) return false;
+    const queued=tray?.request(scopeToken);
+    const pending=queued?.request_id!==local?.trayRequest ? queued?.patch : undefined;
+    if ([local?.intent?.patch,pending].some(patch=>patch?.[feature]===false || patch?.paused_until>now())) return false;
+    const value=policy();
+    return value[feature] === true && !(value.paused_until && value.paused_until>now());
+  }
+  return { prepare,accept,allowed,stop };
+}
+
+/** Per-process tray files expire with the Windows user-owned resident process. */
+export function startPrivacyTray({ dir, env=process.env, platform=process.platform, launch=spawn }={}) {
+  if (platform !== 'win32' || !dir) return undefined;
+  mkdirSync(dir,{recursive:true,mode:0o700});
+  const state=join(dir,`tray-${process.pid}.json`);
+  const requestFile=join(dir,`tray-${process.pid}.request.json`);
+  const script=fileURLToPath(new URL('../scripts/tray.ps1',import.meta.url));
+  const powershell=win32.join(env.SystemRoot || 'C:\Windows','System32','WindowsPowerShell','v1.0','powershell.exe');
+  const child=launch(powershell,['-NoProfile','-WindowStyle','Hidden','-STA','-ExecutionPolicy','Bypass',
+    '-File',script,'-ParentPid',String(process.pid),'-StateFile',state,'-RequestFile',requestFile],{windowsHide:true,stdio:'ignore'});
+  child.on('error',()=>{});
+  child.unref();
+  let last;
+  let view;
+  let status='not_signed_in';
+  let studios=0;
+  const write=()=>{
+    if(!view) return;
+    const value={...view,status,studios};
+    const hash=JSON.stringify(value);
+    if(hash===last) return;
+    try { atomicWrite(state,value); last=hash; } catch { /* Presence stays available without a tray. */ }
+  };
+  const clear=()=>{
+    last=undefined;
+    view=undefined;
+    for(const path of [state,requestFile]) try { rmSync(path,{force:true}); } catch { /* Best effort during shutdown. */ }
+  };
+  return {
+    clear,
+    stop(){ clear(); try { child.kill(); } catch { /* The tray also watches the parent PID. */ } },
+    publish(value){ view=value; write(); },
+    status(state,count){ status=state; studios=Number.isSafeInteger(count)?count:0; write(); },
+    request(scope){
+      if(!scope) return undefined;
+      try {
+        if(statSync(requestFile).size>2048) return undefined;
+        const data=JSON.parse(readFileSync(requestFile,'utf8'));
+        if(data?.scope===scope) return data;
+      } catch { /* An absent or partial local command has no authority. */ }
+    },
+  };
 }
