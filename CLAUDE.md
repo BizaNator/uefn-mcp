@@ -54,14 +54,16 @@ Windows first-run: `irm https://uefnmcp.com/install.ps1 | iex` then one stdio
   hosted playtest in the same project (`src/editor-log-stream.js`). Pause stops collections.
   Set `UEFN_EDITOR_LOG_STREAM=0` to opt this PC out.
   Signed Windows presence can also send CPU, RAM and GPU utilization and GPU temperature with a
-  supported NVIDIA driver. Disk capacity (decimal GB) covers the app disk (the Windows system drive)
-  and the fullest local drive that holds a UEFN project (`localIslandFolders`, refreshed every 30 min);
-  Machines warns under 20 GB or 10% free. Pending updates (`fortnite_update`, `launcher_update`) come
-  from the Epic Games Launcher manifest files every 30 min. Health is sent at most every 5 min, sooner
-  only on a real change (15 points RAM/GPU, 10 degrees, a disk turning low, an update appearing);
-  CPU is the average since the previous report. Missing readings are omitted. No device names, drive
-  letters or paths are sent. The PC privacy pause stops health reporting. Set `UEFN_MACHINE_HEALTH=0`
-  to opt out. An omitted report expires after ten minutes from its latest accepted check-in.
+  supported NVIDIA driver. Disk capacity in decimal GB covers the installed Desktop executable or
+  standalone entrypoint and up to 16 distinct local volumes containing known UEFN projects.
+  The bounded discovery uses the configured and active project, the Windows Documents project
+  folder, and recent editor project-open records. A partial result is marked when discovery or
+  the number of volumes reaches a limit. Machines warns under 20 GB or 10% free.
+  The pending Fortnite and Epic Games Launcher signals require a positively identified local update.
+  Missing, unsupported, and unreadable update information is unknown. Health is sent every five
+  minutes or sooner on meaningful changes. CPU is averaged since the last report. The report contains
+  only optional anonymous numbers. The PC privacy pause stops the health probes and reporting.
+  Set `UEFN_MACHINE_HEALTH=0` to opt out. Observations expire ten minutes after the latest accepted report.
   The PC owner's privacy switches (owner, 11 Dec 2026: default on, with pause or
   disable, synced to the Portal): start at sign-in, remote open/close/sync, timed
   pictures, and a pause of up to 7 days. Preferences are stored by verified
