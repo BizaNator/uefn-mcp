@@ -52,7 +52,7 @@ class OwnerApprovedTargets(unittest.TestCase):
         for name, exe in self.EXPECTED.items():
             self.assertRegex(js, r"%s: '%s'" % (re.escape(name), re.escape(exe)))
         server = (ROOT/'src/server.js').read_text(encoding='utf-8')
-        self.assertIn("z.enum(['uefn', 'fortnite', 'obs', 'p4v', 'lore', 'vscode', 'epic_launcher', 'explorer'])", server)
+        self.assertIn("z.enum(WINDOW_CAPTURE_TARGETS)", server)
 
     def test_shell_windows_are_never_targets(self):
         self.assertTrue({'Progman', 'WorkerW', 'Shell_TrayWnd', 'Shell_SecondaryTrayWnd'} <= bridge.SHELL_WINDOW_CLASSES)
@@ -86,6 +86,95 @@ class Capture(unittest.TestCase):
         with patch.object(bridge, '_WIN', True), patch.object(bridge, 'desktop_problem', lambda: None, create=True):
             result = bridge._run_one({'cmd':'screenshot','monitor':'all'})
         self.assertFalse(result['ok']); self.assertIn('scoped_capture_required', result['error'])
+    def test_console_app_windows_are_exact_targets_and_never_supply_legacy_click_coordinates(self):
+        apps = [
+            ('xbox', 'XboxPcApp.exe', 'Microsoft.GamingApp_8wekyb3d8bbwe'),
+            ('xbox', 'XboxPcAppCE.exe', 'Microsoft.GamingApp_8wekyb3d8bbwe'),
+        ]
+        for target, image, package in apps:
+            with self.subTest(target=target, image=image):
+                self.w.update(executable=image, window_class='FixtureApp', cloaked=False)
+                self.w['package_family'] = package
+                out = bridge._do_window_screenshot({'target': target})
+                self.assertEqual(out['window'], self.w)
+                self.assertEqual(out['backend'], 'printwindow')
+                self.assertIs(out['capture_only'], True)
+                with self.assertRaisesRegex(ValueError, 'unknown shot id'):
+                    bridge._point({'shot': out['shot'], 'x': 0, 'y': 0})
+
+    def test_xbox_frame_host_requires_distinct_packaged_child_and_never_grants_input(self):
+        child = dict(hwnd='211', pid=43, process_started='456', executable='XboxPcApp.exe',
+                     package_family='Microsoft.GamingApp_8wekyb3d8bbwe')
+        self.w.update(executable='ApplicationFrameHost.exe', window_class='ApplicationFrameWindow',
+                      cloaked=False, hosted_app=child)
+        selector = {key: self.w[key] for key in ('hwnd', 'pid', 'process_started')}
+        out = bridge._do_window_screenshot({'target': 'xbox', 'window': selector})
+        self.assertEqual(out['window']['hosted_app'], child)
+        self.assertIs(out['capture_only'], True)
+        with self.assertRaisesRegex(ValueError, 'console_capture_only'):
+            bridge._do_window_input({'shot': out['shot'], 'window': selector})
+        with self.assertRaisesRegex(ValueError, 'console_capture_only'):
+            bridge._do_window_click({'shot': out['shot'], 'window': selector, 'x': 0, 'y': 0})
+        for wrong in [dict(child, package_family='Other.App'), dict(child, executable='Other.exe'),
+                      dict(child, pid=self.w['pid']), dict(child, hwnd=self.w['hwnd'])]:
+            self.w['hosted_app'] = wrong
+            with self.assertRaisesRegex(ValueError, 'window_target_mismatch'):
+                bridge._do_window_screenshot({'target': 'xbox', 'window': selector})
+        self.w['hosted_app'] = child
+
+        def replace(*args):
+            pixels = self.pixels(*args)
+            self.w['hosted_app'] = dict(child, process_started='789')
+            return pixels
+
+        with patch.object(bridge, '_capture_window_pixels', replace):
+            with self.assertRaisesRegex(ValueError, 'window_identity_changed'):
+                bridge._do_window_screenshot({'target': 'xbox', 'window': selector})
+
+    def test_unverified_console_installations_are_disabled_before_capture(self):
+        for target, image in [('ps_remote_play', 'RemotePlay.exe'), ('chiaki', 'chiaki.exe')]:
+            with self.subTest(target=target):
+                self.w.update(executable=image, window_class='FixtureApp', cloaked=False)
+                with self.assertRaisesRegex(ValueError, 'console_capture_target_unverified'):
+                    bridge._do_window_screenshot({'target': target})
+                self.assertIsNone(bridge._capture_target(self.w))
+        self.assertEqual(self.calls, [])
+
+    def test_console_capture_denies_wrong_app_package_hidden_shell_and_stale_selector(self):
+        base = dict(self.w, executable='XboxPcApp.exe', window_class='FixtureApp', cloaked=False,
+                    package_family='Microsoft.GamingApp_8wekyb3d8bbwe')
+        selector = {'hwnd': '101', 'pid': 42, 'process_started': '123'}
+        cases = [
+            ({'executable': 'msedge.exe'}, 'window_target_mismatch'),
+            ({'executable': 'ApplicationFrameHost.exe'}, 'window_target_mismatch'),
+            ({'package_family': 'Fixture.Unrelated'}, 'window_target_mismatch'),
+            ({'cloaked': True}, 'window_target_mismatch'),
+            ({'window_class': 'ApplicationFrameWindow'}, 'window_target_mismatch'),
+            ({'owner_chain': ['500']}, 'window_target_mismatch'),
+            ({'process_started': '456'}, 'window_identity_changed'),
+        ]
+        for fields, error in cases:
+            with self.subTest(fields=fields):
+                self.w = dict(base, **fields)
+                with self.assertRaisesRegex(ValueError, error):
+                    bridge._do_window_screenshot({'target': 'xbox', 'window': selector})
+        with self.assertRaisesRegex(ValueError, 'window_capture_requires_full_identity'):
+            bridge._do_window_screenshot({'target': 'xbox', 'window': {'hwnd': '101'}})
+        self.assertEqual(self.calls, [])
+
+    def test_console_capture_discards_pixels_when_target_is_replaced(self):
+        self.w.update(executable='XboxPcApp.exe', window_class='FixtureApp', cloaked=False,
+                      package_family='Microsoft.GamingApp_8wekyb3d8bbwe')
+
+        def replaced(*args):
+            pixels = self.pixels(*args)
+            self.w['process_started'] = '999'
+            return pixels
+
+        with patch.object(bridge, '_capture_window_pixels', replaced):
+            with self.assertRaisesRegex(ValueError, 'window_identity_changed'):
+                bridge._do_window_screenshot({'target': 'xbox'})
+
     def test_exact_default_is_bounded_and_has_pixels_digest_and_identity(self):
         with patch.object(bridge, '_WIN', True), patch.object(bridge, 'desktop_problem', lambda: None, create=True): out=self.run_capture()
         self.assertTrue(out['ok'], out)

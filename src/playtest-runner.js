@@ -8,6 +8,7 @@ import { z } from 'zod';
 import { currentCaller } from './request-context.js';
 import { callBridge } from './cu-bridge-client.js';
 import { capturePlaytestFrame } from './playtest-capture.js';
+import { CLIENT_VERSION } from './client-version.js';
 import { readLocalReference } from './playtest-reference.js';
 import { MAX_IMAGE_BYTES } from './window-capture.js';
 import { PlaytestHostedClient, redactEvidence } from './playtest-hosted.js';
@@ -18,6 +19,7 @@ import { builtInScenario } from './playtest-scenarios.js';
 import { startLogCollection, collectPlaytestEvidence } from './playtest-evidence.js';
 import { PLAYTEST_LOG_SOURCES } from './config.js';
 import { assertBoundCapture, assertRunProject, projectCaptureWindow, refusal } from './editor-instance-binding.js';
+import { PLATFORMS, assertConsoleReady, assertPcScenario, assertConsoleFrame, resolveControllerAction, consoleJudgeContext } from './playtest-console.js';
 import { normalizeGuid } from './project-identity.js';
 
 const runs = new Map();
@@ -206,7 +208,7 @@ const pinMatches = (pin, window) => !!window && ['hwnd', 'pid', 'process_started
 const safeId = id => { if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(id)) throw new Error('invalid_run_id'); return id; };
 const jsonBytes = value => Buffer.byteLength(JSON.stringify(value));
 const errorText = error => String(redactEvidence(error?.message || error)).slice(0, 1000);
-const snapshot = r => redactEvidence({ ...(r.checksUnsupported ? { checks_unsupported: r.checksUnsupported } : {}), ...(r.identity ? { project_scope: r.identity } : {}), ...(r.evidenceBudgetInitial ? { evidence_budget: { initial: r.evidenceBudgetInitial, reserved: r.evidenceReserve, hosted_uploads: r.hostedUploads || 0, frames_skipped: r.framesSkippedForBudget || 0, ...(r.evidenceBudgetExhausted ? { exhausted: r.evidenceBudgetExhausted, ...(r.evidenceBudgetLimit ? { limit: r.evidenceBudgetLimit } : {}) } : {}) } } : {}), ...(r.timeline?.length ? { timeline: r.timeline.slice(-200), ...(r.omittedTimeline ? { omitted_timeline_events: r.omittedTimeline } : {}), ...(r.timelineSummary ? { timeline_summary: r.timelineSummary } : {}) } : {}), ...(r.benchmark || r.fallback ? { ...(r.benchmark ? { benchmark: true } : {}), step_timings: r.stepTimings } : {}), ...(r.fallback ? { judge_switches: r.judgeSwitches, judge: r.judge?.kind } : {}), run_id: r.run_id, client_id: r.client_id, state: r.state, outcome: r.outcome, scenario_state: r.scenarioState, steps: r.steps, inputs: r.inputs, started_at: r.started_at, ended_at: r.ended_at, reason: r.reason, revision: r.revision, evidence: r.evidence, evidence_manifest: r.evidenceManifest, evidence_warnings: r.evidenceWarnings, omitted_hosted_events: r.omittedEvents, timings: r.timings, report: r.report, sync_error: r.syncError, dashboard_url: r.dashboard_url });
+const snapshot = r => redactEvidence({ ...(r.console ? { platform: r.console.platform, console_route: r.console.route } : {}), ...(r.checksUnsupported ? { checks_unsupported: r.checksUnsupported } : {}), ...(r.identity ? { project_scope: r.identity } : {}), ...(r.evidenceBudgetInitial ? { evidence_budget: { initial: r.evidenceBudgetInitial, reserved: r.evidenceReserve, hosted_uploads: r.hostedUploads || 0, frames_skipped: r.framesSkippedForBudget || 0, ...(r.evidenceBudgetExhausted ? { exhausted: r.evidenceBudgetExhausted, ...(r.evidenceBudgetLimit ? { limit: r.evidenceBudgetLimit } : {}) } : {}) } } : {}), ...(r.timeline?.length ? { timeline: r.timeline.slice(-200), ...(r.omittedTimeline ? { omitted_timeline_events: r.omittedTimeline } : {}), ...(r.timelineSummary ? { timeline_summary: r.timelineSummary } : {}) } : {}), ...(r.benchmark || r.fallback ? { ...(r.benchmark ? { benchmark: true } : {}), step_timings: r.stepTimings } : {}), ...(r.fallback ? { judge_switches: r.judgeSwitches, judge: r.judge?.kind } : {}), run_id: r.run_id, client_id: r.client_id, state: r.state, outcome: r.outcome, scenario_state: r.scenarioState, steps: r.steps, inputs: r.inputs, started_at: r.started_at, ended_at: r.ended_at, reason: r.reason, revision: r.revision, evidence: r.evidence, evidence_manifest: r.evidenceManifest, evidence_warnings: r.evidenceWarnings, omitted_hosted_events: r.omittedEvents, timings: r.timings, report: r.report, sync_error: r.syncError, dashboard_url: r.dashboard_url });
 
 const sha256 = z.string().regex(/^[a-f0-9]{64}$/);
 export const privateVersionReceiptSchema = z.strictObject({
@@ -561,6 +563,9 @@ async function saveFrame(r, frame, label) {
 }
 
 export async function reviewScene(args = {}, deps = {}) {
+  // Console windows go to a judge only through the playtest console preflight; refuse them here,
+  // as source or reference, before any judge probe, capture or upload.
+  for (const s of [args.source, args.reference_source]) if (typeof s === 'string' && s.startsWith('console:')) throw refusal('console_source_requires_playtest_preflight');
   const hosted = deps.hosted || new PlaytestHostedClient();
   const judge = playtestJudge(hosted, deps);
   const checks = args.checks ?? (args.reference_path !== undefined ? ['concept_match'] : ['layout']);
@@ -600,6 +605,20 @@ export async function runPlaytest(args, deps = {}) {
 
 async function startPlaytest(args, deps) {
   if (!args?.project_id) throw new Error('project_id_required');
+  // Console platforms (BMON-1313) are refused unless every console gate passes, before any
+  // judge probe, capture or hosted run record. pc keeps the existing behavior.
+  const platform = args.platform ?? 'pc';
+  if (!PLATFORMS.includes(platform)) throw refusal('invalid_playtest_platform');
+  let consoleRun = null;
+  {
+    const recipeP = typeof args.scenario === 'object' ? args.scenario : builtInScenario(args.scenario || 'observe', args);
+    const scenarioP = recipeP ? validateScenario(recipeP) : null;
+    if (platform === 'pc') assertPcScenario(scenarioP);
+    else {
+      if ((args.mode || 'observe') === 'control' && !scenarioP) throw new Error('control_requires_scenario');
+      consoleRun = await assertConsoleReady({ platform, source: args.source, scenario: scenarioP, mode: args.mode || 'observe' }, { ...deps, bridge: deps.bridge || callBridge });
+    }
+  }
   const versionReceipt = privateVersionReceipt(args);
   const mediaOnlyLocal = localMediaOnly(deps.env || process.env);
   // Judge selection is client configuration only (UEFN_PLAYTEST_JUDGE); no tool argument selects it.
@@ -632,7 +651,7 @@ async function startPlaytest(args, deps) {
   const mode = args.mode || 'observe';
   if (!['observe', 'control'].includes(mode)) throw new Error('invalid_playtest_mode');
   const source = args.source || 'fortnite';
-  if (mode === 'control' && !['fortnite', 'uefn'].includes(source)) throw new Error('stream_has_no_verified_input_mapping');
+  if (mode === 'control' && !consoleRun && !['fortnite', 'uefn'].includes(source)) throw new Error('stream_has_no_verified_input_mapping');
   const recipe = typeof args.scenario === 'object' ? args.scenario : builtInScenario(args.scenario || 'observe', args);
   const scenario = recipe ? validateScenario(recipe) : null;
   if (mode === 'control' && !scenario) throw new Error('control_requires_scenario');
@@ -652,7 +671,7 @@ async function startPlaytest(args, deps) {
   if (limits.max_steps > 500) throw new Error('hosted_limit_max_steps_500');
   if (scenario && jsonBytes(scenario) > 16000) throw new Error('scenario_definition_exceeds_16k');
   if (args.attachments !== undefined && (!Array.isArray(args.attachments) || args.attachments.length > 16 || args.attachments.some(a => !a || Object.keys(a).some(k => !['path', 'kind'].includes(k)) || typeof a.path !== 'string' || a.path.length > 4096 || (a.kind !== undefined && (typeof a.kind !== 'string' || a.kind.length > 64))))) throw new Error('invalid_playtest_attachments');
-  const metadata = redactEvidence({ ...args.metadata, scenario_definition: scenario, mode, source, judge: judgeKind, ...(fallbackConfig ? { judge_fallback: fallback ? { enabled: true, to: 'local', slow_ms: fallback.slow_ms } : { enabled: false, reason: fallbackOff } } : {}), ...(judgeKind === 'local' ? { media: 'retained_locally', screenshots: mediaOnlyLocal ? 'local' : 'run_evidence', judge_calibrated: false, judge_advisory: !benchmark, ...(benchmark ? { benchmark: true } : {}), checks_unsupported: Array.isArray(args.checks) ? args.checks.filter(c => typeof c === 'string') : [] } : {}), island_code: args.code, private_version_receipt: versionReceipt, hostname: hostname(), agent: args.agent || process.env.BRAINMON_AGENT_NAME || process.env.AGENT_NAME || null, client_version: '1.0.0' });
+  const metadata = redactEvidence({ ...args.metadata, scenario_definition: scenario, mode, source, platform, ...(consoleRun ? { console: { route: consoleRun.route, capture_target: consoleRun.target, capture_receipt: consoleRun.capture_receipt, control_receipt: consoleRun.control_receipt, action_map_review: consoleRun.map.review, input_vocabulary: 'controller' } } : {}), judge: judgeKind, ...(fallbackConfig ? { judge_fallback: fallback ? { enabled: true, to: 'local', slow_ms: fallback.slow_ms } : { enabled: false, reason: fallbackOff } } : {}), ...(judgeKind === 'local' ? { media: 'retained_locally', screenshots: mediaOnlyLocal ? 'local' : 'run_evidence', judge_calibrated: false, judge_advisory: !benchmark, ...(benchmark ? { benchmark: true } : {}), checks_unsupported: Array.isArray(args.checks) ? args.checks.filter(c => typeof c === 'string') : [] } : {}), island_code: args.code, private_version_receipt: versionReceipt, hostname: hostname(), agent: args.agent || process.env.BRAINMON_AGENT_NAME || process.env.AGENT_NAME || null, client_version: CLIENT_VERSION });
   if (jsonBytes(metadata) > 24000) throw new Error('playtest_metadata_exceeds_24k');
   if ([...runs.values()].some(r => r.state === 'running' && r.mode === 'control' && mode === 'control')) throw new Error('local_input_runner_already_active');
   const bridge = deps.bridge || callBridge;
@@ -661,7 +680,7 @@ async function startPlaytest(args, deps) {
   if (pin && deps.editorBinding) throw new Error('window_pin_not_on_editor_relay');
   let ageLimits = { inputMaxAge: null, pressMaxAge: null, bridgeCap: null };
   let holdMax = LEGACY_BRIDGE_HOLD_MAX_MS, inputCancel = false, pttKey = null;
-  if (mode === 'control') {
+  if (mode === 'control' && !consoleRun) {
     const actions = new Set(Object.values(scenario.states).flatMap(state => state.rules.map(rule => rule.action?.type)));
     const gamepad = actions.has('gamepad');
     const health = await bridge(gamepad ? { cmd: 'ping', probe_gamepad: true } : { cmd: 'ping' });
@@ -727,7 +746,7 @@ async function startPlaytest(args, deps) {
   // The shared local clock (same identity as the recorder's take clock) and a paired start sample.
   const clock = await hostClockIdentity({ env: { ...process.env, ...(deps.env || {}) } })
     .catch(() => ({ host_id: null, monotonic: 'hrtime_ns', monotonic_zero_utc: new Date(Date.now() - Number(process.hrtime.bigint() / 1_000_000n)).toISOString(), clock_id: `hrtime_ns:unpersisted-${randomUUID()}` }));
-  const r = { run_id: id, client_id, scope, identity, hosted, judge, clock, clockSamples: [clockSample('run_start')], holdMax, inputCancel, pttKey, evidenceReserve: await evidenceReserve(args, scenario), mediaLocal: judge.kind === 'local', screenshotsHosted: !mediaOnlyLocal && Boolean(scope.project_id), benchmark, ...ageLimits, windowPin: pin, fallback, judgeSwitches: [], slowLatencies: [], stepTimings: [], owner: owner(), dir, state: 'running', mode, source, scenarioState: scenario?.initial, outcome: null, steps: 0, inputs: 0, revision: remote.revision ?? 0, started_at: new Date().toISOString(), evidence: [], timings: [], stop: false, dashboard_url: remote.dashboard_url || created.dashboard_url,
+  const r = { run_id: id, client_id, scope, identity, hosted, judge, clock, clockSamples: [clockSample('run_start')], holdMax, inputCancel, pttKey, evidenceReserve: await evidenceReserve(args, scenario), mediaLocal: judge.kind === 'local', screenshotsHosted: !mediaOnlyLocal && Boolean(scope.project_id), benchmark, ...ageLimits, windowPin: pin, fallback, judgeSwitches: [], slowLatencies: [], stepTimings: [], owner: owner(), dir, state: 'running', mode, source, console: consoleRun, scenarioState: scenario?.initial, outcome: null, steps: 0, inputs: 0, revision: remote.revision ?? 0, started_at: new Date().toISOString(), evidence: [], timings: [], stop: false, dashboard_url: remote.dashboard_url || created.dashboard_url,
     mutations: Promise.resolve(), logStart, events: [], eventBytes: 0, omittedEvents: 0, omittedFrames: 0, savedFrames: new WeakSet(), savedFrameCount: 0, evidenceBytes: 0, evidenceMetadataBytes: 0, evidenceWarnings: [] };
   if (deps.editorBinding && source === 'uefn' && mode === 'observe') r.rememberEditorFrame = deps.rememberEditorFrame;
   noteEvidenceBudget(r, created);   // returned beside the run by VISL-553/568 Workers
@@ -773,7 +792,16 @@ async function execute(r, args, scenario, limits, starts, deps) {
     // The switch is attempted between steps (never between judging and the press).
     if (r.pendingSwitch) await switchToLocalJudge(r, scenario, deps);
     const tick = Date.now(), captureMono0 = hostMonotonicMs();
-    const frame = await capture({ source: r.source, window: window || r.windowPin || projectCaptureWindow(deps.boundWindow) }); r.lastFrame = frame;
+    const frame = await capture({ source: r.source, window: window || r.windowPin || projectCaptureWindow(deps.boundWindow), ...(r.console ? { admission: r.console } : {}) });
+    if (r.stop) { r.outcome = 'STOPPED'; r.reason = 'local_stop'; break; }
+    if (deps.editorBinding) assertBoundCapture(frame, deps.editorBinding, r.source);
+    if (!captureFresh(frame.out)) throw new Error('stale_capture');
+    if (r.windowPin && !pinMatches(r.windowPin, frame.out.window)) throw new Error('window_pin_mismatch');
+    if (r.console) {
+      assertConsoleFrame(frame, r.console, window, r.hostedConsoleApp);
+      r.hostedConsoleApp = frame.out.window.hosted_app ?? null;
+    }
+    r.lastFrame = frame;
     {
       // Capture moment on the host monotonic clock: the call's midpoint, +/- half its duration.
       // normalized_utc is the bridge's own capture stamp when it has one.
@@ -781,10 +809,6 @@ async function execute(r, args, scenario, limits, starts, deps) {
       timelineEvent(r, 'frame_capture', { original_time: (captureMono0 + captureMono1) / 2, normalized_utc: Number.isFinite(stamp) ? new Date(stamp).toISOString() : new Date().toISOString(),
         step: r.steps + 1, tag: `frame:${r.source}`, uncertainty_ms: (captureMono1 - captureMono0) / 2, frame });
     }
-    if (deps.editorBinding) assertBoundCapture(frame, deps.editorBinding, r.source);
-    if (r.windowPin && !pinMatches(r.windowPin, frame.out.window)) throw new Error('window_pin_mismatch');
-    if (r.stop) { r.outcome = 'STOPPED'; r.reason = 'local_stop'; break; }
-    if (!captureFresh(frame.out)) throw new Error('stale_capture');
     if (frame.out.window) window = Object.fromEntries(['hwnd', 'pid', 'process_started'].map(k => [k, frame.out.window[k]]));
     unchanged = previousHash === frame.out.sha256 ? unchanged + 1 : 0; previousHash = frame.out.sha256;
     const state = scenario?.states[r.scenarioState];
@@ -796,7 +820,7 @@ async function execute(r, args, scenario, limits, starts, deps) {
     for (const rule of state?.rules || []) if (usesPoint(rule.action?.type)) box_gates[rule.action.box] = { presence: rule.action.presence };
     const judgeStarted = Date.now();
     let judged;
-    try { judged = await r.judge.review({ ...r.scope, request_id: `${r.run_id}-${r.steps}`, images: [{ id: 'frame', role: 'current', format: frame.mimeType === 'image/jpeg' ? 'jpeg' : 'png', data_base64: frame.image.toString('base64') }], questions, box_gates, checks: r.judge.kind === 'local' ? (Array.isArray(args.checks) ? args.checks : []) : (scenario ? [] : (args.checks || ['gameplay'])), target: args.target }); }
+    try { judged = await r.judge.review({ ...r.scope, request_id: `${r.run_id}-${r.steps}`, images: [{ id: 'frame', role: 'current', format: frame.mimeType === 'image/jpeg' ? 'jpeg' : 'png', data_base64: frame.image.toString('base64') }], questions, box_gates, ...(r.console ? { context: consoleJudgeContext(r.console) } : {}), checks: r.judge.kind === 'local' ? (Array.isArray(args.checks) ? args.checks : []) : (scenario ? [] : (args.checks || ['gameplay'])), target: args.target }); }
     catch (error) {
       if (r.benchmark) r.stepTimings.push({ step: r.steps + 1, phase: 'model', reason: String(error?.message || error).slice(0, 200), model_decision_ms: Date.now() - judgeStarted });
       throw error;
@@ -876,7 +900,13 @@ async function execute(r, args, scenario, limits, starts, deps) {
       if (repeated >= limits.no_progress_steps || unchanged >= limits.no_progress_steps) { r.outcome = 'CONTROLLER_REVIEW'; r.reason = 'no_progress'; break; }
       if (rule.action && r.mode !== 'control') { r.outcome = 'CONTROLLER_REVIEW'; r.reason = 'scenario_requires_control_mode'; break; }
       if (rule.action && r.mode === 'control') {
-        const action = { ...rule.action };
+        let action = { ...rule.action }, controller;
+        if (action.type === 'controller') {
+          // Console runs only: the typed choice resolves through the reviewed action map.
+          const resolved = resolveControllerAction(action, answers, state, r.console);
+          if (resolved.review) { r.outcome = 'CONTROLLER_REVIEW'; r.reason = resolved.review; break; }
+          action = resolved.dispatch; controller = resolved.controller;
+        }
         if (action.type === 'stop') {
           // A `stop` choice ends the run before any input; recorded, never dispatched.
           r.outcome = 'STOPPED'; r.reason = r.benchmark ? 'benchmark_stop' : 'scenario_stop';
@@ -915,7 +945,7 @@ async function execute(r, args, scenario, limits, starts, deps) {
               }
               inputCaptureStarted = Date.now();
               try {
-                inputFrame = await capture({ source: r.source, window: judgedWindow });
+                inputFrame = await capture({ source: r.source, window: judgedWindow, ...(r.console ? { admission: r.console } : {}) });
               } catch (error) {
                 if (canSendInput()) throw error;
               } finally {
@@ -924,6 +954,7 @@ async function execute(r, args, scenario, limits, starts, deps) {
               }
               if (canSendInput()) {
                 if (deps.editorBinding) assertBoundCapture(inputFrame, deps.editorBinding, r.source);
+                if (r.console) assertConsoleFrame(inputFrame, r.console, judgedWindow);
                 assertMatchingInputCapture(frame, inputFrame, judgedWindow, { pixels: judgedStale });
                 if (r.windowPin && !pinMatches(r.windowPin, inputFrame.out.window)) throw new Error('window_pin_mismatch');
               }
@@ -957,7 +988,7 @@ async function execute(r, args, scenario, limits, starts, deps) {
           const timing = r.benchmark ? { timings: { ...modelPhases, pre_press_ms: prePressMs, recapture_ms: recaptureMs, input_ms: inputMs, ...ages } } : {};
           if (r.benchmark) r.stepTimings.push({ step: r.steps, action: action.type === 'key' || action.type === 'hold' ? `${action.type}:${action.key}` : action.type, ...timing.timings });
           else if (r.fallback) r.stepTimings.push({ step: r.steps, action: action.type === 'key' || action.type === 'hold' ? `${action.type}:${action.key}` : action.type, ...ages });
-          r.inputs++; queueEvent(r, { type: 'input', step: r.steps, action, receipt, ...recapture, ...timing, frame_ages: ages });
+          r.inputs++; queueEvent(r, { type: 'input', step: r.steps, action, ...(controller ? { controller } : {}), receipt, ...recapture, ...timing, frame_ages: ages });
         } catch (error) {
           if (r.benchmark) {
             const now = Date.now();

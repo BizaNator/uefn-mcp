@@ -53,7 +53,7 @@ Every MCP tool, skill, and `client/` script is classified here. **CLIENT** stays
 | `moderation_gate` | CLIENT | Per-project ledger of Epic moderation rejections; PASS/BLOCK before uploads. The editor log is the gate: a LogVKEditorModeration result naming an asset blocks uploads from that machine until the asset's bytes change and `resolve` records it (no sanctions-page access needed; only the island owner can read that page). Other moderation lines block until ack_log. Owner page `sync` is optional; page freshness and one-sync-per-upload block only when the ledger opts in (`require_page_sync`, `require_sync_after_upload`) or UEFN_MODERATION_GATE=strict. `session_control` launch/push/refresh, `push_verse_changes` `verseOnly=false`, and Python / Epic calls that start a session, push changes, or upload refuse on BLOCK; while blocked, `cu_*` input into an open Upload to Private Version / Launch Memory Calculation dialog is refused (Esc passes). Claude hook `scripts/upload-gate-hook.mjs` (local plugin) covers Epic's MCP and other computer-use servers. `UEFN_MODERATION_GATE=0` disables. Actions check / sync / resolve / status / scan_logs / ack_log. Ledger: UEFN_MODERATION_LEDGER or the `.uefn-mcp/moderation-ledger-path.txt` pointer (team ledger), else the island ledger. Playbook: `get_skill('uefn-upload-moderation-gate')` |
 | `get_log_tail` | CLIENT | Raw tail of editor + Fortnite client + local dedicated-server logs. Flags stale files. Cloud DS logs do not land locally. |
 | `compile_project` | CLIENT | Native Verse Workflow Server `:1962` |
-| `compile_check` | CLIENT -> HOSTED | **VISL-484** real compiler verdict with no editor: hosted uefnmcp.com runs Epic verse-lsp in the cloud. `source`, `files[]`, or local `.verse` via `paths[]`. Front end only (no island build). Metered on the uefnmcp account. |
+| `compile_check` | CLIENT -> HOSTED | **VISL-484** real compiler verdict with no editor: hosted uefnmcp.com runs Epic verse-lsp in the cloud. `source` (optionally with `name`, or its aliases `filename` / `file`, so errors name that file instead of `snippet.verse`), `files[]`, or local `.verse` via `paths[]`. Front end only (no island build). Metered on the uefnmcp account. |
 | `push_verse_changes` | CLIENT | Hot-reload via `:1962`. Stays successful. `leaked_objects` (FORT-1196365) and `stale_components_possible` (FORT-1198903, Unconfirmed, Scene Graph component class) are advisories. When the changed files are not visible, the component note is on `guidance`. |
 | `run_editor_python` | CLIENT | In-editor `unreal` API via relay. Not Epic `execute_python`. Rejects programmatic `def run()` / `async def run()` scripts and `time.sleep`. A mutating snippet is one `ScopedEditorTransaction`. A Python trust dialog is returned as a user prompt. |
 | `route_python_script` | CLIENT | Read-only router: one tool, programmatic scripting (10 second `await sleep`), or Execute Python after `read_me`. Does not execute. Playbook: `get_skill('uefn-python-scripting')`. Epic announced Unreal Assistant and expanded Python APIs for UEFN (aliases unreal-assistant, v44-unreal-assistant). Verify available providers and APIs in the installed editor. Do not compare them to editor tools. No client tool change. Details: get_skill('uefn-python-scripting'). |
@@ -478,17 +478,18 @@ response's `_meta["com.uefnmcp/studio-unread"]`. Use
 
 ## Installation
 
-On a **Windows** box with **Node 18+**, Git and UEFN, run:
+On a **Windows** box with **Node 18+** and UEFN, run:
 
 ```powershell
 irm https://uefnmcp.com/install.ps1 | iex
 ```
 
-The installer clones the public repository over HTTPS. If you already have an
-authenticated GitHub CLI, it can use that for the initial clone. Updates fetch
-`origin/main` and fast-forward to it (`npm run update` / `install.ps1 -UpdateOnly`).
-Updates refuse non-target or detached branches, tracked changes, and local
-commits. A failed or refused update exits with the Git or safety diagnosis.
+The installer downloads the latest release from the [public repository](https://github.com/BizaNator/uefn-mcp/releases)
+and verifies its ZIP against the release's `SHA256SUMS` before installing.
+Use `-UseGit` to clone instead. Git is also the fallback when GitHub reports
+that no public release exists. Existing Git checkouts still update with
+`git fetch` and a fast-forward-only merge, refusing divergent or dirty
+checkouts. `-SkipFetch` uses the files already in the install directory.
 
 That script (this repo's [`install.ps1`](install.ps1), mirrored on the site) will:
 
@@ -551,18 +552,20 @@ With `-ProjectPath`, the installer merge-writes `<island>/.cursor/mcp.json` (sam
 
 Hosted `uefnmcp.com` workers auto-deploy from VerseIsland `main` (Workers Builds).
 The Windows client at `%LOCALAPPDATA%\uefn-mcp` does **not** — it stays on the
-SHA last pulled. Preferred (continue other work, then reconnect/reload MCP):
+release last installed or Git revision last pulled. To update, then reconnect/reload MCP:
 
 ```powershell
 iex "& { $(irm https://uefnmcp.com/install.ps1) } -UpdateOnly"
 ```
 
-Alternates: `npm run update` or
+From the installed directory, you can also run
 `powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1 -UpdateOnly`.
+For Git checkouts only, `npm run update` is another option.
 
-That `git fetch` + fast-forwards to `origin/main`, runs `npm install` only if
-the lockfile changed, and prints old/new SHA. It does **not** arm a project
-unless you also pass `-ProjectPath`.
+Release updates verify the new ZIP before applying it and preserve local
+settings, OAuth files, and installed dependencies. The installer runs npm if
+the dependency lockfile changes or dependencies are absent. It arms a project
+during an update only when you also pass `-ProjectPath`.
 
 Do **not** run `gh repo sync .` (invalid destination; needs `owner/repo`) and
 do not pass a filesystem path to `gh repo sync`. Prefer the site one-liner.

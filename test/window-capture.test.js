@@ -66,12 +66,46 @@ test('real MCP registration dispatches exact selector and refuses monitor captur
  const [ct,st]=InMemoryTransport.createLinkedPair();const client=new Client({name:'scoped-fixture',version:'0'},{capabilities:{}});
  await Promise.all([server.connect(st),client.connect(ct)]);
  try{seen=[];reply=()=>good();
-  const tools=(await client.listTools()).tools;assert.ok(tools.some(t=>t.name==='cu_screenshot'));
+  const tools=(await client.listTools()).tools;
+  const screenshot = tools.find(tool => tool.name === 'cu_screenshot');
+  assert.ok(screenshot);
+  assert.deepEqual(screenshot.inputSchema.properties.target.enum, [
+    'uefn', 'fortnite', 'obs', 'p4v', 'lore', 'vscode', 'epic_launcher', 'explorer',
+    'xbox',
+  ]);
   const out=await client.callTool({name:'cu_screenshot',arguments:{target:'uefn',window:{hwnd:'101',pid:42,process_started:'123'}}});
   assert.equal(out.isError,false);assert.equal(seen[0].cmd,'window_screenshot');assert.deepEqual(seen[0].window,{hwnd:'101',pid:42,process_started:'123'});
   seen=[];const byDialog=await client.callTool({name:'cu_screenshot',arguments:{window:{hwnd:101},format:'jpeg',max_edge:2000}});
   assert.equal(byDialog.isError,false,JSON.stringify(byDialog));assert.deepEqual(seen[0].window,{hwnd:'101'});assert.equal(seen[0].max_edge,1568);assert.equal(byDialog.content[1].mimeType,'image/jpeg');
   seen=[];const bad=await client.callTool({name:'cu_screenshot',arguments:{monitor:'all'}});assert.equal(bad.isError,true);assert.equal(seen.length,0);
+  for (const target of ['ps_remote_play', 'chiaki']) {
+    seen = [];
+    const disabled = await client.callTool({ name: 'cu_screenshot', arguments: { target } });
+    assert.equal(disabled.isError, true);
+    assert.equal(seen.length, 0);
+  }
+  const target = 'xbox';
+  for (const executable of ['XboxPcApp.exe', 'XboxPcAppCE.exe']) {
+    seen = [];
+    const consoleIdentity = { ...identity, executable, window_class: 'FixtureApp', cloaked: false,
+      package_family: 'Microsoft.GamingApp_8wekyb3d8bbwe' };
+    reply = () => ({ ...good(), target, window: consoleIdentity });
+    const olderBridge = await client.callTool({ name: 'cu_screenshot', arguments: { target } });
+    assert.equal(olderBridge.isError, true);
+    assert.equal(olderBridge.content.some(part => part.type === 'image'), false);
+    seen = [];
+    reply = () => ({ ...good(), target, window: consoleIdentity, capture_only: true });
+    const captured = await client.callTool({ name: 'cu_screenshot', arguments: { target } });
+    assert.equal(captured.isError, false, JSON.stringify(captured));
+    assert.deepEqual(seen, [{ cmd: 'window_screenshot', target, max_edge: 1280 }]);
+    const capture = JSON.parse(captured.content[0].text);
+    assert.equal(capture.window.executable, executable);
+    assert.equal(capture.capture_only, true);
+    reply = () => ({ ...good(), target, window: { ...consoleIdentity, cloaked: true }, capture_only: true });
+    const hidden = await client.callTool({ name: 'cu_screenshot', arguments: { target } });
+    assert.equal(hidden.isError, true);
+    assert.equal(hidden.content.some(part => part.type === 'image'), false);
+  }
  }finally{await client.close();await server.close();}
 });
 
@@ -179,4 +213,18 @@ test('the window title and its uniqueness pass through for a title-bound recorde
  m=await meta(good());assert.equal(m.title,null);assert.equal(m.title_unique,false);
  m=await meta({...good(),title:'x'.repeat(300),title_unique:true});assert.equal(m.title,null);assert.equal(m.title_unique,false);
  m=await meta({...good(),title:null,title_unique:true});assert.equal(m.title_unique,false);
+});
+
+test('Xbox frame host has a distinct packaged child and remains capture-only', async () => {
+ const hostedApp = {hwnd:'201',pid:49,process_started:'321',executable:'XboxPcApp.exe',package_family:'Microsoft.GamingApp_8wekyb3d8bbwe'};
+ const frame = {...identity, executable:'ApplicationFrameHost.exe',window_class:'ApplicationFrameWindow',cloaked:false,hosted_app:hostedApp};
+ reply=()=>({...good(), target:'xbox', capture_only:true,window:frame});
+ let result=await cu.cuScreenshot({target:'xbox'});
+ assert.equal(result.isError,false);
+ assert.deepEqual(JSON.parse(result.content[0].text).window.hosted_app,hostedApp);
+ for (const window of [{...frame,hosted_app:undefined},{...frame,hosted_app:{...hostedApp,pid:42}},{...frame,hosted_app:{...hostedApp,package_family:'Other.App'}},{...frame,executable:'AnotherHost.exe'}]) {
+  reply=()=>({...good(),target:'xbox',capture_only:true,window});
+  result=await cu.cuScreenshot({target:'xbox'});
+  assert.equal(result.isError,true);
+ }
 });

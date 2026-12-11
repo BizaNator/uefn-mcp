@@ -2,6 +2,8 @@ import { createHash } from 'node:crypto';
 import { readFile, stat } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import { captureWindow } from './window-capture.js';
+import { refusal } from './editor-instance-binding.js';
+import { listConsoleRoutes, consoleCaptureTarget, isConsoleAdmitted } from './playtest-console.js';
 
 export function imageDimensions(bytes) {
   if (bytes.length >= 24 && bytes.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex'))) return { width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20), mimeType: 'image/png' };
@@ -32,7 +34,8 @@ export function listPlaytestSources({ env = process.env } = {}) {
   return { sources: [
     { id: 'fortnite', type: 'window', input: true }, { id: 'uefn', type: 'window', input: true },
     ...Object.entries(configuredSources(env)).map(([id, s]) => ({ id, type: s.type, input: false, label: s.label || id })),
-  ], note: 'Streams are observation sources. Input requires a fresh verified Fortnite/UEFN window capture. No desktop capture fallback.' };
+    ...listConsoleRoutes(),
+  ], note: 'Streams are observation sources. Input requires a fresh verified Fortnite/UEFN window capture. No desktop capture fallback. console:* routes are gated until the BMON-1312 window route and BMON-1311 action map are proven.' };
 }
 
 function streamArgs(source) {
@@ -65,9 +68,22 @@ async function streamFrame(source, deps) {
   });
 }
 
-export async function capturePlaytestFrame({ source = 'fortnite', window, maxEdge = 1280 } = {}, deps = {}) {
+export async function capturePlaytestFrame({ source = 'fortnite', window, maxEdge = 1280, admission } = {}, deps = {}) {
   const env = deps.env || process.env;
   if (['fortnite', 'uefn'].includes(source)) return (deps.captureWindow || captureWindow)({ target: source, window, maxEdge, format: 'jpeg', quality: 80 });
+  // Console app windows are 1312 window_screenshot targets (bridge v7, uefn-mcp #257: xbox is
+  // capture-only; ps_remote_play and chiaki are reserved and refused by the bridge). The window
+  // capture contract validates the target; an older client or bridge refuses. Never fall back
+  // to a desktop or stream capture.
+  // Only a context admitted by the playtest console preflight (opt-in, route support, reviewed
+  // capture receipt) unlocks it; every other caller (review_scene, capture_playtest_frame, ...)
+  // is refused before any capture.
+  if (typeof source === 'string' && source.startsWith('console:')) {
+    if (!isConsoleAdmitted(admission, source)) throw refusal('console_source_requires_playtest_preflight');
+    const target = consoleCaptureTarget(source);
+    if (!target) throw new Error('unknown_console_source');
+    return (deps.captureWindow || captureWindow)({ target, window, maxEdge, format: 'jpeg', quality: 80 });
+  }
   const definition = configuredSources(env)[source];
   if (!definition) throw new Error('unknown_playtest_capture_source');
   let image, capturedAt = new Date().toISOString();

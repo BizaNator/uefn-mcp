@@ -8,6 +8,7 @@ import { registerPlaytestClientTools } from './playtest-tools.js';
 import { withEditorCapabilityLock, invalidateEditorCapabilities } from './editor-capabilities.js';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
+import { CLIENT_VERSION } from './client-version.js';
 import { getVerseErrors, getBuildStatus, getRuntimeErrors, getSessionDiagnostics } from './log-parser.js';
 import { parseEditorCrash } from './parse-editor-crash.js';
 import { getLogTail, PLAYTEST_LOG_SOURCES } from './get-log-tail.js';
@@ -62,6 +63,7 @@ import {
   cuScroll,
   cuDrag,
 } from './computer-use.js';
+import { WINDOW_CAPTURE_TARGETS } from './window-capture.js';
 import { sessionControl, ensureEditorKeybinds } from './session-control.js';
 import {
   buildListLevelActors,
@@ -283,7 +285,7 @@ function uiGuard(tool) {
 const server = new McpServer(
   {
     name: 'uefn-mcp',
-    version: '1.0.0',
+    version: CLIENT_VERSION,
   },
   {
     instructions: `
@@ -2336,10 +2338,10 @@ const cuWindowSelector = z.object({
 }).strict();
 server.tool(
   'cu_screenshot',
-  'CLIENT: capture only an exact UEFN or Fortnite window, or one owner-approved tool window (target obs / p4v / lore / vscode / epic_launcher / explorer; never the desktop or taskbar) (PrintWindow PW_RENDERFULLCONTENT, so GPU viewports render). Default target uefn picks the main editor window: an open dialog never makes it refuse; other windows of that process come back in `dialogs` (hwnd, rect, owned, title). For an owned popup, pass dialogs[].selector and use its fresh shot for a guarded cu_click. Reacquire the editor after a popup or Launcher transition. See client_status.computerUse.fallback for the installed Launcher fallback. No monitor, desktop, focus, restore or fallback; a black or flat capture refuses (window_capture_blank). Requires scoped bridge v3; old bridges refuse. Returns one bounded PNG (or format=jpeg) plus window identity, shot id, origin and scale. For a crop, supply roi in window-local physical pixels and the previous shot. max_edge (default 1280) is clamped so both sides stay within 280-1568 px where the aspect ratio allows (supported image range); small windows are scaled up. Pass the returned shot with image coordinates to existing input tools; this observation does not authorize input. Prefer Epic capture APIs where their current schema supports the task.',
+  'CLIENT: capture one allow-listed window using PrintWindow. Targets include UEFN, Fortnite, approved desktop tools (obs, p4v, lore, vscode, epic_launcher, explorer), and the native Xbox app (xbox). Default target uefn selects the main editor and lists its dialogs. Use dialogs[].selector and a fresh shot for a guarded popup click. After a popup or Launcher transition, reacquire the editor. See client_status.computerUse.fallback for the installed Launcher fallback. Xbox capture requires bridge v7 and an app-owned visible window. For an explicit Xbox selection supply hwnd, pid and process_started from a prior shot. Xbox shot IDs are capture-only. Capture leaves focus alone, refuses blank images, and excludes desktop and taskbar surfaces. Returns a bounded PNG or JPEG with window identity, shot ID, origin and scale. For a crop, supply a window-local ROI with its prior shot. Prefer Epic capture APIs where their installed schema supports the task.',
   {
-    target: z.enum(['uefn', 'fortnite', 'obs', 'p4v', 'lore', 'vscode', 'epic_launcher', 'explorer']).optional().describe('uefn (default) / fortnite, or an owner-approved tool window: obs, p4v, lore, vscode, epic_launcher, explorer (never the desktop or taskbar)'),
-    window: cuWindowSelector.optional().describe('Exact window selector. Copy dialogs[].selector for an owned popup.'),
+    target: z.enum(WINDOW_CAPTURE_TARGETS).optional(),
+    window: cuWindowSelector.optional().describe('Copy dialogs[].selector for a popup. For Xbox supply hwnd, pid, and process_started from a prior shot.'),
     roi: z.array(z.number().int().nonnegative()).length(4).optional().describe('Window-local [x,y,width,height], requires previous shot'),
     shot: z.string().max(81).optional(),
     // Retained schema names reject old inputs explicitly rather than silently dropping them.
@@ -2678,18 +2680,21 @@ server.tool(
 
 server.tool(
   'compile_check',
-  'CLIENT -> HOSTED: real Verse compiler verdict WITHOUT the editor (VISL-484). Sends source, files[{path,source}], or local .verse files via paths[] (relative to UEFN_PROJECT_PATH or absolute) to the hosted uefnmcp.com compile_check, which runs Epic verse-lsp against the current Fortnite digests in the cloud and answers in about 10 s with passed / numErrors / errors[{code,file,line,col,message}]. Use it on a machine with no UEFN (iPad, claude.ai, plain Claude Code), or before compile_project to catch errors cheaply. Front end only: no asset reflection, no device bindings, no island build and never a full build - compile_project does that. Metered on your uefnmcp account. First hosted call signs in via the system browser.',
+  'CLIENT -> HOSTED: real Verse compiler verdict WITHOUT the editor (VISL-484). Sends source with an optional name (filename/file aliases; errors then name that file), files[{path,source}], or local .verse files via paths[] (relative to UEFN_PROJECT_PATH or absolute) to the hosted uefnmcp.com compile_check, which runs Epic verse-lsp against the current Fortnite digests in the cloud and answers in about 10 s with passed / numErrors / errors[{code,file,line,col,message}]. Use it on a machine with no UEFN (iPad, claude.ai, plain Claude Code), or before compile_project to catch errors cheaply. Front end only: no asset reflection, no device bindings, no island build and never a full build - compile_project does that. Metered on your uefnmcp account. First hosted call signs in via the system browser.',
   {
-    source: z.string().optional().describe('One Verse file to check (sent as snippet.verse)'),
+    source: z.string().optional().describe('One Verse file to check. Pass name with it so history and errors[{file,line}] use that file. Without name the check is snippet.verse'),
+    name: z.string().optional().describe('File name for a one-file source check, e.g. door_device.verse. History and errors[{file,line}] use this name'),
+    filename: z.string().optional().describe('Alias for name'),
+    file: z.string().optional().describe('Alias for name'),
     files: z.array(z.object({ path: z.string(), source: z.string() })).optional().describe('Several files checked together as one package'),
     paths: z.array(z.string()).optional().describe('Local .verse files to read and send; relative to UEFN_PROJECT_PATH or absolute'),
     kind: z.enum([...COMPILE_CHECK_KINDS]).optional().describe('snippet | module | lesson | forge | mcp-generation (never a full build)'),
     timeout: z.number().optional().describe('Seconds the hosted compiler may take (30-120, default 90)'),
   },
-  async ({ source, files, paths, kind, timeout }) => {
+  async ({ source, name, filename, file, files, paths, kind, timeout }) => {
     try {
       const result = await runCompileCheck(
-        { source, files, paths, kind, timeout },
+        { source, name, filename, file, files, paths, kind, timeout },
         { projectRoot: projectRootFrom(process.env.UEFN_PROJECT_PATH) },
       );
       return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }], isError: !result.ok };
