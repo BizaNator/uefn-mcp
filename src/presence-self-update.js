@@ -140,7 +140,7 @@ export function preparePresenceUpdate(root, { env = process.env, platform = proc
   return null;
 }
 
-export function createPresenceSelfUpdate({ check, park, resume, restart, log = () => {},
+export function createPresenceSelfUpdate({ check, park, recheck = () => true, resume, restart, log = () => {},
   env = process.env, clock = Date.now, debounceMs = Number(env.UEFN_MCP_UPDATE_CHECK_MS) || DEFAULT_DEBOUNCE_MS }) {
   let busy = false;
   let nextCheck = 0;
@@ -158,6 +158,10 @@ export function createPresenceSelfUpdate({ check, park, resume, restart, log = (
       nextCheck = clock() + debounceMs;
       transaction = await check();
       if (!transaction) return { state: 'current' };
+      if (!await recheck()) {
+        await transaction.abort();
+        return { state: 'waiting_idle' };
+      }
       await transaction.apply();
       await restart(transaction);
       parked = false;

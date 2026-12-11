@@ -55,6 +55,7 @@ const root = fileURLToPath(new URL('..', import.meta.url));
 const selfUpdate = createPresenceSelfUpdate({
   check: () => preparePresenceUpdate(root),
   park: () => stop.parkForUpdate(),
+  recheck: () => stop.recheckUpdateIdle(),
   resume: () => stop.resumeAfterUpdate(),
   async restart(transaction) {
     const child = fork(fileURLToPath(import.meta.url), ['--presence-update-standby', transaction.exchange], {

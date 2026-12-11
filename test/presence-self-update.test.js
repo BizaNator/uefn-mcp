@@ -34,6 +34,21 @@ test('presence parks before updating, and rollback resumes the old resident afte
   assert.equal((await tick()).state, 'debounced');
 });
 
+test('editor activity appearing during prepare prevents all publication', async () => {
+  const history = [];
+  const tick = createPresenceSelfUpdate({
+    env: {}, park: async () => true, recheck: async () => false,
+    resume: () => history.push('resumed'),
+    check: async () => ({
+      apply: () => assert.fail('cannot publish while busy'),
+      abort: async () => history.push('discarded'),
+    }),
+    restart: () => assert.fail('cannot restart while busy'),
+  });
+  assert.equal((await tick()).state, 'waiting_idle');
+  assert.deepEqual(history, ['discarded', 'resumed']);
+});
+
 test('all explicit opt-outs avoid even entering the update check', async () => {
   for (const env of [
     { UEFN_MCP_AUTO_UPDATE: '0' }, { UEFN_MCP_AUTO_UPDATE: ' FALSE ' }, { UEFN_MCP_AUTO_UPDATE: 'off' },
