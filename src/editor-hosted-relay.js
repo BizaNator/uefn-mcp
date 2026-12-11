@@ -36,6 +36,7 @@ const summary = r => r ? {
   state: r.state, project_id: r.scope.project_id, org_id: r.scope.org_id, machine_id: r.machine_id,
   engine: r.engine, catalog_sha256: r.catalog_sha256, tools: r.catalog.length,
   completed: r.completed, active_call: r.activeCall || null, error: r.error, stop_requested: r.stop,
+  ...(r.authoredVerseStatus ? { authored_verse_sync: r.authoredVerseStatus } : {}),
   ...(r.coordinated ? { editor_dispatch_coordinated: true } : {}),
 } : { state: 'stopped' };
 
@@ -107,6 +108,7 @@ export async function startEditorRelay(args = {}, deps = {}) {
         binding: { ...scope, machine_id, session_nonce, projectPath: localProjectPath },
         hosted,
         cacheDir: join(env.LOCALAPPDATA || homedir(), 'uefn-mcp', 'authored-verse-sync'),
+        onStatus: value => { r.authoredVerseStatus = value; },
         verify: () => withEditorCapabilityLock(client.url, () => lockDispatchRuntime(r, deps, async () => {
           if (active !== r || r.stop || r.state !== 'running') return false;
           await assertFreshEditor(client, identity);

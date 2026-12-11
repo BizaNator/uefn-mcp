@@ -2,7 +2,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import * as fs from 'node:fs/promises';
 import { join } from 'node:path';
-import { isAuthoredVersePath, scanAuthoredVerse } from './authored-verse-files.js';
+import { isAuthoredVersePath, LEGACY_VERSE_FILE_BYTES, MAX_VERSE_FILE_BYTES, scanAuthoredVerse } from './authored-verse-files.js';
 
 const MANIFEST = 'studio_project_verse_manifest';
 const SYNC = 'studio_project_verse_sync';
@@ -66,7 +66,9 @@ function readManifest(result) {
     if (!isAuthoredVersePath(file?.path) || !fileHash(file?.sha256) || contents.has(file.path)) return null;
     contents.set(file.path, file.sha256);
   }
-  return { revision: result.revision, contents };
+  const maxBytes = result.max_file_bytes ?? LEGACY_VERSE_FILE_BYTES;
+  if (!Number.isSafeInteger(maxBytes) || maxBytes < 1) return null;
+  return { revision: result.revision, contents, maxFileBytes: Math.min(MAX_VERSE_FILE_BYTES, maxBytes) };
 }
 
 function reconcile(state, contents) {
@@ -111,7 +113,7 @@ function selectBatch(state, contents, scan) {
 }
 
 /** One sync lane per live relay registration. Queue only this checkout's verified changes. */
-export function createAuthoredVerseSync({ binding, hosted, verify, cacheDir, now = Date.now, scan = scanAuthoredVerse }) {
+export function createAuthoredVerseSync({ binding, hosted, verify, cacheDir, now = Date.now, scan = scanAuthoredVerse, onStatus = () => {} }) {
   const { projectPath, org_id, project_id, machine_id, session_nonce } = binding;
   const scope = { org_id, project_id, machine_id, session_nonce };
   const namespace = String(hosted.url || '');
@@ -122,10 +124,12 @@ export function createAuthoredVerseSync({ binding, hosted, verify, cacheDir, now
   let retryAt = 0;
   let established = false;
   let unavailable = false;
+  let maxFileBytes = LEGACY_VERSE_FILE_BYTES;
   async function manifest() {
     const result = await hosted.call(MANIFEST, scope);
     const parsed = readManifest(result);
-    if (!parsed) unavailable = true;
+    if (parsed) maxFileBytes = parsed.maxFileBytes;
+    else { unavailable = true; onStatus({ state: 'unavailable' }); }
     return parsed;
   }
 
@@ -138,14 +142,17 @@ export function createAuthoredVerseSync({ binding, hosted, verify, cacheDir, now
       let remote = established ? null : await manifest();
       if (!established && !remote) return;
       established = true;
-      const local = await scan(projectPath);
+      const scanLimit = maxFileBytes;
+      const local = await scan(projectPath, { maxFileBytes: scanLimit });
       if (!local) return;
-      const signature = digest([local.complete, [...local.observed].sort(), [...local.skippedPaths].sort(),
+      onStatus({ state: 'ready', eligible_files: local.files.size, oversized_files: local.oversizedFiles,
+        skipped_files: local.observed.size - local.files.size, complete: local.complete, max_file_bytes: scanLimit });
+      const signature = digest([scanLimit, local.complete, [...local.observed].sort(), [...local.skippedPaths].sort(),
         [...local.files.values()].map(file => [file.path, file.sha256]).sort()]);
       if (signature === idleSignature) return;
       if (String(hosted.url || '') !== namespace || !await verify()) return;
       remote ??= await manifest();
-      if (!remote) return;
+      if (!remote || scanLimit !== remote.maxFileBytes) return;
       const state = await loadState(file);
       reconcile(state, remote.contents);
       const { upserts, deletes, remainder } = selectBatch(state, remote.contents, local);
@@ -171,7 +178,10 @@ export function createAuthoredVerseSync({ binding, hosted, verify, cacheDir, now
     } catch (error) {
       const issue = error?.hosted;
       if (issue?.code === 'forbidden' || (!established && (issue?.code === 'not_found'
-          || /(?:tool .*not found|unknown tool)/i.test(String(error?.message || ''))))) unavailable = true;
+          || /(?:tool .*not found|unknown tool)/i.test(String(error?.message || ''))))) {
+        unavailable = true;
+        onStatus({ state: 'unavailable' });
+      }
       else if (issue?.code !== 'conflict') retryAt = now() + RETRY_MS;
     } finally {
       busy = false;

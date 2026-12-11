@@ -10,7 +10,8 @@ const SKIP_DIRS = new Set(['saved', 'intermediate', 'binaries', 'deriveddatacach
   '__externalactors__', '__externalobjects__', 'node_modules']);
 const PRIVATE_NAME = /(?:^|[._-])(?:env|secrets?|tokens?|credentials?|password|privatekey)(?:[._-]|$)/i;
 const MACHINE_PATH = /(?:\b[A-Z]:[\\/]|\\\\[\w.-]+\\(?:[\w.$-]+)\\|\/(?:Users|home|mnt|private\/var)\/[^\s/"']+)/i;
-const MAX_FILE_BYTES = 24 * 1024;
+export const LEGACY_VERSE_FILE_BYTES = 24 * 1024;
+export const MAX_VERSE_FILE_BYTES = 64 * 1024;
 const MAX_SCAN_BYTES = 32 * 1024 * 1024;
 const MAX_FILES = 1_000;
 const MAX_DIRECTORIES = 4_000;
@@ -34,10 +35,11 @@ async function directDirectory(path) {
   return st.isDirectory() && !st.isSymbolicLink() && samePath(await fs.realpath(path), path);
 }
 
-async function fileContents(path) {
+async function fileContents(path, maxFileBytes) {
   const stat = await fs.lstat(path);
   if (stat.isSymbolicLink() || !stat.isFile() || stat.nlink !== 1
-      || stat.size > MAX_FILE_BYTES || !samePath(await fs.realpath(path), path)) return null;
+      || !samePath(await fs.realpath(path), path)) return null;
+  if (stat.size > maxFileBytes) return { oversized: true };
   const handle = await fs.open(path, constants.O_RDONLY | (constants.O_NOFOLLOW || 0));
   try {
     const current = await handle.stat();
@@ -64,7 +66,7 @@ async function fileContents(path) {
 }
 
 /** Scan only physical Content roots belonging to an exact live UEFN project descriptor. */
-export async function scanAuthoredVerse(provenPath) {
+export async function scanAuthoredVerse(provenPath, { maxFileBytes = LEGACY_VERSE_FILE_BYTES } = {}) {
   if (typeof provenPath !== 'string' || !isAbsolute(provenPath)) return null;
   const candidate = resolve(provenPath);
   const root = /\.uefnproject$/i.test(candidate) ? dirname(candidate) : candidate;
@@ -79,6 +81,7 @@ export async function scanAuthoredVerse(provenPath) {
   const observed = new Set();
   let directories = 0;
   let totalBytes = 0;
+  let oversizedFiles = 0;
   let complete = true;
   let bounded = false;
   const identities = new Set();
@@ -130,8 +133,9 @@ export async function scanAuthoredVerse(provenPath) {
           return;
         }
         observed.add(path);
-        const source = await fileContents(absolute).catch(() => null);
+        const source = await fileContents(absolute, Math.min(maxFileBytes, MAX_VERSE_FILE_BYTES)).catch(() => null);
         if (!source) continue;
+        if (source.oversized) { oversizedFiles++; complete = false; continue; }
         totalBytes += source.bytes;
         if (source.text.trim()) files.set(path, { path, text: source.text, sha256: source.sha256 });
         else observed.delete(path); // A readable, empty file has no source to index.
@@ -153,5 +157,5 @@ export async function scanAuthoredVerse(provenPath) {
   if (!current?.isFile() || current.dev !== project.dev || current.ino !== project.ino
       || current.ctimeMs !== project.ctimeMs || current.mtimeMs !== project.mtimeMs
       || !samePath(await fs.realpath(descriptor).catch(() => ''), descriptor)) return null;
-  return { root, files, observed, complete, skippedPaths };
+  return { root, files, observed, complete, skippedPaths, oversizedFiles };
 }

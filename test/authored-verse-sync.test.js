@@ -49,7 +49,7 @@ test('scan only authored Content roots and never follow foreign, generated, raw,
   assert.equal(await scanAuthoredVerse(foreign), null);
 });
 
-function hosting() {
+function hosting(maxFileBytes) {
   let version = 0;
   const files = new Map();
   const calls = [];
@@ -62,7 +62,7 @@ function hosting() {
       assert.equal(input.project_id, 'project-current');
       assert.equal(input.machine_id, 'machine-fixture');
       if (tool === 'studio_project_verse_manifest') {
-        return { schema_version: 1, revision: version,
+        return { schema_version: 1, revision: version, max_file_bytes:maxFileBytes,
           files: [...files].map(([path, sha256]) => ({ path, sha256 })) };
       }
       assert.equal(tool, 'studio_project_verse_sync');
@@ -110,6 +110,29 @@ test('edits and renames are bounded digest deltas with no idle hosted requests',
   assert.equal(records.length, 1);
   const cached = await fs.readFile(join(cacheDir, records[0]), 'utf8');
   assert.ok(!cached.includes('first :=') && !cached.includes(root));
+});
+
+test('negotiated whole-file upload keeps the large file tail and defers removal on overflow', async t => {
+  const { root, put, cacheDir } = await fixture(t);
+  const { hosted, calls, files } = hosting(64*1024);
+  const status = [];
+  const tick = createAuthoredVerseSync({ binding:binding(root), hosted, cacheDir, verify:() => true,
+    onStatus: value => { status.push(value); } });
+  const largeBody = '# é'.repeat(11_000) + '\nlarge_tail := 501';
+  assert.ok(Buffer.byteLength(largeBody) > 24*1024);
+  await put('Content/Large.verse', largeBody);
+  await tick();
+  assert.equal(calls.at(-1).input.upserts[0].text, largeBody);
+  assert.equal(files.get('content/large.verse'),hash(largeBody));
+  assert.equal(status.at(-1).max_file_bytes,64*1024);
+  assert.equal(status.at(-1).oversized_files,0);
+  await fs.rm(join(root,'Content/Large.verse'));
+  await put('Content/AfterRename.verse',largeBody+'# foo'.repeat(30_000));
+  await tick();
+  assert.equal(files.get('content/large.verse'),hash(largeBody));
+  assert.equal(calls.filter(c=>c.tool==='studio_project_verse_sync').length,1);
+  assert.equal(status.at(-1).oversized_files,1);
+  assert.equal(status.at(-1).complete,false);
 });
 
 test('a lost write acknowledgment across reconnect is reconciled before final removal', async t => {
@@ -211,6 +234,7 @@ test('the normal presence supervisor only sends authorship for its connected, pr
   for (let attempt=0;attempt<40 && !files.size;attempt++) await new Promise(resolve=>setTimeout(resolve,15));
   assert.equal(files.get('content/main.verse'),hash('main := 12'));
   assert.equal(calls.at(-1).input.session_nonce,registration.session_nonce);
+  assert.equal((await superviseEditorRelay({env})).authored_verse_sync.eligible_files,1);
   assert.ok(!JSON.stringify(calls).includes(root));
   await superviseEditorRelay({env:{...env,UEFN_HOSTED_PROJECT_ID:'other-project'}});
   assert.equal(calls.filter(c=>c.tool==='studio_project_verse_sync').length,1);
