@@ -15,7 +15,12 @@ What it does:
   the app's commands (`src-tauri/capabilities/default.json` lists the settings window only).
 - Updates itself from `https://uefnmcp.com/download/desktop/latest.json`. The update is verified
   against the public key baked in at build time (`UEFNMCP_UPDATER_PUBKEY`). A build without the key
-  has no updater and hides the update row. Manual and automatic installation both wait for the owned presence process to confirm that UEFN is closed and its work has drained.
+  has no updater and hides the update row. Updates are hands off (owner, 11 Dec 2026). When UEFN is open or the client is busy, the app shows a
+  60 second notice with "Wait 15 minutes" (up to four times) and "Update now", and writes
+  `%LOCALAPPDATA%\uefn-mcp\update-notice.json`, which agents read as `client_status.pendingRestart`.
+  Then the client saves every unsaved package, closes UEFN the normal way, the app installs, restarts
+  and reopens the project. Unsaved work is never dropped: if UEFN still asks to save, the close fails
+  and the update tries again in 15 minutes.
 
 The app reuses the native client sign-in for this Windows profile. If the app says “Not signed in
 yet,” use your usual native MCP client's first hosted call to sign in in the system browser.
@@ -52,13 +57,14 @@ The installer lands in `desktop/src-tauri/target/release/bundle/nsis/`. It insta
 needs no administrator prompt. It is not Microsoft-signed, so Windows SmartScreen shows "unknown
 publisher" once on install.
 
-CI (`.github/workflows/desktop.yml`) builds an unsigned installer on every pull request that touches
-the app. A `desktop-v<version>` tag builds the signed installer and `latest.json`; it needs the
-approved `desktop-release` environment with `TAURI_SIGNING_PRIVATE_KEY`, an optional
-`TAURI_SIGNING_PRIVATE_KEY_PASSWORD`, and the `UEFNMCP_UPDATER_PUBKEY` variable.
-The tag must be protected and point to a commit on main. Pull requests and manual CI builds produce
-unsigned artifacts without signing credentials. Tauri verifies the update artifact against its
-baked-in key. Windows SmartScreen publisher trust remains separate.
+CI (`.github/workflows/desktop.yml`) signs every build (owner, 11 Dec 2026): pull requests, manual
+runs and `desktop-v<version>` tags all produce the signed installer and `latest.json` when the
+repository has the secrets `TAURI_SIGNING_PRIVATE_KEY` and (optional)
+`TAURI_SIGNING_PRIVATE_KEY_PASSWORD` and the variable `UEFNMCP_UPDATER_PUBKEY`. GitHub gives a pull
+request from a fork no secrets, so that one builds a plain installer with no updater. A tag must
+match the app version and point to a commit on main, fails without the key, and attaches the files to
+a GitHub release. Tauri verifies the update against its baked-in key. Windows SmartScreen publisher
+trust remains separate.
 
 ## Develop without Windows
 

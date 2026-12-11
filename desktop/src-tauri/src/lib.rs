@@ -27,6 +27,11 @@ use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindo
 pub const PORTAL: &str = "https://uefnmcp.com/portal";
 const UPDATE_EVERY: Duration = Duration::from_secs(6 * 60 * 60);
 const UPDATE_RETRY: Duration = Duration::from_secs(15 * 60);
+/// Update day is hands off: UEFN and its agent get this much notice, then UEFN saves and closes.
+const UPDATE_NOTICE_SECS: i64 = 60;
+/// The person at the PC can put the update off by 15 minutes, this many times in a row.
+const UPDATE_DELAYS: u8 = 4;
+const CLOSE_WAIT: Duration = Duration::from_secs(8 * 60);
 
 /// What the owner chose in the app itself (not synced; the privacy switches live with the client).
 #[derive(Clone, Serialize, Deserialize)]
@@ -51,6 +56,18 @@ pub struct Shared {
     pub quitting: bool,
     pub update_busy: bool,
     pub client_notice: Option<String>,
+    pub countdown: Option<Countdown>,
+    /// Delays already taken for the update that is waiting.
+    pub delays_used: u8,
+    pub delay_asked: bool,
+    pub now_asked: bool,
+}
+
+/// The notice before UEFN is saved and closed for an update.
+#[derive(Clone, Serialize)]
+pub struct Countdown {
+    pub deadline_ms: i64,
+    pub delays_left: u8,
 }
 
 #[derive(Clone, Default, Serialize)]
@@ -103,7 +120,16 @@ pub fn snapshot(app: &AppHandle) -> Value {
         "settings": shared.settings,
         "update": shared.update,
         "client_notice": shared.client_notice,
+        "countdown": shared.countdown,
     })
+}
+
+/// Put the update that is counting down off by 15 minutes.
+#[tauri::command]
+fn delay_update(app: AppHandle, window: WebviewWindow) -> Result<(), String> {
+    settings_window(&window)?;
+    app.state::<State>().lock().unwrap().delay_asked = true;
+    Ok(())
 }
 
 #[tauri::command]
@@ -163,6 +189,16 @@ fn open_chat(app: AppHandle, window: WebviewWindow) -> Result<(), String> {
 #[tauri::command]
 async fn check_update(app: AppHandle, window: WebviewWindow) -> Result<Value, String> {
     settings_window(&window)?;
+    {
+        // While the notice counts down, the same button means "update now".
+        let state = app.state::<State>();
+        let mut shared = state.lock().unwrap();
+        if shared.countdown.is_some() {
+            shared.now_asked = true;
+            drop(shared);
+            return Ok(snapshot(&app));
+        }
+    }
     run_update(&app, true).await;
     Ok(snapshot(&app))
 }
@@ -260,32 +296,105 @@ async fn run_update(app: &AppHandle, manual: bool) {
         !url.path().starts_with("/download/desktop/") || url.query().is_some() || url.fragment().is_some() {
         return set_update(app, "failed", version);
     }
-    if !state.lock().unwrap().client.idle_now() {
-        return set_update(app, "ready", version);
-    }
     let bytes = match update.download(|_, _| {}, || {}).await {
         Ok(bytes) => bytes,
         Err(_) => return set_update(app, "failed", version),
     };
-    {
-        let mut shared = state.lock().unwrap();
-        if shared.quitting || (!manual && !shared.settings.auto_update) {
-            drop(shared);
-            return set_update(app, "ready", version);
-        }
-        if !shared.client.stop_when_idle() {
-            drop(shared);
-            return set_update(app, "ready", version);
-        }
+    if !manual && !state.lock().unwrap().settings.auto_update {
+        return set_update(app, "ready", version);
+    }
+    let idle = state.lock().unwrap().client.stop_when_idle();
+    if !idle && !close_uefn_with_notice(app, &state, &version).await {
+        return;
     }
     set_update(app, "installing", version.clone());
     match update.install(bytes) {
         Ok(()) => app.restart(),
         Err(_) => {
             state.lock().unwrap().client.start();
+            reopen_soon(app);
             set_update(app, "failed", version);
         }
     }
+}
+
+/// UEFN is open or the client is busy. Tell the person and the agent, wait a minute (the person can
+/// put it off), have the client save and close UEFN, then stop the client. True when it stopped.
+async fn close_uefn_with_notice(app: &AppHandle, state: &State, version: &Option<String>) -> bool {
+    let give_up = |words: Option<&str>| {
+        {
+            let mut shared = state.lock().unwrap();
+            shared.countdown = None;
+            shared.client.update_step("clear");
+            if let Some(words) = words { shared.client_notice = Some(words.into()); }
+        }
+        set_update(app, "ready", version.clone());
+        false
+    };
+    {
+        let mut shared = state.lock().unwrap();
+        shared.delay_asked = false;
+        shared.now_asked = false;
+        shared.client_notice = None;
+        shared.countdown = Some(Countdown {
+            deadline_ms: client::now_ms() + UPDATE_NOTICE_SECS * 1000,
+            delays_left: UPDATE_DELAYS.saturating_sub(shared.delays_used),
+        });
+        shared.client.update_step(&format!("notice {UPDATE_NOTICE_SECS}"));
+    }
+    set_update(app, "closing", version.clone());
+    show_settings(app);
+    loop {
+        tokio_sleep(Duration::from_millis(500)).await;
+        let mut shared = state.lock().unwrap();
+        if shared.quitting { return false; }
+        let Some(countdown) = shared.countdown.clone() else { return false };
+        if shared.delay_asked && countdown.delays_left > 0 {
+            shared.delays_used += 1;
+            drop(shared);
+            return give_up(None);
+        }
+        if shared.now_asked || client::now_ms() >= countdown.deadline_ms { break; }
+    }
+    let _ = std::fs::remove_file(client::data_dir().join("desktop-update-close.json"));
+    if !state.lock().unwrap().client.update_step("close") {
+        return give_up(Some("The client did not answer, so UEFN stayed open. The update tries again in 15 minutes."));
+    }
+    let started = Instant::now();
+    loop {
+        tokio_sleep(Duration::from_secs(1)).await;
+        match client::close_report() {
+            Some((state, _)) if state == "closed" => break,
+            Some((state, note)) if state == "failed" => {
+                return give_up(Some(&format!("{note} The update tries again in 15 minutes.")));
+            }
+            _ if started.elapsed() > CLOSE_WAIT => {
+                return give_up(Some("UEFN took too long to close. The update tries again in 15 minutes."));
+            }
+            _ => {}
+        }
+    }
+    // The client finishes what it was reporting; give it a minute to go quiet.
+    for _ in 0..30 {
+        if state.lock().unwrap().client.stop_when_idle() {
+            let mut shared = state.lock().unwrap();
+            shared.countdown = None;
+            shared.delays_used = 0;
+            return true;
+        }
+        tokio_sleep(Duration::from_secs(2)).await;
+    }
+    give_up(Some("The client was still busy after UEFN closed. The update tries again in 15 minutes."))
+}
+
+/// Open the project an update closed, once the client is up again.
+fn reopen_soon(app: &AppHandle) {
+    if !client::reopen_wanted() { return; }
+    let app = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(10));
+        app.state::<State>().lock().unwrap().client.update_step("reopen");
+    });
 }
 
 pub async fn run_update_now(app: &AppHandle) {
@@ -331,7 +440,7 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(state)
         .invoke_handler(tauri::generate_handler![
-            get_state, set_privacy, set_auto_update, restart_client, open_portal, open_chat, check_update
+            get_state, set_privacy, set_auto_update, restart_client, open_portal, open_chat, check_update, delay_update
         ])
         .on_window_event(|window, event| {
             // Closing a window leaves the app in the tray; Quit is in the tray menu.
@@ -351,6 +460,7 @@ pub fn run() {
                 shared.client.configure(client::locate(&handle));
                 shared.client.start();
             }
+            reopen_soon(&handle);
             if !hidden {
                 show_settings(&handle);
             }

@@ -60,3 +60,42 @@ test('the desktop control pipe refuses incompatible or busy presence before any 
   assert.equal(await handleControl(stop, 'stop'), true);
   assert.equal(stops, 1);
 });
+
+test('the hands-off update saves and closes UEFN, never drops unsaved work, and reopens once', async () => {
+  const { mkdtempSync, readFileSync, existsSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const child = await import('../desktop/scripts/presence-child.mjs');
+  const env = { LOCALAPPDATA: mkdtempSync(join(tmpdir(), 'desk-update-')) };
+  const read = file => JSON.parse(readFileSync(file, 'utf8'));
+  const calls = [];
+  const deps = { env, uefnRunning: async () => true, openProjectFile: async () => 'C:\\Islands\\Demo\\Demo.uefnproject',
+    runEditorPython: async () => { calls.push('save'); return { result: { remaining: 0 } }; },
+    launchEditor: async opts => { calls.push(opts.action); return { ok: true }; } };
+
+  assert.equal(await child.handleUpdateControl('notice', '60', deps), true);
+  const { pendingRestartNotice } = await import('../src/client-status.js');
+  const notice = pendingRestartNotice({ env });
+  assert.equal(notice.pendingRestart.kind, 'desktop_update');
+  assert.ok(notice.pendingRestart.seconds_left > 50);
+  assert.deepEqual(pendingRestartNotice({ env, now: Date.now() + 10 * 60_000 }), {});
+
+  await child.saveAndClose(deps);
+  assert.deepEqual(calls, ['save', 'close']);
+  assert.equal(read(child.closeFile(env)).state, 'closed');
+  assert.equal(await child.reopenAfterUpdate(deps), true);
+  assert.equal(calls.at(-1), 'launch');
+  assert.equal(existsSync(child.reopenFile(env)), false);
+  assert.equal(await child.reopenAfterUpdate(deps), false);
+
+  // The editor connector is down and UEFN asks about unsaved work: the close fails and nothing reopens.
+  await child.saveAndClose({ ...deps, runEditorPython: async () => { throw new Error('no relay'); },
+    launchEditor: async () => ({ ok: false }) });
+  const failed = read(child.closeFile(env));
+  assert.equal(failed.state, 'failed');
+  assert.match(failed.note, /asking to save/);
+  assert.equal(existsSync(child.reopenFile(env)), false);
+
+  await child.handleUpdateControl('clear', '0', deps);
+  assert.deepEqual(pendingRestartNotice({ env }), {});
+});

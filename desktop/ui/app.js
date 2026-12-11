@@ -7,6 +7,7 @@ const updateWords = (update, version) => ({
   checking: 'Checking for updates',
   current: `Version ${version}. Up to date`,
   ready: `Version ${version}. Update ${update.version || ''} is ready`,
+  closing: `Update ${update.version || ''}: saving and closing UEFN`,
   installing: `Installing update ${update.version || ''}`,
   failed: `Version ${version}. The update check failed`,
 }[update.state] || `Version ${version}`);
@@ -38,8 +39,21 @@ function render(state) {
   $('check-update').hidden = state.update.state === 'off';
   $('check-update').disabled = ['checking', 'installing'].includes(state.update.state);
   $('check-update').textContent = state.update.state === 'ready' ? 'Install now' : 'Check for updates';
+  countdown = state.countdown;
+  drawCountdown();
   $('client-words').textContent = state.client_notice || clientWords(view.client, state.client_version);
 }
+
+let countdown = null;
+function drawCountdown() {
+  $('countdown').hidden = !countdown;
+  if (!countdown) return;
+  const left = Math.max(0, Math.ceil((countdown.deadline_ms - Date.now()) / 1000));
+  $('countdown-words').textContent = left ? `UEFNMCP updates in ${left} seconds` : 'UEFNMCP is updating now';
+  $('delay-update').hidden = !countdown.delays_left || !left;
+  $('update-now').hidden = !left;
+}
+setInterval(drawCountdown, 500);
 
 const call = (command, args) => invoke(command, args).then(state => { if (state) render(state); }).catch(() => invoke('get_state').then(render));
 
@@ -52,6 +66,8 @@ for (const button of document.querySelectorAll('[data-pause]')) {
 $('resume').addEventListener('click', () => call('set_privacy', { field: 'paused_until', value: null }));
 $('auto-update').addEventListener('change', event => call('set_auto_update', { on: event.target.checked }));
 $('check-update').addEventListener('click', () => call('check_update'));
+$('delay-update').addEventListener('click', () => call('delay_update'));
+$('update-now').addEventListener('click', () => call('check_update'));
 $('restart-client').addEventListener('click', () => call('restart_client'));
 for (const button of document.querySelectorAll('[data-open]')) {
   button.addEventListener('click', () => invoke(button.dataset.open === 'chat' ? 'open_chat' : 'open_portal', { place: button.dataset.open }));

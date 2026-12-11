@@ -32,6 +32,16 @@ pub fn data_dir() -> PathBuf {
         .join("uefn-mcp")
 }
 
+/// What the child's save-and-close of UEFN reached: running | closed | failed, and a note.
+pub fn close_report() -> Option<(String, String)> {
+    let value: Value = serde_json::from_slice(&std::fs::read(data_dir().join("desktop-update-close.json")).ok()?).ok()?;
+    Some((value.get("state")?.as_str()?.to_string(), value.get("note").and_then(Value::as_str).unwrap_or("").to_string()))
+}
+
+pub fn reopen_wanted() -> bool {
+    data_dir().join("desktop-update-reopen.json").exists()
+}
+
 pub fn atomic_write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let tmp = path.with_extension("tmp");
     std::fs::write(&tmp, bytes)?;
@@ -167,6 +177,11 @@ impl Supervisor {
     }
 
     pub fn has_child(&self) -> bool { self.child.is_some() }
+
+    /// notice <seconds> | clear | close | reopen: the hands-off update steps the child runs.
+    pub fn update_step(&mut self, operation: &str) -> bool {
+        self.has_child() && self.control(operation)
+    }
 
     /// Check whether an install is possible now without holding admission during the download.
     pub fn idle_now(&mut self) -> bool {
