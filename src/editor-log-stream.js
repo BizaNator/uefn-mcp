@@ -176,7 +176,7 @@ function sameFile(stat, cursor) {
 function projectOpened(raw) {
   // Only the engine's own log category can change the project marker. Log
   // messages from Verse or other categories can contain arbitrary text.
-  if (!/^(?:\[[^\]\r\n]+\]\[\s*\d+\])?LogValkyrie: Opening project '/.test(raw)) return '';
+  if (UE_LINE.exec(raw)?.[8] !== 'LogValkyrie' || !/^\[[^\]\r\n]+\]\[\s*\d+\]LogValkyrie: Opening project '/.test(raw)) return '';
   const opened = [...raw.matchAll(EDITOR_LOG_OPENING_PROJECT)].at(-1)?.[1];
   return normalizeProjectPath(opened);
 }

@@ -83,7 +83,8 @@ function tailFixture(t) {
 
 test('unknown and same-basename other Studio logs emit nothing, a proven file emits only lines after its project marker', t => {
   const f = tailFixture(t);
-  writeFileSync(f.path, WARN('before project') + OPEN(OTHER_PROJECT) + WARN('foreign warning'));
+  writeFileSync(f.path, WARN('before project') + OPEN(OTHER_PROJECT)
+    + `LogValkyrie: Opening project '${PROJECT}'\n` + WARN('foreign warning'));
   assert.equal(f.read(), null);
   appendFileSync(f.path, OPEN(PROJECT) + WARN('this project'));
   assert.deepEqual(f.read().lines.map(l => l.text), ['LogVerse: Warning: this project']);
