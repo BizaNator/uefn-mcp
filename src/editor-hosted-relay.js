@@ -309,15 +309,11 @@ export async function withTimedEditor(routing, matchesRegistration, identifyStil
   if (currentCaller() || !current() || r.owner !== owner() || r.engine !== 'uefn'
       || !r.runtime || !r.localProjectPath || !r.matchesRegistration
       || r.machine_id !== routing.machine_id || r.scope.org_id !== routing.org_id
-      || r.scope.project_id !== routing.project_id || !await matchesRegistration(r.matchesRegistration)) return null;
+      || r.scope.project_id !== routing.project_id) return null;
 
   const onDiskGuid = path => detectProjectIdentity({ env: { UEFN_PROJECT_PATH: path }, editor: null })?.uefn_project_id;
   const guid = onDiskGuid(r.localProjectPath);
   if (!guid) return null;
-  const resolved = await identifyStillProject({ org_id: routing.org_id, project_id: routing.project_id });
-  if (!current() || resolved?.found !== true || resolved.org_id !== routing.org_id
-      || resolved.project?.canonical_id !== routing.project_id || resolved.project.merged_into
-      || normalizeGuid(resolved.project.uefn_project_id) !== guid) return null;
   const verify = async () => {
     if (!current()) return false;
     await assertFreshEditor(r.client, r.identity);
@@ -326,6 +322,11 @@ export async function withTimedEditor(routing, matchesRegistration, identifyStil
     const comparable = value => process.platform === 'win32' ? normalize(value).toLowerCase() : normalize(value);
     return current() && path && comparable(path) === comparable(r.localProjectPath) && onDiskGuid(path) === guid;
   };
+  if (!await verify() || !await matchesRegistration(r.matchesRegistration)) return null;
+  const resolved = await identifyStillProject({ org_id: routing.org_id, project_id: routing.project_id });
+  if (!current() || resolved?.found !== true || resolved.org_id !== routing.org_id
+      || resolved.project?.canonical_id !== routing.project_id || resolved.project.merged_into
+      || normalizeGuid(resolved.project.uefn_project_id) !== guid) return null;
   return withEditorCapabilityLock(r.client.url, () => lockDispatchRuntime(r, r.runDeps, async () => {
     if (!await verify()) return null;
     const frame = await capture({ pid: r.client.instance.processId, process_started: r.runtime.fileTime });

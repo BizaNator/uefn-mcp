@@ -106,6 +106,11 @@ test('timed capture requires the enrolled canonical Studio, current project and 
       async () => ({ ...project, project: { ...project.project, uefn_project_id: guid, merged_into: 'retired' } }), capture), null);
     assert.equal(captures, 0);
     assert.equal(identifies, 0);
+    ticks = '639326664000010000';
+    await assert.rejects(withTimedEditor(scoped, matcher, identify, capture), /native_editor_identity_changed/);
+    assert.equal(identifies, 0);
+    assert.equal(captures, 0);
+    ticks = startTicks;
     assert.equal((await withTimedEditor(scoped, matcher, identify, capture)).current(), true);
     await assert.rejects(withTimedEditor(scoped, matcher, identify, async selector => {
       const frame = await capture(selector);
