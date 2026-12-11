@@ -23,7 +23,12 @@ CONTRACT_PATH = "desktop/src-tauri/tauri.conf.json"
 ARTIFACT_NAME = "uefnmcp-desktop-unsigned"
 API = f"https://api.github.com/repos/{REPOSITORY}/"
 BOOTSTRAP_PR = 310
-BOOTSTRAP_RECIPE_SHA256 = "b3a719ed10198c51c8ea045c562f52ed991959fccec7679484df6bc2adfa51f0"
+# #310 predates the default-branch Desktop workflow. Both reviewed recipes use
+# the same unsigned PR builder. Their protected-tag publishing jobs differ.
+BOOTSTRAP_RECIPE_HASHES = {
+    "b3a719ed10198c51c8ea045c562f52ed991959fccec7679484df6bc2adfa51f0",
+    "a66ccea1887893eddc46295f68d0fb50daca06114f3cbd57f547568d6b3f6117",
+}
 MAX_ARCHIVE = 512 * 1024 * 1024
 SHA = re.compile(r"[0-9a-f]{40}")
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
@@ -199,7 +204,7 @@ def prepare(args):
         require(candidate == trusted.read_bytes() == client.contents(WORKFLOW_PATH, base_sha),
                 "The PR build recipe differs from the trusted default-branch recipe.")
     else:
-        require(pr["number"] == BOOTSTRAP_PR and recipe_hash == BOOTSTRAP_RECIPE_SHA256,
+        require(pr["number"] == BOOTSTRAP_PR and recipe_hash in BOOTSTRAP_RECIPE_HASHES,
                 "The initial Desktop PR requires the reviewed unsigned workflow hash pinned in the signer.")
     config = json.loads(client.contents(CONTRACT_PATH, run["head_sha"]))
     require(config.get("productName") == "UEFNMCP" and config.get("identifier") == "com.uefnmcp.desktop",
