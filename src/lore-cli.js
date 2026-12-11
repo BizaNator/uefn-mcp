@@ -10,9 +10,10 @@ export function isLoreIsland(folder, exists = existsSync) {
 }
 
 function installedExecutable(island, candidate, resolveFile) {
-  if (!candidate || !win32.isAbsolute(candidate) || win32.basename(candidate).toLowerCase() !== 'lore.exe') return null;
+  if (!candidate || !/^[a-z]:[\\/]/i.test(candidate) || win32.basename(candidate).toLowerCase() !== 'lore.exe') return null;
   try {
     const file = resolveFile(candidate);
+    if (!/^[a-z]:[\\/]/i.test(file) || win32.basename(file).toLowerCase() !== 'lore.exe') return null;
     const relative = win32.relative(island, file);
     if (win32.isAbsolute(relative) || relative === '..' || relative.startsWith('..\\')) return file;
   } catch { /* The candidate isn't an installed file. */ }
@@ -46,26 +47,67 @@ export function loreExe(island, env = process.env, { resolve = resolveFile, read
   return null;
 }
 
-/** Sync uses a fixed argument list. Wait for exit before giving up the machine command. */
-export function runLore(args, { cwd, timeoutMs = 30_000, env = process.env } = {}, deps = {}) {
-  let island;
-  try { island = (deps.resolveIsland || realpathSync.native)(cwd); } catch { return Promise.resolve({ ok: false, error: 'Lore sync did not finish.' }); }
-  const exe = (deps.findExe || loreExe)(island, env);
-  if (!exe) return Promise.resolve({ ok: false, error: 'The installed Lore CLI was not found.' });
+const STATUS_BYTES = 256 * 1024;
+const STATUS_TIMEOUT_MS = 30_000;
+
+function runLoreProcess(exe, args, { cwd, timeoutMs, env, capture }, spawnProcess) {
   return new Promise(resolve => {
     let child;
-    try { child = (deps.spawn || spawn)(exe, args, { cwd: island, env, windowsHide: true, stdio: 'ignore' }); }
-    catch { resolve({ ok: false, error: 'Lore sync did not finish.' }); return; }
+    try {
+      child = spawnProcess(exe, args, { cwd, env, windowsHide: true, stdio: capture ? ['ignore', 'pipe', 'ignore'] : 'ignore' });
+    } catch { resolve({ ok: false }); return; }
     let timedOut = false;
-    const timer = setTimeout(() => {
-      timedOut = true;
+    let oversized = false;
+    const chunks = [];
+    let bytes = 0;
+    const stop = () => {
       try { child.kill(); } catch { /* Keep custody until the child closes. */ }
-    }, timeoutMs);
+    };
+    const timer = setTimeout(() => { timedOut = true; stop(); }, timeoutMs);
+    if (capture) child.stdout?.on('data', data => {
+      if (oversized) return;
+      const chunk = Buffer.isBuffer(data) ? data : Buffer.from(data);
+      bytes += chunk.byteLength;
+      if (bytes > STATUS_BYTES) { oversized = true; stop(); return; }
+      chunks.push(chunk);
+    });
     child.on('error', () => { /* Node emits close after the child terminates or fails to spawn. */ });
     child.once('close', code => {
       clearTimeout(timer);
-      resolve(timedOut ? { ok: false, error: 'Lore sync timed out.' }
-        : code === 0 ? { ok: true } : { ok: false, error: 'Lore sync did not finish.' });
+      if (timedOut || oversized || code !== 0) resolve({ ok: false, timedOut });
+      else resolve({ ok: true, ...(capture ? { output: Buffer.concat(chunks).toString('utf8') } : {}) });
     });
   });
+}
+
+function workingTree(output) {
+  try {
+    const report = JSON.parse(output);
+    if (!report || ![report.repo_id, report.branch, report.revision].every(value => typeof value === 'string' && value.length)
+        || !Array.isArray(report.changes) || ![report.ahead, report.behind].every(value => Number.isSafeInteger(value) && value >= 0)) return null;
+    return report;
+  } catch { return null; }
+}
+
+/** Read the installed CLI status before applying latest remote changes. */
+export async function runLore(args, { cwd, timeoutMs = 30_000, env = process.env, beforeSync } = {}, deps = {}) {
+  if (args.length !== 1 || args[0] !== 'sync') return { ok: false, error: 'Unsupported Lore command.' };
+  let island;
+  try { island = (deps.resolveIsland || realpathSync.native)(cwd); }
+  catch { return { ok: false, error: 'Lore sync did not finish.' }; }
+  const exe = (deps.findExe || loreExe)(island, env);
+  if (!exe) return { ok: false, error: 'The installed Lore CLI was not found.' };
+  const spawnProcess = deps.spawn || spawn;
+  const status = await runLoreProcess(exe, ['status', '--json'], { cwd: island, timeoutMs: STATUS_TIMEOUT_MS, env, capture: true }, spawnProcess);
+  const tree = status.ok ? workingTree(status.output) : null;
+  if (!tree) return { ok: false, error: 'Could not verify Lore workspace status, so nothing was synced.' };
+  if (tree.changes.length || (tree.ahead && tree.behind)) {
+    return { ok: false, error: 'Lore has local changes or diverged revisions. Nothing was synced.' };
+  }
+  if (beforeSync && !await beforeSync()) {
+    return { ok: false, error: 'UEFN is still open, so nothing was synced.' };
+  }
+  const result = await runLoreProcess(exe, ['sync'], { cwd: island, timeoutMs, env, capture: false }, spawnProcess);
+  return result.ok ? { ok: true }
+    : { ok: false, error: result.timedOut ? 'Lore sync timed out.' : 'Lore sync did not finish.' };
 }

@@ -215,18 +215,27 @@ test('sync and reopen closes the editor normally, syncs only the mapped island f
   const loreDeps = { ...deps, uefnRunning: async () => false, isLoreIsland: () => true,
     p4: async cmd => ({ ok: false, stderr: 'file(s) not in client view.' }),
     lore: async (args, opts) => { loreCalls.push([args, Boolean(opts.cwd)]); return { ok: true }; } };
-  const viaLore = await runMachineCommand({ command: 'sync', projectFile: file }, loreDeps);
+  const viaLore = await runMachineCommand({ command: 'sync', projectFile: file, projectId: 'registered-project' }, loreDeps);
   assert.deepEqual([viaLore.ok, viaLore.steps, loreCalls], [true, ['synced'], [[['sync'], true]]]);
-  const loreFail = await runMachineCommand({ command: 'sync', projectFile: file }, { ...loreDeps, lore: async () => ({ ok: false, stderr: '' }) });
+  const loreFail = await runMachineCommand({ command: 'sync', projectFile: file, projectId: 'registered-project' }, { ...loreDeps, lore: async () => ({ ok: false, stderr: '' }) });
   assert.deepEqual([loreFail.ok, loreFail.note], [false, 'Lore sync did not finish.']);
-  const unavailableMapping = await runMachineCommand({ command: 'sync', projectFile: file }, {
+  const unavailableMapping = await runMachineCommand({ command: 'sync', projectFile: file, projectId: 'registered-project' }, {
     ...loreDeps,
     p4: async () => ({ ok: false, stderr: 'Perforce password invalid' }),
     lore: async () => assert.fail('An ambiguous Perforce response must not switch revision systems.'),
   });
   assert.equal(unavailableMapping.note, 'Could not check the Perforce mapping, so nothing was synced.');
-  const neither = await runMachineCommand({ command: 'sync', projectFile: file }, { ...loreDeps, isLoreIsland: () => false });
+  const neither = await runMachineCommand({ command: 'sync', projectFile: file, projectId: 'registered-project' }, { ...loreDeps, isLoreIsland: () => false });
   assert.equal(neither.note, 'This island folder is not in Perforce or Lore, so nothing was synced.');
+  const namedNeeded = await runMachineCommand({ command: 'sync', projectFile: file }, {
+    ...loreDeps, lore: async () => assert.fail('An unnamed island cannot run Lore sync.'),
+  });
+  assert.equal(namedNeeded.note, 'Select a registered project to sync with Lore.');
+  const p4Only = await runMachineCommand({ command: 'sync', projectFile: file, projectId: 'registered-project' }, {
+    ...loreDeps, perforceOnly: true, lore: async () => assert.fail('The local Perforce tool cannot run Lore sync.'),
+  });
+  assert.equal(p4Only.note, 'This island folder is not in the Perforce workspace, so nothing was synced.');
+
   // close on a closed editor is refused.
   assert.equal((await runMachineCommand({ command: 'close', projectFile: file }, { ...deps, uefnRunning: async () => false })).note, 'UEFN is not open on this PC.');
   // restart closes an open editor and opens it again, with no Perforce step; on a closed editor it only opens.
@@ -526,4 +535,30 @@ test('installer uses one per-user startup entry and starts the same resident imm
   assert.match(definition, /Set-ItemProperty -Path \$runKey -Name \$name -Value \$cmd/);
   assert.match(definition, /Start-Process -FilePath \$node[\s\S]*?-WindowStyle Hidden/);
   assert.match(installer, /if \(\$NoBackgroundPresence\) \{ Set-BackgroundPresence -Dir \$RepoRoot -Remove \}\s*else \{ Set-BackgroundPresence -Dir \$RepoRoot -PreserveAbsent:\$existingBeforeUpdate \}/);
+});
+
+test('a hosted Lore sync reports the actual backend without changing the legacy receipt schema', async () => {
+  const { takeCommands } = await import('../src/machine-launch.js');
+  const reports = [];
+  const fixture = { studios: [{ ok: true, org_id: 'org_fixture', command: {
+    command_id: 'ebb3addd-ef50-490f-bff4-1f1ee25b2fd1', command: 'sync_reopen', project_id: 'registered-project',
+  } }] };
+  await takeCommands(fixture, {
+    endpoint: 'https://fixture.invalid/mcp', accountUid: 'account-fixture',
+    find: async id => {
+      assert.equal(id, 'registered-project');
+      return '/synthetic/Island.uefnproject';
+    },
+    uefnRunning: async () => false,
+    p4: async () => ({ ok: false, stderr: 'file(s) not in client view.' }),
+    isLoreIsland: () => true,
+    lore: async args => { assert.deepEqual(args, ['sync']); return { ok: true }; },
+    launch: async ({ action }) => { assert.equal(action, 'launch'); return { ok: true }; },
+    report: async fields => reports.push([fields.outcome, fields.step, fields.note]),
+  }).done;
+  assert.deepEqual(reports, [
+    ['working', 'syncing', 'Syncing with Lore.'],
+    ['working', 'opening', 'Syncing with Lore.'],
+    ['done', undefined, 'Synced with Lore.'],
+  ]);
 });
