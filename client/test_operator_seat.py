@@ -74,8 +74,15 @@ class OperatorSeatTest(unittest.TestCase):
     def test_all_input_modes_fail_closed_and_unmanaged_still_dispatches(self):
         for command in bridge._CU_INPUT_COMMANDS:
             with self.subTest(command=command):
-                self.assertEqual(bridge._run_one({"cmd": command}, seat_required=True)["error"],
-                                 "operator_seat_validation_unavailable")
+                if command == "fortnite_gameplay":
+                    self.assertEqual(bridge._run_one({"cmd": command}, seat_required=True)["error"],
+                                     "fortnite_gameplay_requires_operator_seat")
+                    self.assertEqual(bridge._run_one({"cmd": "operator_seat_dispatch", "action_cmd": command},
+                                                     seat_required=True)["error"],
+                                     "operator_seat_validation_unavailable")
+                else:
+                    self.assertEqual(bridge._run_one({"cmd": command}, seat_required=True)["error"],
+                                     "operator_seat_validation_unavailable")
         self.dispatch.assert_not_called()
         self.assertTrue(bridge._run_one({"cmd": "window_input"})["ok"])
         self.assertEqual(bridge._run_one({"cmd": "click", "seat_dispatch_receipt": "unknown"})["error"],
