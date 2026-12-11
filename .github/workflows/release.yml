@@ -20,6 +20,14 @@ jobs:
         run: |
           set -euo pipefail
           TAG="${GITHUB_REF_NAME}"
+          node -e '
+            const { version } = require("./package.json");
+            const lock = require("./package-lock.json");
+            if (process.env.GITHUB_REF_NAME !== "v" + version ||
+                lock.version !== version || lock.packages[""].version !== version) {
+              throw new Error("Release tag, package.json and package-lock.json versions must agree");
+            }
+          '
           ZIP="uefn-mcp-client-${TAG}.zip"
           mkdir -p dist
           # Tracked files only, minus tests and CI config. Files sit at the zip root.

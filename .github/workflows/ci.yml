@@ -33,3 +33,14 @@ jobs:
             [ -e "$t" ] || continue
             python3 "$t"
           done
+
+  release-installer:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Exercise release installer with local download fixtures
+        shell: powershell
+        run: .\test\release-installer.test.ps1

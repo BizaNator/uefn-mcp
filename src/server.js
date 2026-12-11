@@ -8,6 +8,7 @@ import { registerPlaytestClientTools } from './playtest-tools.js';
 import { withEditorCapabilityLock, invalidateEditorCapabilities } from './editor-capabilities.js';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
+import { CLIENT_VERSION } from './client-version.js';
 import { getVerseErrors, getBuildStatus, getRuntimeErrors, getSessionDiagnostics } from './log-parser.js';
 import { parseEditorCrash } from './parse-editor-crash.js';
 import { getLogTail, PLAYTEST_LOG_SOURCES } from './get-log-tail.js';
@@ -283,7 +284,7 @@ function uiGuard(tool) {
 const server = new McpServer(
   {
     name: 'uefn-mcp',
-    version: '1.0.0',
+    version: CLIENT_VERSION,
   },
   {
     instructions: `

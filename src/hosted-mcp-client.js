@@ -16,6 +16,7 @@
 // search_hosted_kb / legacy `search` map to the hosted tool search_verse_kb.
 // call_hosted_mcp passes a hosted tool name through (aliases still remap).
 
+import { CLIENT_VERSION } from './client-version.js';
 import { PROJECT_HEADER, projectHeaderValue } from './project-identity.js';
 import { currentCaller } from './request-context.js';
 import {
@@ -522,7 +523,7 @@ export async function callHostedMcp(tool, args = {}, {
       params: {
         protocolVersion: MCP_PROTOCOL_VERSION,
         capabilities: {},
-        clientInfo: { name: 'uefn-mcp', version: '1.0.0' },
+        clientInfo: { name: 'uefn-mcp', version: CLIENT_VERSION },
       },
     }, { withSession: false });
 
@@ -575,7 +576,7 @@ export async function callHostedMcp(tool, args = {}, {
         params: {
           protocolVersion: MCP_PROTOCOL_VERSION,
           capabilities: {},
-          clientInfo: { name: 'uefn-mcp', version: '1.0.0' },
+          clientInfo: { name: 'uefn-mcp', version: CLIENT_VERSION },
         },
       }, { withSession: false });
       if (!retryInit.res.ok) return httpFailure(retryInit.res, retryInit.parsed, retryInit.text, resolvedUrl, retryInitId);
