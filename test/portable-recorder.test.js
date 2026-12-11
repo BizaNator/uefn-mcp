@@ -1,17 +1,19 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdir, mkdtemp, readFile, rm, stat, truncate, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, truncate, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
+import { hostId } from '../src/host-clock.js';
 import { ObsRequestError } from '../src/obs-websocket.js';
 import {
   clockIdentity, COLLECTION, estimateFilmStart, exportStill, FRAMES, INPUTS, installRecorder, LAUNCH_ARGS, OBS_VERSION, OBS_ZIP_BYTES, OBS_ZIP_SHA256, OBS_ZIP_URL,
-  obsInfoVersion, parseWindowValue, pickDeviceItem, pickWindowItem, probeMedia, PROFILE, readProbe, recorderConfigFiles, recorderInstalled,
+  obsInfoVersion, parseWindowValue, pickDeviceItem, pickWindowItem, probeMedia, PROFILE, readProbe, readShowinfo, recorderConfigFiles, recorderInstalled,
   recorderPaths, recordingStatus, remuxTake, resolveKind, SCENE, startRecording, stopRecording, takeAudio, takeTimeline, TIMELINE_SCHEMA,
   TRACK_MASK, UPLOAD_LIMIT_BYTES, writeRecorderConfig,
 } from '../src/portable-recorder.js';
+import { exactWindowItems } from '../src/portable-recorder.js';
 import { createUeFnMcpServer } from '../src/server.js';
 
 const FORTNITE = 'FortniteClient-Win64-Shipping.exe';
@@ -127,7 +129,7 @@ function fakeHost(paths, obs, overrides = {}) {
 test('everything the recorder owns sits under one folder', () => {
   const paths = recorderPaths({ LOCALAPPDATA: join('C:', 'Users', 'someone', 'AppData', 'Local') }, 'ignored');
   assert.equal(paths.root, join('C:', 'Users', 'someone', 'AppData', 'Local', 'uefn-mcp', 'recorder'));
-  for (const key of ['app', 'bin', 'exe', 'marker', 'config', 'takes', 'state']) assert.ok(paths[key].startsWith(paths.root), key);
+  for (const key of ['app', 'bin', 'exe', 'marker', 'config', 'takes', 'state', 'locks']) assert.ok(paths[key].startsWith(paths.root), key);
   assert.equal(paths.exe, join(paths.root, `obs-${OBS_VERSION}`, 'bin', '64bit', 'obs64.exe'));
   assert.equal(paths.config, join(paths.root, `obs-${OBS_VERSION}`, 'config', 'obs-studio'));
   assert.equal(recorderPaths({ UEFN_RECORDER_DIR: join('D:', 'rec'), LOCALAPPDATA: 'x' }).root, join('D:', 'rec'));
@@ -751,9 +753,13 @@ test('max_minutes stops the take, and tries again when the recorder is busy at t
   const take = join(root, 'takes', 'take.mkv');
   const obs = fakeObs({ outputPath: take });
   let answering = true;
+  let refused = 0;
   const { host, isRunning } = fakeHost(paths, obs, { host: {
     async connect() {
-      if (!isRunning() || !answering) throw Object.assign(new Error('timed out'), { code: 'connect_failed' });
+      if (!isRunning() || !answering) {
+        if (!answering) refused += 1;
+        throw Object.assign(new Error('timed out'), { code: 'connect_failed' });
+      }
       return obs;
     },
   } });
@@ -761,17 +767,21 @@ test('max_minutes stops the take, and tries again when the recorder is busy at t
   assert.equal((await startRecording({ max_minutes: 1 }, deps)).ok, true);
   await mkdir(dirname(take), { recursive: true });
   await writeFile(take, 'mkv take');
-  const settle = async () => { for (let i = 0; i < 200; i++) await new Promise(r => setImmediate(r)); };
+  // Wait on what happened, not on a count of turns: the stop reads and writes files, which can take longer under load.
+  const turn = () => new Promise(r => setImmediate(r));
+  const until = async (check, what) => {
+    for (let i = 0; i < 20_000 && !(await check()); i++) await turn();
+    assert.ok(await check(), what);
+  };
   answering = false;
   t.mock.timers.tick(60_000);
-  await settle();
+  await until(() => refused >= 2, 'the first stop asked twice, the second time with the longer wait');
+  for (let i = 0; i < 200; i++) await turn();
   assert.equal(obs.state.recording, true, 'the first stop found the recorder unresponsive');
   answering = true;
   t.mock.timers.tick(30_000);
-  await settle();
-  assert.equal(obs.state.recording, false, 'the retry stopped the take');
-  const status = await recordingStatus({}, deps);
-  assert.ok(status.last_take?.take_id);
+  await until(() => !obs.state.recording, 'the retry stopped the take');
+  await until(async () => Boolean((await recordingStatus({}, deps)).last_take?.take_id), 'the stopped take is kept as last_take');
 });
 
 test('a stop with nothing recording and a take with no file are both reported', async (t) => {
@@ -887,12 +897,38 @@ test('a clock identity is a random id kept in the recorder folder, never a machi
   assert.notEqual((await clockIdentity(paths, host)).host_id, 'MY-PC');
 });
 
+test('the recorder and the runner starting together on an empty folder agree on one clock id', async (t) => {
+  const base = await folder(t);
+  const host = { now: () => 1_800_000_000_000, monotonic: () => 3_600_000_000_000n };
+  for (let round = 0; round < 10; round++) {
+    const root = join(base, `round-${round}`);
+    const paths = recorderPaths({ UEFN_RECORDER_DIR: root });
+    // The recorder's clock and the runner's shared initializer, interleaved, as the two tools do on a first start.
+    const ids = await Promise.all(Array.from({ length: 16 }, (_, i) => (i % 2
+      ? clockIdentity(paths, host).then(clock => clock.host_id)
+      : hostId({ env: { UEFN_RECORDER_DIR: root } }))));
+    const persisted = (await readFile(join(root, 'host-id'), 'utf8')).trim();
+    assert.match(persisted, /^[0-9a-f]{32}$/);
+    assert.deepEqual(new Set(ids), new Set([persisted]), `round ${round}`);
+  }
+});
+
 test('ffprobe output is read as the first presented frame, the stream start and the container duration', () => {
-  assert.deepEqual(readProbe({
+  const head = {
     frames: [{ best_effort_timestamp_time: '0.433333' }, { pts_time: '0.400000' }, { pts_time: 'N/A' }],
-    streams: [{ start_time: '0.400000' }], format: { duration: '8.423000' },
-  }), { first_presented_pts_ms: 400, video_start_ms: 400, duration_ms: 8423 });
-  assert.deepEqual(readProbe({ frames: [], streams: [{}], format: {} }), { first_presented_pts_ms: null, video_start_ms: null, duration_ms: null });
+    streams: [{ start_time: '0.400000' }], format: { start_time: '0.377000', duration: '8.423000' },
+  };
+  // The tail's frames come in presentation order; the span ends where the last one's own duration ends.
+  const tail = { frames: [{ pts_time: '1.320000', duration_time: '0.040000' }, { best_effort_timestamp_time: '1.360000', pkt_duration_time: '0.040000' }] };
+  assert.deepEqual(readProbe(head, tail), {
+    first_presented_pts_ms: 400, video_start_ms: 400, container_start_ms: 377, duration_ms: 8423, video_span_ms: [400, 1400],
+  });
+  // Without a measured end (no tail, or a final frame with no duration) the span is unknown, not the container duration.
+  assert.equal(readProbe(head).video_span_ms, null);
+  assert.equal(readProbe(head, { frames: [{ pts_time: '1.360000', duration_time: 'N/A' }] }).video_span_ms, null);
+  assert.deepEqual(readProbe({ frames: [], streams: [{}], format: {} }), {
+    first_presented_pts_ms: null, video_start_ms: null, container_start_ms: null, duration_ms: null, video_span_ms: null,
+  });
   const copy = { sha256: 'b', bytes: 2, first_presented_pts_ms: null, video_start_ms: null, duration_ms: 10 };
   const line = takeTimeline(null, { sha256: 'a', bytes: 1, first_presented_pts_ms: 400, video_start_ms: 400, duration_ms: 20 }, copy);
   assert.equal(line.take_id, null);
@@ -935,6 +971,70 @@ test('a real take that starts 400 ms in keeps its timebase in the record and its
   await assert.rejects(exportStill(source, join(dir, 'late.jpg'), 60_000), { code: 'no_frame' });
 });
 
+test('a still frame time comes from showinfo\'s integer pts and time base, not its rounded pts_time', () => {
+  const report = (pts, shown, base = '1/1000') => [
+    `[Parsed_showinfo_1 @ 0x1] config in time_base: ${base}, frame_rate: 25/1`,
+    '[Parsed_showinfo_1 @ 0x1] config out time_base: 0/0, frame_rate: 0/0',
+    `[Parsed_showinfo_1 @ 0x1] n:   0 pts:${pts} pts_time:${shown}  duration:     40 duration_time:0.04`,
+  ].join('\n');
+  assert.equal(readShowinfo(report(12000040, '12000')), 12000040);
+  assert.equal(readShowinfo(report(2433333, '2433.33', '1/1000000')), 2433.333);
+  assert.equal(readShowinfo(report(900, '0.01', '1/90000')), 10);
+  assert.equal(readShowinfo('[Parsed_showinfo_1 @ 0x1] config in time_base: 1/1000, frame_rate: 25/1'), null);
+});
+
+function needsFfmpeg(t) {
+  try {
+    for (const bin of ['ffmpeg', 'ffprobe']) execFileSync(bin, ['-version']);
+    execFileSync('ffmpeg', ['-v', 'error', '-h', 'encoder=libx264']);
+    return true;
+  } catch (err) {
+    if (err.code === 'ENOENT' || err.status) { t.skip('FFmpeg with libx264 and ffprobe required'); return false; }
+    throw err;
+  }
+}
+
+test('a still from a take whose container starts late is the frame asked for, and a long take keeps its exact frame time', async (t) => {
+  if (!needsFfmpeg(t)) return;
+  const dir = await folder(t);
+  const make = (name, args) => { const path = join(dir, name); execFileSync('ffmpeg', ['-v', 'error', ...args, path]); return path; };
+  for (const offset of [10, 5]) {
+    // 25 fps H.264 with AAC that starts 23 ms before the video, as OBS writes it, the whole file moved to start late.
+    const take = make(`start${offset}.mkv`, ['-f', 'lavfi', '-i', 'testsrc=size=160x90:rate=25:duration=6', '-f', 'lavfi', '-i', 'sine=f=300:d=6',
+      '-map', '0:v', '-map', '1:a', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-output_ts_offset', String(offset)]);
+    const start = offset * 1000;
+    for (const [asked, frame] of [[start, start], [start + 10, start + 40], [start + 2000, start + 2000], [start + 5960, start + 5960]]) {
+      assert.deepEqual(await exportStill(take, join(dir, `s${offset}-${asked}.jpg`), asked), { pts_ms: frame }, `offset ${offset}, asked ${asked}`);
+    }
+    await assert.rejects(exportStill(take, join(dir, `s${offset}-end.jpg`), start + 6000), { code: 'no_frame' });
+  }
+  // A take hours long: frames near 12,000 s on a 1/1000 time base. showinfo prints pts_time 12000 for pts 12000040.
+  const long = make('long.mkv', ['-f', 'lavfi', '-i', 'testsrc=size=160x90:rate=25:duration=4', '-vf', "setpts='if(eq(N,0),0,PTS+11998/TB)'",
+    '-fps_mode', 'passthrough', '-c:v', 'libx264', '-pix_fmt', 'yuv420p']);
+  assert.deepEqual(await exportStill(long, join(dir, 'long.jpg'), 12_000_001), { pts_ms: 12_000_040 });
+});
+
+test('a take whose sound outlasts its video records where the video ends, and no still is placed on the sound alone', async (t) => {
+  if (!needsFfmpeg(t)) return;
+  const dir = await folder(t);
+  const source = join(dir, 'short.mkv');
+  const target = join(dir, 'short.mp4');
+  execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc=size=160x90:rate=25:duration=1', '-f', 'lavfi', '-i', 'sine=f=300:d=3',
+    '-map', '0:v', '-map', '1:a', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-output_ts_offset', '0.4', source]);
+  execFileSync('ffmpeg', ['-v', 'error', '-i', source, '-map', '0', '-c', 'copy', '-movflags', '+faststart', target]);
+  const mkv = await probeMedia(source);
+  assert.deepEqual(mkv.video_span_ms, [400, 1400]);
+  assert.ok(mkv.duration_ms > 3000, 'the container runs on with the sound');
+  const mp4 = await probeMedia(target);
+  const line = takeTimeline({ take_id: 'take-1' }, { sha256: 'a', bytes: 1, ...mkv }, { sha256: 'b', bytes: 2, ...mp4 });
+  const [copy] = line.derivatives;
+  // The copy's own video span, moved by the copy's offset, is the MKV's video span.
+  assert.deepEqual(copy.video_span_ms.map(value => Math.round((value + copy.source_offset_ms) * 1e3) / 1e3), [400, 1400]);
+  assert.ok(copy.source_interval_ms[1] > 3000, 'the copy covers the sound too');
+  assert.deepEqual(await exportStill(source, join(dir, 'last.jpg'), 1360), { pts_ms: 1360 });
+  await assert.rejects(exportStill(source, join(dir, 'tail.jpg'), 2000), { code: 'no_frame' });
+});
+
 test('only local stdio clients register the recorder tools, off until the playtest toolset is enabled', () => {
   const local = createUeFnMcpServer({ localClipInspection: true });
   const remote = createUeFnMcpServer({ toolsets: 'all' });
@@ -942,4 +1042,267 @@ test('only local stdio clients register the recorder tools, off until the playte
     assert.equal(local._registeredTools[name].enabled, false, name);
     assert.equal(remote._registeredTools[name], undefined, name);
   }
+});
+
+test('exact window items match the whole trimmed title of one executable, never part of it', () => {
+  const items = [
+    { itemValue: `MyIsland - Unreal Editor for Fortnite:UnrealWindow:${UEFN}`, itemEnabled: true },
+    { itemValue: `Output Log:UnrealWindow:${UEFN.toLowerCase()}`, itemEnabled: true },
+    { itemValue: `Output Log  :UnrealWindow:${UEFN}`, itemEnabled: false },
+    { itemValue: `Output Log:Qt691QWindowIcon:obs64.exe`, itemEnabled: true },
+    { itemValue: `Island #3A Output Log:UnrealWindow:${UEFN}`, itemEnabled: true },
+  ];
+  assert.deepEqual(exactWindowItems(items, UEFN, ' Output Log ').map(item => item.value), [`Output Log:UnrealWindow:${UEFN.toLowerCase()}`]);
+  assert.deepEqual(exactWindowItems(items, UEFN, 'Island : Output Log').map(item => item.title), ['Island : Output Log']);
+  assert.deepEqual(exactWindowItems(items, UEFN, 'Output'), []);
+  assert.deepEqual(exactWindowItems(items, UEFN, '  '), []);
+  assert.deepEqual(exactWindowItems(items, UEFN, null), []);
+  assert.deepEqual(exactWindowItems(null, UEFN, 'Output Log'), []);
+});
+
+test('a take held to an exact window records that window and its own sound, or refuses', async (t) => {
+  const editor = `MyIsland - Unreal Editor for Fortnite:UnrealWindow:${UEFN}`;
+  const log = `Output Log:UnrealWindow:${UEFN}`;
+  const run = async ({ windows, audio = windows, title }) => {
+    const root = await folder(t);
+    const paths = recorderPaths({ UEFN_RECORDER_DIR: root });
+    await installed(paths);
+    const obs = fakeObs({ handlers: () => ({
+      GetInputPropertiesListPropertyItems: ({ inputName, propertyName }) => ({
+        propertyItems: propertyName === 'window' ? (inputName === INPUTS.game ? audio : windows).map(itemValue => ({ itemValue, itemEnabled: true })) : deviceItems,
+      }),
+    }) });
+    const { host } = fakeHost(paths, obs);
+    const result = await startRecording({ source: 'uefn' }, { paths, host, take: { windowExactTitle: title } });
+    return { result, obs };
+  };
+
+  // The fuzzy pick would take the editor window; the exact title takes the Output Log, for picture and sound.
+  const held = await run({ windows: [editor, log], title: 'Output Log' });
+  assert.equal(held.result.ok, true, JSON.stringify(held.result));
+  assert.equal(held.result.window_title, 'Output Log');
+  assert.deepEqual(named(held.obs, 'SetInputSettings').filter(entry => entry.inputSettings.window).map(entry => [entry.inputName, entry.inputSettings.window]),
+    [[INPUTS.window, log], [INPUTS.game, log]]);
+
+  const ambiguous = await run({ windows: [editor, log, `Output Log:UnrealWindow:${UEFN.toLowerCase()}`], title: 'Output Log' });
+  assert.equal(ambiguous.result.code, 'window_ambiguous');
+  assert.equal(named(ambiguous.obs, 'StartRecord').length, 0);
+
+  const missing = await run({ windows: [editor], title: 'Output Log' });
+  assert.equal(missing.result.code, 'window_not_found');
+
+  // When the sound list does not have that window, no other window's sound is taken in its place.
+  const silent = await run({ windows: [editor, log], audio: [editor], title: 'Output Log' });
+  assert.equal(silent.result.code, 'app_audio_not_found');
+  assert.equal(named(silent.obs, 'StartRecord').length, 0);
+  assert.equal(named(silent.obs, 'SetInputSettings').filter(entry => entry.inputName === INPUTS.game).length, 0);
+});
+
+test('a clip-length copy is cut from the start of the take and the MKV keeps the whole take', async (t) => {
+  const root = await folder(t);
+  const paths = recorderPaths({ UEFN_RECORDER_DIR: root });
+  await installed(paths);
+  const take = join(root, 'takes', 'take.mkv');
+  const obs = fakeObs({ outputPath: take });
+  const cuts = [];
+  const { host } = fakeHost(paths, obs, { host: {
+    async remux(source, target, order, options) { cuts.push({ order, options }); await writeFile(target, 'mp4 copy'); },
+  } });
+  assert.equal((await startRecording({}, { paths, host })).ok, true);
+  await mkdir(dirname(take), { recursive: true });
+  await writeFile(take, 'mkv take');
+  const stopped = await stopRecording({}, { paths, host, copyDurationMs: 3000 });
+  assert.equal(stopped.ok, true, JSON.stringify(stopped));
+  assert.deepEqual(cuts, [{ order: ['mix', 'game', 'voice_in'], options: { durationMs: 3000 } }]);
+  // stop_recording itself never cuts.
+  assert.equal((await startRecording({}, { paths, host })).ok, true);
+  assert.equal((await stopRecording({}, { paths, host })).ok, true);
+  assert.equal(cuts[1].options, undefined);
+
+  try {
+    for (const bin of ['ffmpeg', 'ffprobe']) execFileSync(bin, ['-version']);
+  } catch (err) {
+    if (err.code === 'ENOENT') return t.skip('FFmpeg and ffprobe required');
+    throw err;
+  }
+  const source = join(root, 'real.mkv');
+  const target = join(root, 'real.mp4');
+  execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc=size=160x90:rate=25:duration=8',
+    ...['300', '500', '700'].flatMap(f => ['-f', 'lavfi', '-i', `sine=f=${f}:d=8`]),
+    '-map', '0:v', '-map', '1:a', '-map', '2:a', '-map', '3:a', '-c:v', 'mpeg4', '-c:a', 'aac', '-output_ts_offset', '0.4', source]);
+  const before = createHash('sha256').update(await readFile(source)).digest('hex');
+  await remuxTake(source, target, ['mix', 'game', 'voice_in'], { durationMs: 3000 });
+  const meta = JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration:stream=codec_type', '-of', 'json', target], { encoding: 'utf8' }));
+  const seconds = Number(meta.format.duration);
+  assert.ok(seconds >= 2.9 && seconds <= 3.05, String(seconds));
+  assert.deepEqual(meta.streams.map(stream => stream.codec_type), ['video', 'audio', 'audio', 'audio']);
+  assert.equal(createHash('sha256').update(await readFile(source)).digest('hex'), before);
+});
+
+test('stop_recording with a take_id stops only that take and leaves another one running untouched', async (t) => {
+  const root = await folder(t);
+  const paths = recorderPaths({ UEFN_RECORDER_DIR: root });
+  await installed(paths);
+  const take = join(root, 'takes', 'take.mkv');
+  const obs = fakeObs({ outputPath: take });
+  const { host, log, isRunning } = fakeHost(paths, obs);
+  const first = await startRecording({}, { paths, host });
+  assert.equal(first.ok, true);
+  // The first take is stopped by another call, and a new take starts before the clip's own stop.
+  await mkdir(dirname(take), { recursive: true });
+  await writeFile(take, 'mkv take');
+  assert.equal((await stopRecording({ keep_open: true }, { paths, host })).ok, true);
+  const second = await startRecording({}, { paths, host });
+  assert.equal(second.ok, true);
+  const stateBefore = await readFile(paths.state, 'utf8');
+
+  const refused = await stopRecording({ take_id: first.take_id }, { paths, host });
+  assert.equal(refused.code, 'take_mismatch');
+  assert.equal(refused.take_id, second.take_id);
+  assert.equal(obs.state.recording, true, 'the other take is still recording');
+  assert.equal(isRunning(), true, 'the recorder was not closed');
+  assert.equal(await readFile(paths.state, 'utf8'), stateBefore, 'the running take is still on record');
+  assert.equal(named(obs, 'StopRecord').length, 1);
+  assert.deepEqual(log.kills, []);
+
+  const stopped = await stopRecording({ take_id: second.take_id }, { paths, host });
+  assert.equal(stopped.ok, true, JSON.stringify(stopped));
+  assert.equal(stopped.take_id, second.take_id);
+  assert.equal(obs.state.recording, false);
+});
+
+test('a refused take_id stop keeps the running take\'s max_minutes limit', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const root = await folder(t);
+  const paths = recorderPaths({ UEFN_RECORDER_DIR: root });
+  await installed(paths);
+  const take = join(root, 'takes', 'take.mkv');
+  const obs = fakeObs({ outputPath: take });
+  const { host } = fakeHost(paths, obs);
+  const deps = { paths, host };
+  const first = await startRecording({}, deps);
+  await mkdir(dirname(take), { recursive: true });
+  await writeFile(take, 'mkv take');
+  assert.equal((await stopRecording({ keep_open: true }, deps)).ok, true);
+  const second = await startRecording({ max_minutes: 1 }, deps);
+  assert.equal(second.ok, true);
+  assert.equal((await stopRecording({ take_id: first.take_id }, deps)).code, 'take_mismatch');
+  const turn = () => new Promise(r => setImmediate(r));
+  t.mock.timers.tick(60_000);
+  const stoppedAtLimit = async () => (await recordingStatus({}, deps)).last_take?.take_id === second.take_id;
+  for (let i = 0; i < 20_000 && !(await stoppedAtLimit()); i++) await turn();
+  assert.equal(obs.state.recording, false, 'the second take still stopped at its own limit');
+  assert.ok(await stoppedAtLimit(), 'the second take is kept as last_take');
+});
+
+/** True once no recorder call holds the lock: the newest lock number has its done file. */
+async function lockFree(paths) {
+  const names = await readdir(paths.locks).catch(() => []);
+  const top = names.filter(name => name.endsWith('.lock')).sort().at(-1);
+  return !top || names.includes(top.replace(/\.lock$/, '.done'));
+}
+
+test('two clients sharing the recorder cannot run a stop and a stop or start at the same time', async (t) => {
+  const root = await folder(t);
+  const paths = recorderPaths({ UEFN_RECORDER_DIR: root });
+  await installed(paths);
+  const take = join(root, 'takes', 'take.mkv');
+  let hold = null;
+  const obs = fakeObs({ outputPath: take, handlers: state => ({
+    async GetRecordStatus() {
+      if (hold) { const gate = hold; hold = null; await gate; }
+      return { outputActive: state.recording, outputDuration: state.recording ? 1500 : 0, outputBytes: state.recording ? 4096 : 0 };
+    },
+  }) });
+  // Two client processes on one PC: same recorder folder and recorder process, different process ids.
+  const { host, log } = fakeHost(paths, obs, { host: { pid: 101, alive: () => true } });
+  const other = { ...host, pid: 202 };
+  const first = await startRecording({}, { paths, host });
+  assert.equal(first.ok, true);
+  await mkdir(dirname(take), { recursive: true });
+  await writeFile(take, 'mkv take');
+
+  // The first client's stop is held at its first status read, inside the lock, after it read take A's state.
+  let open;
+  hold = new Promise(resolve => { open = resolve; });
+  const stopping = stopRecording({ take_id: first.take_id }, { paths, host });
+  for (let i = 0; i < 20_000 && hold; i++) await new Promise(r => setImmediate(r));
+  assert.equal(hold, null, 'the first stop reached its status read');
+
+  // The other client can neither stop take A nor start take B meanwhile.
+  const otherStop = await stopRecording({ keep_open: true }, { paths, host: other });
+  assert.equal(otherStop.code, 'recorder_busy');
+  assert.deepEqual({ pid: otherStop.holder.pid, op: otherStop.holder.op }, { pid: 101, op: 'stop_recording' });
+  const otherStart = await startRecording({}, { paths, host: other });
+  assert.equal(otherStart.code, 'recorder_busy');
+  assert.equal(named(obs, 'StopRecord').length, 0);
+  assert.equal(named(obs, 'StartRecord').length, 1);
+
+  open();
+  const stopped = await stopping;
+  assert.equal(stopped.ok, true, JSON.stringify(stopped));
+  assert.equal(stopped.take_id, first.take_id);
+  assert.equal(named(obs, 'StopRecord').length, 1);
+  assert.equal(log.kills.length, 1, 'the first stop closed the recorder it was asked to close');
+
+  // Once the first call is done, the other client gets the recorder.
+  const second = await startRecording({}, { paths, host: other });
+  assert.equal(second.ok, true, JSON.stringify(second));
+  assert.notEqual(second.take_id, first.take_id);
+  assert.equal(await lockFree(paths), true);
+});
+
+test('a time limit stops only the take that set it, never a take another client started later', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const root = await folder(t);
+  const paths = recorderPaths({ UEFN_RECORDER_DIR: root });
+  await installed(paths);
+  const obs = fakeObs({ outputPath: join(root, 'takes', 'take.mkv') });
+  const { host, log, isRunning } = fakeHost(paths, obs, { host: { pid: 101, alive: () => true } });
+  const deps = { paths, host };
+  const first = await startRecording({ max_minutes: 1 }, deps);
+  assert.equal(first.ok, true);
+  // Another client process stopped take A and started take B. Its own module has its own timer, so this client's
+  // timer for A is still armed: only the recorder and the shared state show the change.
+  const state = JSON.parse(await readFile(paths.state, 'utf8'));
+  await writeFile(paths.state, JSON.stringify({ ...state, take: { ...state.take, take_id: '00000000-0000-4000-8000-00000000000b' } }));
+  const stateBefore = await readFile(paths.state, 'utf8');
+  const reads = named(obs, 'GetRecordStatus').length;
+  t.mock.timers.tick(60_000);
+  const turn = () => new Promise(r => setImmediate(r));
+  for (let i = 0; i < 20_000 && named(obs, 'GetRecordStatus').length === reads; i++) await turn();
+  for (let i = 0; i < 20_000 && !(await lockFree(paths)); i++) await turn();
+  assert.ok(named(obs, 'GetRecordStatus').length > reads, 'the time limit fired');
+  assert.equal(obs.state.recording, true, 'take B is still recording');
+  assert.equal(named(obs, 'StopRecord').length, 0);
+  assert.equal(isRunning(), true);
+  assert.deepEqual(log.kills, []);
+  assert.equal(await readFile(paths.state, 'utf8'), stateBefore);
+});
+
+test('a stop that names a take when nothing is recording, or an idle-only close during a take, changes nothing', async (t) => {
+  const root = await folder(t);
+  const paths = recorderPaths({ UEFN_RECORDER_DIR: root });
+  await installed(paths);
+  const take = join(root, 'takes', 'take.mkv');
+  const obs = fakeObs({ outputPath: take });
+  const { host, log, isRunning } = fakeHost(paths, obs);
+  const deps = { paths, host };
+  const first = await startRecording({}, deps);
+
+  const idle = await stopRecording({ keep_open: false, idle_only: true }, deps);
+  assert.equal(idle.code, 'already_recording');
+  assert.equal(idle.take_id, first.take_id);
+  assert.equal(obs.state.recording, true);
+  assert.equal(isRunning(), true);
+
+  // Take A was stopped by another call that kept the recorder open.
+  obs.state.recording = false;
+  const stateBefore = await readFile(paths.state, 'utf8');
+  const gone = await stopRecording({ take_id: first.take_id, keep_open: false }, deps);
+  assert.equal(gone.code, 'not_recording');
+  assert.equal(isRunning(), true, 'the recorder another call kept open is left open');
+  assert.deepEqual(log.kills, []);
+  assert.equal(await readFile(paths.state, 'utf8'), stateBefore);
+  assert.equal(named(obs, 'StopRecord').length, 0);
 });

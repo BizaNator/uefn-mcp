@@ -17,9 +17,10 @@
 // Opt out: UEFN_MACHINE_PRESENCE=0 (both parts) or UEFN_HOSTED_EDITOR_RELAY=0 (connector only).
 // Sends no IP address, user name or file path.
 import { closeSync, mkdirSync, openSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
-import { hostname, tmpdir } from 'node:os';
+import { homedir, hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFile } from 'node:child_process';
+import { createMachineCommandReceipts } from './machine-command-receipts.js';
 
 export const PRESENCE_INTERVAL_MS = 60_000;
 
@@ -78,16 +79,25 @@ export async function presenceTick(deps = {}) {
   // The check-in goes first and never waits on the editor connector: a PC with UEFN
   // closed, or a connector that is reconnecting, still shows on Machines.
   let checkin;
+  let commandContext;
   try {
-    checkin = await deps.hosted.call('studio_machine_checkin_all', {
+    const args = {
       machine_id, label: machine_id.slice(0, 80), client_version: deps.version || '',
       uefn_running: running, ...(before?.state === 'running' && before.project_id ? { project_id: String(before.project_id).slice(0, 63) } : {}),
-    });
+    };
+    if (deps.hosted.checkInMachine) {
+      let replayPending = false;
+      try { replayPending = Boolean(deps.receipts?.pending().length); } catch { /* Check-in itself needs no local receipt file. */ }
+      ({ checkin, ...commandContext } = await deps.hosted.checkInMachine(args, { replayPending }));
+    } else {
+      checkin = await deps.hosted.call('studio_machine_checkin_all', args);
+    }
   } catch (error) {
     checkin = { error: String(error?.message || error).slice(0, 200) };
   }
   // A command for this PC (open, close, sync, sync_reopen): start it in the background.
-  const launch = deps.takeLaunches && !checkin?.error ? deps.takeLaunches(checkin) : null;
+  // Remote commands run when the server hands one out, unless this PC opts out (UEFN_MACHINE_COMMANDS=0).
+  const launch = deps.takeLaunches && !checkin?.error && env.UEFN_MACHINE_COMMANDS !== '0' ? deps.takeLaunches(checkin, commandContext) : null;
   // One reconnect loop: this supervisor, once a minute, only while UEFN runs.
   const relay = running
     ? await deps.superviseRelay().catch(error => ({ state: 'error', error: String(error?.message || error).slice(0, 200) }))
@@ -106,6 +116,9 @@ export async function startMachinePresence(deps = {}) {
   const { PlaytestHostedClient } = await import('./playtest-hosted.js');
   const { resolveHostedAccessToken } = await import('./hosted-mcp-client.js');
   const hosted = deps.hosted || new PlaytestHostedClient();
+  const receipts = deps.receipts || createMachineCommandReceipts({
+    path: join(env.LOCALAPPDATA || homedir(), 'uefn-mcp', 'machine-command-receipts.json'),
+  });
   const signedIn = deps.signedIn || (async () => {
     try { return (await resolveHostedAccessToken({ oauth: { interactive: false } }))?.ok === true; } catch { return false; }
   });
@@ -118,9 +131,9 @@ export async function startMachinePresence(deps = {}) {
   const tick = async () => {
     if (busy) return { state: 'busy' }; // a slow minute never stacks a second pass
     busy = true;
-    const result = await presenceTick({ ...deps, env, hosted, signedIn, version, lastRelay, checkUefn: deps.checkUefn || (() => uefnRunning()), superviseRelay: deps.superviseRelay || superviseEditorRelay,
-      takeLaunches: deps.takeLaunches || (answer => takeCommands(answer, {
-        hosted, uefnRunning: () => uefnRunning(),
+    const result = await presenceTick({ ...deps, env, hosted, receipts, signedIn, version, lastRelay, checkUefn: deps.checkUefn || (() => uefnRunning()), superviseRelay: deps.superviseRelay || superviseEditorRelay,
+      takeLaunches: deps.takeLaunches || ((answer, context) => takeCommands(answer, {
+        ...context, hosted, receipts, uefnRunning: () => uefnRunning(),
         launch: async opts => (await import('./launch-editor.js')).launchEditor(opts),
       })) })
       .catch(error => ({ state: 'error', error: String(error?.message || error) }))

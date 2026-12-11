@@ -2,7 +2,8 @@
 .SYNOPSIS
   Inspect, launch, or gracefully close the exact UEFN editor with local operator intent.
 .DESCRIPTION
-  No project files, Verse, or editor settings are changed. Default Action is skip.
+  Launch and relaunch set the desktop user's startup project after confirming
+  editor exit. Project files and Verse are preserved. Default Action is skip.
   BMON-1293 (owner order 2026-11-16): no operator approval file is required. Each
   operation journals its own single-use intent under %LOCALAPPDATA%\uefn-mcp\lifecycle
   (or UEFN_LIFECYCLE_JOURNAL_DIR); -ApprovalFile is still accepted for compatibility.
