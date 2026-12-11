@@ -176,3 +176,27 @@ test('a build publishes its exact installer first and then only its own channel 
   assert.equal(traversed, false);
   await assert.rejects(publish({ dir: 'out', channel: 'beta', key: 'k', ...io, send: async () => new Response('no', { status: 401 }) }), /installer: 401/);
 });
+
+test('an update never waits on a frozen editor: after the failed save and close, the same process is closed by force', async () => {
+  const { mkdtempSync, readFileSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const child = await import('../desktop/scripts/presence-child.mjs');
+  const env = { LOCALAPPDATA: mkdtempSync(join(tmpdir(), 'desk-frozen-')) };
+  const calls = [];
+  const runtime = { id: 'r1', pid: 77, fileTime: '134000000000000000' };
+  const deps = { env, id: 'attempt', uefnRunning: async () => true, openProjectFile: async () => 'C:\\Islands\\Demo\\Demo.uefnproject',
+    readRuntime: async () => runtime, holdRuntime: async (_id, work) => work(),
+    launchEditor: async opts => { calls.push(opts.force ? 'force' : 'save-close'); assert.equal(opts.expectedEditorPid, 77); return { ok: opts.force === true, closed: opts.force === true }; } };
+  assert.equal(await child.saveAndClose(deps), true);
+  assert.deepEqual(calls, ['save-close', 'force']);
+  assert.equal(JSON.parse(readFileSync(child.closeFile(env), 'utf8')).state, 'closed');
+
+  // Another editor took its place meanwhile: nothing is forced.
+  calls.length = 0;
+  let reads = 0;
+  await child.saveAndClose({ ...deps, readRuntime: async () => (++reads > 2 ? { ...runtime, id: 'r2' } : runtime),
+    launchEditor: async opts => { calls.push(opts.force ? 'force' : 'save-close'); return { ok: false }; } });
+  assert.deepEqual(calls, ['save-close']);
+  assert.equal(JSON.parse(readFileSync(child.closeFile(env), 'utf8')).state, 'failed');
+});

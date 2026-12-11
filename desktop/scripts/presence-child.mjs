@@ -80,8 +80,15 @@ export async function saveAndClose(deps = {}) {
     // Block ordinary editor tools for this exact runtime until save and close finish.
     const closed = await (deps.holdRuntime || holdEditorRuntime)(runtime.id, async () => {
       if ((await readRuntime())?.id !== runtime.id) return null;
-      return launch({ projectPath: projectFile, action: 'close', saveBeforeClose: true,
-        allowSavedHungClose: true, expectedEditorPid: runtime.pid, expectedStartFileTime: runtime.fileTime, useScheduledTask: false });
+      const pinned = { projectPath: projectFile, action: 'close', expectedEditorPid: runtime.pid,
+        expectedStartFileTime: runtime.fileTime, useScheduledTask: false };
+      const saved = await launch({ ...pinned, saveBeforeClose: true, allowSavedHungClose: true }).catch(() => null);
+      if (saved?.ok && saved.closed === true) return saved;
+      // Owner rule, 11 Dec 2026: an update never waits on the editor. The save came first; an
+      // editor that could not be saved or closed (frozen, or stuck on a dialog) is closed by force,
+      // still only this exact process.
+      if ((await readRuntime())?.id !== runtime.id) return saved;
+      return launch({ ...pinned, force: true });
     });
     if (!closed?.ok || closed.closed !== true) {
       return report('failed', 'The exact UEFN project could not be saved and closed safely.');

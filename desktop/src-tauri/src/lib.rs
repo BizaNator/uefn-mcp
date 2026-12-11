@@ -23,6 +23,7 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use tauri_plugin_updater::UpdaterExt;
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
 pub const PORTAL: &str = "https://uefnmcp.com/portal";
@@ -310,7 +311,6 @@ impl Drop for UpdateGuard {
 
 /// Download and verify the release before asking the owned child to park and stop.
 async fn run_update(app: &AppHandle, manual: bool) {
-    use tauri_plugin_updater::UpdaterExt;
     let Some(key) = option_env!("UEFNMCP_UPDATER_PUBKEY").filter(|key| !key.is_empty()) else {
         set_update(app, "off", None);
         return;
