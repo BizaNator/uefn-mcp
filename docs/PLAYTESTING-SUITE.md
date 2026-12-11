@@ -707,7 +707,7 @@ identity, the control input shape and the action-map binding.
 
 | Route (`source`) | Platform | Bridge status | Process image |
 |---|---|---|---|
-| `console:xbox` | xbox | capture supported from bridge v7; control (controller, click, key, text) supported from bridge v9 | Gaming App package, directly owned or a verified child of Windows Application Frame Host |
+| `console:xbox` | xbox | capture supported from bridge v7; control (controller, click, key, text) supported from bridge v10 | Gaming App package, directly owned or a verified child of Windows Application Frame Host |
 | `console:ps_remote_play` | ps | reserved (refused) | `RemotePlay.exe` |
 | `console:chiaki` | ps | reserved (refused) | `chiaki.exe` |
 
@@ -721,9 +721,9 @@ reads this pinned table for the reported version. A bridge version without a
 table supports no console route, so v6 is refused. Generic `window_input` or
 gamepad health from the bridge never counts as console evidence.
 
-**Scoped Xbox input requires bridge v9 with this update.** Bridges v7 and v8 still refuse input on
+**Scoped Xbox input requires bridge v10 with this update.** Bridges v7 and v8 still refuse input on
 Xbox shots, so a control run on those bridges returns
-`console_control_requires_bridge_v9`. PlayStation routes are reserved.
+`console_control_requires_bridge_v10`. PlayStation routes are reserved.
 
 A non-pc run must pass every check below before any capture, judge call or
 hosted run record is made.
@@ -735,13 +735,13 @@ hosted run record is made.
    - On a pc run, `controller` actions return `controller_choice_requires_console_platform`.
 3. **Bridge route support.** The bridge's version must have a pinned table, and the route must be marked supported in it.
    - Otherwise: `console_capture_target_unverified: bridge_version_unsupported:<v>`, `route_reserved:<route>` or `route_not_supported:<route>`.
-   - A control run on a bridge before v9 returns `console_control_requires_bridge_v9: bridge_capture_only:<route>`.
+   - A control run on a bridge before v10 returns `console_control_requires_bridge_v10: bridge_capture_only:<route>`.
 4. **Action map.** When client config `UEFN_PLAYTEST_CONSOLE_ACTION_MAP` names no file, the built-in reference table (`REFERENCE_PAD_STATES`) is used. A named `.json` file is checked for:
    - `schema:"uefn-console-action-map/2"` and a matching `platform`;
    - `choices:{<choice>:<gamepad state>}`, covering every choice the scenario can send.
 
    Review blocks and route receipts are optional. Otherwise: `console_action_map_unverified: <reason>`.
-5. **Control.** A control run needs a bridge that supports control on the route (v9 for xbox) and a controller that can attach right now. An automated press requires
+5. **Control.** A control run needs a bridge that supports control on the route (v10 for xbox) and a controller that can attach right now. An automated press requires
    a fresh, positively identified Fortnite playtest screen. The bridge checks
    the exact Xbox focus and, for scoped clicks, the current hit window.
 
