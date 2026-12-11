@@ -102,8 +102,9 @@ Live view, remote control and take over.
 
 ## Taking over from the PowerShell install
 
-Desktop asks an existing PowerShell-installed resident to hand off when idle. This requires
-native client v1.0.22 or later. On an older install, update that client through its normal
-update path, then reopen Desktop. The existing resident keeps serving until it can release
-its own lock. Desktop migrates the existing standard sign-in entry after it owns presence.
+Desktop asks an existing PowerShell-installed resident to hand off when idle. A running
+v1.0.21 resident normally updates itself to v1.0.22 or later through its existing idle
+update path. Desktop keeps retrying and takes over once the newer resident can release
+its own lock. If automatic updates are off, use the normal installer update for that
+client. Desktop migrates the existing standard sign-in entry after it owns presence.
 The per-user opt-out and custom startup entries stay in effect.
