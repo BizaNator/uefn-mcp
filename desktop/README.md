@@ -10,12 +10,12 @@ What it does:
 - Draws the tray icon and the settings window from the state file presence publishes, and hands the
   PC owner's switches back through the request file, the same two files `tray.ps1` used. Presence is
   started with `UEFN_MACHINE_TRAY=app`, so no PowerShell icon starts, and with `UEFN_DESKTOP_APP_EXE`,
-  so "Start at sign-in" starts the app (`--hidden`) and not a bare Node process.
+  so an explicit “Start at sign-in” change can start the app (`--hidden`). Starting the app preserves an existing sign-in choice and does not migrate it.
 - Opens Messages from the Portal in its own window. That window loads uefnmcp.com and gets none of
   the app's commands (`src-tauri/capabilities/default.json` lists the settings window only).
 - Updates itself from `https://uefnmcp.com/download/desktop/latest.json`. The update is verified
   against the public key baked in at build time (`UEFNMCP_UPDATER_PUBKEY`). A build without the key
-  has no updater and hides the update row.
+  has no updater and hides the update row. Manual and automatic installation both wait for the owned presence process to confirm that UEFN is closed and its work has drained.
 
 The app holds no credential and never calls the hosted service. Sign-in stays with the client.
 
@@ -47,8 +47,11 @@ publisher" once on install.
 
 CI (`.github/workflows/desktop.yml`) builds an unsigned installer on every pull request that touches
 the app. A `desktop-v<version>` tag builds the signed installer and `latest.json`; it needs the
-repository secret `TAURI_SIGNING_PRIVATE_KEY` (and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` if the key
-has one) and the repository variable `UEFNMCP_UPDATER_PUBKEY`.
+approved `desktop-release` environment with `TAURI_SIGNING_PRIVATE_KEY`, an optional
+`TAURI_SIGNING_PRIVATE_KEY_PASSWORD`, and the `UEFNMCP_UPDATER_PUBKEY` variable.
+The tag must be protected and point to a commit on main. Pull requests and manual CI builds produce
+unsigned artifacts without signing credentials. Tauri verifies the update artifact against its
+baked-in key. Windows SmartScreen publisher trust remains separate.
 
 ## Develop without Windows
 

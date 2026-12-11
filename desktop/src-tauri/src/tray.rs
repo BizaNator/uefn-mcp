@@ -82,7 +82,7 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
                     let _ = open_place(app, "machines");
                 }
                 "restart_client" => {
-                    app.state::<State>().lock().unwrap().client.restart();
+                    crate::restart_client_when_idle(app);
                     refresh(app);
                 }
                 "update" => {

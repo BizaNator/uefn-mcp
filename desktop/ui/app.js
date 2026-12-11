@@ -38,7 +38,7 @@ function render(state) {
   $('check-update').hidden = state.update.state === 'off';
   $('check-update').disabled = ['checking', 'installing'].includes(state.update.state);
   $('check-update').textContent = state.update.state === 'ready' ? 'Install now' : 'Check for updates';
-  $('client-words').textContent = clientWords(view.client, state.client_version);
+  $('client-words').textContent = state.client_notice || clientWords(view.client, state.client_version);
 }
 
 const call = (command, args) => invoke(command, args).then(state => { if (state) render(state); }).catch(() => invoke('get_state').then(render));

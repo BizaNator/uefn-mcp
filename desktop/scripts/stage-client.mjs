@@ -39,6 +39,7 @@ async function main() {
     mkdirSync(dirname(join(client, file)), { recursive: true });
     cpSync(join(repo, file), join(client, file));
   }
+  cpSync(join(repo, 'desktop', 'scripts', 'presence-child.mjs'), join(client, 'scripts', 'desktop-presence.mjs'));
   const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm';
   execFileSync(npm, ['ci', '--omit=dev', '--ignore-scripts', '--no-audit', '--no-fund'], { cwd: client, stdio: 'inherit', shell: process.platform === 'win32' });
   const version = JSON.parse(readFileSync(join(client, 'package.json'), 'utf8')).version;

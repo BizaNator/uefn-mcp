@@ -6,8 +6,10 @@
 //!   { scope, request_id, patch }
 //! A request is only honoured for the scope presence published, so nothing here can act for another account.
 
+use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
@@ -38,38 +40,26 @@ pub fn atomic_write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     })
 }
 
-/// True when a UEFN editor runs on this PC (Windows only; the same check presence makes).
-pub fn uefn_running() -> bool {
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        return Command::new("tasklist")
-            .args(["/FI", "IMAGENAME eq UnrealEditorFortnite-Win64-Shipping.exe", "/NH", "/FO", "CSV"])
-            .creation_flags(0x0800_0000)
-            .output()
-            .map(|out| String::from_utf8_lossy(&out.stdout).to_lowercase().contains("unrealeditorfortnite"))
-            .unwrap_or(false);
-    }
-    #[cfg(not(windows))]
-    false
-}
-
 /// Where the runtime and the client are: bundled beside the app, or a checkout while developing
 /// (`UEFNMCP_CLIENT_DIR`, with `node` from PATH).
 #[derive(Clone, Default)]
 pub struct Paths {
     pub node: PathBuf,
     pub client: PathBuf,
+    pub script: PathBuf,
 }
 
 pub fn locate(app: &AppHandle) -> Paths {
     #[cfg(debug_assertions)]
     if let Some(dir) = std::env::var_os("UEFNMCP_CLIENT_DIR") {
-        return Paths { node: PathBuf::from("node"), client: PathBuf::from(dir) };
+        return Paths { node: PathBuf::from("node"), client: PathBuf::from(dir),
+            script: PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../scripts/presence-child.mjs") };
     }
     let resources = app.path().resource_dir().unwrap_or_default();
     let node = resources.join("node").join(if cfg!(windows) { "node.exe" } else { "node" });
-    Paths { node, client: resources.join("client") }
+    let client = resources.join("client");
+    let script = client.join("scripts").join("desktop-presence.mjs");
+    Paths { node, client, script }
 }
 
 #[derive(Clone)]
@@ -84,6 +74,8 @@ pub struct Pending {
 pub struct Supervisor {
     paths: Paths,
     child: Option<Child>,
+    replies: Option<Receiver<String>>,
+    sequence: u64,
     stopped: bool,
     /// When the client last ended, and how many times in a row.
     ended: Option<Instant>,
@@ -112,7 +104,7 @@ impl Supervisor {
         if self.child.is_some() {
             return;
         }
-        let script = self.paths.client.join("scripts").join("presence.mjs");
+        let script = &self.paths.script;
         if !script.is_file() {
             self.ended = Some(Instant::now());
             self.failures += 1;
@@ -125,8 +117,10 @@ impl Supervisor {
             .env("UEFN_MACHINE_TRAY", "app")
             // The bundled client is replaced by the app's own updater, never by a git pull.
             .env("UEFN_MCP_AUTO_UPDATE", "0")
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
+            .env_remove("NODE_OPTIONS")
+            .env_remove("NODE_PATH")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
             .stderr(Stdio::null());
         if let Ok(exe) = std::env::current_exe() {
             // "Start at sign-in" then starts the app (hidden), which starts the client.
@@ -138,7 +132,18 @@ impl Supervisor {
             command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
         }
         match command.spawn() {
-            Ok(child) => self.child = Some(child),
+            Ok(mut child) => {
+                let (send, receive) = mpsc::sync_channel(4);
+                if let Some(output) = child.stdout.take() {
+                    std::thread::spawn(move || {
+                        for line in BufReader::new(output).lines().map_while(Result::ok) {
+                            if send.send(line).is_err() { break; }
+                        }
+                    });
+                }
+                self.replies = Some(receive);
+                self.child = Some(child);
+            }
             Err(_) => {
                 self.ended = Some(Instant::now());
                 self.failures += 1;
@@ -146,19 +151,51 @@ impl Supervisor {
         }
     }
 
-    pub fn stop(&mut self) {
-        self.stopped = true;
-        if let Some(mut child) = self.child.take() {
-            let _ = child.kill();
-            let _ = child.wait();
+    fn control(&mut self, operation: &str) -> bool {
+        self.sequence += 1;
+        let expected = self.sequence.to_string();
+        let Some(input) = self.child.as_mut().and_then(|child| child.stdin.as_mut()) else { return false; };
+        if writeln!(input, "{expected} {operation}").and_then(|()| input.flush()).is_err() { return false; }
+        let Some(replies) = &self.replies else { return false; };
+        let deadline = Instant::now() + Duration::from_secs(8);
+        while let Ok(reply) = replies.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+            if let Some((id, status)) = reply.split_once(' ') {
+                if id == expected { return status == "ok"; }
+            }
         }
+        false
     }
 
-    pub fn restart(&mut self) {
-        self.stop();
+    pub fn has_child(&self) -> bool { self.child.is_some() }
+
+    /// Only the owned child can confirm the paused admission gate and a fresh closed-editor census.
+    pub fn stop_when_idle(&mut self) -> bool {
+        if self.child.is_none() || !self.control("park") || !self.control("stop") {
+            if self.child.is_some() { self.control("resume"); }
+            return false;
+        }
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while let Some(child) = self.child.as_mut() {
+            match child.try_wait() {
+                Ok(Some(_)) => {
+                    self.child = None;
+                    self.replies = None;
+                    self.stopped = true;
+                    return true;
+                }
+                Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(25)),
+                _ => return false,
+            }
+        }
+        false
+    }
+
+    pub fn restart(&mut self) -> bool {
+        if self.has_child() && !self.stop_when_idle() { return false; }
         self.failures = 0;
         self.ended = None;
         self.start();
+        true
     }
 
     /// Called every 2 seconds: notice an ended client and start it again, waiting longer each time
@@ -175,6 +212,7 @@ impl Supervisor {
                 }
                 _ => {
                     self.child = None;
+                    self.replies = None;
                     self.ended = Some(Instant::now());
                     self.failures += 1;
                 }
@@ -195,7 +233,7 @@ impl Supervisor {
             "running"
         } else if self.stopped {
             "stopped"
-        } else if !self.paths.client.join("scripts").join("presence.mjs").is_file() {
+        } else if !self.paths.script.is_file() {
             "missing"
         } else {
             "restarting"
@@ -395,7 +433,7 @@ mod tests {
         assert!(supervisor.request_privacy(&state, "stills", json!("no")).is_err());
         assert!(supervisor.request_privacy(&state, "anything", json!(true)).is_err());
         assert!(supervisor.request_privacy(&None, "stills", json!(true)).is_err());
-        supervisor.stop();
+        if let Some(mut child) = supervisor.child.take() { let _ = child.kill(); let _ = child.wait(); }
         let _ = std::fs::remove_dir_all(dir);
     }
 }

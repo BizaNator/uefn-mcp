@@ -35,3 +35,28 @@ test('the updater feed points at uefnmcp.com and refuses an unsigned installer',
   assert.throws(() => latestJson({ version: '0.1', installer: 'a-setup.exe', signature: 's' }), /x\.y\.z/);
   assert.throws(() => latestJson({ version: '0.1.0', installer: '../evil.exe', signature: 's' }), /installer name/);
 });
+
+test('the desktop control pipe refuses incompatible or busy presence before any stop', async () => {
+  const { handleControl } = await import('../desktop/scripts/presence-child.mjs');
+  let stops = 0;
+  let idle = false;
+  let parked = false;
+  const stop = Object.assign(() => { stops++; }, {
+    parkForUpdate: async () => { parked = idle; return parked; },
+    recheckUpdateIdle: async () => parked && idle,
+    resumeAfterUpdate: () => { parked = false; },
+  });
+  assert.equal(await handleControl(() => assert.fail('legacy child must stay running'), 'stop'), false);
+  assert.equal(await handleControl(stop, 'park'), false);
+  assert.equal(await handleControl(stop, 'stop'), false);
+  idle = true;
+  assert.equal(await handleControl(stop, 'park'), true);
+  idle = false;
+  assert.equal(await handleControl(stop, 'stop'), false);
+  assert.equal(await handleControl(stop, 'resume'), true);
+  assert.equal(parked, false);
+  idle = true;
+  assert.equal(await handleControl(stop, 'park'), true);
+  assert.equal(await handleControl(stop, 'stop'), true);
+  assert.equal(stops, 1);
+});

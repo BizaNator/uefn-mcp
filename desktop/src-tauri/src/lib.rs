@@ -47,6 +47,8 @@ pub struct Shared {
     pub pending: Option<client::Pending>,
     pub update: UpdateState,
     pub quitting: bool,
+    pub update_busy: bool,
+    pub client_notice: Option<String>,
 }
 
 #[derive(Clone, Default, Serialize)]
@@ -98,6 +100,7 @@ pub fn snapshot(app: &AppHandle) -> Value {
         "view": view,
         "settings": shared.settings,
         "update": shared.update,
+        "client_notice": shared.client_notice,
     })
 }
 
@@ -138,8 +141,7 @@ fn set_auto_update(app: AppHandle, window: WebviewWindow, on: bool) -> Result<Va
 #[tauri::command]
 fn restart_client(app: AppHandle, window: WebviewWindow) -> Result<Value, String> {
     settings_window(&window)?;
-    app.state::<State>().lock().unwrap().client.restart();
-    refresh(&app);
+    restart_client_when_idle(&app);
     Ok(snapshot(&app))
 }
 
@@ -159,7 +161,7 @@ fn open_chat(app: AppHandle, window: WebviewWindow) -> Result<(), String> {
 #[tauri::command]
 async fn check_update(app: AppHandle, window: WebviewWindow) -> Result<Value, String> {
     settings_window(&window)?;
-    run_update(&app, true, true).await;
+    run_update(&app, true).await;
     Ok(snapshot(&app))
 }
 
@@ -218,55 +220,95 @@ fn set_update(app: &AppHandle, state: &str, version: Option<String>) {
     refresh(app);
 }
 
-/// Check the signed feed. `install` is false when the owner turned automatic updates off and this
-/// is the timed check: the update is then only announced.
-async fn run_update(app: &AppHandle, install: bool, manual: bool) {
+struct UpdateGuard(State);
+impl Drop for UpdateGuard {
+    fn drop(&mut self) {
+        self.0.lock().unwrap().update_busy = false;
+    }
+}
+
+/// Download and verify the release before asking the owned child to park and stop.
+async fn run_update(app: &AppHandle, manual: bool) {
     use tauri_plugin_updater::UpdaterExt;
     let Some(key) = option_env!("UEFNMCP_UPDATER_PUBKEY").filter(|key| !key.is_empty()) else {
         set_update(app, "off", None);
         return;
     };
+    let state = app.state::<State>().inner().clone();
+    {
+        let mut shared = state.lock().unwrap();
+        if shared.update_busy || shared.quitting || (!manual && !shared.settings.auto_update) { return; }
+        shared.update_busy = true;
+    }
+    let _guard = UpdateGuard(state.clone());
     set_update(app, "checking", None);
     let updater = match app.updater_builder().pubkey(key).build() {
         Ok(updater) => updater,
         Err(_) => return set_update(app, "failed", None),
     };
-    match updater.check().await {
-        Ok(Some(update)) => {
-            let version = Some(update.version.clone());
-            // An update restarts the client, and a client restarted in the middle of an editor call
-            // can leave that call stuck. Until presence reports idle itself, an automatic install
-            // waits for UEFN to be closed; "Install now" is the owner's own choice.
-            if !install || (!manual && client::uefn_running()) {
-                return set_update(app, "ready", version);
-            }
-            set_update(app, "installing", version.clone());
-            // The installer replaces the app; the client must not hold files open under it.
-            app.state::<State>().lock().unwrap().client.stop();
-            match update.download_and_install(|_, _| {}, || {}).await {
-                Ok(()) => app.restart(),
-                Err(_) => {
-                    app.state::<State>().lock().unwrap().client.restart();
-                    set_update(app, "failed", version);
-                }
-            }
+    let update = match updater.check().await {
+        Ok(Some(update)) => update,
+        Ok(None) => return set_update(app, "current", None),
+        Err(_) => return set_update(app, "failed", None),
+    };
+    let version = Some(update.version.clone());
+    let url = &update.download_url;
+    if url.scheme() != "https" || url.host_str() != Some("uefnmcp.com") ||
+        url.port().is_some() || !url.username().is_empty() || url.password().is_some() ||
+        !url.path().starts_with("/download/desktop/") || url.query().is_some() || url.fragment().is_some() {
+        return set_update(app, "failed", version);
+    }
+    let bytes = match update.download(|_, _| {}, || {}).await {
+        Ok(bytes) => bytes,
+        Err(_) => return set_update(app, "failed", version),
+    };
+    {
+        let mut shared = state.lock().unwrap();
+        if shared.quitting || (!manual && !shared.settings.auto_update) { return; }
+        if !shared.client.stop_when_idle() {
+            drop(shared);
+            return set_update(app, "ready", version);
         }
-        Ok(None) => set_update(app, "current", None),
-        Err(_) => set_update(app, "failed", None),
+    }
+    set_update(app, "installing", version.clone());
+    match update.install(bytes) {
+        Ok(()) => app.restart(),
+        Err(_) => {
+            state.lock().unwrap().client.start();
+            set_update(app, "failed", version);
+        }
     }
 }
 
-/// The tray's "Check for updates" and "Install update": always installs what it finds.
 pub async fn run_update_now(app: &AppHandle) {
-    run_update(app, true, true).await;
+    run_update(app, true).await;
+}
+
+pub fn restart_client_when_idle(app: &AppHandle) {
+    {
+        let state = app.state::<State>();
+        let mut shared = state.lock().unwrap();
+        if !shared.update_busy && !shared.quitting {
+            let restarted = shared.client.restart();
+            shared.client_notice = if restarted { None }
+                else { Some("Close UEFN and let the client finish its work before restarting.".into()) };
+        }
+    }
+    refresh(app);
 }
 
 pub fn quit(app: &AppHandle) {
     {
         let state = app.state::<State>();
         let mut shared = state.lock().unwrap();
+        if shared.update_busy || (shared.client.has_child() && !shared.client.stop_when_idle()) {
+            shared.client_notice = Some("Close UEFN and let the client finish its work before quitting.".into());
+            drop(shared);
+            show_settings(app);
+            refresh(app);
+            return;
+        }
         shared.quitting = true;
-        shared.client.stop();
     }
     app.exit(0);
 }
@@ -325,8 +367,7 @@ pub fn run() {
             tauri::async_runtime::spawn(async move {
                 tokio_sleep(Duration::from_secs(45)).await;
                 loop {
-                    let install = updater.state::<State>().lock().unwrap().settings.auto_update;
-                    run_update(&updater, install, false).await;
+                    run_update(&updater, false).await;
                     // An update that is waiting for UEFN to close is tried again sooner.
                     let waiting = updater.state::<State>().lock().unwrap().update.state == "ready" && install;
                     tokio_sleep(if waiting { UPDATE_RETRY } else { UPDATE_EVERY }).await;
