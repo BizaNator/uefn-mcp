@@ -90,6 +90,31 @@ class WindowClick(unittest.TestCase):
         self.assertEqual(self.events, [])
         self.assertEqual(self.managed_click(lambda *_: True)["error"], "shot_stale")
 
+    def test_managed_late_main_window_checks_crop_before_normal_hover_feedback(self):
+        self.popup["owner_chain"] = []
+        self.current = copy.deepcopy(self.popup)
+        self.clock += 5
+
+        def hover(x, y):
+            self.move(x, y)
+            self.pixels = b"z" * 16
+
+        with patch.object(bridge, "_input_foreground_root", return_value="203"), patch.object(
+                bridge, "move_abs", hover):
+            result = self.managed_click(lambda *_: True)
+            self.assertTrue(result["ok"], result)
+        self.assertEqual(self.events, [2, 4])
+
+    def test_managed_late_changed_main_window_crop_refuses_before_pointer_moves(self):
+        self.popup["owner_chain"] = []
+        self.current = copy.deepcopy(self.popup)
+        self.clock += 5
+        self.pixels = b"z" * 16
+        with patch.object(bridge, "_input_foreground_root", return_value="203"):
+            self.assertEqual(self.managed_click(lambda *_: True)["error"], "window_pixels_changed")
+        self.assertIsNone(self.point)
+        self.assertEqual(self.events, [])
+
     def test_managed_late_click_rechecks_ownership_after_visual_validation(self):
         self.clock += 5
         original = bridge._capture_window_pixels

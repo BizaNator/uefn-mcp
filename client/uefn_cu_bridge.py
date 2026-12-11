@@ -1683,11 +1683,16 @@ def _do_window_click(req, *, legacy_xbox=False, managed=False):
             raise ValueError("input_cursor_moved")
 
     try:
+        settle = 0.03
+        if refresh_allowed and not owned_popup and time.monotonic() - captured + settle > 3:
+            # Refresh before moving so ordinary hover feedback cannot make a
+            # stable main-window control appear to have changed.
+            captured = time.monotonic()
+            verify_pixels(3)
+            guard()
         move_abs(*pos)
-        time.sleep(0.03)
-        if refresh_allowed and time.monotonic() - captured > 3:
-            # Seat admission may use up the original shot's freshness. A new
-            # observation only replaces it if this exact crop still matches.
+        time.sleep(settle)
+        if refresh_allowed and owned_popup and time.monotonic() - captured > 3:
             guard_cursor()
             captured = time.monotonic()
             verify_pixels(3)
