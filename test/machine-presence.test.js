@@ -129,36 +129,71 @@ test('the supervisor connects once a project is open, keeps one connector, and r
   stopEditorRelay();
 });
 
-test('a Portal launch request opens the matching local project once and reports back without a path', async () => {
-  const { takeLaunches, findLocalProject } = await import('../src/machine-launch.js');
+test('a machine command opens the matching local project once and reports back without a path', async () => {
+  const { takeCommands, findLocalProject } = await import('../src/machine-launch.js');
   const reports = [];
   const hosted = { call: async (name, args) => { reports.push([name, args]); return {}; } };
-  const answer = { studios: [{ org_id: 'org_b', ok: true }, { org_id: 'org_a', ok: true, launch: { launch_id: '11111111-1111-4111-8111-111111111111', project_id: 'City' } }] };
+  const id = '11111111-1111-4111-8111-111111111111';
+  const answer = { studios: [{ org_id: 'org_b', ok: true }, { org_id: 'org_a', ok: true, command: { command_id: id, command: 'open', project_id: 'City' } }] };
   const opened = [];
-  const first = takeLaunches(answer, { hosted, uefnRunning: async () => false, find: async id => (id === 'City' ? 'C:\\Users\\me\\City\\City.uefnproject' : null),
+  const first = takeCommands(answer, { hosted, uefnRunning: async () => false, find: async pid => (pid === 'City' ? 'C:\\Users\\me\\City\\City.uefnproject' : null),
     launch: async opts => { opened.push(opts); return { ok: true }; } });
-  assert.equal(first.state, 'launching');
-  // A second answer while the first launch runs is refused, not stacked.
-  assert.equal(takeLaunches(answer, { hosted, uefnRunning: async () => false, launch: async () => ({ ok: true }) }).state, 'busy');
+  assert.equal(first.state, 'running');
+  // A second answer while the first command runs is refused, not stacked.
+  assert.equal(takeCommands(answer, { hosted, uefnRunning: async () => false, launch: async () => ({ ok: true }) }).state, 'busy');
   await first.done;
   assert.deepEqual(opened, [{ projectPath: 'C:\\Users\\me\\City\\City.uefnproject', action: 'launch' }]);
-  assert.deepEqual(reports.at(-1), ['studio_machine_launch_report', { org_id: 'org_a', launch_id: '11111111-1111-4111-8111-111111111111', outcome: 'opened' }]);
+  assert.deepEqual(reports.filter(r => r[1].command_id === id && r[1].org_id === 'org_a').map(r => [r[1].outcome, r[1].step]).slice(-2), [['working', 'opening'], ['done', undefined]]);
+  assert.equal(reports.every(r => r[0] === 'studio_machine_command_report'), true);
   // A failure says why in a few words, with no path.
   reports.length = 0;
-  const failed = takeLaunches(answer, { hosted, uefnRunning: async () => false, find: async () => 'x', launch: async () => ({ ok: false, error: 'Refused: a person used C:\\Users\\me\\Desktop in the last 2 minutes' }) });
+  const failed = takeCommands(answer, { hosted, uefnRunning: async () => false, find: async () => 'x', launch: async () => ({ ok: false, error: 'Refused: a person used C:\\Users\\me\\Desktop in the last 2 minutes' }) });
   await failed.done;
-  assert.equal(reports[0][1].outcome, 'failed');
-  assert.doesNotMatch(reports[0][1].note, /Users|C:\\/);
+  assert.equal(reports.at(-1)[1].outcome, 'failed');
+  assert.doesNotMatch(reports.at(-1)[1].note, /Users|C:\\/);
   // Not on this PC, or UEFN already open.
   reports.length = 0;
-  await takeLaunches(answer, { hosted, uefnRunning: async () => false, find: async () => null, launch: async () => ({ ok: true }) }).done;
-  await takeLaunches(answer, { hosted, uefnRunning: async () => true, launch: async () => ({ ok: true }) }).done;
+  await takeCommands(answer, { hosted, uefnRunning: async () => false, find: async () => null, launch: async () => ({ ok: true }) }).done;
+  await takeCommands(answer, { hosted, uefnRunning: async () => true, launch: async () => ({ ok: true }) }).done;
   assert.deepEqual(reports.map(r => r[1].note), ['That project is not on this PC.', 'UEFN is already open on this PC.']);
-  assert.equal(takeLaunches({ studios: [{ org_id: 'a', ok: true }] }, { hosted }).state, 'none');
+  assert.equal(takeCommands({ studios: [{ org_id: 'a', ok: true }] }, { hosted }).state, 'none');
   // Matching on disk: GUID, island code or name, case and braces ignored.
   const files = { A: '/p/A/A.uefnproject', B: '/p/B/B.uefnproject' };
   const bodies = { [files.A]: JSON.stringify({ title: 'Overruled' }), [files.B]: JSON.stringify({ ProjectId: '{0B0E6A46-1111-4222-8333-944455556666}' }) };
   const opts = { folders: ['/p/A', '/p/B', '/p/none'], find: f => files[f.split('/').pop()] || null, read: f => bodies[f] };
   assert.equal(await findLocalProject('0b0e6a46-1111-4222-8333-944455556666', opts), files.B);
   assert.equal(await findLocalProject('nothing-here', opts), null);
+});
+
+test('sync and reopen closes the editor normally, runs p4 sync in the island folder, reopens, and reports each step', async () => {
+  const { takeCommands, runMachineCommand } = await import('../src/machine-launch.js');
+  const reports = [];
+  const hosted = { call: async (name, args) => { reports.push(args); return {}; } };
+  const calls = [];
+  const file = '/islands/City/City.uefnproject';
+  const deps = {
+    hosted, uefnRunning: async () => true, find: async () => file,
+    launch: async opts => { calls.push(['editor', opts.action, opts.force === true]); return { ok: true }; },
+    p4: async (cmd, opts) => { calls.push(['p4', cmd, opts.cwd]); return { ok: true }; },
+  };
+  const answer = { studios: [{ org_id: 'org_a', ok: true, command: { command_id: '22222222-2222-4222-8222-222222222222', command: 'sync_reopen', project_id: 'City' } }] };
+  await takeCommands(answer, deps).done;
+  assert.deepEqual(calls, [['editor', 'close', false], ['p4', 'sync', '/islands/City'], ['editor', 'launch', false]]);
+  assert.deepEqual(reports.map(r => [r.outcome, r.step]), [['working', 'closing'], ['working', 'syncing'], ['working', 'opening'], ['done', undefined]]);
+  // A save prompt keeps the editor open: the close fails, nothing is synced, and the prompt is never answered.
+  calls.length = 0;
+  const blocked = await runMachineCommand({ command: 'sync', projectFile: file }, { ...deps, launch: async opts => { calls.push(['editor', opts.action, opts.force === true]); return { ok: false, error: 'UEFN is asking to save C:\\Users\\me\\x' }; } });
+  assert.equal(blocked.ok, false);
+  assert.deepEqual(calls, [['editor', 'close', false]]);
+  assert.doesNotMatch(blocked.note, /Users/);
+  // sync with the editor already closed: only p4 sync, and it stays closed.
+  calls.length = 0;
+  const closed = await runMachineCommand({ command: 'sync', projectFile: file }, { ...deps, uefnRunning: async () => false });
+  assert.deepEqual([closed.ok, calls], [true, [['p4', 'sync', '/islands/City']]]);
+  // p4 failing stops before reopening.
+  calls.length = 0;
+  const p4fail = await runMachineCommand({ command: 'sync_reopen', projectFile: file }, { ...deps, uefnRunning: async () => false, p4: async () => ({ ok: false, stderr: 'Perforce password (P4PASSWD) invalid or unset.' }) });
+  assert.deepEqual([p4fail.ok, p4fail.note, calls.length], [false, 'Perforce password (P4PASSWD) invalid or unset.', 0]);
+  // close on a closed editor is refused.
+  assert.equal((await runMachineCommand({ command: 'close', projectFile: file }, { ...deps, uefnRunning: async () => false })).note, 'UEFN is not open on this PC.');
 });

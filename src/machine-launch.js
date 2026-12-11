@@ -1,14 +1,16 @@
-// Open UEFN on this PC when a person asked for it in the Portal (VISL-550 Lane Q).
+// Machine commands on this PC (VISL-550 Lane Q): open, close, p4 sync with the editor
+// closed, and sync then reopen, asked by a person in the Portal or an agent of this account.
 //
-// studio_machine_checkin_all hands a request to this PC once, in one Studio's entry, as
-// launch { launch_id, project_id }. The server only does that for the same account that
-// checked this PC in, while UEFN is closed here. This module finds that project on disk,
-// opens it with the normal local launcher (launch_editor, no force: it refuses while a
-// person is using this desktop), and reports opened or failed. One launch at a time.
-// The report carries no path or user name.
+// studio_machine_checkin_all hands a command to this PC once, in one Studio's entry, as
+// command { command_id, command, project_id }. The server only does that for the same
+// account that checked this PC in. This module finds the project on disk, closes and opens
+// the editor with the normal local launcher (launch_editor, no force: it refuses while a
+// person is using this desktop, and a normal close never answers a save prompt), runs
+// p4 sync in the island folder, and reports each step, then done or failed. One command
+// at a time. A report carries no path or user name.
 import { readdirSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { findProjectFile, normalizeGuid, parseProjectFile } from './project-identity.js';
 
 const norm = value => String(value || '').trim().toLowerCase().replace(/[{}]/g, '');
@@ -44,39 +46,107 @@ export async function findLocalProject(projectId, { folders, find = findProjectF
   return null;
 }
 
-let launching = false;
+const P4_SYNC_TIMEOUT_MS = 25 * 60 * 1000;
+const PROGRESS_EVERY_MS = 5 * 60 * 1000;
+export const MACHINE_COMMANDS = Object.freeze(['open', 'close', 'sync', 'sync_reopen']);
+
+/** A launcher or p4 message, made short and free of paths and user names. */
+export function shortReason(text, fallback) {
+  const why = String(text || '').replace(/[A-Za-z]:\\[^\s"']*/g, '').replace(/\/(?:Users|home)\/[^\s"']*/g, '')
+    .replace(/\s+/g, ' ').trim().slice(0, 160);
+  return why || fallback;
+}
+
+/** The .uefnproject to act on: the one named, else the island this PC worked on last. */
+export async function projectFileFor(projectId, deps = {}) {
+  if (projectId) return (deps.find || findLocalProject)(projectId, deps);
+  const find = deps.findFile || findProjectFile;
+  for (const folder of deps.folders || await localIslandFolders(deps)) {
+    const file = find(folder);
+    if (file) return file;
+  }
+  return null;
+}
 
 /**
- * Act on any launch the check-in answer carries. Returns at once; the launch runs in the
- * background and reports when done. deps: hosted, launch, find, uefnRunning (tests).
+ * Close the editor, p4 sync with it closed, and reopen: the one sequence behind the
+ * Portal's and an agent's machine commands and the local p4_sync_cycle tool.
+ * command: open | close | sync | sync_reopen. deps: launch (launchEditor), p4 (runP4),
+ * uefnRunning, progress(step) called as each step starts. The editor closes normally:
+ * an unsaved-work prompt makes the close fail and is never answered here.
  */
-export function takeLaunches(checkin, deps) {
+export async function runMachineCommand({ command, projectFile }, deps) {
+  if (!MACHINE_COMMANDS.includes(command)) return { ok: false, note: 'Unknown command.' };
+  const progress = deps.progress || (() => {});
+  const open = await deps.uefnRunning();
+  if (command === 'open' && open) return { ok: false, note: 'UEFN is already open on this PC.' };
+  if (command === 'close' && !open) return { ok: false, note: 'UEFN is not open on this PC.' };
+  if (!projectFile && command !== 'sync') return { ok: false, note: 'That project is not on this PC.' };
+  const steps = [];
+  if (open && command !== 'open') {
+    await progress('closing');
+    const closed = await deps.launch({ projectPath: projectFile, action: 'close' });
+    if (!closed?.ok) return { ok: false, steps, note: shortReason(closed?.error, 'UEFN did not close. It may be asking to save work.') };
+    steps.push('closed');
+    if (command === 'close') return { ok: true, steps };
+  }
+  if (command === 'sync' || command === 'sync_reopen') {
+    if (!projectFile) return { ok: false, steps, note: 'No island folder on this PC to sync.' };
+    await progress('syncing');
+    const beat = setInterval(() => { void progress('syncing'); }, PROGRESS_EVERY_MS);
+    let synced;
+    try {
+      synced = await deps.p4('sync', { cwd: dirname(projectFile), timeoutMs: P4_SYNC_TIMEOUT_MS });
+    } catch (error) {
+      synced = { ok: false, error: error?.message };
+    } finally {
+      clearInterval(beat);
+    }
+    if (!synced?.ok) return { ok: false, steps, note: shortReason(synced?.error || synced?.stderr, 'p4 sync did not finish.') };
+    steps.push('synced');
+    if (command === 'sync') return { ok: true, steps };
+  }
+  await progress('opening');
+  const opened = await deps.launch({ projectPath: projectFile, action: 'launch' });
+  if (!opened?.ok) return { ok: false, steps, note: shortReason(opened?.error, 'The editor did not start.') };
+  steps.push('opened');
+  return { ok: true, steps };
+}
+
+let running = false;
+
+/**
+ * Act on a command the check-in answer carries (from the Portal or an agent of this account).
+ * Returns at once; the command runs in the background, reports each step, then done or failed.
+ * deps: hosted, launch, p4, find, uefnRunning (tests). One command at a time.
+ */
+export function takeCommands(checkin, deps) {
   const studios = Array.isArray(checkin?.studios) ? checkin.studios : [];
-  const asked = studios.find(s => s?.ok && s.launch?.launch_id && s.launch?.project_id);
+  const asked = studios.find(s => s?.ok && s.command?.command_id && s.command?.command);
   if (!asked) return { state: 'none' };
-  const report = (outcome, note) => deps.hosted.call('studio_machine_launch_report', {
-    org_id: asked.org_id, launch_id: asked.launch.launch_id, outcome, ...(note ? { note: String(note).slice(0, 200) } : {}),
+  const { command_id, command, project_id } = asked.command;
+  const report = (outcome, extra = {}) => deps.hosted.call('studio_machine_command_report', {
+    org_id: asked.org_id, command_id, outcome, ...extra, ...(extra.note ? { note: String(extra.note).slice(0, 200) } : {}),
   }).catch(() => {});
-  if (launching) {
-    void report('failed', 'This PC is already opening a project.');
+  if (running) {
+    void report('failed', { note: 'This PC is already running a command.' });
     return { state: 'busy' };
   }
-  launching = true;
+  running = true;
   const run = (async () => {
     try {
-      if (await deps.uefnRunning()) return report('failed', 'UEFN is already open on this PC.');
-      const file = await (deps.find || findLocalProject)(asked.launch.project_id);
-      if (!file) return report('failed', 'That project is not on this PC.');
-      const result = await deps.launch({ projectPath: file, action: 'launch' });
-      if (result?.ok) return report('opened');
-      // The launcher's own words can hold a path; send only a short reason without one.
-      const why = String(result?.error || 'The editor did not start.').replace(/[A-Za-z]:\\[^\s"']*/g, '').replace(/\/(?:Users|home)\/[^\s"']*/g, '').trim();
-      return report('failed', why || 'The editor did not start.');
+      const projectFile = await projectFileFor(project_id, deps);
+      const p4 = deps.p4 || (async (cmd, opts) => (await import('./p4.js')).runP4(cmd, opts));
+      const result = await runMachineCommand({ command, projectFile }, { ...deps, p4, progress: step => report('working', { step }) });
+      return result.ok ? report('done') : report('failed', { note: result.note });
     } catch {
-      return report('failed', 'The editor did not start.');
+      return report('failed', { note: 'The command did not finish.' });
     } finally {
-      launching = false;
+      running = false;
     }
   })();
-  return { state: 'launching', launch_id: asked.launch.launch_id, done: run };
+  return { state: 'running', command, command_id, done: run };
 }
+
+/** Older name, kept for callers of the first version. */
+export const takeLaunches = takeCommands;

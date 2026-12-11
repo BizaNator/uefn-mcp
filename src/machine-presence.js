@@ -11,8 +11,9 @@
 // Only one process per Windows user does this: the background task at sign-in, or an
 // agent app's stdio client when no background process holds the lock. Nothing runs
 // before a hosted sign-in exists: a tick never opens the browser.
-//   3. When a person asked in the Portal for this PC to open a project, the check-in answer
-//      says so once; src/machine-launch.js opens it with the local launcher and reports back.
+//   3. When a person in the Portal or an agent of this account sent this PC a command (open,
+//      close, p4 sync with the editor closed, or sync and reopen), the check-in answer says so
+//      once; src/machine-launch.js runs it with the local launcher and p4 and reports each step.
 // Opt out: UEFN_MACHINE_PRESENCE=0 (both parts) or UEFN_HOSTED_EDITOR_RELAY=0 (connector only).
 // Sends no IP address, user name or file path.
 import { closeSync, mkdirSync, openSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
@@ -85,7 +86,7 @@ export async function presenceTick(deps = {}) {
   } catch (error) {
     checkin = { error: String(error?.message || error).slice(0, 200) };
   }
-  // A person asked, in the Portal, for this PC to open a project: start it in the background.
+  // A command for this PC (open, close, sync, sync_reopen): start it in the background.
   const launch = deps.takeLaunches && !checkin?.error ? deps.takeLaunches(checkin) : null;
   // One reconnect loop: this supervisor, once a minute, only while UEFN runs.
   const relay = running
@@ -101,7 +102,7 @@ export async function startMachinePresence(deps = {}) {
   const lock = deps.lock || { take: () => takePresenceLock(), release: () => releasePresenceLock() };
   if (!lock.take()) return null;
   const { superviseEditorRelay } = await import('./editor-hosted-relay.js');
-  const { takeLaunches } = await import('./machine-launch.js');
+  const { takeCommands } = await import('./machine-launch.js');
   const { PlaytestHostedClient } = await import('./playtest-hosted.js');
   const { resolveHostedAccessToken } = await import('./hosted-mcp-client.js');
   const hosted = deps.hosted || new PlaytestHostedClient();
@@ -118,7 +119,7 @@ export async function startMachinePresence(deps = {}) {
     if (busy) return { state: 'busy' }; // a slow minute never stacks a second pass
     busy = true;
     const result = await presenceTick({ ...deps, env, hosted, signedIn, version, lastRelay, checkUefn: deps.checkUefn || (() => uefnRunning()), superviseRelay: deps.superviseRelay || superviseEditorRelay,
-      takeLaunches: deps.takeLaunches || (answer => takeLaunches(answer, {
+      takeLaunches: deps.takeLaunches || (answer => takeCommands(answer, {
         hosted, uefnRunning: () => uefnRunning(),
         launch: async opts => (await import('./launch-editor.js')).launchEditor(opts),
       })) })
