@@ -678,6 +678,8 @@ def _do_ping(req):
                             # max_age_ms is optional in window_input and the gamepad worker:
                             # absent means no frame-age check (owner ruling, off by default).
                             "input_max_age_optional": True,
+                            # Largest accepted explicit max_age_ms (a type bound, not a policy cap).
+                            "input_max_age_ms": INPUT_MAX_AGE_LIMIT_MS,
                             # hold/ptt ms accepted (type bound: the runner's 1800 s run ceiling;
                             # no policy cap). input_cancel interrupts a hold and releases the key.
                             "hold_max_ms": HOLD_MS_TYPE_BOUND, "input_cancel": True, "input_status": True}}
