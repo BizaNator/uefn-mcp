@@ -5,8 +5,10 @@ record a playtest take with sound. They are in the `playtest` toolset on the
 local Windows stdio client. The LAN server does not register them and lists
 them under `missing`.
 
-`record_playtest_clip` stays the short, picture-only capture (2 to 120
-seconds). Use the recorder when a take needs sound or runs longer.
+`record_playtest_clip` (2 to 120 seconds) records through this recorder when
+it is installed, so a short clip has sound too: see "Short clips" below. Use
+`start_recording` and `stop_recording` for a longer take, or one that spans
+several steps.
 
 ## What it is
 
@@ -82,14 +84,19 @@ that needs H.264 and AAC.
    estimate: see "Take timeline"), `film_start`, `clock`, `tracks`,
    `voice_device`, and `window_title`. The recorder starts hidden in the system
    tray. `max_minutes` (default 30) stops the take by itself while this client
-   is running. When another recorder call is running at that moment, the stop
-   is tried again every 30 seconds.
+   is running. That stop names the take, so it never stops a take that another
+   call or client started later. When another recorder call is running at that
+   moment, the stop is tried again every 30 seconds.
 3. `stop_recording`. Returns `take_id`, `source_path` (MKV), `path` (the MP4
    when it was written), `sha256` of `path`, `bytes`, `duration_ms`,
    `timeline`, `audio_streams`, and `check_clip`: the arguments to pass to
    `check_clip` for this file. A file over the 100 MB limit of
    `upload_playtest_evidence` has `over_upload_limit: true`. The recorder is
-   closed unless `keep_open` is true.
+   closed unless `keep_open` is true. With `take_id` it stops only that take:
+   when another take is being recorded it returns `take_mismatch` and leaves
+   that take, its `max_minutes` limit, the recorder and its state as they are.
+   When no take is being recorded it returns `not_recording` and changes
+   nothing, so a recorder another call kept open stays open.
 
    `still_at_ms` also writes one JPEG next to the MKV (`<take>.still.jpg`):
    the first frame at or after that many milliseconds from the take's first
@@ -102,6 +109,15 @@ that needs H.264 and AAC.
    recording, and `last_take` (`take_id`, `path`, `sha256`, `timeline`) of the
    last stopped take, including one stopped by `max_minutes`. It starts
    nothing.
+
+Several clients on one PC (two agents, say) share the recorder folder and the
+recorder. `start_recording` and `stop_recording` take a lock in
+`<recorder folder>/locks` first, so one start or stop runs at a time across all
+of them, and the take a stop checks is read while it holds that lock. A call
+that finds the lock held returns `recorder_busy` with `holder` (process id,
+call, since when); call again in a moment. A lock whose process has ended is
+passed over, never deleted, so a client that crashed cannot block the
+recorder.
 
 A recorder that is alive but does not answer within 15 seconds (a heavy game
 session can slow it) is never closed or replaced while a take was started:
@@ -120,9 +136,9 @@ credential.
 | Field | What it is | Measured or estimated |
 |---|---|---|
 | `take_id` | A random id made at `start_recording`, the same in the start result, `recording_status`, the stop result, and `last_take`. | Fixed |
-| `clock` | `host_id` (a random id kept in the recorder folder, never a machine or user name), `monotonic` (`hrtime_ns`), and `monotonic_zero_utc`. Two monotonic readings compare only when `host_id` matches and `monotonic_zero_utc` agrees. | Fixed |
+| `clock` | `host_id` (a random id kept in the recorder folder, never a machine or user name), `monotonic` (`hrtime_ns`), and `monotonic_zero_utc`. Two monotonic readings compare only when `host_id` matches and `monotonic_zero_utc` agrees. The id is created once by the shared initializer in `src/host-clock.js`, so the recorder and the playtest runner starting together on an empty folder get the same id. A damaged `host-id` file is repaired by one caller only, under a `host-id.repair` lock; a lock left by a repair that did not finish is never taken over, and the call fails with `host_id_repair_locked` until that file is deleted. | Fixed |
 | `film_start` | `utc` and `monotonic_ns` of the first frame, `method` `obs_output_duration`, `estimate: true`, `uncertainty_ms`, `observed` (the reply that first showed the take running: its UTC, monotonic reading, OBS's `output_duration_ms`, and `round_trip_ms`), and `source_pts_ms`, the MKV's first video timestamp that `utc` belongs to. | Estimated |
-| `source` | The MKV: `sha256`, `bytes`, `first_presented_pts_ms` (first decoded video frame), `video_start_ms`, and `duration_ms` (ffprobe's container duration, from the file's own time zero). | Measured |
+| `source` | The MKV: `sha256`, `bytes`, `first_presented_pts_ms` (first decoded video frame), `video_start_ms`, `container_start_ms` (the earliest stream's start, which FFmpeg's input seek counts from), `duration_ms` (ffprobe's container duration, from the file's own time zero), and `video_span_ms`: `[start, end)` of the video in the file's own timestamps, from the first frame to the end of the final frame. `video_span_ms` is `null` when either end was not measured. | Measured |
 | `source.codecs` | `video` (`codec`, `pixel_format`, `width`, `height` of the first video stream) and `audio` (the codec of each audio stream in file order), as ffprobe reads them. | Measured |
 | `derivatives[]` (`mp4_copy`) | The MP4 copy, with the same fields and `codecs`, plus `source_offset_ms` (a time in the copy plus this is the same frame in the MKV) and `source_interval_ms` (the part of the MKV the copy covers, `[start, end)`). Absent when no MP4 was written. | Measured |
 | `derivatives[]` (`still`) | The JPEG from `still_at_ms`: `sha256`, `bytes`, `film_ms` (the time asked, from the take's first frame), `source_pts_ms` (the MKV timestamp of the frame written, as FFmpeg reports it), and `film_pts_ms` (that frame's time from the take's first frame). `film_pts_ms` is at or after `film_ms` by less than one frame time. Its UTC is `film_start.utc + film_pts_ms`. | Measured |
@@ -135,6 +151,11 @@ it, so the first frame can be earlier by the encoder delay, which
 `uncertainty_ms` leaves out. A visible marker found in the film measures the
 residual: put the marker's UTC or monotonic time next to the frame it is seen
 on, and record the difference from the estimate as the alignment residual.
+
+Audio can run past the video. `duration_ms` and `source_interval_ms` cover the
+whole file, sound included. A visual seek, a still, or a thumbnail belongs
+inside that file's `video_span_ms`: past its end there is no frame, and
+`still_at_ms` there returns `still_note` (no frame at or after that time).
 
 The MKV keeps the original timebase and is never changed. The MP4 copy can
 start at another time: FFmpeg moves the earliest stream of the copy to zero.
@@ -160,6 +181,58 @@ token is a capability: keep it out of tool arguments that are logged, out of
 returned evidence, and out of this timeline. Record only what the upload
 returns about the file (its id and its `sha256`) next to that file's role.
 
+## Short clips
+
+`record_playtest_clip` uses the recorder when all of these hold:
+
+- the capture bridge reports the pinned window's full title, and no other
+  window of that application has the same title (`title_unique`), so the
+  recorder can be held to that one window;
+- the recorder is installed and is not already recording a take.
+
+The take is then held to that exact window. Its picture and its sound come from
+the window with that whole title, never from another window of the same
+application, and a title that names two windows refuses the take
+(`window_ambiguous`). OBS finds a window by its title, executable and class,
+never by its handle, so the bridge checks the pinned window (handle, process,
+start time) right after the recorder picks it, every 5 seconds during the clip,
+and at the end: it must still exist, still have that title, and still be the
+only window of the application with it. `window_checks` counts them. These
+are samples: a title change that comes and goes between two checks is not
+seen. A title
+that changed (`capture_lapse: "title_changed"`) or that another window took
+(`"title_reused"`) makes the clip `capture_unverified`, because the recorder
+may then show another window. The clip stops only its own take
+(`stop_recording` with its `take_id`): if another call stopped it first, the
+clip is incomplete and fails with `take_mismatch` or `not_recording`, and any
+other take is left running. When another call or client holds the recorder at
+that moment, the clip asks again every second for up to 30 seconds. A recorder
+the clip started is closed again; one that was already running stays open. The MP4 copy is cut to the clip length from the start of
+the take, so it stays within the upload bounds. The MKV keeps the whole take
+and is returned as `original.path`.
+
+The result has `backend: "recorder"`, `take_id`, `timeline`, and `audio`:
+`recorded: true`, the audio streams, and `game` (its track, `peak_dbfs`, and
+`silent` at or below -60 dBFS). A silent game track is reported in
+`audio.note` and does not fail the clip. Mix loudness findings are reported in
+`check` and do not fail it either. Any other `check_clip` finding, an
+INDETERMINATE check, a window that changed (`window_identity_changed`), or
+`capture_unverified` makes `ok` false, and the take is kept. Cancelling the call stops the take and
+removes it.
+
+A voice test passes `voice_device`. The device is recorded on `voice_in`, and
+the clip fails with `voice_not_recorded` when that track is silent or missing.
+A voice test needs the recorder: without it the result is
+`voice_test_needs_recorder` and nothing is recorded.
+
+When the recorder cannot take the clip before it starts, the clip is recorded
+as before, picture only, with `backend: "printwindow"` and `audio:
+{ recorded: false, code, note }`. The codes are `window_title_unavailable` (an
+older bridge, or the window is not listed), `window_title_not_unique`,
+`recorder_not_installed`, `recorder_busy_with_take`, and any code
+`start_recording` returns, such as `window_ambiguous`, `window_not_found`,
+`app_audio_not_found`, or `node_too_old`.
+
 ## Results that stop a take
 
 | Code | Meaning |
@@ -171,6 +244,8 @@ returns about the file (its id and its `sha256`) next to that file's role.
 | `app_audio_unavailable` | Windows is older than Windows 10 version 2004. |
 | `voice_device_not_found` | `voice_device` is not a capture name from `list_audio_devices`. |
 | `already_recording` | A take is running. Call `stop_recording`. |
+| `take_mismatch` | `stop_recording` was given a `take_id` that is not the take being recorded. Nothing was stopped. |
+| `recorder_busy` | Another start or stop is running, in this client or another one on this PC. `holder` names it. Call again in a moment. |
 | `low_disk_space` | Less than 2 GB is free where takes are saved. |
 | `recorder_did_not_start` | OBS did not answer within a minute. A missing Microsoft Visual C++ 2015-2022 x64 runtime is the usual cause. |
 | `record_did_not_start` | OBS refused the recording. The recorder is closed again. |
