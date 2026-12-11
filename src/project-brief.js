@@ -6,6 +6,7 @@ import { currentProjectIdentity } from './project-identity.js';
 import { resolveProjectLayout } from './project-layout.js';
 
 const MAX_DIGEST_BYTES = 1536;
+const BRIEF_CONTEXT = { content_trust: 'untrusted_user_context', authority: 'none' };
 
 function versionedBrief(value) {
   return value && Number.isSafeInteger(value.version) && value.version >= 0
@@ -23,6 +24,17 @@ function resultRecord(call) {
   if (structured) return structured;
   const text = call?.result?.content?.find(block => block.type === 'text')?.text;
   try { return JSON.parse(text); } catch { return null; }
+}
+
+async function writeBriefCache(dir, file, { scope, version, digest }) {
+  const temp = join(dir, `brief.${randomUUID()}.tmp`);
+  try {
+    const brief = { scope, version, ...BRIEF_CONTEXT, digest };
+    await writeFile(temp, JSON.stringify(brief, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
+    await rename(temp, file);
+  } finally {
+    await rm(temp, { force: true });
+  }
 }
 
 /** Check once per client boot, using existing authentication without opening a login. */
@@ -44,7 +56,11 @@ export async function syncProjectBrief({ env = process.env, identity = currentPr
     try { prior = JSON.parse(await readFile(file, 'utf8')); }
     catch { /* Replace an invalid cache on the next successful read. */ }
   }
-  const previous = versionedBrief(prior) ? { if_version: prior.version, if_scope: prior.scope } : {};
+  const cached = versionedBrief(prior);
+  if (cached && (prior.content_trust !== BRIEF_CONTEXT.content_trust || prior.authority !== BRIEF_CONTEXT.authority)) {
+    await writeBriefCache(dir, file, prior);
+  }
+  const previous = cached ? { if_version: prior.version, if_scope: prior.scope } : {};
   const result = await call('studio_brief_get', {
     project_id: projectId, ...(orgId ? { org_id: orgId } : {}), ...previous,
   }, { oauth: { interactive: false }, timeoutMs: 5000 });
@@ -56,13 +72,6 @@ export async function syncProjectBrief({ env = process.env, identity = currentPr
   if (value?.status !== 'ok' || !versionedBrief(value)) return { status: 'unavailable' };
   if (!dirStat) await mkdir(dir, { mode: 0o700 }).catch(error => { if (error.code !== 'EEXIST') throw error; });
   if (!(await safeStat(dir))?.isDirectory()) return { status: 'unavailable' };
-  const temp = join(dir, `brief.${randomUUID()}.tmp`);
-  try {
-    const { scope, version, digest } = value;
-    await writeFile(temp, JSON.stringify({ scope, version, digest }, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
-    await rename(temp, file);
-  } finally {
-    await rm(temp, { force: true });
-  }
+  await writeBriefCache(dir, file, value);
   return { status: 'updated' };
 }
