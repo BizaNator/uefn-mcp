@@ -14,7 +14,7 @@ export function editorRelayTransport({
   openSocket, poll, complete,
   now = Date.now, random = Math.random, setTimer = setTimeout, clearTimer = clearTimeout,
 }) {
-  let closed = false, ready = false, connecting = false;
+  let closed = false, ready = false, connecting = false, polling = false;
   let socket, reconnectTimer, deadline, pingTimer, wake, receipt, terminalError;
   let attempts = 0, pollAt = Infinity;
   const pending = new Map();
@@ -136,6 +136,16 @@ export function editorRelayTransport({
     });
   }
 
+  function close() {
+    closed = true;
+    clearTimer(reconnectTimer);
+    const current = socket;
+    socket = undefined;
+    clearConnection();
+    current?.terminate();
+    signal();
+  }
+
   return {
     start() { void connect(); },
     get online() { return ready; },
@@ -151,6 +161,7 @@ export function editorRelayTransport({
         if (!ready && now() >= pollAt) {
           pollAt = now() + fallbackDelay();
           try {
+            polling = true;
             const result = await poll();
             if (result.command) return result.command;
           } catch (error) {
@@ -158,7 +169,7 @@ export function editorRelayTransport({
               throw new Error('editor_relay_session_replaced');
             }
             if (error.hosted?.message === 'Editor connector not found.') throw error;
-          }
+          } finally { polling = false; }
           continue;
         }
         await sleep(ready ? Infinity : pollAt - now());
@@ -178,14 +189,11 @@ export function editorRelayTransport({
         }
       }
     },
-    close() {
-      closed = true;
-      clearTimer(reconnectTimer);
-      const current = socket;
-      socket = undefined;
-      clearConnection();
-      current?.terminate();
-      signal();
+    close,
+    closeIfIdle() {
+      if (closed || polling || connecting || pending.size || receipt) return false;
+      close();
+      return true;
     },
   };
 }

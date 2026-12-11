@@ -27,6 +27,8 @@ use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindo
 
 pub const PORTAL: &str = "https://uefnmcp.com/portal";
 const UPDATE_EVERY: Duration = Duration::from_secs(6 * 60 * 60);
+/// Alpha and beta ship several times a day.
+const UPDATE_EVERY_EARLY: Duration = Duration::from_secs(30 * 60);
 const UPDATE_RETRY: Duration = Duration::from_secs(15 * 60);
 /// Update day is hands off: UEFN and its agent get this much notice, then UEFN saves and closes.
 const UPDATE_NOTICE_SECS: i64 = 60;
@@ -39,11 +41,34 @@ const CLOSE_WAIT: Duration = Duration::from_secs(8 * 60);
 #[serde(default)]
 pub struct AppSettings {
     pub auto_update: bool,
+    /// release | beta | alpha: which update feed this PC follows.
+    pub channel: String,
+}
+
+/// The feed of a channel. Release keeps the plain address; the others have their own folder.
+fn channel_path(channel: &str) -> &'static str {
+    match channel {
+        "alpha" => "/download/desktop/alpha/",
+        "beta" => "/download/desktop/beta/",
+        _ => "/download/desktop/",
+    }
+}
+
+pub fn feed_url(channel: &str) -> String {
+    format!("https://uefnmcp.com{}latest.json", channel_path(channel))
+}
+
+fn channel_installer_path(path: &str, channel: &str) -> bool {
+    path.strip_prefix(channel_path(channel)).is_some_and(|name| {
+        name.ends_with("-setup.exe") && name.bytes().all(|byte| {
+            byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_')
+        })
+    })
 }
 
 impl Default for AppSettings {
     fn default() -> Self {
-        Self { auto_update: true }
+        Self { auto_update: true, channel: "release".into() }
     }
 }
 
@@ -85,9 +110,9 @@ fn settings_path() -> std::path::PathBuf {
 
 fn load_settings() -> AppSettings {
     match std::fs::read(settings_path()) {
-        Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or(AppSettings { auto_update: false }),
+        Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or(AppSettings { auto_update: false, ..AppSettings::default() }),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => AppSettings::default(),
-        Err(_) => AppSettings { auto_update: false },
+        Err(_) => AppSettings { auto_update: false, ..AppSettings::default() },
     }
 }
 
@@ -159,7 +184,21 @@ fn set_auto_update(app: AppHandle, window: WebviewWindow, on: bool) -> Result<Va
     {
         let state = app.state::<State>();
         let mut shared = state.lock().unwrap();
-        let settings = AppSettings { auto_update: on };
+        let settings = AppSettings { auto_update: on, ..shared.settings.clone() };
+        save_settings(&settings)?;
+        shared.settings = settings;
+    }
+    Ok(snapshot(&app))
+}
+
+#[tauri::command]
+fn set_channel(app: AppHandle, window: WebviewWindow, channel: String) -> Result<Value, String> {
+    settings_window(&window)?;
+    if !["release", "beta", "alpha"].contains(&channel.as_str()) { return Err("unknown_channel".into()); }
+    {
+        let state = app.state::<State>();
+        let mut shared = state.lock().unwrap();
+        let settings = AppSettings { channel, ..shared.settings.clone() };
         save_settings(&settings)?;
         shared.settings = settings;
     }
@@ -278,7 +317,12 @@ async fn run_update(app: &AppHandle, manual: bool) {
     }
     let _guard = UpdateGuard(state.clone());
     set_update(app, "checking", None);
-    let updater = match app.updater_builder().pubkey(key).build() {
+    let channel = state.lock().unwrap().settings.channel.clone();
+    let feed = feed_url(&channel).parse().expect("fixed address");
+    let updater = match app.updater_builder().pubkey(key)
+        .configure_client(|client| client.redirect(reqwest::redirect::Policy::none()))
+        .timeout(Duration::from_secs(90))
+        .endpoints(vec![feed]).and_then(|builder| builder.build()) {
         Ok(updater) => updater,
         Err(_) => return set_update(app, "failed", None),
     };
@@ -291,23 +335,27 @@ async fn run_update(app: &AppHandle, manual: bool) {
     let url = &update.download_url;
     if url.scheme() != "https" || url.host_str() != Some("uefnmcp.com") ||
         url.port().is_some() || !url.username().is_empty() || url.password().is_some() ||
-        !url.path().starts_with("/download/desktop/") || url.query().is_some() || url.fragment().is_some() {
+        !channel_installer_path(url.path(), &channel) || url.query().is_some() || url.fragment().is_some() {
         return set_update(app, "failed", version);
     }
     let bytes = match update.download(|_, _| {}, || {}).await {
         Ok(bytes) => bytes,
         Err(_) => return set_update(app, "failed", version),
     };
-    if !manual && !state.lock().unwrap().settings.auto_update {
+    let still_selected = {
+        let shared = state.lock().unwrap();
+        shared.settings.channel == channel && (manual || shared.settings.auto_update)
+    };
+    if !still_selected {
         return set_update(app, "ready", version);
     }
     let idle = state.lock().unwrap().client.stop_when_idle();
-    if !idle && !close_uefn_with_notice(app, &state, &version, manual).await {
+    if !idle && !close_uefn_with_notice(app, &state, &version, manual, &channel).await {
         return;
     }
     let install_allowed = {
         let mut shared = state.lock().unwrap();
-        let allowed = !shared.quitting && (manual || shared.settings.auto_update);
+        let allowed = !shared.quitting && shared.settings.channel == channel && (manual || shared.settings.auto_update);
         if !allowed && !shared.quitting { shared.client.start(); }
         allowed
     };
@@ -325,7 +373,7 @@ async fn run_update(app: &AppHandle, manual: bool) {
 
 /// UEFN is open or the client is busy. Tell the person and the agent, wait a minute (the person can
 /// put it off), have the client save and close UEFN, then stop the client. True when it stopped.
-async fn close_uefn_with_notice(app: &AppHandle, state: &State, version: &Option<String>, manual: bool) -> bool {
+async fn close_uefn_with_notice(app: &AppHandle, state: &State, version: &Option<String>, manual: bool, channel: &str) -> bool {
     // Tie the notice, close, report and reopen intent to one attempt.
     let attempt = uuid::Uuid::new_v4().to_string();
     let give_up = |words: Option<&str>| {
@@ -356,7 +404,7 @@ async fn close_uefn_with_notice(app: &AppHandle, state: &State, version: &Option
     loop {
         tokio_sleep(Duration::from_millis(500)).await;
         let mut shared = state.lock().unwrap();
-        if shared.quitting || (!manual && !shared.settings.auto_update) {
+        if shared.quitting || shared.settings.channel != channel || (!manual && !shared.settings.auto_update) {
             drop(shared);
             return give_up(None);
         }
@@ -455,7 +503,7 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(state)
         .invoke_handler(tauri::generate_handler![
-            get_state, set_privacy, set_auto_update, restart_client, open_portal, open_chat, check_update, delay_update
+            get_state, set_privacy, set_auto_update, restart_client, open_portal, open_chat, check_update, delay_update, set_channel
         ])
         .on_window_event(|window, event| {
             // Closing a window leaves the app in the tray; Quit is in the tray menu.
@@ -502,12 +550,12 @@ pub fn run() {
                 loop {
                     run_update(&updater, false).await;
                     // An update that is waiting for UEFN to close is tried again sooner.
-                    let waiting = {
+                    let (waiting, early) = {
                         let state = updater.state::<State>();
                         let shared = state.lock().unwrap();
-                        shared.update.state == "ready" && shared.settings.auto_update
+                        (shared.update.state == "ready" && shared.settings.auto_update, shared.settings.channel != "release")
                     };
-                    tokio_sleep(if waiting { UPDATE_RETRY } else { UPDATE_EVERY }).await;
+                    tokio_sleep(if waiting { UPDATE_RETRY } else if early { UPDATE_EVERY_EARLY } else { UPDATE_EVERY }).await;
                 }
             });
             Ok(())
@@ -529,4 +577,21 @@ async fn tokio_sleep(duration: Duration) {
     let started = Instant::now();
     let _ = tauri::async_runtime::spawn_blocking(move || std::thread::sleep(duration)).await;
     debug_assert!(started.elapsed() >= duration);
+}
+
+#[cfg(test)]
+mod update_channel_tests {
+    use super::{channel_installer_path, feed_url};
+
+    #[test]
+    fn feeds_and_installers_are_separate_per_channel() {
+        assert_eq!(feed_url("release"), "https://uefnmcp.com/download/desktop/latest.json");
+        assert_eq!(feed_url("beta"), "https://uefnmcp.com/download/desktop/beta/latest.json");
+        assert_eq!(feed_url("alpha"), "https://uefnmcp.com/download/desktop/alpha/latest.json");
+        assert!(channel_installer_path("/download/desktop/beta/v-setup.exe", "beta"));
+        assert!(!channel_installer_path("/download/desktop/beta/v-setup.exe", "release"));
+        assert!(!channel_installer_path("/download/desktop/alpha/v-setup.exe", "beta"));
+        assert!(!channel_installer_path("/download/desktop/beta/%2f-setup.exe", "beta"));
+        assert!(!channel_installer_path("/download/desktop/beta/latest.json", "beta"));
+    }
 }

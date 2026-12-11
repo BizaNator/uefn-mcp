@@ -94,8 +94,9 @@ export function createUpdateControl(stop, deps = {}) {
   let notice;
   let closing = false;
   let closedId;
+  const validVersion = version => /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/.test(version || '');
   return async (operation, id, argument) => {
-    if (operation === 'reopen') return reopenAfterUpdate({ ...deps, version: argument });
+    if (operation === 'reopen' && validVersion(argument)) return reopenAfterUpdate({ ...deps, version: argument });
     if (!/^[a-f0-9-]{36}$/.test(id)) return false;
     if (operation === 'notice') {
       if (closing || argument !== '60') return false;
@@ -127,7 +128,7 @@ export function createUpdateControl(stop, deps = {}) {
       });
       return true;
     }
-    if (operation === 'commit' && closedId === id && /^\d+\.\d+\.\d+$/.test(argument || '')) {
+    if (operation === 'commit' && closedId === id && validVersion(argument)) {
       let pending;
       try { pending = JSON.parse(readFileSync(reopenFile(env), 'utf8')); } catch { return true; }
       if (pending.id !== id) return false;
@@ -148,7 +149,7 @@ async function run() {
   let stopping = false;
   const updateControl = createUpdateControl(stop);
   control.on('line', line => {
-    const update = /^(\d{1,12}) (notice|clear|close|commit|reopen) ([a-f0-9-]{36}|read)(?: ([0-9.]{1,32}))?$/.exec(line);
+    const update = /^(\d{1,12}) (notice|clear|close|commit|reopen) ([a-f0-9-]{36}|read)(?: ([0-9A-Za-z.+-]{1,64}))?$/.exec(line);
     if (update) {
       void updateControl(update[2], update[3], update[4]).catch(() => false)
         .then(ok => process.stdout.write(update[1] + (ok ? ' ok\n' : ' busy\n')));

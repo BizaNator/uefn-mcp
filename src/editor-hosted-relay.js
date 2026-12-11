@@ -52,6 +52,16 @@ export function relayIdleForPresenceUpdate() {
     && !active.activeCall && !active.authoredVerseWorking);
 }
 
+// Desktop maintenance only drains the resident's own supervised connector.
+export function parkEditorRelayForDesktopMaintenance() {
+  if (relayIdleForPresenceUpdate()) return true;
+  if (starting || active?.state !== 'running' || active.stop || !active.runDeps.supervised ||
+      active.owner !== owner() || active.activeCall || active.authoredVerseWorking ||
+      !active.transport?.closeIfIdle()) return false;
+  active.stop = true;
+  return true;
+}
+
 export function stopEditorRelay() {
   if (active && active.owner !== owner()) throw new Error('relay_caller_mismatch');
   if (active) {

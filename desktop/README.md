@@ -15,7 +15,9 @@ What it does:
   the app's commands (`src-tauri/capabilities/default.json` lists the settings window only).
 - Updates itself from `https://uefnmcp.com/download/desktop/latest.json`. The update is verified
   against the public key baked in at build time (`UEFNMCP_UPDATER_PUBKEY`). A build without the key
-  has no updater and hides the update row. When UEFN is open or the client is busy, the app
+  has no updater and hides the update row. The default Release channel uses the canonical feed.
+  Beta and Alpha each use their own configured subdirectory and require a separately published
+  signed feed. A missing channel feed leaves the installed app in place. When UEFN is open or the client is busy, the app
   displays a 60-second notice and offers “Wait 15 minutes” up to four times. Agents can see the
   countdown in `client_status.pendingRestart`. The update requires the exact editor session to
   prove its project was saved and then close normally. It waits another 15 minutes when custody,

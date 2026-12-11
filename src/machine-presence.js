@@ -153,7 +153,7 @@ export async function startMachinePresence(deps = {}) {
   if (env.UEFN_MACHINE_PRESENCE === '0') return null;
   const lock = deps.lock || { take: () => takePresenceLock(), release: () => releasePresenceLock() };
   if (!deps.beforeAcquire && !lock.take()) return null;
-  const { superviseEditorRelay, withTimedEditor, relayIdleForPresenceUpdate } = await import('./editor-hosted-relay.js');
+  const { superviseEditorRelay, withTimedEditor, relayIdleForPresenceUpdate, parkEditorRelayForDesktopMaintenance } = await import('./editor-hosted-relay.js');
   const { takeCommands, machineCommandRunning } = await import('./machine-launch.js');
   const { PlaytestHostedClient } = await import('./playtest-hosted.js');
   const { resolveHostedAccessToken } = await import('./hosted-mcp-client.js');
@@ -256,16 +256,18 @@ export async function startMachinePresence(deps = {}) {
   timer.unref?.();
   const stop = () => { stopped = true; clearInterval(timer); notifications.stop?.(); privacy.stop?.(); tray?.stop(); lock.release(); };
   const verifyClosed = deps.confirmEditorClosed || (async () => !await uefnRunning({ failClosed: true }));
-  const maintenanceIdle = () => !stopped && !busy && !stillWork && !commandReports &&
-    !machineCommandRunning() && relayIdleForPresenceUpdate() && !receipts.pending().length;
+  const presenceIdle = () => !stopped && !busy && !stillWork && !commandReports &&
+    !machineCommandRunning() && !receipts.pending().length;
+  const maintenanceIdle = () => presenceIdle() && relayIdleForPresenceUpdate();
   stop.recheckUpdateIdle = async () => updatePaused && maintenanceIdle() && await verifyClosed();
   stop.parkForDesktopMaintenance = () => {
-    if (updatePaused || !maintenanceIdle()) return false;
+    if (updatePaused || !presenceIdle() || !parkEditorRelayForDesktopMaintenance()) return false;
     updatePaused = true;
     return true;
   };
   stop.parkForUpdate = async () => {
-    if (!stop.parkForDesktopMaintenance()) return false;
+    if (updatePaused || !maintenanceIdle()) return false;
+    updatePaused = true;
     try {
       if (await stop.recheckUpdateIdle()) return true;
     } catch { /* Unknown editor state leaves the resident running. */ }
