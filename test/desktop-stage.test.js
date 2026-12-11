@@ -284,3 +284,44 @@ test('Desktop startup requests cooperative handoff before it can migrate a legac
   assert.doesNotMatch(startup, /taskkill|Stop-Process/);
   assert.ok(clientFiles(['client/desktop-presence-peer.ps1']).includes('client/desktop-presence-peer.ps1'));
 });
+
+test('the app takes over from the PowerShell install: only that older client is stopped, and the sign-in entry follows', async () => {
+  const { mkdtempSync, mkdirSync, writeFileSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const child = await import('../desktop/scripts/presence-child.mjs');
+  const env = { LOCALAPPDATA: mkdtempSync(join(tmpdir(), 'desk-take-')), UEFN_DESKTOP_APP_EXE: 'C:\\Apps\\UEFNMCP\\uefnmcp-desktop.exe' };
+  mkdirSync(join(env.LOCALAPPDATA, 'uefn-mcp'));
+  writeFileSync(join(env.LOCALAPPDATA, 'uefn-mcp', 'presence.lock'), '4242');
+  const make = (commandLine, work = 'idle') => {
+    const calls = []; let alive = true;
+    const run = (file, args, _options, done) => {
+      calls.push([file, args.join(' ')]);
+      if (file === 'taskkill.exe') alive = false;
+      const text = args.join(' ');
+      done(null, /"busy"/.test(text) ? work : /Win32_Process/.test(text) ? commandLine : '');
+    };
+    return { calls, deps: { env, run, platform: 'win32', isAlive: () => alive } };
+  };
+  const older = make('"C:\\Program Files\\nodejs\\node.exe"  "C:\\Users\\A\\AppData\\Local\\uefn-mcp\\scripts\\presence.mjs"');
+  assert.equal(await child.takeOverInstalledClient(older.deps), 'taken');
+  assert.deepEqual(older.calls.at(-1), ['taskkill.exe', '/PID 4242 /T /F']);
+
+  const syncing = make('"C:\\Program Files\\nodejs\\node.exe"  "C:\\Users\\A\\AppData\\Local\\uefn-mcp\\scripts\\presence.mjs"', 'busy');
+  assert.equal(await child.takeOverInstalledClient(syncing.deps), 'busy');
+  assert.equal(syncing.calls.some(call => call[0] === 'taskkill.exe'), false);
+
+  writeFileSync(join(env.LOCALAPPDATA, 'uefn-mcp', 'desktop-presence-capability.json'), JSON.stringify({ pid: 4242, token: 'x' }));
+  const newer = make('"C:\\Program Files\\nodejs\\node.exe"  "C:\\Users\\A\\AppData\\Local\\uefn-mcp\\scripts\\presence.mjs"');
+  assert.equal(await child.takeOverInstalledClient(newer.deps), 'cooperative');
+  assert.equal(newer.calls.length, 0);
+  rmSync(join(env.LOCALAPPDATA, 'uefn-mcp', 'desktop-presence-capability.json'));
+
+  const stranger = make('"C:\\Program Files\\nodejs\\node.exe" C:\\other\\server.js');
+  assert.equal(await child.takeOverInstalledClient(stranger.deps), 'other');
+  assert.equal(stranger.calls.some(call => call[0] === 'taskkill.exe'), false);
+  assert.equal(await child.takeOverInstalledClient({ ...older.deps, platform: 'linux' }), 'none');
+  const entry = make('');
+  assert.equal(await child.pointSignInEntryAtApp(entry.deps), true);
+  assert.match(entry.calls[0][1], /UEFN-MCP-Presence.*--hidden/);
+});
