@@ -12,6 +12,7 @@
 // arguments {toolset_name, tool_name, arguments}. The reply content is JSON
 // text whose `returnValue` is the toolset result. callToolset() unwraps it.
 
+import { CLIENT_VERSION } from './client-version.js';
 import { join } from 'path';
 import {
   MCP_ACCEPT,
@@ -196,7 +197,7 @@ export class EpicMcpClient {
       params: {
         protocolVersion: MCP_PROTOCOL_VERSION,
         capabilities: {},
-        clientInfo: { name: 'uefn-mcp', version: '1.0.0' },
+        clientInfo: { name: 'uefn-mcp', version: CLIENT_VERSION },
       },
     });
     if (!init.res.ok) throw new Error(`Epic MCP initialize HTTP ${init.res.status}: ${String(init.text || '').slice(0, 300)}`);

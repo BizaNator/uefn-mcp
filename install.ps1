@@ -77,7 +77,10 @@
   Skip npm install.
 
 .PARAMETER SkipFetch
-  Do not git clone / pull. Use the resolved checkout as-is.
+  Use the resolved checkout as-is without checking GitHub.
+
+.PARAMETER UseGit
+  Use Git instead of the checksum-verified public release archive for a new checkout.
 
 .PARAMETER SkipSetup
   Do not run client\setup.ps1 even when -ProjectPath is set.
@@ -116,8 +119,8 @@
   provision_worker.cmd ONSTART tasks -- those stay /registerstartup on that script.
 
 .PARAMETER UpdateOnly
-  Fast-forward the checkout to origin/<Branch>, npm install only if the lockfile
-  changed, print old/new SHA, then exit. Does not arm a project and does not
+  Update the installed public release or fast-forward to origin/<Branch>, then run npm install only if the lockfile
+  changed, report the active version, then exit. Does not arm a project and does not
   write CONNECT.md / print the paste-to-agent one-liner unless -ProjectPath
   is also given.
 
@@ -165,6 +168,7 @@ param(
   [string]$EpicMcpUrl = 'http://127.0.0.1:8010/mcp',
   [switch]$SkipNpm,
   [switch]$SkipFetch,
+  [switch]$UseGit,
   [switch]$SkipSetup,
   [string]$PipelineRoot,
   [switch]$SharedScripts,
@@ -508,6 +512,182 @@ function Test-ValidCheckout([string]$Dir) {
   return (Test-Path -LiteralPath (Join-Path $Dir 'index.js')) -and (Test-Path -LiteralPath (Join-Path $Dir 'package.json'))
 }
 
+function Assert-ReleasePath([string]$Root, [string]$RelativePath) {
+  $path = $Root
+  foreach ($part in @('') + $RelativePath.Split('/')) {
+    if ($part) { $path = Join-Path $path $part }
+    $item = Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+    if ($item -and ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+      throw "Release install cannot write through a link: $path"
+    }
+  }
+}
+
+function Expand-VerifiedRelease([string]$Archive, [string]$Destination, [string]$Tag) {
+  Add-Type -AssemblyName System.IO.Compression
+  Add-Type -AssemblyName System.IO.Compression.FileSystem
+  $zip = [IO.Compression.ZipFile]::OpenRead($Archive)
+  $paths = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+  try {
+    foreach ($entry in $zip.Entries) {
+      $name = $entry.FullName
+      $external = $entry.ExternalAttributes
+      if (($external -band 1024) -or (($external -shr 16) -band 61440) -eq 40960) {
+        throw "Release archive contains a link: $name"
+      }
+      $relative = $name.TrimEnd('/')
+      foreach ($part in $relative.Split('/')) {
+        if (!$part -or $part -match '[\x00-\x1f<>:"\\|?*]' -or $part -match '[. ~]$|~[0-9]' -or
+            $part -match '^(CON|PRN|AUX|NUL|COM[1-9\u00b9\u00b2\u00b3]|LPT[1-9\u00b9\u00b2\u00b3])($|\.)' -or
+            $part -match '^(\.git|\.env(\..*)?|\.dev\.vars|\.uefn-mcp-release(-lock)?|node_modules|hosted-mcp-oauth\.json|CONNECT\.md)$') {
+          throw "Invalid or protected release archive path: $name"
+        }
+      }
+      if ($relative -match '^(\.mcp\.json|\.cursor/|\.claude/|\.codex/)') {
+        throw "Protected local configuration path: $name"
+      }
+      if (!$paths.Add($relative)) { throw "Duplicate release archive path: $name" }
+      $target = Join-Path $Destination ($relative.Replace('/', [IO.Path]::DirectorySeparatorChar))
+      if ($name.EndsWith('/')) {
+        [IO.Directory]::CreateDirectory($target) | Out-Null
+        continue
+      }
+      [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($target)) | Out-Null
+      $inputStream = $entry.Open()
+      try {
+        $outputStream = [IO.File]::Open($target, [IO.FileMode]::CreateNew)
+        try { $inputStream.CopyTo($outputStream) } finally { $outputStream.Dispose() }
+      } finally { $inputStream.Dispose() }
+    }
+  } finally { $zip.Dispose() }
+
+  foreach ($required in @('VERSION', 'install.ps1', 'index.js', 'package.json', 'package-lock.json', 'client/setup.ps1')) {
+    if (!(Test-Path -LiteralPath (Join-Path $Destination $required) -PathType Leaf)) {
+      throw "Release archive is missing $required at its root"
+    }
+  }
+  if ((Get-Content -LiteralPath (Join-Path $Destination 'VERSION') -Raw).Trim() -cne $Tag) {
+    throw "Release archive VERSION does not match $Tag"
+  }
+  $manifest = Get-Content -LiteralPath (Join-Path $Destination 'package.json') -Raw | ConvertFrom-Json
+  if (("v" + $manifest.version) -cne $Tag) { throw "Release package.json version does not match $Tag" }
+}
+
+function Publish-ReleaseTree([string]$Staging, [string]$Destination, [string]$Backup) {
+  Assert-ReleasePath $Destination ''
+  [IO.Directory]::CreateDirectory($Destination) | Out-Null
+  $lockPath = Join-Path $Destination '.uefn-mcp-release-lock'
+  $lock = [IO.File]::Open($lockPath, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
+  $completed = [System.Collections.Generic.List[object]]::new()
+  try {
+    if (Test-Path -LiteralPath (Join-Path $Destination '.git')) {
+      throw 'Release archives cannot update a Git checkout'
+    }
+    $version = Join-Path $Destination 'VERSION'
+    if (Test-Path -LiteralPath $version -PathType Leaf) {
+      $installed = (Get-Content -LiteralPath $version -Raw).Trim()
+      $incoming = (Get-Content -LiteralPath (Join-Path $Staging 'VERSION') -Raw).Trim()
+      if ($installed -match '^v[0-9]+\.[0-9]+\.[0-9]+$' -and
+          [version]$installed.Substring(1) -ge [version]$incoming.Substring(1)) { return }
+    }
+    $files = @(Get-ChildItem -LiteralPath $Staging -Recurse -Force -File |
+      Where-Object { $_.FullName -ne (Join-Path $Staging 'VERSION') })
+    $files += Get-Item -LiteralPath (Join-Path $Staging 'VERSION')
+    foreach ($file in $files) {
+      $relative = $file.FullName.Substring($Staging.Length + 1).Replace('\', '/')
+      Assert-ReleasePath $Destination $relative
+      $target = Join-Path $Destination $relative
+      $existing = Get-Item -LiteralPath $target -Force -ErrorAction SilentlyContinue
+      if ($existing -and ($existing.PSIsContainer -or ($existing.Attributes -band [IO.FileAttributes]::ReadOnly))) {
+        throw "Release file would replace a directory or read-only file: $target"
+      }
+    }
+    foreach ($file in $files) {
+      $relative = $file.FullName.Substring($Staging.Length + 1)
+      $target = Join-Path $Destination $relative
+      $saved = $null
+      if (Test-Path -LiteralPath $target) {
+        $saved = Join-Path $Backup $relative
+        [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($saved)) | Out-Null
+        [IO.File]::Copy($target, $saved)
+      }
+      [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($target)) | Out-Null
+      $completed.Add(@{ Target = $target; Saved = $saved })
+      [IO.File]::Copy($file.FullName, $target, $true)
+    }
+  } catch {
+    $failure = $_
+    $rollbackFailures = foreach ($file in $completed) {
+      try {
+        if ($file.Saved) {
+          [IO.File]::Copy($file.Saved, $file.Target, $true)
+        } elseif (Test-Path -LiteralPath $file.Target) {
+          [IO.File]::Delete($file.Target)
+        }
+      } catch { $_ }
+    }
+    if ($rollbackFailures) {
+      New-Item -ItemType File -Path (Join-Path (Split-Path -Parent $Backup) 'recovery-required') | Out-Null
+      throw "Release update failed: $failure. Recovery files preserved in $Backup."
+    }
+    throw $failure
+  } finally {
+    $lock.Dispose()
+    Remove-Item -LiteralPath $lockPath -Force
+  }
+}
+
+function Install-PublicRelease([string]$Destination) {
+  $headers = @{ Accept = 'application/vnd.github+json'; 'User-Agent' = 'uefn-mcp-installer' }
+  try {
+    $release = Invoke-RestMethod -TimeoutSec 20 -Headers $headers -Uri 'https://api.github.com/repos/BizaNator/uefn-mcp/releases/latest'
+  } catch {
+    if ($_.Exception.Response -and [int]$_.Exception.Response.StatusCode -eq 404) { return $false }
+    throw
+  }
+  $tag = [string]$release.tag_name
+  if ($release.draft -or $release.prerelease -or $tag -cnotmatch '^v[0-9]+\.[0-9]+\.[0-9]+$') {
+    throw "Unexpected stable release tag: $tag"
+  }
+  $zipName = "uefn-mcp-client-$tag.zip"
+  foreach ($name in @($zipName, 'SHA256SUMS')) {
+    if (@($release.assets | Where-Object { $_.name -ceq $name }).Count -ne 1) {
+      throw "Release $tag must contain exactly one $name"
+    }
+  }
+  $versionPath = Join-Path $Destination 'VERSION'
+  if ((Test-ValidCheckout $Destination) -and (Test-Path -LiteralPath $versionPath -PathType Leaf) -and
+      (Get-Content -LiteralPath $versionPath -Raw).Trim() -ceq $tag) {
+    Info "release $tag is already installed"
+    return $true
+  }
+
+  $temp = Join-Path ([IO.Path]::GetTempPath()) ('uefn-mcp-release-' + [guid]::NewGuid().ToString('N'))
+  $staging = Join-Path $temp 'staging'
+  [IO.Directory]::CreateDirectory($staging) | Out-Null
+  try {
+    $assetBase = "https://github.com/BizaNator/uefn-mcp/releases/download/$tag"
+    $sums = Join-Path $temp 'SHA256SUMS'
+    Invoke-WebRequest -TimeoutSec 20 -UseBasicParsing -Uri "$assetBase/SHA256SUMS" -OutFile $sums
+    $pattern = '^([0-9a-fA-F]{64}) [ *]' + [regex]::Escape($zipName) + '$'
+    $matches = @(Get-Content -LiteralPath $sums | Select-String -Pattern $pattern)
+    if ($matches.Count -ne 1) { throw "SHA256SUMS must identify $zipName exactly once" }
+    $archive = Join-Path $temp $zipName
+    Invoke-WebRequest -TimeoutSec 120 -UseBasicParsing -Uri "$assetBase/$zipName" -OutFile $archive
+    if ((Get-FileHash -Algorithm SHA256 -LiteralPath $archive).Hash -ne $matches[0].Matches[0].Groups[1].Value) {
+      throw "SHA256 mismatch for $zipName"
+    }
+    Expand-VerifiedRelease $archive $staging $tag
+    Publish-ReleaseTree $staging $Destination (Join-Path $temp 'backup')
+    Ok "verified release install in $Destination"
+    return $true
+  } finally {
+    if (!(Test-Path -LiteralPath (Join-Path $temp 'recovery-required'))) {
+      Remove-Item -LiteralPath $temp -Recurse -Force
+    }
+  }
+}
+
 function Test-GhAuthenticated {
   if (-not (Get-Command gh -ErrorAction SilentlyContinue)) { return $false }
   $prev = $ErrorActionPreference
@@ -658,6 +838,7 @@ function Invoke-CloneRepo {
 }
 
 function Get-HeadSha([string]$Dir) {
+  if (!(Test-Path -LiteralPath (Join-Path $Dir '.git'))) { return $null }
   $prev = $ErrorActionPreference
   $ErrorActionPreference = 'Continue'
   try {
@@ -865,8 +1046,27 @@ if (-not (Test-Node18)) {
 }
 Ok ("node {0}" -f (& node -p "process.versions.node"))
 
-$needFetch = -not $SkipFetch
-if ($needFetch) {
+$publicRelease = $false
+$gitDir = Join-Path $RepoRoot '.git'
+$releaseVersion = Join-Path $RepoRoot 'VERSION'
+$releaseCandidate = -not $SkipFetch -and -not $UseGit -and
+  $script:RepoSlug -eq 'BizaNator/uefn-mcp' -and $RepoUrl -eq 'https://github.com/BizaNator/uefn-mcp.git' -and
+  $Branch -eq 'main' -and -not (Test-Path -LiteralPath $gitDir) -and
+  ((Test-Path -LiteralPath $releaseVersion -PathType Leaf) -or -not (Test-ValidCheckout $RepoRoot))
+if ($releaseCandidate) {
+  $unexpected = @()
+  if ((Test-Path -LiteralPath $RepoRoot) -and -not (Test-ValidCheckout $RepoRoot)) {
+    $unexpected = @(Get-ChildItem -LiteralPath $RepoRoot -Force | Where-Object { $_.Name -ne 'hosted-mcp-oauth.json' })
+  }
+  if ($unexpected.Count) { throw "Install directory is not empty and is not a uefn-mcp checkout: $RepoRoot" }
+  if ($PSCmdlet.ShouldProcess($RepoRoot, 'install or update from the verified public client release')) {
+    $previousLock = Get-LockHash $RepoRoot
+    $publicRelease = Install-PublicRelease $RepoRoot
+    if ($publicRelease) { $script:LockfileChanged = $previousLock -ne (Get-LockHash $RepoRoot) }
+  }
+}
+$needsGit = (Test-Path -LiteralPath $gitDir) -or -not (Test-ValidCheckout $RepoRoot)
+if (-not $SkipFetch -and -not $publicRelease -and -not $WhatIfPreference -and $needsGit) {
   $ghOk = Test-GhAuthenticated
   $gitOk = [bool](Get-Command git -ErrorAction SilentlyContinue)
   if ($ghOk) {
@@ -877,7 +1077,7 @@ if ($needFetch) {
     Fail 'Install Git for Windows or use an authenticated GitHub CLI.'
     throw (Get-RepoAccessError)
   }
-} else {
+} elseif ($SkipFetch) {
   Info 'fetch skipped -- GitHub access not required for this run'
 }
 
@@ -888,6 +1088,8 @@ Step 'Fetch or update the uefn-mcp checkout'
 
 if ($SkipFetch) {
   Info 'skipped (-SkipFetch)'
+} elseif ($publicRelease) {
+  Info 'using verified public release'
 } elseif (-not $bootstrapping) {
   $gitDir = Join-Path $RepoRoot '.git'
   if (Test-Path -LiteralPath $gitDir) {
@@ -1035,10 +1237,15 @@ $toSha = $script:UpdatedToSha
 if (-not $toSha) { $toSha = Get-HeadSha $RepoRoot }
 if (-not $fromSha) { $fromSha = $toSha }
 Write-Host ''
-Write-Host ("HEAD: {0} -> {1}" -f $fromSha, $toSha) -ForegroundColor Green
-Info 'Do not use: gh repo sync .   (needs owner/repo; this repo is not a fork)'
-Info 'Prefer:     git fetch origin && git merge --ff-only origin/main'
-Info 'Or:         npm run update   /   install.ps1 -UpdateOnly'
+if (Test-Path -LiteralPath $gitDir) {
+  Write-Host ("HEAD: {0} -> {1}" -f $fromSha, $toSha) -ForegroundColor Green
+  Info 'Do not use: gh repo sync .   (needs owner/repo; this repo is not a fork)'
+  Info 'Prefer:     git fetch origin && git merge --ff-only origin/main'
+  Info 'Or:         npm run update   /   install.ps1 -UpdateOnly'
+} elseif (Test-Path -LiteralPath $releaseVersion -PathType Leaf) {
+  Write-Host ('Release: ' + (Get-Content -LiteralPath $releaseVersion -Raw).Trim()) -ForegroundColor Green
+  Info 'To update:  install.ps1 -UpdateOnly'
+}
 
 if ($UpdateOnly -and -not $ProjectPath) {
   Write-Host 'UpdateOnly: skipped mcpServers printer and project arming.' -ForegroundColor Gray

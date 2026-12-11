@@ -69,8 +69,8 @@ turn it on. Use uefn-mcp for Python, compile,
 place/select, playtest and computer use. Playbook: `get_skill('epic-valkyrie-mcp')`.
 
 ## 1. Install the server (ONE stdio server — includes cloud grounding)
-- Ensure Node 18+ (`node --version`) and Git for Windows are installed. Git can
-  clone the public repository directly.
+- Ensure Node 18+ (`node --version`) is installed. The installer verifies the ZIP
+  from the public repository. Git for Windows is needed only for Git checkouts.
 - **Primary path (Windows testers — no clone-by-hand).** Have the user run:
 
   ```powershell
@@ -450,7 +450,7 @@ Hosted vs client update planes are different:
 | Plane | Updates how |
 |-------|-------------|
 | Hosted `uefnmcp.com` workers | VerseIsland `main` → Workers Builds (automatic) |
-| This client (`%LOCALAPPDATA%\uefn-mcp`) | Someone pulls git. Workstations drift until they do. |
+| This client (`%LOCALAPPDATA%\uefn-mcp`) | `install.ps1 -UpdateOnly` updates the verified release or fast-forwards a Git checkout. |
 
 Recovery command (then reconnect; continue other work):
 
@@ -458,9 +458,9 @@ Recovery command (then reconnect; continue other work):
 iex "& { $(irm https://uefnmcp.com/install.ps1) } -UpdateOnly"
 ```
 
-Alternates: `npm run update` or
+From the installed folder, run
 `powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1 -UpdateOnly`.
-Same git work: `git fetch origin` + `git merge --ff-only origin/main`. **Do
+For Git checkouts, `npm run update` also works. Same Git work: `git fetch origin` + `git merge --ff-only origin/main`. **Do
 not** run `gh repo sync .` — that destination is invalid (needs `owner/repo`)
 and this repo is not a fork. `client_status.update` reports `stale` / `behind`.
 The updater fetches the explicit target branch, independently of the current
