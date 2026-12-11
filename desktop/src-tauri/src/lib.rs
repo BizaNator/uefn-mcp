@@ -368,6 +368,8 @@ async fn run_update(app: &AppHandle, manual: bool) {
 async fn find_channel_update(
     app: &AppHandle, key: &str, selected: &str,
 ) -> Result<Option<tauri_plugin_updater::Update>, ()> {
+    use tauri_plugin_updater::UpdaterExt;
+
     let allowed: &[&str] = match selected {
         "alpha" => &["alpha", "beta", "release"],
         "beta" => &["beta", "release"],
