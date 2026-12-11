@@ -109,8 +109,10 @@ its own lock. If automatic updates are off, use the normal installer update for 
 client. Desktop migrates the existing standard sign-in entry after it owns presence.
 The per-user opt-out and custom startup entries stay in effect.
 
-Owner decision, 11 Dec 2026: when the older resident cannot hand off by itself (no release contract,
-as in client v1.0.21), the app does not wait for it to update. `takeOverInstalledClient` in
-`scripts/presence-child.mjs` stops that exact process and takes the lock, unless it is in the middle
-of a sync or command: any child process other than its tray icon or a console host, or any `p4.exe`
-or `lore.exe` on the PC, means busy, and the app asks again on its next client start.
+For a standard per-user v1.0.21 install without cooperative handoff, Desktop can take
+over a confirmed idle resident. It checks the installed version, exact Node command,
+Windows account, interactive session and process lifetime against the presence lock.
+Running UEFN, a sync, a command or an undelivered receipt postpones takeover. The fallback
+stops only the verified resident process. Desktop migrates a standard existing sign-in entry
+only after it owns the lock and preserves a missing, custom or opted-out entry. v1.0.21 does
+not expose an atomic idle lease, so its process and receipt checks are observations.

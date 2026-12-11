@@ -206,66 +206,40 @@ export function createUpdateControl(stop, deps = {}) {
   };
 }
 
-const ps = (run, script) => new Promise(done => run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script],
-  { timeout: 20_000, windowsHide: true }, (error, stdout) => done(error ? null : String(stdout))));
-
-/**
- * The app replaces the PowerShell install's background client. Owner rule, 11 Dec 2026: it just
- * works. When the one-client lock is held by that older client (node ...\uefn-mcp\scripts\presence.mjs
- * of this user) and that client is not in the middle of a sync or command, stop that exact process
- * so this client can take the lock, and point an existing
- * sign-in entry at the app so the older client does not come back. An absent entry (the owner
- * turned sign-in start off) stays absent. Any other holder is left alone.
- */
-export async function takeOverInstalledClient({ env = process.env, run = execFile, platform = process.platform,
-  isAlive = pid => { try { process.kill(pid, 0); return true; } catch (error) { return error.code === 'EPERM'; } } } = {}) {
-  if (platform !== 'win32') return 'none';
-  let held = 0;
-  try { held = Number(readFileSync(join(dataDir(env), 'presence.lock'), 'utf8').trim()); } catch { return 'none'; }
-  if (!Number.isSafeInteger(held) || held <= 0 || held === process.pid || !isAlive(held)) return 'none';
-  // A client that can hand off by itself (v1.0.22 and later) is asked, never stopped.
+/** Legacy fallback targets the one confirmed idle v1.0.21 resident. */
+export async function takeOverInstalledClient({ env = process.env, run = execFile, platform = process.platform } = {}) {
+  if (platform !== 'win32' || !env.LOCALAPPDATA || env.UEFN_MACHINE_PRESENCE === '0') return null;
+  const dir = dataDir(env);
+  let held;
   try {
-    if (JSON.parse(readFileSync(join(dataDir(env), 'desktop-presence-capability.json'), 'utf8'))?.pid === held) return 'cooperative';
-  } catch { /* an older client: no capability file */ }
-  const line = await ps(run, `(Get-CimInstance Win32_Process -Filter "ProcessId=${held}").CommandLine`);
-  if (!line || !/node(\.exe)?["']?\s.*[\\/]uefn-mcp[\\/]scripts[\\/]presence\.mjs/i.test(line)) return 'other';
-  // Never in the middle of work: a sync or a machine command runs as a child process of the old
-  // client (p4, lore, PowerShell). Its tray icon and console hosts do not count. While anything else
-  // runs, leave it; the app starts this client again shortly and asks again.
-  const busy = await ps(run, `$all = Get-CimInstance Win32_Process; $ids = @(${held}); $work = @(); ` +
-    'do { $kids = @($all | Where-Object { $ids -contains $_.ParentProcessId -and $ids -notcontains $_.ProcessId }); $ids += $kids.ProcessId; ' +
-    '$work += $kids | Where-Object { $_.Name -ne "conhost.exe" -and $_.CommandLine -notlike "*tray.ps1*" } } while ($kids.Count); ' +
-    'if ($work.Count -or ($all | Where-Object { $_.Name -match "^(p4|lore)\\.exe$" })) { "busy" } else { "idle" }');
-  if (!busy || !/idle/.test(busy)) return 'busy';
-  await new Promise(done => run('taskkill.exe', ['/PID', String(held), '/T', '/F'], { timeout: 15_000, windowsHide: true }, () => done()));
-  for (let i = 0; i < 50 && isAlive(held); i++) await new Promise(done => setTimeout(done, 100));
-  return isAlive(held) ? 'other' : 'taken';
+    held = Number(readFileSync(join(dir, 'presence.lock'), 'utf8').trim());
+    if (JSON.parse(readFileSync(join(dir, 'desktop-presence-capability.json'), 'utf8'))) return null;
+  } catch (error) { if (error.code !== 'ENOENT') return null; }
+  if (!Number.isInteger(held) || held <= 0 || held > 0x7fffffff || held === process.pid) return null;
+  return new Promise(done => run('powershell.exe', ['-NoProfile', '-NonInteractive', '-File',
+    resolve('client/desktop-legacy-presence.ps1'), '-Holder', String(held)],
+  { env, timeout: 20_000, windowsHide: true, maxBuffer: 4096 }, (error, stdout) => {
+    try {
+      const proof = error ? null : JSON.parse(String(stdout));
+      done(proof?.pid === held ? proof : null);
+    } catch { done(null); }
+  }));
 }
-
-/** After this client holds the lock: an existing sign-in entry starts the app; an absent one stays absent. */
-export async function pointSignInEntryAtApp({ env = process.env, run = execFile, platform = process.platform } = {}) {
-  const app = String(env.UEFN_DESKTOP_APP_EXE || '').replace(/["']/g, '');
-  if (platform !== 'win32' || !app) return false;
-  {
-    await ps(run, '$k = "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run"; $v = (Get-ItemProperty $k -ErrorAction SilentlyContinue)."UEFN-MCP-Presence"; ' +
-      `if ($v -and $v -notlike '*${app}*') { Set-ItemProperty $k "UEFN-MCP-Presence" ('"${app}" --hidden') }`);
-  }
-  return true;
-}
-
 
 async function run() {
   const { startMachinePresence } = await import(pathToFileURL(resolve('src/machine-presence.js')));
-  const { requestDesktopPresenceHandoff, migrateDesktopPresenceAutostart } =
+  const { requestDesktopPresenceHandoff, migrateDesktopPresenceAutostart, recordLegacyDesktopPresenceRelease } =
     await import(pathToFileURL(resolve('src/presence-desktop-handoff.js')));
-  const previous = await requestDesktopPresenceHandoff().catch(() => null);
-  // Owner decision, 11 Dec 2026 (card): an older client that cannot hand off by itself is replaced
-  // at once unless it is in the middle of a sync or command.
-  const took = previous ? 'none' : await takeOverInstalledClient().catch(() => 'none');
+  let previous = await requestDesktopPresenceHandoff().catch(() => null);
+  if (!previous) {
+    const legacy = await takeOverInstalledClient().catch(() => null);
+    if (legacy) {
+      try { previous = recordLegacyDesktopPresenceRelease(legacy); } catch { /* startup stays unchanged */ }
+    }
+  }
   const stop = await startMachinePresence({ tray: true });
   if (!stop) return;
   if (previous) void migrateDesktopPresenceAutostart(previous);
-  else if (took === 'taken') void pointSignInEntryAtApp().catch(() => false);
   const keepAlive = setInterval(() => {}, 1 << 30);
   const control = createInterface({ input: process.stdin });
   let chain = Promise.resolve();
