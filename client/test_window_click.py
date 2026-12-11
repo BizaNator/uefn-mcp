@@ -1,6 +1,7 @@
 """Scoped CU popup clicks through the bridge, with inert Windows surfaces."""
 import copy
 import hashlib
+import json
 import unittest
 from contextlib import ExitStack
 from unittest.mock import patch
@@ -50,6 +51,65 @@ class WindowClick(unittest.TestCase):
 
     def click(self, **overrides):
         return bridge._run_one({'cmd': 'window_click', 'shot': 'w-popup', 'x': 1, 'y': 1, **overrides})
+
+    def managed_click(self, redeem):
+        action = {"cmd": "window_click", "shot": "w-popup", "x": 1, "y": 1}
+        raw = json.dumps(action, separators=(",", ":"))
+        payload = {"cmd": "operator_seat_dispatch", "action_cmd": "window_click",
+                   "seat_dispatch_receipt": "fixture-receipt", "seat_org_id": "fixture-org",
+                   "seat_action": raw}
+        return bridge._run_one(payload, seat_required=True, admit_operator_seat=redeem)
+
+    def test_managed_click_refreshes_only_the_matching_observed_crop_after_admission(self):
+        original = bridge._capture_window_pixels
+        recaptured = []
+
+        def redeem(*_):
+            self.clock += 5
+            return True
+
+        def capture(identity, roi, edge, timeout):
+            self.assertEqual((identity, roi, edge, timeout), (self.popup, [0, 0, 2, 2], 280, 3))
+            self.assertGreater(self.clock, 15)
+            self.assertEqual(self.events, [])
+            recaptured.append(roi)
+            return original(identity, roi, edge, timeout)
+
+        with patch.object(bridge, "_capture_window_pixels", capture):
+            self.assertTrue(self.managed_click(redeem)["ok"])
+            self.assertEqual(self.managed_click(redeem)["error"], "shot_stale")
+        self.assertEqual(recaptured, [[0, 0, 2, 2]])
+        self.assertEqual(self.events, [2, 4])
+
+    def test_managed_late_click_refuses_changed_pixels_and_consumes_shot(self):
+        self.clock += 5
+        self.pixels = b"z" * 16
+        result = self.managed_click(lambda *_: True)
+        self.assertEqual(result["error"], "window_pixels_changed")
+        self.assertEqual(result["outcome"], "input_refused")
+        self.assertEqual(self.events, [])
+        self.assertEqual(self.managed_click(lambda *_: True)["error"], "shot_stale")
+
+    def test_managed_late_click_rechecks_ownership_after_visual_validation(self):
+        self.clock += 5
+        original = bridge._capture_window_pixels
+
+        def capture(*args):
+            self.current["process_started"] = "changed"
+            return original(*args)
+
+        with patch.object(bridge, "_capture_window_pixels", capture):
+            self.assertEqual(self.managed_click(lambda *_: True)["error"], "window_identity_changed")
+        self.assertEqual(self.events, [])
+
+    def test_stale_unmanaged_or_unadmitted_click_does_not_refresh(self):
+        self.clock += 5
+        with patch.object(bridge, "_capture_window_pixels") as capture:
+            self.assertEqual(self.click()["error"], "shot_stale")
+            self.assertEqual(self.managed_click(lambda *_: False)["error"], "operator_seat_not_held")
+            capture.assert_not_called()
+        self.assertIsNone(self.point)
+        self.assertEqual(self.events, [])
 
     def test_owned_popup_may_keep_its_owner_foreground_but_must_win_hit_testing(self):
         self.assertTrue(self.click()['ok'])
