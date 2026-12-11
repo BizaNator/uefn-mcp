@@ -47,6 +47,11 @@ export function localEditorAlertTarget() {
 }
 
 export function editorRelayStatus() { if (active && active.owner !== owner()) throw new Error('relay_caller_mismatch'); return summary(active); }
+export function relayIdleForPresenceUpdate() {
+  return !starting && (!active || (active.state === 'stopped' || active.state === 'failed')
+    && !active.activeCall && !active.authoredVerseWorking);
+}
+
 export function stopEditorRelay() {
   if (active && active.owner !== owner()) throw new Error('relay_caller_mismatch');
   if (active) {
@@ -296,7 +301,11 @@ export async function superviseEditorRelay(deps = {}) {
   if (active?.requested === project_id && active.error === 'editor_relay_session_replaced') return summary(active);
   if (active?.state === 'running' && !active.stop) {
     if (!project_id || project_id === active.requested) {
-      if (project_id && env.UEFN_MACHINE_PRESENCE !== '0' && active.owner === owner()) void active.authoredVerseTick?.();
+      if (project_id && env.UEFN_MACHINE_PRESENCE !== '0' && active.owner === owner() && active.authoredVerseTick && !active.authoredVerseWorking) {
+        const relay = active;
+        relay.authoredVerseWorking = true;
+        void relay.authoredVerseTick().catch(() => {}).finally(() => { relay.authoredVerseWorking = false; });
+      }
       return summary(active);
     }
     // A different project is open now: end this connector; the next minute registers the new one.
