@@ -60,7 +60,7 @@ export async function findLocalProject(projectId, { folders, find = findProjectF
 
 const P4_SYNC_TIMEOUT_MS = 25 * 60 * 1000;
 const PROGRESS_EVERY_MS = 5 * 60 * 1000;
-export const MACHINE_COMMANDS = Object.freeze(['open', 'close', 'sync', 'sync_reopen']);
+export const MACHINE_COMMANDS = Object.freeze(['open', 'close', 'sync', 'sync_reopen', 'restart']);
 
 /** A launcher or p4 message, made short and free of paths and user names. */
 export function shortReason(text, fallback) {
@@ -83,7 +83,7 @@ export async function projectFileFor(projectId, deps = {}) {
 /**
  * Close the editor, p4 sync with it closed, and reopen: the one sequence behind the
  * Portal's and an agent's machine commands and the local p4_sync_cycle tool.
- * command: open | close | sync | sync_reopen. deps: launch (launchEditor), p4 (runP4),
+ * command: open | close | sync | sync_reopen | restart (close if open, then open; no sync). deps: launch (launchEditor), p4 (runP4),
  * uefnRunning, progress(step) called as each step starts. The editor closes normally:
  * an unsaved-work prompt makes the close fail and is never answered here.
  */
