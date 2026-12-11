@@ -63,11 +63,25 @@ _expected_project = ${JSON.stringify(normalizeProjectPath(registeredProjectRoot(
 if int(os.getpid()) != _expected_pid or str(unreal.Paths.project_dir()).replace("\\\\", "/").rstrip("/").lower() != _expected_project:
     raise RuntimeError("editor_transport_not_bound")
 ` : '';
+  const fileTime = binding?.processStartedFileTime;
+  if (fileTime && !/^[1-9][0-9]{16,17}$/.test(fileTime)) throw refusal('editor_transport_not_bound');
+  const creationGuard = fileTime ? `
+import ctypes as _ctypes
+from ctypes import wintypes as _wt
+_kernel32 = _ctypes.WinDLL("kernel32")
+_kernel32.GetCurrentProcess.restype = _wt.HANDLE
+_kernel32.GetProcessTimes.argtypes = [_wt.HANDLE] + [_ctypes.POINTER(_wt.FILETIME)] * 4
+_kernel32.GetProcessTimes.restype = _wt.BOOL
+_created, _exited, _kernel, _user = [_wt.FILETIME() for _ in range(4)]
+if (not _kernel32.GetProcessTimes(_kernel32.GetCurrentProcess(), _ctypes.byref(_created), _ctypes.byref(_exited), _ctypes.byref(_kernel), _ctypes.byref(_user))
+        or ((_created.dwHighDateTime << 32) | _created.dwLowDateTime) != ${fileTime}):
+    raise RuntimeError("editor_transport_not_bound")
+` : '';
   // Exact loaded object paths or current selection only: no whole-level scan/loading.
   // The identity check shares this payload so a replaced relay cannot pass a separate probe.
   return `
 import ${binding ? 'os, ' : ''}unreal, json, datetime
-${guard}_input = json.loads(${JSON.stringify(JSON.stringify(input))})
+${guard}${creationGuard}_input = json.loads(${JSON.stringify(JSON.stringify(input))})
 def _path(value):
     return str(value.get_path_name()) if value is not None else None
 def _xyz(value):

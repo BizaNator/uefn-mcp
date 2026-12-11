@@ -1,11 +1,14 @@
 import { execFile } from 'node:child_process';
+import { createHmac } from 'node:crypto';
 import { open } from 'node:fs/promises';
 import { promisify } from 'node:util';
 import { canonicalJson, nativeInputSchema, schemaSha256 } from './epic-native-tools.js';
 import { describeEditorToolset, editorDescribeTool, editorDiscoveryPayload, editorDiscoveryRows } from './editor-capabilities.js';
 import { detectProjectIdentity } from './project-identity.js';
 import { editorLogCandidates } from './log-identity.js';
-import { powershellExe, windowsPowerShellEnv } from './epic-update-state.js';
+import { decodePowerShellOutput, powershellExe, windowsPowerShellEnv } from './epic-update-state.js';
+import { assertLoopbackEpicMcpUrl } from './epic-mcp-client.js';
+import { EDITOR_PROCESS_NAME } from './editor-dialogs.js';
 
 // [2026.12.09-19.28.33:541][485]LogValkyrie: Opening project 'C:/Projects/Island/Island.uefnproject'
 const OPENING_PROJECT_RE = /LogValkyrie: Opening project '([^'\r\n]+\.uefnproject)'/g;
@@ -53,6 +56,49 @@ export async function processStartedAt(pid, { platform = process.platform, run =
     { env: windowsPowerShellEnv(process.env, { UEFN_EDITOR_PID: String(pid) }), windowsHide: true, timeout: 15_000 });
     const ms = Number.parseInt(String(stdout).trim(), 10);
     return Number.isFinite(ms) && ms > 0 ? ms : null;
+  } catch { return null; }
+}
+
+// Verify that the OS listener belongs to the MCP-advertised editor, retaining the
+// process handle while checking listener ownership to detect an exit or PID reuse.
+const READ_EDITOR_RUNTIME = String.raw`
+$ErrorActionPreference = 'Stop'
+$observed = Get-Process -Id ([int]$env:UEFN_RELAY_PID)
+if ($observed.ProcessName -ne '${EDITOR_PROCESS_NAME}' -or $observed.SessionId -le 0) { exit 1 }
+$null = $observed.Handle
+$ticks = $observed.StartTime.ToUniversalTime().Ticks
+$listeners = @(Get-NetTCPConnection -State Listen -LocalPort ([int]$env:UEFN_RELAY_PORT))
+$observed.Refresh()
+if ($observed.HasExited -or $listeners.Count -eq 0 -or @($listeners | Where-Object OwningProcess -ne $observed.Id).Count -ne 0) { exit 1 }
+$registry = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::LocalMachine, [Microsoft.Win32.RegistryView]::Registry64)
+$key = $registry.OpenSubKey('SOFTWARE\Microsoft\Cryptography')
+@{start_ticks = $ticks.ToString(); host_key = [string]$key.GetValue('MachineGuid')} | ConvertTo-Json -Compress
+`;
+const HOST_KEY = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Return derived identity only for a proven Windows UEFN listener. */
+export async function readEditorRuntime(client, engine, { platform = process.platform, run = promisify(execFile) } = {}) {
+  const pid = client.instance?.processId;
+  if (engine !== 'uefn' || platform !== 'win32' || !Number.isInteger(pid) || pid <= 0 || pid > 0x7fffffff) return null;
+  try {
+    const url = new URL(assertLoopbackEpicMcpUrl(client.url));
+    const port = url.port || (url.protocol === 'https:' ? '443' : '80');
+    const { stdout } = await run(powershellExe(process.env, platform), [
+      '-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(READ_EDITOR_RUNTIME, 'utf16le').toString('base64'),
+    ], { env: windowsPowerShellEnv(process.env, { UEFN_RELAY_PID: String(pid), UEFN_RELAY_PORT: port }),
+      encoding: 'buffer', timeout: 10_000, maxBuffer: 2048, windowsHide: true });
+    const { start_ticks, host_key } = JSON.parse(decodePowerShellOutput(stdout));
+    if (typeof start_ticks !== 'string' || !/^[1-9][0-9]{17}$/.test(start_ticks) ||
+        typeof host_key !== 'string' || !HOST_KEY.test(host_key) || host_key === '00000000-0000-0000-0000-000000000000') return null;
+
+    // Registry identity is a private local key. The digest is scoped to this process
+    // creation, so it is shared across connectors without disclosing a host identifier.
+    const id = createHmac('sha256', Buffer.from(host_key.replaceAll('-', ''), 'hex'))
+      .update(`uefn-editor-relay-runtime/v1\0${pid}\0${start_ticks}`).digest('hex');
+    const ticks = BigInt(start_ticks);
+    const startedAt = Number((ticks - 621355968000000000n) / 10_000n);
+    const fileTime = String(ticks - 504911232000000000n);
+    return startedAt > 0 ? { id, startedAt, fileTime } : null;
   } catch { return null; }
 }
 

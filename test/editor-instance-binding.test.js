@@ -7,7 +7,7 @@ import { buildPlacementProbe, placementProbe } from '../src/placement-review.js'
 import { reviewScene, runPlaytest } from '../src/playtest-runner.js';
 import { captureWindow, captureWindowSelector } from '../src/window-capture.js';
 import {
-  assertClientToolSupported, assertRunProject, boundPreflightPath, clientToolsForEngine,
+  assertBoundCapture, assertClientToolSupported, assertRunProject, boundPreflightPath, clientToolsForEngine,
   projectCaptureWindow, pythonRelayMatches, refusal,
 } from '../src/editor-instance-binding.js';
 
@@ -130,6 +130,17 @@ test('placement identity check is in the probe payload and a full capture window
     hosted: { call: async () => ({ status: 'reviewed', answers: {} }) },
   });
   assert.deepEqual(seen, selected);
+});
+
+test('capture and in-editor Python compare Windows creation time before reading the editor', () => {
+  const processStartedFileTime = '134415432000000000';
+  const pinned = { ...binding, processStartedFileTime };
+  const frame = { out: { window: { ...fullWindow, process_started: processStartedFileTime } } };
+  assert.doesNotThrow(() => assertBoundCapture(frame, pinned, 'uefn'));
+  assert.throws(() => assertBoundCapture({ out: { window: fullWindow } }, pinned, 'uefn'), /capture_process_not_bound/);
+  const code = buildPlacementProbe({ actors: ['Chair'] }, pinned);
+  assert.match(code, /GetProcessTimes/);
+  assert.ok(code.indexOf(processStartedFileTime) < code.indexOf('get_selected_level_actors'));
 });
 
 test('the relay reuses only the three capture selector fields from a realistic window', async () => {
