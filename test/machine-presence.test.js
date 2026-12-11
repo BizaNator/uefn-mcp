@@ -212,6 +212,15 @@ test('sync and reopen closes the editor normally, syncs only the mapped island f
   assert.deepEqual([p4fail.ok, p4fail.note, calls.length], [false, 'Perforce password (P4PASSWD) invalid or unset.', 0]);
   // close on a closed editor is refused.
   assert.equal((await runMachineCommand({ command: 'close', projectFile: file }, { ...deps, uefnRunning: async () => false })).note, 'UEFN is not open on this PC.');
+  // restart closes an open editor and opens it again, with no Perforce step; on a closed editor it only opens.
+  const restartCalls = [];
+  const restartDeps = { ...deps, launch: async opts => { restartCalls.push(opts.action); return { ok: true }; },
+    p4: async cmd => { restartCalls.push(`p4 ${cmd}`); return { ok: true }; } };
+  const restarted = await runMachineCommand({ command: 'restart', projectFile: file }, { ...restartDeps, uefnRunning: async () => true });
+  assert.deepEqual([restarted.ok, restarted.steps, restartCalls], [true, ['closed', 'opened'], ['close', 'launch']]);
+  restartCalls.length = 0;
+  const started = await runMachineCommand({ command: 'restart', projectFile: file }, { ...restartDeps, uefnRunning: async () => false });
+  assert.deepEqual([started.ok, started.steps, restartCalls], [true, ['opened'], ['launch']]);
 });
 
 test('the hosted project id p-<guid without dashes> finds the native project, and a second Studio command in one check-in is answered, not dropped', async () => {
