@@ -13,6 +13,8 @@
 //! The app itself never calls the hosted service and holds no credential: sign-in stays with the client.
 
 mod client;
+#[allow(dead_code)] // step 1 of the live view: used by the Windows capture and session code as it lands
+mod live;
 mod tray;
 
 use std::sync::{Arc, Mutex};
