@@ -217,19 +217,29 @@ function Test-LifecycleOwnedListener([int]$Port,[int]$TargetId) {
   return ($listeners.Count -gt 0 -and @($listeners | Where-Object OwningProcess -ne $TargetId).Count -eq 0)
 }
 
-function Invoke-LifecycleRelay([int]$Port,$Target,$Project,[int]$TimeoutSec) {
+function Invoke-LifecycleRelay([int]$Port,$Target,$Project,[int]$TimeoutSec,[bool]$SaveBeforeClose=$false) {
   $nonce=[guid]::NewGuid().ToString('D')
-  # Values are JSON literals within the fixed read-only snippet; no caller-supplied code.
+  # Values are JSON literals within the fixed snippet; no caller-supplied code.
+  $save=if ($SaveBeforeClose) { "True" } else { "False" }
+  $deadline=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()+([Math]::Max(1,[Math]::Min(10,$TimeoutSec))*1000)
   $pluginJson=ConvertTo-Json -InputObject @($Project.plugins) -Depth 4 -Compress
   $pluginLiteral=ConvertTo-Json -InputObject $pluginJson -Compress
   $code=@"
-import os, json, builtins
+import os, json, builtins, time
 _lc_plugins = json.loads($pluginLiteral)
 _lc_paths = []
 for _lc_plugin in _lc_plugins:
     _lc_path = unreal.PluginBlueprintLibrary.get_plugin_base_dir(_lc_plugin['name'])
     _lc_paths.append({'name': _lc_plugin['name'], 'path': os.path.normcase(os.path.abspath(_lc_path)) if _lc_path else None})
-RESULT = {'nonce': '$nonce', 'pid': os.getpid(), 'plugins': _lc_paths, 'dirtyMapPackages': [p.get_name() for p in unreal.EditorLoadingAndSavingUtils.get_dirty_map_packages()], 'dirtyContentPackages': [p.get_name() for p in unreal.EditorLoadingAndSavingUtils.get_dirty_content_packages()], 'queueSize': builtins._PYRELAY_Q.qsize()}
+_lc_saver = unreal.EditorLoadingAndSavingUtils
+_lc_save_ok = False
+if $save and os.getpid() == $($Target.pid) and int(time.time() * 1000) < $deadline and builtins._PYRELAY_Q.qsize() == 0:
+    _lc_expected = {p['name']: os.path.normcase(os.path.abspath(p['path'])) for p in _lc_plugins}
+    _lc_seen = {p['name']: p['path'] for p in _lc_paths}
+    if _lc_expected and _lc_expected == _lc_seen:
+        _lc_dirty = list(_lc_saver.get_dirty_map_packages()) + list(_lc_saver.get_dirty_content_packages())
+        _lc_save_ok = not _lc_dirty or _lc_saver.save_dirty_packages(True, True) is True
+RESULT = {'nonce': '$nonce', 'pid': os.getpid(), 'plugins': _lc_paths, 'saveVerified': _lc_save_ok, 'dirtyMapPackages': [p.get_name() for p in unreal.EditorLoadingAndSavingUtils.get_dirty_map_packages()], 'dirtyContentPackages': [p.get_name() for p in unreal.EditorLoadingAndSavingUtils.get_dirty_content_packages()], 'queueSize': builtins._PYRELAY_Q.qsize()}
 "@
   $client=New-Object Net.Sockets.TcpClient
   $watch=[Diagnostics.Stopwatch]::StartNew()
@@ -269,7 +279,7 @@ function ConvertFrom-LifecycleRelayProof($Response,[string]$Nonce,$Target,$Proje
     if ($proofs.Count -ne 1) { throw 'Relay project plugin path proof failed' }
   }
   if (-not ($result.dirtyMapPackages -is [array]) -or -not ($result.dirtyContentPackages -is [array]) -or -not ($result.queueSize -is [int] -or $result.queueSize -is [long]) -or $result.queueSize -lt 0) { throw 'Relay dirty/queue observation missing or invalid' }
-  return @{nonceVerified=$true;pid=$result.pid;pluginVerified=$true;dirtyMapPackages=$result.dirtyMapPackages;dirtyContentPackages=$result.dirtyContentPackages;queueSize=$result.queueSize}
+  return @{nonceVerified=$true;pid=$result.pid;pluginVerified=$true;saveVerified=($result.saveVerified -is [bool] -and $result.saveVerified);dirtyMapPackages=$result.dirtyMapPackages;dirtyContentPackages=$result.dirtyContentPackages;queueSize=$result.queueSize}
 }
 
 function Test-LifecycleCompanion($Process) {
@@ -405,13 +415,14 @@ function Invoke-LifecycleEnablePython($Config,[string]$ApprovalFile,[string]$Ope
 
 function Invoke-EditorLifecycle {
   param([string]$ProjectPath,[string]$EditorExe,[string]$Action='skip',[string]$ApprovalFile,[string]$OperationId,
-    [int]$TimeoutSec=300,[int]$RelayPort=8765,[int]$VersePort=1962,[switch]$WhatIfOnly,[switch]$UseScheduledTask,[string]$EpicMcpUrl,[switch]$Force,[int]$HumanIdleSec=-1,[switch]$PythonReadinessOnly)
+    [int]$TimeoutSec=300,[int]$RelayPort=8765,[int]$VersePort=1962,[switch]$WhatIfOnly,[switch]$UseScheduledTask,[string]$EpicMcpUrl,[switch]$Force,[int]$HumanIdleSec=-1,[switch]$PythonReadinessOnly,[switch]$SaveBeforeClose)
   $result=[pscustomobject][ordered]@{ok=$false;status='refused';action=$Action;operationId=$OperationId;projectFile=$ProjectPath;launched=$false;closed=$false;alreadyOpen=$false;pid=$null;sessionId=$null;relay=$false;verseWorkflow=$false;verseVerification='owned_listener_only';existingElevated=$null;existingIntegrityLevel=$null;launchedElevated=$null;launchedIntegrityLevel=$null;projectStartup=$null;projectOpenVerified=$false;uncertain=$false;retryAllowed=$false;error=$null}
   $mutex=$null; $effectAttempted=$false; $intentAttempted=$false; $approval=$null
   $clock=[Diagnostics.Stopwatch]::StartNew()
   try {
     $guid=[guid]::Empty
     if ($Action -cnotin @('skip','launch','relaunch','close') -or -not [guid]::TryParseExact($OperationId,'D',[ref]$guid) -or $OperationId -cne $guid.ToString('D')) { throw 'Invalid action or operationId' }
+    if ($SaveBeforeClose -and ($Action -ne 'close' -or $Force)) { throw 'Verified save requires normal close' }
     if ($TimeoutSec -lt 1 -or $TimeoutSec -gt 600 -or $RelayPort -lt 1 -or $RelayPort -gt 65535 -or $VersePort -lt 1 -or $VersePort -gt 65535 -or $RelayPort -eq $VersePort) { throw 'Invalid bounded timeout or relay/Verse ports; readiness cannot be disabled' }
     $project=Resolve-LifecycleProject $ProjectPath $EditorExe
     $result.projectFile=$project.file
@@ -486,6 +497,14 @@ function Invoke-EditorLifecycle {
         if (-not (Test-LifecycleOwnedListener $RelayPort $target.pid)) { throw 'Exact editor does not own the Python relay; dirty state unknown. Pass force=true to close it anyway.' }
         # One actual read, after file/intent preflight. Its observation must remain at
         # most two seconds old through the adjacent census and normal close decision.
+        if ($SaveBeforeClose) {
+          Assert-LifecycleIntentStillCurrent $ApprovalFile $approval
+          if ($clock.Elapsed.TotalSeconds -ge $TimeoutSec) { throw 'Deadline elapsed before save' }
+          $saved=Invoke-LifecycleRelay $RelayPort $target $project ([Math]::Min(10,$TimeoutSec)) $true
+          if ($saved.saveVerified -cne $true) { throw 'The exact UEFN project was not verified saved' }
+          Assert-LifecycleClean $saved
+          $dirtyWatch.Restart()
+        }
         Assert-LifecycleClean (Invoke-LifecycleRelay $RelayPort $target $project ([Math]::Min(2,$TimeoutSec)))
       }
       $closeCensus=@(Get-LifecycleCensus $adopted)

@@ -61,58 +61,68 @@ test('the desktop control pipe refuses incompatible or busy presence before any 
   assert.equal(stops, 1);
 });
 
-test('the hands-off update saves and closes UEFN, never drops unsaved work, and reopens once', async () => {
-  const { mkdtempSync, readFileSync, existsSync } = await import('node:fs');
+test('desktop update binds notice, verified close and reopening to one attempt and version', async t => {
+  const { mkdtempSync, readFileSync, rmSync } = await import('node:fs');
   const { tmpdir } = await import('node:os');
   const { join } = await import('node:path');
   const child = await import('../desktop/scripts/presence-child.mjs');
   const env = { LOCALAPPDATA: mkdtempSync(join(tmpdir(), 'desk-update-')) };
-  const read = file => JSON.parse(readFileSync(file, 'utf8'));
+  t.after(() => rmSync(env.LOCALAPPDATA, { recursive: true, force: true }));
   const calls = [];
-  const pressed = [];
-  const { uefnRunning } = await import('../src/machine-presence.js');
-  assert.equal(typeof uefnRunning, 'function');
-  const deps = { env, promptPollMs: 5, getEditorDialogs: async () => ({ dialogs: [] }), pressEnter: async hwnd => { pressed.push(hwnd); return true; }, uefnRunning: async () => true, openProjectFile: async () => 'C:\\Islands\\Demo\\Demo.uefnproject',
-    runEditorPython: async () => { calls.push('save'); return { result: { remaining: 0 } }; },
-    launchEditor: async opts => { calls.push(opts.action); return { ok: true }; } };
-
-  assert.equal(await child.handleUpdateControl('notice', '60', deps), true);
+  let now = Date.now();
+  let park = false;
+  let verified = false;
+  const projectPath = 'C:/Islands/Demo/Demo.uefnproject';
+  const a = '00000000-0000-4000-8000-000000000001';
+  const b = '00000000-0000-4000-8000-000000000002';
+  const control = child.createUpdateControl({ parkForDesktopMaintenance: () => park }, {
+    env, now: () => now, uefnRunning: async () => true,
+    openProjectFile: async () => projectPath,
+    launchEditor: async options => { calls.push(options); return { ok: verified, closed: verified }; },
+  });
+  const report = () => JSON.parse(readFileSync(child.closeFile(env), 'utf8'));
   const { pendingRestartNotice } = await import('../src/client-status.js');
-  const notice = pendingRestartNotice({ env });
-  assert.equal(notice.pendingRestart.kind, 'desktop_update');
-  assert.ok(notice.pendingRestart.seconds_left > 50);
-  assert.deepEqual(pendingRestartNotice({ env, now: Date.now() + 10 * 60_000 }), {});
+  assert.equal(await control('notice', a, '60'), true);
+  assert.equal(pendingRestartNotice({ env, now }).pendingRestart.seconds_left, 60);
+  assert.equal(await control('close', a), false);
+  assert.equal(await control('clear', a), true);
+  now += 60_000;
+  assert.equal(await control('close', a), false);
 
-  await child.saveAndClose(deps);
-  assert.deepEqual(calls, ['save', 'close']);
-  assert.equal(read(child.closeFile(env)).state, 'closed');
-  assert.equal(await child.reopenAfterUpdate(deps), true);
-  assert.equal(calls.at(-1), 'launch');
-  assert.equal(existsSync(child.reopenFile(env)), false);
-  assert.equal(await child.reopenAfterUpdate(deps), false);
+  assert.equal(await control('notice', b, '60'), true);
+  now += 60_000;
+  assert.equal(await control('close', b), false);
+  assert.deepEqual(calls, []);
+  park = true;
+  assert.equal(await control('close', b), true);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(report().state, 'failed');
+  assert.equal(await control('commit', b, '1.2.3'), false);
 
-  // The editor connector is down and UEFN asks about unsaved work: the close fails and nothing reopens.
-  await child.saveAndClose({ ...deps, runEditorPython: async () => { throw new Error('no relay'); },
-    launchEditor: async () => ({ ok: false }) });
-  const failed = read(child.closeFile(env));
-  assert.equal(failed.state, 'failed');
-  assert.match(failed.note, /asking to save/);
-  assert.equal(existsSync(child.reopenFile(env)), false);
+  assert.equal(await control('notice', a, '60'), true);
+  now += 60_000;
+  verified = true;
+  assert.equal(await control('close', a), true);
+  assert.equal(await control('close', a), false);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(report().id, a);
+  assert.equal(report().state, 'closed');
+  assert.deepEqual(calls.at(-1), { projectPath, action: 'close', saveBeforeClose: true, useScheduledTask: false });
+  assert.equal(await control('commit', b, '1.2.3'), false);
+  assert.equal(await control('reopen', 'read', '1.2.3'), false);
+  assert.equal(await control('commit', a, '1.2.3'), true);
+  assert.equal(await control('reopen', 'read', '1.2.2'), false);
+  assert.equal(await control('reopen', 'read', '1.2.3'), true);
+  assert.equal(await control('reopen', 'read', '1.2.3'), false);
+  assert.deepEqual(calls.at(-1), { projectPath, action: 'launch', useScheduledTask: false });
+});
 
-  // UEFN shows its unsaved-work prompt during the close: it is answered with Save.
-  await child.saveAndClose({ ...deps, getEditorDialogs: async () => ({ dialogs: [{ id: 'save-content', title: 'Save Content', hwnd: 4242 }] }),
-    launchEditor: async () => { await new Promise(done => setTimeout(done, 40)); return { ok: true }; } });
-  assert.ok(pressed.length >= 1 && pressed.every(hwnd => hwnd === 4242));
-  assert.equal(read(child.closeFile(env)).state, 'closed');
-
-  // The app gave up on an attempt while UEFN was still closing: it is opened again, and the report names the attempt.
-  calls.length = 0;
-  await child.handleUpdateControl('abandon', '77', deps);
-  await child.saveAndClose(deps, 77);
-  assert.deepEqual(calls, ['save', 'close', 'launch']);
-  assert.equal(read(child.closeFile(env)).attempt, 77);
-  assert.equal(existsSync(child.reopenFile(env)), false);
-
-  await child.handleUpdateControl('clear', '0', deps);
-  assert.deepEqual(pendingRestartNotice({ env }), {});
+test('desktop signing runs only on protected release tags and preserves the Node latest release', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const workflow = await readFile(new URL('../.github/workflows/desktop.yml', import.meta.url), 'utf8');
+  const [unsigned, signed] = workflow.split('  signed-release:');
+  assert.doesNotMatch(unsigned, /TAURI_SIGNING_PRIVATE_KEY/);
+  assert.match(signed, /github.ref_protected/);
+  assert.match(signed, /merge-base --is-ancestor/);
+  assert.match(signed, /gh release create .*--latest=false/);
 });

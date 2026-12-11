@@ -51,7 +51,6 @@ function drawCountdown() {
   const left = Math.max(0, Math.ceil((countdown.deadline_ms - Date.now()) / 1000));
   $('countdown-words').textContent = left ? `UEFNMCP updates in ${left} seconds` : 'UEFNMCP is updating now';
   $('delay-update').hidden = !countdown.delays_left || !left;
-  $('update-now').hidden = !left;
 }
 setInterval(drawCountdown, 500);
 
@@ -67,7 +66,6 @@ $('resume').addEventListener('click', () => call('set_privacy', { field: 'paused
 $('auto-update').addEventListener('change', event => call('set_auto_update', { on: event.target.checked }));
 $('check-update').addEventListener('click', () => call('check_update'));
 $('delay-update').addEventListener('click', () => call('delay_update'));
-$('update-now').addEventListener('click', () => call('check_update'));
 $('restart-client').addEventListener('click', () => call('restart_client'));
 for (const button of document.querySelectorAll('[data-open]')) {
   button.addEventListener('click', () => invoke(button.dataset.open === 'chat' ? 'open_chat' : 'open_portal', { place: button.dataset.open }));

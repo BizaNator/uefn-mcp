@@ -15,13 +15,12 @@ What it does:
   the app's commands (`src-tauri/capabilities/default.json` lists the settings window only).
 - Updates itself from `https://uefnmcp.com/download/desktop/latest.json`. The update is verified
   against the public key baked in at build time (`UEFNMCP_UPDATER_PUBKEY`). A build without the key
-  has no updater and hides the update row. Updates are hands off (owner, 11 Dec 2026). When UEFN is open or the client is busy, the app shows a
-  60 second notice with "Wait 15 minutes" (up to four times) and "Update now", and writes
-  `%LOCALAPPDATA%\uefn-mcp\update-notice.json`, which agents read as `client_status.pendingRestart`.
-  Then the client saves every unsaved package, closes UEFN the normal way, the app installs, restarts
-  and reopens the project. If UEFN shows its unsaved-work prompt during the close, the client answers it with Save (Enter on
-  the prompt). Unsaved work is never dropped: if the prompt is still there at the end, the close fails
-  and the update tries again in 15 minutes.
+  has no updater and hides the update row. When UEFN is open or the client is busy, the app
+  displays a 60-second notice and offers “Wait 15 minutes” up to four times. Agents can see the
+  countdown in `client_status.pendingRestart`. The update requires the exact editor session to
+  prove its project was saved and then close normally. It waits another 15 minutes when custody,
+  relay work, save proof, or graceful close cannot be confirmed. No automatic response is sent to
+  an editor dialog. A committed attempt can reopen its project once under the installed target version.
 
 The app reuses the native client sign-in for this Windows profile. If the app says “Not signed in
 yet,” use your usual native MCP client's first hosted call to sign in in the system browser.

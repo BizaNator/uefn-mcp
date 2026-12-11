@@ -75,16 +75,15 @@ export function describeBridge(health, shipped) {
 }
 
 /**
- * The desktop app is about to save and close UEFN for an update. Present only before the deadline
- * and for two minutes after, so a stale file never reads as a live warning.
+ * The desktop app gave notice of a possible verified save and close.
  */
 export function pendingRestartNotice({ env = process.env, now = Date.now(), read = readFileSync } = {}) {
   try {
     const notice = JSON.parse(read(join(env.LOCALAPPDATA || homedir(), 'uefn-mcp', 'update-notice.json'), 'utf8'));
     const deadline = Number(notice?.deadline_ms);
-    if (!Number.isFinite(deadline) || now > deadline + 120_000) return {};
+    if (!Number.isFinite(deadline) || now > deadline || deadline - now > 60_000) return {};
     return { pendingRestart: { kind: 'desktop_update', seconds_left: Math.max(0, Math.round((deadline - now) / 1000)),
-      agentAction: 'UEFN saves and closes on this PC when this reaches 0 and reopens after the update. Finish or pause editor work now. Do not start a session, push, sync or long editor call. Carry on after UEFN is back.' } };
+      agentAction: 'The desktop app may save and close UEFN at the deadline if the project can be verified. Finish or pause editor work now. Do not start a session, push, sync or long editor call. Carry on after UEFN is back.' } };
   } catch {
     return {};
   }

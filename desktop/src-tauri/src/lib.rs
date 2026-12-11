@@ -13,7 +13,8 @@
 //! The app itself never calls the hosted service and holds no credential: sign-in stays with the client.
 
 mod client;
-#[allow(dead_code)] // step 1 of the live view: used by the Windows capture and session code as it lands
+#[cfg(test)] // Live-view prototypes stay out of distributed builds pending a separate authorization review.
+#[allow(dead_code)]
 mod live;
 mod tray;
 
@@ -60,7 +61,6 @@ pub struct Shared {
     /// Delays already taken for the update that is waiting.
     pub delays_used: u8,
     pub delay_asked: bool,
-    pub now_asked: bool,
 }
 
 /// The notice before UEFN is saved and closed for an update.
@@ -190,11 +190,9 @@ fn open_chat(app: AppHandle, window: WebviewWindow) -> Result<(), String> {
 async fn check_update(app: AppHandle, window: WebviewWindow) -> Result<Value, String> {
     settings_window(&window)?;
     {
-        // While the notice counts down, the same button means "update now".
         let state = app.state::<State>();
-        let mut shared = state.lock().unwrap();
+        let shared = state.lock().unwrap();
         if shared.countdown.is_some() {
-            shared.now_asked = true;
             drop(shared);
             return Ok(snapshot(&app));
         }
@@ -304,9 +302,16 @@ async fn run_update(app: &AppHandle, manual: bool) {
         return set_update(app, "ready", version);
     }
     let idle = state.lock().unwrap().client.stop_when_idle();
-    if !idle && !close_uefn_with_notice(app, &state, &version).await {
+    if !idle && !close_uefn_with_notice(app, &state, &version, manual).await {
         return;
     }
+    let install_allowed = {
+        let mut shared = state.lock().unwrap();
+        let allowed = !shared.quitting && (manual || shared.settings.auto_update);
+        if !allowed && !shared.quitting { shared.client.start(); }
+        allowed
+    };
+    if !install_allowed { return set_update(app, "ready", version); }
     set_update(app, "installing", version.clone());
     match update.install(bytes) {
         Ok(()) => app.restart(),
@@ -320,14 +325,14 @@ async fn run_update(app: &AppHandle, manual: bool) {
 
 /// UEFN is open or the client is busy. Tell the person and the agent, wait a minute (the person can
 /// put it off), have the client save and close UEFN, then stop the client. True when it stopped.
-async fn close_uefn_with_notice(app: &AppHandle, state: &State, version: &Option<String>) -> bool {
-    // One number ties the notice, the close, its report and the reopen to this try.
-    let attempt = client::now_ms();
+async fn close_uefn_with_notice(app: &AppHandle, state: &State, version: &Option<String>, manual: bool) -> bool {
+    // Tie the notice, close, report and reopen intent to one attempt.
+    let attempt = uuid::Uuid::new_v4().to_string();
     let give_up = |words: Option<&str>| {
         {
             let mut shared = state.lock().unwrap();
             shared.countdown = None;
-            shared.client.update_step(&format!("abandon {attempt}"));
+            shared.client.update_step(&format!("clear {attempt}"));
             if let Some(words) = words { shared.client_notice = Some(words.into()); }
         }
         set_update(app, "ready", version.clone());
@@ -336,36 +341,41 @@ async fn close_uefn_with_notice(app: &AppHandle, state: &State, version: &Option
     {
         let mut shared = state.lock().unwrap();
         shared.delay_asked = false;
-        shared.now_asked = false;
         shared.client_notice = None;
         shared.countdown = Some(Countdown {
             deadline_ms: client::now_ms() + UPDATE_NOTICE_SECS * 1000,
             delays_left: UPDATE_DELAYS.saturating_sub(shared.delays_used),
         });
-        shared.client.update_step(&format!("notice {UPDATE_NOTICE_SECS}"));
+        if !shared.client.update_step(&format!("notice {attempt} {UPDATE_NOTICE_SECS}")) {
+            drop(shared);
+            return give_up(Some("The update notice could not be delivered."));
+        }
     }
     set_update(app, "closing", version.clone());
     show_settings(app);
     loop {
         tokio_sleep(Duration::from_millis(500)).await;
         let mut shared = state.lock().unwrap();
-        if shared.quitting { return false; }
+        if shared.quitting || (!manual && !shared.settings.auto_update) {
+            drop(shared);
+            return give_up(None);
+        }
         let Some(countdown) = shared.countdown.clone() else { return false };
         if shared.delay_asked && countdown.delays_left > 0 {
             shared.delays_used += 1;
             drop(shared);
             return give_up(None);
         }
-        if shared.now_asked || client::now_ms() >= countdown.deadline_ms { break; }
+        if client::now_ms() >= countdown.deadline_ms { break; }
     }
     let _ = std::fs::remove_file(client::data_dir().join("desktop-update-close.json"));
     if !state.lock().unwrap().client.update_step(&format!("close {attempt}")) {
-        return give_up(Some("The client did not answer, so UEFN stayed open. The update tries again in 15 minutes."));
+        return give_up(Some("The client could not confirm admission for a verified close. The update tries again in 15 minutes."));
     }
     let started = Instant::now();
     loop {
         tokio_sleep(Duration::from_secs(1)).await;
-        match client::close_report(attempt) {
+        match client::close_report(&attempt) {
             Some((state, _)) if state == "closed" => break,
             Some((state, note)) if state == "failed" => {
                 return give_up(Some(&format!("{note} The update tries again in 15 minutes.")));
@@ -376,15 +386,18 @@ async fn close_uefn_with_notice(app: &AppHandle, state: &State, version: &Option
             _ => {}
         }
     }
-    // The client finishes what it was reporting; give it a minute to go quiet.
-    for _ in 0..30 {
-        if state.lock().unwrap().client.stop_when_idle() {
+    let Some(target) = version.as_deref() else { return give_up(None) };
+    if !state.lock().unwrap().client.update_step(&format!("commit {attempt} {target}")) {
+        return give_up(Some("The update could not record which project to reopen."));
+    }
+    // The child already closed admissions and rechecks a fresh editor census.
+    {
+        if state.lock().unwrap().client.stop_after_verified_close() {
             let mut shared = state.lock().unwrap();
             shared.countdown = None;
             shared.delays_used = 0;
             return true;
         }
-        tokio_sleep(Duration::from_secs(2)).await;
     }
     give_up(Some("The client was still busy after UEFN closed. The update tries again in 15 minutes."))
 }
@@ -395,7 +408,7 @@ fn reopen_soon(app: &AppHandle) {
     let app = app.clone();
     std::thread::spawn(move || {
         std::thread::sleep(Duration::from_secs(10));
-        app.state::<State>().lock().unwrap().client.update_step("reopen");
+        app.state::<State>().lock().unwrap().client.update_step(&format!("reopen read {}", app.package_info().version));
     });
 }
 

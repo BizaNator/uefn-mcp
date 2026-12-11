@@ -33,9 +33,9 @@ pub fn data_dir() -> PathBuf {
 }
 
 /// What the child's save-and-close of UEFN reached: running | closed | failed, and a note.
-pub fn close_report(attempt: i64) -> Option<(String, String)> {
+pub fn close_report(attempt: &str) -> Option<(String, String)> {
     let value: Value = serde_json::from_slice(&std::fs::read(data_dir().join("desktop-update-close.json")).ok()?).ok()?;
-    if value.get("attempt")?.as_i64()? != attempt { return None; }
+    if value.get("id")?.as_str()? != attempt { return None; }
     Some((value.get("state")?.as_str()?.to_string(), value.get("note").and_then(Value::as_str).unwrap_or("").to_string()))
 }
 
@@ -179,7 +179,7 @@ impl Supervisor {
 
     pub fn has_child(&self) -> bool { self.child.is_some() }
 
-    /// notice <seconds> | clear | close | reopen: the hands-off update steps the child runs.
+    /// Attempt-bound desktop update commands over the owned child pipe.
     pub fn update_step(&mut self, operation: &str) -> bool {
         self.has_child() && self.control(operation)
     }
@@ -193,7 +193,15 @@ impl Supervisor {
 
     /// Only the owned child can confirm the paused admission gate and a fresh closed-editor census.
     pub fn stop_when_idle(&mut self) -> bool {
-        if self.child.is_none() || !self.control("park") || !self.control("stop") {
+        self.stop_with_admission(false)
+    }
+
+    pub fn stop_after_verified_close(&mut self) -> bool {
+        self.stop_with_admission(true)
+    }
+
+    fn stop_with_admission(&mut self, already_parked: bool) -> bool {
+        if self.child.is_none() || (!already_parked && !self.control("park")) || !self.control("stop") {
             if self.child.is_some() { self.control("resume"); }
             return false;
         }

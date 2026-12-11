@@ -256,22 +256,21 @@ export async function startMachinePresence(deps = {}) {
   timer.unref?.();
   const stop = () => { stopped = true; clearInterval(timer); notifications.stop?.(); privacy.stop?.(); tray?.stop(); lock.release(); };
   const verifyClosed = deps.confirmEditorClosed || (async () => !await uefnRunning({ failClosed: true }));
-  stop.recheckUpdateIdle = async () => updatePaused && !stopped && !busy && !stillWork
-    && !commandReports && !machineCommandRunning() && relayIdleForPresenceUpdate() && !receipts.pending().length && await verifyClosed();
-  stop.parkForUpdate = async () => {
-    if (stopped || updatePaused || busy || stillWork || commandReports || machineCommandRunning()
-      || !relayIdleForPresenceUpdate() || receipts.pending().length) return false;
+  const maintenanceIdle = () => !stopped && !busy && !stillWork && !commandReports &&
+    !machineCommandRunning() && relayIdleForPresenceUpdate() && !receipts.pending().length;
+  stop.recheckUpdateIdle = async () => updatePaused && maintenanceIdle() && await verifyClosed();
+  stop.parkForDesktopMaintenance = () => {
+    if (updatePaused || !maintenanceIdle()) return false;
     updatePaused = true;
+    return true;
+  };
+  stop.parkForUpdate = async () => {
+    if (!stop.parkForDesktopMaintenance()) return false;
     try {
-      if (!await stop.recheckUpdateIdle()) {
-        updatePaused = false;
-        return false;
-      }
-      return true;
-    } catch {
-      updatePaused = false;
-      return false;
-    }
+      if (await stop.recheckUpdateIdle()) return true;
+    } catch { /* Unknown editor state leaves the resident running. */ }
+    updatePaused = false;
+    return false;
   };
   stop.resumeAfterUpdate = () => { updatePaused = false; };
   process.once?.('exit', stop);

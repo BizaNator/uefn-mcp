@@ -103,10 +103,14 @@ try {
     if ($script:RollbackFailure) { throw 'startup preferences changed outside the operation' }
     return @{status=$(if ($Disposition -eq 'verified') {'verified'} else {'restored'});backupPath=$null}
   }
-  function Invoke-LifecycleRelay($Port,$Target,$Project,$TimeoutSec) {
+  function Invoke-LifecycleRelay($Port,$Target,$Project,$TimeoutSec,[bool]$SaveBeforeClose=$false) {
     $script:RelayCalls++
     if ($script:RelayFailure) { throw 'relay request timed out; do not resend' }
-    return @{nonceVerified=$true;pid=$Target.pid;pluginVerified=$true;dirtyMapPackages=@($script:Dirty);dirtyContentPackages=@();queueSize=$script:Queue}
+    if ($SaveBeforeClose) {
+      $script:SaveCalls++
+      if ($script:SaveConfirmed) { $script:Dirty=@() }
+    }
+    return @{saveVerified=($SaveBeforeClose -and $script:SaveConfirmed);nonceVerified=$true;pid=$Target.pid;pluginVerified=$true;dirtyMapPackages=@($script:Dirty);dirtyContentPackages=@();queueSize=$script:Queue}
   }
   function Send-LifecycleClose($Target) { $script:CloseCalls++; if ($script:CloseDelay) { [Threading.Thread]::Sleep($script:CloseDelay) }; if ($script:CloseExit) { $script:Processes=@() }; return $script:CloseAccepted }
   function Start-LifecycleProcess($Project,$EditorExe,$Profile) {
@@ -125,7 +129,7 @@ try {
   function Stop-Process { param([int]$Id,[switch]$Force,$ErrorAction) $script:StopCalls++; $script:Processes=@() }
   function Reset-Case {
     $script:Processes=@(@{pid=77;startTimeUtcTicks='777';exe=$editor;sessionId=4;commandLine=('"'+$editor+'" "'+$project+'"');name='UnrealEditorFortnite-Win64-Shipping'})
-    $script:Census=0; $script:Race=$false; $script:RelayCalls=0; $script:CloseCalls=0; $script:StartCalls=0
+    $script:Census=0; $script:Race=$false; $script:RelayCalls=0; $script:SaveCalls=0; $script:SaveConfirmed=$false; $script:CloseCalls=0; $script:StartCalls=0
     $script:Dirty=@(); $script:Queue=0; $script:RelayFailure=$false; $script:Listener=$true
     $script:CloseExit=$true; $script:CloseAccepted=$true; $script:StartFailure=$false; $script:RelayReady=$true; $script:EnableCalls=0; $script:EnableFailure=$false; $script:ReadinessOnlyReceived=$null; $script:NoRelayAfterReadiness=$false; $script:CloseDelay=0; $script:ContextCalls=0; $script:ContextDelayAt=0; $script:ContextDelay=700; $script:CensusDelayAt=0; $script:NewProcessTicks='888'; $script:StartMode='ok'
     $script:Approval=Join-Path $script:Fixture ('approval-'+[guid]::NewGuid()+'.json')
@@ -138,7 +142,7 @@ try {
     if ($Action -eq 'launch') {$script:Record.expectedProcess=$null;$script:Record.expectedAbsence=$true}
     [IO.File]::WriteAllText($script:Approval,($script:Record|ConvertTo-Json -Depth 8))
   }
-  function Run-Case([string]$Action='relaunch',[switch]$PythonReadinessOnly) { Invoke-EditorLifecycle -ProjectPath $project -EditorExe $editor -Action $Action -ApprovalFile $script:Approval -OperationId ([guid]::NewGuid().ToString()) -TimeoutSec 2 -RelayPort 8765 -VersePort 1962 -PythonReadinessOnly:$PythonReadinessOnly }
+  function Run-Case([string]$Action='relaunch',[switch]$PythonReadinessOnly,[switch]$SaveBeforeClose) { Invoke-EditorLifecycle -ProjectPath $project -EditorExe $editor -Action $Action -ApprovalFile $script:Approval -OperationId ([guid]::NewGuid().ToString()) -TimeoutSec 2 -RelayPort 8765 -VersePort 1962 -PythonReadinessOnly:$PythonReadinessOnly -SaveBeforeClose:$SaveBeforeClose }
   $count=0
   Reset-Case; $r=Run-Case 'skip'; Check ($script:CloseCalls -eq 0 -and $script:StartCalls -eq 0 -and $script:RelayCalls -eq 0) 'skip performed effects'; $count++
   Reset-Case; $r=Run-Case 'launch'; Check ($r.ok -and $r.alreadyOpen -and $script:CloseCalls -eq 0 -and $script:StartCalls -eq 0) 'healthy launch must preserve editor'; $count++
@@ -148,6 +152,15 @@ try {
   Reset-Case; Write-Approval; $script:Queue=1; $r=Run-Case; Check (-not $r.ok -and $script:CloseCalls -eq 0) 'queued work closed'; $count++
   Reset-Case; Write-Approval; $script:Race=$true; $r=Run-Case; Check (-not $r.ok -and $script:CloseCalls -eq 0) 'PID reuse closed'; $count++
   Reset-Case; Write-Approval; $r=Run-Case; Check ($r.ok -and $r.closed -and $r.launched -and $script:CloseCalls -eq 1 -and $script:StartCalls -eq 1 -and $script:RelayCalls -eq 2) "valid relaunch failed: $($r|ConvertTo-Json -Compress)"; Check (Test-Path -LiteralPath (Join-Path $script:Fixture $script:Record.approvalId)) 'approval marker missing'; $count++
+  Reset-Case; Write-Approval 'close'; $script:Dirty=@('/Game/Unsaved'); $script:SaveConfirmed=$true
+  $r=Run-Case 'close' -SaveBeforeClose
+  Check ($r.ok -and $r.closed -and $script:SaveCalls -eq 1 -and $script:RelayCalls -eq 2 -and $script:CloseCalls -eq 1) 'verified save must get a separate fresh clean proof before graceful close'; $count++
+  Reset-Case; Write-Approval 'close'; $script:Dirty=@('/Game/Unsaved')
+  $r=Run-Case 'close' -SaveBeforeClose
+  Check (-not $r.ok -and $script:SaveCalls -eq 1 -and $script:CloseCalls -eq 0) 'unverified save allowed close'; $count++
+  Reset-Case; Write-Approval 'close'; $script:Listener=$false
+  $r=Run-Case 'close' -SaveBeforeClose
+  Check (-not $r.ok -and $script:SaveCalls -eq 0 -and $script:CloseCalls -eq 0) 'foreign relay allowed save'; $count++
   Reset-Case; Write-Approval 'close'; $script:CloseExit=$false; $r=Run-Case 'close'; Check (-not $r.ok -and $r.uncertain -and $script:CloseCalls -eq 1 -and $script:StartCalls -eq 0) 'close timeout retried/started/claimed success'; $count++
   Reset-Case; $script:Processes=@(); Write-Approval 'launch'; $r=Run-Case 'launch'; Check ($r.ok -and $r.launched -and -not $r.closed -and $script:StartCalls -eq 1) 'approved absence launch failed'; $r=Run-Case 'relaunch'; Check (-not $r.ok -and $script:CloseCalls -eq 0) 'approval replay accepted'; $count++
   Reset-Case; Write-Approval; $script:Record.expiresAt=[datetime]::UtcNow.AddSeconds(-1).ToString('o'); [IO.File]::WriteAllText($script:Approval,($script:Record|ConvertTo-Json -Depth 8)); $r=Run-Case; Check (-not $r.ok -and $script:CloseCalls -eq 0) 'expired approval closed'; $count++

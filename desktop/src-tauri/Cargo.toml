@@ -33,6 +33,10 @@ windows-sys = { version = "0.61", features = [
   "Win32_UI_WindowsAndMessaging",
 ] }
 
+[dev-dependencies]
+base64 = "0.23"
+minisign-verify = "0.3"
+
 [profile.release]
 codegen-units = 1
 lto = true
