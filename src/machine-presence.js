@@ -87,8 +87,8 @@ export async function presenceTick(deps = {}) {
     checkin = { error: String(error?.message || error).slice(0, 200) };
   }
   // A command for this PC (open, close, sync, sync_reopen): start it in the background.
-  // Remote commands run only when this PC opts in (UEFN_MACHINE_COMMANDS=1) and the server hands one out.
-  const launch = deps.takeLaunches && !checkin?.error && env.UEFN_MACHINE_COMMANDS === '1' ? deps.takeLaunches(checkin) : null;
+  // Remote commands run when the server hands one out, unless this PC opts out (UEFN_MACHINE_COMMANDS=0).
+  const launch = deps.takeLaunches && !checkin?.error && env.UEFN_MACHINE_COMMANDS !== '0' ? deps.takeLaunches(checkin) : null;
   // One reconnect loop: this supervisor, once a minute, only while UEFN runs.
   const relay = running
     ? await deps.superviseRelay().catch(error => ({ state: 'error', error: String(error?.message || error).slice(0, 200) }))

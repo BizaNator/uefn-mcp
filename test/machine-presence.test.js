@@ -227,15 +227,15 @@ test('the hosted project id p-<guid without dashes> finds the native project, an
   assert.equal(reports.filter(r => r.org_id === 'org_a').at(-1).outcome, 'done');
 });
 
-test('a command in the check-in runs only when this PC opts in with UEFN_MACHINE_COMMANDS=1', async () => {
+test('a command in the check-in runs unless this PC opts out with UEFN_MACHINE_COMMANDS=0', async () => {
   const hosted = { call: async () => ({ checked_in: 1, studios: [{ org_id: 'org_a', ok: true, command: { command_id: 'c', command: 'open', project_id: 'p' } }] }) };
   let taken = 0;
   const deps = { signedIn: async () => true, hosted, machineId: 'EROS', checkUefn: async () => false, superviseRelay: async () => ({ state: 'idle' }),
     takeLaunches: () => { taken += 1; return { state: 'started' }; } };
-  const off = await presenceTick({ ...deps, env: {} });
+  const off = await presenceTick({ ...deps, env: { UEFN_MACHINE_COMMANDS: '0' } });
   assert.equal(taken, 0);
   assert.equal(off.launch, undefined);
-  const on = await presenceTick({ ...deps, env: { UEFN_MACHINE_COMMANDS: '1' } });
+  const on = await presenceTick({ ...deps, env: {} });
   assert.equal(taken, 1);
   assert.equal(on.launch, 'started');
 });
