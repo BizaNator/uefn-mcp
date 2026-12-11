@@ -1,9 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, readFileSync, existsSync, mkdirSync, renameSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { presenceTick, takePresenceLock, releasePresenceLock, uefnRunning, startMachinePresence } from '../src/machine-presence.js';
+import { createMachineCommandReceipts, machineCommandKey, machineCommandPayload } from '../src/machine-command-receipts.js';
+import { PlaytestHostedClient } from '../src/playtest-hosted.js';
 import { superviseEditorRelay, stopEditorRelay, editorRelayStatus } from '../src/editor-hosted-relay.js';
 
 const hostedSpy = () => {
@@ -136,25 +138,29 @@ test('a machine command opens the matching local project once and reports back w
   const id = '11111111-1111-4111-8111-111111111111';
   const answer = { studios: [{ org_id: 'org_b', ok: true }, { org_id: 'org_a', ok: true, command: { command_id: id, command: 'open', project_id: 'City' } }] };
   const opened = [];
-  const first = takeCommands(answer, { hosted, uefnRunning: async () => false, find: async pid => (pid === 'City' ? 'C:\\Users\\me\\City\\City.uefnproject' : null),
+  const first = takeCommands(answer, { hosted, accountUid: 'account-1', uefnRunning: async () => false, find: async pid => (pid === 'City' ? 'C:\\Users\\me\\City\\City.uefnproject' : null),
     launch: async opts => { opened.push(opts); return { ok: true }; } });
   assert.equal(first.state, 'running');
-  // A second answer while the first command runs is refused, not stacked.
-  assert.equal(takeCommands(answer, { hosted, uefnRunning: async () => false, launch: async () => ({ ok: true }) }).state, 'busy');
+  // Replaying the same answer while it is active leaves its report undisturbed.
+  const repeated = takeCommands(answer, { hosted, accountUid: 'account-1' });
+  assert.equal(repeated.state, 'duplicate');
+  assert.equal(repeated.done, first.done);
+  assert.equal(reports.length, 0);
   await first.done;
   assert.deepEqual(opened, [{ projectPath: 'C:\\Users\\me\\City\\City.uefnproject', action: 'launch' }]);
   assert.deepEqual(reports.filter(r => r[1].command_id === id && r[1].org_id === 'org_a').map(r => [r[1].outcome, r[1].step]).slice(-2), [['working', 'opening'], ['done', undefined]]);
   assert.equal(reports.every(r => r[0] === 'studio_machine_command_report'), true);
   // A failure says why in a few words, with no path.
   reports.length = 0;
-  const failed = takeCommands(answer, { hosted, uefnRunning: async () => false, find: async () => 'x', launch: async () => ({ ok: false, error: 'Refused: a person used C:\\Users\\me\\Desktop in the last 2 minutes' }) });
+  const other = n => ({ studios: [{ ...answer.studios[1], command: { ...answer.studios[1].command, command_id: id.replace(/^./, String(n)) } }] });
+  const failed = takeCommands(other(2), { hosted, accountUid: 'account-1', uefnRunning: async () => false, find: async () => 'x', launch: async () => ({ ok: false, error: 'Refused: a person used C:\\Users\\me\\Desktop in the last 2 minutes' }) });
   await failed.done;
   assert.equal(reports.at(-1)[1].outcome, 'failed');
   assert.doesNotMatch(reports.at(-1)[1].note, /Users|C:\\/);
   // Not on this PC, or UEFN already open.
   reports.length = 0;
-  await takeCommands(answer, { hosted, uefnRunning: async () => false, find: async () => null, launch: async () => ({ ok: true }) }).done;
-  await takeCommands(answer, { hosted, uefnRunning: async () => true, launch: async () => ({ ok: true }) }).done;
+  await takeCommands(other(3), { hosted, accountUid: 'account-1', uefnRunning: async () => false, find: async () => null, launch: async () => ({ ok: true }) }).done;
+  await takeCommands(other(4), { hosted, accountUid: 'account-1', uefnRunning: async () => true, launch: async () => ({ ok: true }) }).done;
   assert.deepEqual(reports.map(r => r[1].note), ['That project is not on this PC.', 'UEFN is already open on this PC.']);
   assert.equal(takeCommands({ studios: [{ org_id: 'a', ok: true }] }, { hosted }).state, 'none');
   // Matching on disk: GUID, island code or name, case and braces ignored.
@@ -162,6 +168,7 @@ test('a machine command opens the matching local project once and reports back w
   const bodies = { [files.A]: JSON.stringify({ title: 'Overruled' }), [files.B]: JSON.stringify({ ProjectId: '{0B0E6A46-1111-4222-8333-944455556666}' }) };
   const opts = { folders: ['/p/A', '/p/B', '/p/none'], find: f => files[f.split('/').pop()] || null, read: f => bodies[f] };
   assert.equal(await findLocalProject('0b0e6a46-1111-4222-8333-944455556666', opts), files.B);
+  assert.equal(await findLocalProject('p-0b0e6a46111142228333944455556666', opts), files.B);
   assert.equal(await findLocalProject('nothing-here', opts), null);
 });
 
@@ -178,7 +185,7 @@ test('sync and reopen closes the editor normally, syncs only the mapped island f
     p4: async (cmd, opts) => { calls.push(['p4', cmd, opts.cwd, ...(opts.paths || [])]); return { ok: true, stdout: cmd === 'where' ? '//depot/City/... //ws/City/... /islands/City/...' : '' }; },
   };
   const answer = { studios: [{ org_id: 'org_a', ok: true, command: { command_id: '22222222-2222-4222-8222-222222222222', command: 'sync_reopen', project_id: 'City' } }] };
-  await takeCommands(answer, deps).done;
+  await takeCommands(answer, { ...deps, accountUid: 'account-1' }).done;
   assert.deepEqual(calls, [['editor', 'close', false], ['p4', 'where', '/islands/City', '/islands/City/...'], ['p4', 'sync', '/islands/City', '/islands/City/...'], ['editor', 'launch', false]]);
   assert.deepEqual(reports.map(r => [r.outcome, r.step]), [['working', 'closing'], ['working', 'syncing'], ['working', 'opening'], ['done', undefined]]);
   // A save prompt keeps the editor open: the close fails, nothing is synced, and the prompt is never answered.
@@ -221,7 +228,7 @@ test('the hosted project id p-<guid without dashes> finds the native project, an
     { org_id: 'org_a', ok: true, command: { command_id: '33333333-3333-4333-8333-333333333333', command: 'open', project_id: 'City' } },
     { org_id: 'org_b', ok: true, command: { command_id: '44444444-4444-4444-8444-444444444444', command: 'close', project_id: null } },
   ] };
-  await takeCommands(answer, { hosted, uefnRunning: async () => false, find: async () => '/p/City/City.uefnproject', launch: async () => ({ ok: true }) }).done;
+  await takeCommands(answer, { hosted, accountUid: 'mapping-test', uefnRunning: async () => false, find: async () => '/p/City/City.uefnproject', launch: async () => ({ ok: true }) }).done;
   const other = reports.find(r => r.org_id === 'org_b');
   assert.deepEqual([other.command_id, other.outcome], ['44444444-4444-4444-8444-444444444444', 'failed']);
   assert.equal(reports.filter(r => r.org_id === 'org_a').at(-1).outcome, 'done');
@@ -238,4 +245,243 @@ test('a command in the check-in runs unless this PC opts out with UEFN_MACHINE_C
   const on = await presenceTick({ ...deps, env: {} });
   assert.equal(taken, 1);
   assert.equal(on.launch, 'started');
+});
+
+test('machine receipts survive restart and replay a prior result even when its report was lost', async t => {
+  const { takeCommands } = await import('../src/machine-launch.js');
+  const folder = mkdtempSync(join(tmpdir(), 'machine-command-receipts-'));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  const path = join(folder, 'receipts.json');
+  const org_id = 'org_a';
+  const command_id = '33333333-3333-4333-8333-333333333333';
+  const endpoint = 'https://fixture.example/mcp';
+  const accountUid = 'private-account';
+  const project_id = 'private-project';
+  const answer = { studios: [{ org_id, ok: true, command: { command_id, command: 'open', project_id } }] };
+  const reports = [];
+  let launches = 0;
+  const deps = {
+    endpoint, accountUid, receipts: createMachineCommandReceipts({ path }),
+    uefnRunning: async () => false, find: async () => '/home/private/project.uefnproject',
+    launch: async () => { launches++; return { ok: true }; },
+    report: async fields => { reports.push(fields); if (fields.outcome === 'done') throw new Error('reply lost'); },
+  };
+  await takeCommands(answer, deps).done;
+  const resumed = takeCommands(answer, { ...deps, receipts: createMachineCommandReceipts({ path }) });
+  assert.equal(resumed.state, 'replayed');
+  await resumed.done;
+  assert.equal(launches, 1);
+  assert.deepEqual(reports.slice(-2), [
+    { org_id, command_id, outcome: 'done' },
+    { org_id, command_id, outcome: 'done' },
+  ]);
+  const disk = readFileSync(path, 'utf8');
+  assert.doesNotMatch(disk, /private-account|private-project|\/home\/private/);
+  assert.equal(takeCommands({
+    studios: [{ ...answer.studios[0], command: { ...answer.studios[0].command, command: 'close' } }],
+  }, deps).state, 'conflict');
+
+  // A genuine different account may receive an independent command with the same ID.
+  await takeCommands(answer, { ...deps, accountUid: 'another-account' }).done;
+  assert.equal(launches, 2);
+  const interrupted = '44444444-4444-4444-8444-444444444444';
+  const recovered = createMachineCommandReceipts({ path });
+  recovered.save(machineCommandKey(endpoint, accountUid, org_id, interrupted), machineCommandPayload('open', project_id));
+  const uncertain = takeCommands({
+    studios: [{ ...answer.studios[0], command: { ...answer.studios[0].command, command_id: interrupted } }],
+  }, { ...deps, receipts: createMachineCommandReceipts({ path }) });
+  assert.equal(uncertain.state, 'replayed');
+  await uncertain.done;
+  assert.deepEqual(reports.at(-1), { org_id, command_id: interrupted, outcome: 'failed', note: 'The command did not finish.' });
+  assert.equal(launches, 2);
+});
+
+test('machine check-in identifies and reports a command with the same authenticated bearer', async () => {
+  const endpoint = 'https://fixture.example/mcp';
+  let token = 'original-bearer';
+  let command = false;
+  const requests = [];
+  const client = new PlaytestHostedClient({
+    url: endpoint,
+    auth: async () => ({ ok: true, token }),
+    fetchImpl: async (url, init) => {
+      requests.push([String(url), init.headers.Authorization || init.headers.authorization]);
+      if (init.method === 'GET') return Response.json({ uid: 'authenticated-account' });
+      const message = JSON.parse(init.body);
+      if (message.id === undefined) return new Response(null);
+      const value = message.method === 'initialize' ? {} : message.params.name === 'studio_machine_checkin_all'
+        ? { studios: command ? [{ ok: true, org_id: 'org_a', command: { command_id: '1', command: 'open' } }] : [] }
+        : { ok: true };
+      return Response.json({ jsonrpc: '2.0', id: message.id, result: value });
+    },
+  });
+  assert.deepEqual(await client.checkInMachine({ machine_id: 'fixture' }), { checkin: { studios: [] } });
+  assert.ok(!requests.some(([url]) => url.endsWith('/whoami')));
+  command = true;
+  const checked = await client.checkInMachine({ machine_id: 'fixture' });
+  assert.equal(checked.accountUid, 'authenticated-account');
+  token = 'switched-bearer';
+  client.url = 'https://another.example/mcp';
+  await checked.report({ org_id: 'org_a', command_id: '1', outcome: 'done' });
+  assert.deepEqual(requests.slice(-3), [
+    [endpoint, 'Bearer original-bearer'],
+    [endpoint + '/whoami', 'Bearer original-bearer'],
+    [endpoint, 'Bearer original-bearer'],
+  ]);
+});
+
+test('a two-Studio check-in reports the other sent command busy without failing the chosen duplicate', async () => {
+  const { takeCommands } = await import('../src/machine-launch.js');
+  const command = { command_id: '55555555-5555-4555-8555-555555555555', command: 'open', project_id: 'City' };
+  const first = { org_id: 'org_a', ok: true, command };
+  const second = { org_id: 'org_b', ok: true, command };
+  const stopped = Promise.withResolvers();
+  const started = Promise.withResolvers();
+  const reports = [];
+  let opens = 0;
+  const deps = {
+    accountUid: 'account-2', receipts: createMachineCommandReceipts(),
+    uefnRunning: async () => false, find: async () => '/synthetic/project.uefnproject',
+    launch: async () => { opens++; started.resolve(); await stopped.promise; return { ok: true }; },
+    report: async fields => { reports.push(fields); },
+  };
+  const run = takeCommands({ studios: [first, second] }, deps);
+  assert.equal(run.state, 'running');
+  await started.promise;
+  assert.deepEqual(reports.filter(row => row.outcome === 'failed'), [{
+    org_id: 'org_b', command_id: command.command_id, outcome: 'failed', note: 'This PC is already running a command.',
+  }]);
+  assert.equal(takeCommands({ studios: [first] }, deps).state, 'duplicate');
+  stopped.resolve();
+  await run.done;
+  assert.equal(takeCommands({ studios: [second] }, deps).state, 'replayed');
+  assert.equal(opens, 1);
+  assert.deepEqual(reports.filter(row => row.org_id === 'org_a').map(row => row.outcome), ['working', 'done']);
+});
+
+test('a terminal disk failure does not change the known receipt or repeat the local action', async t => {
+  const { takeCommands } = await import('../src/machine-launch.js');
+  const folder = mkdtempSync(join(tmpdir(), 'machine-command-write-fault-'));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  const directory = join(folder, 'journal');
+  mkdirSync(directory);
+  const path = join(directory, 'receipts.json');
+  const command_id = '66666666-6666-4666-8666-666666666666';
+  const answer = { studios: [{ org_id: 'org_a', ok: true, command: { command_id, command: 'open' } }] };
+  let actions = 0;
+  const reports = [];
+  const deps = {
+    accountUid: 'account-1', receipts: createMachineCommandReceipts({ path }),
+    uefnRunning: async () => false, folders: ['/synthetic'], findFile: () => '/synthetic/project.uefnproject',
+    launch: async () => {
+      actions++;
+      renameSync(directory, join(folder, 'backup'));
+      writeFileSync(directory, 'the journal directory is temporarily unavailable');
+      return { ok: true };
+    },
+    report: async fields => { reports.push(fields); },
+  };
+  await takeCommands(answer, deps).done;
+  const repeated = takeCommands(answer, deps);
+  assert.equal(repeated.state, 'replayed');
+  await repeated.done;
+  assert.equal(actions, 1);
+  assert.deepEqual(reports.map(row => row.outcome), ['working', 'done', 'done']);
+});
+
+test('the next idle authenticated check-in replays a terminal report that never reached the Studio', async () => {
+  const { takeCommands } = await import('../src/machine-launch.js');
+  const org_id = 'org_a';
+  const command_id = '77777777-7777-4777-8777-777777777777';
+  const endpoint = 'https://fixture.example/mcp';
+  const command = { org_id, ok: true, command: { command_id, command: 'open' } };
+  let deliver = true;
+  let reportDropped = true;
+  let time = 1_000;
+  let opens = 0;
+  let lookups = 0;
+  const accepted = [];
+  const auth = { uid: 'same-account', token: 'inert-fixture-bearer' };
+  const receipts = createMachineCommandReceipts({ now: () => time });
+  const hosted = new PlaytestHostedClient({
+    url: endpoint,
+    auth: async () => ({ ok: true, token: auth.token }),
+    fetchImpl: async (_url, init) => {
+      if (init.method === 'GET') {
+        lookups++;
+        return Response.json({ uid: auth.uid });
+      }
+      const message = JSON.parse(init.body);
+      if (message.id === undefined) return new Response(null);
+      let data = {};
+      if (message.params?.name === 'studio_machine_checkin_all') {
+        data = { studios: deliver ? [command] : [] };
+        deliver = false; // This Studio has already marked the command sent.
+      } else if (message.params?.name === 'studio_machine_command_report') {
+        const report = message.params.arguments;
+        if (report.outcome === 'done' && reportDropped) throw new Error('network failed before applying report');
+        accepted.push(report);
+      }
+      return Response.json({ jsonrpc: '2.0', id: message.id, result: data });
+    },
+  });
+  let taken;
+  const tick = () => presenceTick({
+    env: {}, machineId: 'fixture', signedIn: async () => true, checkUefn: async () => false, hosted, receipts,
+    takeLaunches(checkin, context) {
+      return taken = takeCommands(checkin, {
+        ...context, hosted, receipts, uefnRunning: async () => false,
+        folders: ['/synthetic'], findFile: () => '/synthetic/project.uefnproject',
+        launch: async () => { opens++; return { ok: true }; },
+      });
+    },
+  });
+  assert.equal((await tick()).launch, 'running');
+  await taken.done;
+  assert.deepEqual(accepted.map(report => report.outcome), ['working']);
+  time += 60_000;
+  reportDropped = false;
+  auth.uid = 'other-account';
+  assert.equal((await tick()).launch, undefined, 'a different authenticated account cannot send the pending receipt');
+  assert.deepEqual(accepted.map(report => report.outcome), ['working']);
+  auth.uid = 'same-account';
+  assert.equal((await tick()).launch, 'report_retry');
+  await taken.done;
+  assert.deepEqual(accepted.at(-1), { org_id, command_id, outcome: 'done' });
+  assert.equal(opens, 1);
+  const beforeIdle = lookups;
+  time += 60_000;
+  assert.equal((await tick()).launch, undefined);
+  assert.equal(lookups, beforeIdle, 'idle check-in with no receipt needs no whoami request');
+});
+
+test('an unusable receipt journal refuses before touching the editor and reports that refusal', async t => {
+  const { takeCommands } = await import('../src/machine-launch.js');
+  const folder = mkdtempSync(join(tmpdir(), 'machine-command-corrupt-receipts-'));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  const path = join(folder, 'receipts.json');
+  writeFileSync(path, '<invalid>');
+  const reports = [];
+  const run = takeCommands({ studios: [{ org_id: 'org_a', ok: true, command: { command_id: '1', command: 'open' } }] }, {
+    accountUid: 'account-1', receipts: createMachineCommandReceipts({ path }),
+    uefnRunning: async () => assert.fail('a corrupt receipt file must not start an editor action'),
+    report: async fields => { reports.push(fields); },
+  });
+  assert.equal(run.state, 'receipt_unavailable');
+  await run.done;
+  assert.equal(reports[0].outcome, 'failed');
+  assert.match(reports[0].note, /PC skipped this delivery/);
+});
+
+test('installer uses one per-user startup entry and starts the same resident immediately', () => {
+  const installer = readFileSync(new URL('../install.ps1', import.meta.url), 'utf8');
+  const definition = installer.match(/function Set-BackgroundPresence \{[\s\S]*?\n\}/)?.[0];
+  assert.ok(definition);
+  assert.match(definition, /HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run/);
+  assert.match(definition, /\$name = 'UEFN-MCP-Presence'/);
+  assert.match(definition, /Remove-ItemProperty -Path \$runKey -Name \$name/);
+  assert.match(definition, /Join-Path \$Dir 'scripts\\presence\.mjs'/);
+  assert.match(definition, /Set-ItemProperty -Path \$runKey -Name \$name -Value \$cmd/);
+  assert.match(definition, /Start-Process -FilePath \$node[\s\S]*?-WindowStyle Hidden/);
+  assert.match(installer, /if \(\$NoBackgroundPresence\) \{ Set-BackgroundPresence -Dir \$RepoRoot -Remove \}\s*else \{ Set-BackgroundPresence -Dir \$RepoRoot \}/);
 });
