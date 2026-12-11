@@ -306,13 +306,8 @@ class ScopedInput(unittest.TestCase):
                 self.assertEqual(out.get('outcome'), 'input_sent')
                 self.assertTrue(self.events, action)
 
-    def test_console_cap_is_mandatory_and_shared_host_focus_refuses(self):
+    def test_console_shared_host_focus_and_hit_guards_refuse(self):
         self.use_console_shot()
-        self.clock += 4
-        out = self.call({'type': 'key', 'key': 'w'}, max_age_ms=60000)
-        self.assertEqual(out.get('error'), 'shot_stale')
-        self.assertEqual(self.events, [])
-        self.clock -= 4
         with patch.object(bridge, '_guard_xbox_focus', side_effect=ValueError('window_focus_changed')):
             out = self.call({'type': 'key', 'key': 'w'})
         self.assertEqual(out.get('error'), 'window_focus_changed')

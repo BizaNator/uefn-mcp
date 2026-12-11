@@ -113,7 +113,7 @@ The Xbox response carries `capture_version: 1` and `backend: "printwindow"`.
 Its `window` includes the full selector plus
 `executable`, `window_class`, `owner_chain`, `cloaked`, and `package_family`.
 Capture leaves the foreground alone. From bridge v10, Xbox shot IDs support
-window-local recapture and accept scoped `window_input` and `window_click` (controller,
+window-local recapture and accept `window_input` and `window_click` (controller,
 click, key and text), under the same identity, foreground and hit-test guards as
 other windows.
 

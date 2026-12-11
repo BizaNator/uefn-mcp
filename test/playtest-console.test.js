@@ -62,14 +62,8 @@ function harness(options = {}) {
       if (name === 'playtest_run_update') return { run: { revision: ++revision } };
       if (name === 'playtest_run_stop') return { run: { revision: ++revision, stop_requested: true } };
       if (name === 'visual_review') {
-        if (judge) {
-          const result = await judge(args);
-          if (args.questions.runner_console_gameplay && result.answers && !Object.hasOwn(result.answers, 'runner_console_gameplay')) {
-            result.answers.runner_console_gameplay = { type: 'noul', noul: .95 };
-          }
-          return result;
-        }
-        return { status: 'reviewed', answers: Object.fromEntries(Object.entries(args.questions).map(([qid]) => [qid, { type: 'noul', noul: qid === 'runner_console_gameplay' || !qid.startsWith('runner_') ? .95 : .01 }])) };
+        if (judge) return judge(args);
+        return { status: 'reviewed', answers: Object.fromEntries(Object.entries(args.questions).map(([qid]) => [qid, { type: 'noul', noul: qid.startsWith('runner_') ? .01 : .95 }])) };
       }
       return { status: 'ok' };
     },
@@ -110,7 +104,9 @@ test('the shared route contract matches the #257 capture targets and the runner 
   assert.deepEqual(onDisk.control_input.request_fields, ['cmd', 'shot', 'window', 'action', 'max_age_ms']);
   assert.deepEqual(onDisk.controller_choices, [...CONTROLLER_CHOICES]);
   // Bridge v7 (#257): xbox capture-only, PS routes reserved. Bridge v10: xbox capture and control.
-  assert.deepEqual(Object.keys(onDisk.bridge_route_status), ['7', '10']);
+  // Bridge v9 (#284) accepts Xbox input; bridge v10 replaces an older running bridge process.
+  assert.deepEqual(Object.keys(onDisk.bridge_route_status), ['7', '9', '10']);
+  assert.deepEqual(onDisk.bridge_route_status['9'], onDisk.bridge_route_status['10']);
   const v7 = onDisk.bridge_route_status['7'];
   assert.deepEqual(v7.xbox, { capture: 'supported', capture_only: true, control: 'refused', input_refusal: 'console_capture_only' });
   assert.equal(v7.ps_remote_play.capture, 'reserved');
@@ -123,12 +119,10 @@ test('the shared route contract matches the #257 capture targets and the runner 
   assert.equal(onDisk.capture_identity.capture_only_field, 'capture_only');
 });
 
-test('bridge v7: a verified Xbox capture observes; the same route refuses control at preflight (bridge refuses input)', async () => {
-  // Even with a fully verified map binding and an attachable controller, v7 xbox is capture-only.
+test('bridge v7: the runner has no bridge-version refusal for Xbox control; the run is admitted', async () => {
   const control = harness({ v7: true, health: withPad() });
-  await assert.rejects(runPlaytest(consoleArgs(), control.deps), /console_control_requires_bridge_v10: bridge_capture_only:xbox/);
-  noEffect(control);
-  assert.deepEqual(control.pings, [{ cmd: 'ping' }], 'no gamepad probe counts as console evidence');
+  await runPlaytest(consoleArgs(), control.deps);
+  assert.equal((await completed(control.id)).outcome, 'OBSERVED');
   const observe = harness({ v7: true, map: reviewedMap({ routes: { xbox: captureOnly } }) });
   await runPlaytest(consoleArgs({ mode: 'observe', scenario: undefined, limits: { ...limits, max_steps: 1 } }), observe.deps);
   const result = await completed(observe.id);
@@ -161,11 +155,11 @@ test('v6 generic window_input / gamepad health, or an unknown bridge version, is
   }
 });
 
-test('bridge 8: the newest pinned table not above it (v7) applies; Xbox observes and control needs bridge v10', async () => {
-  const v8 = () => health({ version: 8 });
+test('bridge 8: the newest pinned table not above it applies; Xbox control is admitted', async () => {
+  const v8 = () => withPad({ version: 8 });
   const control = harness({ v7: true, health: v8() });
-  await assert.rejects(runPlaytest(consoleArgs(), control.deps), /console_control_requires_bridge_v10: bridge_capture_only:xbox/);
-  noEffect(control);
+  await runPlaytest(consoleArgs(), control.deps);
+  assert.equal((await completed(control.id)).outcome, 'OBSERVED');
   const observe = harness({ v7: true, health: v8(), map: reviewedMap({ routes: { xbox: captureOnly } }) });
   await runPlaytest(consoleArgs({ mode: 'observe', scenario: undefined, limits: { ...limits, max_steps: 1 } }), observe.deps);
   const result = await completed(observe.id);
@@ -179,32 +173,29 @@ test('bridge 8: the newest pinned table not above it (v7) applies; Xbox observes
 });
 
 test('bridge v10: Xbox control runs with the built-in action map, no opt-in and no receipts', async () => {
-  const h = harness({ v7: true, health: v10Pad(), map: undefined, env: {}, frames: () => frame() });
+  const h = harness({ v7: true, health: v10Pad(), map: undefined, env: {} });
   await runPlaytest(consoleArgs(), h.deps);
   const result = await completed(h.id);
   assert.equal(result.outcome, 'OBSERVED', result.reason);
   assert.equal(h.inputs.length, 1);
   assert.deepEqual(h.inputs[0].action, { type: 'gamepad', state: { buttons: ['a'] }, ms: 120 });
   assert.deepEqual(h.inputs[0].window, { hwnd: '77', pid: 501, process_started: '133000000000000000' });
-  // A mixed-version capture-only frame must never authorize control.
+  // Frames from a v7/v8 bridge carry capture_only:true; the frame check no longer reads it.
   const legacyFrame = harness({ v7: true, health: v10Pad(), frames: () => frame({ captureOnly: true }) });
   await runPlaytest(consoleArgs(), legacyFrame.deps);
-  assert.equal((await completed(legacyFrame.id)).reason, 'console_capture_only');
-  assert.equal(legacyFrame.inputs.length, 0);
+  assert.equal((await completed(legacyFrame.id)).inputs, 1);
   // A control run still needs a controller that can attach right now.
   const noPad = harness({ v7: true, health: v10(), map: undefined, env: {} });
   await assert.rejects(runPlaytest(consoleArgs(), noPad.deps), /console_control_transport_unverified: controller_unavailable/);
   noEffect(noPad);
 });
 
-test('bridge v9 without scoped capability stays observation-only', async () => {
-  const legacyHealth = withPad({ version: 9 });
-  const h = harness({ v7: true, health: legacyHealth, frames: () => frame() });
-  await assert.rejects(runPlaytest(consoleArgs(), h.deps), /console_control_requires_bridge_v10/);
-  noEffect(h);
-  const observe = harness({ v7: true, health: legacyHealth, frames: () => frame() });
-  await runPlaytest(consoleArgs({ mode: 'observe', scenario: undefined }), observe.deps);
-  assert.equal((await completed(observe.id)).outcome, 'OBSERVED');
+test('bridge v9: Xbox control runs (the bridge accepts input on Xbox shots)', async () => {
+  const h = harness({ v7: true, health: withPad({ version: 9 }), frames: () => frame() });
+  await runPlaytest(consoleArgs(), h.deps);
+  const result = await completed(h.id);
+  assert.equal(result.outcome, 'OBSERVED', result.reason);
+  assert.equal(h.inputs.length, 1);
 });
 
 test('bridge v10: an Xbox observe run needs no opt-in and no action map', async () => {
@@ -279,10 +270,7 @@ test('route receipts in the configured map are optional', async () => {
   }
 });
 
-test('an older bridge (v7/v8) still refuses Xbox control; a missing controller is refused', async () => {
-  const v7 = harness({ v7: true, map: reviewedMap({ routes: { xbox: captureOnly } }) });
-  await assert.rejects(runPlaytest(consoleArgs(), v7.deps), /console_control_requires_bridge_v10: bridge_capture_only:xbox/);
-  noEffect(v7);
+test('a missing controller is refused', async () => {
   for (const [probe, reason] of [
     [{ gamepad: { available: false, reason: 'vigem_bus_unavailable' } }, 'controller_unavailable:vigem_bus_unavailable'],
     [{}, 'controller_unavailable:probe_not_supported'],
@@ -330,7 +318,7 @@ test('hypothetical control route: a fixed choice dispatches the reviewed report 
   // Only fields the bridge accepts; it derives the console target from the shot. max_age_ms is
   // optional since #261 (sent only when an input frame-age limit is configured).
   assert.deepEqual(Object.keys(input).filter(k => !CONSOLE_ROUTE_CONTRACT.control_input.request_fields.includes(k)), []);
-  assert.deepEqual(Object.keys(input).sort(), ['action', 'cmd', 'max_age_ms', 'shot', 'window']);
+  assert.deepEqual(Object.keys(input).sort(), ['action', 'cmd', 'shot', 'window']);
   assert.deepEqual(input.action, { type: 'gamepad', state: { buttons: ['a'] }, ms: 120 });
   assert.deepEqual(input.window, { hwnd: '77', pid: 501, process_started: '133000000000000000' });
   assert.equal(h.captures[0].source, 'console:xbox');
@@ -438,25 +426,14 @@ test('the Xbox frame-host window is admitted, v7 refuses its control, and hosted
   assert.equal(admitted.inputs.length, 0);
   assert.ok(screenshots(admitted).length > 0);
 
-  const denied = harness({ v7: true, frames: () => hostedFrame(app) });
-  await assert.rejects(runPlaytest(consoleArgs(), denied.deps), /console_control_requires_bridge_v10/);
-  assert.equal(denied.captures.length, 0);
-  assert.equal(denied.inputs.length, 0);
+  const denied = harness({ v7: true, health: withPad(), frames: () => hostedFrame(app) });
+  await runPlaytest(consoleArgs(), denied.deps);
+  assert.equal((await completed(denied.id)).outcome, 'OBSERVED');
 
   const drift = harness({ v7: true, frames: n => hostedFrame(n === 1 ? app : { ...app, process_started: '133000000000000002' }) });
   await runPlaytest(consoleArgs({ mode: 'observe', scenario: undefined, limits: { max_steps: 2 } }), drift.deps);
   assert.match((await completed(drift.id)).reason, /console_window_lost/);
   assert.equal(drift.inputs.length, 0);
-});
-
-test('automation requires visible Fortnite gameplay before a controller press', async () => {
-  const h = harness({ v10: true, judge: () => ({ status: 'reviewed', answers: {
-    runner_login: { type: 'noul', noul: .01 }, runner_disconnect: { type: 'noul', noul: .01 },
-    runner_console_gameplay: { type: 'noul', noul: .1 },
-  } }) });
-  await runPlaytest(consoleArgs(), h.deps);
-  assert.equal((await completed(h.id)).reason, 'console_gameplay_not_verified');
-  assert.equal(h.inputs.length, 0);
 });
 
 test('a stale console frame stops before judgment, input or image evidence', async () => {

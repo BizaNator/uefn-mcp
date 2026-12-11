@@ -47,10 +47,6 @@ export function isXboxCaptureIdentity(w) {
     && decimal(app.hwnd) && app.hwnd !== w.hwnd && integer(app.pid, 1, 0xffffffff) && app.pid !== w.pid
     && decimal(app.process_started);
 }
-const READ_ONLY_XBOX_SHOT = 'xbox-readonly:';
-export function isReadOnlyXboxShot(shot) {
-  return typeof shot === 'string' && shot.startsWith(READ_ONLY_XBOX_SHOT);
-}
 const vector = (a, n) => Array.isArray(a) && a.length === n && a.every(v => integer(v, -100000, 100000));
 const fail = code => { throw new Error(code); };
 // Match Python's existing scaled_size (ties to even), including thin ROIs.
@@ -111,10 +107,6 @@ export async function captureWindow({ target = 'uefn', window, roi, shot, region
   maxEdge = clampMaxEdge(maxEdge);
   if (!integer(timeoutMs, 1, 30000) || !['png', 'jpeg'].includes(format) || !integer(quality, 1, 100)
     || (captureTimeout !== undefined && !(Number.isFinite(captureTimeout) && captureTimeout >= 1 && captureTimeout <= 30))) fail('invalid_capture_bounds');
-  if (isReadOnlyXboxShot(shot)) {
-    if (!consoleCapture) fail('invalid_shot');
-    shot = shot.slice(READ_ONLY_XBOX_SHOT.length);
-  }
   if (shot !== undefined && (typeof shot !== 'string' || !/^w[a-zA-Z0-9-]{1,80}$/.test(shot))) fail('invalid_shot');
   if (roi !== undefined && (!vector(roi, 4) || roi[0] < 0 || roi[1] < 0 || roi[2] < 1 || roi[3] < 1 || !shot)) fail('invalid_scoped_roi');
   const req = { cmd: 'window_screenshot', target, max_edge: maxEdge };
@@ -179,12 +171,10 @@ export async function captureWindow({ target = 'uefn', window, roi, shot, region
       consoleIdentity.hosted_app = { hwnd, pid, process_started, executable, package_family };
     } else consoleIdentity.package_family = w.package_family;
   }
-  const xboxReadOnly = consoleCapture && (out.capture_only === true || out.xbox_input_scoped !== true);
   return { png, image, mimeType, out: { ok: true, capture_version: 1, target,
-    ...(xboxReadOnly ? { capture_only: true } : {}),
     window: { hwnd:w.hwnd, pid:w.pid, process_started:w.process_started, executable:w.executable, rect:w.rect, owner_chain:w.owner_chain, ...consoleIdentity },
     title, title_unique: titleUnique,
     roi:out.roi, backend:out.backend, print_mode:out.print_mode, captured_at:out.captured_at, format,
     sha256: format === 'png' ? out.sha256 : createHash('sha256').update(image).digest('hex'), png_sha256: out.sha256,
-    width:out.width, height:out.height, bytes:image.length, scale:out.scale, origin:out.origin, shot:xboxReadOnly ? READ_ONLY_XBOX_SHOT + out.shot : out.shot, dialogs } };
+    width:out.width, height:out.height, bytes:image.length, scale:out.scale, origin:out.origin, shot:out.shot, dialogs } };
 }

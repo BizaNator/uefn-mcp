@@ -680,9 +680,6 @@ async function startPlaytest(args, deps) {
   if (pin && deps.editorBinding) throw new Error('window_pin_not_on_editor_relay');
   let ageLimits = { inputMaxAge: null, pressMaxAge: null, bridgeCap: null };
   let holdMax = LEGACY_BRIDGE_HOLD_MAX_MS, inputCancel = false, pttKey = null;
-  if (mode === 'control' && consoleRun) {
-    ageLimits = { inputMaxAge: configuredInputMaxAge, pressMaxAge: Math.min(configuredInputMaxAge ?? 3000, 3000), bridgeCap: 3000 };
-  }
   if (mode === 'control' && !consoleRun) {
     const actions = new Set(Object.values(scenario.states).flatMap(state => state.rules.map(rule => rule.action?.type)));
     const gamepad = actions.has('gamepad');
@@ -818,9 +815,6 @@ async function execute(r, args, scenario, limits, starts, deps) {
     const questions = { ...state?.questions,
       runner_login: { type: 'noul', instructions: 'Does @image:frame show an expired login, account sign-in, password entry or authentication error?' },
       runner_disconnect: { type: 'noul', instructions: 'Does @image:frame show a disconnected or crashed game?' },
-      ...(r.console && r.mode === 'control' ? {
-        runner_console_gameplay: { type: 'noul', instructions: 'Does @image:frame clearly show the live Fortnite playtest with an in-game HUD? Answer no if it shows the Xbox app shell, account sign-in, Remote Play setup, public lobby, matchmaking, disconnected stream, or an unclear screen.' },
-      } : {}),
     };
     const box_gates = { ...state?.box_gates };
     for (const rule of state?.rules || []) if (usesPoint(rule.action?.type)) box_gates[rule.action.box] = { presence: rule.action.presence };
@@ -908,11 +902,6 @@ async function execute(r, args, scenario, limits, starts, deps) {
       if (rule.action && r.mode === 'control') {
         let action = { ...rule.action }, controller;
         if (action.type === 'controller') {
-          if (!(answers.runner_console_gameplay?.noul >= 0.8)) {
-            r.outcome = 'NOT_WITNESSED';
-            r.reason = 'console_gameplay_not_verified';
-            break;
-          }
           // Console runs only: the typed choice resolves through the action map.
           const resolved = resolveControllerAction(action, answers, state, r.console);
           if (resolved.review) { r.outcome = 'CONTROLLER_REVIEW'; r.reason = resolved.review; break; }
@@ -966,7 +955,7 @@ async function execute(r, args, scenario, limits, starts, deps) {
               if (canSendInput()) {
                 if (deps.editorBinding) assertBoundCapture(inputFrame, deps.editorBinding, r.source);
                 if (r.console) assertConsoleFrame(inputFrame, r.console, judgedWindow, r.hostedConsoleApp);
-                assertMatchingInputCapture(frame, inputFrame, judgedWindow, { pixels: judgedStale || Boolean(r.console) });
+                assertMatchingInputCapture(frame, inputFrame, judgedWindow, { pixels: judgedStale });
                 if (r.windowPin && !pinMatches(r.windowPin, inputFrame.out.window)) throw new Error('window_pin_mismatch');
               }
             }

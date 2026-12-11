@@ -54,6 +54,23 @@
         "control": "refused"
       }
     },
+    "9": {
+      "xbox": {
+        "capture": "supported",
+        "capture_only": false,
+        "control": "supported"
+      },
+      "ps_remote_play": {
+        "capture": "reserved",
+        "capture_refusal": "console_capture_target_unverified",
+        "control": "refused"
+      },
+      "chiaki": {
+        "capture": "reserved",
+        "capture_refusal": "console_capture_target_unverified",
+        "control": "refused"
+      }
+    },
     "10": {
       "xbox": {
         "capture": "supported",

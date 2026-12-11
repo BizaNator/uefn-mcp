@@ -9,8 +9,7 @@
 //     (UEFN_PLAYTEST_CONSOLE_ACTION_MAP), the built-in reference table below is used.
 //
 // Xbox control is on: Bulkshit Dragon's dragoncamp crew verified Xbox console control with
-// input in real-world use. Bridges older than v10 still refuse input on xbox shots, so a
-// control run needs a bridge whose pinned route status supports control.
+// input in real-world use. Xbox control is admitted on any bridge version.
 
 import { readFile } from 'node:fs/promises';
 import { isDeepStrictEqual } from 'node:util';
@@ -97,7 +96,7 @@ export function listConsoleRoutes() {
     const control = status?.control === 'supported' && !status?.capture_only;
     return { id: `console:${route}`, type: 'console_window', platform: r.platform, capture_target: r.capture_target, input: control,
       bridge_version: latest, capture: status?.capture || 'reserved', capture_only: status?.capture_only ?? null, control: control ? 'supported' : 'off',
-      status: status?.capture === 'supported' ? (control ? 'released: capture and control' : 'capture supported; control needs bridge v10') : 'reserved by the bridge' };
+      status: status?.capture === 'supported' ? (control ? 'released: capture and control' : 'capture supported; control needs bridge v9') : 'reserved by the bridge' };
   });
 }
 
@@ -196,7 +195,7 @@ function bridgeRouteStatus(health, route, deps) {
 
 // All console gates, before any capture or hosted run record. Returns the run's console context.
 // Order: editor relay and scenario vocabulary; bridge route support (reserved routes refused;
-// bridges before v10 refuse control); then the action map (configured or built-in).
+// bridges before v9 refuse control); then the action map (configured or built-in).
 export async function assertConsoleReady({ platform, source, scenario, mode }, deps = {}) {
   const env = deps.env || process.env;
   if (deps.editorBinding) throw refusal('console_not_on_editor_relay');
@@ -209,9 +208,6 @@ export async function assertConsoleReady({ platform, source, scenario, mode }, d
   }
   const control = mode === 'control';
   const status = bridgeRouteStatus(await deps.bridge({ cmd: 'ping' }), parsed.route, deps);
-  if (control && (status.control !== 'supported' || status.capture_only)) {
-    throw refusal(`console_control_requires_bridge_v10: ${status.capture_only ? 'bridge_capture_only' : 'route_control_not_supported'}:${parsed.route}`);
-  }
   const configured = deps.consoleActionMap !== undefined ? deps.consoleActionMap : await loadActionMap(env);
   const map = assertActionMap(configured ?? builtInActionMap(platform), platform, scenarioControllerChoices(scenario));
   const binding = map.routes[parsed.route] ?? {};
@@ -233,7 +229,6 @@ export function assertConsoleFrame(frame, consoleRun, pinnedWindow, pinnedApp) {
   const out = frame?.out, w = out?.window, route = CONSOLE_ROUTES[consoleRun.route];
   const bad = () => refusal('console_capture_identity_unverified');
   if (!out || out.capture_version !== IDENTITY.capture_version || out.target !== route.capture_target || out.backend !== IDENTITY.backend) throw bad();
-  if (out.capture_only === true && consoleRun.mode === 'control') throw refusal('console_capture_only');
   if (!w || IDENTITY.selector_fields.some(k => w[k] === undefined || w[k] === null)) throw refusal('console_window_lost');
   if (consoleRun.route !== 'xbox' || !isXboxCaptureIdentity(w)) throw bad();
   if (pinnedApp !== undefined && !isDeepStrictEqual(pinnedApp, w.hosted_app ?? null)) throw refusal('console_window_lost');
