@@ -181,14 +181,41 @@ export class PlaytestHostedClient {
     } };
   }
   /** Use the exact check-in credential to identify and report any delivered command. */
-  async checkInMachine(args, { replayPending = false } = {}) {
+  #noticeCompatibility;
+  async checkInMachine(args, { replayPending = false, notifications } = {}) {
     await this.connect();
     await this.#authorize();
     const credential = { token: this.#token, session: this.session, url: String(this.url) };
     const request = (name, fields) => this.#post({
       jsonrpc: '2.0', id: this.id++, method: 'tools/call', params: { name, arguments: fields },
     }, { credential }).then(unwrapHostedResult);
-    const checkin = await request('studio_machine_checkin_all', args);
+    const endpoint = new URL(credential.url);
+    const notificationScope = notifications && !this.#caller && endpoint.protocol === 'https:'
+      && !endpoint.username && !endpoint.password && !endpoint.search && !endpoint.hash && /^\/mcp\/?$/.test(endpoint.pathname)
+      ? { endpoint: credential.url, credentialKey: createHash('sha256').update(credential.token).digest('hex'), machineId: args.machine_id }
+      : null;
+    let acks;
+    try {
+      if (notificationScope) acks = notifications.prepare(notificationScope);
+      else notifications?.stop();
+    } catch { /* Keep presence independent of the local journal. */ }
+    if (this.#noticeCompatibility?.endpoint === credential.url &&
+        this.#noticeCompatibility.retryAt > Date.now()) acks = undefined;
+    let checkin;
+    try {
+      checkin = await request('studio_machine_checkin_all', acks === undefined ? args : { ...args, notice_acks: acks });
+    } catch (error) {
+      // A strict legacy argument validator must explicitly identify the field.
+      const message = String(error?.hosted?.message || error?.message || '');
+      if (acks === undefined || !/\bnotice_acks\b/.test(message) ||
+          !/unrecognized|unknown|unexpected|not allowed|additional propert/i.test(message)) throw error;
+      this.#noticeCompatibility = { endpoint: credential.url, retryAt: Date.now() + 5 * 60_000 };
+      checkin = await request('studio_machine_checkin_all', args);
+      acks = undefined;
+    }
+    if (acks !== undefined) {
+      void Promise.resolve().then(() => notifications.accept(checkin, notificationScope)).catch(() => {});
+    }
     let account;
     const identify = async () => {
       account ??= fetchWhoami(whoamiUrlFor(credential.url), credential.token, this.fetch, this.timeoutMs);

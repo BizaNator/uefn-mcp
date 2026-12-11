@@ -16,8 +16,8 @@
 //      once; src/machine-launch.js runs it with the local launcher and p4 and reports each step.
 //   4. A verified, unlocked UEFN project can send an editor-window picture to its own
 //      Studio at that Studio's interval (src/machine-stills.js).
-//   5. Studio notifications the check-in answer carries (studios[].notices) show as Windows
-//      toasts, each once (src/studio-notify.js). Opt out: UEFN_STUDIO_NOTIFY=0.
+//   5. Owner-enabled Studio notices use the same authenticated check-in and local Windows
+//      submission receipts (src/studio-notify.js). Opt out: UEFN_STUDIO_NOTIFY=0.
 // Opt out: UEFN_MACHINE_PRESENCE=0 (all parts), UEFN_HOSTED_EDITOR_RELAY=0 (connector and pictures),
 // UEFN_MACHINE_STILLS=0 (pictures only).
 // Sends no IP address, user name or file path.
@@ -78,7 +78,10 @@ export function uefnRunning({ platform = process.platform, run = execFile } = {}
 export async function presenceTick(deps = {}) {
   const env = deps.env || process.env;
   if (env.UEFN_MACHINE_PRESENCE === '0') return { state: 'disabled' };
-  if (!(await deps.signedIn())) return { state: 'not_signed_in' };
+  if (!(await deps.signedIn())) {
+    deps.notifications?.stop?.();
+    return { state: 'not_signed_in' };
+  }
   const machine_id = deps.machineId || env.UEFN_HOSTED_MACHINE_ID || hostname();
   const before = deps.lastRelay || null;
   const running = before?.state === 'running' || await deps.checkUefn();
@@ -94,7 +97,7 @@ export async function presenceTick(deps = {}) {
     if (deps.hosted.checkInMachine) {
       let replayPending = false;
       try { replayPending = Boolean(deps.receipts?.pending().length); } catch { /* Check-in itself needs no local receipt file. */ }
-      ({ checkin, ...commandContext } = await deps.hosted.checkInMachine(args, { replayPending }));
+      ({ checkin, ...commandContext } = await deps.hosted.checkInMachine(args, { replayPending, notifications: deps.notifications }));
       rememberSharedOperatorPC({ endpoint: commandContext.ownerEndpoint, machineId: machine_id, checkin });
     } else {
       checkin = await deps.hosted.call('studio_machine_checkin_all', args);
@@ -103,7 +106,6 @@ export async function presenceTick(deps = {}) {
     checkin = { error: String(error?.message || error).slice(0, 200) };
   }
   // Studio notifications new since this PC's last check-in: one toast each.
-  if (!checkin?.error) { try { deps.notifyStudio?.(checkin); } catch { /* a toast never stops presence */ } }
   // A command for this PC (open, close, sync, sync_reopen): start it in the background.
   // Remote commands run when the server hands one out, unless this PC opts out (UEFN_MACHINE_COMMANDS=0).
   const launch = deps.takeLaunches && !checkin?.error && env.UEFN_MACHINE_COMMANDS !== '0' ? deps.takeLaunches(checkin, commandContext) : null;
@@ -150,9 +152,10 @@ export async function startMachinePresence(deps = {}) {
         if (!permitted()) throw new Error('timed_editor_cancelled');
         return captureEditorStill(captureWindow, timedEditor);
       }) });
-  const { showStudioNotices } = await import('./studio-notify.js');
-  const noticesSeen = new Set();
-  const notifyStudio = deps.notifyStudio || (answer => showStudioNotices(answer, { env, seen: noticesSeen }));
+  const { createStudioNotifications } = await import('./studio-notify.js');
+  const notifications = deps.notifications || createStudioNotifications({
+    dir: join(env.LOCALAPPDATA || homedir(), 'uefn-mcp', 'studio-notice-receipts'), env, diagnostic: log,
+  });
   let last = '';
   let lastRelay = null;
   let busy = false;
@@ -172,7 +175,7 @@ export async function startMachinePresence(deps = {}) {
           }
         }).catch(() => log('stills=error'));
     };
-    const result = await presenceTick({ ...deps, env, hosted, receipts, signedIn, version, lastRelay, scheduleStill, notifyStudio, checkUefn: deps.checkUefn || (() => uefnRunning()), superviseRelay: deps.superviseRelay || superviseEditorRelay,
+    const result = await presenceTick({ ...deps, env, hosted, receipts, signedIn, version, lastRelay, scheduleStill, notifications, checkUefn: deps.checkUefn || (() => uefnRunning()), superviseRelay: deps.superviseRelay || superviseEditorRelay,
       takeLaunches: deps.takeLaunches || ((answer, context) => takeCommands(answer, {
         ...context, hosted, receipts, uefnRunning: () => uefnRunning(),
         launch: async opts => (await import('./launch-editor.js')).launchEditor(opts),
@@ -187,7 +190,7 @@ export async function startMachinePresence(deps = {}) {
   await tick();
   const timer = setInterval(() => { void tick(); }, deps.intervalMs || PRESENCE_INTERVAL_MS);
   timer.unref?.();
-  const stop = () => { stopped = true; clearInterval(timer); lock.release(); };
+  const stop = () => { stopped = true; clearInterval(timer); notifications.stop?.(); lock.release(); };
   process.once?.('exit', stop);
   return stop;
 }

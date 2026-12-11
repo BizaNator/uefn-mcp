@@ -170,7 +170,7 @@ export async function raiseStudioAlerts(found, {
 const xml = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;');
 
 /** PowerShell that shows one toast with the built-in Windows notification API. */
-export function toastScript(title, body, testTag) {
+export function toastScript(title, body, testTag, studioNotice) {
   const doc = `<toast scenario="reminder"><visual><binding template="ToastGeneric"><text>${xml(title)}</text><text>${xml(body)}</text></binding></visual><actions><action content="OK" arguments="ok" activationType="foreground"/></actions></toast>`;
   // The XML travels as base64, so nothing in an asset path is ever read as PowerShell.
   const b64 = Buffer.from(doc, 'utf8').toString('base64');
@@ -184,6 +184,10 @@ export function toastScript(title, body, testTag) {
     '$app = "{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WindowsPowerShell\\v1.0\\powershell.exe"',
     '$toast = [Windows.UI.Notifications.ToastNotification]::new($d)',
     ...(testTag ? [`$toast.Tag = '${testTag}'; $toast.Group = 'UEFNMCP-Test'`] : []),
+    ...(studioNotice && /^[a-f0-9]{16}$/.test(studioNotice.tag) ? [
+      `$toast.Tag = '${studioNotice.tag}'; $toast.Group = 'UEFNMCP-Studio'`,
+      ...(studioNotice.suppressPopup ? ['$toast.SuppressPopup = $true'] : []),
+    ] : []),
     '[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($app).Show($toast)',
   ].join('; ');
 }

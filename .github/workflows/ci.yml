@@ -41,6 +41,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Exercise Studio notification and presence contracts
+        run: node --test test/studio-notify.test.js test/machine-presence.test.js test/studio-alerts.test.js
       - name: Exercise release installer with local download fixtures
         shell: powershell
         run: .\test\release-installer.test.ps1
