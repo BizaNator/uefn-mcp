@@ -2,7 +2,7 @@
 import { describe, it, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, writeFileSync } from 'fs';
+import { mkdtempSync, truncateSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { dirname, join } from 'path';
 import { fileURLToPath } from 'url';
@@ -82,6 +82,40 @@ describe('project verse graph snapshot', () => {
     assert.equal(b.status, 0, b.stderr);
     assert.equal(a.stdout, b.stdout);
     assert.equal(JSON.parse(a.stdout).source_revision.kind, 'p4');
+  });
+
+  it('rejects saved panels with untrusted metadata rather than writing it to stdout', () => {
+    const privatePath = 'Private/Maps/Island.verse';
+    const cases = [
+      data => { data.graph.nodes[0].kind = privatePath; },
+      data => { data.graph.edges[0].resolution = privatePath; },
+      data => { data.graph.truncated = privatePath; },
+      data => { data.stats.files = { path: privatePath }; },
+      data => { data.audit.cycles[0].weakest_link = privatePath; },
+    ];
+    const dir = mkdtempSync(join(tmpdir(), 'vg-snap-private-'));
+    const file = join(dir, 'panel.json');
+    for (const corrupt of cases) {
+      const data = structuredClone(panel);
+      corrupt(data);
+      writeFileSync(file, JSON.stringify(data));
+      const result = spawnSync(process.execPath, [SCRIPT, file, AT, 'git', GIT], { encoding: 'utf8' });
+      assert.equal(result.status, 1);
+      assert.equal(result.stdout, '');
+      assert.ok(!result.stderr.includes(privatePath));
+    }
+  });
+
+  it('refuses directory and oversized input paths', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'vg-snap-large-'));
+    const file = join(dir, 'panel.json');
+    writeFileSync(file, JSON.stringify(panel));
+    truncateSync(file, 32 * 1024 * 1024 + 1);
+    for (const path of [dir, file]) {
+      const result = spawnSync(process.execPath, [SCRIPT, path, AT, 'git', GIT], { encoding: 'utf8', timeout: 5000 });
+      assert.equal(result.status, 1, result.stderr);
+      assert.equal(result.stdout, '');
+    }
   });
 
   it('CLI refuses revisions and times the hosted schema would reject', () => {
