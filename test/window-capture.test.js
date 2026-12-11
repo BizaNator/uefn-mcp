@@ -100,7 +100,7 @@ test('real MCP registration dispatches exact selector and refuses monitor captur
     assert.deepEqual(seen, [{ cmd: 'window_screenshot', target, max_edge: 1280 }]);
     const capture = JSON.parse(captured.content[0].text);
     assert.equal(capture.window.executable, executable);
-    assert.equal(capture.capture_only, undefined);
+    assert.equal(capture.capture_only, true);
     reply = () => ({ ...good(), target, window: { ...consoleIdentity, cloaked: true }, capture_only: true });
     const hidden = await client.callTool({ name: 'cu_screenshot', arguments: { target } });
     assert.equal(hidden.isError, true);
@@ -227,4 +227,64 @@ test('Xbox frame host has a distinct packaged child', async () => {
   result=await cu.cuScreenshot({target:'xbox'});
   assert.equal(result.isError,true);
  }
+});
+
+test('legacy Xbox screenshots remain readable and cannot authorize input', async () => {
+ const window = {...identity, executable:'XboxPcApp.exe',window_class:'FixtureXbox',cloaked:false,package_family:'Microsoft.GamingApp_8wekyb3d8bbwe'};
+ seen = [];
+ reply=()=>({...good(),target:'xbox',window});
+ const frame=JSON.parse((await cu.cuScreenshot({target:'xbox'})).content[0].text);
+ assert.equal(frame.capture_only,true);
+ assert.match(frame.shot,/^xbox-readonly:/);
+ for (const perform of [cu.cuClick,cu.cuMove,cu.cuScroll,cu.cuDrag]) assert.equal((await perform({shot:frame.shot,x:0,y:0})).isError,true);
+ assert.equal(seen.length,1);
+ await cu.cuScreenshot({target:'xbox',shot:frame.shot,roi:[0,0,560,280]});
+ assert.equal(seen.at(-1).shot,'w-test');
+ reply=()=>({...good(),target:'xbox',window,xbox_input_scoped:true});
+ assert.equal(JSON.parse((await cu.cuScreenshot({target:'xbox'})).content[0].text).shot,'xbox-readonly:w-test');
+});
+
+test('Xbox pointer shots route the existing UI tools through one scoped request', async () => {
+ const window = {...identity, executable:'XboxPcApp.exe',window_class:'FixtureXbox',cloaked:false,package_family:'Microsoft.GamingApp_8wekyb3d8bbwe'};
+ reply=()=>({...good(),target:'xbox',window,xbox_input_scoped:true,xbox_pointer_scoped:true});
+ const shot=JSON.parse((await cu.cuScreenshot({target:'xbox'})).content[0].text).shot;
+ assert.equal(shot,'xbox-pointer:w-test');
+ await cu.cuScreenshot({target:'xbox',shot,roi:[0,0,560,280]});
+ assert.equal(seen.at(-1).shot,'w-test');
+ seen=[];
+ reply=()=>({ok:true});
+ await cu.cuMove({x:2,y:3,shot});
+ await cu.cuScroll({amount:-2,x:2,y:3,shot});
+ await cu.cuDrag({x1:2,y1:3,x2:4,y2:5,shot});
+ await cu.cuClick({x:2,y:3,shot});
+ assert.deepEqual(seen.map(r=>r.cmd), ['xbox_pointer','xbox_pointer','xbox_pointer','window_click']);
+ assert.deepEqual(seen.slice(0,3).map(r=>r.gesture), ['move','scroll','drag']);
+ assert.equal(seen[1].amount,-240);
+ assert.ok(seen.every(r=>r.shot==='w-test'));
+ const controller=new AbortController();
+ controller.abort();
+ assert.equal((await cu.cuDrag({x1:2,y1:3,x2:4,y2:5,shot,signal:controller.signal})).isError,true);
+ assert.equal(seen.length,4);
+ reply=()=>({ok:false,error:'unknown cmd: xbox_pointer'});
+ assert.equal((await cu.cuMove({x:2,y:3,shot})).isError,true);
+ assert.deepEqual(seen.slice(4).map(r=>r.cmd),['xbox_pointer']);
+});
+
+test('aborting an in-flight Xbox drag cancels its exact bridge request', async () => {
+ const controller = new AbortController();
+ let confirm;
+ const cancelled = new Promise(resolve => { confirm = resolve; });
+ seen = [];
+ reply = request => {
+  if (request.cmd === 'xbox_pointer') {
+   controller.abort();
+   return {ok:false,error:'input_cancelled',outcome:'partial_or_unknown'};
+  }
+  confirm(request);
+  return {ok:true,cancel_requested:true};
+ };
+ const result = await cu.cuDrag({x1:2,y1:3,x2:4,y2:5,shot:'xbox-pointer:w-test',signal:controller.signal});
+ assert.equal(result.isError,true);
+ assert.deepEqual(await cancelled,{cmd:'input_cancel',input_id:seen[0].input_id});
+ assert.equal(seen.length,2);
 });

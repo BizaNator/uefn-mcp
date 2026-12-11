@@ -15,7 +15,7 @@ Call `list_skills` / `get_skill('uefn-console-playtest')` if this pointer looks 
 Do not invent parallel flows.
 
 The Xbox route (console:xbox, the native Xbox app window) is released for
-capture and for control: bridge v10 accepts controller, click, key and text
+capture and for control: bridge v11 accepts controller, click, key and text
 input on Xbox shots, and playtest platform xbox with mode control sends
 controller choices. Bulkshit Dragon's dragoncamp crew verified Xbox console
 control with input in real-world use. PlayStation routes
