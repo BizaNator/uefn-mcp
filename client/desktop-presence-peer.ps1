@@ -9,8 +9,8 @@ if ($profile.SessionId -le 0) { exit 1 }
 $app=Get-CimInstance Win32_Process -Filter "ProcessId=$DesktopApp" -OperationTimeoutSec 2
 $child=Get-CimInstance Win32_Process -Filter "ProcessId=$DesktopChild" -OperationTimeoutSec 2
 $root=[IO.Path]::GetDirectoryName($DesktopExecutable)
-$expectedNode=Join-Path $root 'resources\node\node.exe'
-$expectedLauncher=Join-Path $root 'resources\client\scripts\desktop-presence.mjs'
+$expectedNode=Join-Path $root 'node\node.exe'
+$expectedLauncher=Join-Path $root 'client\scripts\desktop-presence.mjs'
 $nodePattern=[regex]::Escape($expectedNode)
 $scriptPattern=[regex]::Escape($expectedLauncher)
 $exactCommand='^\s*(?:"'+$nodePattern+'"|'+$nodePattern+')\s+(?:"'+$scriptPattern+'"|'+$scriptPattern+')\s*$'
