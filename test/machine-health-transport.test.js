@@ -6,9 +6,11 @@ const success = (version) => ({ result: { structuredContent: { studios: [],
   ...(version === undefined ? {} : { machine_health_version: version }),
 } } });
 const healthReport = () => ({ cpu_pct: 12.04, disk_free_gb: 101, disk_total_gb: 200,
-  app_disk_free_gb: 101, app_disk_total_gb: 200, launcher_update: 1 });
+  app_disk_free_gb: 101, app_disk_total_gb: 200, launcher_update: 1,
+  project_volumes: [{ free_gb: 9.24, total_gb: 321, label: 'private' }], project_volumes_truncated: 1 });
 const baseHealth = { cpu_pct: 12, disk_free_gb: 101, disk_total_gb: 200 };
-const expandedHealth = { ...baseHealth, app_disk_free_gb: 101, app_disk_total_gb: 200, launcher_update: 1 };
+const expandedHealth = { ...baseHealth, app_disk_free_gb: 101, app_disk_total_gb: 200, launcher_update: 1,
+  project_volumes: [{ free_gb: 9.2, total_gb: 321 }], project_volumes_truncated: 1 };
 
 function transport(handle) {
   const sent = [];
