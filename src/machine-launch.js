@@ -40,7 +40,7 @@ export async function findLocalProject(projectId, { folders, find = findProjectF
     if (!file) continue;
     let claim;
     try { claim = parseProjectFile(read(file), file); } catch { continue; }
-    const guid = normalizeGuid(projectId);
+    const guid = normalizeGuid(String(projectId || '').trim().replace(/^p-/i, ''));
     if (guid && claim.uefn_project_id === guid) return file;
     if ([claim.island_code, claim.name, basename(folder)].some(v => v && norm(v) === wanted)) return file;
   }
