@@ -17,8 +17,8 @@ import { promisify } from 'node:util';
 import { z } from 'zod';
 import { powershellExe, windowsPowerShellEnv } from './epic-update-state.js';
 import { connectObs, OBS_STATUS } from './obs-websocket.js';
-import { acquireRecorderLock, processAlive } from './recorder-lock.js';
 import { CAPTURE_EXECUTABLES } from './window-capture.js';
+import { acquireRecorderLock, processAlive } from './recorder-lock.js';
 
 const runFile = promisify(execFile);
 
