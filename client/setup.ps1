@@ -37,7 +37,7 @@
   ProjectPath. The runtime scripts NO LONGER depend on this -- see -SharedScripts.
 
 .PARAMETER SharedScripts
-  Additionally drop uefn_pyrelay.py + uefn_cu_bridge.py into the SHARED SCRIPT ROOT
+  Additionally copy the relay, CU bridge and gamepad adapter into the SHARED SCRIPT ROOT
   (see -SharedScriptsRoot) for a fleet-shared copy several projects can share.
   Purely additive: the in-project copies are installed either way and still win.
 
@@ -49,17 +49,43 @@
   Never point it at a mapped/subst drive letter; those are session-scoped and
   resolve for the editor but not for agent shells.
 
+.PARAMETER VerseRoot
+  Explicit Verse source directory. Overrides automatic standard/owned-plugin
+  discovery. UEFN_PROJECT_ROOT is the environment equivalent.
+
+.PARAMETER ContentRoot
+  Explicit authored Content directory for MCP configuration. When VerseRoot is
+  absent, its Verse subdirectory is used. UEFN_CONTENT_ROOT is the equivalent.
+
 .PARAMETER EditorExe
   UnrealEditorFortnite shipping exe used for relaunch. Defaults to the standard Epic install path.
 
 .PARAMETER RelayPort   Default 8765   (in-editor relay)
 .PARAMETER CuPort      Default 8766   (Computer-Use bridge)
+.PARAMETER LanPort     Default 8767   (uefn-mcp LAN endpoint, http://<this-pc>:8767/mcp)
+.PARAMETER SkipLanFirewall
+  Do not add the Windows firewall rule for the LAN endpoint. The rule allows
+  TCP LanPort inbound on the Private profile from LocalSubnet and Tailscale
+  CGNAT 100.64.0.0/10. Needs an
+  elevated shell; otherwise setup prints the command to run.
 
 .PARAMETER EpicMcpUrl
-  Official Epic/Valkyrie in-editor MCP URL written into island .mcp.json as
-  uefn-epic (type http). Default http://127.0.0.1:8010/mcp -- not port 8000
-  (that port is a common squat; see skills/epic-valkyrie-mcp). Configurable;
-  we do not invent a bind.
+  Loopback Epic in-editor MCP URL written into island .mcp.json as uefn-epic
+  (type http). Valkyrie is the internal name for Epic's UEFN MCP toolsets
+  (Toolset Registry). Setup default http://127.0.0.1:8010/mcp (Epic's
+  documented default is http://127.0.0.1:8000/mcp; that port is a common squat).
+  Configurable; we do not invent a bind.
+
+.PARAMETER UnrealProjectPath
+  Optional. An Unreal Engine 5.8+ project folder (or .uproject) to configure for
+  call_unreal_mcp: merges <project>\.mcp.json "unreal-mcp" and
+  Saved\Config\WindowsEditor\EditorPerProjectUserSettings.ini (Auto Start
+  Server, port, path), and sets user env UEFN_UNREAL_MCP_URL. Skipped unless
+  passed; setup never looks for UE projects on its own. Close Unreal Editor first.
+
+.PARAMETER UnrealMcpUrl
+  Loopback URL for Epic's Unreal MCP. Default http://127.0.0.1:8011/mcp (Epic's
+  default is 8000; 8010 is UEFN's).
 
 .PARAMETER SkipNpm     Skip the npm install step.
 .PARAMETER SkipTask    Do not register the UEFN-Watchdog scheduled task (this is the default).
@@ -86,13 +112,20 @@ param(
   [string]$ProjectPath,
 
   [string]$PipelineRoot,
+  [string]$VerseRoot,
+  [string]$ContentRoot,
 
   [string]$EditorExe = 'C:\Program Files\Epic Games\Fortnite\FortniteGame\Binaries\Win64\UnrealEditorFortnite-Win64-Shipping.exe',
 
   [int]$RelayPort = 8765,
   [int]$CuPort    = 8766,
+  [int]$LanPort   = 8767,
+  [switch]$SkipLanFirewall,
 
   [string]$EpicMcpUrl = 'http://127.0.0.1:8010/mcp',
+
+  [string]$UnrealProjectPath,
+  [string]$UnrealMcpUrl = 'http://127.0.0.1:8011/mcp',
 
   [switch]$SharedScripts,
   [string]$SharedScriptsRoot,
@@ -237,18 +270,19 @@ if ($PSCmdlet.ShouldProcess($python, "pip install pillow")) {
 }
 
 # ---------------------------------------------------------------------------
-# Deploy ALL THREE runtime scripts into <Project>\Content\Python\
+# Deploy the runtime scripts into <Project>\Content\Python\
 #
 # This is what makes the project self-contained. init_unreal.py resolves the
 # relay and the bridge as: env override -> in-project -> pipeline root, so
-# installing all three side by side means the installer writes exactly the paths
+# installing the scripts side by side means the installer writes exactly the paths
 # the hook reads. No shared drive, no env var, and no coincidence required.
 # ---------------------------------------------------------------------------
 Step "Deploy relay + CU bridge + init_unreal into <Project>\Content\Python\"
 
 $pyDir = Join-Path $ProjectPath 'Content\Python'
 
-$scripts = @('uefn_pyrelay.py', 'uefn_cu_bridge.py', 'init_unreal.py')
+$runtimeScripts = @('uefn_pyrelay.py', 'uefn_virtual_gamepad.py', 'uefn_cu_bridge.py')
+$scripts = $runtimeScripts + 'init_unreal.py'
 foreach ($name in $scripts) {
   if (-not (Test-Path -LiteralPath (Join-Path $ClientDir $name))) {
     throw "missing source script: $(Join-Path $ClientDir $name)"
@@ -296,9 +330,9 @@ if (-not $SharedScripts) {
       Warn "$sd is not a real local/mapped volume - it is session-scoped and will NOT resolve from agent shells. Use a real local path or a UNC."
     }
   }
-  if ($PSCmdlet.ShouldProcess($SharedScriptsRoot, "mirror uefn_pyrelay.py, uefn_cu_bridge.py")) {
+  if ($PSCmdlet.ShouldProcess($SharedScriptsRoot, "mirror $($runtimeScripts -join ', ')")) {
     New-Item -ItemType Directory -Force -Path $SharedScriptsRoot | Out-Null
-    foreach ($name in @('uefn_pyrelay.py', 'uefn_cu_bridge.py')) {
+    foreach ($name in $runtimeScripts) {
       Copy-Item -LiteralPath (Join-Path $ClientDir $name) -Destination (Join-Path $SharedScriptsRoot $name) -Force
       Ok "mirrored $name -> $SharedScriptsRoot"
     }
@@ -306,7 +340,7 @@ if (-not $SharedScripts) {
       Info "set UEFN_PIPELINE_ROOT=$SharedScriptsRoot on this box so the hook searches here"
     }
   } else {
-    Info "(WhatIf) would mirror uefn_pyrelay.py + uefn_cu_bridge.py -> $SharedScriptsRoot"
+    Info "(WhatIf) would mirror $($runtimeScripts -join ', ') -> $SharedScriptsRoot"
   }
 }
 
@@ -350,7 +384,9 @@ if ($PSCmdlet.ShouldProcess($projFile.FullName, "set bEnablePythonForProject + b
       # Backup once, then write pretty JSON preserving all other keys.
       $bak = "$($projFile.FullName).bak"
       if (-not (Test-Path -LiteralPath $bak)) { Copy-Item -LiteralPath $projFile.FullName -Destination $bak }
-      ($json | ConvertTo-Json -Depth 64) | Set-Content -LiteralPath $projFile.FullName -Encoding UTF8
+      # No BOM: Windows PowerShell's Set-Content -Encoding UTF8 writes one, and the very next
+      # step (print-mcp-config.mjs, JSON.parse) then rejects the file with "Unexpected token".
+      [IO.File]::WriteAllText($projFile.FullName, ($json | ConvertTo-Json -Depth 64), (New-Object System.Text.UTF8Encoding $false))
       Ok "bEnablePythonForProject = true (backup: $bak)"
       Ok "bEnableToolsetsForProject = true (Epic Valkyrie MCP; relaunch the editor)"
     } else {
@@ -373,8 +409,8 @@ $indexJs = Join-Path $RepoRoot 'index.js'
 $mcpJson = Join-Path $ProjectPath '.mcp.json'
 $cursorMcp = Join-Path $ProjectPath '.cursor\mcp.json'
 if (-not $EpicMcpUrl) { $EpicMcpUrl = 'http://127.0.0.1:8010/mcp' }
-Info "Epic authored / import root: $(Join-Path $ProjectPath 'Content')  (never drop imported assets at the island root)"
-Info "Verse convention (not Epic): $(Join-Path $ProjectPath 'Content\Verse')  -- do not import assets into Verse"
+Info "Epic-enforced authored / import root: printer resolves the selected standard/plugin Content folder; -ContentRoot or UEFN_CONTENT_ROOT overrides it. Never import at the island root."
+Info "Verse source: printer resolves standard/owned-plugin layout; -VerseRoot or UEFN_PROJECT_ROOT overrides it. Do not import assets into Verse."
 Info "Epic MCP URL          : $EpicMcpUrl  (print-mcp-config --write merges EditorPerProjectUserSettings.ini ServerPortNumber/ServerUrlPath to match; port 8000 is the trap)"
 
 if ($PSCmdlet.ShouldProcess($mcpJson, "merge-write .mcp.json + .cursor/mcp.json")) {
@@ -388,12 +424,15 @@ if ($PSCmdlet.ShouldProcess($mcpJson, "merge-write .mcp.json + .cursor/mcp.json"
     $prev = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
     try {
-      & node $printer --index $indexJs --project $ProjectPath --hosted-url 'https://uefnmcp.com/mcp' --repo $RepoRoot --epic-url $EpicMcpUrl --write --quiet
+      $rootArgs = @()
+      if ($VerseRoot) { $rootArgs += @('--verse-root', $VerseRoot) }
+      if ($ContentRoot) { $rootArgs += @('--content-root', $ContentRoot) }
+      & node $printer --index $indexJs --project $ProjectPath --hosted-url 'https://uefnmcp.com/mcp' --repo $RepoRoot --epic-url $EpicMcpUrl --write --quiet @rootArgs
       if ($LASTEXITCODE -eq 0) {
         Ok "wrote $mcpJson"
         Ok "wrote $cursorMcp"
       } else {
-        Warn "print-mcp-config --write exited $LASTEXITCODE"
+        throw "print-mcp-config --write exited $LASTEXITCODE; inspect layout diagnostics before using this project binding."
       }
     } finally {
       $ErrorActionPreference = $prev
@@ -401,6 +440,35 @@ if ($PSCmdlet.ShouldProcess($mcpJson, "merge-write .mcp.json + .cursor/mcp.json"
   }
 } else {
   Info "(WhatIf) would merge-write $mcpJson and $cursorMcp (uefn-mcp + uefn-epic)"
+}
+
+# ---------------------------------------------------------------------------
+# Optional: Unreal Engine project for call_unreal_mcp (only when passed)
+# ---------------------------------------------------------------------------
+if ($UnrealProjectPath) {
+  Step "Configure Unreal Engine project for call_unreal_mcp"
+  $ueScript = Join-Path $RepoRoot 'scripts\configure-unreal-mcp.mjs'
+  if ($PSCmdlet.ShouldProcess($UnrealProjectPath, "write unreal-mcp ($UnrealMcpUrl) to .mcp.json + Editor Preferences")) {
+    if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
+      Warn "node not on PATH -- skip Unreal project config"
+    } else {
+      $prev = $ErrorActionPreference
+      $ErrorActionPreference = 'Continue'
+      try {
+        & node $ueScript --project $UnrealProjectPath --url $UnrealMcpUrl | Out-Host
+        if ($LASTEXITCODE -eq 0) {
+          [Environment]::SetEnvironmentVariable('UEFN_UNREAL_MCP_URL', $UnrealMcpUrl, 'User')
+          Ok "Unreal project configured; UEFN_UNREAL_MCP_URL=$UnrealMcpUrl (user env). Enable the Unreal MCP + All Toolsets plugins, then restart Unreal Editor."
+        } else {
+          Warn "configure-unreal-mcp exited $LASTEXITCODE"
+        }
+      } finally {
+        $ErrorActionPreference = $prev
+      }
+    }
+  } else {
+    Info "(WhatIf) would configure $UnrealProjectPath for unreal-mcp at $UnrealMcpUrl"
+  }
 }
 
 # ---------------------------------------------------------------------------
@@ -415,7 +483,9 @@ if ($SkipNpm) {
 } elseif ($PSCmdlet.ShouldProcess($RepoRoot, "npm install")) {
   Push-Location $RepoRoot
   try {
-    & npm install
+    # npm.cmd, not npm: PowerShell resolves `npm` to npm 10's npm.ps1 shim, which rebuilds argv
+    # by slicing the statement text -- under `& npm install` that yields `Unknown command: "pm"`.
+    & npm.cmd install
     if ($LASTEXITCODE -eq 0) { Ok "node deps installed" } else { Warn "npm install returned $LASTEXITCODE" }
   } finally { Pop-Location }
 }
@@ -499,6 +569,43 @@ if ($wantTask) {
 }
 
 # ---------------------------------------------------------------------------
+# LAN endpoint firewall rule (uefn-mcp HTTP, bearer = uefnmcp key/token)
+# ---------------------------------------------------------------------------
+Step "LAN endpoint firewall rule (TCP $LanPort, Private profile, LocalSubnet+Tailscale)"
+$fwName = 'uefn-mcp LAN (TCP ' + $LanPort + ')'
+$fwCmd = "New-NetFirewallRule -DisplayName '" + $fwName + "' -Direction Inbound -Protocol TCP -LocalPort " + $LanPort + " -Action Allow -Profile Private -RemoteAddress LocalSubnet,100.64.0.0/10"
+if ($SkipLanFirewall) {
+  Info "skipped (-SkipLanFirewall). LAN agents cannot reach :$LanPort until a rule exists."
+} elseif (-not (Get-Command New-NetFirewallRule -ErrorAction SilentlyContinue)) {
+  Warn "NetSecurity module not available; add the rule manually: $fwCmd"
+} else {
+  $existing = Get-NetFirewallRule -DisplayName $fwName -ErrorAction SilentlyContinue
+  $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+  if ($existing) {
+    # Older installs may still be LocalSubnet-only; widen to the Tailscale range when elevated.
+    $addrs = @(($existing | Get-NetFirewallAddressFilter -ErrorAction SilentlyContinue).RemoteAddress)
+    $hasTs = [bool]($addrs | Where-Object { $_ -match '^100\.64\.0\.0/(10|255\.192\.0\.0)$' })
+    if ($hasTs) {
+      Ok "firewall rule '$fwName' already present (LocalSubnet + Tailscale)"
+    } elseif (-not $isAdmin) {
+      Warn "firewall rule '$fwName' is LocalSubnet-only; from an admin PowerShell run: Set-NetFirewallRule -DisplayName '$fwName' -Profile Private -RemoteAddress LocalSubnet,100.64.0.0/10"
+    } elseif ($PSCmdlet.ShouldProcess($fwName, 'Set-NetFirewallRule (add Tailscale 100.64.0.0/10)')) {
+      Set-NetFirewallRule -DisplayName $fwName -Profile Private -RemoteAddress LocalSubnet,100.64.0.0/10 | Out-Null
+      Ok "firewall rule '$fwName' refreshed (Private, LocalSubnet + Tailscale 100.64.0.0/10)"
+    } else {
+      Info "(WhatIf) would refresh '$fwName' to RemoteAddress LocalSubnet,100.64.0.0/10"
+    }
+  } elseif (-not $isAdmin) {
+    Warn "not elevated; run once in an admin PowerShell: $fwCmd"
+  } elseif ($PSCmdlet.ShouldProcess($fwName, 'New-NetFirewallRule')) {
+    New-NetFirewallRule -DisplayName $fwName -Direction Inbound -Protocol TCP -LocalPort $LanPort -Action Allow -Profile Private -RemoteAddress LocalSubnet,100.64.0.0/10 | Out-Null
+    Ok "firewall rule '$fwName' (Private profile, LocalSubnet + Tailscale 100.64.0.0/10)"
+  } else {
+    Info "(WhatIf) would: $fwCmd"
+  }
+}
+
+# ---------------------------------------------------------------------------
 # Summary
 # ---------------------------------------------------------------------------
 Write-Host "`n=== ARMED -- what happens now ===" -ForegroundColor Magenta
@@ -514,6 +621,9 @@ Write-Host ((@(
   '    or client\remove_scheduled_tasks.cmd',
   '',
   '  ONE stdio MCP server (node <repo>\index.js) plus Epic''s HTTP peer (uefn-epic).',
+  ('  LAN mode: the same server also listens on http://<this-pc>:' + $LanPort + '/mcp (UEFN_LAN=0 = localhost only).'),
+  '    LAN agents send Authorization: Bearer <their uefnmcp API key or OAuth token>; you and your studio members only.',
+  '    The raw relays :8765 / :8766 stay on 127.0.0.1.',
   '  Cloud grounding rides on the stdio process -- do NOT add a remote entry for uefnmcp.com.',
   '  Sign in once: the first hosted call opens the system browser (Discord/OpenAuth).',
   '  Loopback redirect is http://127.0.0.1:<ephemeral-port>/callback.',
@@ -527,15 +637,18 @@ Write-Host ((@(
   '',
   '  uefn-mcp env (already in the island .mcp.json; override only when a default does not fit):',
   ('    UEFN_PROJECT_PATH   = ' + $ProjectPath),
-  ('    UEFN_CONTENT_ROOT   = ' + $ProjectPath + '\Content\          (Epic-enforced authored / import root -- never the island root)'),
-  ('    UEFN_PROJECT_ROOT   = ' + $ProjectPath + '\Content\Verse\    (this product''s Verse-source convention, not an Epic requirement; do not import assets here)'),
+  '    UEFN_CONTENT_ROOT   = resolved authored Content folder in the generated MCP configuration (standard/plugin or explicit override)',
+  '    UEFN_PROJECT_ROOT   = resolved standard/owned-plugin Verse root in the generated MCP configuration (explicit override wins)',
   '    HOSTED_MCP_URL defaults to https://uefnmcp.com/mcp  (empty disables; HOSTED_MCP_KEY optional CI override)',
   '    VERSE_WORKFLOW_HOST=127.0.0.1  VERSE_WORKFLOW_PORT=1962',
   ('    UEFN_RELAY_HOST=127.0.0.1      UEFN_RELAY_PORT=' + $RelayPort),
   ('    CU_BRIDGE_HOST=127.0.0.1       CU_BRIDGE_PORT=' + $CuPort),
   '',
   ('  Scripts deployed to: ' + $pyDir),
-  '    uefn_pyrelay.py / uefn_cu_bridge.py / init_unreal.py  (in-project = self-contained)',
+  '    uefn_pyrelay.py / uefn_cu_bridge.py / uefn_virtual_gamepad.py / init_unreal.py',
+  '',
+  '  Not connecting? Tell the agent to load hosted get_skill(''uefn-mcp-connectivity'') FIRST: it maps the three',
+  '    layers (this client, uefnmcp.com, Epic''s UEFN MCP) and walks a fix for each (client_status, doctor, /lan-status).',
   '',
   '  Verify -- this is the supported check, it proves port OWNERSHIP, not just something listens:',
   ('    npm run doctor -- -ProjectPath ' + $ProjectPath),

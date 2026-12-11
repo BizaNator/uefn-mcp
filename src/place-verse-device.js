@@ -164,7 +164,7 @@ else:
                 else:
                     _l = ${loc}; _r = ${rot}
                     _loc = unreal.Vector(float(_l[0]), float(_l[1]), float(_l[2]))
-                    _rot = unreal.Rotator(float(_r[0]), float(_r[1]), float(_r[2]))
+                    _rot = unreal.Rotator(pitch=float(_r[0]), yaw=float(_r[1]), roll=float(_r[2]))
                     _actor = _EAS.spawn_actor_from_object(_obj, _loc, _rot)
                     if _actor is None:
                         RESULT = {"error": "spawn_actor_from_object returned None for " + _path}

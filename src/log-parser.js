@@ -1,8 +1,11 @@
 import { readFileSync, statSync } from 'fs';
 import { CONFIG, SOURCES, resolveNewest, resolveNewestMeta, editorLogPath } from './config.js';
 import { describeLogMeta } from './get-log-tail.js';
-import { parseVerseBuildLine, parseRuntimeErrorLine, deduplicateErrors } from './error-parser.js';
+import { parseVerseBuildLine, parseRuntimeErrorLine, deduplicateErrors, matchKnownLogIssues, findLoreBackup } from './error-parser.js';
+import { leakedObjectsFromBuildLines } from './verse-push-warning.js';
 import { resolveOwnEditorLog } from './log-identity.js';
+import { checkVerseFileBudget, findTooManyStagedFiles, TOO_MANY_STAGED_FILES, TOO_MANY_STAGED_EXPLANATION } from './verse-file-budget.js';
+import { findVerseVmBeaconIssue } from './verse-vm-beacon.js';
 
 const BUILD_START_RE = /GatherAllVersePackages\(\) took/;
 // HAZARD (pre-existing, unchanged here): `VerseBuild: SUCCESS -- Build complete.` is
@@ -24,7 +27,7 @@ const RUNTIME_ERROR_LINE_RE = /LogVerse:\s*(Error|Warning):/;
 // hitches/hangs (a server hang shows as the latter with no Verse error).
 const SIGNATURES = {
   verse: /LogVerse:\s*(Error|Warning):/,
-  validation: /UEFNValidation:\s*(Error|Warning):|Unable to [Pp]lay|Validation failed|FlowStep_RunLocalValidation\(\): Failed/,
+  validation: /UEFNValidation:\s*(Error|Warning):|Unable to [Pp]lay|Validation failed|FlowStep_RunLocalValidation\(\): Failed|FlowStep_ResolveSessionCandidates\(\):.*failed validation/,
   crash: /(Fatal error|Assertion failed|=== Critical error|Unhandled Exception|appError|EXCEPTION_ACCESS_VIOLATION|GPU Crash)/i,
   disconnect: /(Connection TIMED OUT|NetworkFailure|Failed to connect to beacon|LoadingNewContent - Initial failure|ServerConnectionLost|TravelFailure|PendingConnectionLost)/i,
   hitch: /(HITCHHUNTER: Hitch in GameThread of ([0-9.]+) ms|Hitch detected on gamethread \(frame hasn't finished for\s*([0-9.]+)ms)/i,
@@ -111,11 +114,18 @@ export function getVerseErrors() {
     }
   }
   const stamp = parseLogTimestamp(lines[lastBlock.endIdx]);
+  const leaked = leakedObjectsFromBuildLines(lines, lastBlock.startIdx);
   return {
     errors: deduplicateErrors(errors),
     warnings: deduplicateErrors(warnings),
     buildFound: true,
     buildStatus: lastBlock.status,
+    ...(leaked ? {
+      leaked_objects: true,
+      advice: leaked.advice,
+      ticket: leaked.ticket,
+      warning: leaked,
+    } : {}),
     // FRESHNESS — the parser reports the LAST build in the log, which is not
     // necessarily a build of your current edits. A stale "success" was read as
     // a passing build on the CCA project (2026-07-22) when the real compile had
@@ -181,6 +191,12 @@ export function getBuildStatus() {
     // file write before treating `status: success` as a green build.
     buildFinishedAt: result.buildFinishedAt,
     buildAgeSeconds: result.buildAgeSeconds,
+    ...(result.leaked_objects ? {
+      leaked_objects: true,
+      advice: result.advice,
+      ticket: result.ticket,
+      warning: result.warning,
+    } : {}),
     logFile: result.logFile,
     projectName: result.projectName,
     identityProven: result.identityProven,
@@ -224,7 +240,13 @@ export function getRuntimeErrors() {
  * playtest fail to load." Hitches are summarized (they flood); everything else
  * returns the last few matches per source with attribution.
  */
-export async function getSessionDiagnostics({ tailLines = 20000, perCategory = 8 } = {}) {
+export async function getSessionDiagnostics({
+  tailLines = 20000,
+  perCategory = 8,
+  verseFileBudget = checkVerseFileBudget,
+  projectPath,
+  findLoreBackup: findBackup = findLoreBackup,
+} = {}) {
   const keys = Object.keys(SOURCES);
   const results = await Promise.all(
     keys.map(async (key) => {
@@ -244,6 +266,8 @@ export async function getSessionDiagnostics({ tailLines = 20000, perCategory = 8
         return { key, path: meta.path, error: e.message, ...freshness };
       }
       const found = { verse: [], validation: [], crash: [], disconnect: [], session: [] };
+      const knownHits = [];
+      const stagedFiles = findTooManyStagedFiles(lines);
       let hitchCount = 0;
       let worstHitchMs = 0;
       for (const line of lines) {
@@ -258,7 +282,10 @@ export async function getSessionDiagnostics({ tailLines = 20000, perCategory = 8
           const ms = parseFloat(h[2] || h[3] || '0');
           if (ms > worstHitchMs) worstHitchMs = ms;
         }
+        for (const issue of matchKnownLogIssues(line)) knownHits.push({ ...issue, source: key });
       }
+      const verseVmBeacon = findVerseVmBeaconIssue(lines);
+      if (verseVmBeacon) knownHits.push({ ...verseVmBeacon, source: key });
       const lastN = (arr) => arr.slice(-perCategory);
       return {
         key,
@@ -271,6 +298,8 @@ export async function getSessionDiagnostics({ tailLines = 20000, perCategory = 8
         crashes: lastN(found.crash),
         disconnects: lastN(found.disconnect),
         hitches: { count: hitchCount, worstMs: worstHitchMs },
+        ...(stagedFiles.length ? { tooManyStagedFiles: stagedFiles.slice(-perCategory) } : {}),
+        knownHits,
       };
     })
   );
@@ -281,7 +310,10 @@ export async function getSessionDiagnostics({ tailLines = 20000, perCategory = 8
   let anyCrash = 0;
   let anyDisconnect = 0;
   let worstHitch = 0;
+  const knownHits = [];
   for (const r of results) {
+    if (r.knownHits) knownHits.push(...r.knownHits);
+    delete r.knownHits;
     sources[r.key] = r;
     if (r.verse) anyVerse += r.verse.length;
     if (r.validation) anyValidation += r.validation.length;
@@ -289,6 +321,12 @@ export async function getSessionDiagnostics({ tailLines = 20000, perCategory = 8
     if (r.disconnects) anyDisconnect += r.disconnects.length;
     if (r.hitches && r.hitches.worstMs > worstHitch) worstHitch = r.hitches.worstMs;
   }
+  const knownIssues = await attachLoreBackup(mergeKnownIssues(knownHits), {
+    projectPath,
+    findLoreBackup: findBackup,
+  });
+
+  const launchFailure = await describeTooManyStagedFiles(results, verseFileBudget);
 
   return {
     summary: {
@@ -300,7 +338,145 @@ export async function getSessionDiagnostics({ tailLines = 20000, perCategory = 8
       // A server-side Verse hang shows as bad hitches + disconnects with NO verse
       // error line; a clean Verse runtime error shows verseErrorLines > 0.
       likelyHang: anyVerse === 0 && (worstHitch > 250 || anyDisconnect > 0),
+      ...(launchFailure ? { launchFailure: TOO_MANY_STAGED_FILES } : {}),
+      ...(knownIssues.length ? { knownIssues: knownIssues.map((issue) => issue.id) } : {}),
     },
+    ...(launchFailure ? { launchFailure } : {}),
+    ...(knownIssues.length ? { knownIssues } : {}),
     sources,
+  };
+}
+
+function mergeKnownIssues(hits) {
+  const byId = new Map();
+  for (const hit of hits) {
+    let row = byId.get(hit.id);
+    if (!row) {
+      row = {
+        id: hit.id,
+        skill: hit.skill,
+        summary: hit.summary,
+        signals: [...(hit.signals || [])],
+        samples: [],
+      };
+      if (hit.id === 'revision_control_disk_health') row.autoDelete = false;
+      if (hit.guidance) row.guidance = [...hit.guidance];
+      if (hit.loreBackup) row.loreBackupNote = hit.loreBackup;
+      if (hit.forum) row.forum = hit.forum;
+      if (Object.prototype.hasOwnProperty.call(hit, 'remediation')) row.remediation = hit.remediation;
+      if (hit.statuses?.length) row.statuses = [...hit.statuses];
+      if (hit.gameFeatureSet) row.gameFeatureSet = hit.gameFeatureSet;
+      if (hit.retired) row.retired = true;
+      if (hit.hint) row.hint = hit.hint;
+      if (hit.also) row.also = hit.also;
+      if (hit.blocks === false) row.blocks = false;
+      if (hit.policyGate === true) row.policyGate = true;
+      if (hit.roleNeeded?.length) row.roleNeeded = [...hit.roleNeeded];
+      if (hit.publisherOnly) row.publisherOnly = hit.publisherOnly;
+      if (hit.moduleIds?.length) row.moduleIds = [...hit.moduleIds];
+      if (hit.cookJobIds?.length) row.cookJobIds = [...hit.cookJobIds];
+      if (hit.serverSide === true) row.serverSide = true;
+      if (hit.classification) row.classification = hit.classification;
+      if (hit.transient === true) row.transient = true;
+      if (hit.verseFailure === false) row.verseFailure = false;
+      byId.set(hit.id, row);
+    } else {
+      for (const signal of hit.signals || []) {
+        if (!row.signals.includes(signal)) row.signals.push(signal);
+      }
+      for (const status of hit.statuses || []) {
+        row.statuses = row.statuses || [];
+        if (!row.statuses.includes(status)) row.statuses.push(status);
+      }
+      if (hit.retired) {
+        row.retired = true;
+        row.gameFeatureSet = hit.gameFeatureSet;
+        row.summary = hit.summary;
+      }
+      if (hit.hint) row.hint = hit.hint;
+      for (const moduleId of hit.moduleIds || []) {
+        row.moduleIds = row.moduleIds || [];
+        if (!row.moduleIds.includes(moduleId)) row.moduleIds.push(moduleId);
+      }
+      for (const cookJobId of hit.cookJobIds || []) {
+        row.cookJobIds = row.cookJobIds || [];
+        if (!row.cookJobIds.includes(cookJobId)) row.cookJobIds.push(cookJobId);
+      }
+    }
+    if (hit.ticket && !row.ticket) row.ticket = hit.ticket;
+    if (hit.action && !row.action) row.action = hit.action;
+    if (typeof hit.deltaMs === 'number' && typeof row.deltaMs !== 'number') row.deltaMs = hit.deltaMs;
+    if (hit.status && !row.status) row.status = hit.status;
+    if (hit.artifactId) {
+      row.artifactIds = row.artifactIds || [];
+      if (!row.artifactIds.includes(hit.artifactId)) row.artifactIds.push(hit.artifactId);
+    }
+    if (hit.cookJobId) {
+      row.cookJobIds = row.cookJobIds || [];
+      if (!row.cookJobIds.includes(hit.cookJobId)) row.cookJobIds.push(hit.cookJobId);
+    }
+    for (const name of hit.identifiers || []) {
+      row.identifiers = row.identifiers || [];
+      if (!row.identifiers.includes(name)) row.identifiers.push(name);
+    }
+    if (hit.sourceType) {
+      row.sourceTypes = row.sourceTypes || [];
+      if (!row.sourceTypes.includes(hit.sourceType)) row.sourceTypes.push(hit.sourceType);
+    }
+    if (typeof hit.liveTested === 'boolean' && typeof row.liveTested !== 'boolean') {
+      row.liveTested = hit.liveTested;
+    }
+    // sys/published matters only when every line of this issue is the live release.
+    if (typeof hit.liveRelease === 'boolean') {
+      row.liveRelease = typeof row.liveRelease === 'boolean' ? (row.liveRelease && hit.liveRelease) : hit.liveRelease;
+    }
+    if (row.samples.length < 3) row.samples.push({ source: hit.source, line: hit.line });
+  }
+  return [...byId.values()];
+}
+
+async function attachLoreBackup(issues, { projectPath, findLoreBackup: findBackup }) {
+  const disk = issues.find((issue) => issue.id === 'revision_control_disk_health');
+  if (!disk) return issues;
+  const root = projectPath || process.env.UEFN_PROJECT_PATH || '';
+  if (!root) {
+    disk.loreBackup = { ok: false, present: false, paths: [], autoDelete: false, action: 'none', skipped: 'no project path' };
+    return issues;
+  }
+  try {
+    disk.loreBackup = await findBackup(root);
+  } catch (err) {
+    disk.loreBackup = { ok: false, present: false, paths: [], autoDelete: false, action: 'none', error: err.message };
+  }
+  if (disk.loreBackup && disk.loreBackup.autoDelete !== false) disk.loreBackup.autoDelete = false;
+  return issues;
+}
+
+/**
+ * Launch Session `candidate_handler_too_many_staged_files`: name the cause and
+ * attach the current .verse count instead of leaving a generic validation line.
+ */
+async function describeTooManyStagedFiles(results, verseFileBudget) {
+  const hits = results.flatMap((r) => (r.tooManyStagedFiles || []).map((h) => ({ ...h, source: r.key })));
+  if (!hits.length) return null;
+  const latest = hits.reduce((a, b) => ((b.at || '') >= (a.at || '') ? b : a));
+  let budget = null;
+  try {
+    budget = await verseFileBudget({ module: latest.module || undefined });
+    // A module id from the log that is no longer staged: fall back to the project match.
+    if (latest.module && budget?.staged?.found === false) budget = await verseFileBudget({});
+  } catch (err) {
+    budget = { ok: false, error: err.message };
+  }
+  return {
+    error: TOO_MANY_STAGED_FILES,
+    explanation: TOO_MANY_STAGED_EXPLANATION,
+    module: latest.module,
+    at: latest.at,
+    source: latest.source,
+    line: latest.line,
+    occurrences: hits.length,
+    verseFileBudget: budget,
+    next: 'check_verse_file_budget (session toolset) after each merge/delete; relaunch the session when status is ok.',
   };
 }

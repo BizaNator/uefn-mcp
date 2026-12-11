@@ -27,7 +27,7 @@ describe('first-run onboarding flag', () => {
     const win = defaultOnboardingStatePath({ LOCALAPPDATA: 'C:\\Users\\dev\\AppData\\Local' }, 'win32');
     assert.equal(win, join('C:\\Users\\dev\\AppData\\Local', 'uefn-mcp', 'onboarding.json'));
     const nix = defaultOnboardingStatePath({ XDG_CONFIG_HOME: '/home/dev/.config' }, 'linux');
-    assert.equal(nix, '/home/dev/.config/uefn-mcp/onboarding.json');
+    assert.equal(nix, join('/home/dev/.config', 'uefn-mcp', 'onboarding.json'));
     const override = defaultOnboardingStatePath({ [ONBOARDING_STORE_ENV]: '/tmp/welcome.json' });
     assert.equal(override, '/tmp/welcome.json');
   });
@@ -52,7 +52,7 @@ describe('first-run onboarding flag', () => {
       assert.deepEqual(status.suggested, [...ONBOARDING_SUGGESTED]);
       assert.equal(status.playbook, `get_skill('${WELCOME_SKILL}')`);
       assert.equal(status.howToComplete, 'complete_onboarding');
-      assert.match(status.note, /ask once/i);
+      assert.match(status.note, /do not ask/i);
       assert.match(status.note, /Studio Sync/);
       assert.match(status.note, /prepare_fab_source/);
       assert.match(status.note, /uefn-itemization/);

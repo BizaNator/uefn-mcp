@@ -1,48 +1,40 @@
 // Copyright (c) 2026 Biloxi Studios Inc. Licensed under the MIT License.
 //
 // Shared inlined Python for live-editor relay snippets.
-// uefn_pyrelay compiles each snippet in a fresh namespace, so helpers cannot
-// be imported — they are prepended here. New scene/library tools each live in
+// uefn_pyrelay executes snippets in a persistent namespace. Helpers are
+// prepended here; scoped variants keep synchronous UObject locals per-call. New scene/library tools each live in
 // their own src/*.js file (VISL-427); this module is the common prelude only.
+
+import { randomUUID } from 'node:crypto';
+import { SAFE_ACTORS_PY } from './safe-actors.js';
 
 export const EDITOR_PRELUDE = `
 import unreal, json
+${SAFE_ACTORS_PY}
 
 _EAS = unreal.get_editor_subsystem(unreal.EditorActorSubsystem)
 
 def _all_actors():
-    # EditorActorSubsystem.get_all_level_actors() is BLIND TO SCENE GRAPH
-    # ENTITIES: UEFN prefabs/entities spawn as EntityProxyActor and simply do
-    # not appear in that list. Relying on it alone makes a placed prefab look
-    # like it was deleted (cost a long debugging detour on the CCA project,
-    # 2026-07-22 — it caused a phantom "your entity is gone" diagnosis and a
-    # duplicate spawn). GameplayStatics.get_all_actors_of_class(Actor) DOES
-    # return them, so union both and de-dupe by path.
-    _seen = {}
-    for _a in _EAS.get_all_level_actors():
-        try:
-            _seen[_a.get_path_name()] = _a
-        except Exception:
-            pass
-    try:
-        _w = unreal.EditorLevelLibrary.get_editor_world()
-        for _a in unreal.GameplayStatics.get_all_actors_of_class(_w, unreal.Actor):
-            try:
-                _seen.setdefault(_a.get_path_name(), _a)
-            except Exception:
-                pass
-    except Exception:
-        pass
-    # Destroyed-but-not-yet-collected objects get renamed with a TRASH_ prefix
-    # and keep stale Verse class pointers; they are not live level content.
-    return [_a for _p, _a in _seen.items() if "TRASH_" not in _p]
+    # UEFN 44.00 crashes (access violation 0x28, FORT-1209377) when editor
+    # Python enumerates every actor of a large World Partition level, so this
+    # goes through _uefn_level_actors (client/uefn_safe_actors.py): per-class
+    # queries on 44.x, the original calls on older builds. That helper also
+    # keeps Scene Graph entity proxies (EntityProxyActor), which
+    # get_all_level_actors() alone never returns, and drops TRASH_ leftovers.
+    return _uefn_level_actors()
 
 def _find_actor(ident):
-    # Match on user-facing label first, then full path, then internal name.
-    for a in _all_actors():
+    # A full object path resolves directly, with no enumeration at all.
+    if ident and ("/" in ident or ":" in ident):
+        _hit = _uefn_find_actor_by_path(ident)
+        if _hit is not None:
+            return _hit
+    # Then user-facing label, full path, internal name.
+    _actors = _all_actors()
+    for a in _actors:
         if a.get_actor_label() == ident:
             return a
-    for a in _all_actors():
+    for a in _actors:
         if a.get_path_name() == ident or a.get_name() == ident:
             return a
     return None
@@ -106,7 +98,7 @@ def _coerce(_before, _val):
     if isinstance(_before, unreal.Vector) and isinstance(_val, (list, tuple)) and len(_val) == 3:
         return unreal.Vector(float(_val[0]), float(_val[1]), float(_val[2]))
     if isinstance(_before, unreal.Rotator) and isinstance(_val, (list, tuple)) and len(_val) == 3:
-        return unreal.Rotator(float(_val[0]), float(_val[1]), float(_val[2]))
+        return unreal.Rotator(pitch=float(_val[0]), yaw=float(_val[1]), roll=float(_val[2]))
     if isinstance(_before, unreal.Name) and isinstance(_val, str):
         return unreal.Name(_val)
     return _val
@@ -120,10 +112,40 @@ def _asset_brief(_data):
     return {"name": _name, "path": _pkg, "class": _cls, "load_path": _load}
 `;
 
+/**
+ * One editor undo step around a mutating snippet. The label is a Python
+ * string literal. A snippet that already opens ScopedEditorTransaction is
+ * left unchanged.
+ */
+export function wrapEditorTransaction(code, label) {
+  const source = String(code ?? '');
+  if (/^\s*with\s+unreal\.ScopedEditorTransaction\s*\(/.test(source)) return source;
+  const name = String(label || 'uefn-mcp').replace(/[\r\n]/g, ' ').slice(0, 80);
+  const indented = source.replace(/\n$/, '').split('\n').map((line) => (line.trim() === '' ? '' : `    ${line}`)).join('\n');
+  return `with unreal.ScopedEditorTransaction(${JSON.stringify(name)}):\n${indented}\n`;
+}
+
 export function withEditorPrelude(body) {
   return `${EDITOR_PRELUDE}\n${body}\n`;
 }
 
 export function withAssetPrelude(body) {
   return `${EDITOR_PRELUDE}\n${ASSET_PRELUDE_EXTRA}\n${body}\n`;
+}
+
+// Opt-in for synchronous, JSON-result tools only. Do not scope APIs that
+// intentionally retain asynchronous handles or alter the shared relay state.
+function withCallScope(source) {
+  const name = '_uefn_mcp_call_' + randomUUID().replaceAll('-', '');
+  const body = source.split('\n').map(line => '    ' + line).join('\n');
+  return 'def ' + name + '():\n' + body + '\n    return RESULT\n' +
+    'try:\n    RESULT = ' + name + '()\nfinally:\n    del ' + name + '\n';
+}
+
+export function withScopedEditorPrelude(body) {
+  return withCallScope(withEditorPrelude(body));
+}
+
+export function withScopedAssetPrelude(body) {
+  return withCallScope(withAssetPrelude(body));
 }

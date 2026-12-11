@@ -43,7 +43,7 @@ async function connectServer(options) {
 
 describe('VISL-450 toolset catalog', () => {
   it('lists the suggested groups plus core / p4 / session', () => {
-    for (const id of ['core', 'verse', 'scene', 'skeletal', 'ui', 'digests', 'hosted', 'epic-peer', 'concept', 'p4', 'session', 'fab', 'materials', 'audio', 'epic-update']) {
+    for (const id of ['core', 'verse', 'scene', 'skeletal', 'ui', 'digests', 'hosted', 'epic-peer', 'concept', 'p4', 'session', 'fab', 'materials', 'audio', 'epic-update', 'graph']) {
       assert.ok(TOOLSET_IDS.includes(id), `missing toolset ${id}`);
     }
     const catalog = listToolsetCatalog();
@@ -69,8 +69,11 @@ describe('VISL-450 toolset catalog', () => {
     for (const name of ['list_toolsets', 'enable_toolset', 'get_toolset', 'compile_project', 'search_digest', 'search_hosted_kb']) {
       assert.ok(CORE_TOOLS.includes(name), name);
     }
-    assert.ok(!CORE_TOOLS.includes('run_editor_python'));
-    assert.ok(TOOLSETS.find((t) => t.id === 'verse').tools.includes('run_editor_python'));
+    assert.ok(CORE_TOOLS.includes('run_editor_python'));
+    assert.ok(CORE_TOOLS.includes('call_epic_mcp'));
+    assert.ok(!TOOLSETS.find((t) => t.id === 'verse').tools.includes('run_editor_python'));
+    assert.deepEqual(parseToolsetBoot({}, {}).enabledIds, ['core', 'verse', 'scene', 'session', 'ui']);
+    assert.deepEqual(parseToolsetBoot({}, { UEFN_MCP_TOOLSETS: 'core' }).enabledIds, ['core']);
     assert.ok(TOOLSETS.find((t) => t.id === 'p4').tools.includes('p4'));
     assert.ok(TOOLSETS.find((t) => t.id === 'concept').tools.includes('write_project_doc'));
     assert.ok(!CORE_TOOLS.includes('write_project_doc'));
@@ -88,9 +91,29 @@ describe('VISL-450 toolset catalog', () => {
     assert.ok(TOOLSETS.find((t) => t.id === 'epic-update').hosted_skills.includes('uefn-epic-update-troubleshooting'));
     assert.ok(!CORE_TOOLS.includes('epic_update_state'));
     const hosted = TOOLSETS.find((t) => t.id === 'hosted');
-    for (const id of ['uefn-itemization', 'uefn-inventory', 'uefn-custom-weapons', 'uefn-welcome']) {
+    for (const id of ['uefn-itemization', 'uefn-inventory', 'uefn-custom-weapons', 'uefn-welcome', 'uefn-in-island-transactions', 'uefn-ui-artist', 'uefn-characters', 'uefn-character-import', 'blender-to-uefn', 'blender-character-interchange', 'uefn-character-animation', 'uefn-stylized-characters', 'uefn-modular-characters', 'uefn-npc-personas', 'uefn-creator-publishing', 'uefn-upload-moderation-gate', 'uefn-scene-graph-vehicles', 'uefn-geometry-bake-and-prune', 'uefn-ai-crew-production', 'uefn-tag-driven-gameplay', 'uefn-scene-graph-props', 'uefn-editor-production-pitfalls', 'uefn-ai-generated-heads']) {
       assert.ok(hosted.hosted_skills.includes(id), `hosted missing ${id}`);
     }
+    const skeletal = TOOLSETS.find((t) => t.id === 'skeletal');
+    for (const id of ['uefn-characters', 'uefn-character-import', 'blender-to-uefn', 'blender-character-interchange', 'uefn-character-animation', 'uefn-stylized-characters', 'uefn-modular-characters', 'uefn-npc-personas', 'uefn-ai-generated-heads']) {
+      assert.ok(skeletal.hosted_skills.includes(id), `skeletal missing ${id}`);
+    }
+    assert.ok(TOOLSETS.find((t) => t.id === 'scene').hosted_skills.includes('uefn-scene-graph-vehicles'));
+    assert.ok(TOOLSETS.find((t) => t.id === 'scene').hosted_skills.includes('uefn-scene-graph-props'));
+    assert.ok(TOOLSETS.find((t) => t.id === 'verse').hosted_skills.includes('uefn-tag-driven-gameplay'));
+    assert.ok(TOOLSETS.find((t) => t.id === 'ui').hosted_skills.includes('uefn-editor-production-pitfalls'));
+    assert.ok(TOOLSETS.find((t) => t.id === 'p4').hosted_skills.includes('uefn-ai-crew-production'));
+    assert.ok(TOOLSETS.find((t) => t.id === 'performance').hosted_skills.includes('uefn-geometry-bake-and-prune'));
+    assert.match(skeletal.when_to_use, /get_skill\('uefn-characters'\)/);
+    assert.ok(hosted.hosted_skills.includes('uefn-canvas'));
+    assert.ok(skeletal.hosted_skills.includes('uefn-canvas'));
+    assert.match(skeletal.when_to_use, /get_skill\('uefn-canvas'\)/);
+    assert.ok(hosted.hosted_skills.includes('uefn-island-metrics'));
+    assert.match(hosted.when_to_use, /get_skill\('uefn-island-metrics'\)/);
+    assert.ok(TOOLSETS.find((t) => t.id === 'ui').hosted_skills.includes('uefn-ui-artist'));
+    assert.ok(TOOLSETS.find((t) => t.id === 'ui').hosted_skills.includes('uefn-umg-ui'));
+    assert.ok(hosted.hosted_skills.includes('uefn-umg-ui'));
+    assert.ok(TOOLSETS.find((t) => t.id === 'ui').hosted_skills.includes('uefn-in-island-transactions'));
     assert.ok(TOOLSETS.find((t) => t.id === 'ui').hosted_skills.includes('uefn-inventory'));
     assert.ok(TOOLSETS.find((t) => t.id === 'scene').hosted_skills.includes('uefn-itemization'));
     assert.ok(TOOLSETS.find((t) => t.id === 'scene').hosted_skills.includes('uefn-building'));
@@ -101,10 +124,22 @@ describe('VISL-450 toolset catalog', () => {
     assert.ok(!CORE_TOOLS.includes('convert_mesh_to_vcol'));
     assert.ok(TOOLSETS.find((t) => t.id === 'scene').tools.includes('author_scene_graph_entities'));
     assert.ok(!CORE_TOOLS.includes('author_scene_graph_entities'));
+    assert.ok(TOOLSETS.find((t) => t.id === 'scene').tools.includes('audit_textures'));
+    assert.ok(TOOLSETS.find((t) => t.id === 'scene').hosted_skills.includes('uefn-asset-validation'));
     assert.ok(TOOLSETS.find((t) => t.id === 'scene').tools.includes('share_screenshot'));
     assert.ok(TOOLSETS.find((t) => t.id === 'scene').tools.includes('delete_shared_screenshot'));
     assert.ok(!CORE_TOOLS.includes('share_screenshot'));
     assert.ok(!CORE_TOOLS.includes('delete_shared_screenshot'));
+    const playtest = TOOLSETS.find((t) => t.id === 'playtest');
+    assert.ok(playtest.tools.includes('check_clip'));
+    assert.equal(TOOLSETS.filter((t) => t.tools.includes('check_clip')).length, 1);
+    assert.ok(!CORE_TOOLS.includes('check_clip'));
+    assert.ok(playtest.hosted_skills.includes('uefn-recording'));
+    assert.match(playtest.when_to_use, /check_clip/);
+    assert.match(playtest.when_to_use, /finalized local recording/);
+    assert.match(playtest.notes, /check_clip/);
+    assert.match(playtest.notes, /finalized-recording/);
+    assert.match(playtest.notes, /missing/);
   });
 
   it('parseToolsetBoot reads options and env', () => {
@@ -121,7 +156,7 @@ describe('VISL-450 toolset catalog', () => {
     assert.match(bad.error, /unknown toolset/);
     const verse = describeToolset('verse');
     assert.equal(verse.ok, true);
-    assert.ok(verse.tools.some((t) => t.name === 'run_editor_python'));
+    assert.ok(verse.tools.some((t) => t.name === 'get_verse_errors'));
     assert.ok(verse.hosted_skills.includes('uefn-verse-pitfalls'));
   });
 
@@ -137,28 +172,58 @@ describe('VISL-450 toolset catalog', () => {
 });
 
 describe('VISL-450 MCP enable (SDK RegisteredTool)', () => {
-  it('default list_tools is the always-on core, not 80+ tools', async () => {
+  it('playtest discovery exposes the canonical task and its compatible deprecated alias', async () => {
+    const { client } = await connectServer({ toolsets: 'core' });
+    try {
+      const group = parseText(await client.callTool({ name: 'get_toolset', arguments: { id: 'playtest' } }));
+      assert.ok(group.hosted_skills.includes('uefn-playtesting'));
+      assert.doesNotMatch(`${group.title} ${group.when_to_use} ${group.notes}`, /\b(?:Jev|TypeSafe|Sol)\b/i);
+      const enabled = parseText(await client.callTool({ name: 'enable_toolset', arguments: { id: 'playtest' } }));
+      assert.ok(enabled.newly_enabled.includes('playtest'));
+      assert.ok(enabled.newly_enabled.includes('run_playtest'));
+      const tools = (await client.listTools()).tools;
+      const canonical = tools.find((tool) => tool.name === 'playtest');
+      const alias = tools.find((tool) => tool.name === 'run_playtest');
+      assert.ok(canonical);
+      assert.match(alias.description, /deprecated compatibility alias for playtest/i);
+      assert.deepEqual(alias.inputSchema, canonical.inputSchema);
+    } finally {
+      await client.close();
+    }
+  });
+
+  it('default list_tools is core plus verse/scene/session/ui, not the flat dump', async () => {
     const { client } = await connectServer();
     try {
-      const { tools } = await client.listTools();
-      const names = tools.map((t) => t.name).sort();
-      for (const name of CORE_TOOLS) {
-        assert.ok(names.includes(name), `core missing ${name}`);
-      }
-      assert.ok(!names.includes('run_editor_python'));
-      assert.ok(!names.includes('list_level_actors'));
-      assert.ok(!names.includes('cu_click'));
+      const names = (await client.listTools()).tools.map((t) => t.name);
+      for (const name of CORE_TOOLS) assert.ok(names.includes(name), `core missing ${name}`);
+      assert.ok(names.includes('run_editor_python'));
+      assert.ok(names.includes('call_epic_mcp'));
+      assert.ok(names.includes('list_level_actors'));
+      assert.ok(names.includes('cu_click'));
       assert.ok(!names.includes('p4'));
       assert.ok(!names.includes('write_project_doc'));
       assert.ok(!names.includes('prepare_fab_source'));
-      assert.ok(names.length < 30, `core leaked extras: ${names.join(',')}`);
+    } finally {
+      await client.close();
+    }
+  });
+
+  it('UEFN_MCP_TOOLSETS=core lists only the always-on core', async () => {
+    const { client } = await connectServer({ toolsets: 'core' });
+    try {
+      const names = (await client.listTools()).tools.map((t) => t.name);
+      for (const name of CORE_TOOLS) assert.ok(names.includes(name), `core missing ${name}`);
+      assert.ok(!names.includes('list_level_actors'));
+      assert.ok(!names.includes('cu_click'));
+      assert.deepEqual([...names].sort(), [...CORE_TOOLS].sort(), 'core must list exactly the declared always-on tools');
     } finally {
       await client.close();
     }
   });
 
   it('list_toolsets / get_toolset / enable_toolset work over MCP', async () => {
-    const { client } = await connectServer();
+    const { client } = await connectServer({ toolsets: 'core' });
     try {
       const listed = parseText(await client.callTool({ name: 'list_toolsets', arguments: {} }));
       assert.equal(listed.ok, true);
@@ -182,7 +247,7 @@ describe('VISL-450 MCP enable (SDK RegisteredTool)', () => {
       const after = (await client.listTools()).tools.map((t) => t.name);
       assert.ok(after.includes('list_level_actors'));
       assert.ok(after.includes('compile_project'));
-      assert.ok(!after.includes('run_editor_python'));
+      assert.ok(!after.includes('get_verse_errors'));
 
       const catalog2 = parseText(await client.callTool({ name: 'list_toolsets', arguments: {} }));
       assert.equal(catalog2.toolsets.find((t) => t.id === 'scene').enabled, true);
@@ -195,20 +260,20 @@ describe('VISL-450 MCP enable (SDK RegisteredTool)', () => {
   });
 
   it('disabled tools cannot be called until enable_toolset', async () => {
-    const { client } = await connectServer();
+    const { client } = await connectServer({ toolsets: 'core' });
     try {
       let blocked = false;
       try {
-        const denied = await client.callTool({ name: 'run_editor_python', arguments: { code: 'RESULT = 1' } });
+        const denied = await client.callTool({ name: 'get_verse_errors', arguments: {} });
         const text = denied.content?.map((c) => c.text || '').join('\n') || '';
         blocked = Boolean(denied.isError) || /disabled|not found/i.test(text);
       } catch (err) {
         blocked = /disabled|not found/i.test(String(err.message || err));
       }
-      assert.equal(blocked, true, 'disabled run_editor_python should not execute');
+      assert.equal(blocked, true, 'disabled get_verse_errors should not execute');
 
       const en = parseText(await client.callTool({ name: 'enable_toolset', arguments: { id: 'verse' } }));
-      assert.ok(en.newly_enabled.includes('run_editor_python'));
+      assert.ok(en.newly_enabled.includes('get_verse_errors'));
       // Tool is callable (editor may be offline — we only care it is not "disabled").
       const result = await client.callTool({ name: 'get_verse_errors', arguments: {} });
       assert.ok(result.content?.[0]?.text);
@@ -236,7 +301,12 @@ describe('VISL-450 MCP enable (SDK RegisteredTool)', () => {
     const { client: allClient, server: allServer } = await connectServer({ toolsets: 'all' });
     try {
       const names = (await allClient.listTools()).tools.map((t) => t.name);
+      // These playtest tools are only registered in stdio.
       for (const name of classifiedToolNames()) {
+        if (['check_clip', 'check_virtual_mic_loopback', 'install_recorder', 'install_virtual_audio_cable', 'link_editor_frame', 'record_playtest_clip', 'recording_status', 'share_playtest_clip', 'start_recording', 'stop_recording'].includes(name)) {
+          assert.ok(!names.includes(name), `LAN/default all-mode must not list stdio-only ${name}`);
+          continue;
+        }
         assert.ok(names.includes(name), `all-mode missing ${name}`);
       }
       assert.deepEqual(unclassifiedRegisteredTools(allServer), []);
@@ -278,6 +348,45 @@ describe('VISL-450 MCP enable (SDK RegisteredTool)', () => {
     }
   });
 
+  it('check_clip is disabled by default and enable_toolset(playtest) turns it on only when registered', async () => {
+    const { client, server } = await connectServer({
+      localClipInspection: true,
+      toolsets: ['verse', 'scene', 'session', 'ui'],
+    });
+    try {
+      assert.equal(server._registeredTools.check_clip.enabled, false);
+      const before = (await client.listTools()).tools.map((t) => t.name);
+      assert.ok(!before.includes('check_clip'), 'default visibility must hide check_clip');
+      const enabled = parseText(await client.callTool({ name: 'enable_toolset', arguments: { id: 'playtest' } }));
+      assert.equal(enabled.ok, true);
+      assert.ok(enabled.newly_enabled.includes('check_clip'));
+      assert.deepEqual(enabled.missing, []);
+      assert.equal(server._registeredTools.check_clip.enabled, true);
+      const after = (await client.listTools()).tools.map((t) => t.name);
+      assert.ok(after.includes('check_clip'));
+    } finally {
+      await client.close();
+    }
+
+    const lan = createUeFnMcpServer();
+    const missing = enableToolsetOnServer(lan, 'playtest');
+    assert.equal(missing.ok, true);
+    assert.deepEqual(missing.missing, ['link_editor_frame', 'record_playtest_clip', 'share_playtest_clip', 'check_clip', 'check_virtual_mic_loopback', 'install_virtual_audio_cable', 'install_recorder', 'start_recording', 'stop_recording', 'recording_status']);
+    assert.ok(!missing.newly_enabled.includes('check_clip'));
+    assert.equal(lan._registeredTools.check_clip, undefined);
+  });
+
+  it('every stdio-registered tool belongs to core or a toolset', () => {
+    const server = createUeFnMcpServer({ localClipInspection: true });
+    const meta = new Set(['list_toolsets', 'get_toolset', 'enable_toolset']);
+    const classified = classifiedToolNames();
+    const stray = Object.entries(server._registeredTools)
+      .filter(([name, tool]) => !classified.has(name) && tool?._meta?.['uefn.native.generated'] !== true && !meta.has(name))
+      .map(([name]) => name)
+      .sort();
+    assert.deepEqual(stray, []);
+  });
+
   it('enableToolsetOnServer is the same helper the MCP tool uses', () => {
     const server = createUeFnMcpServer();
     const out = enableToolsetOnServer(server, 'p4');
@@ -290,6 +399,14 @@ describe('VISL-450 MCP enable (SDK RegisteredTool)', () => {
 });
 
 describe('VISL-450 instructions + onboard', () => {
+  it('routes playtesting through plain task names and the canonical skill', () => {
+    const instructions = read('src/server.js').match(/instructions:\s*`([\s\S]*?)`/)[1];
+    assert.match(instructions, /enable_toolset\('playtest'\) for playtest, review_scene/);
+    assert.match(instructions, /run_playtest is a deprecated compatibility alias for playtest/);
+    assert.match(instructions, /get_skill\('uefn-playtesting'\)/);
+    assert.doesNotMatch(instructions, /\b(?:Jev|TypeSafe|Sol)\b|uefn-jev-playtesting/i);
+  });
+
   it('tells agents to list_toolsets before inventing Python; LOOKUP ORDER stays hosted-first', () => {
     const serverJs = read('src/server.js');
     assert.match(serverJs, /Call list_toolsets before/);

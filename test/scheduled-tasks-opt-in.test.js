@@ -107,3 +107,35 @@ describe('VISL-440 scheduled tasks are opt-in', () => {
     assert.match(agents, /stdio/);
   });
 });
+
+describe('uefn-watchdog.cmd cannot hard-loop the editor', () => {
+  const wd = read('client/uefn-watchdog.cmd');
+
+  it('is ASCII and checked out CRLF (cmd labels break under LF; setup renders it -Encoding ASCII)', () => {
+    assert.doesNotMatch(wd, /[^\x00-\x7f]/);
+    assert.match(read('.gitattributes'), /^\*\.cmd text eol=crlf\r?$/m);
+  });
+
+  it('takes a single-instance lock before any check', () => {
+    assert.match(wd, /mkdir "%LOCK%" 2>nul && goto :locked/);
+    assert.ok(wd.indexOf('mkdir "%LOCK%"') < wd.indexOf('tasklist.exe'));
+  });
+
+  it('gives a booting editor a grace period before killing it', () => {
+    assert.match(wd, /set GRACE_STRIKES=\d+/);
+  });
+
+  it('counts down with a cancel key and caps relaunches per window', () => {
+    assert.match(wd, /choice\.exe" \/c YN \/t %COUNTDOWN_S% \/d Y/);
+    assert.match(wd, /set COUNTDOWN_S=20/);
+    assert.match(wd, /set MAX_RELAUNCHES=\d+/);
+    assert.ok(wd.indexOf('choice.exe') < wd.indexOf('taskkill.exe'));
+  });
+
+  it('never uses find (fleet rule) and calls system tools by full path', () => {
+    const code = wd.split(/\r?\n/).filter((l) => !/^\s*REM\b/i.test(l)).join('\n');
+    assert.doesNotMatch(code, /\bfind(\.exe)?\b/i);
+    assert.match(wd, /"%SYS%\\findstr\.exe" \/i \/c:"%PROC%"/);
+    assert.match(wd, /"%SYS%\\tasklist\.exe"/);
+  });
+});

@@ -20,6 +20,11 @@
     7. which Windows SESSION the editor is in (session 0 => no GPU => rubber stamp)
     8. BOTH-SIDES path resolution: what the editor resolved vs what resolves here
     9. pipeline root reachability, with the session-scoped-drive trap called out
+   10. Fortnite_Studio launcher components (FORT-1152398). Read-only. Missing
+       launcher files are info, not a fault. Playbook:
+       get_skill('fortnite-studio-components')
+   11. free physical RAM under 8 GB. Warning only. Private Version creation
+       may hang at 0%. Does not fail doctor.
 
   Checks 4 and 5 verify port OWNERSHIP BY PID, not merely that something answers.
   A port answering from the wrong process is exactly the class of false-green that
@@ -209,7 +214,7 @@ if ($projFile) {
     if ($flag -eq $true) {
       Pass 'python-flag' 'dataSets.experimental.pythonExperimental.bEnablePythonForProject = true'
     } else {
-      Fault 'python-flag' ("bEnablePythonForProject = {0} - UEFN will NOT run Content\Python\init_unreal.py at startup, so nothing arms. Re-run client\setup.ps1, or set it in UEFN: Project Settings > Experimental > Python." -f $flag)
+      Fault 'python-flag' ("bEnablePythonForProject = {0} - UEFN will NOT run Content\Python\init_unreal.py at startup, so nothing arms (UEFN 44.00 turned project Python off by default). Re-run client\setup.ps1, or set it in UEFN: Project Settings > Experimental > Python." -f $flag)
     }
   } elseif ($json) {
     Fault 'python-flag' ("bEnablePythonForProject is absent from {0} - UEFN will NOT run init_unreal.py at startup. Re-run client\setup.ps1." -f $projFile.Name)
@@ -372,9 +377,30 @@ if (-not (Test-Path -LiteralPath $LogDir -PathType Container)) {
     catch { Caution 'init-unreal' ("could not read {0}: {1}" -f $log.Name, $_.Exception.Message) }
 
     if ($null -ne $content) {
+      # Epic sign-in. A seat whose editor has never been started by the Epic launcher has no cached
+      # Epic refresh token, so a direct exe launch (launch_editor, relaunch_editor.ps1) falls back to
+      # the EOS device-code flow: the editor polls epicgames.com/activate and waits for a person.
+      # One launcher-mediated start (exchange code) caches the token; later direct launches log
+      # 'LoginWithType FLoginWithPersistentRefreshToken'. Seen on two Hyper-V seats, UEFN 44.00.
+      $lastDeviceCode = $content.LastIndexOf('DeviceCodePollTask')
+      $lastLoggedIn = [Math]::Max($content.LastIndexOf('LoginStatus=[LoggedIn]'), $content.LastIndexOf('Verify access token succeeded'))
+      if ($lastDeviceCode -ge 0 -and $lastDeviceCode -gt $lastLoggedIn) {
+        Fault 'epic-login' ("{0}: the editor is waiting on an Epic device-code sign-in (no cached Epic token on this seat). Close it, then start UEFN once from the signed-in Epic launcher: com.epicgames.launcher://apps/fn%3A1e8bda5cfbb641b9a9aea8bd62285f73%3AFortnite_Studio?action=launch&silent=true (from SSH, through an interactive scheduled task). After that, launch_editor signs in without a person. See skills/uefn-mcp-setup section 6." -f $log.Name)
+      } elseif ($content -match 'FLoginWithPersistentRefreshToken|FLoginWithExchangeCode') {
+        Pass 'epic-login' ("editor signed in to Epic ({0})" -f $(if ($content -match 'FLoginWithPersistentRefreshToken') { 'cached refresh token' } else { 'launcher exchange code' }))
+      }
       $initLines = @($content -split "`r?`n" | Where-Object { $_ -match 'init_unreal:' })
       if ($initLines.Count -eq 0) {
-        Caution 'init-unreal' ("no 'init_unreal:' line in {0}. Either Python-at-startup is off, or this project's init_unreal.py has not run since it was installed - bounce the editor." -f $log.Name)
+        # FORT-1143572 (UEFN 42.x, fix targeted for 43.00): with UEFN MCP Toolsets on,
+        # Python is force-enabled before the project mounts, only Epic's Toolset
+        # start-up scripts run, and the project's init_unreal.py is skipped silently.
+        $toolsetsLate = ($content -match 'Toolsets?[\\/][^\r\n]*init_unreal\.py') -or
+                        ($content -match 'ForceEnablePythonAtRuntime' -and $content -notmatch 'Running start-up script [^\r\n]*Content[\\/]Python[\\/]init_unreal\.py')
+        if ($toolsetsLate) {
+          Fault 'toolsets-startup' ("UEFN MCP Toolsets started Python before the project mounted (Epic FORT-1143572, fix targeted for 43.00), so {0}'s Content\Python\init_unreal.py was skipped and :8765 / :8766 are not armed. Once per editor launch, in the Output Log with Cmd set to Python, run: import runpy; runpy.run_path(r'<Project>\Content\Python\init_unreal.py') - or turn UEFN MCP Toolsets off if you do not need Epic's MCP." -f $log.Name)
+        } else {
+          Caution 'init-unreal' ("no 'init_unreal:' line in {0}. Either Python-at-startup is off, or this project's init_unreal.py has not run since it was installed - bounce the editor." -f $log.Name)
+        }
       } else {
         # Echoed verbatim: the hook's own words are the primary evidence of what
         # armed from where, and paraphrasing them here would defeat the purpose.
@@ -518,6 +544,150 @@ if (Get-Command schtasks -ErrorAction SilentlyContinue) {
 }
 
 # ---------------------------------------------------------------------------
+# BEGIN fortnite-studio-components
+# FORT-1152398. Read-only: the launcher log and the Fortnite_Studio .item
+# manifest. Does not edit, move, or delete launcher, manifest, or install files.
+# Missing files are info. A confirmed empty-component install is a fault.
+# Playbook: get_skill('fortnite-studio-components')
+# ---------------------------------------------------------------------------
+$studioScript = Join-Path (Split-Path -Parent $PSScriptRoot) 'skills\uefn-epic-update-troubleshooting\scripts\Get-FortniteStudioComponents.ps1'
+if (-not (Test-Path -LiteralPath $studioScript -PathType Leaf)) {
+  Note 'fortnite-studio-components' 'check script not found; skipped.'
+} else {
+  $psExe = 'powershell.exe'
+  if ($env:SystemRoot) {
+    $psCandidate = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    if (Test-Path -LiteralPath $psCandidate) { $psExe = $psCandidate }
+  }
+  $studioArgs = @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', $studioScript, '-Json')
+  if ($env:USERPROFILE) { $studioArgs += @('-UserProfile', $env:USERPROFILE) }
+  if ($env:ProgramData) { $studioArgs += @('-ProgramData', $env:ProgramData) }
+  $prevEAP = $ErrorActionPreference
+  $ErrorActionPreference = 'Continue'
+  $studioRaw = $null
+  try {
+    $studioRaw = & $psExe @studioArgs 2>$null
+  } catch {
+    $studioRaw = $null
+  } finally {
+    $ErrorActionPreference = $prevEAP
+  }
+  $studio = $null
+  if ($studioRaw) {
+    try { $studio = ($studioRaw | Out-String).Trim() | ConvertFrom-Json } catch { $studio = $null }
+  }
+  if (-not $studio -or -not $studio.detail) {
+    Note 'fortnite-studio-components' 'check did not return a result; skipped.'
+  } elseif ($studio.status -eq 'fail') {
+    Fault 'fortnite-studio-components' ([string]$studio.detail)
+  } elseif ($studio.status -eq 'warn') {
+    Caution 'fortnite-studio-components' ([string]$studio.detail)
+  } elseif ($studio.status -eq 'ok') {
+    Pass 'fortnite-studio-components' ([string]$studio.detail)
+  } else {
+    Note 'fortnite-studio-components' ([string]$studio.detail)
+  }
+}
+# END fortnite-studio-components
+
+# ---------------------------------------------------------------------------
+# BEGIN v43.10-experimental
+# Read-only. Enable Control Rigs in Verse may fail to launch. Experimental
+# Perception and Loot Pool APIs cannot publish yet. fort_character.GetEntity[]
+# child entities (FORT-1204097, Unconfirmed) warn and do not fail doctor.
+# ---------------------------------------------------------------------------
+if ($ProjectPath) {
+  $expScript = Join-Path (Split-Path -Parent $PSScriptRoot) 'src\experimental-release-warnings.js'
+  $nodeCmd = Get-Command node -ErrorAction SilentlyContinue
+  if ((Test-Path -LiteralPath $expScript) -and $nodeCmd) {
+    $prevEAP = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    $expRaw = $null
+    try {
+      $expRaw = & node $expScript --project $ProjectPath --json 2>$null
+    } catch {
+      $expRaw = $null
+    } finally {
+      $ErrorActionPreference = $prevEAP
+    }
+    $exp = $null
+    if ($expRaw) {
+      try { $exp = ($expRaw | Out-String).Trim() | ConvertFrom-Json } catch { $exp = $null }
+    }
+    if (-not $exp) {
+      Note 'v43.10' 'experimental scan did not return a result; skipped.'
+    } else {
+      $expWarnings = @()
+      if ($exp.warnings) { $expWarnings = @($exp.warnings) }
+      $portalId = 'experimental_editor_settings_portal_43_11'
+      $portalWarnings = @($expWarnings | Where-Object { $_.id -eq $portalId })
+      $lintWarnings = @($expWarnings | Where-Object { [string]$_.id -like 'npc_spawner_*' })
+      $realWarnings = @($expWarnings | Where-Object { $_.id -ne $portalId -and ([string]$_.id -notlike 'npc_spawner_*') })
+      foreach ($expWarning in $portalWarnings) {
+        Note 'v43.10' ([string]$expWarning.message)
+      }
+      if ($realWarnings.Count -eq 0) {
+        Pass 'v43.10' 'no Enable Control Rigs in Verse, Perception, Loot Pool, or fort_character GetEntity child warnings'
+      } else {
+        foreach ($expWarning in $realWarnings) {
+          Caution 'v43.10' ([string]$expWarning.message)
+        }
+      }
+      foreach ($lintWarning in $lintWarnings) {
+        Caution 'verse-lint' ([string]$lintWarning.message)
+      }
+    }
+  } else {
+    Note 'v43.10' 'experimental scan skipped (node or script missing).'
+  }
+} else {
+  Note 'v43.10' 'no project path; experimental scan skipped.'
+}
+# END v43.10-experimental
+
+# ---------------------------------------------------------------------------
+# BEGIN low-free-ram
+# Read-only. Free physical RAM under 8 GB: Private Version creation may hang
+# at 0% with no UEFN warning. Warning only. Does not fail doctor.
+# ---------------------------------------------------------------------------
+$ramScript = Join-Path (Split-Path -Parent $PSScriptRoot) 'src\low-free-ram.js'
+$ramNode = Get-Command node -ErrorAction SilentlyContinue
+if ((Test-Path -LiteralPath $ramScript) -and $ramNode) {
+  $prevEAP = $ErrorActionPreference
+  $ErrorActionPreference = 'Continue'
+  $ramRaw = $null
+  try {
+    $ramRaw = & node $ramScript --json 2>$null
+  } catch {
+    $ramRaw = $null
+  } finally {
+    $ErrorActionPreference = $prevEAP
+  }
+  $ram = $null
+  if ($ramRaw) {
+    try { $ram = ($ramRaw | Out-String).Trim() | ConvertFrom-Json } catch { $ram = $null }
+  }
+  if (-not $ram) {
+    Note 'low-free-ram' 'free-memory check did not return a result; skipped.'
+  } elseif ($ram.skipped) {
+    Note 'low-free-ram' 'free physical RAM could not be read; skipped.'
+  } else {
+    $ramWarnings = @()
+    if ($ram.warnings) { $ramWarnings = @($ram.warnings) }
+    if ($ramWarnings.Count -eq 0) {
+      Pass 'low-free-ram' 'free physical RAM is at least 8 GB'
+    } else {
+      foreach ($ramWarning in $ramWarnings) {
+        Caution 'low-free-ram' ([string]$ramWarning.message)
+      }
+    }
+  }
+} else {
+  Note 'low-free-ram' 'free-memory check skipped (node or script missing).'
+}
+# END low-free-ram
+
+# ---------------------------------------------------------------------------
 # CANARY -- the only authoritative check
 #
 # Everything above tests ARM-NESS: a port is open, a PID is right, a file exists.
@@ -557,6 +727,55 @@ if ($Canary) {
   Note 'canary' 'not run. Doctor checked ARM-NESS only, which cannot detect an alive-but-non-functional stack.'
   Note 'canary' ("for the authoritative check: npm run canary -- --project {0} --run   (or doctor.ps1 -Canary)" -f $ProjectPath)
 }
+
+# ---------------------------------------------------------------------------
+# editor settings (editor-settings toolset) -- informational, read-only.
+# Reports only the registered keys; nothing else from the INI is printed.
+# ---------------------------------------------------------------------------
+$esIni = if ($env:UEFN_EDITOR_SETTINGS_INI) { $env:UEFN_EDITOR_SETTINGS_INI } elseif ($env:UEFN_EDITOR_MCP_INI) { $env:UEFN_EDITOR_MCP_INI } else { Join-Path $env:LOCALAPPDATA 'UnrealEditorFortnite\Saved\Config\WindowsEditor\EditorPerProjectUserSettings.ini' }
+if (-not (Test-Path -LiteralPath $esIni)) {
+  Note 'editor-settings' ("no user INI at {0} yet (the editor writes it on first exit). editor_settings_* will report persisted=no_ini." -f $esIni)
+} else {
+  $esKeys = @(
+    @{ Section = '/Script/UnrealEd.EditorLoadingSavingSettings'; Key = 'bAutoSaveEnable' },
+    @{ Section = '/Script/ValkyrieEditor.ValkyrieEditorConfig'; Key = 'bAutoSaveOnLaunch' },
+    @{ Section = '/Script/ValkyrieEditor.ValkyrieEditorConfig'; Key = 'bAutomaticallyLaunchClientWhenTesting' }
+  )
+  $esLines = @(Get-Content -LiteralPath $esIni -ErrorAction SilentlyContinue)
+  $esParts = @()
+  foreach ($k in $esKeys) {
+    $inSection = $false
+    $val = 'not set'
+    foreach ($line in $esLines) {
+      $t = $line.Trim()
+      if ($t -match '^\[(.+)\]$') { $inSection = ($Matches[1] -eq $k.Section); continue }
+      if ($inSection -and $t -match ('^' + [regex]::Escape($k.Key) + '\s*=(.*)$')) { $val = $Matches[1].Trim() }
+    }
+    $esParts += ("{0}={1}" -f $k.Key, $val)
+  }
+  Note 'editor-settings' ("persisted: {0}. Change with enable_toolset('editor-settings') -> editor_settings_preview / editor_settings_apply (editor closed for INI patches)." -f ($esParts -join ', '))
+}
+
+# ---------------------------------------------------------------------------
+# LAN mode (uefn-mcp Streamable HTTP endpoint, default :8767)
+# ---------------------------------------------------------------------------
+$lanPort = 8767
+if ($env:UEFN_LAN_PORT) { [int]::TryParse($env:UEFN_LAN_PORT, [ref]$lanPort) | Out-Null }
+$lanFlag = if ($env:UEFN_LAN) { $env:UEFN_LAN.ToLower() } else { '1' }
+$lanOn = -not (@('0','false','off','no') -contains $lanFlag)
+$lanListen = if ($lanOn) { "0.0.0.0:$lanPort" } else { "127.0.0.1:$lanPort" }
+try {
+  $ls = Invoke-RestMethod -Uri ("http://127.0.0.1:{0}/lan-status" -f $lanPort) -TimeoutSec 3 -ErrorAction Stop
+  $who = if ($ls.owner -and $ls.owner.verified) { "owner verified as $($ls.owner.uid)" } elseif ($ls.owner -and $ls.owner.lastError) { "owner NOT verified ($($ls.owner.lastError))" } else { 'owner not verified yet (first LAN request checks it)' }
+  Pass 'lan' ("listening on {0}:{1} ({2}); {3}; active sessions: {4}" -f $ls.host, $ls.port, $(if ($ls.lan) { 'LAN' } else { 'localhost only' }), $who, $ls.sessions)
+} catch {
+  Note 'lan' ("no LAN endpoint answering on 127.0.0.1:{0} (expected listen {1}). It starts with the MCP client; UEFN_MCP_HTTP=0 disables it." -f $lanPort, $lanListen)
+}
+$storePath = if ($env:HOSTED_MCP_OAUTH_STORE) { $env:HOSTED_MCP_OAUTH_STORE } else { Join-Path $env:LOCALAPPDATA 'uefn-mcp\hosted-mcp-oauth.json' }
+$signedIn = [bool]($env:HOSTED_MCP_KEY) -or (Test-Path -LiteralPath $storePath)
+if ($signedIn) { Pass 'lan-owner' 'this client has a uefnmcp sign-in (HOSTED_MCP_KEY or stored OAuth); LAN callers can be verified.' }
+else { Caution 'lan-owner' 'this client is not signed in to uefnmcp; LAN callers will be refused until it is (run any hosted tool once).' }
+Note 'lan' 'plain HTTP: bearer tokens travel in cleartext on the LAN. Firewall rule limits :8767 to Private networks; UEFN_LAN=0 = localhost only.'
 
 # ---------------------------------------------------------------------------
 # verdict

@@ -8,7 +8,7 @@ This candidate is staged on current main. The live relay in client/, screenshot 
 
 The independently reviewed runtime and plan are staged in client/relay-v2/ and this documentation directory. Tests only change source paths. Tests under test/relay-v2/ are explicitly invoked below and are not a substitute for integration tests.
 
-Candidate uefn_pyrelay.py executes listener startup when explicitly loaded, as the old relay does. It is NOT referenced by the installer or production imports. Do not load it into an editor until the missing authority/dispatcher adapters and consumer migration pass separate review. This directory is a staged source candidate, not a repaired production relay.
+Candidate uefn_pyrelay.py registers no tick and opens no listener when loaded. The installer release ZIP excludes this directory. The adapter and consumer gates apply before integration work may activate it.
 
 ## Validation
 

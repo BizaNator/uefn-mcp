@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<FGenericCrashContext>
+  <RuntimeProperties>
+    <CrashType>Crash</CrashType>
+    <ErrorMessage>Unhandled Exception: EXCEPTION_ACCESS_VIOLATION reading address 0x0000000000000018</ErrorMessage>
+    <CallStack>UnrealEditorFortnite-Engine-Win64-Shipping.dll!UnknownFunction
+UnrealEditorFortnite-Core-Win64-Shipping.dll!UnknownFunction
+KERNEL32.DLL!BaseThreadInitThunk</CallStack>
+  </RuntimeProperties>
+</FGenericCrashContext>

@@ -145,23 +145,11 @@ class WindowsDesktop(unittest.TestCase):
         self.assertEqual(out["screen"], list(bridge.primary_size()))
         self.assertIn([0, 0] + out["screen"], out["monitors"])
 
-    def test_region_capture_is_native_and_registers_a_shot(self):
-        out = bridge._run_one({"cmd": "screenshot", "region": [10, 20, 64, 48]})
-        self.assertTrue(out["ok"], out.get("error"))
-        self.assertEqual((out["width"], out["height"], out["scale"], out["origin"]), (64, 48, 1.0, [10, 20]))
-        self.assertEqual(bridge._SHOTS.to_screen(out["shot"], 5, 5), (15, 25))
-
-    def test_max_edge_downscales_and_maps_back(self):
-        w, h = bridge.primary_size()
-        out = bridge._run_one({"cmd": "screenshot", "max_edge": 400})
-        self.assertTrue(out["ok"], out.get("error"))
-        self.assertEqual(max(out["width"], out["height"]), 400)
-        x, y = bridge._SHOTS.to_screen(out["shot"], out["width"], out["height"])
-        # The image is a whole number of pixels, so the far corner maps back to within
-        # one image pixel -- which is 1/scale desktop pixels.
-        tolerance = int(1 / out["scale"]) + 1
-        self.assertLessEqual(abs(x - w), tolerance)
-        self.assertLessEqual(abs(y - h), tolerance)
+    def test_legacy_capture_refuses_without_pixels(self):
+        out = bridge._run_one({"cmd": "screenshot", "monitor": "all"})
+        self.assertFalse(out["ok"])
+        self.assertEqual(out["error"], "scoped_capture_required")
+        self.assertNotIn("base64", out)
 
 
 if __name__ == "__main__":

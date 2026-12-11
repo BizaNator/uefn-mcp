@@ -48,10 +48,9 @@ The installer can't do these — they require interactive sign-in, hardware, and
 3. **Auto-login recommended** (`AutoAdminLogon=1`) so the box boots straight into the
    interactive desktop session — the CU bridge must run in that session (session 1) to see and
    drive the screen. On a dedicated build host this is already set.
-4. **Node 18+**, **GitHub access to this private repo**, and a real Python (miniconda or
-   python.org) installed. The one-liner script is public on uefnmcp.com; the checkout is
-   `BizaNator/uefn-mcp` (private). Prefer GitHub CLI (`winget install GitHub.cli` then
-   `gh auth login`). Git for Windows is enough only if credentials already work.
+4. **Node 18+** and Python (miniconda or python.org). Git for Windows is needed
+   only for Git checkouts.
+   The `BizaNator/uefn-mcp` repository is public.
    `client\setup.ps1` locates Python from `%USERPROFILE%` and `PATH` and does **not**
    install Node/Python/Git/gh themselves. Override with `UEFN_CU_PYTHON` /
    `UEFN_CU_PYTHONW` if you need a specific interpreter.
@@ -64,18 +63,17 @@ The installer can't do these — they require interactive sign-in, hardware, and
 ### 1. Workstation bootstrap (no clone-by-hand)
 
 Default checkout: **`%LOCALAPPDATA%\uefn-mcp`**. The site serves this repo's
-[`install.ps1`](../install.ps1) **publicly**. The git checkout is still the **private**
-`BizaNator/uefn-mcp` repo — the box needs `gh auth login` (or working Git credentials):
+[`install.ps1`](../install.ps1) publicly. Git can clone the public repository directly.
 
 ```powershell
 irm https://uefnmcp.com/install.ps1 | iex
 ```
 
-Fetch order: `gh repo clone` for a first checkout; updates prefer
-`git fetch origin` + `git merge --ff-only origin/main` (`npm run update` /
-`install.ps1 -UpdateOnly`). Do **not** run `gh repo sync .` (destination must
-be `owner/repo`; this repo is not a fork). If neither git nor `gh` can fetch, the
-script exits with `gh auth login` steps and does **not** leave a partial install dir.
+The installer looks for the latest public release and checks the ZIP against
+the release's SHA-256 list. Use `-UseGit` for a new Git checkout. Existing Git
+checkouts update with `git fetch origin` and `git merge --ff-only origin/main`.
+For archive and Git installs, use `install.ps1 -UpdateOnly` to update. Use
+`-SkipFetch` to use the current files offline.
 
 Hosted workers auto-deploy from VerseIsland (Workers Builds). This client does
 not auto-deploy. Stdio boot ff-pulls when safe (default ON). Opt out with
@@ -136,11 +134,11 @@ The installer is **idempotent** (safe to re-run). It:
 1. Resolves + validates the project, the `.uefnproject`, the pipeline root, and the editor exe.
 2. Finds a standalone Python (+ `pythonw`). The Computer-Use bridge needs **no packages** (any
    Python 3 runs it); `pillow` is installed only because `capture_device_icons` uses it.
-3. Deploys **all three** runtime scripts — `uefn_pyrelay.py`, `uefn_cu_bridge.py` and
-   `init_unreal.py` — into `<ProjectPath>\Content\Python\`. The project becomes
+3. Deploys `uefn_pyrelay.py`, `uefn_cu_bridge.py`, `uefn_virtual_gamepad.py` and
+   `init_unreal.py` into `<ProjectPath>\Content\Python\`. The project becomes
    self-contained: it carries everything needed to arm itself, and the scripts are visible
    to agent tooling. See [Script resolution](#script-resolution-and-the-a-trap).
-4. With `-SharedScripts`, *additionally* mirrors the relay + bridge into the pipeline root
+4. With `-SharedScripts`, *additionally* mirrors the relay, bridge and gamepad adapter into the pipeline root
    for a fleet-shared copy. Purely additive — the in-project copies still win.
 5. Sets `pythonExperimental.bEnablePythonForProject = true` **and**
    `toolsets.bEnableToolsetsForProject = true` in the `.uefnproject` (JSON edit,
@@ -150,13 +148,16 @@ The installer is **idempotent** (safe to re-run). It:
    (`uefn-mcp` stdio + `uefn-epic` HTTP). Unrelated `mcpServers` keys are kept.
    `.mcp.json` is the Claude Code / shared file; `.cursor/mcp.json` is Cursor
    project MCP (same JSON). Override the Epic URL with `-EpicMcpUrl`
-   (default `http://127.0.0.1:8010/mcp` — not port 8000). Also merge-writes
+   (setup configures auto-start on `http://127.0.0.1:8010/mcp`; Epic's documented default is `http://127.0.0.1:8000/mcp`). Also merge-writes
    `%LOCALAPPDATA%\UnrealEditorFortnite\Saved\Config\WindowsEditor\EditorPerProjectUserSettings.ini`
    so Epic's Editor Preferences MCP bind matches that URL:
    `[/Script/ModelContextProtocolEngine.ModelContextProtocolSettings]`
    `ServerUrlPath=/mcp`, `ServerPortNumber=<from URL>`, `bAutoStartServer=True` (Epic's server starts with the editor),
-   `bEnableToolSearch=True`. `launch_editor` / `relaunch_editor.ps1` apply the
-   same INI **after kill, before start**.
+   `bEnableToolSearch=True`. These settings are setup prerequisites; `launch_editor` /
+   `relaunch_editor.ps1` do not rewrite them. The guarded lifecycle requires current
+   operator intent, uses graceful close with known-clean state for a relaunch, preserves
+   project/Verse content, and waits for functional relay and owned-listener readiness.
+   It never force-kills or retries an uncertain outcome.
 7. Runs `npm install` in the uefn-mcp repo.
 8. Renders `uefn-watchdog.cmd` into the pipeline root with **this box's** project/exe/log paths.
    Does **not** register `UEFN-Watchdog` unless you passed `-RegisterWatchdog` /
@@ -164,15 +165,17 @@ The installer is **idempotent** (safe to re-run). It:
 9. Prints a "what's armed" summary.
 
 ### Useful flags
+
 | Flag | Effect |
 |------|--------|
 | `-PipelineRoot <path>` | Where the watchdog + its log land (default: parent-of-parent of ProjectPath). Runtime scripts no longer depend on this. |
 | `-SharedScripts` | Also drop the relay + bridge in `-PipelineRoot` for a fleet-shared copy. |
 | `-EditorExe <path>` | UnrealEditorFortnite shipping exe for relaunch (default: standard Epic path). |
 | `-RelayPort` / `-CuPort` | Override `:8765` / `:8766` (also set the matching env vars below). |
-| `-EpicMcpUrl` | Epic/Valkyrie HTTP URL written as `uefn-epic` (default `http://127.0.0.1:8010/mcp`). |
+| `-EpicMcpUrl` | Loopback Epic HTTP URL written as `uefn-epic`. Valkyrie is the internal name for Epic's UEFN MCP toolsets (Toolset Registry). Setup default `http://127.0.0.1:8010/mcp` (Epic's documented default is `http://127.0.0.1:8000/mcp`). |
 | `-SkipNpm` / `-SkipTask` | Skip node deps / the scheduled task (`-SkipTask` is the default after VISL-440). |
 | `-RegisterWatchdog` / `-RegisterStartupTask` / `-HeadlessWorker` | Opt-in: register `UEFN-Watchdog` (every 3 min). |
+| `-LanPort` / `-SkipLanFirewall` | LAN endpoint port (default `8767`) / skip its Windows firewall rule (Private profile, `RemoteAddress LocalSubnet,100.64.0.0/10`). |
 | `-WhatIf` | Dry run — prints every action, changes nothing. |
 
 Default `EditorExe` (standard install):
@@ -345,10 +348,10 @@ fault.
 ## uefn-mcp env vars
 Register uefn-mcp as **one stdio** MCP server (`node <repo>\index.js`) on the **same box as UEFN**.
 The bootstrap default `<repo>` is `%LOCALAPPDATA%\uefn-mcp`.
-This process does **not** listen for Streamable HTTP or SSE — `index.js` is stdio only.
-Hosted KB is a Streamable HTTP *client* to `https://uefnmcp.com/mcp`. A LAN HTTP MCP
-server for other agents is the intended compile-farm design and is **not implemented**;
-until it is, SSH-forward the loopback ports (`docs/REMOTE-EDITOR-OVER-SSH.md`).
+The same process also serves **LAN mode**: Streamable HTTP MCP at `http://<this-pc>:8767/mcp`,
+authenticated with the caller's uefnmcp API key or OAuth token (owner + studio members only; see
+below). Hosted KB is a Streamable HTTP *client* to `https://uefnmcp.com/mcp`. Off-LAN, use SSH
+(`docs/REMOTE-EDITOR-OVER-SSH.md`).
 Cloud grounding is included in this stdio process — do **not** add a second `mcpServers` remote
 entry for uefnmcp.com. Defaults match this setup; override only for non-default ports/paths:
 
@@ -362,6 +365,8 @@ entry for uefnmcp.com. Defaults match this setup; override only for non-default 
 | `VERSE_WORKFLOW_HOST` / `VERSE_WORKFLOW_PORT` | `127.0.0.1` / `1962` | Verse build server |
 | `UEFN_RELAY_HOST` / `UEFN_RELAY_PORT` | `127.0.0.1` / `8765` | in-editor Python relay |
 | `CU_BRIDGE_HOST` / `CU_BRIDGE_PORT` | `127.0.0.1` / `8766` | Computer-Use bridge |
+| `UEFN_LAN` / `UEFN_LAN_PORT` | `1` / `8767` | LAN HTTP MCP endpoint; `UEFN_LAN=0` = `127.0.0.1` only |
+| `UEFN_MCP_HTTP` | `1` | `0` = no HTTP endpoint (stdio only) |
 | `UEFN_LOG_DIR` / `FORTNITE_LOG_DIR` | `%LOCALAPPDATA%\…\Saved\Logs` | log scan roots |
 
 **Sign in once** on the first hosted call — the system browser opens for Discord/OpenAuth.
@@ -378,6 +383,43 @@ Overrides honored by `init_unreal.py` — all optional, the in-project copies ar
 | `UEFN_PIPELINE_ROOT` | Directory searched **last** for both scripts (the `-SharedScripts` mirror). Defaults to the legacy `A:\UEFNPipeline`. |
 | `UEFN_CU_PYTHONW` | Force a specific `pythonw.exe` for the bridge. |
 
+### LAN mode: drive the editor from another machine
+
+The stdio server also serves MCP over Streamable HTTP so agents on your LAN can drive the editor without SSH.
+
+- **URL:** `http://<editor-pc>:8767/mcp` (bound to `0.0.0.0`, on by default).
+- **Auth:** every request needs `Authorization: Bearer <token>`, where the token is the caller's own **uefnmcp API key** (`uefn_sk_…`, from the uefnmcp.com portal) or the **OAuth access token** it already uses for `https://uefnmcp.com/mcp`. The client checks it with `GET https://uefnmcp.com/mcp/whoami` and allows the caller if it is the account signed in on this client (`HOSTED_MCP_KEY` or the stored OAuth sign-in), or **any member of a uefnmcp studio that account belongs to, viewers included**. Everything else gets `401`. Allowed results are cached for 10 minutes, with a 1-hour grace if uefnmcp.com is unreachable.
+- **Who is calling:** each new session and each denied request is logged to stderr as `[uefn-mcp lan] … <ip> uid=<uid>`. Tokens are never logged.
+- **Ports:** only the authenticated MCP endpoint is on the LAN. The raw Python relays (`:8765`, `:8766`), the Verse Workflow Server (`:1962`) and Epic's MCP (setup uses `:8010`; Epic's documented default is `:8000`) stay on `127.0.0.1`. `call_epic_mcp` (UEFN) and `call_unreal_mcp` (Unreal Engine, `:8011`) are the loopback-only relays and run as part of that authenticated session (no unauthenticated path).
+- **Firewall:** `client\setup.ps1` adds an inbound rule for TCP 8767 on the **Private** profile, `RemoteAddress LocalSubnet,100.64.0.0/10` (LAN plus Tailscale CGNAT peers; run it elevated, or it prints the command; `-SkipLanFirewall` to skip, `-LanPort` to change). When run elevated, setup widens an older LocalSubnet-only rule to that range. The rule only opens the port on networks Windows classes as **Private**; if a public Wi-Fi network is marked Private, the port is open there too, so check the network profile or set `UEFN_LAN=0` when travelling.
+- **Cleartext:** the LAN endpoint is plain HTTP, so bearer tokens (uefnmcp keys / OAuth tokens) travel unencrypted on the LAN. Use it only on networks you trust.
+- **Hosted calls run as the caller:** uefnmcp.com calls made in a LAN session (hosted KB, skills, compile_check, share_screenshot) use the caller's own token, never the editor owner's. Editor tools (Python relay, cu_*, compile) run locally on the editor PC.
+- **DNS-rebinding guard:** requests must use a localhost / private-LAN IP, a dotless machine name or a `.local`/`.lan`/`.home.arpa`/`.internal`/`.ts.net` (Tailscale MagicDNS) Host; a browser Origin must match the same rule (no Origin is fine). Extra names: `UEFN_LAN_ALLOWED_HOSTS=name1,name2`.
+- **Status:** `client_status.lanMode` and `npm run doctor` report the listen address, owner sign-in and active LAN sessions.
+- **Opt out:** `UEFN_LAN=0` binds `127.0.0.1` only; `UEFN_MCP_HTTP=0` turns the HTTP endpoint off. `UEFN_LAN_PORT` changes the port. Only one stdio process can own the port; later ones log that the port is in use and stay stdio-only.
+- **Requirement:** the editor PC's client must be signed in to uefnmcp (run any hosted tool once, or set `HOSTED_MCP_KEY`), so it knows whose studio to admit.
+
+Connect from a LAN agent (Claude Code example):
+
+```bash
+claude mcp add --transport http uefn-lan http://<editor-pc>:8767/mcp \
+  --header "Authorization: Bearer $UEFNMCP_KEY"
+```
+
+Generic `.mcp.json` / Cursor entry:
+
+```json
+{
+  "mcpServers": {
+    "uefn-lan": {
+      "type": "http",
+      "url": "http://<editor-pc>:8767/mcp",
+      "headers": { "Authorization": "Bearer ${env:UEFNMCP_KEY}" }
+    }
+  }
+}
+```
+
 ## Manual fallback (if Python-at-startup is off)
 
 > **Can't find the Python toggle?** You normally don't need it: running `client\setup.ps1 -ProjectPath <folder>`
@@ -390,9 +432,13 @@ Overrides honored by `init_unreal.py` — all optional, the in-project copies ar
 > Manual fallback: in UEFN, open the **Project** menu and choose **Project Settings**, then scroll to
 > **Beta Access** at the bottom (or search "Python") and turn on **Python Editor Scripting**, plus **UEFN MCP
 > Toolsets** if you also use Epic's MCP server. It is not in **Editor Preferences**; the two windows look alike.
-> Fully relaunch the editor afterwards. When Python is live, **Tools → Execute Python Script** appears. If the
-> editor log still shows `LogPython: Python disabled via CVar 'Engine.Python.IsEnabledByDefault'`, Python is off
-> for this project: recheck the toggle and update UEFN. Editing `Engine.ini` does not override it. If the Beta
+> Fully relaunch the editor afterwards. When Python is live, **Tools → Execute Python Script** appears.
+> A startup `LogPython: Python disabled via CVar 'Engine.Python.IsEnabledByDefault'` line alone does not prove
+> Python is still off: it can be enabled later in the same session. The guarded lifecycle discovers the actual
+> `EnablePythonInUEFN` schema before one approved call and waits for the exact editor's owned relay listener
+> and functional nonce/PID/project response. Check later initialization and current readiness before deciding
+> on recovery; the initial disabled line or an `ARMED` log alone does not justify another launch.
+> Editing `Engine.ini` does not override the project setting. If the Beta
 > Access section is missing entirely, the build or account may not have the beta yet: update UEFN, and if it is
 > still missing, ask on the Epic forums (setup's `.uefnproject` flags may have no effect until it appears).
 > (Menu path from community reports on the Epic forums, Jun to Oct 2026; not an Epic doc.)

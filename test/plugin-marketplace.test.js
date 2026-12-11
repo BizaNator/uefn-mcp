@@ -13,10 +13,15 @@ const PLUGIN_SKILLS = join(ROOT, 'plugins', 'uefnmcp', 'skills');
 
 /** Generic hosted-pointer skills copied into plugins/uefnmcp. Local install/editor skills stay in skills/. */
 export const COPIED_SKILLS = [
+  'uefn-tool-contracts/SKILL.md',
+  'verse-change-workflow/SKILL.md',
   'uefn-welcome/SKILL.md',
+  'uefn-production-workflow/SKILL.md',
+  'uefn-environment-dressing/SKILL.md',
   'uefn-verse-pitfalls/SKILL.md',
   'uefn-verse-naming/SKILL.md',
   'uefn-asset-org/SKILL.md',
+  'uefn-asset-validation/SKILL.md',
   'uefn-materials/SKILL.md',
   'uefn-audio/SKILL.md',
   'uefn-audio/uefn-audio-metasound/SKILL.md',
@@ -28,27 +33,76 @@ export const COPIED_SKILLS = [
   'uefn-audio/uefn-audio-optimize/SKILL.md',
   'uefn-audio/uefn-audio-midi/SKILL.md',
   'epic-valkyrie-mcp/SKILL.md',
+  'epic-unreal-mcp/SKILL.md',
+  'uefn-jev-playtesting/SKILL.md',
+  'uefn-playtesting/SKILL.md',
+  'uefn-console-playtest/SKILL.md',
+  'uefn-production-loops/SKILL.md',
+  'uefn-python-scripting/SKILL.md',
   'uefn-level-scripting/SKILL.md',
+  'uefn-day-sequence/SKILL.md',
   'uefn-scene-building/SKILL.md',
+  'uefn-scene-graph-perception/SKILL.md',
   'uefn-scene-building/uefn-building/SKILL.md',
   'uefn-scene-building/uefn-scene-graph-kits/SKILL.md',
   'UI/SKILL.md',
+  'uefn-ui-artist/SKILL.md',
+  'uefn-characters/SKILL.md',
+  'uefn-character-import/SKILL.md',
+  'blender-to-uefn/SKILL.md',
+  'blender-character-interchange/SKILL.md',
+  'uefn-canvas/SKILL.md',
+  'uefn-character-animation/SKILL.md',
+  'uefn-stylized-characters/SKILL.md',
+  'uefn-modular-characters/SKILL.md',
+  'uefn-npc-personas/SKILL.md',
+  'uefn-scene-graph-vehicles/SKILL.md',
+  'uefn-shared-project-no-team/SKILL.md',
+  'uefn-geometry-bake-and-prune/SKILL.md',
+  'uefn-ai-crew-production/SKILL.md',
+  'uefn-tag-driven-gameplay/SKILL.md',
+  'uefn-scene-graph-props/SKILL.md',
+  'uefn-editor-production-pitfalls/SKILL.md',
+  'uefn-ai-generated-heads/SKILL.md',
+  'unreal-uefn-migration/SKILL.md',
   'uefn-vcol-items/SKILL.md',
   'uefn-itemization/SKILL.md',
   'uefn-inventory/SKILL.md',
+  'uefn-loot-pools/SKILL.md',
   'uefn-custom-weapons/SKILL.md',
   'uefn-p4/SKILL.md',
   'uefn-lore/SKILL.md',
   'uefn-concept-mode/SKILL.md',
   'uefn-multiplayer-state/SKILL.md',
   'uefn-epic-update-troubleshooting/SKILL.md',
+  'uefn-editor-dialogs/SKILL.md',
   'uefn-performance-audit/SKILL.md',
+  'uefn-voice-lines/SKILL.md',
+  'uefn-validation-loops/SKILL.md',
+  'uefn-reports/SKILL.md',
+  'uefn-voice-loop-test/SKILL.md',
+  'uefn-persona-voice-test/SKILL.md',
+  'uefn-agent-messaging/SKILL.md',
+  'uefn-mcp-connectivity/SKILL.md',
+  'verse-dependency-audit/SKILL.md',
+  'uefn-progression-quests/SKILL.md',
+  'uefn-in-island-transactions/SKILL.md',
+  'uefn-creator-publishing/SKILL.md',
+  'uefn-island-metrics/SKILL.md',
   'uefn-performance-audit/references/PERFORMANCE_AUDIT_EXPORT_SCHEMA.md',
 ];
 
 const PATCHED_COPIES = new Set([
   'uefn-lore/SKILL.md',
   'uefn-epic-update-troubleshooting/SKILL.md',
+]);
+
+// These pointers are nested two levels deeper in the plugin; only their local
+// document targets differ. Keep checking the rest of each copy byte-for-byte.
+const REBASED_DOCUMENT_LINKS = new Set([
+  'uefn-jev-playtesting/SKILL.md',
+  'uefn-playtesting/SKILL.md',
+  'uefn-production-loops/SKILL.md',
 ]);
 
 /**
@@ -162,6 +216,35 @@ describe('plugin marketplace manifests', () => {
     assert.equal(existsSync(join(ROOT, 'plugins', 'uefn-mcp', 'skills')), false);
   });
 
+  it('the native Codex marketplace offers the hosted plugin', () => {
+    const catalogPath = '.agents/plugins/marketplace.json';
+    assert.ok(existsSync(join(ROOT, catalogPath)), 'Codex marketplace is missing');
+    const catalog = readJson(catalogPath);
+    assert.equal(catalog.name, 'uefn-mcp');
+    assert.deepEqual(catalog.plugins, [{
+      name: 'uefnmcp',
+      source: { source: 'local', path: './plugins/uefnmcp' },
+      policy: { installation: 'AVAILABLE', authentication: 'ON_INSTALL' },
+      category: 'Knowledge',
+    }]);
+    assert.equal(readJson('plugins/uefnmcp/.codex-plugin/plugin.json').name, catalog.plugins[0].name);
+  });
+
+  it('Google packages point only to the existing hosted MCP endpoint', () => {
+    const google = 'plugins/uefnmcp-google';
+    assert.ok(existsSync(join(ROOT, google, 'plugin.json')), 'Antigravity manifest is missing');
+    const antigravity = readJson(`${google}/plugin.json`);
+    const gemini = readJson(`${google}/gemini-extension.json`);
+    const claude = readJson('plugins/uefnmcp/.mcp.json');
+    const url = claude.mcpServers.uefnmcp.url;
+    assert.equal(antigravity.name, 'uefnmcp');
+    assert.equal(gemini.name, antigravity.name);
+    assert.deepEqual(readJson(`${google}/mcp_config.json`), {
+      mcpServers: { hosted: { serverUrl: url } },
+    });
+    assert.deepEqual(gemini.mcpServers, { uefnmcp: { httpUrl: url } });
+  });
+
   it('local plugin README says install.ps1 must run first and replaces the hosted plugin', () => {
     const readme = readFileSync(join(ROOT, 'plugins', 'uefn-mcp', 'README.md'), 'utf8');
     assert.match(readme, /install\.ps1/);
@@ -187,7 +270,10 @@ describe('copied plugin skills stay generic', () => {
       }
       if (!PATCHED_COPIES.has(rel)) {
         const source = readFileSync(join(ROOT, 'skills', rel), 'utf8');
-        assert.equal(copy, source, `${rel} drifted from skills/${rel}`);
+        const expected = REBASED_DOCUMENT_LINKS.has(rel)
+          ? source.replaceAll('../../docs/', '../../../../docs/')
+          : source;
+        assert.equal(copy, expected, `${rel} drifted from skills/${rel}`);
       }
     }
     const lore = readFileSync(join(PLUGIN_SKILLS, 'uefn-lore', 'SKILL.md'), 'utf8');
@@ -201,6 +287,7 @@ describe('copied plugin skills stay generic', () => {
     const files = [
       ...walkFiles(join(ROOT, 'plugins')),
       join(ROOT, '.claude-plugin', 'marketplace.json'),
+      join(ROOT, '.agents', 'plugins', 'marketplace.json'),
     ];
     for (const abs of files) {
       const text = readFileSync(abs, 'utf8');

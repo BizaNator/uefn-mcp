@@ -36,6 +36,7 @@ the broker).
 | `init_unreal.py` | Auto-arm hook. UEFN runs it on Python startup; arms the relay and spawns the CU bridge (detached, idempotent). Deployed into `<Project>\Content\Python\`. |
 | `uefn-watchdog.cmd` | Crash-recovery template (`@@...@@` tokens rewritten by the installer with this box's project/exe/log paths). Relaunches UEFN if it's gone or `:1962` stops listening. |
 | `local_digest_db.py` | Local digest → SQLite (VISL-277). Built on the box; never packed. |
+| `extract_assets.sh` / `extract_assets.cmd` / `extract_assets.mjs` | Launcher for the CUE4Parse AssetExtractor used by `extract_pak_icons`. Forwards to `UEFNMCP_PAK_EXTRACTOR` or `AssetExtractor` on `PATH`. Exits with obtain steps when that binary is missing. Does not upload. See `docs/PAK-EXTRACTOR.md`. |
 | `compile_worker.py` / `compile_worker.cmd` | Outbound broker poll + local compile (VISL-85). |
 | `provision_worker.cmd` | Stamp worker.env + `run_worker.cmd` on a new build VM (VISL-23). ONSTART tasks only with `/registerstartup` or `/headless` (VISL-440). |
 

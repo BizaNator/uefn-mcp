@@ -48,6 +48,7 @@ elif scenario == 'self':
     reference.path, reference.outer = refpath, pad
 elif scenario == 'unloaded': actors = [pad]
 elif scenario == 'unknown': reference.cls = '/Script/Other.RefObject'
+elif scenario == 'raw_actor': refpath, reference = target.path, target
 elif scenario == 'stale': reference.cls = '/CityOfBrains/_Verse.VERSE_DEAD_Verse-Scripts-TagSystem-tag_controller'
 elif scenario == 'no_actor': reference.outer = Object('/Temp/Package', '/Script/CoreUObject.Package')
 elif scenario == 'cycle': reference.outer = reference
@@ -74,15 +75,24 @@ def find_object(outer, path):
 fake.find_object = find_object
 class Tool:
     def call_method(self, name, args):
+        if name == 'ListDeviceProperties':
+            assert scenario == 'null' and args == (pad,)
+            calls.append('ListDeviceProperties')
+            return json.dumps({'type':'object', 'properties':{'startTrigger':{'type':'object', 'title':'/CreativeCoreDevices/_Verse.trigger_device', 'properties':{'refPath':{'type':'string'}}, 'required':['refPath']}}})
         assert name == 'GetDeviceProperties' and args[0] is pad and len(args[1]) == 1
         calls.append('GetDeviceProperties')
-        return json.dumps({args[1][0]: {'refPath':refpath}})
+        if scenario == 'null_root': return 'null'
+        if scenario == 'missing_refpath': return json.dumps({args[1][0]: {}})
+        if scenario == 'invalid_refpath': return json.dumps({args[1][0]: {'refPath': 42}})
+        return json.dumps({args[1][0]: None if scenario == 'null' else {'refPath':refpath}})
 class DeviceToolset:
     @staticmethod
     def get_default_object(): return Tool()
 fake.DeviceToolset = DeviceToolset
 def forbidden(*args, **kwargs): raise AssertionError('mutation, load or save attempted')
 fake.load_asset = fake.load_class = fake.ScopedEditorTransaction = forbidden
+if not hasattr(fake, 'SystemLibrary'): fake.SystemLibrary = types.SimpleNamespace()
+fake.SystemLibrary.get_engine_version = staticmethod(lambda: '6.0.0-1+++Fortnite+Release-43.10-CL-1')  # a 43.x editor: original enumeration
 sys.modules['unreal'] = fake
 namespace = {}
 try:
@@ -102,6 +112,26 @@ function inspect(scenario, field = 'TagController') {
 }
 
 describe('read-only Verse editable reference classification', () => {
+  it('reports an uninitialized null editable without crashing or claiming a verified binding', () => {
+    const out = inspect('null', 'startTrigger');
+    assert.equal(out.error, undefined, out.error);
+    assert.match(out.result.reference_kind, /uninitialized|unbound/);
+    assert.equal(out.result.bound, false);
+    assert.equal(out.result.binding_verified, false);
+    assert.equal(out.result.savedActor_applicable, false);
+    assert.equal(out.result.wrapper, null);
+    assert.equal(out.result.savedActor, null);
+    assert.ok(!out.calls.includes('savedActor') && !out.calls.includes('get_outer'));
+  });
+  for (const scenario of ['null_root', 'missing_refpath', 'invalid_refpath']) {
+    it(`rejects ${scenario} with an explicit diagnostic before reference inspection`, () => {
+      const out = inspect(scenario);
+      assert.match(out.error || '', /properties|object|refPath|reference/i);
+      assert.ok(!['TypeError', 'KeyError'].includes(out.error_type), out.error);
+      assert.equal(out.result, undefined);
+      assert.ok(!out.calls.includes('savedActor') && !out.calls.includes('get_outer'));
+    });
+  }
   it('preserves native savedActor bound readback without querying its outer', () => {
     const out = inspect('native_bound');
     assert.equal(out.result.reference_kind, 'native_device_wrapper');
@@ -154,11 +184,13 @@ describe('read-only Verse editable reference classification', () => {
       assert.ok(out.outer_chain.length <= 16);
     });
   }
-  for (const [scenario, kind] of [['unknown','unknown_reference_object'], ['stale','stale_verse_instance']]) {
+  for (const [scenario, kind] of [['unknown','unknown_reference_object'], ['raw_actor','unknown_reference_object'], ['stale','stale_verse_instance']]) {
     it('does not treat '+scenario+' references as native bindings', () => {
       const out = inspect(scenario);
+      assert.equal(out.error, undefined, out.error);
       assert.equal(out.result.reference_kind, kind);
       assert.equal(out.result.bound, null);
+      assert.equal(out.result.binding_verified, false);
       assert.ok(!out.calls.includes('savedActor') && !out.calls.includes('get_outer'));
     });
   }

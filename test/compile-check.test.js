@@ -7,6 +7,8 @@ import {
   HOSTED_COMPILE_CHECK_TOOL,
   MAX_COMPILE_CHECK_PATHS,
   buildCompileCheckArgs,
+  compileCheckName,
+  displayCompileCheckName,
   projectRootFrom,
   runCompileCheck,
   summarizeCompileCheck,
@@ -130,6 +132,22 @@ describe('summarizeCompileCheck', () => {
     assert.match(out.error, /isError: Invalid arguments .*timeout/);
   });
 
+  it('does not repeat a hosted error the client already unpacked', () => {
+    const text = JSON.stringify({ error: { code: 'tool_error', message: '8004: Internal server error' } });
+    const out = summarizeCompileCheck({
+      ok: false,
+      remote: true,
+      error: '8004: Internal server error',
+      code: 'tool_error',
+      hint: 'This looks like a transient hosted server error (5xx). Retry this call once.',
+      result: { content: [{ type: 'text', text }], structuredContent: {} },
+    });
+    assert.equal(out.ok, false);
+    assert.equal(out.error, '8004: Internal server error');
+    assert.equal(out.code, 'tool_error');
+    assert.match(out.hint, /once/);
+  });
+
   it('passes through a transport or sign-in failure', () => {
     const out = summarizeCompileCheck({ ok: false, remote: true, error: 'sign in first', hint: 'open browser' });
     assert.equal(out.ok, false);
@@ -160,5 +178,61 @@ describe('runCompileCheck', () => {
     assert.equal(out.passed, false);
     assert.equal(out.numErrors, 2);
     assert.deepEqual(out.sent, { files: ['snippet.verse'], kind: 'snippet' });
+  });
+});
+
+describe('compile_check file name for inline source', () => {
+  it('forwards name with a one-file source and reports that file in sent', async () => {
+    const calls = [];
+    const out = await runCompileCheck(
+      { source: 'bad := \n', name: 'door_device.verse' },
+      {
+        callHosted: async (tool, args) => {
+          calls.push(args);
+          return hostedEnvelope({ tool, result: { passed: false, numErrors: 1, errors: [{ file: 'door_device.verse', line: 2 }], files: ['door_device.verse'] } });
+        },
+      },
+    );
+    assert.deepEqual(calls, [{ source: 'bad := \n', name: 'door_device.verse' }]);
+    assert.deepEqual(out.sent, { files: ['door_device.verse'], kind: 'snippet' });
+    assert.equal(out.errors[0].file, 'door_device.verse');
+  });
+
+  it('accepts filename and file as aliases for name', async () => {
+    assert.deepEqual(await buildCompileCheckArgs({ source: 'x := 1\n', filename: 'util.verse' }), { source: 'x := 1\n', name: 'util.verse' });
+    assert.deepEqual(await buildCompileCheckArgs({ source: 'x := 1\n', file: 'util' }), { source: 'x := 1\n', name: 'util' });
+    assert.deepEqual(await buildCompileCheckArgs({ source: 'x := 1\n', name: 'a.verse', filename: 'b.verse' }), { source: 'x := 1\n', name: 'a.verse' });
+    assert.equal(compileCheckName({ name: '  ', filename: '', file: 'c.verse' }), 'c.verse');
+    assert.equal(displayCompileCheckName('door_device'), 'door_device.verse');
+    const out = await runCompileCheck({ source: 'x', file: 'door_device' }, { callHosted: async () => hostedEnvelope({ result: { passed: true } }) });
+    assert.deepEqual(out.sent.files, ['door_device.verse']);
+  });
+
+  it('falls back to snippet.verse when no name is given', async () => {
+    const calls = [];
+    const out = await runCompileCheck(
+      { source: 'x := 1\n', name: '' },
+      { callHosted: async (tool, args) => { calls.push(args); return hostedEnvelope({ result: { passed: true } }); } },
+    );
+    assert.deepEqual(calls, [{ source: 'x := 1\n' }]);
+    assert.deepEqual(out.sent, { files: ['snippet.verse'], kind: 'snippet' });
+  });
+
+  it('leaves the files[] path unchanged and does not attach a name', async () => {
+    const args = await buildCompileCheckArgs({
+      files: [{ path: 'a.verse', source: 'a' }, { path: 'b.verse', source: 'b' }],
+      name: 'ignored.verse',
+    });
+    assert.deepEqual(args, { files: [{ path: 'a.verse', source: 'a' }, { path: 'b.verse', source: 'b' }] });
+    const out = await runCompileCheck(
+      { files: [{ path: 'a.verse', source: 'a' }, { path: 'b.verse', source: 'b' }] },
+      { callHosted: async () => hostedEnvelope({ result: { passed: true } }) },
+    );
+    assert.deepEqual(out.sent, { files: ['a.verse', 'b.verse'], kind: 'module' });
+    const viaPaths = await buildCompileCheckArgs(
+      { paths: ['Content/Verse/door.verse'], name: 'ignored.verse' },
+      { projectRoot: resolve('C:/island'), readFileImpl: async () => 'd' },
+    );
+    assert.deepEqual(viaPaths, { files: [{ path: 'Content/Verse/door.verse', source: 'd' }] });
   });
 });

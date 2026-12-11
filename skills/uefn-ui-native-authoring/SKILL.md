@@ -1,6 +1,6 @@
 ---
 name: uefn-ui-native-authoring
-description: Author and diagnose UEFN native WBP UI through the existing uefn-mcp client, using scoped saved asset readback and offline MVVM receipt inspection. Use for Verse field conversions, material brushes, native action glyphs, retained async operations, and differences between screen and Scene Graph UI. Contains a standalone receipt audit script; does not replace the hosted UI playbook.
+description: Author and diagnose UEFN native WBP UI through the existing uefn-mcp client, using scoped saved asset readback and offline MVVM receipt inspection. Use for Verse field conversions, material brushes, native action glyphs, retained async operations, and differences between screen and Scene Graph UI. Contains a standalone receipt audit script; does not replace the hosted UI playbook. Widget Blueprints and Verse fields: get_skill('uefn-umg-ui').
 ---
 
 # Native UEFN UI authoring and receipts
@@ -9,7 +9,8 @@ Use this CLIENT-local skill to inspect native widget contracts and avoid the
 failure modes recorded in [native field notes](references/native-field-notes.md).
 It is self-contained for receipt analysis and the authoring checks below. For
 broader UI design or Verse API guidance, use the existing hosted `UI` skill
-through the same stdio uefn-mcp client.
+through the same stdio uefn-mcp client. The hosted Widget Blueprint and
+Verse-field playbook is `get_skill('uefn-umg-ui')` (Widget Blueprint first; Verse fields carry data).
 
 ## Establish the current contract
 
@@ -107,3 +108,7 @@ and world UI separately, including approach/leave, camera angle/distance,
 selection/confirmation, remapped keyboard/controller input, and actual Persona
 record/reply or FaceUI animation when relevant. Native pin validity, a build
 with zero errors, and a preview screenshot do not prove those runtime outcomes.
+
+**Known issue (FORT-1175586, Ready for QA):** renaming a Verse field in a UMG widget always fails with "name is already in use", even when the name is free. Pick final field names at creation. Details and an untested delete-and-re-add workaround: `get_skill('uefn-ui')`.
+
+**Known issue (FORT-1178047, Unconfirmed):** awaiting `PlayerInput.GetInputEvents(WeaponPrimary)` activation events can remove the mobile place-build button. Test building on a touch device. Details: `get_skill('uefn-ui')`.

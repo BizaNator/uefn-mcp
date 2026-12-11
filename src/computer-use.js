@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Biloxi Studios Inc. Licensed under the MIT License.
 //
-// Computer-Use tools: OS-level desktop screenshot + mouse/keyboard injection
+// Computer-Use tools: Exact-window screenshot + existing mouse/keyboard injection
 // against the live UEFN editor host via the standalone CU bridge
 // (uefn_cu_bridge.py on :8766). Use these to see and drive the Slate editor
 // CHROME — Details panel, menus, dropdowns, @editable device-ref wiring — that
@@ -9,23 +9,27 @@
 // Each function returns an MCP tool result. cu_screenshot returns an inline
 // image so a vision agent can read the Details panel.
 //
-// The bridge script is deployed into the project by setup.ps1 and is only as new
-// as the last setup run, while this file auto-updates with the checkout. So
-// everything here must also behave against the v1 (pyautogui) bridge: it ignores
-// fields it does not know, never downscales, and has no shot ids.
+// Capture requires scoped bridge v3; old input operations keep their existing
+// protocol. Never downgrade capture to the legacy desktop screenshot command.
 
 import { callBridge } from './cu-bridge-client.js';
-
-/** Longest image edge for cu_screenshot unless the caller overrides it. Vision
- *  models resize anything larger, after which coordinates read off the picture
- *  are no longer desktop pixels and clicks miss. */
-export const DEFAULT_MAX_EDGE = 1568;
+import { captureWindow } from './window-capture.js';
+import { isComputerUseConflict, scheduleComputerUseRetry } from './pending-retries.js';
+export { DEFAULT_MAX_EDGE } from './window-capture.js';
 
 /** One wheel notch in raw Windows wheel-delta units. */
 export const WHEEL_DELTA = 120;
 
 function textResult(obj) {
-  return { content: [{ type: 'text', text: JSON.stringify(obj, null, 2) }], isError: obj && obj.ok === false };
+  return { content: [{ type: 'text', text: JSON.stringify(obj, null, 2) }], isError: obj && obj.ok === false && !obj.yielded };
+}
+
+function yieldOrResult(what, result) {
+  if (isComputerUseConflict(result) || isComputerUseConflict({ error: result?.error })) {
+    const scheduled = scheduleComputerUseRetry({ what, reason: result?.error || result?.reason || 'user_input' });
+    return { ok: false, yielded: true, what, ...scheduled };
+  }
+  return result;
 }
 
 function errResult(err) {
@@ -37,66 +41,39 @@ function compact(obj) {
   return Object.fromEntries(Object.entries(obj).filter(([, v]) => v !== undefined && v !== null));
 }
 
-/** How the agent must treat coordinates it reads off this screenshot. */
-export function describeShot(out, region) {
-  const where = region ? ` region [${region}]` : '';
-  const head = `Desktop screenshot ${out.width}x${out.height} (${out.bytes} bytes)${where}`;
-  if (!out.shot) {
-    // v1 bridge: native pixels, no mapping available.
-    const big = Math.max(out.width || 0, out.height || 0) > DEFAULT_MAX_EDGE;
-    return `${head}. Legacy bridge (no shot id): image pixels are desktop pixels${region ? ' offset by the region origin' : ''}.`
-      + (big ? ' This image is larger than a vision model keeps at full size, so coordinates read off it may be off — re-run setup.ps1 and bounce UEFN to get the v2 bridge, or capture a smaller region.' : '');
-  }
-  const origin = Array.isArray(out.origin) ? out.origin : [0, 0];
-  const native = out.scale === 1 && origin[0] === 0 && origin[1] === 0;
-  if (native) {
-    return `${head}. shot=${out.shot}. Image pixels are desktop pixels.`;
-  }
-  return `${head}. shot=${out.shot} scale=${out.scale} origin=[${origin}]. `
-    + `Image pixels are NOT desktop pixels: pass shot:"${out.shot}" together with x/y read off this image `
-    + 'to cu_click / cu_move / cu_scroll / cu_drag and the bridge maps them.';
-}
-
-/** Capture the desktop (or a region) so a vision agent can SEE the editor chrome. */
-export async function cuScreenshot({ region, monitor, maxEdge, timeoutMs = 30_000 } = {}) {
+/** Strict window capture: no desktop fallback, focus, restore, or input. */
+export async function cuScreenshot(options = {}) {
   try {
-    const edge = maxEdge === undefined || maxEdge === null ? DEFAULT_MAX_EDGE : maxEdge;
-    const req = compact({ cmd: 'screenshot', region, monitor, max_edge: edge > 0 ? edge : undefined });
-    const out = await callBridge(req, { timeoutMs });
-    if (!out || out.ok === false) return textResult(out || { ok: false, error: 'no response' });
-    return {
-      content: [
-        { type: 'text', text: describeShot(out, region) },
-        { type: 'image', data: out.base64, mimeType: 'image/png' },
-      ],
-    };
-  } catch (err) {
-    return errResult(err);
-  }
+    const {out, image, mimeType} = await captureWindow(options);
+    return { isError: false, content: [
+      { type: 'text', text: JSON.stringify(out) },
+      { type: 'image', data: image.toString('base64'), mimeType },
+    ] };
+  } catch (err) { return errResult(err); }
 }
 
 export async function cuClick({ x, y, button = 'left', clicks = 1, shot, timeoutMs = 15_000 } = {}) {
-  try { return textResult(await callBridge(compact({ cmd: 'click', x, y, button, clicks, shot }), { timeoutMs })); }
+  try { return textResult(yieldOrResult('cu_click', await callBridge(compact({ cmd: 'click', x, y, button, clicks, shot }), { timeoutMs }))); }
   catch (err) { return errResult(err); }
 }
 
 export async function cuMove({ x, y, duration = 0, shot, timeoutMs = 15_000 } = {}) {
-  try { return textResult(await callBridge(compact({ cmd: 'move', x, y, duration, shot }), { timeoutMs })); }
+  try { return textResult(yieldOrResult('cu_move', await callBridge(compact({ cmd: 'move', x, y, duration, shot }), { timeoutMs }))); }
   catch (err) { return errResult(err); }
 }
 
 export async function cuType({ text, interval = 0, timeoutMs = 30_000 } = {}) {
-  try { return textResult(await callBridge({ cmd: 'type', text, interval }, { timeoutMs })); }
+  try { return textResult(yieldOrResult('cu_type', await callBridge({ cmd: 'type', text, interval }, { timeoutMs }))); }
   catch (err) { return errResult(err); }
 }
 
 export async function cuKey({ name, timeoutMs = 15_000 } = {}) {
-  try { return textResult(await callBridge({ cmd: 'key', name }, { timeoutMs })); }
+  try { return textResult(yieldOrResult('cu_key', await callBridge({ cmd: 'key', name }, { timeoutMs }))); }
   catch (err) { return errResult(err); }
 }
 
 export async function cuHotkey({ keys, timeoutMs = 15_000 } = {}) {
-  try { return textResult(await callBridge({ cmd: 'hotkey', keys }, { timeoutMs })); }
+  try { return textResult(yieldOrResult('cu_hotkey', await callBridge({ cmd: 'hotkey', keys }, { timeoutMs }))); }
   catch (err) { return errResult(err); }
 }
 
@@ -121,15 +98,15 @@ export async function cuScroll({ amount, x, y, shot, timeoutMs = 15_000 } = {}) 
       // The wheel goes to whatever is under the cursor. A v1 bridge accepts x,y on
       // scroll but never moves there, so put the cursor on the point first. (A v2
       // bridge does this itself; the extra move is harmless.)
-      const moved = await callBridge(compact({ cmd: 'move', x, y, shot }), { timeoutMs });
+      const moved = yieldOrResult('cu_move', await callBridge(compact({ cmd: 'move', x, y, shot }), { timeoutMs }));
       if (moved && moved.ok === false) return textResult(moved);
     }
-    return textResult(await callBridge(scrollRequest({ amount, x, y, shot }), { timeoutMs }));
+    return textResult(yieldOrResult('cu_scroll', await callBridge(scrollRequest({ amount, x, y, shot }), { timeoutMs })));
   } catch (err) { return errResult(err); }
 }
 
 export async function cuDrag({ x1, y1, x2, y2, button = 'left', duration = 0.25, shot, timeoutMs = 20_000 } = {}) {
-  try { return textResult(await callBridge(compact({ cmd: 'drag', x1, y1, x2, y2, button, duration, shot }), { timeoutMs })); }
+  try { return textResult(yieldOrResult('cu_drag', await callBridge(compact({ cmd: 'drag', x1, y1, x2, y2, button, duration, shot }), { timeoutMs }))); }
   catch (err) { return errResult(err); }
 }
 

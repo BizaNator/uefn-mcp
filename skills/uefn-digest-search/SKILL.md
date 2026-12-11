@@ -27,6 +27,7 @@ to SPELL it.* A miss is not proof of absence.
 | SQL / substring | **Implemented** | `search_digest`, `get_symbol`, `query_digest_sql`, `client/local_digest_db.py` |
 | Embedding / vector over that SQLite | **Not implemented** | No embedding column, no vec0/FTS table. Do not invent one in a hurry. |
 | Semantic “how do I” | **Hosted** | `search_hosted_kb` → VerseIsland Vectorize. OAuth once. |
+| Content Browser asset look-and-kind search | **Editor UI, v43.12** | AI toggle beside the Content Browser search bar (blue while on). Not this digest DB, not `search_hosted_kb`, and not `search_assets` / `list_assets` (those stay substring and class filters). No scripting API, so this client adds no tool for that toggle. |
 
 Intended later (gap, not a promise): if local vectors land, they belong in
 **this same** `digest.sqlite` (or a sidecar next to it), rebuilt from the

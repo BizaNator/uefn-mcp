@@ -23,6 +23,7 @@ import { runEditorPython } from './editor-python-client.js';
 import { callBridge } from './cu-bridge-client.js';
 import { loadNasConfig, nasOptional } from './nas.js';
 import { CONFIG } from './config.js';
+import { SAFE_ACTORS_PY } from './safe-actors.js';
 
 const STAGE = process.env.DEVICE_PANEL_STAGE || join(CONFIG.stageRoot, 'device-panels');
 
@@ -84,11 +85,14 @@ function buildDeleteByPath({ path }) {
   const p = JSON.stringify(path);
   return `
 import unreal
+${SAFE_ACTORS_PY}
 EAS = unreal.get_editor_subsystem(unreal.EditorActorSubsystem)
-_target = None
-for _a in EAS.get_all_level_actors():
-    if _a.get_path_name() == ${p}:
-        _target = _a; break
+# Resolve by object path: no whole-level enumeration (UEFN 44.00 crash, FORT-1209377).
+_target = _uefn_find_actor_by_path(${p})
+if _target is None:
+    for _a in _uefn_level_actors():
+        if _a.get_path_name() == ${p}:
+            _target = _a; break
 RESULT = {"deleted": bool(EAS.destroy_actor(_target)) if _target else False}
 `;
 }
@@ -112,6 +116,18 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
  * Returns an MCP tool result.
  */
 export async function captureDeviceDetailsPanels(opts = {}) {
+  // This legacy exporter assumes desktop coordinates and mutates the level before
+  // capture. Refuse before enumeration, placement, NAS config, or input until it
+  // is migrated to an exact-window operation. Never partially run then discover
+  // that the old screenshot command is no longer supported.
+  return { isError: true, content: [{ type: 'text', text: JSON.stringify({
+    ok: false, error: 'scoped_panel_capture_required',
+    message: 'The legacy desktop-region exporter is unavailable. Use cu_screenshot for an exact-window observation; automated actor placement/export is not performed.',
+  }) }] };
+}
+
+// Retained implementation for the separate guarded exporter migration.
+async function legacyCaptureDeviceDetailsPanels(opts = {}) {
   const filter = opts.filter || '';
   const limit = Number.isFinite(opts.limit) ? Math.max(1, Math.floor(opts.limit)) : 0;
   const maxImages = opts.maxImages || 6;

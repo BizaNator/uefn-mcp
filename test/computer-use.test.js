@@ -40,43 +40,19 @@ beforeEach(() => { requests = []; reply = () => ({ ok: true }); });
 
 const PNG = Buffer.from('fake').toString('base64');
 
-describe('cu_screenshot', () => {
-  it('downscales by default and tells the agent to send the shot id back', async () => {
-    reply = () => ({ ok: true, width: 1568, height: 441, bytes: 4, base64: PNG, scale: 0.204167, origin: [0, 0], shot: 's7' });
-    const out = await cu.cuScreenshot();
-    assert.deepEqual(requests, [{ cmd: 'screenshot', max_edge: cu.DEFAULT_MAX_EDGE }]);
-    assert.match(out.content[0].text, /shot=s7/);
-    assert.match(out.content[0].text, /NOT desktop pixels/);
-    assert.equal(out.content[1].type, 'image');
-  });
-
-  it('max_edge 0 asks for native pixels', async () => {
-    reply = () => ({ ok: true, width: 1920, height: 1080, bytes: 4, base64: PNG, scale: 1, origin: [0, 0], shot: 's1' });
-    const out = await cu.cuScreenshot({ maxEdge: 0 });
-    assert.deepEqual(requests, [{ cmd: 'screenshot' }]);
-    assert.match(out.content[0].text, /Image pixels are desktop pixels/);
-  });
-
-  it('a region is described as offset even at scale 1', async () => {
-    reply = () => ({ ok: true, width: 470, height: 900, bytes: 4, base64: PNG, scale: 1, origin: [1450, 96], shot: 's2' });
-    const out = await cu.cuScreenshot({ region: [1450, 96, 470, 900] });
-    assert.deepEqual(requests[0].region, [1450, 96, 470, 900]);
-    assert.match(out.content[0].text, /origin=\[1450,96\]/);
-    assert.match(out.content[0].text, /pass shot:"s2"/);
-  });
-
-  it('a v1 bridge (no shot id) is called out, with a warning when the image is too big to trust', async () => {
+describe('cu_screenshot compatibility', () => {
+  it('refuses v1/v2 unscoped images rather than returning desktop pixels', async () => {
     reply = () => ({ ok: true, width: 7680, height: 2160, bytes: 4, base64: PNG });
     const out = await cu.cuScreenshot();
-    assert.match(out.content[0].text, /Legacy bridge/);
-    assert.match(out.content[0].text, /re-run setup\.ps1/);
-  });
-
-  it('surfaces a bridge error instead of an empty image', async () => {
-    reply = () => ({ ok: false, error: 'pyautogui/Pillow not available in this Python' });
-    const out = await cu.cuScreenshot();
     assert.equal(out.isError, true);
-    assert.match(out.content[0].text, /pyautogui/);
+    assert.equal(requests[0].cmd, 'window_screenshot');
+    assert.equal(out.content.some(x => x.type === 'image'), false);
+  });
+  it('old region/monitor/native-size requests refuse before the bridge', async () => {
+    for (const args of [{region:[0,0,10,10]}, {monitor:'all'}, {maxEdge:0}]) {
+      assert.equal((await cu.cuScreenshot(args)).isError, true);
+    }
+    assert.deepEqual(requests, []);
   });
 });
 

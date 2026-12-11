@@ -3,6 +3,9 @@
 
 optimize: stereo to mono, lower sample rate, lower bit depth when the file shrinks.
 loudness: integrated LUFS (input_i) and true peak via ffmpeg loudnorm. No rewrite.
+analyze: read-only size checks with recommendations (silence, repeats that can be a
+  loop, stereo that is really mono, sample rate above the content, bit depth).
+optimize --trim-silence / --loop-seconds: the matching fixes, written to a new file.
 midi: dominant-pitch transcription to a Type 0 MIDI file on channel 1.
 
 Prints one JSON object on stdout. Dependencies live in
@@ -108,7 +111,7 @@ def choose_subtype(source_subtype, bit_depth):
     return target, 'bit_depth', None
 
 
-def optimize(input_path, output_path=None, sample_rate=None, bit_depth=None, mono=True):
+def optimize(input_path, output_path=None, sample_rate=None, bit_depth=None, mono=True, trim_silence=False, loop_seconds=None, loop_start=None):
     mods = require(('numpy', 'soundfile', 'soxr'))
     np = mods['numpy']
     sf = mods['soundfile']
@@ -134,6 +137,38 @@ def optimize(input_path, output_path=None, sample_rate=None, bit_depth=None, mon
     }
     applied = []
     skipped = []
+    loop_info = None
+
+    if trim_silence:
+        m = data.mean(axis=1)
+        rep = silence_report(m, sr, np)
+        if rep['all_silent']:
+            fail('the whole file is silent; nothing to keep')
+        pad = int(_KEEP_PAD_S * sr)
+        a = max(0, int(rep['leading_s'] * sr) - pad)
+        b = min(len(m), len(m) - int(rep['trailing_s'] * sr) + pad)
+        if a > 0 or b < len(m):
+            data = data[a:b]
+            applied.append('trim_silence')
+        else:
+            skipped.append('no_edge_silence')
+
+    if loop_seconds:
+        n = int(float(loop_seconds) * sr)
+        start = int(float(loop_start or 0) * sr)
+        fade = min(int(0.02 * sr), n // 4)
+        if n <= 0 or start + n + fade > len(data):
+            fail('loop_seconds (plus loop_start) is longer than the audio')
+        seg = data[start:start + n].copy()
+        if fade > 0:
+            # Crossfade the audio after the loop end into the loop start so the seam is not a click.
+            tail = data[start + n:start + n + fade]
+            ramp = np.linspace(0.0, 1.0, fade, dtype=np.float32).reshape(-1, 1)
+            seg[:fade] = seg[:fade] * ramp + tail * (1.0 - ramp)
+        data = seg
+        applied.append('loop')
+        loop_info = {'start_s': round(start / float(sr), 3), 'length_s': round(n / float(sr), 3),
+                     'then': 'set Looping on the imported Sound Wave or loop it in the MetaSound'}
 
     if mono and data.shape[1] > 1:
         data = data.mean(axis=1, keepdims=True)
@@ -161,6 +196,7 @@ def optimize(input_path, output_path=None, sample_rate=None, bit_depth=None, mon
     # when it is the only change. Channel and rate changes stay, because those
     # are the cooked-size levers even when a compressed source is smaller on disk.
     depth_requested = depth_name == 'bit_depth'
+    edited = any(a in applied for a in ('trim_silence', 'loop'))
 
     data = np.clip(data, -1.0, 1.0)
     with tempfile.NamedTemporaryFile(prefix='.uefn-audio-', suffix='.wav', dir=dest.parent, delete=False) as handle:
@@ -169,7 +205,7 @@ def optimize(input_path, output_path=None, sample_rate=None, bit_depth=None, mon
         sf.write(str(tmp), data, sr, subtype=subtype, format='WAV')
         bytes_in = src.stat().st_size
         bytes_out = tmp.stat().st_size
-        if depth_requested and bytes_out >= bytes_in and 'mono' not in applied and 'sample_rate' not in applied:
+        if depth_requested and bytes_out >= bytes_in and 'mono' not in applied and 'sample_rate' not in applied and not edited:
             tmp.unlink(missing_ok=True)
             skipped.append('bit_depth_did_not_shrink')
             emit({
@@ -242,6 +278,7 @@ def optimize(input_path, output_path=None, sample_rate=None, bit_depth=None, mon
         },
         'applied': applied,
         'skipped': skipped,
+        'loop': loop_info,
         'libraries': {
             'soundfile': library_version('soundfile'),
             'soxr': library_version('soxr'),
@@ -249,6 +286,253 @@ def optimize(input_path, output_path=None, sample_rate=None, bit_depth=None, mon
         },
         'uefn_note': _UEFN_NOTE,
         'content_mount_example': '/ExampleProject',
+    })
+
+
+# ---------------------------------------------------------------------------
+# analyze: read-only checks that say what would shrink a file and why.
+
+_SILENCE_DB = -50.0
+_GAP_MIN_S = 0.5
+_KEEP_PAD_S = 0.05
+
+
+def _frame_db(mono, sr, np, hop_s=0.02):
+    hop = max(1, int(sr * hop_s))
+    n = len(mono) // hop
+    if n == 0:
+        return np.array([-120.0]), hop
+    frames = mono[: n * hop].reshape(n, hop)
+    rms = np.sqrt(np.mean(frames.astype(np.float64) ** 2, axis=1))
+    return 20 * np.log10(np.maximum(rms, 1e-6)), hop
+
+
+def silence_report(mono, sr, np, threshold_db=_SILENCE_DB):
+    db, hop = _frame_db(mono, sr, np)
+    quiet = db < threshold_db
+    step = hop / float(sr)
+    if quiet.all():
+        return {'all_silent': True, 'leading_s': len(mono) / float(sr), 'trailing_s': 0.0, 'gaps': [], 'threshold_db': threshold_db}
+    first = int(np.argmax(~quiet))
+    last = len(quiet) - 1 - int(np.argmax(~quiet[::-1]))
+    gaps = []
+    run = 0
+    for i in range(first, last + 1):
+        if quiet[i]:
+            run += 1
+            continue
+        if run * step >= _GAP_MIN_S:
+            gaps.append({'start_s': round((i - run) * step, 3), 'length_s': round(run * step, 3)})
+        run = 0
+    gaps.sort(key=lambda g: -g['length_s'])
+    return {
+        'all_silent': False,
+        'leading_s': round(first * step, 3),
+        'trailing_s': round((len(quiet) - 1 - last) * step, 3),
+        'gaps': gaps[:10],
+        'gap_total_s': round(sum(g['length_s'] for g in gaps), 3),
+        'threshold_db': threshold_db,
+    }
+
+
+def stereo_report(data, np):
+    if data.shape[1] < 2:
+        return {'channels': int(data.shape[1]), 'mono_safe': True, 'reason': 'already mono'}
+    left = data[:, 0].astype(np.float64)
+    right = data[:, 1].astype(np.float64)
+    mid = (left + right) / 2
+    side = (left - right) / 2
+    mid_e = float(np.mean(mid ** 2)) or 1e-12
+    side_e = float(np.mean(side ** 2))
+    side_db = 10 * np.log10(max(side_e, 1e-12) / mid_e)
+    denom = float(np.sqrt(np.sum(left ** 2) * np.sum(right ** 2))) or 1e-12
+    corr = float(np.sum(left * right) / denom)
+    safe = side_db < -30 or corr > 0.98
+    return {
+        'channels': int(data.shape[1]),
+        'side_to_mid_db': round(float(side_db), 1),
+        'correlation': round(corr, 4),
+        'mono_safe': bool(safe),
+        'reason': 'left and right carry the same sound' if safe else 'real stereo: listen before downmixing',
+    }
+
+
+def bandwidth_hz(mono, sr, np, keep=0.995):
+    n = min(len(mono), sr * 60)
+    if n < 2048:
+        return None
+    seg = mono[:n].astype(np.float64)
+    win = 4096
+    hops = max(1, (n - win) // win)
+    spec = np.zeros(win // 2 + 1)
+    for i in range(hops):
+        chunk = seg[i * win:(i * win) + win]
+        if len(chunk) < win:
+            break
+        spec += np.abs(np.fft.rfft(chunk * np.hanning(win))) ** 2
+    total = spec.sum()
+    if total <= 0:
+        return None
+    cum = np.cumsum(spec) / total
+    idx = int(np.searchsorted(cum, keep))
+    return round(idx * sr / float(win), 0)
+
+
+def _band_features(mono, sr, np, hop_s=0.1, bands=24):
+    hop = max(256, int(sr * hop_s))
+    win = hop * 2
+    n = (len(mono) - win) // hop
+    if n < 8:
+        return None, hop
+    edges = np.unique(np.geomspace(1, win // 2, bands + 1).astype(int))
+    feats = np.empty((n, len(edges) - 1))
+    w = np.hanning(win)
+    for i in range(n):
+        mag = np.abs(np.fft.rfft(mono[i * hop:i * hop + win] * w))
+        feats[i] = [mag[a:b].sum() for a, b in zip(edges[:-1], edges[1:])]
+    feats = np.log1p(feats)
+    feats -= feats.mean(axis=0)
+    norms = np.linalg.norm(feats, axis=1, keepdims=True)
+    feats /= np.maximum(norms, 1e-9)
+    return feats, hop
+
+
+def loop_report(mono, sr, np, min_s=2.0):
+    """Find a repeat period: the lag where the sound matches itself best."""
+    duration = len(mono) / float(sr)
+    if duration < min_s * 2.5:
+        return {'found': False, 'reason': 'shorter than two repeats of %.0f s' % min_s}
+    feats, hop = _band_features(mono.astype(np.float64), sr, np)
+    if feats is None:
+        return {'found': False, 'reason': 'too short'}
+    step = hop / float(sr)
+    n = len(feats)
+    lo = max(1, int(min_s / step))
+    hi = int(n / 2)
+    if hi <= lo:
+        return {'found': False, 'reason': 'too short'}
+    scores = np.array([float(np.mean(np.sum(feats[:-lag] * feats[lag:], axis=1))) for lag in range(lo, hi + 1)])
+    best = int(np.argmax(scores))
+    lag = lo + best
+    # A 10 s loop also matches at 20 s: prefer the shortest lag that divides the
+    # best one and scores nearly as well.
+    for i in range(best):
+        cand = lo + i
+        rem = lag % cand
+        if scores[i] >= scores[best] - 0.02 and (rem <= 2 or cand - rem <= 2):
+            lag = cand
+            break
+    score = float(scores[lag - lo])
+    found = score >= 0.85 and duration / (lag * step) >= 2
+    return {
+        'found': bool(found),
+        'period_s': round(lag * step, 2),
+        'similarity': round(score, 3),
+        'repeats': round(duration / (lag * step), 2),
+        'note': 'Envelope and spectrum repeat; confirm by ear before cutting.' if found else 'No clear repeat.',
+    }
+
+
+def cooked_pcm_bytes(seconds, sample_rate, channels):
+    # UEFN converts imports to 16-bit PCM before cook.
+    return int(seconds * sample_rate * channels * 2)
+
+
+def analyze(input_path, purpose='auto'):
+    mods = require(('numpy', 'soundfile'))
+    np = mods['numpy']
+    sf = mods['soundfile']
+    src = Path(input_path)
+    if not src.is_file():
+        fail('input not found: ' + str(src))
+    info = sf.info(str(src))
+    data, sr = sf.read(str(src), always_2d=True, dtype='float32')
+    mono = data.mean(axis=1)
+    duration = len(mono) / float(sr) if sr else 0.0
+    peak = float(np.max(np.abs(data))) if data.size else 0.0
+    silence = silence_report(mono, sr, np)
+    stereo = stereo_report(data, np)
+    bw = bandwidth_hz(mono, sr, np)
+    if silence['all_silent']:
+        loop = {'found': False, 'reason': 'silent'}
+    else:
+        # Look for repeats in the sound itself, after the edge silence a trim removes.
+        a = int(silence['leading_s'] * sr)
+        b = len(mono) - int(silence['trailing_s'] * sr)
+        loop = loop_report(mono[a:b], sr, np)
+    width = _WIDTH.get(info.subtype)
+
+    now = cooked_pcm_bytes(duration, sr, data.shape[1])
+    recs = []
+    plan = {'seconds': duration, 'rate': sr, 'channels': data.shape[1]}
+
+    def add(rec_id, why, fix, new_plan):
+        before = cooked_pcm_bytes(plan['seconds'], plan['rate'], plan['channels'])
+        plan.update(new_plan)
+        after = cooked_pcm_bytes(plan['seconds'], plan['rate'], plan['channels'])
+        recs.append({'id': rec_id, 'why': why, 'fix': fix, 'saves_bytes': max(0, before - after)})
+
+    if silence['all_silent']:
+        recs.append({'id': 'all_silent', 'why': 'The whole file is below %.0f dBFS.' % _SILENCE_DB, 'fix': {'delete_or_replace': True}, 'saves_bytes': now})
+    else:
+        edge = silence['leading_s'] + silence['trailing_s']
+        if edge >= 0.25:
+            add('trim_silence', '%.2f s of silence at the start and %.2f s at the end.' % (silence['leading_s'], silence['trailing_s']),
+                {'optimize_audio': {'trimSilence': True}}, {'seconds': max(0.0, plan['seconds'] - edge + 2 * _KEEP_PAD_S)})
+        if silence.get('gap_total_s', 0) >= 2:
+            recs.append({'id': 'silent_gaps', 'why': '%.1f s of silent gaps inside the file; a cue or several short clips may be smaller.' % silence['gap_total_s'],
+                         'fix': {'manual': 'split into clips or a cue sheet'}, 'saves_bytes': cooked_pcm_bytes(silence['gap_total_s'], plan['rate'], plan['channels'])})
+        if loop['found'] and loop['repeats'] >= 2:
+            add('loop', 'The sound repeats every %.2f s (%.1f times). Keep one period and loop it.' % (loop['period_s'], loop['repeats']),
+                {'optimize_audio': {'loopSeconds': loop['period_s']}, 'then': 'set Looping on the Sound Wave or the MetaSound'}, {'seconds': loop['period_s']})
+        if stereo['mono_safe'] and data.shape[1] > 1:
+            add('mono', 'Left and right carry the same sound (side %.1f dB below mid).' % stereo['side_to_mid_db'],
+                {'optimize_audio': {'mono': True}}, {'channels': 1})
+        elif data.shape[1] > 1 and purpose in ('voice', 'sfx', 'ambience'):
+            add('mono', 'Spatialized %s is usually mono in UEFN; the engine places it in 3D.' % purpose,
+                {'optimize_audio': {'mono': True}}, {'channels': 1})
+        target = default_target_rate(sr)
+        if bw and target and bw < target / 2.0:
+            add('sample_rate', 'Content stops near %d Hz, so %d Hz keeps all of it.' % (bw, target),
+                {'optimize_audio': {'sampleRate': target}}, {'rate': target})
+        elif target and purpose in ('voice', 'ambience'):
+            add('sample_rate', '%s rarely needs more than %d Hz.' % (purpose.capitalize(), target),
+                {'optimize_audio': {'sampleRate': target}}, {'rate': target})
+    if width and width > 16:
+        recs.append({'id': 'bit_depth', 'why': '%d-bit source; UEFN cooks 16-bit PCM, so the extra depth is only import size.' % width,
+                     'fix': {'optimize_audio': {'bitDepth': 16}}, 'saves_bytes': 0})
+    after = cooked_pcm_bytes(plan['seconds'], plan['rate'], plan['channels'])
+    # One optimize_audio call that applies every size fix above. mono is spelled
+    # out because optimize_audio downmixes by default.
+    # sampleRate is spelled out too: optimize_audio halves the rate when it is omitted.
+    apply = {'mono': plan['channels'] == 1, 'sampleRate': int(plan['rate'])}
+    for r in recs:
+        fix = r['fix'].get('optimize_audio') if isinstance(r['fix'], dict) else None
+        if fix:
+            apply.update(fix)
+    if not recs or all(not (isinstance(r['fix'], dict) and r['fix'].get('optimize_audio')) for r in recs):
+        apply = None
+    emit({
+        'ok': True,
+        'action': 'analyze',
+        'input': str(src),
+        'bytes_on_disk': src.stat().st_size,
+        'format': info.format,
+        'subtype': info.subtype,
+        'duration_s': round(duration, 3),
+        'sample_rate': int(sr),
+        'channels': int(data.shape[1]),
+        'peak_dbfs': round(20 * float(np.log10(max(peak, 1e-6))), 1),
+        'content_bandwidth_hz': bw,
+        'silence': silence,
+        'stereo': stereo,
+        'loop': loop,
+        'cooked_pcm_bytes_now': now,
+        'cooked_pcm_bytes_after': after,
+        'recommendations': recs,
+        'apply': apply,
+        'note': 'Estimates assume UEFN cooks 16-bit PCM. Nothing was written. Apply with optimize_audio; when the studio setting auto_optimize is false, show these and wait.',
+        'uefn_note': _UEFN_NOTE,
     })
 
 
@@ -488,6 +772,13 @@ def main(argv):
     opt.add_argument('--sample-rate', type=int)
     opt.add_argument('--bit-depth', type=int)
     opt.add_argument('--keep-stereo', action='store_true')
+    opt.add_argument('--trim-silence', action='store_true')
+    opt.add_argument('--loop-seconds', type=float)
+    opt.add_argument('--loop-start', type=float)
+
+    ana = sub.add_parser('analyze')
+    ana.add_argument('--input', required=True)
+    ana.add_argument('--purpose', default='auto', choices=['auto', 'music', 'ambience', 'voice', 'sfx'])
 
     midi = sub.add_parser('midi')
     midi.add_argument('--input', required=True)
@@ -506,7 +797,12 @@ def main(argv):
                 sample_rate=args.sample_rate,
                 bit_depth=args.bit_depth,
                 mono=not args.keep_stereo,
+                trim_silence=args.trim_silence,
+                loop_seconds=args.loop_seconds,
+                loop_start=args.loop_start,
             )
+        elif args.command == 'analyze':
+            analyze(args.input, purpose=args.purpose)
         elif args.command == 'loudness':
             measure_loudness(args.input)
         else:

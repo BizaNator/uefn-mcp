@@ -26,16 +26,14 @@
   -InstallDir is passed. When invoked via irm | iex, the default install dir is
   %LOCALAPPDATA%\uefn-mcp.
 
-  BizaNator/uefn-mcp is a PRIVATE GitHub repo. This script is public on
-  https://uefnmcp.com/install.ps1, but the checkout still needs GitHub access.
-  Prefer `gh repo clone` for a first checkout. Updates prefer
-  `git fetch origin` + `git merge --ff-only origin/main`. Do NOT run
+  The public default repository does not require a GitHub login. The installer
+  can use Git for a first checkout or an existing authenticated GitHub CLI.
+  Updates prefer `git fetch origin` + `git merge --ff-only origin/main`. Do NOT run
   `gh repo sync .` or `gh repo sync <filesystem-path>` -- gh's destination
   is owner/repo, and BizaNator/uefn-mcp is not a fork (no parent to sync).
-  When git cannot fetch, retry with a `gh auth token` extra header, then
-  `gh repo sync --source owner/repo` from inside the checkout.
-  Otherwise fail with `gh auth login` instructions and do not leave a
-  partial install dir.
+  When git cannot fetch a GitHub remote, retry over HTTPS with a `gh auth token`
+  extra header. Fetch never syncs a branch. Refuse detached/non-target branches,
+  tracked changes, local commits, and failed merges without discarding work.
 
   Update an existing box without re-arming a project:
 
@@ -60,7 +58,7 @@
   GitHub owner/name for `gh repo clone`. Default: BizaNator/uefn-mcp
 
 .PARAMETER RepoUrl
-  Git remote used only when git credentials already work.
+  Git remote used for the direct Git clone.
   Default: https://github.com/BizaNator/uefn-mcp.git
 
 .PARAMETER Branch
@@ -70,14 +68,19 @@
   Written into the printed mcpServers env. Default: https://uefnmcp.com/mcp
 
 .PARAMETER EpicMcpUrl
-  Official Epic/Valkyrie HTTP MCP URL written as uefn-epic.
-  Default: http://127.0.0.1:8010/mcp (not port 8000). Forwarded to setup.ps1.
+  Loopback Epic HTTP MCP URL written as uefn-epic. Valkyrie is the internal
+  name for Epic's UEFN MCP toolsets (Toolset Registry). Setup default:
+  http://127.0.0.1:8010/mcp (Epic's documented default is http://127.0.0.1:8000/mcp).
+  Forwarded to setup.ps1.
 
 .PARAMETER SkipNpm
   Skip npm install.
 
 .PARAMETER SkipFetch
-  Do not git clone / pull. Use the resolved checkout as-is.
+  Use the resolved checkout as-is without checking GitHub.
+
+.PARAMETER UseGit
+  Use Git instead of the checksum-verified public release archive for a new checkout.
 
 .PARAMETER SkipSetup
   Do not run client\setup.ps1 even when -ProjectPath is set.
@@ -116,8 +119,8 @@
   provision_worker.cmd ONSTART tasks -- those stay /registerstartup on that script.
 
 .PARAMETER UpdateOnly
-  Fast-forward the checkout to origin/<Branch>, npm install only if the lockfile
-  changed, print old/new SHA, then exit. Does not arm a project and does not
+  Update the installed public release or fast-forward to origin/<Branch>, then run npm install only if the lockfile
+  changed, report the active version, then exit. Does not arm a project and does not
   write CONNECT.md / print the paste-to-agent one-liner unless -ProjectPath
   is also given.
 
@@ -135,7 +138,7 @@
   Which desktop agents to register. Default: claude and cursor, plus codex
   when codex is on PATH. Pass an explicit list to override, for example
   -Agents claude,cursor,codex. Codex registration runs
-  codex mcp add uefn-mcp --env HOSTED_MCP_URL=... --env UEFN_PROJECT_PATH=... -- node index.js
+  codex mcp add uefn-mcp --env UEFN_MCP_TOOLSETS=all --env HOSTED_MCP_URL=... --env UEFN_PROJECT_PATH=... -- node index.js
   and, if that command is missing or fails, merge-writes [mcp_servers.uefn-mcp]
   into ~/.codex/config.toml without removing other entries.
 
@@ -156,6 +159,7 @@ param(
   [string]$EpicMcpUrl = 'http://127.0.0.1:8010/mcp',
   [switch]$SkipNpm,
   [switch]$SkipFetch,
+  [switch]$UseGit,
   [switch]$SkipSetup,
   [string]$PipelineRoot,
   [switch]$SharedScripts,
@@ -269,7 +273,7 @@ function Write-FallbackMcpConfig {
       'After the island path is known, also set UEFN_CONTENT_ROOT to that folder''s Content (Epic-enforced authored / import root -- never the island root), UEFN_PROJECT_NAME to that folder''s basename, and UEFN_DIGEST_DIR to %LOCALAPPDATA%/UnrealEditorFortnite/Saved/VerseProject/<name>. Override UEFN_DIGEST_DIR only if the editor uses a custom LocalAppData. UEFN_PROJECT_ROOT defaults to Content/Verse -- a Biloxi/uefn-mcp Verse-source convention, not an Epic layout. Do not import assets into Verse.'
     ) -join "`n"
   }
-  $codexAdd = 'codex mcp add uefn-mcp --env HOSTED_MCP_URL=' + $HostedUrl
+  $codexAdd = 'codex mcp add uefn-mcp --env UEFN_MCP_TOOLSETS=all --env HOSTED_MCP_URL=' + $HostedUrl
   if ($Project) {
     $codexAdd += ' --env UEFN_PROJECT_PATH=' + (ConvertTo-JsonPath $Project)
   }
@@ -335,7 +339,7 @@ function Write-FallbackMcpConfig {
     '- UEFN_PROJECT_PATH = the island folder (contains .uefnproject). UEFN_CONTENT_ROOT = that folder''s Content -- the Epic-enforced authored / import root. Never treat the island root as the place to drop imported assets.',
     '- UEFN_PROJECT_ROOT defaults to Content/Verse (or Plugins/<Plugin>/Content/Verse). That subfolder is a Biloxi/uefn-mcp Verse-source convention, not an Epic requirement. Do not treat Verse as the project root. Do not import assets into the Verse folder -- props/UMG/uassets belong elsewhere under Content.',
     '- UEFN_PROJECT_NAME = that folder''s basename. UEFN_DIGEST_DIR = %LOCALAPPDATA%/UnrealEditorFortnite/Saved/VerseProject/<name> so BuiltIn + Assets digests pin to this island, not the first folder under Saved\VerseProject. Override UEFN_DIGEST_DIR if the editor uses a custom LocalAppData.',
-    ('- Epic HTTP URL defaults to ' + $epicUrl + ' (not port 8000 -- that port is a common squat). Setup merge-writes EditorPerProjectUserSettings.ini ServerPortNumber/ServerUrlPath to match. -ModelContextProtocolPort does not work.'),
+    ('- Setup configures Epic''s server to auto-start on ' + $epicUrl + ' (Epic''s documented default is http://127.0.0.1:8000/mcp). Setup merge-writes EditorPerProjectUserSettings.ini bAutoStartServer, ServerPortNumber, and ServerUrlPath to match. -ModelContextProtocolPort does not work. call_epic_mcp is loopback-only and runs as part of the authenticated LAN session (no unauthenticated path).'),
     '',
     'Do this, in order:',
     '1. Project path: if missing, STOP and ask once for the absolute path to the folder that contains the .uefnproject (UEFN, not Unreal .uproject). If a path is printed above, confirm it, then continue. Do not invent a path.',
@@ -344,6 +348,7 @@ function Write-FallbackMcpConfig {
     ('   ' + $setupCmd),
     '4. Call launch_editor to open that same project in UEFN so Python + relay arm on launch; do not wait for a human.',
     '5. Verify with the client_status tool, then a hosted search (search_hosted_kb). The first hosted call opens the browser for OAuth -- that is expected. Optional: npm run doctor -- -ProjectPath <project>.',
+    '6. Toolsets: core (incl. run_editor_python and call_epic_mcp) plus verse, scene, session and ui are listed by default (UEFN_MCP_TOOLSETS=verse,scene,session,ui), locally and over LAN. For other groups (audio, materials, fab, performance, epic-update, ...) call list_toolsets then enable_toolset(...) before the task, in every new session. Codex is registered with UEFN_MCP_TOOLSETS=all. Setup configures Epic''s server to auto-start on 127.0.0.1:8010/mcp (Epic''s documented default is http://127.0.0.1:8000/mcp). Valkyrie is the internal name for Epic''s UEFN MCP toolsets (Toolset Registry). Epic''s server (uefn-epic) is separate (Scene Graph entities, UMG widget trees, @editable wiring): use it as the second uefn-epic server locally, or through call_epic_mcp, which is loopback-only and runs as part of the authenticated LAN session (no unauthenticated path). Prefer uefn-mcp for Python, compile, place/select, playtest and computer use.',
     '',
     ('----- mcpServers JSON (' + $jsonHeading + ') -----'),
     $json,
@@ -415,7 +420,7 @@ function Register-CodexStdioServer {
   }
   $added = $false
   if (Get-Command codex -ErrorAction SilentlyContinue) {
-    $codexArgs = @('mcp', 'add', 'uefn-mcp', '--env', ('HOSTED_MCP_URL=' + $HostedUrl))
+    $codexArgs = @('mcp', 'add', 'uefn-mcp', '--env', 'UEFN_MCP_TOOLSETS=all', '--env', ('HOSTED_MCP_URL=' + $HostedUrl))
     if ($Project) {
       $codexArgs += @('--env', ('UEFN_PROJECT_PATH=' + (ConvertTo-JsonPath $Project)))
     }
@@ -497,6 +502,182 @@ function Test-ValidCheckout([string]$Dir) {
   return (Test-Path -LiteralPath (Join-Path $Dir 'index.js')) -and (Test-Path -LiteralPath (Join-Path $Dir 'package.json'))
 }
 
+function Assert-ReleasePath([string]$Root, [string]$RelativePath) {
+  $path = $Root
+  foreach ($part in @('') + $RelativePath.Split('/')) {
+    if ($part) { $path = Join-Path $path $part }
+    $item = Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+    if ($item -and ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+      throw "Release install cannot write through a link: $path"
+    }
+  }
+}
+
+function Expand-VerifiedRelease([string]$Archive, [string]$Destination, [string]$Tag) {
+  Add-Type -AssemblyName System.IO.Compression
+  Add-Type -AssemblyName System.IO.Compression.FileSystem
+  $zip = [IO.Compression.ZipFile]::OpenRead($Archive)
+  $paths = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+  try {
+    foreach ($entry in $zip.Entries) {
+      $name = $entry.FullName
+      $external = $entry.ExternalAttributes
+      if (($external -band 1024) -or (($external -shr 16) -band 61440) -eq 40960) {
+        throw "Release archive contains a link: $name"
+      }
+      $relative = $name.TrimEnd('/')
+      foreach ($part in $relative.Split('/')) {
+        if (!$part -or $part -match '[\x00-\x1f<>:"\\|?*]' -or $part -match '[. ~]$|~[0-9]' -or
+            $part -match '^(CON|PRN|AUX|NUL|COM[1-9\u00b9\u00b2\u00b3]|LPT[1-9\u00b9\u00b2\u00b3])($|\.)' -or
+            $part -match '^(\.git|\.env(\..*)?|\.dev\.vars|\.uefn-mcp-release(-lock)?|node_modules|hosted-mcp-oauth\.json|CONNECT\.md)$') {
+          throw "Invalid or protected release archive path: $name"
+        }
+      }
+      if ($relative -match '^(\.mcp\.json|\.cursor/|\.claude/|\.codex/)') {
+        throw "Protected local configuration path: $name"
+      }
+      if (!$paths.Add($relative)) { throw "Duplicate release archive path: $name" }
+      $target = Join-Path $Destination ($relative.Replace('/', [IO.Path]::DirectorySeparatorChar))
+      if ($name.EndsWith('/')) {
+        [IO.Directory]::CreateDirectory($target) | Out-Null
+        continue
+      }
+      [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($target)) | Out-Null
+      $inputStream = $entry.Open()
+      try {
+        $outputStream = [IO.File]::Open($target, [IO.FileMode]::CreateNew)
+        try { $inputStream.CopyTo($outputStream) } finally { $outputStream.Dispose() }
+      } finally { $inputStream.Dispose() }
+    }
+  } finally { $zip.Dispose() }
+
+  foreach ($required in @('VERSION', 'install.ps1', 'index.js', 'package.json', 'package-lock.json', 'client/setup.ps1')) {
+    if (!(Test-Path -LiteralPath (Join-Path $Destination $required) -PathType Leaf)) {
+      throw "Release archive is missing $required at its root"
+    }
+  }
+  if ((Get-Content -LiteralPath (Join-Path $Destination 'VERSION') -Raw).Trim() -cne $Tag) {
+    throw "Release archive VERSION does not match $Tag"
+  }
+  $manifest = Get-Content -LiteralPath (Join-Path $Destination 'package.json') -Raw | ConvertFrom-Json
+  if (("v" + $manifest.version) -cne $Tag) { throw "Release package.json version does not match $Tag" }
+}
+
+function Publish-ReleaseTree([string]$Staging, [string]$Destination, [string]$Backup) {
+  Assert-ReleasePath $Destination ''
+  [IO.Directory]::CreateDirectory($Destination) | Out-Null
+  $lockPath = Join-Path $Destination '.uefn-mcp-release-lock'
+  $lock = [IO.File]::Open($lockPath, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
+  $completed = [System.Collections.Generic.List[object]]::new()
+  try {
+    if (Test-Path -LiteralPath (Join-Path $Destination '.git')) {
+      throw 'Release archives cannot update a Git checkout'
+    }
+    $version = Join-Path $Destination 'VERSION'
+    if (Test-Path -LiteralPath $version -PathType Leaf) {
+      $installed = (Get-Content -LiteralPath $version -Raw).Trim()
+      $incoming = (Get-Content -LiteralPath (Join-Path $Staging 'VERSION') -Raw).Trim()
+      if ($installed -match '^v[0-9]+\.[0-9]+\.[0-9]+$' -and
+          [version]$installed.Substring(1) -ge [version]$incoming.Substring(1)) { return }
+    }
+    $files = @(Get-ChildItem -LiteralPath $Staging -Recurse -Force -File |
+      Where-Object { $_.FullName -ne (Join-Path $Staging 'VERSION') })
+    $files += Get-Item -LiteralPath (Join-Path $Staging 'VERSION')
+    foreach ($file in $files) {
+      $relative = $file.FullName.Substring($Staging.Length + 1).Replace('\', '/')
+      Assert-ReleasePath $Destination $relative
+      $target = Join-Path $Destination $relative
+      $existing = Get-Item -LiteralPath $target -Force -ErrorAction SilentlyContinue
+      if ($existing -and ($existing.PSIsContainer -or ($existing.Attributes -band [IO.FileAttributes]::ReadOnly))) {
+        throw "Release file would replace a directory or read-only file: $target"
+      }
+    }
+    foreach ($file in $files) {
+      $relative = $file.FullName.Substring($Staging.Length + 1)
+      $target = Join-Path $Destination $relative
+      $saved = $null
+      if (Test-Path -LiteralPath $target) {
+        $saved = Join-Path $Backup $relative
+        [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($saved)) | Out-Null
+        [IO.File]::Copy($target, $saved)
+      }
+      [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($target)) | Out-Null
+      $completed.Add(@{ Target = $target; Saved = $saved })
+      [IO.File]::Copy($file.FullName, $target, $true)
+    }
+  } catch {
+    $failure = $_
+    $rollbackFailures = foreach ($file in $completed) {
+      try {
+        if ($file.Saved) {
+          [IO.File]::Copy($file.Saved, $file.Target, $true)
+        } elseif (Test-Path -LiteralPath $file.Target) {
+          [IO.File]::Delete($file.Target)
+        }
+      } catch { $_ }
+    }
+    if ($rollbackFailures) {
+      New-Item -ItemType File -Path (Join-Path (Split-Path -Parent $Backup) 'recovery-required') | Out-Null
+      throw "Release update failed: $failure. Recovery files preserved in $Backup."
+    }
+    throw $failure
+  } finally {
+    $lock.Dispose()
+    Remove-Item -LiteralPath $lockPath -Force
+  }
+}
+
+function Install-PublicRelease([string]$Destination) {
+  $headers = @{ Accept = 'application/vnd.github+json'; 'User-Agent' = 'uefn-mcp-installer' }
+  try {
+    $release = Invoke-RestMethod -TimeoutSec 20 -Headers $headers -Uri 'https://api.github.com/repos/BizaNator/uefn-mcp/releases/latest'
+  } catch {
+    if ($_.Exception.Response -and [int]$_.Exception.Response.StatusCode -eq 404) { return $false }
+    throw
+  }
+  $tag = [string]$release.tag_name
+  if ($release.draft -or $release.prerelease -or $tag -cnotmatch '^v[0-9]+\.[0-9]+\.[0-9]+$') {
+    throw "Unexpected stable release tag: $tag"
+  }
+  $zipName = "uefn-mcp-client-$tag.zip"
+  foreach ($name in @($zipName, 'SHA256SUMS')) {
+    if (@($release.assets | Where-Object { $_.name -ceq $name }).Count -ne 1) {
+      throw "Release $tag must contain exactly one $name"
+    }
+  }
+  $versionPath = Join-Path $Destination 'VERSION'
+  if ((Test-ValidCheckout $Destination) -and (Test-Path -LiteralPath $versionPath -PathType Leaf) -and
+      (Get-Content -LiteralPath $versionPath -Raw).Trim() -ceq $tag) {
+    Info "release $tag is already installed"
+    return $true
+  }
+
+  $temp = Join-Path ([IO.Path]::GetTempPath()) ('uefn-mcp-release-' + [guid]::NewGuid().ToString('N'))
+  $staging = Join-Path $temp 'staging'
+  [IO.Directory]::CreateDirectory($staging) | Out-Null
+  try {
+    $assetBase = "https://github.com/BizaNator/uefn-mcp/releases/download/$tag"
+    $sums = Join-Path $temp 'SHA256SUMS'
+    Invoke-WebRequest -TimeoutSec 20 -UseBasicParsing -Uri "$assetBase/SHA256SUMS" -OutFile $sums
+    $pattern = '^([0-9a-fA-F]{64}) [ *]' + [regex]::Escape($zipName) + '$'
+    $matches = @(Get-Content -LiteralPath $sums | Select-String -Pattern $pattern)
+    if ($matches.Count -ne 1) { throw "SHA256SUMS must identify $zipName exactly once" }
+    $archive = Join-Path $temp $zipName
+    Invoke-WebRequest -TimeoutSec 120 -UseBasicParsing -Uri "$assetBase/$zipName" -OutFile $archive
+    if ((Get-FileHash -Algorithm SHA256 -LiteralPath $archive).Hash -ne $matches[0].Matches[0].Groups[1].Value) {
+      throw "SHA256 mismatch for $zipName"
+    }
+    Expand-VerifiedRelease $archive $staging $tag
+    Publish-ReleaseTree $staging $Destination (Join-Path $temp 'backup')
+    Ok "verified release install in $Destination"
+    return $true
+  } finally {
+    if (!(Test-Path -LiteralPath (Join-Path $temp 'recovery-required'))) {
+      Remove-Item -LiteralPath $temp -Recurse -Force
+    }
+  }
+}
+
 function Test-GhAuthenticated {
   if (-not (Get-Command gh -ErrorAction SilentlyContinue)) { return $false }
   $prev = $ErrorActionPreference
@@ -536,18 +717,15 @@ function Test-GitCanFetch {
   }
 }
 
-function Get-PrivateRepoAuthError {
+function Get-RepoAccessError {
   $slug = Get-RepoSlug
   return @(
-    "BizaNator/uefn-mcp is a private GitHub repo. https://uefnmcp.com/install.ps1 is public, but this box still needs GitHub access to clone $slug.",
+    "Could not clone $slug. Check Git and access to the configured repository:",
+    '  git ls-remote <repo-url>',
     '',
-    '  1. Install GitHub CLI (https://cli.github.com/) if needed:  winget install GitHub.cli',
-    '  2. Sign in:  gh auth login',
-    "     GitHub.com -> HTTPS -> login with a browser, using an account that can read $slug",
-    '  3. Re-run:  irm https://uefnmcp.com/install.ps1 | iex',
-    '',
-    'Or configure Git Credential Manager so this already works, then re-run:',
-    "  git ls-remote https://github.com/$slug.git"
+    'The public default repository does not require a GitHub login.',
+    'For a private mirror, configure Git credentials or run gh auth login with an account that has access.',
+    'Then rerun the installer.'
   ) -join "`n"
 }
 
@@ -596,7 +774,7 @@ function Move-CloneIntoPlace {
   }
 }
 
-function Invoke-ClonePrivateRepo {
+function Invoke-CloneRepo {
   param(
     [string]$DestDir,
     [string]$OAuthBackup
@@ -615,12 +793,12 @@ function Invoke-ClonePrivateRepo {
         if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }
       }
     } else {
-      Info 'gh not installed or not logged in (gh auth status) -- will try git if credentials already work'
+      Info 'no authenticated GitHub CLI session -- trying Git'
     }
 
     if (-not $cloned) {
       if (Test-GitCanFetch -Url $RepoUrl) {
-        Info "git clone $RepoUrl (credentials already work)"
+        Info "git clone $RepoUrl"
         $code = Invoke-Git @('clone', '--branch', $Branch, '--single-branch', $RepoUrl, $tmp)
         if ($code -eq 0 -and (Test-ValidCheckout $tmp)) {
           $cloned = $true
@@ -628,14 +806,14 @@ function Invoke-ClonePrivateRepo {
           Warn "git clone exited $code"
         }
       } else {
-        Info 'git cannot reach the private repo (no stored credentials)'
+        Info 'git cannot reach the configured repository'
       }
     }
 
     if (-not $cloned) {
       if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }
       Remove-PartialCheckout -Dir $DestDir -OAuthBackup $OAuthBackup
-      throw (Get-PrivateRepoAuthError)
+      throw (Get-RepoAccessError)
     }
 
     Move-CloneIntoPlace -TempDir $tmp -DestDir $DestDir -OAuthBackup $OAuthBackup
@@ -650,6 +828,7 @@ function Invoke-ClonePrivateRepo {
 }
 
 function Get-HeadSha([string]$Dir) {
+  if (!(Test-Path -LiteralPath (Join-Path $Dir '.git'))) { return $null }
   $prev = $ErrorActionPreference
   $ErrorActionPreference = 'Continue'
   try {
@@ -667,47 +846,65 @@ function Get-LockHash([string]$Dir) {
   return (Get-FileHash -LiteralPath $lock -Algorithm SHA256).Hash
 }
 
+# VISL-491: capture stdout separately so native output cannot become an exit-code array.
+function Invoke-UpdateGit {
+  param([string[]]$GitArgs, [string]$Secret)
+  $prev = $ErrorActionPreference
+  $prevPrompt = $env:GIT_TERMINAL_PROMPT
+  $ErrorActionPreference = 'Continue'
+  $env:GIT_TERMINAL_PROMPT = '0'
+  try {
+    $lines = @(& git @GitArgs 2>&1)
+    $code = $LASTEXITCODE
+  } finally {
+    $ErrorActionPreference = $prev
+    if ($null -eq $prevPrompt) {
+      Remove-Item Env:GIT_TERMINAL_PROMPT -ErrorAction SilentlyContinue
+    } else {
+      $env:GIT_TERMINAL_PROMPT = $prevPrompt
+    }
+  }
+  $output = ($lines | ForEach-Object { $_.ToString() }) -join "`n"
+  if ($Secret) { $output = $output.Replace($Secret, '[redacted]') }
+  return @{ Ok = ($code -eq 0); ExitCode = $code; Output = $output.Trim() }
+}
+
 function Invoke-GitFetchOrigin {
   param([string]$Dir)
-  $slug = Get-RepoSlug
+  $refspec = "refs/heads/${Branch}:refs/remotes/origin/${Branch}"
   Info "git fetch origin $Branch"
-  $code = Invoke-Git @('-C', $Dir, 'fetch', 'origin', $Branch)
-  if ($code -eq 0) { return $true }
+  $fetched = Invoke-UpdateGit -GitArgs @('-C', $Dir, 'fetch', 'origin', $refspec)
+  if ($fetched.Ok) { return $true }
 
-  if (Test-GhAuthenticated) {
-    Info 'git fetch failed -- retrying with gh auth token (not gh repo sync . / path)'
+  $remote = Invoke-UpdateGit -GitArgs @('-C', $Dir, 'remote', 'get-url', 'origin')
+  $githubSlug = $null
+  if ($remote.Ok -and $remote.Output -match '^(?:https://github\.com/|ssh://git@github\.com/|git@github\.com:)([^/]+/[^/]+?)(?:\.git)?/?$') {
+    $githubSlug = $Matches[1]
+  }
+  if ($githubSlug -and (Test-GhAuthenticated)) {
+    Info 'git fetch failed -- retrying over HTTPS with gh credentials'
     $prev = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
     $token = $null
     try { $token = (& gh auth token 2>$null) } finally { $ErrorActionPreference = $prev }
     $token = if ($token) { ([string]$token).Trim() } else { $null }
     if ($token) {
-      $prevPrompt = $env:GIT_TERMINAL_PROMPT
-      $env:GIT_TERMINAL_PROMPT = '0'
+      # Keep credentials out of argv and restore every process env value.
+      $keys = @('GIT_CONFIG_COUNT', 'GIT_CONFIG_KEY_0', 'GIT_CONFIG_VALUE_0')
+      $saved = @{}
+      foreach ($key in $keys) { $saved[$key] = [Environment]::GetEnvironmentVariable($key, 'Process') }
       try {
-        $code = Invoke-Git @('-C', $Dir, '-c', ("http.extraHeader=AUTHORIZATION: bearer " + $token), 'fetch', 'origin', $Branch)
+        $env:GIT_CONFIG_COUNT = '1'
+        $env:GIT_CONFIG_KEY_0 = 'http.extraHeader'
+        $env:GIT_CONFIG_VALUE_0 = 'AUTHORIZATION: bearer ' + $token
+        $fetched = Invoke-UpdateGit -GitArgs @('-C', $Dir, 'fetch', "https://github.com/$githubSlug.git", $refspec) -Secret $token
       } finally {
-        if ($null -eq $prevPrompt) {
-          Remove-Item Env:GIT_TERMINAL_PROMPT -ErrorAction SilentlyContinue
-        } else {
-          $env:GIT_TERMINAL_PROMPT = $prevPrompt
-        }
+        foreach ($key in $keys) { [Environment]::SetEnvironmentVariable($key, $saved[$key], 'Process') }
       }
-      if ($code -eq 0) { return $true }
+      if ($fetched.Ok) { return $true }
     }
-    Info ("gh repo sync --source {0} --branch {1} (cwd={2}; never pass . or a filesystem path -- destination must be owner/repo)" -f $slug, $Branch, $Dir)
-    Push-Location $Dir
-    try {
-      $code = Invoke-Gh @('repo', 'sync', '--source', $slug, '--branch', $Branch)
-    } finally {
-      Pop-Location
-    }
-    if ($code -eq 0) { return $true }
-    Warn "gh repo sync --source returned $code"
   }
-
-  Info "neither git nor gh could fetch $slug"
-  return $false
+  throw ("git fetch origin/$Branch failed (exit {0}); checkout was not updated. {1}" -f $fetched.ExitCode, $fetched.Output)
 }
 
 function Invoke-UpdatePrivateRepo {
@@ -715,21 +912,32 @@ function Invoke-UpdatePrivateRepo {
   $oldSha = Get-HeadSha $Dir
   $oldLock = Get-LockHash $Dir
   $script:UpdatedFromSha = $oldSha
-  if (-not (Invoke-GitFetchOrigin -Dir $Dir)) {
-    return $false
+  $current = Invoke-UpdateGit -GitArgs @('-C', $Dir, 'symbolic-ref', '--short', '-q', 'HEAD')
+  if (-not $current.Ok) { throw 'Checkout is detached or HEAD is unavailable; leaving HEAD and files unchanged.' }
+  if ($current.Output -ne $Branch) {
+    throw "Checkout is on $($current.Output); update requires $Branch. Leaving HEAD and files unchanged."
+  }
+  $dirty = Invoke-UpdateGit -GitArgs @('-C', $Dir, 'status', '--porcelain=v1', '--untracked-files=no')
+  if (-not $dirty.Ok) { throw "Could not inspect tracked changes; checkout was not updated. $($dirty.Output)" }
+  if ($dirty.Output) { throw 'Working tree has tracked changes; leaving HEAD and files unchanged.' }
+  Invoke-GitFetchOrigin -Dir $Dir | Out-Null
+  $counts = Invoke-UpdateGit -GitArgs @('-C', $Dir, 'rev-list', '--left-right', '--count', "HEAD...origin/$Branch")
+  if (-not $counts.Ok -or $counts.Output -notmatch '^\s*(\d+)\s+(\d+)\s*$') {
+    throw "Could not compare HEAD to origin/$Branch; checkout was not updated. $($counts.Output)"
+  }
+  if ([int]$Matches[1] -gt 0) {
+    throw "Checkout has $($Matches[1]) local commit(s) and is $($Matches[2]) behind origin/$Branch; refusing a non-ff update. HEAD and files unchanged."
   }
   Info "git merge --ff-only origin/$Branch"
-  $code = Invoke-Git @('-C', $Dir, 'merge', '--ff-only', "origin/$Branch")
+  $merged = Invoke-UpdateGit -GitArgs @('-C', $Dir, 'merge', '--ff-only', "origin/$Branch")
+  if (-not $merged.Ok) {
+    throw ("git merge --ff-only origin/$Branch failed (exit {0}); checkout was not updated. {1}" -f $merged.ExitCode, $merged.Output)
+  }
   $newSha = Get-HeadSha $Dir
   $script:UpdatedToSha = $newSha
-  if ($code -eq 0) {
-    Ok ("updated {0} {1} -> {2} ({3})" -f $Dir, $oldSha, $newSha, $Branch)
-    $newLock = Get-LockHash $Dir
-    $script:LockfileChanged = ($oldLock -and $newLock -and ($oldLock -ne $newLock))
-    return $true
-  }
-  Warn "git merge --ff-only returned $code -- leaving the checkout as-is (local commits/changes)"
-  Info 'Do not run  gh repo sync .  -- that destination is invalid (needs owner/repo). Prefer git fetch + ff-only.'
+  Ok ("updated {0} {1} -> {2} ({3})" -f $Dir, $oldSha, $newSha, $Branch)
+  $newLock = Get-LockHash $Dir
+  $script:LockfileChanged = ($oldLock -and $newLock -and ($oldLock -ne $newLock))
   return $true
 }
 
@@ -776,7 +984,7 @@ if ($UpdateOnly) {
   Write-Host '=== uefn-mcp workstation bootstrap ===' -ForegroundColor Magenta
 }
 Info ("install dir : {0}" -f $RepoRoot)
-Info ("repo        : {0} (private GitHub)" -f $script:RepoSlug)
+Info ("repo        : {0}" -f $script:RepoSlug)
 Info ("branch      : {0}" -f $Branch)
 Info ("hosted url  : {0}" -f $HostedMcpUrl)
 Info ("epic url    : {0}" -f $EpicMcpUrl)
@@ -799,23 +1007,38 @@ if (-not (Test-Node18)) {
 }
 Ok ("node {0}" -f (& node -p "process.versions.node"))
 
-$needFetch = -not $SkipFetch
-if ($needFetch) {
+$publicRelease = $false
+$gitDir = Join-Path $RepoRoot '.git'
+$releaseVersion = Join-Path $RepoRoot 'VERSION'
+$releaseCandidate = -not $SkipFetch -and -not $UseGit -and
+  $script:RepoSlug -eq 'BizaNator/uefn-mcp' -and $RepoUrl -eq 'https://github.com/BizaNator/uefn-mcp.git' -and
+  $Branch -eq 'main' -and -not (Test-Path -LiteralPath $gitDir) -and
+  ((Test-Path -LiteralPath $releaseVersion -PathType Leaf) -or -not (Test-ValidCheckout $RepoRoot))
+if ($releaseCandidate) {
+  $unexpected = @()
+  if ((Test-Path -LiteralPath $RepoRoot) -and -not (Test-ValidCheckout $RepoRoot)) {
+    $unexpected = @(Get-ChildItem -LiteralPath $RepoRoot -Force | Where-Object { $_.Name -ne 'hosted-mcp-oauth.json' })
+  }
+  if ($unexpected.Count) { throw "Install directory is not empty and is not a uefn-mcp checkout: $RepoRoot" }
+  if ($PSCmdlet.ShouldProcess($RepoRoot, 'install or update from the verified public client release')) {
+    $previousLock = Get-LockHash $RepoRoot
+    $publicRelease = Install-PublicRelease $RepoRoot
+    if ($publicRelease) { $script:LockfileChanged = $previousLock -ne (Get-LockHash $RepoRoot) }
+  }
+}
+$needsGit = (Test-Path -LiteralPath $gitDir) -or -not (Test-ValidCheckout $RepoRoot)
+if (-not $SkipFetch -and -not $publicRelease -and -not $WhatIfPreference -and $needsGit) {
   $ghOk = Test-GhAuthenticated
   $gitOk = [bool](Get-Command git -ErrorAction SilentlyContinue)
   if ($ghOk) {
     Ok 'gh authenticated (clone via gh; updates prefer git fetch + ff-only)'
-  } elseif (Get-Command gh -ErrorAction SilentlyContinue) {
-    Warn 'gh is installed but not logged in (gh auth status failed)'
-  } else {
-    Info 'gh not on PATH -- install GitHub CLI for the smoothest private-repo clone'
   }
   if ($gitOk) { Ok 'git on PATH' }
   if (-not $ghOk -and -not $gitOk) {
-    Fail 'Need GitHub CLI (gh auth login) or Git with credentials for the private repo.'
-    throw (Get-PrivateRepoAuthError)
+    Fail 'Install Git for Windows or use an authenticated GitHub CLI.'
+    throw (Get-RepoAccessError)
   }
-} else {
+} elseif ($SkipFetch) {
   Info 'fetch skipped -- GitHub access not required for this run'
 }
 
@@ -826,18 +1049,13 @@ Step 'Fetch or update the uefn-mcp checkout'
 
 if ($SkipFetch) {
   Info 'skipped (-SkipFetch)'
+} elseif ($publicRelease) {
+  Info 'using verified public release'
 } elseif (-not $bootstrapping) {
   $gitDir = Join-Path $RepoRoot '.git'
   if (Test-Path -LiteralPath $gitDir) {
     if ($PSCmdlet.ShouldProcess($RepoRoot, "update $RepoRoot ($script:RepoSlug)")) {
-      if (-not (Invoke-UpdatePrivateRepo -Dir $RepoRoot)) {
-        if (Test-ValidCheckout $RepoRoot) {
-          Warn 'could not reach the private repo to update -- using the files already here'
-          Warn 'run  gh auth login  then re-run this installer to update'
-        } else {
-          throw (Get-PrivateRepoAuthError)
-        }
-      }
+      Invoke-UpdatePrivateRepo -Dir $RepoRoot | Out-Null
     } else {
       Info "(WhatIf) would git fetch origin + merge --ff-only in $RepoRoot"
     }
@@ -848,15 +1066,7 @@ if ($SkipFetch) {
   $gitDir = Join-Path $RepoRoot '.git'
   if (Test-Path -LiteralPath $gitDir) {
     if ($PSCmdlet.ShouldProcess($RepoRoot, "update $RepoRoot ($script:RepoSlug)")) {
-      if (-not (Invoke-UpdatePrivateRepo -Dir $RepoRoot)) {
-        if (Test-ValidCheckout $RepoRoot) {
-          Warn 'could not reach the private repo to update -- using the files already here'
-          Warn 'run  gh auth login  then re-run this installer to update'
-        } else {
-          Remove-PartialCheckout -Dir $RepoRoot
-          throw (Get-PrivateRepoAuthError)
-        }
-      }
+      Invoke-UpdatePrivateRepo -Dir $RepoRoot | Out-Null
     } else {
       Info "(WhatIf) would git fetch origin + merge --ff-only in $RepoRoot"
     }
@@ -897,9 +1107,9 @@ if ($SkipFetch) {
           Remove-Item -LiteralPath $RepoRoot -Force
         }
       }
-      Invoke-ClonePrivateRepo -DestDir $RepoRoot -OAuthBackup $oauthBackup
+      Invoke-CloneRepo -DestDir $RepoRoot -OAuthBackup $oauthBackup
     } else {
-      Info "(WhatIf) would gh repo clone $script:RepoSlug into $RepoRoot (git only if credentials already work)"
+      Info "(WhatIf) would clone $script:RepoSlug into $RepoRoot"
     }
   }
 }
@@ -983,13 +1193,19 @@ $toSha = $script:UpdatedToSha
 if (-not $toSha) { $toSha = Get-HeadSha $RepoRoot }
 if (-not $fromSha) { $fromSha = $toSha }
 Write-Host ''
-Write-Host ("HEAD: {0} -> {1}" -f $fromSha, $toSha) -ForegroundColor Green
-Info 'Do not use: gh repo sync .   (needs owner/repo; this repo is not a fork)'
-Info 'Prefer:     git fetch origin && git merge --ff-only origin/main'
-Info 'Or:         npm run update   /   install.ps1 -UpdateOnly'
+if (Test-Path -LiteralPath $gitDir) {
+  Write-Host ("HEAD: {0} -> {1}" -f $fromSha, $toSha) -ForegroundColor Green
+  Info 'Do not use: gh repo sync .   (needs owner/repo; this repo is not a fork)'
+  Info 'Prefer:     git fetch origin && git merge --ff-only origin/main'
+  Info 'Or:         npm run update   /   install.ps1 -UpdateOnly'
+} elseif (Test-Path -LiteralPath $releaseVersion -PathType Leaf) {
+  Write-Host ('Release: ' + (Get-Content -LiteralPath $releaseVersion -Raw).Trim()) -ForegroundColor Green
+  Info 'To update:  install.ps1 -UpdateOnly'
+}
 
 if ($UpdateOnly -and -not $ProjectPath) {
   Write-Host 'UpdateOnly: skipped mcpServers printer and project arming.' -ForegroundColor Gray
+  Write-Host "Restart your MCP client. Not connecting? Have your agent load get_skill('uefn-mcp-connectivity') first." -ForegroundColor Gray
   Write-Host 'Done.' -ForegroundColor Green
   return
 }
@@ -1039,5 +1255,6 @@ Write-Host ''
 Write-Host 'ONE stdio server (uefn-mcp) plus Epic HTTP (uefn-epic). Do not add a second mcpServers remote entry for uefnmcp.com.' -ForegroundColor Gray
 Write-Host 'Sign in once: the first hosted call opens the system browser (Discord/OpenAuth).' -ForegroundColor Gray
 Write-Host 'HOSTED_MCP_KEY is a CI/override only -- do not paste it for normal setup.' -ForegroundColor Gray
+Write-Host "Not connecting? Have your agent load get_skill('uefn-mcp-connectivity') first (install, Claude/Codex, LAN/Tailscale, Epic MCP, panels)." -ForegroundColor Gray
 Write-Host "Default checkout: $(Get-DefaultInstallDir)" -ForegroundColor Gray
 Write-Host 'Done.' -ForegroundColor Green

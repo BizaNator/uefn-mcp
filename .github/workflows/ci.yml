@@ -25,3 +25,22 @@ jobs:
         #  - "audio convert tools": needs the Windows/Python audio stack (soundfile, soxr, ffmpeg).
         #  - "projectRootFrom": asserts Windows drive-letter path handling.
         run: node --test --test-skip-pattern="audio convert tools|projectRootFrom" test/*.test.js
+      - name: Planner Python tests
+        # vcol planner tests (test/*_test.py) land with the planner PRs; skip cleanly until a file exists.
+        run: |
+          python3 -m pip install pillow
+          for t in test/*_test.py; do
+            [ -e "$t" ] || continue
+            python3 "$t"
+          done
+
+  release-installer:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Exercise release installer with local download fixtures
+        shell: powershell
+        run: .\test\release-installer.test.ps1

@@ -16,6 +16,7 @@ import {
   parseAutoUpdateFlag,
   isSafeToFastForward,
   inspectCheckout,
+  fetchOrigin,
   applyUpdate,
   shouldFetch,
   defaultUpdateStatePath,
@@ -69,7 +70,7 @@ function seedCheckout(dir, msg = 'init') {
   git(['commit', '-m', msg], dir);
 }
 
-function makeBehindPair() {
+function makeBehindPair({ remoteAhead = true } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'uefn-upd-'));
   const origin = join(root, 'origin.git');
   const local = join(root, 'local');
@@ -82,11 +83,70 @@ function makeBehindPair() {
   git(['clone', origin, local]);
   git(['config', 'user.email', 'visl444@example.com'], local);
   git(['config', 'user.name', 'VISL-444'], local);
-  write(seed, 'later.txt', 'ahead\n');
-  git(['add', 'later.txt'], seed);
-  git(['commit', '-m', 'ahead on origin'], seed);
-  git(['push', 'origin', 'main'], seed);
+  if (remoteAhead) {
+    write(seed, 'later.txt', 'ahead\n');
+    git(['add', 'later.txt'], seed);
+    git(['commit', '-m', 'ahead on origin'], seed);
+    git(['push', 'origin', 'main'], seed);
+  }
   return { root, origin, local, seed };
+}
+
+function withPair(t, options, check) {
+  if (!haveGit()) { t.skip('git not on PATH'); return; }
+  const pair = makeBehindPair(options);
+  try {
+    write(pair.local, 'local-note.txt', 'keep this untracked note\n');
+    check(pair);
+  } finally {
+    rmSync(pair.root, { recursive: true, force: true });
+  }
+}
+
+function checkoutSnapshot(dir) {
+  const paths = git(['ls-files', '--cached', '--others', '--exclude-standard', '-z'], dir)
+    .split('\0').filter(Boolean).sort();
+  return {
+    head: git(['rev-parse', 'HEAD'], dir),
+    branch: git(['rev-parse', '--abbrev-ref', 'HEAD'], dir),
+    status: git(['status', '--porcelain=v1'], dir),
+    staged: git(['diff', '--cached', '--binary'], dir),
+    config: readFileSync(join(dir, '.git', 'config'), 'utf8'),
+    files: Object.fromEntries(paths.map((path) => [path, readFileSync(join(dir, path)).toString('hex')])),
+  };
+}
+
+function recordingGitRunner(calls, intercept) {
+  return (bin, args, opts = {}) => {
+    calls.push({ bin, args: [...args] });
+    assert.equal(bin, 'git', 'refused updates must never run npm or gh');
+    const override = intercept?.(args);
+    if (override) return override;
+    const r = spawnSync(bin, args, {
+      cwd: opts.cwd,
+      encoding: 'utf8',
+      env: { ...process.env, GIT_TERMINAL_PROMPT: '0', ...(opts.env || {}) },
+      timeout: 10_000,
+    });
+    return {
+      ok: r.status === 0,
+      status: r.status ?? 1,
+      stdout: (r.stdout || '').trim(),
+      stderr: (r.stderr || r.error?.message || '').trim(),
+    };
+  };
+}
+
+function assertRefusedAndPreserved(result, before, dir) {
+  assert.equal(result.ok, false);
+  assert.equal(result.applied, false);
+  assert.equal(result.npmInstalled, false);
+  assert.equal(result.restartHint, null);
+  assert.equal(result.oldShaFull, before.head);
+  assert.equal(result.newShaFull, before.head);
+  assert.ok(result.error, 'a refusal must explain why the update failed');
+  assert.doesNotMatch(result.error, /gh auth login/i);
+  assert.deepEqual(checkoutSnapshot(dir), before, 'HEAD, branch, index, config and all working files must survive');
 }
 
 describe('VISL-444 client update helpers', () => {
@@ -137,7 +197,7 @@ describe('VISL-444 client update helpers', () => {
     assert.match(win, /uefn-mcp-state/);
     assert.doesNotMatch(win.replace(/\\/g, '/'), /\/uefn-mcp\/update-check\.json$/);
     const nix = defaultUpdateStatePath({ XDG_STATE_HOME: '/tmp/state' }, 'linux');
-    assert.equal(nix, '/tmp/state/uefn-mcp/update-check.json');
+    assert.equal(nix.replace(/\\/g, '/'), '/tmp/state/uefn-mcp/update-check.json');
   });
 
   it('parseUpdateArgs reads dry-run / json / no-fetch', () => {
@@ -189,7 +249,7 @@ describe('VISL-444 client update helpers', () => {
     assert.equal(stale.howToUpdate.preferred, SITE_UPDATE_ONLY);
     assert.equal(stale.howToUpdate.site, SITE_UPDATE_ONLY);
     assert.ok(stale.agentAction.includes(SITE_UPDATE_ONLY));
-    assert.match(stale.agentAction, /Tell the user/);
+    assert.match(stale.agentAction, /Recovery command/);
 
     const current = toPublicStatus({
       git: true,
@@ -215,6 +275,281 @@ describe('VISL-444 client update helpers', () => {
     assert.equal(pulled.howToUpdate, null);
     assert.equal(pulled.agentAction, null);
     assert.match(pulled.restartHint, /Restart/);
+  });
+});
+
+describe('VISL-491 refuses unsafe and unverified no-op updates', () => {
+  const current = {
+    git: true,
+    branch: 'main',
+    wantedBranch: 'main',
+    detached: false,
+    dirtyTracked: false,
+    ahead: 0,
+    behind: 0,
+    head: 'aaaaaaaaaaaa',
+    headFull: 'a'.repeat(40),
+    origin: 'aaaaaaaaaaaa',
+    originFull: 'a'.repeat(40),
+    fetchError: null,
+    note: null,
+  };
+  const cases = [
+    ['dirty tracked files', { dirtyTracked: true }, /tracked changes/],
+    ['feature branch', { branch: 'feature/deleted' }, /requires main/],
+    ['detached HEAD', { branch: 'HEAD', detached: true }, /detached/],
+    ['local commits', { ahead: 1 }, /local commits/],
+    ['unknown ahead count', { ahead: null }, /Could not compare/],
+    ['unknown behind count', { behind: null }, /Could not compare/],
+    ['unknown HEAD', { head: null, headFull: null }, /Could not compare/],
+    ['unknown remote ref', { origin: null, originFull: null }, /Could not compare/],
+    ['failed fetch with cached refs', { fetchError: 'fetch transport failed' }, /fetch transport failed/],
+  ];
+  for (const [name, change, error] of cases) {
+    it(`does not report success for ${name} when behind is zero`, () => {
+      const result = applyUpdate(ROOT, {
+        inspect: { ...current, ...change },
+        run: () => assert.fail('no-op refusal must not invoke external commands'),
+      });
+      assert.equal(result.ok, false);
+      assert.equal(result.applied, false);
+      assert.equal(result.npmInstalled, false);
+      assert.equal(result.restartHint, null);
+      assert.match(result.error, error);
+      assert.equal(result.newShaFull, result.oldShaFull);
+    });
+  }
+
+  it('stops before fetch when tracked-change inspection fails', () => {
+    const calls = [];
+    const run = (bin, args) => {
+      calls.push({ bin, args: [...args] });
+      assert.equal(bin, 'git');
+      if (args.join(' ') === 'rev-parse HEAD') {
+        return { ok: true, status: 0, stdout: current.headFull, stderr: '' };
+      }
+      if (args.join(' ') === 'rev-parse --abbrev-ref HEAD') {
+        return { ok: true, status: 0, stdout: 'main', stderr: '' };
+      }
+      if (args[0] === 'status') {
+        return { ok: false, status: 128, stdout: '', stderr: 'cannot inspect working tree' };
+      }
+      assert.fail(`inspection failure must stop external commands: ${bin} ${args.join(' ')}`);
+    };
+    const info = inspectCheckout(ROOT, { fetch: true, run });
+    assert.equal(info.ok, false);
+    assert.equal(info.fetched, false);
+    assert.equal(info.safeToFastForward, false);
+    assert.match(info.note, /Could not inspect/);
+    const result = applyUpdate(ROOT, { inspect: info, run });
+    assert.equal(result.ok, false);
+    assert.equal(result.applied, false);
+    assert.equal(result.npmInstalled, false);
+    assert.match(result.error, /Could not inspect/);
+    assert.deepEqual(calls.map(({ args }) => args), [
+      ['rev-parse', 'HEAD'],
+      ['rev-parse', '--abbrev-ref', 'HEAD'],
+      ['status', '--porcelain=v1', '--untracked-files=no'],
+    ]);
+  });
+
+  it('reports a clean current main as a successful no-op', () => {
+    const result = applyUpdate(ROOT, {
+      inspect: current,
+      run: () => assert.fail('current main must not merge or install dependencies'),
+    });
+    assert.equal(result.ok, true);
+    assert.equal(result.applied, false);
+    assert.equal(result.error, null);
+    assert.equal(result.restartHint, null);
+    assert.equal(result.newShaFull, current.headFull);
+  });
+});
+
+describe('VISL-491 fetch fallback only fetches the actual origin target', () => {
+  const refspec = 'refs/heads/main:refs/remotes/origin/main';
+  const token = 'VISL491_FAKE_TOKEN_NEVER_IN_ARGV';
+  const ok = (stdout = '') => ({ ok: true, status: 0, stdout, stderr: '' });
+  const failed = (stderr) => ({ ok: false, status: 128, stdout: '', stderr });
+
+  it('uses an explicit tracking refspec without consulting gh when Git succeeds', () => {
+    const calls = [];
+    const result = fetchOrigin('/unused-checkout', {
+      run: (bin, args) => { calls.push({ bin, args }); return ok(); },
+    });
+    assert.deepEqual(result, { ok: true, method: 'git' });
+    assert.deepEqual(calls, [{ bin: 'git', args: ['fetch', 'origin', refspec] }]);
+  });
+
+  for (const origin of [
+    'git@github.com:ActualOwner/actual-client.git',
+    'ssh://git@github.com/ActualOwner/actual-client.git',
+    'https://github.com/ActualOwner/actual-client.git',
+  ]) {
+    it(`authenticates ${origin} using an environment header and the actual slug`, () => {
+      const calls = [];
+      const result = fetchOrigin('/unused-checkout', {
+        slug: 'WrongOwner/wrong-repo',
+        run: (bin, args, opts = {}) => {
+          calls.push({ bin, args: [...args], env: opts.env });
+          if (bin === 'git' && args[0] === 'fetch' && args[1] === 'origin') return failed('transport failed');
+          if (bin === 'git' && args[0] === 'remote') return ok(origin);
+          if (bin === 'gh' && args.join(' ') === 'auth token') return ok(`${token}\nignored second line`);
+          if (bin === 'git' && args[0] === 'fetch' && args[1] === 'https://github.com/ActualOwner/actual-client.git') return ok();
+          assert.fail(`unexpected fallback command: ${bin} ${args.join(' ')}`);
+        },
+      });
+      assert.deepEqual(result, { ok: true, method: 'git+gh-token' });
+      assert.deepEqual(calls.map(({ bin, args }) => ({ bin, args })), [
+        { bin: 'git', args: ['fetch', 'origin', refspec] },
+        { bin: 'git', args: ['remote', 'get-url', 'origin'] },
+        { bin: 'gh', args: ['auth', 'token'] },
+        { bin: 'git', args: ['fetch', 'https://github.com/ActualOwner/actual-client.git', refspec] },
+      ]);
+      assert.deepEqual(calls.at(-1).env, {
+        GIT_CONFIG_COUNT: '1',
+        GIT_CONFIG_KEY_0: 'http.extraHeader',
+        GIT_CONFIG_VALUE_0: `AUTHORIZATION: bearer ${token}`,
+      });
+      assert.ok(calls.every(({ args }) => !args.some((arg) => arg.includes(token) || /extraHeader/.test(arg))));
+      assert.ok(calls.every(({ args }) => args[0] !== 'repo'), 'must never call gh repo sync');
+      assert.ok(!JSON.stringify(result).includes(token), 'token must not escape in public results');
+    });
+  }
+
+  it('fails after the authenticated fetch fails and redacts every token occurrence', () => {
+    const calls = [];
+    const result = fetchOrigin('/unused-checkout', {
+      run: (bin, args, opts = {}) => {
+        calls.push({ bin, args: [...args], env: opts.env });
+        if (bin === 'git' && args[0] === 'remote') return ok('git@github.com:ActualOwner/actual-client.git');
+        if (bin === 'gh' && args.join(' ') === 'auth token') return ok(token);
+        if (bin === 'git' && args[0] === 'fetch') {
+          return failed(args[1] === 'origin' ? 'transport failed' : `denied ${token}; retry denied ${token}`);
+        }
+        assert.fail(`unexpected fallback command: ${bin} ${args.join(' ')}`);
+      },
+    });
+    assert.equal(result.ok, false);
+    assert.equal(result.method, null);
+    assert.equal(result.error, 'denied [redacted]; retry denied [redacted]');
+    assert.ok(!JSON.stringify(result).includes(token));
+    assert.ok(calls.every(({ args }) => !args.some((arg) => arg.includes(token))));
+    assert.ok(calls.every(({ args }) => args[0] !== 'repo'));
+    assert.equal(calls.filter(({ args }) => args[0] === 'fetch').length, 2);
+  });
+
+  it('does not send a GitHub token to a non-GitHub origin', () => {
+    const calls = [];
+    const result = fetchOrigin('/unused-checkout', {
+      ghToken: token,
+      run: (bin, args) => {
+        calls.push({ bin, args });
+        if (bin === 'git' && args[0] === 'fetch') return failed('local remote unavailable');
+        if (bin === 'git' && args[0] === 'remote') return ok('/tmp/local-origin.git');
+        assert.fail(`must not authenticate a non-GitHub origin: ${bin} ${args.join(' ')}`);
+      },
+    });
+    assert.equal(result.ok, false);
+    assert.equal(result.error, 'local remote unavailable');
+    assert.equal(calls.length, 2);
+    assert.ok(calls.every(({ bin }) => bin === 'git'));
+  });
+});
+
+describe('VISL-491 refused updates preserve real checkouts', { concurrency: 1 }, () => {
+  for (const remoteAhead of [false, true]) {
+    it(`preserves a feature branch with a deleted upstream (behind=${Number(remoteAhead)})`, (t) => {
+      withPair(t, { remoteAhead }, (pair) => {
+        const feature = 'feature/deleted-upstream';
+        git(['checkout', '-b', feature], pair.local);
+        git(['push', '-u', 'origin', feature], pair.local);
+        git(['push', 'origin', '--delete', feature], pair.local);
+        assert.equal(git(['branch', '--list', feature], pair.origin), '');
+        assert.equal(git(['config', '--get', `branch.${feature}.merge`], pair.local), `refs/heads/${feature}`);
+        const before = checkoutSnapshot(pair.local);
+        const calls = [];
+        const result = applyUpdate(pair.local, { fetch: true, run: recordingGitRunner(calls) });
+        assert.match(result.error, /requires main/);
+        assert.equal(result.inspect.fetched, true, 'fetch main independently of the deleted upstream');
+        assert.equal(result.inspect.behind, Number(remoteAhead));
+        assertRefusedAndPreserved(result, before, pair.local);
+        assert.ok(calls.every(({ args }) => args[0] !== 'merge'));
+      });
+    });
+
+    it(`preserves tracked edits when main is behind=${Number(remoteAhead)}`, (t) => {
+      withPair(t, { remoteAhead }, (pair) => {
+        write(pair.local, 'index.js', 'export const preserveMyEdits = true\n');
+        if (!remoteAhead) git(['add', 'index.js'], pair.local);
+        const before = checkoutSnapshot(pair.local);
+        const calls = [];
+        const result = applyUpdate(pair.local, { fetch: true, run: recordingGitRunner(calls) });
+        assert.match(result.error, /tracked changes/);
+        assertRefusedAndPreserved(result, before, pair.local);
+        assert.ok(calls.every(({ args }) => args[0] !== 'merge'));
+      });
+    });
+  }
+
+  it('preserves divergent local and remote commits', (t) => {
+    withPair(t, {}, (pair) => {
+      write(pair.local, 'index.js', 'export const localCommit = true\n');
+      git(['add', 'index.js'], pair.local);
+      git(['commit', '-m', 'local work'], pair.local);
+      const before = checkoutSnapshot(pair.local);
+      const calls = [];
+      const result = applyUpdate(pair.local, { fetch: true, run: recordingGitRunner(calls) });
+      assert.equal(result.inspect.ahead, 1);
+      assert.equal(result.inspect.behind, 1);
+      assert.match(result.error, /local commits/);
+      assertRefusedAndPreserved(result, before, pair.local);
+      assert.ok(calls.every(({ args }) => args[0] !== 'merge'));
+    });
+  });
+
+  it('preserves a detached HEAD at the current origin/main commit', (t) => {
+    withPair(t, { remoteAhead: false }, (pair) => {
+      git(['checkout', '--detach', 'HEAD'], pair.local);
+      const before = checkoutSnapshot(pair.local);
+      const calls = [];
+      const result = applyUpdate(pair.local, { fetch: true, run: recordingGitRunner(calls) });
+      assert.equal(result.inspect.behind, 0);
+      assert.match(result.error, /detached/);
+      assertRefusedAndPreserved(result, before, pair.local);
+      assert.ok(calls.every(({ args }) => args[0] !== 'merge'));
+    });
+  });
+
+  it('reports a real ff-only refusal caused by an untracked collision', (t) => {
+    withPair(t, {}, (pair) => {
+      write(pair.local, 'later.txt', 'keep my untracked content\n');
+      const before = checkoutSnapshot(pair.local);
+      const calls = [];
+      const result = applyUpdate(pair.local, { fetch: true, run: recordingGitRunner(calls) });
+      assert.equal(result.inspect.dirtyTracked, false);
+      assert.equal(result.inspect.ahead, 0);
+      assert.equal(result.inspect.behind, 1);
+      assert.match(result.error, /untracked|overwritten/i);
+      assertRefusedAndPreserved(result, before, pair.local);
+      assert.equal(calls.filter(({ args }) => args[0] === 'merge').length, 1);
+    });
+  });
+
+  it('fails a requested fetch even when cached origin/main already matches HEAD', (t) => {
+    withPair(t, { remoteAhead: false }, (pair) => {
+      const before = checkoutSnapshot(pair.local);
+      const calls = [];
+      const run = recordingGitRunner(calls, (args) => args[0] === 'fetch'
+        ? { ok: false, status: 128, stdout: '', stderr: 'simulated fetch transport failure' }
+        : null);
+      const result = applyUpdate(pair.local, { fetch: true, run });
+      assert.equal(result.inspect.behind, 0);
+      assert.equal(result.inspect.fetched, false);
+      assert.match(result.error, /fetch transport failure/);
+      assertRefusedAndPreserved(result, before, pair.local);
+      assert.ok(calls.every(({ args }) => args[0] !== 'merge'));
+    });
   });
 });
 

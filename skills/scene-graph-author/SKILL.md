@@ -1,14 +1,15 @@
 ---
 name: scene-graph-author
-description: Author UEFN Scene Graph entities (and turn them into a prefab) from a JSON spec in the live editor with author_scene_graph_entities. Use when creating entities with components and property values (items, interactables, props), setting a Verse texture field on a component, choosing a per-instance material override (including when this tool cannot serialize a material asset), or building a prefab from entities without clicking. Explains the spec schema, the Assets_texture wrapper, why message (text) fields cannot be set from tools, and the failure modes.
+description: Author UEFN Scene Graph entities (and turn them into a prefab) from a JSON spec in the live editor with author_scene_graph_entities. Use when creating entities with components and property values (items, interactables, props), setting a Verse texture field on a component, choosing a per-instance material override (including when this tool cannot serialize a material asset), or building a prefab from entities without clicking. Before inventing a camera projection, call get_skill('uefn-scene-building'). This tool does not set a camera projection property. Explains the spec schema, the Assets_texture wrapper, why message (text) fields cannot be set from tools, and the failure modes.
 ---
 
 # Scene Graph entity + prefab authoring
 
 `author_scene_graph_entities` creates Scene Graph entities, adds components, sets component properties (with a
 readback of every write) and optionally groups the result into a new prefab, all against a **running UEFN
-editor**. It cannot set typed message text (see "Message fields") or build a material-asset
-wrapper (see "Material variation on instances").
+editor**. It cannot set typed message text (see "Message fields"), build a material-asset
+wrapper (see "Material variation on instances"), or set a camera projection
+(see "Camera projection").
 
 Proven 2026-10-03 on UEFN 42.30 against an item-kit project. Nothing in it is item-specific.
 That run covers entity creation, plain JSON properties, the texture wrapper, the message-field
@@ -88,6 +89,22 @@ through the relay. Do not add a `$material` key until that path exists and has t
 4. Unit-test the Python payload the way `buildTextureWrapperPython` is tested.
    A live editor run is still required before calling the wrapper proven.
 
+## Camera projection
+
+**When to use:** before inventing a camera projection (`camera_projection_mode`).
+
+Call `call_hosted_mcp` with tool `get_skill` and id `uefn-scene-building` (`list_skills` lists that id). That hosted playbook is the projection guidance. Leave it there; do not copy it into this file, and do not invent a parallel flow. Same OAuth as `search_hosted_kb`.
+
+`author_scene_graph_entities` does not set a camera projection. `src/scene-graph-author.js` writes a component property in one of three ways, and `test/scene-graph-author.test.js` covers only those:
+
+* plain JSON (number, bool, string, or object) — `JSON.stringify` into Epic `SetComponentProperty`, then `GetComponentProperty`
+* `{"$texture": "<asset path>"}` — an `Assets_texture` wrapper, then `{"refPath": <wrapper>}`
+* `{"$message": "text"}` — recorded in `manual_messages`, not written
+
+The spec schema has no camera component and no projection property. A string or object under `properties` still takes the plain-JSON path. That path has no camera coverage, so it is not a projection write. Do not add a `$projection` key; the only special keys are `$texture` and `$message`.
+
+Set the projection in Verse at runtime. Before writing the call, confirm the symbol on this editor with `search_digest` or `get_symbol`, and on the hosted API with `call_hosted_mcp` tool `search_verse_api`.
+
 ## Before you call it
 
 1. `enable_toolset('scene')` (the tool lives in the `scene` group).
@@ -102,6 +119,26 @@ through the relay. Do not add a `$material` key until that path exists and has t
    `epic_url` argument, then `UEFN_EPIC_MCP_URL`, then the island `.mcp.json` `uefn-epic.url`
    (`UEFN_PROJECT_PATH`), then the default. Epic toolsets need
    `bEnableToolsetsForProject = true` in the `.uefnproject` (see `skills/epic-valkyrie-mcp`).
+   **If `ValkyrieToolset.EntityToolset` is missing from Epic's `list_toolsets`:** check `bEnableToolsetsForProject = true`
+   in the `.uefnproject` and the engine version string. On one pair of editors, both on engine `6.0.0-58813929`
+   (Release-42.30), one listed EntityToolset and the other listed neither EntityToolset nor
+   `ValkyrieToolset.ValkyriePythonToolset`. `describe_toolset` on the Python toolset returned not found, so no enable
+   method was exposed. Treat "enable Python, then EntityToolset appears" as unconfirmed. A matching engine version was
+   already observed, so the version string alone does not explain that pair. The setting that makes the toolset appear
+   is still unidentified: compare `.uefnproject`, editor per-project user settings, `.mcp.json`, and launch arguments.
+   When `ValkyrieToolset.ValkyriePythonToolset` is listed, the creator-exposed enable tool on the recorded UEFN v42
+   schema is `EnablePythonInUEFN` (read companion `IsPythonEnabledInUEFN`). Confirm with `describe_toolset` via
+   `call_epic_mcp` (`toolset_name` `ValkyrieToolset.ValkyriePythonToolset`) and call it with `action=call`,
+   `name=call_tool`, and arguments `{toolset_name, tool_name, arguments}`. Then `list_toolsets` again and
+   `describe_toolset` `ValkyrieToolset.EntityToolset`. uefn-mcp `enable_toolset` toggles this client's groups (step 1
+   is `scene`). The longer symptom tree is hosted: `get_skill('epic-valkyrie-mcp')` and
+   `get_skill('uefn-mcp-connectivity')`.
+   This client calls EntityToolset `FindEntities`, `CreateEntity`, `AddComponent`, `SetComponentProperty`, and
+   `GetComponentProperty` (`src/scene-graph-author.js`). Prefab creation on the python relay uses
+   `unreal.get_editor_subsystem(unreal.SceneGraphScriptSubsystem)`, then `find_entity`,
+   `can_create_prefab_from_entities`, `create_empty_prefab`, and `create_prefab_from_entities`. When a field still
+   cannot be set by those calls, build it visibly with computer use in the Prefab Editor or the Details panel and
+   prove it with save and reload. Label that field gap as observed on one editor build.
 3. Call it with `dry_run: true` first. A dry run makes no editor calls and returns `would_create` / `would_add`
    per entity.
 
@@ -189,9 +226,9 @@ routes until a UEFN release exposes message text.
 | Symptom | Cause / fix |
 |---|---|
 | `<name>: exists` / `refusing to create a duplicate` | FindEntities found an entity whose display name starts with the spec name. Delete it or rename in the spec. |
-| `Cannot reach Epic MCP ...` | The in-editor MCP server is not running or is on another port. Check `client_status` (Epic port and Editor Preferences); setup sets it to auto-start, so fully relaunch the editor first. If it still isn't running, run `ModelContextProtocol.StartServer <port>` in the editor console (port 8010 by default; community-sourced, not in Epic's docs), or check that UEFN MCP Toolsets is enabled under Project Settings → Beta Access. Avoid port 8000. |
+| `Cannot reach Epic MCP ...` | Check `client_status`, the configured Epic port and Project Settings → Beta Access without restarting the editor. A connection failure does not authorize lifecycle effects. Follow the [editor lifecycle contract](../../docs/EDITOR-LIFECYCLE-SAFETY.md); retain unknown owner/dirty/relay state as a blocker. A console server-start action also needs the current owner's scope. Avoid port 8000. |
 | AddComponent fails for a project mesh class | The mesh is not in the project yet, or the island Verse has not built since it was added (the `Assets.*` class is generated by the build). |
-| `relay: ...` / `Cannot reach editor relay` | The python relay is not armed in this UEFN session (`ping_editor`; re-run setup or restart the editor). |
+| `relay: ...` / `Cannot reach editor relay` | Relay readiness is unknown. Diagnose project Python configuration and init-script deployment without replaying timed-out work. Do not rerun setup, close or relaunch automatically; follow the [editor lifecycle contract](../../docs/EDITOR-LIFECYCLE-SAFETY.md). |
 | `component or texture not found` | Wrong texture asset path, or the component refPath changed (entity deleted or undone). |
 | Material slot or parameter did not stick | No material serializer. Plain `{refPath}` is forwarded and untested on a material slot. Use the Details panel on the instance's mesh component (record it like `manual_messages`) or runtime Verse. Do not invent `$material`. |
 | `prefab already exists` | The tool never overwrites. Delete or rename the prefab in the Content Browser first. |
@@ -205,3 +242,4 @@ routes until a UEFN release exposes message text.
 * `get_scene_graph` (scene group) to inspect entities and prefab instances afterwards.
 * `skills/epic-valkyrie-mcp` for Epic toolsets and port setup.
 * Hosted playbooks: `call_hosted_mcp` `get_skill('uefn-itemization')` for Scene Graph custom items.
+* See also: Camera projection, above.

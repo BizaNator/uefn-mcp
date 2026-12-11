@@ -11,6 +11,7 @@ import { homedir } from 'os';
 import { dirname, join } from 'path';
 import { fileURLToPath } from 'url';
 import { CONFIG } from './config.js';
+import { resolveProjectLayout } from './project-layout.js';
 import { bridgeHealth } from './computer-use.js';
 import { discoverDigests, digestProjectName } from './digest-db.js';
 import {
@@ -21,8 +22,10 @@ import {
   describeHostedStatus,
 } from './hosted-mcp-client.js';
 import { defaultTokenStorePath, oauthTokenPresent } from './hosted-mcp-oauth.js';
+import { lanStatus } from './lan-server.js';
 import { getUpdateStatus } from './client-update.js';
 import { getOnboardingStatus } from './onboarding.js';
+import { readPendingRetries } from './pending-retries.js';
 import {
   DEFAULT_EPIC_MCP_URL,
   desiredEpicEditorSettings,
@@ -72,11 +75,11 @@ export function describeBridge(health, shipped) {
 }
 
 export async function clientStatus(opts = {}) {
-  const project = opts.project || process.env.UEFN_PROJECT_PATH || '';
+  const layout = resolveProjectLayout({ projectPath: opts.project || process.env.UEFN_PROJECT_PATH,
+    contentRoot: opts.contentRoot, verseRoot: opts.verseRoot });
+  const project = layout.projectPath || '';
   const projectName = opts.projectName || digestProjectName();
-  const contentRoot = opts.contentRoot
-    || process.env.UEFN_CONTENT_ROOT
-    || (project ? join(project, 'Content') : '');
+  const contentRoot = layout.contentRoot || '';
   const pythonScripts = project
     ? ['uefn_pyrelay.py', 'uefn_cu_bridge.py', 'init_unreal.py'].map((f) => ({
       file: f,
@@ -144,7 +147,8 @@ export async function clientStatus(opts = {}) {
       path: project || null,
       name: projectName || null,
       contentRoot: contentRoot || null,
-      verseRoot: process.env.UEFN_PROJECT_ROOT || (contentRoot ? join(contentRoot, 'Verse') : null),
+      verseRoot: layout.verseRoot,
+      layout,
       pythonScripts,
     },
     digest: digests,
@@ -158,6 +162,10 @@ export async function clientStatus(opts = {}) {
       note: 'Cloud grounding rides on this stdio server. Sign in once via the system browser on the first hosted call (loopback http://127.0.0.1:<ephemeral-port>/callback). HOSTED_MCP_KEY is a CI/override. Do not add a second mcpServers entry. HOSTED_MCP_URL defaults to https://uefnmcp.com/mcp. Read hosted.hint — training memory is not a substitute for list_skills / get_skill / search_hosted_kb.',
     },
     hosted: describeHostedStatus(),
+    lanMode: {
+      ...lanStatus(),
+      ownerSignedIn: hostedMcpKeyPresent() || oauthTokenPresent(),
+    },
     clientWorker: {
       workerEnvPresent: workerEnv,
       brokerUrl: process.env.BROKER_URL || null,
@@ -169,6 +177,7 @@ export async function clientStatus(opts = {}) {
       storePath: opts.onboardingStore,
       platform: opts.platform,
     }),
+    pendingRetries: readPendingRetries(opts.pendingRetryStore),
     epicMcp: {
       url: epicUrl,
       mcpJsonPath: mcpJsonPath || null,

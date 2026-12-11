@@ -36,7 +36,7 @@ export function buildCodexMcpAddArgs({
 } = {}) {
   if (!indexJs || !String(indexJs).trim()) throw new Error('index.js path is required');
   if (!hostedUrl || !String(hostedUrl).trim()) throw new Error('HOSTED_MCP_URL is required');
-  const args = ['mcp', 'add', name, '--env', `HOSTED_MCP_URL=${hostedUrl}`];
+  const args = ['mcp', 'add', name, '--env', 'UEFN_MCP_TOOLSETS=all', '--env', `HOSTED_MCP_URL=${hostedUrl}`];
   if (projectPath && String(projectPath).trim()) {
     args.push('--env', `UEFN_PROJECT_PATH=${slashPath(projectPath)}`);
   }
@@ -118,6 +118,7 @@ function serverTableLines(existingLines, { indexJs }) {
 
 function envTableLines(existingLines, { hostedUrl, projectPath }) {
   let lines = upsertKey(existingLines, 'HOSTED_MCP_URL', tomlBasicString(hostedUrl));
+  lines = upsertKey(lines, 'UEFN_MCP_TOOLSETS', tomlBasicString('all'));
   if (projectPath && String(projectPath).trim()) {
     lines = upsertKey(lines, 'UEFN_PROJECT_PATH', tomlBasicString(slashPath(projectPath)));
   }

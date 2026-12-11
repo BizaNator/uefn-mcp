@@ -3,25 +3,14 @@ Legacy exec and save-all are unsupported. Trusted authority/typed dispatcher
 adapters must be installed by server code, never from incoming requests.
 """
 import builtins
-import importlib.util
 import json
-from pathlib import Path
 import socket
 import threading
-import unreal
 
-# Never reuse a legacy tick that can drain uncancellable raw Python jobs.
-if getattr(builtins, '_PYRELAY_TICK', None):
-    raise RuntimeError('legacy relay active: reviewed maintenance transition required')
-
-spec = importlib.util.spec_from_file_location('uefn_relay_lifecycle', Path(__file__).with_name('relay_lifecycle.py'))
-module = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(module)
-if not hasattr(builtins, '_PYRELAY_V2_ENGINE'):
-    builtins._PYRELAY_V2_ENGINE = module.Lifecycle(
-        authorize=getattr(builtins, '_PYRELAY_V2_AUTHORITY', None),
-        dispatch=getattr(builtins, '_PYRELAY_V2_DISPATCH', None))
-engine = builtins._PYRELAY_V2_ENGINE
+# The staging module defines the protocol without registering a tick or
+# binding a port. A future reviewed integration must build the engine and
+# own activation at the authenticated entry point.
+engine = None
 
 
 def _drain_tick(delta_seconds):
@@ -84,6 +73,8 @@ def _serve(server):
 
 
 def _start_server():
+    if engine is None:
+        raise RuntimeError('staged relay has no authenticated integration')
     with builtins._PYRELAY_V2_START_LOCK:
         old = getattr(builtins, '_PYRELAY_V2_THREAD', None)
         if getattr(builtins, '_PYRELAY_V2_STARTED', False) and old and old.is_alive():
@@ -103,10 +94,3 @@ def _start_server():
             server.close()
             builtins._PYRELAY_V2_STARTED = False
             raise
-
-
-if not getattr(builtins, '_PYRELAY_V2_START_LOCK', None):
-    builtins._PYRELAY_V2_START_LOCK = threading.RLock()
-if not getattr(builtins, '_PYRELAY_V2_TICK', None):
-    builtins._PYRELAY_V2_TICK = unreal.register_slate_post_tick_callback(_drain_tick)
-_start_server()
