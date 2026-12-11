@@ -74,7 +74,7 @@ import zlib
 # version is lower than the deployed script's, and doctor.ps1 / client_status report it.
 BRIDGE_VERSION = 12
 # Lets the launcher replace older builds of the same wire protocol.
-BRIDGE_BUILD = "xbox-window-targeting"
+BRIDGE_BUILD = "managed-click-freshness"
 
 HOST = "127.0.0.1"
 PORT = int(os.environ.get("CU_BRIDGE_PORT") or 8766)
@@ -1597,7 +1597,7 @@ def _do_window_input_inner(req):
             "action": kind, "shot": sid, "window": selector}
 
 
-def _do_window_click(req, *, legacy_xbox=False):
+def _do_window_click(req, *, legacy_xbox=False, managed=False):
     """Bind cu_click to one recent scoped screenshot. No activation or retry."""
     if not legacy_xbox and set(req) - {"cmd", "shot", "window", "x", "y", "button", "clicks"}:
         raise ValueError("invalid_window_click")
@@ -1645,9 +1645,19 @@ def _do_window_click(req, *, legacy_xbox=False):
     pos = (min(x + rx + rw - 1, max(x + rx, px)), min(y + ry + rh - 1, max(y + ry, py)))
     if not x <= pos[0] < x + width or not y <= pos[1] < y + height:
         raise ValueError("input_outside_window")
+    captured = shot["captured_monotonic"]
+    refresh_allowed = managed and target == "uefn"
+
     def require_fresh():
         if target != "xbox":
-            _require_input_fresh(shot["captured_monotonic"], 3000)
+            _require_input_fresh(captured, 3000)
+
+    def verify_pixels(timeout):
+        if timeout <= 0:
+            raise ValueError("shot_stale")
+        pixels, w, h, _, _ = _capture_window_pixels(identity, shot["roi"], shot["edge"], timeout)
+        if (w, h) != (shot["width"], shot["height"]) or hashlib.sha256(encode_png(pixels, w, h)).hexdigest() != shot["sha256"]:
+            raise ValueError("window_pixels_changed")
 
     def guard():
         _guard_input_window(identity, target, allow_owner_foreground=owned_popup)
@@ -1660,7 +1670,8 @@ def _do_window_click(req, *, legacy_xbox=False):
             raise ValueError("external_modifier_held")
         _guard_scoped_point(identity, target, pos)
 
-    require_fresh()
+    if not refresh_allowed:
+        require_fresh()
     guard()
     if not legacy_xbox:
         del _SCOPED_SHOT_INPUT[sid]
@@ -1672,18 +1683,23 @@ def _do_window_click(req, *, legacy_xbox=False):
             raise ValueError("input_cursor_moved")
 
     try:
+        settle = 0.03
+        if refresh_allowed and not owned_popup and time.monotonic() - captured + settle > 3:
+            # Refresh before moving so ordinary hover feedback cannot make a
+            # stable main-window control appear to have changed.
+            captured = time.monotonic()
+            verify_pixels(3)
+            guard()
         move_abs(*pos)
-        time.sleep(0.03)
-        if owned_popup:
-            # Verify after settling the pointer: entering a popup can repaint
-            # its controls without changing the HWND or its bounds.
+        time.sleep(settle)
+        if refresh_allowed and owned_popup and time.monotonic() - captured > 3:
             guard_cursor()
-            remaining = shot["captured_monotonic"] + 3 - time.monotonic()
-            if remaining <= 0:
-                raise ValueError("shot_stale")
-            pixels, w, h, _, _ = _capture_window_pixels(identity, shot["roi"], shot["edge"], remaining)
-            if (w, h) != (shot["width"], shot["height"]) or hashlib.sha256(encode_png(pixels, w, h)).hexdigest() != shot["sha256"]:
-                raise ValueError("window_pixels_changed")
+            captured = time.monotonic()
+            verify_pixels(3)
+        elif owned_popup:
+            # Entering a popup may repaint its controls without changing HWND.
+            guard_cursor()
+            verify_pixels(captured + 3 - time.monotonic())
         for index in range(clicks):
             if index:
                 time.sleep(interval)
@@ -2083,7 +2099,8 @@ def _run_one(req, *, seat_required=False, admit_operator_seat=None, operator_sea
             return {"ok": False, "error": str(exc)}
         _cancel_input(input_id)
         return {"ok": True, "cancel_requested": True, "input_id": input_id}
-    if cmd == "operator_seat_dispatch":
+    managed_dispatch = cmd == "operator_seat_dispatch"
+    if managed_dispatch:
         cmd = req.get("action_cmd")
         if not isinstance(cmd, str) or cmd not in _CU_INPUT_COMMANDS:
             return {"ok": False, "error": "operator_seat_action_invalid"}
@@ -2107,6 +2124,8 @@ def _run_one(req, *, seat_required=False, admit_operator_seat=None, operator_sea
                                             lambda *args: _redeem_operator_seat(state, *args))
                 else:
                     req = _admit_seat_input(req, seat_required, admit_operator_seat)
+            if managed_dispatch and fn is _do_window_click:
+                return fn(req, managed=True)
             return fn(req)
     except (ValueError, KeyError, RuntimeError) as exc:
         # Things the caller can act on: say what, without a traceback.
