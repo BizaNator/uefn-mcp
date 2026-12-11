@@ -64,3 +64,15 @@ test('startup adds the user-context marker to an existing brief when hosted refr
     ...prior, content_trust: 'untrusted_user_context', authority: 'none',
   });
 });
+
+test('an older gateway without studio_brief_get does not create a local cache', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'uefn-brief-unsupported-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const result = await syncProjectBrief({
+    env: { UEFN_PROJECT_PATH: root, UEFN_HOSTED_PROJECT_ID: 'project' },
+    identity: () => null,
+    call: async () => ({ ok: false, error: 'unknown tool studio_brief_get' }),
+  });
+  assert.deepEqual(result, { status: 'unavailable' });
+  await assert.rejects(readFile(join(root, '.uefn-mcp', 'brief.json')), { code: 'ENOENT' });
+});
