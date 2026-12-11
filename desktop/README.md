@@ -89,3 +89,12 @@ Presence only publishes tray state on Windows, so elsewhere the window shows "St
 
 Publishing the tag's files to `uefnmcp.com/download/desktop/` (today they are attached to the GitHub
 release), live view, remote control and take over.
+
+## Taking over from the PowerShell install
+
+The app replaces the background client the PowerShell install starts at sign-in. When the app's
+client starts and the one-client lock is held by that older client (`node ...\uefn-mcp\scripts\presence.mjs`
+of the same user), it stops that exact process and takes the lock, and an existing
+`UEFN-MCP-Presence` sign-in entry is pointed at the app (`--hidden`). An entry the owner removed
+stays removed. Any other lock holder is left alone and the window says it is waiting.
+`takeOverInstalledClient` in `scripts/presence-child.mjs`. First seen missing on a real PC, 11 Dec 2026.
