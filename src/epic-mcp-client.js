@@ -154,6 +154,18 @@ export class EpicMcpClient {
     return resolveEpicClientUrl(explicit, env);
   }
 
+  get editorRuntimeEngine() { return 'uefn'; }
+
+  async _toolRequest(message) {
+    if (message.method !== 'tools/call' || this.editorRuntimeEngine !== 'uefn' ||
+        ['list_toolsets', 'describe_toolset', 'describe_toolsets'].includes(message.params?.name)) {
+      return this._post(message);
+    }
+    // Keep the native capability lock outside this transport effect lock.
+    const { withEpicEditorRuntime } = await import('./editor-execution-guard.js');
+    return withEpicEditorRuntime(this, () => this._post(message));
+  }
+
   unreachableMessage(url, why) {
     return epicUnreachableMessage(url, why);
   }
@@ -223,7 +235,7 @@ export class EpicMcpClient {
   async callToolset(toolsetName, toolName, args = {}, { raw = false } = {}) {
     await this.connect();
     const id = this.nextId++;
-    const out = await this._post({
+    const out = await this._toolRequest({
       jsonrpc: '2.0',
       id,
       method: 'tools/call',
@@ -254,7 +266,7 @@ export class EpicMcpClient {
   async request(method, params = {}) {
     await this.connect();
     const id = this.nextId++;
-    const out = await this._post({ jsonrpc: '2.0', id, method, params });
+    const out = await this._toolRequest({ jsonrpc: '2.0', id, method, params });
     const rpc = pickJsonRpcResponse(out.parsed, id);
     if (!out.res.ok && !rpc) throw new Error(`${method}: Epic MCP HTTP ${out.res.status}`);
     if (rpc?.error) throw new Error(`${method}: ${rpc.error.message || JSON.stringify(rpc.error)}`);

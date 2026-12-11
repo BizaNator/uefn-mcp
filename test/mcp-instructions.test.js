@@ -17,11 +17,23 @@ describe('McpServer instructions + scene/setup gotchas (rescued from c723d5e)', 
   const sceneSkill = read('skills/uefn-scene-building/SKILL.md');
   const setupSkill = read('skills/uefn-mcp-setup/SKILL.md');
 
-  it('createUeFnMcpServer passes an instructions field on McpServer', () => {
-    assert.match(serverJs, /new McpServer\(/);
-    assert.match(serverJs, /instructions:\s*`/);
-    assert.doesNotMatch(serverJs, /THIS MCP HAS NO DIGEST/);
-    assert.doesNotMatch(serverJs, /verse-cortex/);
+  it('createUeFnMcpServer returns its instructions during MCP initialize', async () => {
+    const [{ Client }, { InMemoryTransport }, { createUeFnMcpServer }] = await Promise.all([
+      import('@modelcontextprotocol/sdk/client/index.js'),
+      import('@modelcontextprotocol/sdk/inMemory.js'),
+      import('../src/server.js'),
+    ]);
+    const server = createUeFnMcpServer();
+    const client = new Client({ name: 'instructions-fixture', version: '1' });
+    const [caller, host] = InMemoryTransport.createLinkedPair();
+    try {
+      await server.connect(host);
+      await client.connect(caller);
+      assert.match(client.getInstructions(), /get_skill/);
+      assert.doesNotMatch(client.getInstructions(), /THIS MCP HAS NO DIGEST|verse-cortex/);
+    } finally {
+      await Promise.all([client.close(), server.close()]);
+    }
   });
 
   it('instructions keep the load-bearing editor gotchas', () => {

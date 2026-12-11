@@ -39,6 +39,7 @@ export function editorBindingFrom(relay) {
   return {
     engine: relay.engine,
     processId: instance.processId,
+    ...(relay.runtime ? { editorRuntimeId: relay.runtime.id, processStartedFileTime: relay.runtime.fileTime } : {}),
     projectName: instance.projectName || '',
     projectFile: instance.projectFile || '',
     projectDirectory: instance.projectDirectory || '',
@@ -77,7 +78,10 @@ export function projectCaptureWindow(window) {
 export function assertBoundCapture(frame, binding, source) {
   if (source !== 'uefn') throw refusal('capture_not_bound_to_editor');
   const pid = Number(frame?.out?.window?.pid);
-  if (!Number.isInteger(pid) || pid < 1 || pid !== Number(binding?.processId)) throw refusal('capture_process_not_bound');
+  if (!Number.isInteger(pid) || pid < 1 || pid !== Number(binding?.processId) ||
+      (binding.processStartedFileTime && frame.out.window.process_started !== binding.processStartedFileTime)) {
+    throw refusal('capture_process_not_bound');
+  }
 }
 
 export function boundPreflightPath(requested, binding) {

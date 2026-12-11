@@ -15,6 +15,8 @@
 //   notifs    : logMessage {type,message} | updateBuildState <int> | canPushVerseChanges <bool>
 
 import net from 'net';
+import { readEditorPortRuntime } from './editor-execution-guard.js';
+import { activeEditorRuntime, editorRequestSignal, withEditorRuntimeLock } from './editor-runtime-lock.js';
 
 const TWO_CRLF = '\r\n\r\n';
 
@@ -44,7 +46,13 @@ export class VerseWorkflowClient {
   }
 
   /** Connect to the running UEFN editor's workflow server. Rejects clearly if it's not up. */
-  connect({ timeoutMs = 10_000 } = {}) {
+  runtime() { return readEditorPortRuntime(this.host, this.port); }
+
+  async connect({ timeoutMs = 10_000 } = {}) {
+    this.connectedRuntime = await this.runtime();
+    const active = activeEditorRuntime();
+    if (active && this.connectedRuntime?.id !== active) throw new Error('native_editor_identity_changed');
+
     return new Promise((resolve, reject) => {
       const sock = net.createConnection(this.port, this.host);
       this.socket = sock;
@@ -79,13 +87,24 @@ export class VerseWorkflowClient {
   /** Ask the running editor to compile the current project. Resolves when the build finishes. */
   compileProject(opts = {}) {
     this.logs = [];
-    return this._request('compileProject', {}, opts);
+    return this._editorRequest('compileProject', {}, opts);
   }
 
   /** Push changes ("Push Verse Changes") into the live session. verseOnly defaults true. */
   pushChanges(verseOnly = true, opts = {}) {
     this.logs = [];
-    return this._request('pushChanges', !!verseOnly, opts);
+    return this._editorRequest('pushChanges', !!verseOnly, opts);
+  }
+
+  async _editorRequest(command, params, opts) {
+    const id = this.connectedRuntime?.id;
+    const signal = opts.signal ?? editorRequestSignal();
+    if (!id) return this._request(command, params, opts);
+    return withEditorRuntimeLock(id, async () => {
+      if ((await this.runtime())?.id !== id) throw new Error('native_editor_identity_changed');
+      signal?.throwIfAborted();
+      return this._request(command, params, opts);
+    }, { signal });
   }
 
   // ---- wire protocol -------------------------------------------------------

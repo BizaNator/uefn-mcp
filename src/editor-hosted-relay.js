@@ -14,8 +14,9 @@ import { editorRelayTransport } from './editor-relay-hints.js';
 import { discoverEditorCapabilities, withEditorCapabilityLock } from './editor-capabilities.js';
 import { EpicMcpClient } from './epic-mcp-client.js';
 import { UnrealMcpClient } from './unreal-mcp-client.js';
-import { editorIdentity, assertFreshEditor, bindEditorProject, islandFromEditorLogs, validateLiveNativeTool } from './editor-execution-guard.js';
+import { editorIdentity, assertFreshEditor, bindEditorProject, islandFromEditorLogs, readEditorRuntime, validateLiveNativeTool } from './editor-execution-guard.js';
 import { nativeInputSchema, schemaSha256 } from './epic-native-tools.js';
+import { withEditorRuntimeLock } from './editor-runtime-lock.js';
 import { capturePlaytestFrame } from './playtest-capture.js';
 import { rememberStagedEditorFrame, selectStagedEditorFrame } from './editor-frame-history.js';
 import {
@@ -30,7 +31,12 @@ let active, starting = false;
 let stoppedByOperator = false;
 const owner = () => currentCaller()?.uid || 'local-stdio';
 const key = (set, tool) => `${set}\0${tool}`;
-const summary = r => r ? { state: r.state, project_id: r.scope.project_id, org_id: r.scope.org_id, machine_id: r.machine_id, engine: r.engine, catalog_sha256: r.catalog_sha256, tools: r.catalog.length, completed: r.completed, active_call: r.activeCall || null, error: r.error, stop_requested: r.stop } : { state: 'stopped' };
+const summary = r => r ? {
+  state: r.state, project_id: r.scope.project_id, org_id: r.scope.org_id, machine_id: r.machine_id,
+  engine: r.engine, catalog_sha256: r.catalog_sha256, tools: r.catalog.length,
+  completed: r.completed, active_call: r.activeCall || null, error: r.error, stop_requested: r.stop,
+  ...(r.coordinated ? { editor_dispatch_coordinated: true } : {}),
+} : { state: 'stopped' };
 
 export function editorRelayStatus() { if (active && active.owner !== owner()) throw new Error('relay_caller_mismatch'); return summary(active); }
 export function stopEditorRelay() {
@@ -78,15 +84,33 @@ export async function startEditorRelay(args = {}, deps = {}) {
     await client.connect();
     const identity = editorIdentity(client);
     if (editorIdentity({ ...discovery.identity }) !== identity) throw new Error('editor_instance_changed_during_registration');
-    const scope = await bindEditorProject(client, hosted, args);
+    const runtime = await readEditorRuntime(client, engine, deps.runtimeProbe);
+    const scope = await bindEditorProject(client, hosted, args, runtime ? { started: async () => runtime.startedAt } : undefined);
     const session_nonce = randomUUID();
-    const registered = await hosted.call('editor_relay_register', { ...scope, machine_id, session_nonce, catalog });
-    const r = { requested: String(args.project_id), scope, hosted, client, identity, engine, catalog, machine_id, session_nonce, catalog_sha256: registered.catalog_sha256, owner: owner(), state: 'running', completed: 0, stop: false, allowed: new Set(catalog.map(t => key(t.toolset,t.tool))) };
+    const registered = await hosted.call('editor_relay_register', {
+      ...scope, machine_id, session_nonce, catalog, ...(runtime ? { editor_runtime_id: runtime.id } : {}),
+    });
+    const r = {
+      requested: String(args.project_id), scope, hosted, client, identity, engine, catalog, machine_id, session_nonce,
+      catalog_sha256: registered.catalog_sha256, owner: owner(), state: 'running', completed: 0, stop: false,
+      allowed: new Set(catalog.map(t => key(t.toolset, t.tool))),
+      runtime, coordinated: Boolean(runtime && registered.editor_dispatch_coordinated === true),
+    };
     active = r;
     r.task = runRelay(r, deps).catch(error => { r.state = 'failed'; r.error = redactEvidence(error.message); })
       .finally(() => r.transport?.close());
     return summary(r);
   } finally { starting = false; }
+}
+
+async function assertDispatchRuntime(r, probe) {
+  if (!r.runtime) return;
+  const runtime = await readEditorRuntime(r.client, r.engine, probe);
+  if (runtime?.id !== r.runtime.id) throw new Error('native_editor_identity_changed');
+}
+
+function lockDispatchRuntime(r, deps, dispatch) {
+  return r.runtime ? (deps.withRuntimeLock || withEditorRuntimeLock)(r.runtime.id, dispatch) : dispatch();
 }
 
 async function runRelay(r, deps) {
@@ -139,18 +163,22 @@ async function runRelay(r, deps) {
           }
         }
         if (command.tool === 'project_preflight' || command.tool === 'triage_project') parsed.projectPath = boundPreflightPath(parsed.projectPath, binding);
-        if (r.stop) throw new Error('connector_stopped_before_dispatch');
-        const fn = (deps.clientTools || clientTools)[command.tool];
-        if (!fn) throw new Error('unsupported_client_tool');
-        dispatched = true;
-        raw = await fn({ ...parsed, project_id: r.scope.project_id, ...(r.scope.org_id ? { org_id: r.scope.org_id } : {}) }, callDeps);
-      } else raw = await withEditorCapabilityLock(r.client.url, async () => {
+        raw = await lockDispatchRuntime(r, deps, async () => {
+          await assertDispatchRuntime(r, deps.runtimeProbe);
+          if (r.stop) throw new Error('connector_stopped_before_dispatch');
+          const fn = (deps.clientTools || clientTools)[command.tool];
+          if (!fn) throw new Error('unsupported_client_tool');
+          dispatched = true;
+          return fn({ ...parsed, project_id: r.scope.project_id, ...(r.scope.org_id ? { org_id: r.scope.org_id } : {}) }, callDeps);
+        });
+      } else raw = await withEditorCapabilityLock(r.client.url, () => lockDispatchRuntime(r, deps, async () => {
         await assertFreshEditor(r.client, r.identity);
         await validateLiveNativeTool(r.client, command, registered.inputSchema);
+        await assertDispatchRuntime(r, deps.runtimeProbe);
         if (r.stop) throw new Error('connector_stopped_before_dispatch');
         dispatched = true;
         return r.client.request('tools/call', { name: 'call_tool', arguments: { toolset_name: command.toolset, tool_name: command.tool, arguments: command.arguments } });
-      });
+      }));
       status = raw?.isError ? 'error' : 'completed';
       result = redactEvidence(raw);
       const bytes = Buffer.from(JSON.stringify(result));

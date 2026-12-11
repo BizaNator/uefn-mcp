@@ -5,6 +5,7 @@ import WebSocket, { WebSocketServer } from 'ws';
 import { editorRelayTransport } from '../src/editor-relay-hints.js';
 import { PlaytestHostedClient } from '../src/playtest-hosted.js';
 import { schemaSha256 } from '../src/epic-native-tools.js';
+import { readEditorRuntime } from '../src/editor-execution-guard.js';
 import { startEditorRelay, stopEditorRelay, editorRelayStatus, relayCatalog, superviseEditorRelay } from '../src/editor-hosted-relay.js';
 const discovery = { ok: true, endpoint: 'http://127.0.0.1:8010/mcp', identity: { instance: { processId: 42, projectName: 'City' }, serverInfo: { name: 'Epic' } }, catalog: { toolsets: [{ name: 'Test.Tools', described: true, tools: [{ name: 'Test.Tools.Act', inputSchema: { type: 'object', properties: {} } }] }] } };
 const schema = discovery.catalog.toolsets[0].tools[0].inputSchema;
@@ -23,10 +24,119 @@ test('outbound connector sends one native call and one completion without exposi
   const calls = []; let native = 0;
   const hosted = { call: async (name, args) => { calls.push({ name, args }); if (name === 'project_identify') return project; if (name === 'editor_relay_register') return { catalog_sha256: 'hash' }; if (name === 'editor_relay_poll') return { command: { call_id: 'call1', dispatch_token: 'dispatch', toolset: 'Test.Tools', tool: 'Act', arguments: {}, catalog_sha256: 'hash', schema_sha256: schemaSha256(schema) } }; return {}; } };
   const client = makeClient(async () => { native++; stopEditorRelay(); return { content: [{ type: 'text', text: 'native receipt' }] }; });
-  const started = await startEditorRelay({ project_id: 'city' }, { hosted, client, discover: async () => discovery });
+  const started = await startEditorRelay({ project_id: 'city' }, { hosted, client, discover: async () => discovery, runtimeProbe: { platform: 'linux' } });
   assert.equal(started.tools, 9); assert.equal(started.session_nonce, undefined);
   assert.equal((await done()).state, 'stopped'); assert.equal(native, 1);
   assert.equal(calls.filter(c => c.name === 'editor_relay_complete').length, 1);
+  assert.ok(!Object.hasOwn(calls.find(c => c.name === 'editor_relay_register').args, 'editor_runtime_id'));
+});
+
+const startTicks = '639326664000000000';
+const localHostKey = '7a9e8d13-72f6-42ac-8d51-af78ff280ffe';
+function runtimeProbe({ ticks = () => startTicks, hostKey = localHostKey, calls = [], unavailable = false } = {}) {
+  return { platform: 'win32', run: async (_exe, args, options) => {
+    const script = Buffer.from(args.at(-1), 'base64').toString('utf16le');
+    assert.match(script, /UnrealEditorFortnite-Win64-Shipping/);
+    assert.match(script, /Get-NetTCPConnection -State Listen/);
+    assert.match(script, /listeners \| Where-Object OwningProcess -ne \$observed.Id/);
+    assert.match(script, /\$observed.HasExited/);
+    calls.push({ pid: options.env.UEFN_RELAY_PID, port: options.env.UEFN_RELAY_PORT });
+    if (unavailable) throw new Error('listener ownership unavailable');
+    return { stdout: Buffer.from(JSON.stringify({ start_ticks: ticks(), host_key: hostKey }), 'utf16le') };
+  } };
+}
+
+test('only eligible loopback Windows UEFN probes derive a process-specific ID', async () => {
+  const client = makeClient(async () => {});
+  const calls = [];
+  const probe = runtimeProbe({ calls });
+  const actual = await readEditorRuntime(client, 'uefn', probe);
+  assert.match(actual.id, /^[0-9a-f]{64}$/);
+  assert.notEqual((await readEditorRuntime({ ...client, instance: { processId: 43 } }, 'uefn', probe)).id, actual.id);
+  assert.notEqual((await readEditorRuntime(client, 'uefn', runtimeProbe({ hostKey: '9a9e8d13-72f6-42ac-8d51-af78ff280ffe' }))).id, actual.id);
+  assert.equal(await readEditorRuntime(client, 'unreal', probe), null);
+  assert.equal(await readEditorRuntime(client, 'uefn', { ...probe, platform: 'linux' }), null);
+  assert.equal(await readEditorRuntime({ ...client, url: 'http://192.0.2.10:8010' }, 'uefn', probe), null);
+  assert.deepEqual(calls, [{ pid: '42', port: '8010' }, { pid: '43', port: '8010' }]);
+  assert.equal(await readEditorRuntime(client, 'uefn', runtimeProbe({ unavailable: true })), null);
+  assert.equal(await readEditorRuntime(client, 'uefn', runtimeProbe({ hostKey: 'bad' })), null);
+});
+
+test('registration derives one private runtime for two aliases and changes it after process restart', async () => {
+  const registrations = [];
+  const probeCalls = [];
+  let ticks = startTicks;
+  let registeredScope;
+  let acknowledge = true;
+  const hosted = { call: async (name, args) => {
+    if (name === 'project_identify') return registeredScope;
+    if (name === 'editor_relay_register') {
+      registrations.push(args);
+      return { catalog_sha256: 'hash', ...(acknowledge ? { editor_dispatch_coordinated: true } : {}) };
+    }
+    return { command: null };
+  } };
+  const probe = runtimeProbe({ calls: probeCalls, ticks: () => ticks });
+  for (const attempt of [
+    { alias: 'a', projectId: 'city', orgId: 'personal_owner', port: '8010', coordinated: true },
+    { alias: 'b', projectId: 'other-city', orgId: 'another_studio', port: '8020', coordinated: false },
+    { alias: 'c', projectId: 'city', orgId: 'personal_owner', port: '8010', coordinated: true },
+  ]) {
+    registeredScope = { found: true, org_id: attempt.orgId, project: { canonical_id: attempt.projectId } };
+    acknowledge = attempt.coordinated;
+    if (attempt.alias === 'c') ticks = '639326664000010000';
+    const client = { ...makeClient(async () => {}), url: `http://127.0.0.1:${attempt.port}/mcp` };
+    const started = await startEditorRelay({ project_id: attempt.projectId, org_id: attempt.orgId, machine_id: attempt.alias, editor_runtime_id: 'forged' },
+      { hosted, client, discover: async () => discovery, runtimeProbe: probe });
+    assert.equal(started.editor_dispatch_coordinated, attempt.coordinated || undefined);
+    assert.equal(started.editor_runtime_id, undefined);
+    assert.equal(editorRelayStatus().editor_runtime_id, undefined);
+    stopEditorRelay();
+    assert.equal((await done()).state, 'stopped');
+  }
+  assert.equal(registrations[0].editor_runtime_id, registrations[1].editor_runtime_id);
+  assert.notEqual(registrations[0].editor_runtime_id, registrations[2].editor_runtime_id);
+  assert.deepEqual(registrations.map(r => [r.machine_id, r.project_id]), [['a', 'city'], ['b', 'other-city'], ['c', 'city']]);
+  assert.deepEqual(probeCalls.map(c => c.port), ['8010', '8020', '8010']);
+  for (const args of registrations) {
+    assert.match(args.editor_runtime_id, /^[0-9a-f]{64}$/);
+    for (const key of ['host_key', 'start_ticks', 'processId', 'url']) assert.ok(!Object.hasOwn(args, key));
+    assert.ok(!JSON.stringify(args).includes(localHostKey));
+  }
+});
+
+test('a reused PID before dispatch refuses the claim without calling the replacement editor', async () => {
+  const completed = [];
+  const calls = [];
+  let native = 0;
+  let ticks = startTicks;
+  const lock = [];
+  const client = makeClient(async () => { native++; });
+  const hosted = { call: async (name, args) => {
+    if (name === 'project_identify') return project;
+    if (name === 'editor_relay_register') return { catalog_sha256: 'hash', editor_dispatch_coordinated: true };
+    assert.ok(!Object.hasOwn(args, 'editor_runtime_id'));
+    if (name === 'editor_relay_poll') {
+      return { command: { call_id: 'reused-pid', dispatch_token: 'dispatch', toolset: 'Test.Tools', tool: 'Act',
+        arguments: {}, catalog_sha256: 'hash', schema_sha256: schemaSha256(schema) } };
+    }
+    completed.push(args);
+    return {};
+  } };
+  await startEditorRelay({ project_id: 'city' }, { hosted, client, discover: async () => discovery,
+    runtimeProbe: runtimeProbe({ calls, ticks: () => ticks }),
+    withRuntimeLock: async (id, dispatch) => {
+      assert.match(id, /^[0-9a-f]{64}$/);
+      lock.push('acquired');
+      ticks = '639326664000010000';
+      try { return await dispatch(); } finally { lock.push('released'); }
+    },
+  });
+  assert.equal((await done()).state, 'stopped');
+  assert.equal(native, 0);
+  assert.deepEqual(lock, ['acquired', 'released']);
+  assert.equal(calls.length, 2);
+  assert.deepEqual(completed.map(({ status, result }) => [status, result.error]), [['error', 'native_editor_identity_changed']]);
 });
 
 test('ambiguous native transport stops connector and records uncertainty without replay', async () => {

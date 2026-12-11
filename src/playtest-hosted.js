@@ -41,7 +41,7 @@ function hostedFailure(value) {
   return Object.assign(new Error(`hosted_tool_failed: ${JSON.stringify(redactEvidence(value?.error || value?.content || value)).slice(0, 500)}`), hosted ? { hosted } : {});
 }
 
-export function unwrapHostedResult(result) {
+export function unwrapHostedResult(result, { preserveResultField = false } = {}) {
   if (result?.isError || result?.ok === false) throw hostedFailure(result);
   let data = result?.structuredContent;
   if (!data) {
@@ -50,7 +50,7 @@ export function unwrapHostedResult(result) {
   }
   data ??= result;
   if (data?.error) throw hostedFailure(data);
-  return data?.result ?? data;
+  return preserveResultField ? data : data?.result ?? data;
 }
 
 async function evidenceAdmissionDiagnostic(response) {
@@ -97,8 +97,10 @@ export class PlaytestHostedClient {
   #caller;
   #authenticatedUrl;
   #createWebSocket;
-  constructor({ url, fetchImpl = globalThis.fetch, auth = resolveHostedAccessToken, timeoutMs = 30_000, createWebSocket = openWebSocket } = {}) {
+  #interactive;
+  constructor({ url, fetchImpl = globalThis.fetch, auth = resolveHostedAccessToken, timeoutMs = 30_000, interactive = true, createWebSocket = openWebSocket } = {}) {
     this.#createWebSocket = createWebSocket;
+    this.#interactive = interactive;
     this.url = resolveHostedMcpUrl(url); this.fetch = fetchImpl; this.auth = auth; this.timeoutMs = timeoutMs;
     this.session = undefined; this.protocol = MCP_PROTOCOL_VERSION; this.id = 1; this.ready = false;
   }
@@ -135,7 +137,7 @@ export class PlaytestHostedClient {
   async connect() {
     if (this.ready) return;
     this.#caller = currentCaller();
-    await this.#authorize(true);
+    await this.#authorize(this.#interactive);
     this.#authenticatedUrl = this.url instanceof URL ? this.url.href : String(this.url);
     const result = await this.#post({ jsonrpc: '2.0', id: this.id++, method: 'initialize', params: { protocolVersion: this.protocol, capabilities: {}, clientInfo: { name: 'uefn-mcp-playtest', version: CLIENT_VERSION } } }, { refreshAuth: false });
     this.protocol = result.protocolVersion || this.protocol;
@@ -160,9 +162,9 @@ export class PlaytestHostedClient {
     this.toolSchemas.set(name, schema);
     return schema;
   }
-  async call(name, args) {
+  async call(name, args, resultOptions) {
     await this.connect();
-    return unwrapHostedResult(await this.#post({ jsonrpc: '2.0', id: this.id++, method: 'tools/call', params: { name, arguments: args } }));
+    return unwrapHostedResult(await this.#post({ jsonrpc: '2.0', id: this.id++, method: 'tools/call', params: { name, arguments: args } }), resultOptions);
   }
   /** Use the exact check-in credential to identify and report any delivered command. */
   async checkInMachine(args, { replayPending = false } = {}) {
@@ -173,13 +175,17 @@ export class PlaytestHostedClient {
       jsonrpc: '2.0', id: this.id++, method: 'tools/call', params: { name, arguments: fields },
     }, { credential }).then(unwrapHostedResult);
     const checkin = await request('studio_machine_checkin_all', args);
-    if (!replayPending && !checkin?.studios?.some(studio => studio?.ok && studio.command?.command_id)) return { checkin };
+    const ownerEndpoint = !this.#caller && checkin?.studios?.some(studio => typeof studio.operator_seat_managed === 'boolean')
+      ? credential.url : undefined;
+    if (!replayPending && !checkin?.studios?.some(studio => studio?.ok && studio.command?.command_id)) {
+      return { checkin, ...(ownerEndpoint ? { ownerEndpoint } : {}) };
+    }
     try {
       const { uid } = await fetchWhoami(whoamiUrlFor(credential.url), credential.token, this.fetch, this.timeoutMs);
-      return { checkin, accountUid: uid, endpoint: credential.url, report: fields => request('studio_machine_command_report', fields) };
+      return { checkin, accountUid: uid, endpoint: credential.url, ...(ownerEndpoint ? { ownerEndpoint } : {}), report: fields => request('studio_machine_command_report', fields) };
     } catch {
       // Presence remains usable if the credential cannot authorize command execution.
-      return { checkin };
+      return { checkin, ...(ownerEndpoint ? { ownerEndpoint } : {}) };
     }
   }
   async openEditorRelayNotifications({ org_id, project_id, machine_id, session_nonce }) {
