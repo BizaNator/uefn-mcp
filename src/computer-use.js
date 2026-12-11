@@ -121,8 +121,23 @@ export async function cuScreenshot(options = {}) {
   } catch (err) { return errResult(err); }
 }
 
-export async function cuClick({ x, y, button = 'left', clicks = 1, shot, window, timeoutMs = 15_000 } = {}) {
+function gameplayWindow(shot, window) {
+  if (typeof shot !== 'string' || !/^w[a-zA-Z0-9-]{1,80}$/.test(shot)) throw new Error('fortnite_gameplay_requires_scoped_shot');
+  const selector = window === undefined ? undefined : captureWindowSelector(window);
+  if (!selector?.pid || !selector.process_started) throw new Error('fortnite_gameplay_requires_full_window');
+  return selector;
+}
+
+export async function cuClick({ x, y, button = 'left', clicks = 1, shot, window, gameplayIntent, timeoutMs = 15_000 } = {}) {
   try {
+    if (gameplayIntent !== undefined) {
+      if (gameplayIntent !== 'preview_cell' || button !== 'left' || clicks !== 1) {
+        throw new Error('invalid_fortnite_gameplay_intent');
+      }
+      const selector = gameplayWindow(shot, window);
+      const result = await callBridge({ cmd: 'fortnite_gameplay', intent: gameplayIntent, shot, window: selector, x, y }, { timeoutMs });
+      return textResult(yieldOrResult('cu_click', result));
+    }
     if (xboxPointerShot(shot)) {
       shot = shot.slice(XBOX_POINTER_SHOT.length);
       if (!/^w[a-zA-Z0-9-]{1,80}$/.test(shot)) throw new Error('invalid_shot');
@@ -194,8 +209,18 @@ export async function cuScroll({ amount, x, y, shot, signal, timeoutMs = 15_000 
   } catch (err) { return errResult(err); }
 }
 
-export async function cuDrag({ x1, y1, x2, y2, button = 'left', duration = 0.25, shot, signal, timeoutMs = 20_000 } = {}) {
+export async function cuDrag({ x1, y1, x2, y2, button = 'left', duration = 0.25, shot, window, gameplayIntent, signal, timeoutMs = 20_000 } = {}) {
   try {
+    if (gameplayIntent !== undefined) {
+      if (gameplayIntent !== 'pan_camera' || button !== 'right' || !Number.isFinite(duration) || duration <= 0 || duration > 1) {
+        throw new Error('invalid_fortnite_gameplay_intent');
+      }
+      const selector = gameplayWindow(shot, window);
+      const result = await cancellablePointer({
+        cmd: 'fortnite_gameplay', intent: gameplayIntent, x1, y1, x2, y2, duration, shot, window: selector,
+      }, { signal, timeoutMs });
+      return textResult(yieldOrResult('cu_drag', result));
+    }
     if (xboxPointerShot(shot)) return await scopedXboxPointer('drag', shot, { x1, y1, x2, y2, button, duration }, { signal, timeoutMs });
     const payload = compact({ cmd: 'drag', x1, y1, x2, y2, button, duration, shot });
     const result = typeof shot === 'string' && /^w[a-zA-Z0-9-]{1,80}$/.test(shot)

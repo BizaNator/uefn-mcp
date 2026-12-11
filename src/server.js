@@ -2372,6 +2372,7 @@ const cuWindowSelector = z.object({
   pid: z.number().int().min(1).max(4294967295).optional(),
   process_started: z.string().regex(/^[1-9][0-9]{0,19}$/).optional(),
 }).strict();
+const gameplayGuardBox = z.array(z.number().int().nonnegative()).length(4);
 server.tool(
   'cu_screenshot',
   'CLIENT: capture one allow-listed window using PrintWindow. Targets include UEFN, Fortnite, approved desktop tools (obs, p4v, lore, vscode, epic_launcher, explorer), and the native Xbox app (xbox). Default target uefn selects the main editor and lists its dialogs. Use dialogs[].selector and a fresh shot for a guarded popup click. After a popup or Launcher transition, reacquire the editor. See client_status.computerUse.fallback for the installed Launcher fallback. Xbox capture requires bridge v7 and an app-owned visible window. For an explicit Xbox selection supply hwnd, pid and process_started from a prior shot. From bridge v11, Xbox shots also accept cu_click and window input. Capture leaves focus alone, refuses blank images, and excludes desktop and taskbar surfaces. Returns a bounded PNG or JPEG with window identity, shot ID, origin and scale. For a crop, supply a window-local ROI with its prior shot. Prefer Epic capture APIs where their installed schema supports the task.',
@@ -2379,6 +2380,8 @@ server.tool(
     target: z.enum(WINDOW_CAPTURE_TARGETS).optional(),
     window: cuWindowSelector.optional().describe('Copy dialogs[].selector for a popup. For Xbox supply hwnd, pid, and process_started from a prior shot.'),
     roi: z.array(z.number().int().nonnegative()).length(4).optional().describe('Window-local [x,y,width,height], requires previous shot'),
+    gameplayGuards: z.object({state: gameplayGuardBox, targets: z.array(gameplayGuardBox).min(1).max(3)}).strict().optional()
+      .describe('Fortnite gameplay only. Stable [x,y,width,height] boxes in rendered crop pixels. Select a separate state/turn box and one click target or three pan boxes for start, midpoint and end.'),
     shot: z.string().max(81).optional(),
     // Retained schema names reject old inputs explicitly rather than silently dropping them.
     region: z.array(z.number()).optional().describe('Unsupported old desktop region: request refuses'),
@@ -2389,7 +2392,7 @@ server.tool(
     capture_timeout: z.number().min(1).max(30).optional().describe('Seconds the bridge waits for PrintWindow (default 8, or UEFN_CU_CAPTURE_TIMEOUT on the bridge)'),
     timeout: z.number().min(0.001).max(30).optional(),
   },
-  async ({ target, window, roi, shot, region, monitor, max_edge, format, quality, capture_timeout, timeout }) => cuScreenshot({ target, window, roi, shot, region, monitor, maxEdge: max_edge, format, quality, captureTimeout: capture_timeout, timeoutMs: Math.round((timeout ?? 30) * 1000) })
+  async ({ target, window, roi, shot, gameplayGuards, region, monitor, max_edge, format, quality, capture_timeout, timeout }) => cuScreenshot({ target, window, roi, shot, gameplayGuards, region, monitor, maxEdge: max_edge, format, quality, captureTimeout: capture_timeout, timeoutMs: Math.round((timeout ?? 30) * 1000) })
 );
 
 // Tool: cu_click (MUTATING — OS mouse click)
@@ -2403,8 +2406,9 @@ server.tool(
     window: cuWindowSelector.optional().describe('Optional HWND/PID/process-start pins from the same screenshot.'),
     button: z.enum(['left', 'right', 'middle']).optional().describe('Mouse button (default left)'),
     clicks: z.number().optional().describe('Number of clicks (default 1; 2 = double-click)'),
+    gameplayIntent: z.literal('preview_cell').optional().describe('One deliberate Fortnite preview click under a managed seat. Requires the latest selected crop and exact window. Never use it to confirm a pending preview.'),
   },
-  async ({ x, y, shot, window, button, clicks }) => uiGuard('cu_click') || cuClick({ x, y, shot, window, button, clicks })
+  async ({ x, y, shot, window, button, clicks, gameplayIntent }) => uiGuard('cu_click') || cuClick({ x, y, shot, window, button, clicks, gameplayIntent })
 );
 
 // Tool: cu_move (MUTATING — OS mouse move, e.g. to reveal hover state)
@@ -2524,8 +2528,11 @@ server.tool(
     shot: z.string().optional().describe('Shot id from the cu_screenshot the coordinates were read off. Required whenever that screenshot was downscaled or cropped (it says so); omit for absolute desktop pixels'),
     button: z.enum(['left', 'right', 'middle']).optional().describe('Mouse button (default left)'),
     duration: z.number().optional().describe('Drag duration in seconds (default 0.25)'),
+    window: cuWindowSelector.optional().describe('Exact window pins, required for a camera gameplay intent.'),
+    gameplayIntent: z.literal('pan_camera').optional().describe('One short Fortnite camera drag under a managed seat. Select disarmed board space away from overlays; requires a right button and latest crop.'),
   },
-  async ({ x1, y1, x2, y2, shot, button, duration }, { signal } = {}) => cuDrag({ x1, y1, x2, y2, shot, button, duration, signal })
+  async ({ x1, y1, x2, y2, shot, button, duration, window, gameplayIntent }, { signal } = {}) =>
+    cuDrag({ x1, y1, x2, y2, shot, button, duration, window, gameplayIntent, signal })
 );
 
 // ===========================================================================
