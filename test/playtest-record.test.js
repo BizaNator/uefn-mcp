@@ -279,7 +279,7 @@ test('without the recorder the clip is video only and says why there is no sound
     assert.equal(clip.audio.code, code);
     assert.ok(clip.audio.note.length > 20, code);
     // A recorder this clip opened is closed again when its take could not start.
-    assert.deepEqual(calls.stop, code === 'window_ambiguous' ? [{ keep_open: false }] : [], code);
+    assert.deepEqual(calls.stop, code === 'window_ambiguous' ? [{ keep_open: false, idle_only: true }] : [], code);
   }
 });
 
@@ -491,4 +491,39 @@ test('a take stopped by another call is reported, and another take that started 
     assert.equal(clip.path, undefined);
     assert.equal(clip.audio.recorded, false);
   }
+});
+
+test('a stop refused while another call holds the recorder is asked again, and a stop that stays busy is reported', async t => {
+  const deps = await fixture(t);
+  deps.capture = async () => titled(window);
+  const waited = [];
+  deps.wait = async ms => { waited.push(ms); };
+  deps.check = fakeCheck();
+  let takeDir;
+  let busy = 2;
+  const { recorder, calls } = scriptedRecorder({
+    onStart: ({ output_dir }) => { takeDir = output_dir; },
+    stop: async () => {
+      if (busy-- > 0) return { ok: false, code: 'recorder_busy', error: 'another call' };
+      const { source, copy } = await takeFiles(takeDir);
+      return { ok: true, source_path: source, path: copy, bytes: 8, sha256: 'f'.repeat(64), check_clip: { path: copy, finalMixTrack: 0, stems: [] } };
+    },
+  });
+  deps.recorder = recorder;
+  const clip = await recordPlaytestClip(args, deps);
+  assert.equal(clip.ok, true, JSON.stringify(clip));
+  assert.equal(calls.stop.length, 3);
+  assert.deepEqual(waited.filter(ms => ms === 1000), [1000, 1000]);
+
+  const stuck = await fixture(t);
+  stuck.capture = async () => titled(window);
+  stuck.wait = async () => {};
+  stuck.check = async () => assert.fail('a clip whose take was never stopped is not inspected');
+  const held = scriptedRecorder({ stop: async () => ({ ok: false, code: 'recorder_busy', error: 'another call' }) });
+  stuck.recorder = held.recorder;
+  const refused = await recordPlaytestClip(args, stuck);
+  assert.equal(held.calls.stop.length, 31);
+  assert.equal(refused.ok, false);
+  assert.equal(refused.code, 'recorder_busy');
+  assert.equal(refused.audio.recorded, false);
 });

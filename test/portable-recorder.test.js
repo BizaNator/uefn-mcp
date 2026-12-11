@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdir, mkdtemp, readFile, rm, stat, truncate, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, truncate, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
@@ -129,7 +129,7 @@ function fakeHost(paths, obs, overrides = {}) {
 test('everything the recorder owns sits under one folder', () => {
   const paths = recorderPaths({ LOCALAPPDATA: join('C:', 'Users', 'someone', 'AppData', 'Local') }, 'ignored');
   assert.equal(paths.root, join('C:', 'Users', 'someone', 'AppData', 'Local', 'uefn-mcp', 'recorder'));
-  for (const key of ['app', 'bin', 'exe', 'marker', 'config', 'takes', 'state']) assert.ok(paths[key].startsWith(paths.root), key);
+  for (const key of ['app', 'bin', 'exe', 'marker', 'config', 'takes', 'state', 'locks']) assert.ok(paths[key].startsWith(paths.root), key);
   assert.equal(paths.exe, join(paths.root, `obs-${OBS_VERSION}`, 'bin', '64bit', 'obs64.exe'));
   assert.equal(paths.config, join(paths.root, `obs-${OBS_VERSION}`, 'config', 'obs-studio'));
   assert.equal(recorderPaths({ UEFN_RECORDER_DIR: join('D:', 'rec'), LOCALAPPDATA: 'x' }).root, join('D:', 'rec'));
@@ -1193,4 +1193,116 @@ test('a refused take_id stop keeps the running take\'s max_minutes limit', async
   for (let i = 0; i < 20_000 && !(await stoppedAtLimit()); i++) await turn();
   assert.equal(obs.state.recording, false, 'the second take still stopped at its own limit');
   assert.ok(await stoppedAtLimit(), 'the second take is kept as last_take');
+});
+
+/** True once no recorder call holds the lock: the newest lock number has its done file. */
+async function lockFree(paths) {
+  const names = await readdir(paths.locks).catch(() => []);
+  const top = names.filter(name => name.endsWith('.lock')).sort().at(-1);
+  return !top || names.includes(top.replace(/\.lock$/, '.done'));
+}
+
+test('two clients sharing the recorder cannot run a stop and a stop or start at the same time', async (t) => {
+  const root = await folder(t);
+  const paths = recorderPaths({ UEFN_RECORDER_DIR: root });
+  await installed(paths);
+  const take = join(root, 'takes', 'take.mkv');
+  let hold = null;
+  const obs = fakeObs({ outputPath: take, handlers: state => ({
+    async GetRecordStatus() {
+      if (hold) { const gate = hold; hold = null; await gate; }
+      return { outputActive: state.recording, outputDuration: state.recording ? 1500 : 0, outputBytes: state.recording ? 4096 : 0 };
+    },
+  }) });
+  // Two client processes on one PC: same recorder folder and recorder process, different process ids.
+  const { host, log } = fakeHost(paths, obs, { host: { pid: 101, alive: () => true } });
+  const other = { ...host, pid: 202 };
+  const first = await startRecording({}, { paths, host });
+  assert.equal(first.ok, true);
+  await mkdir(dirname(take), { recursive: true });
+  await writeFile(take, 'mkv take');
+
+  // The first client's stop is held at its first status read, inside the lock, after it read take A's state.
+  let open;
+  hold = new Promise(resolve => { open = resolve; });
+  const stopping = stopRecording({ take_id: first.take_id }, { paths, host });
+  for (let i = 0; i < 20_000 && hold; i++) await new Promise(r => setImmediate(r));
+  assert.equal(hold, null, 'the first stop reached its status read');
+
+  // The other client can neither stop take A nor start take B meanwhile.
+  const otherStop = await stopRecording({ keep_open: true }, { paths, host: other });
+  assert.equal(otherStop.code, 'recorder_busy');
+  assert.deepEqual({ pid: otherStop.holder.pid, op: otherStop.holder.op }, { pid: 101, op: 'stop_recording' });
+  const otherStart = await startRecording({}, { paths, host: other });
+  assert.equal(otherStart.code, 'recorder_busy');
+  assert.equal(named(obs, 'StopRecord').length, 0);
+  assert.equal(named(obs, 'StartRecord').length, 1);
+
+  open();
+  const stopped = await stopping;
+  assert.equal(stopped.ok, true, JSON.stringify(stopped));
+  assert.equal(stopped.take_id, first.take_id);
+  assert.equal(named(obs, 'StopRecord').length, 1);
+  assert.equal(log.kills.length, 1, 'the first stop closed the recorder it was asked to close');
+
+  // Once the first call is done, the other client gets the recorder.
+  const second = await startRecording({}, { paths, host: other });
+  assert.equal(second.ok, true, JSON.stringify(second));
+  assert.notEqual(second.take_id, first.take_id);
+  assert.equal(await lockFree(paths), true);
+});
+
+test('a time limit stops only the take that set it, never a take another client started later', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const root = await folder(t);
+  const paths = recorderPaths({ UEFN_RECORDER_DIR: root });
+  await installed(paths);
+  const obs = fakeObs({ outputPath: join(root, 'takes', 'take.mkv') });
+  const { host, log, isRunning } = fakeHost(paths, obs, { host: { pid: 101, alive: () => true } });
+  const deps = { paths, host };
+  const first = await startRecording({ max_minutes: 1 }, deps);
+  assert.equal(first.ok, true);
+  // Another client process stopped take A and started take B. Its own module has its own timer, so this client's
+  // timer for A is still armed: only the recorder and the shared state show the change.
+  const state = JSON.parse(await readFile(paths.state, 'utf8'));
+  await writeFile(paths.state, JSON.stringify({ ...state, take: { ...state.take, take_id: '00000000-0000-4000-8000-00000000000b' } }));
+  const stateBefore = await readFile(paths.state, 'utf8');
+  const reads = named(obs, 'GetRecordStatus').length;
+  t.mock.timers.tick(60_000);
+  const turn = () => new Promise(r => setImmediate(r));
+  for (let i = 0; i < 20_000 && named(obs, 'GetRecordStatus').length === reads; i++) await turn();
+  for (let i = 0; i < 20_000 && !(await lockFree(paths)); i++) await turn();
+  assert.ok(named(obs, 'GetRecordStatus').length > reads, 'the time limit fired');
+  assert.equal(obs.state.recording, true, 'take B is still recording');
+  assert.equal(named(obs, 'StopRecord').length, 0);
+  assert.equal(isRunning(), true);
+  assert.deepEqual(log.kills, []);
+  assert.equal(await readFile(paths.state, 'utf8'), stateBefore);
+});
+
+test('a stop that names a take when nothing is recording, or an idle-only close during a take, changes nothing', async (t) => {
+  const root = await folder(t);
+  const paths = recorderPaths({ UEFN_RECORDER_DIR: root });
+  await installed(paths);
+  const take = join(root, 'takes', 'take.mkv');
+  const obs = fakeObs({ outputPath: take });
+  const { host, log, isRunning } = fakeHost(paths, obs);
+  const deps = { paths, host };
+  const first = await startRecording({}, deps);
+
+  const idle = await stopRecording({ keep_open: false, idle_only: true }, deps);
+  assert.equal(idle.code, 'already_recording');
+  assert.equal(idle.take_id, first.take_id);
+  assert.equal(obs.state.recording, true);
+  assert.equal(isRunning(), true);
+
+  // Take A was stopped by another call that kept the recorder open.
+  obs.state.recording = false;
+  const stateBefore = await readFile(paths.state, 'utf8');
+  const gone = await stopRecording({ take_id: first.take_id, keep_open: false }, deps);
+  assert.equal(gone.code, 'not_recording');
+  assert.equal(isRunning(), true, 'the recorder another call kept open is left open');
+  assert.deepEqual(log.kills, []);
+  assert.equal(await readFile(paths.state, 'utf8'), stateBefore);
+  assert.equal(named(obs, 'StopRecord').length, 0);
 });

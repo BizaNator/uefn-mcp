@@ -84,8 +84,9 @@ that needs H.264 and AAC.
    estimate: see "Take timeline"), `film_start`, `clock`, `tracks`,
    `voice_device`, and `window_title`. The recorder starts hidden in the system
    tray. `max_minutes` (default 30) stops the take by itself while this client
-   is running. When another recorder call is running at that moment, the stop
-   is tried again every 30 seconds.
+   is running. That stop names the take, so it never stops a take that another
+   call or client started later. When another recorder call is running at that
+   moment, the stop is tried again every 30 seconds.
 3. `stop_recording`. Returns `take_id`, `source_path` (MKV), `path` (the MP4
    when it was written), `sha256` of `path`, `bytes`, `duration_ms`,
    `timeline`, `audio_streams`, and `check_clip`: the arguments to pass to
@@ -94,6 +95,8 @@ that needs H.264 and AAC.
    closed unless `keep_open` is true. With `take_id` it stops only that take:
    when another take is being recorded it returns `take_mismatch` and leaves
    that take, its `max_minutes` limit, the recorder and its state as they are.
+   When no take is being recorded it returns `not_recording` and changes
+   nothing, so a recorder another call kept open stays open.
 
    `still_at_ms` also writes one JPEG next to the MKV (`<take>.still.jpg`):
    the first frame at or after that many milliseconds from the take's first
@@ -106,6 +109,15 @@ that needs H.264 and AAC.
    recording, and `last_take` (`take_id`, `path`, `sha256`, `timeline`) of the
    last stopped take, including one stopped by `max_minutes`. It starts
    nothing.
+
+Several clients on one PC (two agents, say) share the recorder folder and the
+recorder. `start_recording` and `stop_recording` take a lock in
+`<recorder folder>/locks` first, so one start or stop runs at a time across all
+of them, and the take a stop checks is read while it holds that lock. A call
+that finds the lock held returns `recorder_busy` with `holder` (process id,
+call, since when); call again in a moment. A lock whose process has ended is
+passed over, never deleted, so a client that crashed cannot block the
+recorder.
 
 A recorder that is alive but does not answer within 15 seconds (a heavy game
 session can slow it) is never closed or replaced while a take was started:
@@ -185,14 +197,17 @@ application, and a title that names two windows refuses the take
 never by its handle, so the bridge checks the pinned window (handle, process,
 start time) right after the recorder picks it, every 5 seconds during the clip,
 and at the end: it must still exist, still have that title, and still be the
-only window of the application with it. `window_checks` counts them. A title
+only window of the application with it. `window_checks` counts them. These
+are samples: a title change that comes and goes between two checks is not
+seen. A title
 that changed (`capture_lapse: "title_changed"`) or that another window took
 (`"title_reused"`) makes the clip `capture_unverified`, because the recorder
 may then show another window. The clip stops only its own take
 (`stop_recording` with its `take_id`): if another call stopped it first, the
 clip is incomplete and fails with `take_mismatch` or `not_recording`, and any
-other take is left running. A recorder the clip started is closed again; one
-that was already running stays open. The MP4 copy is cut to the clip length from the start of
+other take is left running. When another call or client holds the recorder at
+that moment, the clip asks again every second for up to 30 seconds. A recorder
+the clip started is closed again; one that was already running stays open. The MP4 copy is cut to the clip length from the start of
 the take, so it stays within the upload bounds. The MKV keeps the whole take
 and is returned as `original.path`.
 
@@ -230,6 +245,7 @@ older bridge, or the window is not listed), `window_title_not_unique`,
 | `voice_device_not_found` | `voice_device` is not a capture name from `list_audio_devices`. |
 | `already_recording` | A take is running. Call `stop_recording`. |
 | `take_mismatch` | `stop_recording` was given a `take_id` that is not the take being recorded. Nothing was stopped. |
+| `recorder_busy` | Another start or stop is running, in this client or another one on this PC. `holder` names it. Call again in a moment. |
 | `low_disk_space` | Less than 2 GB is free where takes are saved. |
 | `recorder_did_not_start` | OBS did not answer within a minute. A missing Microsoft Visual C++ 2015-2022 x64 runtime is the usual cause. |
 | `record_did_not_start` | OBS refused the recording. The recorder is closed again. |

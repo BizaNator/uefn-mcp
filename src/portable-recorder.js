@@ -19,6 +19,7 @@ import { powershellExe, windowsPowerShellEnv } from './epic-update-state.js';
 import { connectObs, OBS_STATUS } from './obs-websocket.js';
 import { hostId } from './host-clock.js';
 import { CAPTURE_EXECUTABLES } from './window-capture.js';
+import { acquireRecorderLock, processAlive } from './recorder-lock.js';
 
 const runFile = promisify(execFile);
 
@@ -70,7 +71,7 @@ export function recorderPaths(env = process.env, home = homedir()) {
   const bin = join(app, 'bin', '64bit');
   return {
     root, app, bin, exe: join(bin, 'obs64.exe'), marker: join(app, '.uefnmcp-recorder.json'),
-    config: join(app, 'config', 'obs-studio'), takes: join(root, 'takes'), state: join(root, 'state.json'),
+    config: join(app, 'config', 'obs-studio'), takes: join(root, 'takes'), state: join(root, 'state.json'), locks: join(root, 'locks'),
   };
 }
 
@@ -478,6 +479,8 @@ function defaultHost() {
     sleep: ms => new Promise(resolve => setTimeout(resolve, ms)),
     now: () => Date.now(),
     monotonic: () => process.hrtime.bigint(),
+    pid: process.pid,
+    alive: processAlive,
   };
 }
 
@@ -820,21 +823,30 @@ export async function prepareTake(obs, take, host) {
     source_width: width, source_height: height, silenced_global_sources: silenced };
 }
 
-let takeBusy = false;
 let stopTimer = null;
 const AUTO_STOP_RETRY_MS = 30_000;
+const BUSY_NOTE = 'Another recorder call is still running, from this client or another one on this PC. Call again in a moment.';
 
 /**
- * Stop the take when max_minutes is reached. When another recorder call holds the
- * recorder, or it is slow to answer, try again shortly instead of letting the take run on.
- * A later start or stop clears this timer.
+ * Hold the recorder for one change. Every client that shares the recorder folder takes the same lock (see
+ * recorder-lock.js), so a start or stop in one client process never runs alongside one in another.
  */
-function armAutoStop(ms, deps, retriesLeft = 20) {
+async function holdRecorder(paths, host, op) {
+  const lock = await acquireRecorderLock(paths.root, { op, pid: host.pid ?? process.pid, alive: host.alive ?? processAlive });
+  return lock.ok ? lock : fail('recorder_busy', BUSY_NOTE, lock.holder ? { holder: lock.holder } : {});
+}
+
+/**
+ * Stop the take that armed this timer when its max_minutes is reached. The stop names that take, so a timer never
+ * stops a take that another call or client started later. When another recorder call holds the recorder, or it is slow
+ * to answer, try again shortly instead of letting the take run on. A later start or stop in this client clears this timer.
+ */
+function armAutoStop(ms, deps, takeId, retriesLeft = 20) {
   clearTimeout(stopTimer);
   stopTimer = setTimeout(async () => {
-    const result = await stopRecording({ keep_open: false }, deps).catch(() => null);
+    const result = await stopRecording({ take_id: takeId, keep_open: false }, deps).catch(() => null);
     if (retriesLeft > 0 && ['recorder_busy', 'recorder_unresponsive'].includes(result?.code)) {
-      armAutoStop(deps.autoStopRetryMs ?? AUTO_STOP_RETRY_MS, deps, retriesLeft - 1);
+      armAutoStop(deps.autoStopRetryMs ?? AUTO_STOP_RETRY_MS, deps, takeId, retriesLeft - 1);
     }
   }, ms);
   stopTimer.unref?.();
@@ -861,10 +873,11 @@ export async function startRecording(args = {}, deps = {}) {
   const takesDir = input.output_dir || paths.takes;
   if (!win32.isAbsolute(takesDir) && !isAbsolute(takesDir)) return fail('invalid_output_dir', 'output_dir must be an absolute path on this machine.');
   if (/^[/\\]{2}/.test(takesDir)) return fail('invalid_output_dir', 'output_dir must be on a local drive.');
-  if (takeBusy) return fail('recorder_busy', 'Another recorder call is still running.');
-  takeBusy = true;
+  let lock;
   let obs;
   try {
+    lock = await holdRecorder(paths, host, 'start_recording');
+    if (!lock.ok) return lock;
     let link = await connectRunning(paths, host);
     if (link?.unresponsive) {
       if (link.state.take) {
@@ -922,7 +935,7 @@ export async function startRecording(args = {}, deps = {}) {
     };
     await writeState(paths, { ...link.state, take });
     // Best effort: holds only while this client process is alive.
-    armAutoStop(input.max_minutes * 60_000, deps);
+    armAutoStop(input.max_minutes * 60_000, deps, take.take_id);
     return {
       ok: true, recording: true, ...take, source_width: prepared.source_width, source_height: prepared.source_height,
       silenced_global_sources: prepared.silenced_global_sources,
@@ -933,7 +946,7 @@ export async function startRecording(args = {}, deps = {}) {
     return fail('recorder_failed', `The recorder call failed: ${err?.message || err}`);
   } finally {
     obs?.close();
-    takeBusy = false;
+    if (lock?.ok) await lock.release().catch(() => {});
   }
 }
 
@@ -952,10 +965,12 @@ export async function stopRecording(args = {}, deps = {}) {
   const host = hostOf(deps);
   const paths = pathsOf(deps, host);
   if (host.platform !== 'win32') return fail('unsupported_platform', `The recorder runs on Windows only (this host is ${host.platform}).`);
-  if (takeBusy) return fail('recorder_busy', 'Another recorder call is still running.');
-  takeBusy = true;
+  let lock;
   let obs;
   try {
+    // The take state is read after the lock is held, so it is the state no other client can change until this call ends.
+    lock = await holdRecorder(paths, host, 'stop_recording');
+    if (!lock.ok) return lock;
     const link = await connectRunning(paths, host);
     if (link?.unresponsive) {
       return fail('recorder_unresponsive', `${UNRESPONSIVE_NOTE} The take was not stopped. Call stop_recording again in a moment.`, { take: link.state.take ?? null });
@@ -964,9 +979,15 @@ export async function stopRecording(args = {}, deps = {}) {
     obs = link.obs;
     const take = link.state.take ?? null;
     const before = await obs.call('GetRecordStatus');
-    // Checked under this call's guard and before the max_minutes timer is touched: a take_id names the only take this
-    // call may stop. Another take is left as it is, its own time limit included.
-    if (args.take_id && before.outputActive && take?.take_id !== args.take_id) {
+    // Checked under the lock and before the max_minutes timer is touched: a take_id names the only take this call may
+    // stop. Another take is left as it is, its own time limit included, and so are the recorder and its state.
+    if (args.idle_only && before.outputActive) {
+      return fail('already_recording', 'A take is being recorded, so the recorder was left running.', { take_id: take?.take_id ?? null });
+    }
+    if (args.take_id && !before.outputActive) {
+      return fail('not_recording', 'No take is being recorded, so that take was already stopped by another call. Nothing was changed.', { take_id: null });
+    }
+    if (args.take_id && take?.take_id !== args.take_id) {
       return fail('take_mismatch', 'The take being recorded is not that take_id, so it was left running. That take was stopped by another call.',
         { take_id: take?.take_id ?? null });
     }
@@ -1049,7 +1070,7 @@ export async function stopRecording(args = {}, deps = {}) {
     return fail('recorder_failed', `The recorder call failed: ${err?.message || err}`);
   } finally {
     obs?.close();
-    takeBusy = false;
+    if (lock?.ok) await lock.release().catch(() => {});
   }
 }
 
@@ -1099,7 +1120,7 @@ export function registerPortableRecorder(server, deps = {}) {
     max_minutes: z.number().int().min(1).max(240).optional().describe('Stop the take after this many minutes. Default 30'),
   }, async args => reply(await startRecording(args, deps)));
   server.tool('stop_recording', STOP_DESCRIPTION, {
-    take_id: z.string().uuid().optional().describe('Stop only this take, from start_recording. Another take is left running and take_mismatch is returned'),
+    take_id: z.string().uuid().optional().describe('Stop only this take, from start_recording. Another take is left running and take_mismatch is returned; with no take recording, not_recording is returned and nothing changes'),
     keep_open: z.boolean().optional().describe('Leave the private recorder running for another take'),
     remux: z.boolean().optional().describe('Write an MP4 copy with FFmpeg. Default true'),
     still_at_ms: z.number().int().min(0).max(240 * 60_000).optional().describe('Also write one JPEG of the first frame at or after this many milliseconds from the take\'s first frame, for a report still or thumbnail. Its measured frame time is in the timeline'),

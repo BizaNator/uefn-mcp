@@ -43,6 +43,8 @@ const defaultRecorder = { status: recordingStatus, start: startRecording, stop: 
 // (handle, process, start time) still has that title, and that no other window of the application has it, right after
 // the recorder picks its window, this often during the clip, and at the end.
 const WINDOW_CHECK_MS = 5000;
+const STOP_RETRIES = 30;
+const STOP_RETRY_MS = 1000;
 
 async function windowCheck(capture, source, identity, title) {
   try {
@@ -87,7 +89,8 @@ async function recordWithSound({ source, identity, title, titleUnique, seconds, 
     // A recorder this call opened is closed again; one that was already running is left as it was.
     if (!status.running && !['recorder_busy', 'recorder_unresponsive', 'already_recording'].includes(start.code)) {
       const after = await recorder.status({}, recorder.deps).catch(() => null);
-      if (after?.running && !after.recording && after.responsive !== false) await recorder.stop({ keep_open: false }, recorder.deps).catch(() => null);
+      // idle_only: the recorder is closed only if no take is recording by the time the stop holds the recorder lock.
+      if (after?.running && !after.recording && after.responsive !== false) await recorder.stop({ keep_open: false, idle_only: true }, recorder.deps).catch(() => null);
     }
     return { audio: unavailable(start.code, start.error) };
   }
@@ -111,7 +114,13 @@ async function recordWithSound({ source, identity, title, titleUnique, seconds, 
   } catch (error) { aborted = error; }
   // Only this clip's take is stopped. The MP4 copy is cut to the clip length (the MKV keeps the whole take), so it
   // stays within the upload bounds.
-  const stop = await recorder.stop({ take_id: start.take_id, keep_open: Boolean(status.running) }, { ...recorder.deps, copyDurationMs: seconds * 1000 });
+  // Another call or client may hold the recorder for a moment, so a busy or slow recorder is asked again.
+  let stop;
+  for (let attempt = 0; ; attempt++) {
+    stop = await recorder.stop({ take_id: start.take_id, keep_open: Boolean(status.running) }, { ...recorder.deps, copyDurationMs: seconds * 1000 });
+    if (!['recorder_busy', 'recorder_unresponsive'].includes(stop.code) || attempt >= STOP_RETRIES) break;
+    await wait(STOP_RETRY_MS);
+  }
   if (aborted) throw aborted;
   const base = { source, window: identity, backend: 'recorder', take_id: start.take_id ?? null, startedAt: start.film_started_at ?? null, window_checks: windowChecks };
   if (!stop.ok || stop.take_id !== start.take_id) {
