@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { runLogScan } from '../src/moderation-gate.js';
-import { alertArgs, alertRequestId, assetPath, hostedPayload, raiseStudioAlerts, showModerationToast, toastScript } from '../src/studio-alerts.js';
+import { alertArgs, alertRequestId, assetPath, hostedPayload, raiseStudioAlerts, raiseTestAlert, showModerationToast, TEST_ASSET, toastScript } from '../src/studio-alerts.js';
 
 const text = (obj) => ({ content: [{ type: 'text', text: JSON.stringify(obj) }] });
 const REJ = ['rejection', 'Textures/T_Poster.uasset', '[2026.12.10-18.00.00:000][  0]LogVKEditorModeration: Error: /Rooftop/Textures/T_Poster rejected'];
@@ -103,5 +103,41 @@ describe('studio alerts from the moderation gate', () => {
     assert.equal(seen.filter((k) => k.includes('rejection')).length, 1);
     const broken = runLogScan({ env, onFindings: () => { throw new Error('boom'); } });
     assert.equal(broken.error, undefined, 'a reporter failure never breaks the scan');
+  });
+
+  it('test_alert shows the toast and raises a TEST validation alert, enrolling once, and never blocks', async () => {
+    const spawned = [];
+    const spawn = (cmd, args) => { spawned.push([cmd, args]); return { on() {}, unref() {} }; };
+    let first = true;
+    const { call, calls } = fakeHosted({
+      project_identify: { ok: true, result: text({ found: true, org_id: 'org_1', project: { canonical_id: 'p_rooftop' } }) },
+      studio_alert_raise: () => {
+        if (first) { first = false; return { ok: false, error: 'This credential is not enrolled in the Studio. Call studio_agent_enroll with this org_id first.' }; }
+        return { ok: true, result: text({ alert: { alert_id: 'al_1', count: 1 } }) };
+      },
+      studio_agent_enroll: { ok: true, result: text({ agent_id: 'a' }) },
+    });
+    const out = await raiseTestAlert({ island: '/isl/Rooftop', env: {}, call, host: 'STUDIO-PC', identify: claim, platform: 'win32', spawn, now: new Date('2026-12-11T16:00:00Z') });
+    assert.equal(out.ok, true);
+    assert.equal(out.toast.shown, true);
+    assert.deepEqual(out.studio, { raised: true, org_id: 'org_1', project_id: 'p_rooftop', alert_id: 'al_1', count: 1 });
+    const raise = calls.filter((c) => c.tool === 'studio_alert_raise').at(-1).args;
+    assert.equal(raise.kind, 'validation');
+    assert.equal(raise.severity, 'warning');
+    assert.equal(raise.asset, TEST_ASSET);
+    assert.match(raise.summary, /^TEST ALERT from STUDIO-PC: not a real problem, nothing is blocked/);
+    assert.match(raise.request_id, /^test-[0-9a-f]{32}$/);
+    assert.equal(calls.filter((c) => c.tool === 'studio_agent_enroll').length, 1);
+    assert.ok(calls.every((c) => c.opts?.oauth?.interactive === false), 'never opens a browser');
+    const script = Buffer.from(spawned[0][1].at(-1), 'base64').toString('utf16le');
+    const xml = Buffer.from(/FromBase64String\('([^']+)'\)/.exec(script)[1], 'base64').toString('utf8');
+    assert.match(xml, /UEFNMCP test alert \(Rooftop\)/);
+    // Off switches and a project outside any Studio come back as reasons.
+    const off = await raiseTestAlert({ env: { UEFN_STUDIO_ALERTS: '0', UEFN_MODERATION_TOAST: '0' }, call, platform: 'win32', spawn, identify: claim });
+    assert.equal(off.ok, false);
+    assert.equal(off.studio.skipped, 'UEFN_STUDIO_ALERTS=0');
+    assert.equal(off.toast.reason, 'UEFN_MODERATION_TOAST=0');
+    const none = await raiseTestAlert({ env: {}, call: fakeHosted({ project_identify: { ok: true, result: text({ found: false }) } }).call, platform: 'linux', spawn, identify: claim });
+    assert.equal(none.studio.skipped, 'project is not registered in a Studio');
   });
 });

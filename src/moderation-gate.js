@@ -38,7 +38,7 @@ import path from 'node:path';
 import { stripPythonLiterals } from './python-scripting.js';
 import { listStagedModules, pickStagedModule, projectContentRoots } from './verse-file-budget.js';
 import { lowFreeRamPreflight } from './low-free-ram.js';
-import { raiseStudioAlerts, showModerationToast } from './studio-alerts.js';
+import { raiseStudioAlerts, raiseTestAlert, showModerationToast } from './studio-alerts.js';
 
 export const SANCTIONS_PAGE = 'https://safety.epicgames.com/sanctions-and-appeals/my-sanctions-and-appeals';
 export const DEFAULT_MAX_SYNC_AGE_HOURS = 24;
@@ -916,6 +916,7 @@ export async function moderationGate({ action, projectPath, page_text, page_path
     const guard = guardUpload({ projectPath, env, now, log, readFreeRam });
     return { ok: true, verdict: 'PASS', disabled: true, ...where, adopted: Boolean(ledgerFile && existsSync(ledgerFile)), note: guard.note, ...(guard.warnings?.length ? { warnings: guard.warnings } : {}) };
   }
+  if (action === 'test_alert') return { ...(await raiseTestAlert({ island: loc.island, env, now })), ...where };
   if (action === 'scan_logs' || action === 'ack_log') {
     const scan = runLogScan({ env, now, island: loc.island });
     if (action === 'ack_log') {
@@ -973,5 +974,5 @@ export async function moderationGate({ action, projectPath, page_text, page_path
     const reasons = checkLedger(ledger, { now, contentRoot, env });
     return { ok: true, ...where, asset, fixed_md5: a.fixed_md5, verdict: reasons.length ? 'BLOCK' : 'PASS', reasons, ...(saveNote ? { note: saveNote } : {}) };
   }
-  return { ok: false, error: `Unknown action ${action}. Use check, sync, resolve, status, scan_logs or ack_log.` };
+  return { ok: false, error: `Unknown action ${action}. Use check, sync, resolve, status, scan_logs, ack_log or test_alert.` };
 }

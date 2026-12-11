@@ -99,6 +99,34 @@ export function alertArgs(found, { island = '', state, host = hostname(), orgId,
 
 const NOT_ENROLLED = /not enrolled|studio_agent_enroll/i;
 
+/** One studio_alert_raise; enrolls this credential once and retries when the Studio does not know it yet. */
+async function raiseOne(call, args, opts, state) {
+  let res = await call('studio_alert_raise', args, opts);
+  if (!res?.ok && !state.enrolled && NOT_ENROLLED.test(String(res?.error || ''))) {
+    state.enrolled = true;
+    const en = await call('studio_agent_enroll', { org_id: args.org_id }, opts);
+    if (en?.ok) res = await call('studio_alert_raise', args, opts);
+  }
+  return res;
+}
+
+/** The Studio and project this island is registered in: { orgId, projectId, opts } or { skipped }. */
+async function studioTarget({ island, env, call, identify }) {
+  const claim = identify({ env: { ...env, UEFN_PROJECT_PATH: island || env.UEFN_PROJECT_PATH || '' } });
+  if (!claim) return { skipped: 'no project identity' };
+  const { detected_from: _local, ...project } = claim;
+  // A background scan uses an existing sign-in only.
+  const opts = { oauth: { interactive: false }, timeoutMs: 15_000 };
+  const orgHint = String(env.UEFN_HOSTED_ORG_ID || '').trim();
+  const identified = await call('project_identify', { ...(orgHint ? { org_id: orgHint } : {}), project }, opts);
+  if (!identified?.ok) return { skipped: `project_identify: ${identified?.error || 'failed'}` };
+  const id = hostedPayload(identified);
+  const orgId = typeof id.org_id === 'string' ? id.org_id : '';
+  const projectId = typeof id.project?.canonical_id === 'string' ? id.project.canonical_id : '';
+  if (id.found !== true || !orgId || !projectId) return { skipped: 'project is not registered in a Studio' };
+  return { orgId, projectId, opts };
+}
+
 /**
  * Raise a Studio alert for each new rejection. Resolves to
  * { raised: [{asset, alert_id, repeated}], skipped?: reason, errors: [] }.
@@ -115,27 +143,13 @@ export async function raiseStudioAlerts(found, {
   try {
     if (studioAlertsOff(env)) return { raised: [], skipped: 'UEFN_STUDIO_ALERTS=0', errors };
     if (!(found || []).some(([kind]) => kind === 'rejection')) return { raised: [], skipped: 'no new rejection', errors };
-    const claim = identify({ env: { ...env, UEFN_PROJECT_PATH: island || env.UEFN_PROJECT_PATH || '' } });
-    if (!claim) return { raised: [], skipped: 'no project identity', errors };
-    const { detected_from: _local, ...project } = claim;
-    // A background scan uses an existing sign-in only.
-    const opts = { oauth: { interactive: false }, timeoutMs: 15_000 };
-    const orgHint = String(env.UEFN_HOSTED_ORG_ID || '').trim();
-    const identified = await call('project_identify', { ...(orgHint ? { org_id: orgHint } : {}), project }, opts);
-    if (!identified?.ok) return { raised: [], skipped: `project_identify: ${identified?.error || 'failed'}`, errors };
-    const id = hostedPayload(identified);
-    const orgId = typeof id.org_id === 'string' ? id.org_id : '';
-    const projectId = typeof id.project?.canonical_id === 'string' ? id.project.canonical_id : '';
-    if (id.found !== true || !orgId || !projectId) return { raised: [], skipped: 'project is not registered in a Studio', errors };
+    const target = await studioTarget({ island, env, call, identify });
+    if (target.skipped) return { raised: [], skipped: target.skipped, errors };
+    const { orgId, projectId, opts } = target;
     const raised = [];
-    let enrolled = false;
+    const enroll = { enrolled: false };
     for (const args of alertArgs(found, { island, state, host, orgId, projectId })) {
-      let res = await call('studio_alert_raise', args, opts);
-      if (!res?.ok && !enrolled && NOT_ENROLLED.test(String(res?.error || ''))) {
-        enrolled = true;
-        const en = await call('studio_agent_enroll', { org_id: orgId }, opts);
-        if (en?.ok) res = await call('studio_alert_raise', args, opts);
-      }
+      const res = await raiseOne(call, args, opts, enroll);
       if (res?.ok) {
         const body = hostedPayload(res);
         const alert = body.alert && typeof body.alert === 'object' ? body.alert : body;
@@ -170,6 +184,77 @@ export function toastScript(title, body) {
   ].join('; ');
 }
 
+/** Show one Windows toast without waiting for PowerShell. Returns { shown, reason? }; never throws. */
+export function showToast(title, body, { env = process.env, platform = process.platform, spawn = spawnAsync } = {}) {
+  try {
+    if (platform !== 'win32') return { shown: false, reason: 'not Windows' };
+    if (toastOff(env)) return { shown: false, reason: 'UEFN_MODERATION_TOAST=0' };
+    const encoded = Buffer.from(toastScript(title, body), 'utf16le').toString('base64');
+    const child = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-EncodedCommand', encoded], { detached: true, stdio: 'ignore', windowsHide: true });
+    child?.on?.('error', () => {});
+    child?.unref?.();
+    return { shown: true };
+  } catch (err) {
+    return { shown: false, reason: err?.message || String(err) };
+  }
+}
+
+export const TEST_ASSET = '/Test/UEFNMCP_Test_Alert';
+
+/**
+ * moderation_gate action=test_alert: prove both ends without a real rejection.
+ * Shows the toast on this PC and raises a validation alert marked TEST in the
+ * Studio that holds this project. Writes nothing to the ledger or the log state
+ * and blocks no upload. Each run is a new sighting (the open test alert counts
+ * up, so the Portal pop-up shows again). Never throws.
+ */
+export async function raiseTestAlert({
+  island = '',
+  env = process.env,
+  call = callHostedMcp,
+  host = hostname(),
+  identify = detectProjectIdentity,
+  platform = process.platform,
+  spawn = spawnAsync,
+  now = new Date(),
+} = {}) {
+  const project = island ? path.basename(island) : 'UEFN';
+  const toast = showToast(`UEFNMCP test alert (${project})`, `This is a test from moderation_gate on ${host}. Nothing is blocked. Check the Portal for the test alert.`, { env, platform, spawn });
+  let studio;
+  try {
+    if (studioAlertsOff(env)) studio = { raised: false, skipped: 'UEFN_STUDIO_ALERTS=0' };
+    else {
+      const target = await studioTarget({ island, env, call, identify });
+      if (target.skipped) studio = { raised: false, skipped: target.skipped };
+      else {
+        const args = {
+          org_id: target.orgId,
+          project_id: target.projectId,
+          request_id: `test-${createHash('sha256').update(`${host}\n${now.toISOString()}`, 'utf8').digest('hex').slice(0, 32)}`,
+          kind: 'validation',
+          severity: 'warning',
+          asset: TEST_ASSET,
+          asset_class: 'Test',
+          rule: 'Test alert',
+          summary: `TEST ALERT from ${host}: not a real problem, nothing is blocked. Raised by moderation_gate action=test_alert to check the Portal pop-up and the Windows toast. Mark it fixed when you have seen it.`.slice(0, 600),
+          machine: String(host).slice(0, 80),
+        };
+        const res = await raiseOne(call, args, target.opts, { enrolled: false });
+        if (res?.ok) {
+          const body = hostedPayload(res);
+          const alert = body.alert && typeof body.alert === 'object' ? body.alert : body;
+          studio = { raised: true, org_id: target.orgId, project_id: target.projectId, alert_id: alert.alert_id || '', count: alert.count ?? null };
+        } else {
+          studio = { raised: false, error: String(res?.error || 'failed').slice(0, 300) };
+        }
+      }
+    }
+  } catch (err) {
+    studio = { raised: false, error: err?.message || String(err) };
+  }
+  return { ok: Boolean(toast.shown || studio.raised), toast, studio, note: 'A test: the ledger and the log state are unchanged and no upload is blocked.' };
+}
+
 /**
  * Show a Windows toast for new moderation findings on this PC. Returns
  * { shown: boolean, reason? }. Does not wait for PowerShell; never throws.
@@ -183,11 +268,7 @@ export function showModerationToast(found, { island = '', env = process.env, pla
     const project = island ? path.basename(island) : 'UEFN';
     const title = `Moderation alert: stop uploading (${project})`;
     const body = `${rels.slice(0, 3).join(', ')}${rels.length > 3 ? ` and ${rels.length - 3} more` : ''}. Fix it before any Upload to Private Version, Launch Session or Push Changes.`;
-    const encoded = Buffer.from(toastScript(title, body), 'utf16le').toString('base64');
-    const child = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-EncodedCommand', encoded], { detached: true, stdio: 'ignore', windowsHide: true });
-    child?.on?.('error', () => {});
-    child?.unref?.();
-    return { shown: true };
+    return showToast(title, body, { env, platform, spawn });
   } catch (err) {
     return { shown: false, reason: err?.message || String(err) };
   }
