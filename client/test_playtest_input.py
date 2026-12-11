@@ -287,25 +287,53 @@ class ScopedInput(unittest.TestCase):
         bridge._SCOPED_SHOTS['fixture'] = copy.deepcopy(self.identity)
         bridge._SCOPED_SHOT_INPUT['fixture']['target'] = 'xbox'
 
-    def test_console_shot_rejects_all_input_before_dispatch(self):
-        self.use_console_shot()
-        actions = ({'type': 'gamepad', 'state': {'buttons': ['a']}, 'ms': 100},
-                   {'type': 'key', 'key': 'w'}, {'type': 'click', 'x': 0, 'y': 0},
-                   {'type': 'text', 'text': 'test'}, {'type': 'close_client'})
-        for action in actions:
+    def test_console_shot_accepts_key_click_and_text_input(self):
+        # Bridge v9: Xbox shots take input like any other allow-listed window; the identity,
+        # foreground and hit-test guards still apply.
+        for action in ({'type': 'key', 'key': 'w'}, {'type': 'click', 'x': 0, 'y': 0},
+                       {'type': 'text', 'text': 'test'}):
             with self.subTest(action=action):
-                with patch.object(bridge, '_gamepad_adapter', side_effect=AssertionError('gamepad touched')):
-                    out = self.call(action)
-                self.assertEqual(out.get('error'), 'console_capture_only')
+                bridge._SCOPED_SHOTS['fixture'] = copy.deepcopy(self.identity)
+                bridge._SCOPED_SHOT_INPUT['fixture'] = dict(captured_monotonic=10.0, width=400, height=300, target='fortnite')
+                self.use_console_shot()
+                bridge._SHOTS.add(-100, 50, 0.5, sid='fixture')
+                self.events.clear()
+                out = self.call(action)
+                self.assertTrue(out.get('ok'), out)
+                self.assertEqual(out.get('outcome'), 'input_sent')
+                self.assertTrue(self.events, action)
+
+    def test_console_shot_still_refuses_input_when_focus_changed(self):
+        self.use_console_shot()
+        self.foreground = '999'
+        out = self.call({'type': 'key', 'key': 'w'})
+        self.assertEqual(out.get('error'), 'window_focus_changed')
         self.assertEqual(self.events, [])
 
-    def test_gamepad_worker_rejects_console_identity_before_loading_adapter(self):
+    def test_close_client_stays_fortnite_only_on_console_shots(self):
         self.use_console_shot()
-        request = dict(window=self.identity, captured=10.0, state={'buttons': ['a']}, ms=100)
-        with patch.object(bridge, '_gamepad_adapter', side_effect=AssertionError('gamepad touched')):
-            with self.assertRaisesRegex(ValueError, 'invalid_gamepad_request'):
-                bridge._dispatch_gamepad(request)
+        out = self.call({'type': 'close_client'})
+        self.assertEqual(out.get('error'), 'only_fortnite_client_may_close')
         self.assertEqual(self.events, [])
+
+    def test_gamepad_worker_dispatches_to_a_console_identity(self):
+        self.use_console_shot()
+        request = dict(window=copy.deepcopy(self.identity), captured=10.0, state={'buttons': ['a']}, ms=100)
+        sent = []
+
+        @contextmanager
+        def target():
+            self.events.append('attach')
+            try:
+                yield lambda report: sent.append(bytes(report).hex())
+            finally:
+                self.events.append('remove')
+
+        with patch.object(gamepad, 'x360_target', target):
+            out = bridge._dispatch_gamepad(request)
+        self.assertTrue(out['ok'], out)
+        self.assertEqual(self.events, ['attach', 'remove'])
+        self.assertEqual(len(sent), 2)
 
     def test_gamepad_validates_the_report_before_connecting(self):
         for state in ({'buttons': ['dpad_left', 'dpad_right']}, {'left_trigger': True},

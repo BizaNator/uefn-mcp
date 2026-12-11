@@ -14,10 +14,13 @@ Read the hosted playbook through `call_hosted_mcp`:
 Call `list_skills` / `get_skill('uefn-console-playtest')` if this pointer looks stale.
 Do not invent parallel flows.
 
-No console route is released in this client, for capture or for control.
-Report each route with the status word the hosted playbook gives it
-(`released`, `witnessed`, `partial`, `failed`, `not_run`, `reserved`), and
-never call a lower status supported.
+The Xbox route (console:xbox, the native Xbox app window) is released for
+capture and for control: bridge v9 accepts controller, click, key and text
+input on Xbox shots, and playtest platform xbox with mode control sends
+controller choices. Bulkshit Dragon's dragoncamp crew verified Xbox console
+control with input in real-world use. PlayStation routes
+(console:ps_remote_play, console:chiaki) are reserved by the bridge. Report
+each route with the status word the hosted playbook gives it.
 
 The `gamepad` action in `enable_toolset('playtest')` is a PC playtest input.
 It plugs a virtual Xbox 360 controller in for each action, and it is not

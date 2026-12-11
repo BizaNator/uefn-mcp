@@ -902,7 +902,7 @@ async function execute(r, args, scenario, limits, starts, deps) {
       if (rule.action && r.mode === 'control') {
         let action = { ...rule.action }, controller;
         if (action.type === 'controller') {
-          // Console runs only: the typed choice resolves through the reviewed action map.
+          // Console runs only: the typed choice resolves through the action map.
           const resolved = resolveControllerAction(action, answers, state, r.console);
           if (resolved.review) { r.outcome = 'CONTROLLER_REVIEW'; r.reason = resolved.review; break; }
           action = resolved.dispatch; controller = resolved.controller;

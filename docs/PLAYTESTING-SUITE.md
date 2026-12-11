@@ -697,18 +697,18 @@ capture, rejected input, no matching rule and no progress retain explicit reason
 Outcomes: PASS, FAIL, OBSERVED, NOT_WITNESSED, CONTROLLER_REVIEW, ERROR, STOPPED.
 Frontier models plan/review; typed observations and code drive each declared step.
 
-### Console platforms (draft, gated off)
+### Console platforms
 
-`playtest` takes `platform`: `pc` (default), `xbox` or `ps`. Console runs are a
-DRAFT runner contract (BMON-1313). They are refused by default and stay refused
-until console capture (BMON-1312) and the reviewed controller map (BMON-1311) are
-proven. The shared contract that the runner, the 1312 bridge and the 1311 map
+`playtest` takes `platform`: `pc` (default), `xbox` or `ps`. Xbox console
+runs (BMON-1313) are enabled by default, for observe and for control. Bulkshit
+Dragon's dragoncamp crew verified Xbox console control with input in real-world
+use. The shared contract that the runner, the 1312 bridge and the 1311 map
 use is `src/data/console-route-contract.json`. It covers route IDs, capture
 identity, the control input shape and the action-map binding.
 
-| Route (`source`) | Platform | Bridge v7 (#257) status | Process image |
+| Route (`source`) | Platform | Bridge status | Process image |
 |---|---|---|---|
-| `console:xbox` | xbox | capture supported, `capture_only:true`, every input refused | Gaming App package, directly owned or a verified child of Windows Application Frame Host |
+| `console:xbox` | xbox | capture supported from bridge v7; control (controller, click, key, text) supported from bridge v9 | Gaming App package, directly owned or a verified child of Windows Application Frame Host |
 | `console:ps_remote_play` | ps | reserved (refused) | `RemotePlay.exe` |
 | `console:chiaki` | ps | reserved (refused) | `chiaki.exe` |
 
@@ -722,34 +722,27 @@ reads this pinned table for the reported version. A bridge version without a
 table supports no console route, so v6 is refused. Generic `window_input` or
 gamepad health from the bridge never counts as console evidence.
 
-**All console control is off.** No bridge version supports control on any
-route. Control stays off until BMON-1311 provides both a reviewed
-route-specific transport and a reviewed action map.
+**Xbox control is on** from bridge v9. Bridges v7 and v8 still refuse input on
+Xbox shots, so a control run on those bridges returns
+`console_control_requires_bridge_v9`. PlayStation routes are reserved.
 
 A non-pc run must pass every check below before any capture, judge call or
 hosted run record is made.
 
-1. **Opt-in.** Client config must set `UEFN_PLAYTEST_CONSOLE=1`.
-   - Otherwise: `console_playtest_disabled`.
-2. **Source.** `source` must be a route from the table above for that platform.
+1. **Source.** `source` must be a route from the table above for that platform.
    - Otherwise: `console_source_required`, `unknown_console_source` or `console_source_platform_mismatch`.
-3. **Actions.** Only `controller` and `wait` actions are allowed.
+2. **Actions.** Only `controller` and `wait` actions are allowed.
    - Keyboard, mouse, text and raw `gamepad` actions return `console_requires_controller_choices`.
    - On a pc run, `controller` actions return `controller_choice_requires_console_platform`.
-4. **Bridge route support.** The bridge's version must have a pinned table, and the route must be marked supported in it.
+3. **Bridge route support.** The bridge's version must have a pinned table, and the route must be marked supported in it.
    - Otherwise: `console_capture_target_unverified: bridge_version_unsupported:<v>`, `route_reserved:<route>` or `route_not_supported:<route>`.
-   - A control run on a capture-only route returns `console_control_transport_unverified: route_capture_only:<route>`.
-5. **Reviewed action map.** Client config `UEFN_PLAYTEST_CONSOLE_ACTION_MAP` must name a `.json` file with these fields:
+   - A control run on a bridge before v9 returns `console_control_requires_bridge_v9: bridge_capture_only:<route>`.
+4. **Action map.** When client config `UEFN_PLAYTEST_CONSOLE_ACTION_MAP` names no file, the built-in reference table (`REFERENCE_PAD_STATES`) is used. A named `.json` file is checked for:
    - `schema:"uefn-console-action-map/2"` and a matching `platform`;
-   - `review:{status:"reviewed",ticket:"BMON-1311",reviewer,reviewed_at,receipt}`;
-   - `routes:{<route>:{capture:{status,receipt},control:{status,receipt}}}`, which binds the route;
    - `choices:{<choice>:<gamepad state>}`, covering every choice the scenario can send.
 
-   Otherwise: `console_action_map_unverified: <reason>`. The route's `capture.status` must also be `verified` with a receipt; otherwise `console_capture_target_unverified: no_verified_capture_receipt`. Passing this step is enough for an observe run.
-6. **Control (future).** A control run needs all of these:
-   - a route whose bridge status supports control;
-   - a verified `control` receipt in the binding;
-   - a controller that can attach right now. This is required but never sufficient on its own.
+   Review blocks and route receipts are optional. Otherwise: `console_action_map_unverified: <reason>`.
+5. **Control.** A control run needs a bridge that supports control on the route (v9 for xbox) and a controller that can attach right now.
 
    Otherwise: `console_control_transport_unverified: <reason>`.
 
@@ -784,7 +777,7 @@ of `controller_choice_invalid: <why>`, `controller_choice_ambiguous` or
 `controller_choice_uncertain`. The input receipt records
 `confidence_measure:"choice_probability"` and its value.
 
-The reviewed map turns each choice into an Xbox 360 report. That report is sent
+The action map turns each choice into an Xbox 360 report. That report is sent
 as the plain bridge request
 `{cmd:"window_input",shot,window,action:{type:"gamepad",state,ms},max_age_ms}`.
 The bridge works out the console target from the shot.
@@ -792,7 +785,7 @@ The bridge works out the console target from the shot.
 All existing guards apply unchanged: frame freshness, exact-frame recapture,
 window identity, local and hosted stop, budgets, and no-progress review. Each
 console frame must also match the 1312 capture identity:
-- `capture_version` 1, the route's target, backend `printwindow`, and `capture_only:true` on a capture-only route (a `capture_only` frame never feeds a control run: `console_capture_only`);
+- `capture_version` 1, the route's target and backend `printwindow`;
 - an allow-listed process image;
 - `cloaked:false`, an empty owner chain, and a window class that is not a shell
   class;

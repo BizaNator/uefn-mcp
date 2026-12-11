@@ -91,8 +91,8 @@ test('real MCP registration dispatches exact selector and refuses monitor captur
       package_family: 'Microsoft.GamingApp_8wekyb3d8bbwe' };
     reply = () => ({ ...good(), target, window: consoleIdentity });
     const olderBridge = await client.callTool({ name: 'cu_screenshot', arguments: { target } });
-    assert.equal(olderBridge.isError, true);
-    assert.equal(olderBridge.content.some(part => part.type === 'image'), false);
+    assert.equal(olderBridge.isError, false, JSON.stringify(olderBridge));
+    assert.equal(olderBridge.content.some(part => part.type === 'image'), true);
     seen = [];
     reply = () => ({ ...good(), target, window: consoleIdentity, capture_only: true });
     const captured = await client.callTool({ name: 'cu_screenshot', arguments: { target } });
@@ -100,7 +100,7 @@ test('real MCP registration dispatches exact selector and refuses monitor captur
     assert.deepEqual(seen, [{ cmd: 'window_screenshot', target, max_edge: 1280 }]);
     const capture = JSON.parse(captured.content[0].text);
     assert.equal(capture.window.executable, executable);
-    assert.equal(capture.capture_only, true);
+    assert.equal(capture.capture_only, undefined);
     reply = () => ({ ...good(), target, window: { ...consoleIdentity, cloaked: true }, capture_only: true });
     const hidden = await client.callTool({ name: 'cu_screenshot', arguments: { target } });
     assert.equal(hidden.isError, true);
@@ -215,7 +215,7 @@ test('the window title and its uniqueness pass through for a title-bound recorde
  m=await meta({...good(),title:null,title_unique:true});assert.equal(m.title_unique,false);
 });
 
-test('Xbox frame host has a distinct packaged child and remains capture-only', async () => {
+test('Xbox frame host has a distinct packaged child', async () => {
  const hostedApp = {hwnd:'201',pid:49,process_started:'321',executable:'XboxPcApp.exe',package_family:'Microsoft.GamingApp_8wekyb3d8bbwe'};
  const frame = {...identity, executable:'ApplicationFrameHost.exe',window_class:'ApplicationFrameWindow',cloaked:false,hosted_app:hostedApp};
  reply=()=>({...good(), target:'xbox', capture_only:true,window:frame});

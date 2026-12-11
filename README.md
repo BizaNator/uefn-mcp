@@ -159,7 +159,7 @@ Computer-Use (`cu_*`) stays **CLIENT-only** — hosted MCP cannot drive a Window
 |-------|------|-----------|
 | `skills/epic-valkyrie-mcp` | HOSTED stub | `epic-valkyrie-mcp` (42.30 Verse event fields to UMG; dialogs no longer stall). FORT-1205554 (Unconfirmed, 43.12): `parse_editor_crash` after `VerseToolset.BuildAll` |
 | `skills/uefn-playtesting` | HOSTED stub | `uefn-playtesting` (typed visual checks, scoped runner, streams, private evidence and reports) |
-| `skills/uefn-console-playtest` | HOSTED stub | `uefn-console-playtest` (Xbox and PlayStation playtests from a Windows PC: route status words, console and PC preflight, the virtual controller, the reviewed console action map; no console route released) |
+| `skills/uefn-console-playtest` | HOSTED stub | `uefn-console-playtest` (Xbox and PlayStation playtests from a Windows PC: route status words, console and PC preflight, the virtual controller, the console action map; Xbox released for capture and control) |
 | `skills/uefn-voice-lines` | HOSTED stub | `uefn-voice-lines` (CLIENT `list_audio_devices` / `play_clip_to_virtual_mic`; also `get_skill('uefn-audio-routing')` and `get_skill('uefn-recording')`). This client cannot detect a live public party voice channel |
 | `skills/uefn-validation-loops` | HOSTED stub | `uefn-validation-loops` (prove a change: expectation, log marker, recording, review card) |
 | `skills/uefn-reports` | HOSTED stub | `uefn-reports` (report kinds including `general` for assets, concepts, artwork and design, required film and stills, structured record with optional island code, memory test and profiler slots, review cards; CLIENT `start_recording` / `stop_recording` for the take) |
