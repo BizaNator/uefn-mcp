@@ -8,24 +8,29 @@
 // or an import error (VerseIsland packages/cloudflare-worker/editor-log-flags.ts).
 //
 // What leaves the PC: errors, warnings and lines that match a known problem, at most 200
-// a minute, each at most 500 characters, after redaction (no user name, e-mail address,
-// network address or credential). Never the log file, never a path to it.
-// While a playtest or a recording runs (markEditorLogRun) each line carries its run_id.
+// a minute, each at most 500 UTF-8 bytes after redaction. Never the log file or its path.
+// Only a live hosted playtest on the same project can tag a batch.
 // Opt out: UEFN_EDITOR_LOG_STREAM=0. The PC owner's pause stops it too.
-import { closeSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { closeSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { matchKnownLogIssues } from './error-parser.js';
-import { editorLogCandidates, resolveOwnEditorLog } from './log-identity.js';
+import { editorLogCandidates, EDITOR_LOG_OPENING_PROJECT } from './log-identity.js';
+import { normalizeProjectPath } from './editor-instance-binding.js';
 
 export const EDITOR_LOG_BATCH_MAX = 200;
 export const EDITOR_LOG_TEXT_MAX = 500;
-/** New bytes read per collection; a burst past this keeps only its newest part. */
+/** Total file data read per collection, including cursor continuity checks. */
 export const EDITOR_LOG_READ_MAX = 2 * 1024 * 1024;
 /** A log first seen smaller than this is a fresh editor session and is read from its start. */
 const FRESH_LOG_BYTES = 256 * 1024;
-/** How long the resolved log path is trusted before identity is checked again. */
-const RESOLVE_EVERY_MS = 10 * 60 * 1000;
+const MAX_CANDIDATES = 8;
+const MAX_LINE_BYTES = 64 * 1024;
+const MAX_LINES_CONSIDERED = 8192;
+const CURSOR_CHECK_BYTES = 128;
+const FILE_TIME_SLACK = 2000;
+const MAX_RETRY_MS = 5 * 60 * 1000;
 
 /**
  * Known problems, in priority order: a line takes the first that matches.
@@ -75,13 +80,26 @@ export function flagEditorLogLine(text) {
 /** Remove what must never leave the PC. Applied before anything is sent; the server applies it again. */
 export function redactEditorLogText(value) {
   return String(value)
-    .replace(/([A-Za-z]:[\\/]+Users[\\/]+)[^\\/\s"'<>]+/gi, '$1<user>')
-    .replace(/(\/(?:Users|home)\/)[^/\s"'<>]+/g, '$1<user>')
+    .replace(/\b(?:authorization|proxy-authorization|(?:set-)?cookie)\s*:\s*[^\r\n]+/gi, '<redacted header>')
+    .replace(/https?:\/\/[^\s"'<>]+/gi, '<url>')
+    .replace(/(?:file:\/\/[^"'<>\r\n]+|"(?:[A-Za-z]:[\\/]|\\\\|\/)[^"\r\n]+"|'(?:[A-Za-z]:[\\/]|\\\\|\/)[^'\r\n]+')/gi, '<path>')
+    .replace(/(?:[A-Za-z]:[\\/]|\\\\)[^\r\n,;|"'<>]+/g, '<path>')
+    .replace(/\/(?:Users|home|private|tmp|var|mnt|Volumes)\/[^\r\n,;|"'<>]+/gi, '<path>')
     .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, '<email>')
+    .replace(/\[(?=[0-9a-f:.]*:)[0-9a-f:.]+\](?::\d{1,5})?|(?<![\w:])[0-9a-f]{0,4}(?::[0-9a-f]{0,4}){2,}(?:%[\w.-]+)?(?![\w:])/gi, '<ip>')
     .replace(/\b(?:\d{1,3}\.){3}\d{1,3}(?::\d{1,5})?\b/g, '<ip>')
-    .replace(/\bBearer\s+[^\s"'<>]+/gi, 'Bearer <redacted>')
-    .replace(/\b(?:uefn_sk_|sk-proj-|sk-|eg1~)[A-Za-z0-9_~.-]{12,}/g, '<redacted>')
-    .replace(/((?:api[_-]?key|access[_-]?token|refresh[_-]?token|token|password|authorization|cookie|secret|code)\s*[=:]\s*)[^\s,;&"']+/gi, '$1<redacted>');
+    .replace(/\b(?:Bearer|Basic)\s+[^\s"'<>]+/gi, '<redacted>')
+    .replace(/\b(?:uefn_sk_|sk-proj-|sk-|eg1~|eyJ)[A-Za-z0-9_~.-]{10,}/g, '<redacted>')
+    .replace(/((?:[\w-]*(?:api[_-]?key|token|password|secret)|authorization|(?:set[-_])?cookie|credential|session[_-]?id|machine[_-]?id|account[_-]?id|user[_-]?name|email|code)["']?\s*[=:]\s*)(?:"(?:\\.|[^"\\])*"?|'(?:\\.|[^'\\])*'?|[^\s,;&]+)/gi, '$1<redacted>')
+    .replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g, ' ');
+}
+
+function clipUtf8(value, bytes) {
+  const text = Buffer.from(value);
+  if (text.length <= bytes) return value;
+  let end = bytes;
+  while ((text[end] & 0xc0) === 0x80) end--;
+  return text.subarray(0, end).toString('utf8');
 }
 
 const RANK = { error: 0, warning: 1, display: 2, log: 3 };
@@ -99,9 +117,12 @@ export function selectEditorLogLines(rawLines, { max = EDITOR_LOG_BATCH_MAX } = 
     const flag = flagEditorLogLine(parsed.text);
     if (!flag && parsed.level !== 'error' && parsed.level !== 'warning') continue;
     const level = parsed.level === 'verbose' ? 'log' : parsed.level;
-    const text = redactEditorLogText(parsed.text).slice(0, EDITOR_LOG_TEXT_MAX);
+    const text = clipUtf8(redactEditorLogText(parsed.text), EDITOR_LOG_TEXT_MAX);
     const last = out[out.length - 1];
-    if (last && last.text === text && last.level === level) { last.repeat = (last.repeat || 1) + 1; continue; }
+    if (last && last.text === text && last.level === level && last.at === (parsed.at || undefined)) {
+      last.repeat = Math.min((last.repeat || 1) + 1, 1000);
+      continue;
+    }
     out.push({ ...(parsed.at ? { at: parsed.at } : {}), level, ...(parsed.category ? { category: parsed.category } : {}), text, ...(flag ? { flag } : {}) });
   }
   if (out.length <= max) return { lines: out, dropped: 0 };
@@ -110,107 +131,176 @@ export function selectEditorLogLines(rawLines, { max = EDITOR_LOG_BATCH_MAX } = 
   return { lines: keep, dropped: out.length - keep.length };
 }
 
-// ---- the playtest / recording marker -------------------------------------------------
+const runFile = (env, scope) => join(env.LOCALAPPDATA || join(homedir(), '.uefn-mcp'), 'uefn-mcp', 'editor-log-runs', `${scope.org_id}_${scope.project_id}.json`);
+const validScope = scope => /^[A-Za-z0-9_-]{1,128}$/.test(scope?.org_id || '') && /^[a-z0-9][a-z0-9-]{0,62}$/.test(scope?.project_id || '');
+const validRun = id => typeof id === 'string' && /^[A-Za-z0-9_.:@-]{1,160}$/.test(id);
 
-const runFile = (env = process.env) => join(env.LOCALAPPDATA || join(homedir(), '.uefn-mcp'), 'uefn-mcp', 'editor-log-run.json');
-
-/** Say that a playtest or a recording runs, so the presence process tags editor log lines with it. */
-export function markEditorLogRun(runId, { ttlMs = 2 * 60 * 60 * 1000, env = process.env, now = Date.now(), ifIdle = false } = {}) {
-  if (!/^[A-Za-z0-9_.:@-]{1,160}$/.test(String(runId || ''))) return false;
-  // A recording inside a playtest keeps the playtest's run id.
-  if (ifIdle && activeEditorLogRun({ env, now })) return false;
-  const path = runFile(env);
+/** A hosted, resolved playtest may link only lines from this exact Studio/project. */
+export function markEditorLogRun(runId, { scope, env = process.env, now = Date.now() } = {}) {
+  if (env.UEFN_EDITOR_LOG_STREAM === '0' || !validScope(scope) || !validRun(runId)) return false;
+  const path = runFile(env, scope), temp = path + '.' + randomUUID();
   try {
-    mkdirSync(join(path, '..'), { recursive: true });
-    writeFileSync(path + '.tmp', JSON.stringify({ run_id: runId, until: now + ttlMs }));
-    renameSync(path + '.tmp', path);
+    mkdirSync(join(path, '..'), { recursive: true, mode: 0o700 });
+    writeFileSync(temp, JSON.stringify({ run_id: runId, since: now, until: now + 2 * 60 * 60 * 1000 }), { mode: 0o600 });
+    renameSync(temp, path);
     return true;
-  } catch { return false; }
-}
-
-/** The run ended. Only the run that set the marker (or, with prefix, any id starting with it) clears it. */
-export function clearEditorLogRun(runId, { env = process.env, prefix = false } = {}) {
-  const current = activeEditorLogRun({ env, now: 0 });
-  if (current && (prefix ? !current.startsWith(runId) : current !== runId)) return false;
-  try { unlinkSync(runFile(env)); return true; } catch { return false; }
-}
-
-export function activeEditorLogRun({ env = process.env, now = Date.now() } = {}) {
-  try {
-    const value = JSON.parse(readFileSync(runFile(env), 'utf8'));
-    return typeof value?.run_id === 'string' && Number(value.until) > now ? value.run_id : null;
-  } catch { return null; }
-}
-
-// ---- the tail --------------------------------------------------------------------------
-
-/** The editor log to follow: this project's own when it can be proven, never one that proves another project. */
-export function defaultEditorLogPath() {
-  try {
-    const own = resolveOwnEditorLog();
-    return own?.path || null;
-  } catch (error) {
-    // A positive mismatch (another project's log) sends nothing. No log at all also sends nothing.
-    if (/prove a build of/.test(String(error?.message))) return null;
-    return editorLogCandidates()[0]?.path || null;
+  } catch {
+    try { unlinkSync(temp); } catch { /* best effort */ }
+    return false;
   }
 }
 
-/**
- * Follow one editor log across collections. collect() returns the lines appended since
- * the last call, already selected and redacted, or null when there is no log to follow.
- * The first time a log is seen only its new lines count, unless it is a fresh session.
- */
-export function createEditorLogStream({ resolvePath = defaultEditorLogPath, now = () => Date.now(), fs = { openSync, fstatSync, readSync, closeSync } } = {}) {
-  let path = null;
-  let resolvedAt = 0;
-  let offset = 0;
-  let ino = null;
-  let rest = '';
-  return {
-    collect() {
-      if (!path || now() - resolvedAt > RESOLVE_EVERY_MS) {
-        let next = null;
-        try { next = resolvePath(); } catch { next = null; }
-        resolvedAt = now();
-        if (next !== path) { path = next; offset = -1; rest = ''; }
+export function clearEditorLogRun(runId, { scope, env = process.env } = {}) {
+  if (activeEditorLogRun({ scope, env, now: 0 })?.run_id !== runId) return false;
+  try { unlinkSync(runFile(env, scope)); return true; } catch { return false; }
+}
+
+export function activeEditorLogRun({ scope, env = process.env, now = Date.now() } = {}) {
+  if (!validScope(scope)) return null;
+  try {
+    const value = JSON.parse(readFileSync(runFile(env, scope), 'utf8'));
+    return validRun(value?.run_id) && Number.isFinite(value.since) && value.until > now ? value : null;
+  } catch { return null; }
+}
+
+function newCursor(stat, skipExisting) {
+  return { dev: stat.dev, ino: stat.ino, birth: stat.birthtimeMs, offset: 0, partial: Buffer.alloc(0),
+    discardLine: false, checkpoint: Buffer.alloc(0), openProject: '',
+    emitFrom: skipExisting || stat.size > FRESH_LOG_BYTES ? stat.size : 0 };
+}
+
+function sameFile(stat, cursor) {
+  return stat.dev === cursor.dev && stat.ino === cursor.ino && stat.birthtimeMs === cursor.birth;
+}
+
+function projectOpened(raw) {
+  // Only the engine's own log category can change the project marker. Log
+  // messages from Verse or other categories can contain arbitrary text.
+  if (!/^(?:\[[^\]\r\n]+\]\[\s*\d+\])?LogValkyrie: Opening project '/.test(raw)) return '';
+  const opened = [...raw.matchAll(EDITOR_LOG_OPENING_PROJECT)].at(-1)?.[1];
+  return normalizeProjectPath(opened);
+}
+
+function consume(cursor, chunk, expectedProject, complete) {
+  const bytes = Buffer.concat([cursor.partial, chunk]);
+  const start = cursor.offset - cursor.partial.length;
+  const eligible = [];
+  let lineStart = 0;
+  for (let nl = bytes.indexOf(10); nl >= 0; nl = bytes.indexOf(10, lineStart)) {
+    if (!cursor.discardLine && nl - lineStart <= MAX_LINE_BYTES) {
+      const raw = bytes.subarray(lineStart, nl).toString('utf8');
+      const opened = projectOpened(raw);
+      if (opened) {
+        if (cursor.openProject !== opened) eligible.length = 0;
+        cursor.openProject = opened;
+      } else if (complete && cursor.openProject === expectedProject && start + lineStart >= cursor.emitFrom) {
+        eligible.push(raw);
       }
-      if (!path) return null;
-      let fd;
-      try { fd = fs.openSync(path, 'r'); } catch { path = null; return null; }
-      try {
-        const stat = fs.fstatSync(fd);
-        const sameFile = ino === null || stat.ino === ino;
-        if (offset < 0) offset = stat.size <= FRESH_LOG_BYTES ? 0 : stat.size;
-        else if (!sameFile || stat.size < offset) { offset = 0; rest = ''; }
-        ino = stat.ino;
-        let skipped = 0;
-        if (stat.size - offset > EDITOR_LOG_READ_MAX) { skipped = stat.size - EDITOR_LOG_READ_MAX - offset; offset = stat.size - EDITOR_LOG_READ_MAX; rest = ''; }
-        const length = stat.size - offset;
-        if (length <= 0) return { lines: [], dropped: 0, skipped_bytes: 0 };
-        const buffer = Buffer.alloc(length);
-        const read = fs.readSync(fd, buffer, 0, length, offset);
-        offset += read;
-        const text = rest + buffer.subarray(0, read).toString('utf8');
-        const parts = text.split('\n');
-        rest = parts.pop() ?? '';
-        if (rest.length > 64 * 1024) rest = '';
-        // A skipped burst starts mid-line: drop the partial first line.
-        if (skipped && parts.length) parts.shift();
-        const picked = selectEditorLogLines(parts);
-        return { ...picked, skipped_bytes: skipped };
-      } finally { try { fs.closeSync(fd); } catch { /* closed */ } }
+    }
+    cursor.discardLine = false;
+    lineStart = nl + 1;
+  }
+  const remainder = bytes.subarray(lineStart);
+  if (remainder.length > MAX_LINE_BYTES) cursor.discardLine = true;
+  cursor.partial = cursor.discardLine ? Buffer.alloc(0) : Buffer.from(remainder);
+  return eligible.slice(-MAX_LINES_CONSIDERED);
+}
+
+/** Only a current relay's exact local project-file marker can admit a log. */
+export function createEditorLogStream({ candidates = () => editorLogCandidates({ maxCandidates: MAX_CANDIDATES }), fs = { openSync, fstatSync, lstatSync, readSync, closeSync } } = {}) {
+  let currentSession;
+  let skipExisting = false;
+  const cursors = new Map();
+  return {
+    suspend() { currentSession = undefined; skipExisting = true; cursors.clear(); },
+    collect({ session, projectFile, startedAt } = {}) {
+      const expectedProject = normalizeProjectPath(projectFile);
+      if (!session || !expectedProject.endsWith('.uefnproject') || !Number.isFinite(startedAt) || startedAt <= 0) return null;
+      if (session !== currentSession) {
+        if (currentSession !== undefined) skipExisting = true;
+        currentSession = session;
+        cursors.clear();
+      }
+      const candidatesNow = candidates().filter(row => row.mtime >= startedAt - FILE_TIME_SLACK);
+      if (candidatesNow.length > MAX_CANDIDATES) return null;
+      const paths = new Set(candidatesNow.map(row => row.path));
+      for (const path of cursors.keys()) if (!paths.has(path)) cursors.delete(path);
+      let remaining = EDITOR_LOG_READ_MAX;
+      let incomplete = false;
+      const matching = [];
+      for (const { path } of candidatesNow) {
+        let fd;
+        try {
+          const pathStat = fs.lstatSync(path);
+          if (!pathStat.isFile() || pathStat.birthtimeMs < startedAt - FILE_TIME_SLACK) continue;
+          fd = fs.openSync(path, 'r');
+          const stat = fs.fstatSync(fd);
+          if (!sameFile(stat, { dev: pathStat.dev, ino: pathStat.ino, birth: pathStat.birthtimeMs })) continue;
+          let previous = cursors.get(path);
+          if (previous && (!sameFile(stat, previous) || stat.size < previous.offset)) previous = undefined;
+          if (previous && previous.checkpoint.length) {
+            if (remaining < previous.checkpoint.length) { incomplete = true; break; }
+            const check = Buffer.alloc(previous.checkpoint.length);
+            remaining -= check.length;
+            if (fs.readSync(fd, check, 0, check.length, previous.offset - check.length) !== check.length
+                || !check.equals(previous.checkpoint)) previous = undefined;
+          }
+          const cursor = previous || newCursor(stat, skipExisting);
+          cursors.set(path, cursor);
+          let eligible = [];
+          if (cursor.offset < stat.size) {
+            const length = Math.min(remaining, stat.size - cursor.offset);
+            if (!length) { incomplete = true; break; }
+            const bytes = Buffer.alloc(length);
+            const read = fs.readSync(fd, bytes, 0, length, cursor.offset);
+            remaining -= length;
+            const complete = cursor.offset + read === stat.size;
+            eligible = consume(cursor, bytes.subarray(0, read), expectedProject, complete);
+            cursor.offset += read;
+            if (read) cursor.checkpoint = Buffer.from(bytes.subarray(Math.max(0, read - CURSOR_CHECK_BYTES), read));
+            const after = fs.fstatSync(fd);
+            if (!complete || after.size !== stat.size || after.mtimeMs !== stat.mtimeMs) { incomplete = true; continue; }
+          }
+          if (cursor.openProject === expectedProject) matching.push(eligible);
+        } catch { cursors.delete(path); incomplete = true; }
+        finally { if (fd !== undefined) try { fs.closeSync(fd); } catch { /* best effort */ } }
+      }
+      // Resume at the end of any file already present when privacy was suspended.
+      if (!incomplete && candidatesNow.length) skipExisting = false;
+      if (incomplete || matching.length !== 1) return null;
+      return selectEditorLogLines(matching[0]);
     },
-    get path() { return path; },
   };
 }
 
-/** The check-in field for this minute, or undefined when nothing is to be sent. */
-export function editorLogField(stream, { env = process.env, paused = false } = {}) {
-  if (env.UEFN_EDITOR_LOG_STREAM === '0' || paused || !stream) return undefined;
-  let batch;
-  try { batch = stream.collect(); } catch { return undefined; }
-  if (!batch?.lines?.length) return undefined;
-  const run = activeEditorLogRun({ env });
-  return { ...(run ? { run_id: run } : {}), lines: batch.lines };
+const UNAVAILABLE = new Set(['no_project', 'ambiguous_project', 'project_not_registered', 'unsupported']);
+const TERMINAL = new Set(['bad_request', 'forbidden', 'not_found', 'conflict']);
+
+/** Keep one immutable pending batch in memory. Pause, logout and routing changes discard it. */
+export function createEditorLogDelivery(stream, { env = process.env, now = Date.now } = {}) {
+  let held;
+  return {
+    suspend() { held = undefined; stream?.suspend(); },
+    prepare(authority) {
+      if (!authority || env.UEFN_EDITOR_LOG_STREAM === '0' || !validScope(authority)) return undefined;
+      if (held && (held.session !== authority.session || now() - held.created >= MAX_RETRY_MS)) held = undefined;
+      if (held) return held.payload;
+      const batch = stream?.collect(authority);
+      if (!batch?.lines?.length) return undefined;
+      const run = activeEditorLogRun({ scope: authority, env, now: now() });
+      const run_id = run && batch.lines.every(line => {
+        const when = Date.parse(line.at);
+        return when >= run.since && when <= now();
+      }) ? run.run_id : undefined;
+      const payload = { batch_id: randomUUID(), org_id: authority.org_id, ...(run_id ? { run_id } : {}), lines: batch.lines };
+      held = { session: authority.session, created: now(), payload };
+      return payload;
+    },
+    accept(payload, receipt) {
+      if (held?.payload !== payload) return;
+      if ((Number.isSafeInteger(receipt?.stored) && receipt.stored > 0) || receipt?.duplicate === true) {
+        if (receipt.org_id === payload.org_id) held = undefined;
+      } else if (UNAVAILABLE.has(receipt?.skipped) || TERMINAL.has(receipt?.code)) held = undefined;
+    },
+  };
 }

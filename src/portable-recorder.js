@@ -4,7 +4,6 @@
 // SHA-256, and run in portable mode, so it keeps every setting in that folder.
 // An OBS the person installed is never read, changed, or closed. Nothing is
 // bundled. The recorder is driven over its own obs-websocket on this machine.
-import { clearEditorLogRun, markEditorLogRun } from './editor-log-stream.js';
 import { execFile, spawn } from 'node:child_process';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { createReadStream, createWriteStream } from 'node:fs';
@@ -935,8 +934,6 @@ export async function startRecording(args = {}, deps = {}) {
       output_dir: takesDir, tracks: [...TRACK_NAMES], voice_device: prepared.voice_device, max_minutes: input.max_minutes,
     };
     await writeState(paths, { ...link.state, take });
-    // Live editor log lines carry this take while it records, unless a playtest already tagged them.
-    if (!deps.noEditorLogRun) markEditorLogRun(`take-${take.take_id}`, { ifIdle: true, ttlMs: input.max_minutes * 60_000 + 60_000 });
     // Best effort: holds only while this client process is alive.
     armAutoStop(input.max_minutes * 60_000, deps, take.take_id);
     return {
@@ -974,7 +971,6 @@ export async function stopRecording(args = {}, deps = {}) {
     // The take state is read after the lock is held, so it is the state no other client can change until this call ends.
     lock = await holdRecorder(paths, host, 'stop_recording');
     if (!lock.ok) return lock;
-    if (!deps.noEditorLogRun) clearEditorLogRun('take-', { prefix: true });
     const link = await connectRunning(paths, host);
     if (link?.unresponsive) {
       return fail('recorder_unresponsive', `${UNRESPONSIVE_NOTE} The take was not stopped. Call stop_recording again in a moment.`, { take: link.state.take ?? null });

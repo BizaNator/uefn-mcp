@@ -48,10 +48,10 @@ Windows first-run: `irm https://uefnmcp.com/install.ps1 | iex` then one stdio
   Studio's Timed pictures interval (`src/machine-stills.js`).
   The updated `:8766` bridge loads after project setup and an editor restart.
   Set `UEFN_MACHINE_STILLS=0` to opt this PC out.
-  While a project is open, each check-in also carries up to 200 new editor log
+  While a registered UEFN project is open, each check-in can carry up to 200 new editor log
   lines (errors, warnings and known problems such as a crash, Epic services down,
-  an import error or a resized texture), redacted on the PC, tagged with the
-  running playtest or recording (`src/editor-log-stream.js`). Pause stops them.
+  an import error or a resized texture), redacted on the PC. Lines can link to a
+  hosted playtest in the same project (`src/editor-log-stream.js`). Pause stops collections.
   Set `UEFN_EDITOR_LOG_STREAM=0` to opt this PC out.
   The PC owner's privacy switches (owner, 11 Dec 2026: default on, with pause or
   disable, synced to the Portal): start at sign-in, remote open/close/sync, timed

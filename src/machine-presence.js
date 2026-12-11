@@ -80,6 +80,13 @@ export function transferPresenceLock(from, to, { path = lockPath() } = {}) {
 
 function safeRead(path) { try { return readFileSync(path, 'utf8'); } catch { return ''; } }
 
+async function verifyLogBeforeCheckin(verify) {
+  let timer;
+  try {
+    return await Promise.race([verify(), new Promise(resolve => { timer = setTimeout(() => resolve(false), 3_000); })]);
+  } finally { clearTimeout(timer); }
+}
+
 /** True when a UEFN editor process runs on this PC (Windows only; false elsewhere). */
 export function uefnRunning({ platform = process.platform, run = execFile, failClosed = false } = {}) {
   if (platform !== 'win32') return Promise.resolve(false);
@@ -105,6 +112,7 @@ export async function presenceTick(deps = {}) {
   if (!(await deps.signedIn())) {
     deps.notifications?.stop?.();
     deps.privacy?.stop?.();
+    deps.editorLog?.suspend();
     return { state: 'not_signed_in' };
   }
   const machine_id = deps.machineId || env.UEFN_HOSTED_MACHINE_ID || hostname();
@@ -119,17 +127,27 @@ export async function presenceTick(deps = {}) {
       machine_id, label: machine_id.slice(0, 80), client_version: deps.version || '',
       uefn_running: running, ...(before?.state === 'running' && before.project_id ? { project_id: String(before.project_id).slice(0, 63) } : {}),
     };
-    // Editor log lines go only with a project, so the server can hand them to that project's Studio.
-    if (args.project_id && deps.editorLog) {
-      try {
-        const field = deps.editorLog({ paused: deps.privacy ? deps.privacy.allowed('capabilities') === false : false });
-        if (field) args.editor_log = field;
-      } catch { /* the check-in never waits on the log */ }
-    }
+    const routing = before?.state === 'running' && !before.stop_requested && before.engine === 'uefn'
+      && before.org_id && args.project_id && before.machine_id === machine_id
+      ? { machine_id, org_id: before.org_id, project_id: args.project_id } : null;
+    if (!routing || env.UEFN_EDITOR_LOG_STREAM === '0' || deps.privacy?.allowed('capabilities') === false) deps.editorLog?.suspend();
     if (deps.hosted.checkInMachine) {
       let replayPending = false;
       try { replayPending = Boolean(deps.receipts?.pending().length); } catch { /* Check-in itself needs no local receipt file. */ }
-      ({ checkin, ...commandContext } = await deps.hosted.checkInMachine(args, { replayPending, notifications: deps.notifications, privacy: deps.privacy, capabilityReport: deps.capabilities }));
+      const editorLog = routing && env.UEFN_EDITOR_LOG_STREAM !== '0' && deps.editorLog && deps.editorLogAuthority ? {
+        prepare: async matchesRegistration => {
+          try {
+            const authority = await deps.editorLogAuthority(routing, matchesRegistration);
+            if (!authority) { deps.editorLog.suspend(); return undefined; }
+            const field = deps.editorLog.prepare(authority);
+            if (field && await verifyLogBeforeCheckin(authority.verify)) return field;
+            if (field) deps.editorLog.suspend();
+          } catch { deps.editorLog.suspend(); }
+        },
+        accept: deps.editorLog.accept,
+        suspend: deps.editorLog.suspend,
+      } : undefined;
+      ({ checkin, ...commandContext } = await deps.hosted.checkInMachine(args, { replayPending, notifications: deps.notifications, privacy: deps.privacy, capabilityReport: deps.capabilities, editorLog }));
       rememberSharedOperatorPC({ endpoint: commandContext.ownerEndpoint, machineId: machine_id, checkin });
     } else {
       checkin = await deps.hosted.call('studio_machine_checkin_all', args);
@@ -137,8 +155,6 @@ export async function presenceTick(deps = {}) {
   } catch (error) {
     checkin = { error: String(error?.message || error).slice(0, 200) };
   }
-  // A failed check-in keeps its editor log lines for the next minute (one batch at most).
-  deps.editorLogSent?.(!checkin?.error);
   // Studio notifications new since this PC's last check-in: one toast each.
   // A command for this PC (open, close, sync, sync_reopen, restart): start it in the background.
   // Remote commands run when the server hands one out, unless this PC opts out (UEFN_MACHINE_COMMANDS=0).
@@ -165,7 +181,7 @@ export async function startMachinePresence(deps = {}) {
   if (env.UEFN_MACHINE_PRESENCE === '0') return null;
   const lock = deps.lock || { take: () => takePresenceLock(), release: () => releasePresenceLock() };
   if (!deps.beforeAcquire && !lock.take()) return null;
-  const { superviseEditorRelay, withTimedEditor, relayIdleForPresenceUpdate } = await import('./editor-hosted-relay.js');
+  const { superviseEditorRelay, withTimedEditor, relayIdleForPresenceUpdate, localEditorLogAuthority } = await import('./editor-hosted-relay.js');
   const { takeCommands, machineCommandRunning } = await import('./machine-launch.js');
   const { PlaytestHostedClient } = await import('./playtest-hosted.js');
   const { resolveHostedAccessToken } = await import('./hosted-mcp-client.js');
@@ -208,17 +224,10 @@ export async function startMachinePresence(deps = {}) {
     dir: join(privacyRoot, 'machine-privacy'), env, diagnostic: log, tray,
   });
   const capabilities = deps.capabilities || createMachineCapabilityReport({ env });
-  const { createEditorLogStream, editorLogField } = await import('./editor-log-stream.js');
+  const { createEditorLogStream, createEditorLogDelivery } = await import('./editor-log-stream.js');
   const logStream = deps.logStream === undefined ? createEditorLogStream() : deps.logStream;
-  let heldLog;
-  const editorLog = ({ paused }) => {
-    if (paused) { heldLog = undefined; return undefined; }
-    const next = editorLogField(logStream, { env, paused });
-    if (!heldLog) return (heldLog = next);
-    if (next) heldLog = { ...next, lines: [...heldLog.lines, ...next.lines].slice(-200) };
-    return heldLog;
-  };
-  const editorLogSent = ok => { if (ok) heldLog = undefined; };
+  const editorLog = createEditorLogDelivery(logStream, { env });
+  const editorLogAuthority = deps.editorLogAuthority || localEditorLogAuthority;
   let last = '';
   let lastRelay = null;
   let busy = false;
@@ -246,7 +255,7 @@ export async function startMachinePresence(deps = {}) {
       void Promise.resolve().then(() => uploadStill({ ...input, current: () => !stopped && generation === tickGeneration && privacy.allowed('stills') }))
         .then(logStill, () => logStill({ state: 'error' })).finally(() => { stillWork--; });
     };
-    const result = await presenceTick({ ...deps, env, hosted, receipts, signedIn, version, lastRelay, scheduleStill, notifications, privacy, capabilities, editorLog, editorLogSent, checkUefn: deps.checkUefn || (() => uefnRunning()), superviseRelay: deps.superviseRelay || superviseEditorRelay,
+    const result = await presenceTick({ ...deps, env, hosted, receipts, signedIn, version, lastRelay, scheduleStill, notifications, privacy, capabilities, editorLog, editorLogAuthority, checkUefn: deps.checkUefn || (() => uefnRunning()), superviseRelay: deps.superviseRelay || superviseEditorRelay,
       takeLaunches: (answer, context) => {
         const dispatch = deps.takeLaunches || ((data, binding) => takeCommands(data, {
           ...binding, hosted, receipts, uefnRunning: () => uefnRunning(),
