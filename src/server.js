@@ -63,6 +63,7 @@ import {
   cuScroll,
   cuDrag,
 } from './computer-use.js';
+import { WINDOW_CAPTURE_TARGETS } from './window-capture.js';
 import { sessionControl, ensureEditorKeybinds } from './session-control.js';
 import {
   buildListLevelActors,
@@ -2328,14 +2329,14 @@ server.tool(
 // Tool: cu_screenshot (CLIENT, strict exact-window capture)
 server.tool(
   'cu_screenshot',
-  'CLIENT: capture only an exact UEFN or Fortnite window, or one owner-approved tool window (target obs / p4v / lore / vscode / epic_launcher / explorer; never the desktop or taskbar) (PrintWindow PW_RENDERFULLCONTENT, so GPU viewports render). Default target uefn picks the main editor window: an open dialog never makes it refuse; other windows of that process come back in `dialogs` (hwnd, rect, owned, title). To capture a dialog, pass window={hwnd} from `dialogs` or get_editor_dialogs. No monitor, desktop, focus, restore or fallback; a black or flat capture refuses (window_capture_blank). Requires scoped bridge v3; old bridges refuse. Returns one bounded PNG (or format=jpeg) plus window identity, shot id, origin and scale. For a crop, supply roi in window-local physical pixels and the previous shot. max_edge (default 1280) is clamped so both sides stay within 280-1568 px where the aspect ratio allows (supported image range); small windows are scaled up. Pass the returned shot with image coordinates to existing input tools; this observation does not authorize input. Prefer Epic capture APIs where their current schema supports the task.',
+  'CLIENT: capture one allow-listed window using PrintWindow. Targets include UEFN, Fortnite, approved desktop tools (obs, p4v, lore, vscode, epic_launcher, explorer), and the native Xbox app (xbox). Default target uefn selects the main editor and lists its dialogs. Xbox capture requires bridge v7 and an app-owned visible window. For an explicit Xbox selection supply hwnd, pid and process_started from a prior shot. Xbox shot IDs are capture-only. Capture leaves focus alone, refuses blank images, and excludes desktop and taskbar surfaces. Returns a bounded PNG or JPEG with window identity, shot ID, origin and scale. For a crop, supply a window-local ROI with its prior shot. Prefer Epic capture APIs where their installed schema supports the task.',
   {
-    target: z.enum(['uefn', 'fortnite', 'obs', 'p4v', 'lore', 'vscode', 'epic_launcher', 'explorer']).optional().describe('uefn (default) / fortnite, or an owner-approved tool window: obs, p4v, lore, vscode, epic_launcher, explorer (never the desktop or taskbar)'),
+    target: z.enum(WINDOW_CAPTURE_TARGETS).optional(),
     window: z.object({
       hwnd: z.union([z.string().regex(/^[1-9][0-9]{0,19}$/), z.number().int().positive()]),
       pid: z.number().int().min(1).max(4294967295).optional(),
       process_started: z.string().regex(/^[1-9][0-9]{0,19}$/).optional(),
-    }).strict().optional().describe('Exact window: hwnd (as get_editor_dialogs or a prior shot returned it), optionally pinned to pid / process_started; no title matching. Owned dialogs allowed.'),
+    }).strict().optional().describe('Exact window identity. For console apps supply hwnd, pid, and process_started from a prior shot. Editor dialogs accept hwnd alone.'),
     roi: z.array(z.number().int().nonnegative()).length(4).optional().describe('Window-local [x,y,width,height], requires previous shot'),
     shot: z.string().max(81).optional(),
     // Retained schema names reject old inputs explicitly rather than silently dropping them.
