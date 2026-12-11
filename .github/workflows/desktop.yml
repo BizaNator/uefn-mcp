@@ -102,17 +102,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          rc=0
-          gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${GITHUB_REF_NAME}" > release-query.json 2> release-query.err || rc=$?
-          if [ "$rc" = 0 ]; then
-            gh release download "$GITHUB_REF_NAME" --pattern '*' --dir dist-desktop
-            echo 'restored=1' >> "$GITHUB_OUTPUT"
-          elif grep -Fq '(HTTP 404)' release-query.err; then
-            echo 'restored=0' >> "$GITHUB_OUTPUT"
-          else
-            echo 'Could not determine whether this tag was already released.' >&2
-            exit "$rc"
-          fi
+          restored=$(node desktop/scripts/github-release.mjs recover dist-desktop)
+          [[ "$restored" == 0 || "$restored" == 1 ]]
+          echo "restored=$restored" >> "$GITHUB_OUTPUT"
       - run: node desktop/scripts/stage-client.mjs
         if: steps.recovery.outputs.restored == '0'
       - name: Bundled client smoke
@@ -172,38 +164,7 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          CHANNEL: ${{ steps.release.outputs.channel }}
-          VERSION: ${{ steps.release.outputs.version }}
-        run: |
-          set -euo pipefail
-          prerelease=false
-          preview=()
-          if [ "$CHANNEL" != release ]; then prerelease=true; preview+=(--prerelease); fi
-          rc=0
-          gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${GITHUB_REF_NAME}" > release-query.json 2> release-query.err || rc=$?
-          if [ "$rc" != 0 ]; then
-            if ! grep -Fq '(HTTP 404)' release-query.err; then
-              echo 'Could not verify an existing Desktop release.' >&2
-              exit "$rc"
-            fi
-            gh release create "$GITHUB_REF_NAME" --draft --title "UEFNMCP for Windows $VERSION" --generate-notes --verify-tag --latest=false "${preview[@]}"
-            gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${GITHUB_REF_NAME}" > release-query.json
-          fi
-          [ "$(jq -r '.prerelease' release-query.json)" = "$prerelease" ]
-          draft=$(jq -r '.draft' release-query.json)
-          if [ "$draft" = true ]; then
-            for path in dist-desktop/*; do
-              name=${path##*/}
-              if ! jq -e --arg name "$name" '.assets[] | select(.name == $name)' release-query.json >/dev/null; then
-                gh release upload "$GITHUB_REF_NAME" "$path"
-              fi
-            done
-          else
-            [ "$draft" = false ]
-          fi
-          gh release download "$GITHUB_REF_NAME" --pattern '*' --dir github-readback
-          diff -qr -- dist-desktop github-readback
-          if [ "$draft" = true ]; then gh release edit "$GITHUB_REF_NAME" --draft=false --latest=false; fi
+        run: node desktop/scripts/github-release.mjs attach dist-desktop
       - name: Publish and read back the selected HTTPS channel
         shell: bash
         env:

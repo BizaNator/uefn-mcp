@@ -146,7 +146,9 @@ test('desktop signing runs only on protected release tags and preserves the Node
   assert.doesNotMatch(unsigned, /TAURI_SIGNING_PRIVATE_KEY/);
   assert.match(signed, /github.ref_protected/);
   assert.match(signed, /merge-base --is-ancestor/);
-  assert.match(signed, /gh release create .*--latest=false/);
+  assert.match(signed, /github-release\.mjs attach/);
+  const release = await readFile(new URL('../desktop/scripts/github-release.mjs', import.meta.url), 'utf8');
+  assert.match(release, /'--verify-tag', '--latest=false'/);
 });
 
 test('a build publishes its exact installer first and then only its own channel feed', async () => {

@@ -15,7 +15,7 @@ export const CHANNELS = ['release', 'beta', 'alpha'];
 /** The channel a version belongs to: 1.2.3 release, 1.2.3-beta.N beta, 1.2.3-alpha.N alpha. */
 export function channelOf(version) {
   const match = /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-(alpha|beta)\.(?:0|[1-9]\d*))?$/.exec(version);
-  if (!match || version.length >= 64) throw new Error('unexpected desktop version');
+  if (!match || match[0] !== version || version.length >= 64) throw new Error('unexpected desktop version');
   return match[1] || 'release';
 }
 
