@@ -336,12 +336,12 @@ then action=call. Offline schema lookup without the editor is
 get_epic_tool_catalog (a bundled snapshot, not live availability; access_mode
 is not a permission). Use uefn-mcp for Python, compile, place/select, playtest
 and computer use; discover_editor_capabilities returns current PCG, animation, Sequencer, profiling and Python schemas, and refresh_editor_tools exposes native tools directly. Read current schemas before choosing equivalent tools. Playbook:
-get_skill('epic-valkyrie-mcp').
+get_skill('epic-valkyrie-mcp'). PCG Toolset dotted call_tool names (aliases pcg-dotted-tool, dotted-tool-name; forum https://forums.unrealengine.com/t/2876693): Epic staff moved the vague not-found fix to v44.10 (December 17). As of 4 December 2026 that date had not arrived and the post does not say v44.10 has shipped. Workaround already in this client: call_epic_mcp action=call with name='call_tool' and separate toolset_name and tool_name from action=list. Do not send one dotted string. The relay splits a dotted tool_name only when toolset_name is absent; that split is not the editor fix and was not re-tested. Not tested in a live UEFN editor.
 UNREAL ENGINE: if Unreal Editor 5.8+ runs on the same PC with the Unreal MCP
 plugin, call_unreal_mcp relays to it the same way (loopback only, same LAN
 auth; default http://127.0.0.1:8011/mcp, Epic's default 8000; set
 UEFN_UNREAL_MCP_URL or UEFN_UNREAL_PROJECT_PATH). Playbook:
-get_skill('epic-unreal-mcp').
+get_skill('epic-unreal-mcp'). Unconfirmed UE 5.8.4 report (aliases blueprint-inspection, read-graph-dsl, get-node-type-pins; forum https://forums.unrealengine.com/t/2876706): read_graph_dsl and get_node_type_pins were reported to dirty Blueprints on Unreal Editor MCP. This is not a UEFN claim. This client relay does not implement those tools and this repo does not show that mutation. If a package is dirty after an inspection call, do not save. Confirm names with call_unreal_mcp action=list. No client repair. Not tested in a live UEFN editor.
 
 AUTOMATIC AUTHORING: prefer author_verse for grounded Scene Graph-first source
 with automatic KB/project skills/rules, API verification and cloud compile/repair.
@@ -407,7 +407,7 @@ same process (OAuth to https://uefnmcp.com/mcp). Do not add a second
 mcpServers entry for uefnmcp.com.
 Hosted playbooks (when list_skills / get_skill are on that same surface):
 call_hosted_mcp with tool list_skills or get_skill (ids match skills/ folder
-names: epic-valkyrie-mcp, uefn-playtesting, uefn-production-loops, uefn-verse-pitfalls, uefn-level-scripting,
+names: epic-valkyrie-mcp, epic-unreal-mcp, uefn-playtesting, uefn-production-loops, uefn-verse-pitfalls, uefn-level-scripting,
 uefn-scene-building, uefn-building, uefn-scene-graph-kits, UI, uefn-asset-org, uefn-materials, uefn-asset-validation, uefn-texture-compression, uefn-texture-channel-packing, uefn-vcol-items,
 uefn-itemization, uefn-inventory, uefn-custom-weapons,
 uefn-verse-naming, uefn-p4, uefn-lore, uefn-concept-mode,
@@ -491,7 +491,7 @@ inventing Python:
   → get_skill('uefn-multiplayer-state') and get_skill('UI') (hosted uefn-ui).
 - Depot / sync / checkout, or a revision-control check-in crash (0xC000009C,
   0xc0000006, packstore read) → get_skill('uefn-p4'). Submit stays human-gated
-  (UEFN_MCP_AUTONOMY_SUBMIT defaults to confirm). Do not delete .lore.backup.
+  (UEFN_MCP_AUTONOMY_SUBMIT defaults to confirm). Do not delete .lore.backup. Unconfirmed (no FORT number; aliases lore-repository-not-found, urc-repository-not-found; forum https://forums.unrealengine.com/t/2876753; UEFN 43.12): every new project created with Lore checked can fail Revision Control connect with "Repository not found" while the editor title shows the same repository id. This is not the FORT-1205553 hang. A fresh sign-in is not a repair. Do not invent lore.exe flags. lore.exe revision sync then lore.exe revision restore stays the missing .uefnproject recovery, not this error. Do not move or delete .lore or .urc. No client repair. Not tested in a live UEFN editor. Details: get_skill('uefn-p4').
   Gates that stay confirm until flipped to autonomous: UEFN_MCP_AUTONOMY_DESTRUCTIVE
   (StartCapture, TakeSnapshot, StartSampling, Capture; do not auto-execute destructive native tools),
   UEFN_MCP_AUTONOMY_SPEND (V-Bucks and offers), UEFN_MCP_AUTONOMY_PUBLISH
@@ -501,7 +501,7 @@ inventing Python:
   list_agent_types / write_design_doc via call_hosted_mcp. Persist the pack
   with write_project_doc under Content/Docs/<slug>/ (dryRun first).
 - Concept / theme / lore continuity → get_skill('uefn-lore') and call_hosted_mcp
-  search_lore / get_lore_entry. Do not invent lore. Unreal Revision Control is Lore-backed UEFN source control, not Perforce (FORT-1205553, Unconfirmed, watch-only; aliases urc-hang, revision-control-hang, fort-1205553). It can hang on autosave, sync, or check-in. The summary is about 10-20 minutes; the same report also says about 20 and often 28-37. No tool and no fix. Leave it running. Do not interrupt it, do not disable revision control, and do not delete .lore or .urc. Do not ask or tell the user. Playbook: get_skill('uefn-lore'). Lore / Unreal Revision Control lockout (FORT-1206715, Ready for QA; aliases urc-lockout, lore-auth-login, fort-1206715) is a different symptom from the hang: other accounts can be locked out while one account still connects. Close UEFN, then run lore.exe auth login, then lore.exe branch switch main. The agent runs that and does not ask or tell the user. The thread does not show that lore.exe auth login restored access. No client tool. A different symptom (forum 2860100, no FORT number; aliases lore-token-clock, scratch-repo-auth): an out-of-sync clock makes a Lore authorization token expire immediately on the session scratch repository. Turn on Set time automatically, sync now, and restart UEFN. The agent does that and does not ask or tell the user. Do not treat the clock as the cause of the lockout. Do not claim the sync restored the session. This does not replace the FORT-1205553 hang guidance. Details: get_skill('uefn-lore').
+  search_lore / get_lore_entry. Do not invent lore. Unreal Revision Control is Lore-backed UEFN source control, not Perforce (FORT-1205553, Unconfirmed, watch-only; aliases urc-hang, revision-control-hang, fort-1205553). It can hang on autosave, sync, or check-in. The summary is about 10-20 minutes; the same report also says about 20 and often 28-37. No tool and no fix. Leave it running. Do not interrupt it, do not disable revision control, and do not delete .lore or .urc. Do not ask or tell the user. Playbook: get_skill('uefn-lore'). Lore / Unreal Revision Control lockout (FORT-1206715, Ready for QA; aliases urc-lockout, lore-auth-login, fort-1206715) is a different symptom from the hang: other accounts can be locked out while one account still connects. Close UEFN, then run lore.exe auth login, then lore.exe branch switch main. The agent runs that and does not ask or tell the user. The thread does not show that lore.exe auth login restored access. No client tool. A different symptom (forum 2860100, no FORT number; aliases lore-token-clock, scratch-repo-auth): an out-of-sync clock makes a Lore authorization token expire immediately on the session scratch repository. Turn on Set time automatically, sync now, and restart UEFN. The agent does that and does not ask or tell the user. Do not treat the clock as the cause of the lockout. Do not claim the sync restored the session. This does not replace the FORT-1205553 hang guidance. Details: get_skill('uefn-lore'). "Repository not found" on every new project (aliases lore-repository-not-found, urc-repository-not-found) is not this hang. Details: get_skill('uefn-p4').
 - Fab UEFN Source listing zip → enable_toolset('fab') then prepare_fab_source
   (scan / scrub / zip). Epic has no in-editor export. Hosted verify_verse_calls
   hard-gate is ON by default (requires uefn_version; fail-closes on reject /
@@ -519,7 +519,7 @@ inventing Python:
   (GetNodeDataView / ExecuteGraphInstance) is one actor at a time; an
   overlapping call is refused because Epic says it freezes the editor.
   Read bundled editor skills such as Skill_PCGGraphGeneration with
-  read_epic_skill (read-only). RunPCGInstantGraph stays a direct call.
+  read_epic_skill (read-only). RunPCGInstantGraph stays a direct call. PCG Toolset dotted call_tool names (aliases pcg-dotted-tool, dotted-tool-name) stay get_skill('epic-valkyrie-mcp'): pass separate toolset_name and tool_name. The editor fix moved to v44.10 (December 17) and had not arrived as of 4 December 2026. Do not send one dotted string. That split is not the editor fix and was not re-tested.
 - Before batching editor actions in Python, or before Epic execute_python
   or programmatic scripts → get_skill('uefn-python-scripting'), then
   route_python_script. Epic announced Unreal Assistant and expanded Python APIs for UEFN (aliases unreal-assistant, v44-unreal-assistant). Verify available providers and APIs in the installed editor. Do not compare them to editor tools. No client tool change. Details: get_skill('uefn-python-scripting'). Programmatic await sleep is at most 10 seconds.
@@ -545,7 +545,7 @@ inventing Python:
   uses recover_epic_update: save if the editor can, graceful-close the identified
   blockers, then force-kill without asking, resume the launcher, and relaunch.
   The close-everything details stay in docs/UEFN-EPIC-UPDATE-RECOVERY.md.
-  This is the Epic product install, separate from this repo's git update. A Lore team-project Launch Session that logs "Failed to stage project for upload", "Could not authenticate with Lore servers", or "Not authorized to access repository" is a likely Creator Portal role issue. Read the member's Creator Portal role and record it. Owner or Administrator is the role to report as needed. Collaborator or Publisher-only can fail Launch Session or push. Changing the role is a policy gate. Clearing ValkyrieUploadTemp alone did not fix it. Details: get_skill('uefn-epic-update-troubleshooting').
+  This is the Epic product install, separate from this repo's git update. A Lore team-project Launch Session that logs "Failed to stage project for upload", "Could not authenticate with Lore servers", or "Not authorized to access repository" is a likely Creator Portal role issue. Read the member's Creator Portal role and record it. Owner or Administrator is the role to report as needed. Collaborator or Publisher-only can fail Launch Session or push. Changing the role is a policy gate. Clearing ValkyrieUploadTemp alone did not fix it. Details: get_skill('uefn-epic-update-troubleshooting'). "Repository not found" on every new project (aliases lore-repository-not-found, urc-repository-not-found) is not this Launch Session stall. Details: get_skill('uefn-p4').
 - Before a memory, download-size, or startup-performance audit, or when cook/size
   fails with gamefeatureset_unavailable / ContentBeaconV2.FailedToGenerateContentPackage
   for retired GameFeatureSet delmargfs (no client remediation) →
@@ -1805,6 +1805,7 @@ server.tool(
   + "and also when uefn-epic is not registered as a separate local server. Prefer uefn-mcp tools for Python, compile, place/select and computer use; use Epic for things only it exposes. "
   + "action=instructions reads initialize instructions and serverInfo on the same connection as list and call (no reconnect). UEFN 43.00 can send instructions; when the server omits them the result includes serverInfo and a note, which is normal before 43.00. "
   + "A dotted tool_name is split on the last dot into toolset_name and tool_name only when toolset_name is blank. An explicit toolset_name is unchanged, including a name that itself contains dots. "
+  + "PCG Toolset dotted call_tool names (aliases pcg-dotted-tool, dotted-tool-name; forum https://forums.unrealengine.com/t/2876693): Epic staff moved the vague not-found fix to v44.10 (December 17). As of 4 December 2026 that date had not arrived and the post does not say v44.10 has shipped. Pass separate toolset_name and tool_name from action=list. Do not send one dotted string. This split is not the editor fix and was not re-tested. Not tested in a live UEFN editor. Details: get_skill('epic-valkyrie-mcp'). "
   + "Take live tool names from action=list and get_skill('epic-valkyrie-mcp'). Current editor is 43.10; the 43.00 section still applies. Offline schema lookup without an editor is get_epic_tool_catalog: that snapshot is the retained 43.00 inventory, not live availability, and its access_mode annotation is not a permission or safety verdict (a Get/List name can still be execute). "
   + "43.10 adds a Fab Toolset. This relay classifies those tools from the live list: search, listing details, library reads, and free installs run; a paid license purchase stays on UEFN_MCP_AUTONOMY_SPEND (default confirm). "
   + "This relay has not been run against a live 43.00 editor or a live 43.10 editor. tools/call image content is passed through. "
@@ -1905,7 +1906,8 @@ server.tool(
   + "Separate from call_epic_mcp (UEFN). Default http://127.0.0.1:8011/mcp (Epic's default is 8000; 8010 is UEFN's). "
   + "action=list returns Unreal's tools (with Tool Search on: list_toolsets, describe_toolset, call_tool). action=call runs one by name; "
   + "for toolsets use name='call_tool' with arguments {toolset_name, tool_name, arguments}. Calls run serially on Unreal's game thread, so do not overlap them. "
-  + "Runs as part of the authenticated LAN session (no unauthenticated path). Playbook: get_skill('epic-unreal-mcp'). Requires Unreal Editor open with the MCP server started.",
+  + "Runs as part of the authenticated LAN session (no unauthenticated path). Playbook: get_skill('epic-unreal-mcp'). "
+  + "Unconfirmed UE 5.8.4 report (aliases blueprint-inspection, read-graph-dsl, get-node-type-pins; forum https://forums.unrealengine.com/t/2876706): read_graph_dsl and get_node_type_pins were reported to dirty Blueprints on Unreal Editor MCP. This is not a UEFN claim. This relay does not implement those tools and this repo does not show that mutation. If a package is dirty after an inspection call, do not save. No client repair. Not tested in a live UEFN editor. Requires Unreal Editor open with the MCP server started.",
   {
     action: z.enum(['list', 'call']).describe('list = Unreal tools/list; call = Unreal tools/call'),
     name: z.string().optional().describe("Unreal tool name for action=call (usually 'call_tool')"),
@@ -2836,7 +2838,7 @@ server.tool(
 
 server.tool(
   'p4',
-  'CLIENT read-only Helix p4. Commands: info, opened, where, sync-preview (always p4 sync -n), status. Never submit / edit / add / delete. Depot / sync / checkout playbook: call_hosted_mcp tool=get_skill id=uefn-p4. Submit stays human-gated.',
+  'CLIENT read-only Helix p4. Commands: info, opened, where, sync-preview (always p4 sync -n), status. Never submit / edit / add / delete. Depot / sync / checkout playbook: call_hosted_mcp tool=get_skill id=uefn-p4. Submit stays human-gated. Repository not found on every new project (aliases lore-repository-not-found, urc-repository-not-found) is this playbook, not the revision-control hang. No client repair.',
   {
     command: z.enum(['info', 'opened', 'where', 'sync-preview', 'status']).describe('Read-only p4 verb. sync-preview is p4 sync -n (no transfer).'),
     paths: z.array(z.string()).optional().describe('Optional depot or local paths (no leading dashes)'),

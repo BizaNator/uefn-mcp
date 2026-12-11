@@ -109,8 +109,11 @@ export function defaultEpicMcpUrl(explicit, env = process.env) {
 
 /**
  * Epic's call_tool wants toolset_name and tool_name as separate fields; a
- * fully dotted tool_name fails with a vague "not found" (v43.00 known issue,
- * not verified on a live 43.00 editor).
+ * fully dotted tool_name fails with a vague "not found". Epic staff moved the
+ * PCG Toolset fix to v44.10 (December 17; forum 2876693). As of 4 December 2026
+ * that date had not arrived. The split below is the client workaround when
+ * toolset_name is absent. It is not the editor fix and was not re-tested on a
+ * live UEFN editor.
  * Split "Toolset.Tool" / "ValkyrieToolset.X.Tool" on the last dot when
  * toolset_name is absent. An explicit toolset_name is left unchanged, including
  * when that name itself contains dots. A plain name, a leading or trailing dot,
