@@ -86,7 +86,9 @@ export async function presenceTick(deps = {}) {
       uefn_running: running, ...(before?.state === 'running' && before.project_id ? { project_id: String(before.project_id).slice(0, 63) } : {}),
     };
     if (deps.hosted.checkInMachine) {
-      ({ checkin, ...commandContext } = await deps.hosted.checkInMachine(args));
+      let replayPending = false;
+      try { replayPending = Boolean(deps.receipts?.pending().length); } catch { /* Check-in itself needs no local receipt file. */ }
+      ({ checkin, ...commandContext } = await deps.hosted.checkInMachine(args, { replayPending }));
     } else {
       checkin = await deps.hosted.call('studio_machine_checkin_all', args);
     }
@@ -128,7 +130,7 @@ export async function startMachinePresence(deps = {}) {
   const tick = async () => {
     if (busy) return { state: 'busy' }; // a slow minute never stacks a second pass
     busy = true;
-    const result = await presenceTick({ ...deps, env, hosted, signedIn, version, lastRelay, checkUefn: deps.checkUefn || (() => uefnRunning()), superviseRelay: deps.superviseRelay || superviseEditorRelay,
+    const result = await presenceTick({ ...deps, env, hosted, receipts, signedIn, version, lastRelay, checkUefn: deps.checkUefn || (() => uefnRunning()), superviseRelay: deps.superviseRelay || superviseEditorRelay,
       takeLaunches: deps.takeLaunches || ((answer, context) => takeCommands(answer, {
         ...context, hosted, receipts, uefnRunning: () => uefnRunning(),
         launch: async opts => (await import('./launch-editor.js')).launchEditor(opts),

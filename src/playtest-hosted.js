@@ -164,7 +164,7 @@ export class PlaytestHostedClient {
     return unwrapHostedResult(await this.#post({ jsonrpc: '2.0', id: this.id++, method: 'tools/call', params: { name, arguments: args } }));
   }
   /** Use the exact check-in credential to identify and report any delivered command. */
-  async checkInMachine(args) {
+  async checkInMachine(args, { replayPending = false } = {}) {
     await this.connect();
     await this.#authorize();
     const credential = { token: this.#token, session: this.session, url: String(this.url) };
@@ -172,7 +172,7 @@ export class PlaytestHostedClient {
       jsonrpc: '2.0', id: this.id++, method: 'tools/call', params: { name, arguments: fields },
     }, { credential }).then(unwrapHostedResult);
     const checkin = await request('studio_machine_checkin_all', args);
-    if (!checkin?.studios?.some(studio => studio?.ok && studio.command?.command_id)) return { checkin };
+    if (!replayPending && !checkin?.studios?.some(studio => studio?.ok && studio.command?.command_id)) return { checkin };
     try {
       const { uid } = await fetchWhoami(whoamiUrlFor(credential.url), credential.token, this.fetch, this.timeoutMs);
       return { checkin, accountUid: uid, endpoint: credential.url, report: fields => request('studio_machine_command_report', fields) };

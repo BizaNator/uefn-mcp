@@ -11,7 +11,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
-import { createMachineCommandReceipts, machineCommandKey, machineCommandPayload } from './machine-command-receipts.js';
+import { createMachineCommandReceipts, machineCommandKey, machineCommandPayload, machineCommandScope } from './machine-command-receipts.js';
 import { findProjectFile, normalizeGuid, parseProjectFile } from './project-identity.js';
 
 const norm = value => String(value || '').trim().toLowerCase().replace(/[{}]/g, '');
@@ -129,26 +129,50 @@ const knownNotes = new Set([
   'The editor did not start.',
 ]);
 
+const receiptUnavailable = { outcome: 'failed', note: 'The local command receipt is unavailable. The PC skipped this delivery.' };
+
+async function reportCommand(deps, org_id, command_id, fields) {
+  const args = { org_id, command_id, ...fields };
+  try {
+    await (deps.report ? deps.report(args) : deps.hosted.call('studio_machine_command_report', args));
+    return true;
+  } catch { return false; }
+}
+
+async function reportTerminal(deps, receipts, key, delivery, fields) {
+  receipts.attempted(key);
+  const reported = await reportCommand(deps, delivery.org_id, delivery.command_id, fields);
+  if (reported) receipts.acknowledge(key);
+  return reported;
+}
+
 /** Act on authenticated commands, running at most one editor action at a time. */
 export function takeCommands(checkin, deps) {
   const studios = Array.isArray(checkin?.studios) ? checkin.studios : [];
-  const actions = studios.filter(s => s?.ok && s.command?.command_id && s.command?.command)
-    .map(studio => takeCommand(studio, deps));
-  return actions.find(action => action.state === 'running') || actions[0] || { state: 'none' };
+  const commands = studios.filter(s => s?.ok && s.command?.command_id && s.command?.command);
+  if (!deps.accountUid) return { state: commands.length ? 'unverified' : 'none' };
+  const endpoint = deps.endpoint || deps.hosted?.url || '';
+  const scope = machineCommandScope(endpoint, deps.accountUid);
+  const receipts = deps.receipts || sessionReceipts;
+  const handled = new Set();
+  const actions = commands.map(studio => {
+    const key = machineCommandKey(endpoint, deps.accountUid, studio.org_id, studio.command.command_id);
+    handled.add(key);
+    return takeCommand(studio, deps, receipts, key, scope);
+  });
+  let pending = [];
+  try { pending = receipts.pending(scope); } catch { /* No outcome can safely be replayed from a damaged journal. */ }
+  const due = pending.filter(([key]) => !handled.has(key) && running?.key !== key).slice(0, 4);
+  const retry = due.length && Promise.all(due.map(([key, prior]) => reportTerminal(deps, receipts, key, prior.delivery, prior.terminal)));
+  return actions.find(action => action.state === 'running') || actions[0] || (retry ? { state: 'report_retry', done: retry } : { state: 'none' });
 }
 
-function takeCommand(asked, deps) {
-  if (!deps.accountUid || !asked.org_id) return { state: 'unverified' };
+function takeCommand(asked, deps, receipts, key, scope) {
+  if (!asked.org_id) return { state: 'unverified' };
   const { command_id, command, project_id } = asked.command;
-  const key = machineCommandKey(deps.endpoint || deps.hosted?.url || '', deps.accountUid, asked.org_id, command_id);
   const fingerprint = machineCommandPayload(command, project_id);
-  const receipts = deps.receipts || sessionReceipts;
-  const report = async fields => {
-    const args = { org_id: asked.org_id, command_id, ...fields };
-    try {
-      return await (deps.report ? deps.report(args) : deps.hosted.call('studio_machine_command_report', args));
-    } catch { /* The recorded outcome remains replayable after a transport failure. */ }
-  };
+  const delivery = { scope, org_id: asked.org_id, command_id };
+  const report = terminal => reportTerminal(deps, receipts, key, delivery, terminal);
 
   if (running?.key === key) {
     if (running.fingerprint !== fingerprint) return { state: 'conflict' };
@@ -161,16 +185,16 @@ function takeCommand(asked, deps) {
       // An interrupted execution might already have changed the editor or workspace.
       // A restarted client cannot distinguish success from a partial action.
       const terminal = prior.terminal || incomplete;
-      if (!prior.terminal) receipts.save(key, fingerprint, terminal);
+      if (!prior.terminal) receipts.save(key, fingerprint, terminal, delivery);
       return { state: 'replayed', done: report(terminal) };
     }
     if (running) {
-      receipts.save(key, fingerprint, busyReceipt);
+      receipts.save(key, fingerprint, busyReceipt, delivery);
       return { state: 'busy', done: report(busyReceipt) };
     }
     receipts.save(key, fingerprint);
   } catch {
-    return { state: 'receipt_unavailable' };
+    return { state: 'receipt_unavailable', done: reportCommand(deps, asked.org_id, command_id, receiptUnavailable) };
   }
 
   const current = { key, fingerprint, done: null };
@@ -181,12 +205,12 @@ function takeCommand(asked, deps) {
       const projectFile = await projectFileFor(project_id, deps);
       const p4 = deps.p4 || (async (cmd, opts) => (await import('./p4.js')).runP4(cmd, opts));
       const result = await runMachineCommand({ command, projectFile }, {
-        ...deps, p4, progress: step => report({ outcome: 'working', step }),
+        ...deps, p4, progress: step => reportCommand(deps, asked.org_id, command_id, { outcome: 'working', step }),
       });
       if (result.ok) terminal = { outcome: 'done' };
       else if (knownNotes.has(result.note)) terminal = { outcome: 'failed', note: result.note };
     } catch { /* Retain the ambiguous outcome without retrying the editor action. */ }
-    try { receipts.save(key, fingerprint, terminal); } catch { /* The started marker still fences a restart. */ }
+    try { receipts.save(key, fingerprint, terminal, delivery); } catch { /* The started marker still fences a restart. */ }
     try {
       return await report(terminal);
     } finally {

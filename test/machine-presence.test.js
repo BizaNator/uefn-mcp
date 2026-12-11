@@ -235,7 +235,7 @@ test('machine receipts survive restart and replay a prior result even when its r
     { org_id, command_id, outcome: 'done' },
   ]);
   const disk = readFileSync(path, 'utf8');
-  assert.doesNotMatch(disk, /private-account|private-project|\/home\/private|33333333/);
+  assert.doesNotMatch(disk, /private-account|private-project|\/home\/private/);
   assert.equal(takeCommands({
     studios: [{ ...answer.studios[0], command: { ...answer.studios[0].command, command: 'close' } }],
   }, deps).state, 'conflict');
@@ -346,4 +346,88 @@ test('a terminal disk failure does not change the known receipt or repeat the lo
   await repeated.done;
   assert.equal(actions, 1);
   assert.deepEqual(reports.map(row => row.outcome), ['working', 'done', 'done']);
+});
+
+test('the next idle authenticated check-in replays a terminal report that never reached the Studio', async () => {
+  const { takeCommands } = await import('../src/machine-launch.js');
+  const org_id = 'org_a';
+  const command_id = '77777777-7777-4777-8777-777777777777';
+  const endpoint = 'https://fixture.example/mcp';
+  const command = { org_id, ok: true, command: { command_id, command: 'open' } };
+  let deliver = true;
+  let reportDropped = true;
+  let time = 1_000;
+  let opens = 0;
+  let lookups = 0;
+  const accepted = [];
+  const auth = { uid: 'same-account', token: 'inert-fixture-bearer' };
+  const receipts = createMachineCommandReceipts({ now: () => time });
+  const hosted = new PlaytestHostedClient({
+    url: endpoint,
+    auth: async () => ({ ok: true, token: auth.token }),
+    fetchImpl: async (_url, init) => {
+      if (init.method === 'GET') {
+        lookups++;
+        return Response.json({ uid: auth.uid });
+      }
+      const message = JSON.parse(init.body);
+      if (message.id === undefined) return new Response(null);
+      let data = {};
+      if (message.params?.name === 'studio_machine_checkin_all') {
+        data = { studios: deliver ? [command] : [] };
+        deliver = false; // This Studio has already marked the command sent.
+      } else if (message.params?.name === 'studio_machine_command_report') {
+        const report = message.params.arguments;
+        if (report.outcome === 'done' && reportDropped) throw new Error('network failed before applying report');
+        accepted.push(report);
+      }
+      return Response.json({ jsonrpc: '2.0', id: message.id, result: data });
+    },
+  });
+  let taken;
+  const tick = () => presenceTick({
+    env: {}, machineId: 'fixture', signedIn: async () => true, checkUefn: async () => false, hosted, receipts,
+    takeLaunches(checkin, context) {
+      return taken = takeCommands(checkin, {
+        ...context, hosted, receipts, uefnRunning: async () => false,
+        folders: ['/synthetic'], findFile: () => '/synthetic/project.uefnproject',
+        launch: async () => { opens++; return { ok: true }; },
+      });
+    },
+  });
+  assert.equal((await tick()).launch, 'running');
+  await taken.done;
+  assert.deepEqual(accepted.map(report => report.outcome), ['working']);
+  time += 60_000;
+  reportDropped = false;
+  auth.uid = 'other-account';
+  assert.equal((await tick()).launch, undefined, 'a different authenticated account cannot send the pending receipt');
+  assert.deepEqual(accepted.map(report => report.outcome), ['working']);
+  auth.uid = 'same-account';
+  assert.equal((await tick()).launch, 'report_retry');
+  await taken.done;
+  assert.deepEqual(accepted.at(-1), { org_id, command_id, outcome: 'done' });
+  assert.equal(opens, 1);
+  const beforeIdle = lookups;
+  time += 60_000;
+  assert.equal((await tick()).launch, undefined);
+  assert.equal(lookups, beforeIdle, 'idle check-in with no receipt needs no whoami request');
+});
+
+test('an unusable receipt journal refuses before touching the editor and reports that refusal', async t => {
+  const { takeCommands } = await import('../src/machine-launch.js');
+  const folder = mkdtempSync(join(tmpdir(), 'machine-command-corrupt-receipts-'));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  const path = join(folder, 'receipts.json');
+  writeFileSync(path, '<invalid>');
+  const reports = [];
+  const run = takeCommands({ studios: [{ org_id: 'org_a', ok: true, command: { command_id: '1', command: 'open' } }] }, {
+    accountUid: 'account-1', receipts: createMachineCommandReceipts({ path }),
+    uefnRunning: async () => assert.fail('a corrupt receipt file must not start an editor action'),
+    report: async fields => { reports.push(fields); },
+  });
+  assert.equal(run.state, 'receipt_unavailable');
+  await run.done;
+  assert.equal(reports[0].outcome, 'failed');
+  assert.match(reports[0].note, /PC skipped this delivery/);
 });
