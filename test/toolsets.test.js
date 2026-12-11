@@ -109,6 +109,7 @@ describe('VISL-450 toolset catalog', () => {
     assert.ok(skeletal.hosted_skills.includes('uefn-canvas'));
     assert.match(skeletal.when_to_use, /get_skill\('uefn-canvas'\)/);
     assert.ok(hosted.hosted_skills.includes('uefn-island-metrics'));
+    assert.ok(hosted.hosted_skills.includes('uefn-publishing-package'));
     assert.match(hosted.when_to_use, /get_skill\('uefn-island-metrics'\)/);
     assert.ok(TOOLSETS.find((t) => t.id === 'ui').hosted_skills.includes('uefn-ui-artist'));
     assert.ok(TOOLSETS.find((t) => t.id === 'ui').hosted_skills.includes('uefn-umg-ui'));
