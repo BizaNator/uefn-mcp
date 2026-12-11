@@ -91,13 +91,15 @@ test('the hands-off update saves and closes UEFN, never drops unsaved work, and 
   assert.equal(existsSync(child.reopenFile(env)), false);
   assert.equal(await child.reopenAfterUpdate(deps), false);
 
-  // The editor connector is down and UEFN asks about unsaved work: the close fails and nothing reopens.
+  // A frozen UEFN: the save cannot run and the normal close fails, so it is closed by force and reopened later.
+  const forcedCalls = [];
   await child.saveAndClose({ ...deps, runEditorPython: async () => { throw new Error('no relay'); },
-    launchEditor: async () => ({ ok: false }) });
-  const failed = read(child.closeFile(env));
-  assert.equal(failed.state, 'failed');
-  assert.match(failed.note, /asking to save/);
-  assert.equal(existsSync(child.reopenFile(env)), false);
+    launchEditor: async opts => { forcedCalls.push(opts.force === true ? 'force' : opts.action); return { ok: opts.force === true }; } });
+  assert.deepEqual(forcedCalls, ['close', 'force']);
+  assert.equal(read(child.closeFile(env)).state, 'closed');
+  assert.equal(existsSync(child.reopenFile(env)), true);
+  await child.saveAndClose({ ...deps, launchEditor: async () => ({ ok: false }) });
+  assert.equal(read(child.closeFile(env)).state, 'failed');
 
   // UEFN shows its unsaved-work prompt during the close: it is answered with Save.
   await child.saveAndClose({ ...deps, getEditorDialogs: async () => ({ dialogs: [{ id: 'save-content', title: 'Save Content', hwnd: 4242 }] }),

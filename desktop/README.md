@@ -20,8 +20,9 @@ What it does:
   `%LOCALAPPDATA%\uefn-mcp\update-notice.json`, which agents read as `client_status.pendingRestart`.
   Then the client saves every unsaved package, closes UEFN the normal way, the app installs, restarts
   and reopens the project. If UEFN shows its unsaved-work prompt during the close, the client answers it with Save (Enter on
-  the prompt). Unsaved work is never dropped: if the prompt is still there at the end, the close fails
-  and the update tries again in 15 minutes.
+  the prompt). An update never waits on the editor: if UEFN is frozen or will not close, it is closed by force after
+  the save attempt. Channels: Release follows `download/desktop/latest.json` every 6 hours; Beta and
+  Alpha follow `download/desktop/<channel>/latest.json` every 30 minutes.
 
 The app reuses the native client sign-in for this Windows profile. If the app says “Not signed in
 yet,” use your usual native MCP client's first hosted call to sign in in the system browser.

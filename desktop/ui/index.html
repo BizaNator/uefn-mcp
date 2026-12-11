@@ -52,7 +52,10 @@
 
   <section aria-labelledby="app-h">
     <h2 id="app-h">App</h2>
-    <label class="switch"><input type="checkbox" id="auto-update"><span>Install updates automatically</span><small>Checked every 6 hours, verified, and installed while UEFN is closed.</small></label>
+    <label class="switch"><input type="checkbox" id="auto-update"><span>Install updates automatically</span><small>Verified, then installed on its own. If UEFN is open it gets a 60 second notice, saves, closes and reopens.</small></label>
+    <label class="row"><span>Update channel</span>
+      <select id="channel"><option value="release">Release</option><option value="beta">Beta</option><option value="alpha">Alpha</option></select>
+    </label>
     <div class="row">
       <span id="update-words">Version</span>
       <button id="check-update">Check for updates</button>

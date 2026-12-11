@@ -80,8 +80,8 @@ export function answerSavePrompts(deps = {}) {
 }
 
 /**
- * Save everything that is unsaved and close UEFN the normal way. Work is never thrown away: when
- * the save cannot run and UEFN asks about unsaved work, the close fails and the update waits.
+ * Save everything that is unsaved, close UEFN the normal way (answering its save prompt with Save),
+ * and force it closed if that does not work. The save always comes first.
  */
 const abandoned = new Set();
 export async function saveAndClose(deps = {}, attempt = 0) {
@@ -103,7 +103,12 @@ export async function saveAndClose(deps = {}, attempt = 0) {
     const stopAnswering = answerSavePrompts(deps);
     let closed;
     try { closed = await launch({ projectPath: projectFile, action: 'close' }); } finally { await stopAnswering(); }
-    if (!closed?.ok) return report('failed', saved ? 'UEFN did not close.' : 'UEFN did not close. It may be asking to save work.');
+    if (!closed?.ok) {
+      // Owner rule, 11 Dec 2026: an update never waits on the editor. Everything was saved first where
+      // the editor answered; a frozen or stuck UEFN is closed by force.
+      const forced = await launch({ projectPath: projectFile, action: 'close', force: true });
+      if (!forced?.ok) return report('failed', 'UEFN could not be closed, even by force.');
+    }
     writeJson(reopenFile(env), { attempt, projectFile, at: Date.now() });
     report('closed');
     // The app gave up on this attempt while UEFN was closing: no update follows, so open it again now.

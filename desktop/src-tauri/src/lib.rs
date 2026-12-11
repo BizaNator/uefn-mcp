@@ -26,6 +26,8 @@ use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindo
 
 pub const PORTAL: &str = "https://uefnmcp.com/portal";
 const UPDATE_EVERY: Duration = Duration::from_secs(6 * 60 * 60);
+/// Alpha and beta ship several times a day.
+const UPDATE_EVERY_EARLY: Duration = Duration::from_secs(30 * 60);
 const UPDATE_RETRY: Duration = Duration::from_secs(15 * 60);
 /// Update day is hands off: UEFN and its agent get this much notice, then UEFN saves and closes.
 const UPDATE_NOTICE_SECS: i64 = 60;
@@ -38,11 +40,21 @@ const CLOSE_WAIT: Duration = Duration::from_secs(8 * 60);
 #[serde(default)]
 pub struct AppSettings {
     pub auto_update: bool,
+    /// release | beta | alpha: which update feed this PC follows.
+    pub channel: String,
+}
+
+/// The feed of a channel. Release keeps the plain address; the others have their own folder.
+pub fn feed_url(channel: &str) -> String {
+    match channel {
+        "alpha" | "beta" => format!("https://uefnmcp.com/download/desktop/{channel}/latest.json"),
+        _ => "https://uefnmcp.com/download/desktop/latest.json".into(),
+    }
 }
 
 impl Default for AppSettings {
     fn default() -> Self {
-        Self { auto_update: true }
+        Self { auto_update: true, channel: "release".into() }
     }
 }
 
@@ -85,9 +97,9 @@ fn settings_path() -> std::path::PathBuf {
 
 fn load_settings() -> AppSettings {
     match std::fs::read(settings_path()) {
-        Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or(AppSettings { auto_update: false }),
+        Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or(AppSettings { auto_update: false, ..AppSettings::default() }),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => AppSettings::default(),
-        Err(_) => AppSettings { auto_update: false },
+        Err(_) => AppSettings { auto_update: false, ..AppSettings::default() },
     }
 }
 
@@ -159,7 +171,21 @@ fn set_auto_update(app: AppHandle, window: WebviewWindow, on: bool) -> Result<Va
     {
         let state = app.state::<State>();
         let mut shared = state.lock().unwrap();
-        let settings = AppSettings { auto_update: on };
+        let settings = AppSettings { auto_update: on, ..shared.settings.clone() };
+        save_settings(&settings)?;
+        shared.settings = settings;
+    }
+    Ok(snapshot(&app))
+}
+
+#[tauri::command]
+fn set_channel(app: AppHandle, window: WebviewWindow, channel: String) -> Result<Value, String> {
+    settings_window(&window)?;
+    if !["release", "beta", "alpha"].contains(&channel.as_str()) { return Err("unknown_channel".into()); }
+    {
+        let state = app.state::<State>();
+        let mut shared = state.lock().unwrap();
+        let settings = AppSettings { channel, ..shared.settings.clone() };
         save_settings(&settings)?;
         shared.settings = settings;
     }
@@ -280,7 +306,8 @@ async fn run_update(app: &AppHandle, manual: bool) {
     }
     let _guard = UpdateGuard(state.clone());
     set_update(app, "checking", None);
-    let updater = match app.updater_builder().pubkey(key).build() {
+    let feed = feed_url(&state.lock().unwrap().settings.channel).parse().expect("fixed address");
+    let updater = match app.updater_builder().pubkey(key).endpoints(vec![feed]).and_then(|builder| builder.build()) {
         Ok(updater) => updater,
         Err(_) => return set_update(app, "failed", None),
     };
@@ -442,7 +469,7 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(state)
         .invoke_handler(tauri::generate_handler![
-            get_state, set_privacy, set_auto_update, restart_client, open_portal, open_chat, check_update, delay_update
+            get_state, set_privacy, set_auto_update, restart_client, open_portal, open_chat, check_update, delay_update, set_channel
         ])
         .on_window_event(|window, event| {
             // Closing a window leaves the app in the tray; Quit is in the tray menu.
@@ -489,12 +516,12 @@ pub fn run() {
                 loop {
                     run_update(&updater, false).await;
                     // An update that is waiting for UEFN to close is tried again sooner.
-                    let waiting = {
+                    let (waiting, early) = {
                         let state = updater.state::<State>();
                         let shared = state.lock().unwrap();
-                        shared.update.state == "ready" && shared.settings.auto_update
+                        (shared.update.state == "ready" && shared.settings.auto_update, shared.settings.channel != "release")
                     };
-                    tokio_sleep(if waiting { UPDATE_RETRY } else { UPDATE_EVERY }).await;
+                    tokio_sleep(if waiting { UPDATE_RETRY } else if early { UPDATE_EVERY_EARLY } else { UPDATE_EVERY }).await;
                 }
             });
             Ok(())
