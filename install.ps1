@@ -185,6 +185,7 @@ param(
   [switch]$RegisterDailyUpdate,
   [switch]$VerbosePaste,
   [switch]$NoBackgroundPresence,
+  [string]$PresenceUpdateExchange,
   [string[]]$Agents
 )
 
@@ -574,7 +575,7 @@ function Expand-VerifiedRelease([string]$Archive, [string]$Destination, [string]
   if (("v" + $manifest.version) -cne $Tag) { throw "Release package.json version does not match $Tag" }
 }
 
-function Publish-ReleaseTree([string]$Staging, [string]$Destination, [string]$Backup) {
+function Publish-ReleaseTree([string]$Staging, [string]$Destination, [string]$Backup, [scriptblock]$Confirm) {
   Assert-ReleasePath $Destination ''
   [IO.Directory]::CreateDirectory($Destination) | Out-Null
   $lockPath = Join-Path $Destination '.uefn-mcp-release-lock'
@@ -616,6 +617,7 @@ function Publish-ReleaseTree([string]$Staging, [string]$Destination, [string]$Ba
       $completed.Add(@{ Target = $target; Saved = $saved })
       [IO.File]::Copy($file.FullName, $target, $true)
     }
+    if ($Confirm) { & $Confirm }
   } catch {
     $failure = $_
     $rollbackFailures = foreach ($file in $completed) {
@@ -638,7 +640,7 @@ function Publish-ReleaseTree([string]$Staging, [string]$Destination, [string]$Ba
   }
 }
 
-function Install-PublicRelease([string]$Destination) {
+function Install-PublicRelease([string]$Destination, [string]$Exchange) {
   $headers = @{ Accept = 'application/vnd.github+json'; 'User-Agent' = 'uefn-mcp-installer' }
   try {
     $release = Invoke-RestMethod -TimeoutSec 20 -Headers $headers -Uri 'https://api.github.com/repos/BizaNator/uefn-mcp/releases/latest'
@@ -657,10 +659,12 @@ function Install-PublicRelease([string]$Destination) {
     }
   }
   $versionPath = Join-Path $Destination 'VERSION'
-  if ((Test-ValidCheckout $Destination) -and (Test-Path -LiteralPath $versionPath -PathType Leaf) -and
-      (Get-Content -LiteralPath $versionPath -Raw).Trim() -ceq $tag) {
-    Info "release $tag is already installed"
-    return $true
+  if ((Test-ValidCheckout $Destination) -and (Test-Path -LiteralPath $versionPath -PathType Leaf)) {
+    $installed = (Get-Content -LiteralPath $versionPath -Raw).Trim()
+    if ($installed -match '^v[0-9]+\.[0-9]+\.[0-9]+$' -and [version]$installed.Substring(1) -ge [version]$tag.Substring(1)) {
+      Info "release $installed is already current"
+      return $true
+    }
   }
 
   $temp = Join-Path ([IO.Path]::GetTempPath()) ('uefn-mcp-release-' + [guid]::NewGuid().ToString('N'))
@@ -679,7 +683,32 @@ function Install-PublicRelease([string]$Destination) {
       throw "SHA256 mismatch for $zipName"
     }
     Expand-VerifiedRelease $archive $staging $tag
-    Publish-ReleaseTree $staging $Destination (Join-Path $temp 'backup')
+    if ($Exchange) {
+      $lock = Join-Path $Destination 'package-lock.json'
+      $newLock = Join-Path $staging 'package-lock.json'
+      $modules = Join-Path $Destination 'node_modules'
+      # A changed dependency graph needs the normal installer and its npm path.
+      if (!(Test-Path -LiteralPath $modules -PathType Container)) { throw 'Manual dependency update required' }
+      $compare = "const fs=require('fs');try{const read=p=>{const a=JSON.parse(fs.readFileSync(p));delete a.version;if(a.packages?.[''])delete a.packages[''].version;return JSON.stringify(a)};process.exit(read(process.argv[1])===read(process.argv[2])?0:1)}catch{process.exit(1)}"
+      & node -e $compare $lock $newLock
+      if ($LASTEXITCODE -ne 0) { throw 'Manual dependency update required' }
+      Write-PresenceUpdateMarker $Exchange 'candidate' $tag
+      Wait-PresenceUpdateMarker $Exchange 'apply'
+      try {
+        Publish-ReleaseTree $staging $Destination (Join-Path $temp 'backup') {
+          Write-PresenceUpdateMarker $Exchange 'published' $tag
+          Wait-PresenceUpdateMarker $Exchange 'commit'
+          Write-PresenceUpdateMarker $Exchange 'activate' $tag
+        }
+      } catch {
+        if (Test-Path -LiteralPath (Join-Path $temp 'recovery-required')) {
+          Write-PresenceUpdateMarker $Exchange 'recovery-required' 'true'
+        }
+        throw
+      }
+    } else {
+      Publish-ReleaseTree $staging $Destination (Join-Path $temp 'backup')
+    }
     Ok "verified release install in $Destination"
     return $true
   } finally {
@@ -1023,6 +1052,39 @@ function Set-BackgroundPresence {
   } else {
     Info '(WhatIf) would add the UEFN-MCP-Presence sign-in entry and start presence'
   }
+}
+
+function Write-PresenceUpdateMarker([string]$Dir, [string]$Name, [string]$Value) {
+  $target = Join-Path $Dir $Name
+  [IO.File]::WriteAllText("$target.part", $Value)
+  [IO.File]::Move("$target.part", $target)
+}
+
+function Wait-PresenceUpdateMarker([string]$Dir, [string]$Name) {
+  $clock = [Diagnostics.Stopwatch]::StartNew()
+  while ($clock.Elapsed.TotalSeconds -lt 45) {
+    if (Test-Path -LiteralPath (Join-Path $Dir 'abort')) { throw 'Presence update cancelled' }
+    if (Test-Path -LiteralPath (Join-Path $Dir $Name)) { return }
+    Start-Sleep -Milliseconds 100
+  }
+  throw 'Presence update handoff deadline elapsed'
+}
+
+# Internal presence updates operate on this installed release and skip all startup/setup paths.
+if ($PresenceUpdateExchange) {
+  if ($env:OS -ne 'Windows_NT' -or $env:UEFN_MACHINE_PRESENCE -eq '0' -or
+    $env:UEFN_MCP_AUTO_UPDATE -match '^\s*(0|false|off|no)\s*$' -or $PSBoundParameters.Count -ne 1) {
+    throw 'Presence update is disabled or arguments are invalid'
+  }
+  $installed = Get-RunningCheckout
+  if (!$installed -or (Test-Path -LiteralPath (Join-Path $installed '.git')) -or
+    !(Test-Path -LiteralPath (Join-Path $installed 'VERSION') -PathType Leaf)) {
+    throw 'Presence release update requires an installed archive'
+  }
+  Assert-ReleasePath $installed ''
+  Assert-ReleasePath $PresenceUpdateExchange ''
+  if (!(Install-PublicRelease $installed $PresenceUpdateExchange)) { throw 'Stable release unavailable' }
+  return
 }
 
 # irm | iex cannot pass -ProjectPath; honor the same env setup.ps1 / MCP use.
