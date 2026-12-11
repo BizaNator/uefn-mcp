@@ -38,7 +38,7 @@ async function prepareGit(root, run = runFile) {
     === dependencyGraph(await readFile(join(root, 'package-lock.json'), 'utf8'));
   if (!await sameDependencies() || !existsSync(join(root, 'node_modules'))) return null;
 
-  let applied = false;
+  let applying = false;
   const exchange = await mkdtemp(join(tmpdir(), 'uefn-presence-update-'));
   return {
     exchange,
@@ -47,14 +47,17 @@ async function prepareGit(root, run = runFile) {
         throw new Error('update_checkout_changed');
       }
       // Merge the exact checked revision. The checkout and dependency configuration stay in place.
+      applying = true;
       await git('merge', '--ff-only', candidate);
-      applied = true;
     },
     async commit() { await writeFile(join(exchange, 'activate'), '', { flag: 'wx' }); },
     async abort() {
-      if (applied) {
-        if (!await eligible() || await git('rev-parse', 'HEAD') !== candidate) throw new Error('update_recovery_required');
-        await git('reset', '--keep', previous);
+      if (applying) {
+        const head = await git('rev-parse', 'HEAD');
+        if (head !== previous) {
+          if (head !== candidate || !await eligible()) throw new Error('update_recovery_required');
+          await git('reset', '--keep', previous);
+        }
       }
       await this.finish();
     },
@@ -125,8 +128,13 @@ async function prepareArchive(root, { env, nodeSpawn = spawn }) {
   }
 }
 
+function residentUpdateEnabled(env) {
+  return env.UEFN_MACHINE_PRESENCE !== '0' && env.UEFN_MACHINE_TRAY !== 'app'
+    && parseAutoUpdateFlag(env.UEFN_MCP_AUTO_UPDATE);
+}
+
 export function preparePresenceUpdate(root, { env = process.env, platform = process.platform, run, nodeSpawn } = {}) {
-  if (platform !== 'win32' || env.UEFN_MACHINE_PRESENCE === '0' || !parseAutoUpdateFlag(env.UEFN_MCP_AUTO_UPDATE)) return null;
+  if (platform !== 'win32' || !residentUpdateEnabled(env)) return null;
   if (existsSync(join(root, '.git'))) return prepareGit(root, run);
   if (existsSync(join(root, 'VERSION'))) return prepareArchive(root, { env, nodeSpawn });
   return null;
@@ -137,7 +145,7 @@ export function createPresenceSelfUpdate({ check, park, resume, restart, log = (
   let busy = false;
   let nextCheck = 0;
   return async function tick() {
-    if (env.UEFN_MACHINE_PRESENCE === '0' || !parseAutoUpdateFlag(env.UEFN_MCP_AUTO_UPDATE)) return { state: 'disabled' };
+    if (!residentUpdateEnabled(env)) return { state: 'disabled' };
     if (busy) return { state: 'busy' };
     if (clock() < nextCheck) return { state: 'debounced' };
     busy = true;
@@ -152,6 +160,7 @@ export function createPresenceSelfUpdate({ check, park, resume, restart, log = (
       if (!transaction) return { state: 'current' };
       await transaction.apply();
       await restart(transaction);
+      parked = false;
       return { state: 'restarting' };
     } catch {
       try { await transaction?.abort(); }

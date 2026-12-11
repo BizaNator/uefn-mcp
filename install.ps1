@@ -1072,7 +1072,7 @@ function Wait-PresenceUpdateMarker([string]$Dir, [string]$Name) {
 
 # Internal presence updates operate on this installed release and skip all startup/setup paths.
 if ($PresenceUpdateExchange) {
-  if ($env:OS -ne 'Windows_NT' -or $env:UEFN_MACHINE_PRESENCE -eq '0' -or
+  if ($env:OS -ne 'Windows_NT' -or $env:UEFN_MACHINE_PRESENCE -eq '0' -or $env:UEFN_MACHINE_TRAY -eq 'app' -or
     $env:UEFN_MCP_AUTO_UPDATE -match '^\s*(0|false|off|no)\s*$' -or $PSBoundParameters.Count -ne 1) {
     throw 'Presence update is disabled or arguments are invalid'
   }
