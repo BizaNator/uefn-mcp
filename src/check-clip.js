@@ -240,6 +240,8 @@ export async function checkClip({
   return report;
 }
 
+const UPLOAD_LEVEL_FINDINGS = new Set(['mix_loudness', 'mix_peak']);
+
 /** Load exactly the approved local H.264 MP4 bytes before a network upload. */
 export async function readCheckedPlaytestVideo(path, sha256, { env = process.env, signal } = {}) {
   signal?.throwIfAborted();
@@ -266,7 +268,9 @@ export async function readCheckedPlaytestVideo(path, sha256, { env = process.env
       ffmpeg: env.UEFN_PLAYTEST_FFMPEG || 'ffmpeg', ffprobe: env.UEFN_PLAYTEST_FFPROBE || 'ffprobe', freshlyFinalized: true, signal,
     });
     signal?.throwIfAborted();
-    if (check.verdict !== 'PASS' || check.video.codec !== 'h264' || check.video.durationSeconds > 120.05) {
+    // Loudness is reported in the check and does not refuse the upload: a quiet game is still evidence.
+    const blocking = check.findings.filter(finding => !UPLOAD_LEVEL_FINDINGS.has(finding.code));
+    if (check.verdict === 'INDETERMINATE' || blocking.length || check.video.codec !== 'h264' || check.video.durationSeconds > 120.05) {
       throw new Error(`Playtest video must pass check_clip as a bounded H.264 MP4 (${check.verdict})`);
     }
     const after = await stat(local);

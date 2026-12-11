@@ -26,21 +26,31 @@ to `record_playtest_clip`.
 }
 ```
 
-The duration defaults to 30 seconds and accepts 2–120 seconds. The client
-records video only in a local H.264 MP4, verifies the selected window while
-capturing, and checks the finalized file. It returns the local path, measured
-duration, bytes, SHA-256, and the check result. A requested poster is a local
-JPEG with its own path, size, and SHA-256. The capture process uses Win32
-`PrintWindow` and leaves focus and application lifecycle alone. A changed
+The duration defaults to 30 seconds and accepts 2–120 seconds. When the
+private recorder is installed (`install_recorder`), the clip records through
+it, held to the exact window: an H.264 MP4 with AAC audio, the mix first, then
+the game's own sound, then `voice_in`. Pass `voice_device` for a voice test.
+The result names the tracks and their levels in `audio`, and keeps the MKV
+original. The details are in [RECORDER.md](RECORDER.md#short-clips).
+
+Without the recorder, the client records video only in a local H.264 MP4 and
+says why in `audio: { recorded: false, code, note }`. It verifies the selected
+window while capturing, and checks the finalized file. The capture process uses
+Win32 `PrintWindow` and leaves focus and application lifecycle alone. A changed
 window or interrupted capture discards the unfinished clip. `check_clip` can
 recheck this recording with `allowVideoOnly: true`.
+
+Either way it returns the local path, measured duration, bytes, SHA-256, and
+the check result. A requested poster is a local JPEG with its own path, size,
+and SHA-256.
 Allow up to five minutes in the caller for a 120-second recording, including
 capture startup, decode checks, and optional poster generation.
 
 For private run evidence, call `upload_playtest_evidence` with `kind: "video"`,
 the clip `path` and `sha256`, and the same `org_id`, `project_id`, `run_id`, and
 `client_id` as the run. It checks the exact MP4 again and returns a private
-evidence ID. An explicit `share_playtest_clip` call creates a public share. It
+evidence ID. Mix loudness findings are kept in that check and do not refuse
+the upload: a quiet game is still evidence. An explicit `share_playtest_clip` call creates a public share. It
 accepts `path`, `sha256`, `project_id`, optional `org_id`, and `studio_gallery`.
 To attach the recording's poster, pass its `poster_path` and `poster_sha256`.
 The client creates the video share first and uses that share ID for the poster

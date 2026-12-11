@@ -38,6 +38,7 @@ import path from 'node:path';
 import { stripPythonLiterals } from './python-scripting.js';
 import { listStagedModules, pickStagedModule, projectContentRoots } from './verse-file-budget.js';
 import { lowFreeRamPreflight } from './low-free-ram.js';
+import { raiseStudioAlerts, showModerationToast } from './studio-alerts.js';
 
 export const SANCTIONS_PAGE = 'https://safety.epicgames.com/sanctions-and-appeals/my-sanctions-and-appeals';
 export const DEFAULT_MAX_SYNC_AGE_HOURS = 24;
@@ -639,8 +640,22 @@ export function notifyNewFindings(found, { env = process.env, island = '', spawn
   }
 }
 
-/** Scan the editor logs into the shared state file. Returns { state, found, alert, error? }. Never throws. */
-export function runLogScan({ env = process.env, now = new Date(), island = '' } = {}) {
+/**
+ * What happens on this PC and in the Studio when the scan finds a NEW moderation line: a Windows
+ * toast (UEFN_MODERATION_TOAST=0 turns it off) and a Studio asset alert through the hosted
+ * studio_alert_raise with an existing sign-in only (UEFN_STUDIO_ALERTS=0 turns it off). The
+ * Studio call runs in the background; its promise is returned so a caller may wait for it.
+ */
+export function reportFindings(found, { env = process.env, island = '', state } = {}) {
+  const fresh = (found || []).some(([kind]) => kind === 'rejection' || kind === 'unreviewed');
+  if (!fresh) return null;
+  const toast = showModerationToast(found, { island, env });
+  const studio = raiseStudioAlerts(found, { island, state, env }).catch((err) => ({ raised: [], skipped: 'error', errors: [err?.message || String(err)] }));
+  return { toast, studio };
+}
+
+/** Scan the editor logs into the shared state file. Returns { state, found, alert, report?, error? }. Never throws. */
+export function runLogScan({ env = process.env, now = new Date(), island = '', onFindings = reportFindings } = {}) {
   const file = logStatePath(env);
   const state = loadLogState(file);
   const dir = editorLogDir(env);
@@ -648,7 +663,9 @@ export function runLogScan({ env = process.env, now = new Date(), island = '' } 
     const found = dir ? scanLogs(state, dir, { now, mount: island ? path.basename(island) : '' }) : [];
     saveLogState(state, file);
     const alert = notifyNewFindings(found, { env, island });
-    return { state, found, file, dir, alert };
+    let report = null;
+    try { report = onFindings ? onFindings(found, { env, island, state }) : null; } catch { report = null; }
+    return { state, found, file, dir, alert, ...(report ? { report } : {}) };
   } catch (err) {
     return { state, found: [], file, dir, error: err.message };
   }
@@ -718,6 +735,7 @@ export function guardUpload({ projectPath, env = process.env, now = new Date(), 
   if (!reasons.length) return finish(notes.length ? { ok: true, note: notes.join(' ') } : { ok: true });
   const fromLog = logReasons(scan.state, {}).length > 0;
   if (scan.alert) notes.unshift(scan.alert.sent ? 'The team was alerted (UEFN_MODERATION_NOTIFY_CMD).' : scan.alert.note);
+  if (scan.report?.studio) notes.push('A Studio asset alert is being raised (studio_alert_raise) so the Portal and every agent in the Studio see it; moderation_gate action=scan_logs reports whether it landed.');
   return finish({
     ok: false,
     code: 'moderation_gate',
@@ -877,6 +895,18 @@ export function blockedResult(guard, tool) {
   return { content: [{ type: 'text', text: JSON.stringify({ ok: false, code: guard.code, tool, error: guard.error, skill: 'skills/uefn-upload-moderation-gate/SKILL.md' }, null, 2) }], isError: true };
 }
 
+/** The Studio alert outcome for a tool answer, waiting at most a few seconds; null when nothing was raised. */
+async function studioOutcome(report, waitMs = 8000) {
+  if (!report?.studio) return null;
+  let timer;
+  const late = new Promise((resolve) => { timer = setTimeout(() => resolve({ pending: true, note: 'Still raising the Studio alert in the background.' }), waitMs); });
+  try {
+    return await Promise.race([report.studio, late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /** The moderation_gate tool body. */
 export async function moderationGate({ action, projectPath, page_text, page_path, module, asset, note, renamed_to, rejected_md5, drop_digest, hash, env = process.env, now = new Date(), log = (m) => process.stderr.write(m + '\n'), readFreeRam } = {}) {
   const loc = ledgerLocation({ projectPath, env });
@@ -898,7 +928,8 @@ export async function moderationGate({ action, projectPath, page_text, page_path
     }
     const ledger = ledgerFile && existsSync(ledgerFile) ? loadLedger(ledgerFile) : {};
     const reasons = [...logReasons(scan.state, ledger), ...uploadReasons(scan.state, ledger, { island: loc.island, env })];
-    return { ok: !reasons.length, verdict: reasons.length ? 'BLOCK' : 'PASS', ...(scan.alert ? { alert: scan.alert } : {}), ...(reasons.length && logReasons(scan.state, {}).length ? { stop: STOP_TEXT } : {}), logs: scan.dir, last_upload: lastUpload(scan.state, { module: ledger.module, island: loc.island }), state_file: scan.file, found: scan.found.map(([kind, what, line]) => ({ kind, what, line: line.slice(0, 300) })), blind: scan.state.blind || null, reasons, ...(scan.error ? { scan_error: scan.error } : {}) };
+    const studio = await studioOutcome(scan.report);
+    return { ok: !reasons.length, verdict: reasons.length ? 'BLOCK' : 'PASS', ...(scan.alert ? { alert: scan.alert } : {}), ...(studio ? { studio_alerts: studio } : {}), ...(scan.report?.toast?.shown ? { toast: true } : {}), ...(reasons.length && logReasons(scan.state, {}).length ? { stop: STOP_TEXT } : {}), logs: scan.dir, last_upload: lastUpload(scan.state, { module: ledger.module, island: loc.island }), state_file: scan.file, found: scan.found.map(([kind, what, line]) => ({ kind, what, line: line.slice(0, 300) })), blind: scan.state.blind || null, reasons, ...(scan.error ? { scan_error: scan.error } : {}) };
   }
   if (!ledgerFile) return { ok: false, error: 'No project. Pass projectPath (island folder or .uefnproject) or set UEFN_PROJECT_PATH.' };
   const exists = existsSync(ledgerFile);

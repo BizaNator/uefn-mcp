@@ -16,6 +16,8 @@ const ACTION_FIELDS = {
   // Console runs only (BMON-1313): one typed controller choice, fixed (`choice`) or selected by
   // the judge from a `choice` question (`from`), always with a bounded duration.
   controller: ['type', 'choice', 'ms'],
+  // `stop` ends the run before any input (outcome STOPPED); used by the opt-in control benchmark.
+  stop: ['type'],
   voice: ['type', 'source', 'device'],
 };
 // Shared with BMON-1311/1312 through src/data/console-route-contract.json.
@@ -132,6 +134,17 @@ export function guardedBox(answer, presence, threshold = 0.7) {
   const b = answer?.box;
   if (answer?.type !== 'box' || !b || !['left', 'right', 'top', 'bottom'].every(k => probability(b[k])) || b.left >= b.right || b.top >= b.bottom) throw new Error('invalid_target_box');
   return { x: Number(((b.left + b.right) / 2).toFixed(8)), y: Number(((b.top + b.bottom) / 2).toFixed(8)) };
+}
+
+// Opt-in local control benchmark: the finite movement list a local decision may select.
+const BENCHMARK_KEYS = new Set(['w', 'a', 's', 'd', 'space']);
+export function assertBenchmarkActions(scenario) {
+  for (const state of Object.values(scenario.states)) for (const rule of state.rules) {
+    const a = rule.action; if (!a) continue;
+    const ok = a.type === 'stop' || a.type === 'wait' || ((a.type === 'hold' || a.type === 'key') && BENCHMARK_KEYS.has(a.key));
+    if (!ok) throw new Error(`benchmark_action_not_allowed:${a.type}${a.key ? ':' + a.key : ''}`);
+  }
+  return scenario;
 }
 
 export function playtestLimits(input = {}) {

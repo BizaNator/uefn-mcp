@@ -75,3 +75,43 @@ describe('project identity', () => {
     }
   });
 });
+
+describe('UEFN team from the editor log', async () => {
+  const { parseTeamLabel, teamFromLogText, detectProjectIdentity: detect } = await import('../src/project-identity.js');
+  const PID = '4c42a065-224c-4768-b5d9-7dd8870e6e20';
+  const PID_HEX = PID.replace(/-/g, '');
+
+  it('reads the newest in team [...] for this project id; [None] sends nothing', () => {
+    const log = [
+      `[1]LogValkyrie: Ensuring project Rooftop (id: ${PID}) in team [None]`,
+      `[2]LogValkyrie: Ensuring project Other (id: 11111111-2222-3333-4444-555555555555) in team [Someone]`,
+      `[3]LogValkyrie: Ensuring project Rooftop (id: ${PID}) in team [Biloxi Crew (AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE)]`,
+    ].join('\n');
+    assert.deepEqual(teamFromLogText(log, PID_HEX), { epic_team: 'aaaaaaaabbbbccccddddeeeeeeeeeeee', epic_team_name: 'Biloxi Crew' });
+    assert.deepEqual(teamFromLogText(log.split('\n')[0], PID), { epic_team: '', epic_team_name: '' });
+    assert.equal(teamFromLogText(log, '99999999999999999999999999999999'), null);
+    assert.deepEqual(parseTeamLabel('team-b'), { epic_team: 'team-b', epic_team_name: '' });
+  });
+
+  it('adds epic_team to the claim from the newest editor log, or from UEFN_EPIC_TEAM', () => {
+    const files = {
+      '/isl/Rooftop/Rooftop.uefnproject': JSON.stringify({ title: 'Rooftop', bindings: { projectId: PID } }),
+      '/logs/UnrealEditorFortnite.log': `LogValkyrie: Ensuring project Rooftop (id: ${PID}) in team [team-b]`,
+    };
+    const io = {
+      existsSync: (p) => Object.keys(files).some((f) => f === p || f.startsWith(p + '/')),
+      statSync: (p) => ({ isDirectory: () => !(p in files), mtimeMs: 1 }),
+      readdirSync: (p) => Object.keys(files).filter((f) => f.startsWith(p + '/')).map((f) => f.slice(p.length + 1)),
+      readFileSync: (p) => files[p],
+    };
+    const c = detect({ env: { UEFN_PROJECT_PATH: '/isl/Rooftop', UEFN_LOG_DIR: '/logs' }, io });
+    assert.equal(c.uefn_project_id, PID_HEX);
+    assert.equal(c.epic_team, 'team-b');
+    assert.ok(c.detected_from.includes('editor_log'));
+    const o = detect({ env: { UEFN_PROJECT_PATH: '/isl/Rooftop', UEFN_LOG_DIR: '/logs', UEFN_EPIC_TEAM: 'bearcamp-p4', UEFN_EPIC_TEAM_NAME: 'BearCamp' }, io });
+    assert.equal(o.epic_team, 'bearcamp-p4');
+    assert.equal(o.epic_team_name, 'BearCamp');
+    files['/logs/UnrealEditorFortnite.log'] = `LogValkyrie: Ensuring project Rooftop (id: ${PID}) in team [None]`;
+    assert.equal(detect({ env: { UEFN_PROJECT_PATH: '/isl/Rooftop', UEFN_LOG_DIR: '/logs' }, io }).epic_team, undefined);
+  });
+});
