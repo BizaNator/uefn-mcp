@@ -223,6 +223,27 @@ test('sync and reopen closes the editor normally, syncs only the mapped island f
   assert.equal(neither.note, 'This island folder is not in Perforce or Lore, so nothing was synced.');
   // close on a closed editor is refused.
   assert.equal((await runMachineCommand({ command: 'close', projectFile: file }, { ...deps, uefnRunning: async () => false })).note, 'UEFN is not open on this PC.');
+  // restart closes an open editor and opens it again, with no Perforce step; on a closed editor it only opens.
+  const restartCalls = [];
+  const restartDeps = { ...deps, launch: async opts => { restartCalls.push(opts.action); return { ok: true }; },
+    p4: async cmd => { restartCalls.push(`p4 ${cmd}`); return { ok: true }; } };
+  const restarted = await runMachineCommand({ command: 'restart', projectFile: file }, { ...restartDeps, uefnRunning: async () => true });
+  assert.deepEqual([restarted.ok, restarted.steps, restartCalls], [true, ['closed', 'opened'], ['close', 'launch']]);
+  restartCalls.length = 0;
+  const refused = await runMachineCommand({ command: 'restart', projectFile: file }, {
+    ...restartDeps,
+    uefnRunning: async () => true,
+    launch: async options => {
+      restartCalls.push(options);
+      return { ok: false, error: 'Save prompt is still open.' };
+    },
+  });
+  assert.equal(refused.ok, false);
+  assert.deepEqual(refused.steps, []);
+  assert.deepEqual(restartCalls, [{ projectPath: file, action: 'close' }]);
+  restartCalls.length = 0;
+  const started = await runMachineCommand({ command: 'restart', projectFile: file }, { ...restartDeps, uefnRunning: async () => false });
+  assert.deepEqual([started.ok, started.steps, restartCalls], [true, ['opened'], ['launch']]);
 });
 
 test('the hosted project id p-<guid without dashes> finds the native project, and a second Studio command in one check-in is answered, not dropped', async () => {
@@ -403,16 +424,16 @@ test('a terminal disk failure does not change the known receipt or repeat the lo
   assert.deepEqual(reports.map(row => row.outcome), ['working', 'done', 'done']);
 });
 
-test('the next idle authenticated check-in replays a terminal report that never reached the Studio', async () => {
+test('the next idle authenticated check-in replays a terminal restart report that never reached the Studio', async () => {
   const { takeCommands } = await import('../src/machine-launch.js');
   const org_id = 'org_a';
   const command_id = '77777777-7777-4777-8777-777777777777';
   const endpoint = 'https://fixture.example/mcp';
-  const command = { org_id, ok: true, command: { command_id, command: 'open' } };
+  const command = { org_id, ok: true, command: { command_id, command: 'restart' } };
   let deliver = true;
   let reportDropped = true;
   let time = 1_000;
-  let opens = 0;
+  const actions = [];
   let lookups = 0;
   const accepted = [];
   const auth = { uid: 'same-account', token: 'inert-fixture-bearer' };
@@ -444,25 +465,26 @@ test('the next idle authenticated check-in replays a terminal report that never 
     env: {}, machineId: 'fixture', signedIn: async () => true, checkUefn: async () => false, hosted, receipts,
     takeLaunches(checkin, context) {
       return taken = takeCommands(checkin, {
-        ...context, hosted, receipts, uefnRunning: async () => false,
+        ...context, hosted, receipts, uefnRunning: async () => true,
+        p4: () => assert.fail('Restart must never run Perforce.'),
         folders: ['/synthetic'], findFile: () => '/synthetic/project.uefnproject',
-        launch: async () => { opens++; return { ok: true }; },
+        launch: async ({ action }) => { actions.push(action); return { ok: true }; },
       });
     },
   });
   assert.equal((await tick()).launch, 'running');
   await taken.done;
-  assert.deepEqual(accepted.map(report => report.outcome), ['working']);
+  assert.deepEqual(accepted.map(report => report.step), ['closing', 'opening']);
   time += 60_000;
   reportDropped = false;
   auth.uid = 'other-account';
   assert.equal((await tick()).launch, undefined, 'a different authenticated account cannot send the pending receipt');
-  assert.deepEqual(accepted.map(report => report.outcome), ['working']);
+  assert.deepEqual(accepted.map(report => report.step), ['closing', 'opening']);
   auth.uid = 'same-account';
   assert.equal((await tick()).launch, 'report_retry');
   await taken.done;
   assert.deepEqual(accepted.at(-1), { org_id, command_id, outcome: 'done' });
-  assert.equal(opens, 1);
+  assert.deepEqual(actions, ['close', 'launch']);
   const beforeIdle = lookups;
   time += 60_000;
   assert.equal((await tick()).launch, undefined);
