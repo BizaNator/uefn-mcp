@@ -377,10 +377,13 @@ if ($PSCmdlet.ShouldProcess($projFile.FullName, "set bEnablePythonForProject + b
     $experimental = Ensure-Obj $dataSets 'experimental'
     $pyExp        = Ensure-Obj $experimental 'pythonExperimental'
     $toolsets     = Ensure-Obj $experimental 'toolsets'
-    Set-Prop $pyExp 'bEnablePythonForProject' $true
-    Set-Prop $toolsets 'bEnableToolsetsForProject' $true
-
-    if ($pyExp.bEnablePythonForProject -eq $true) {
+    $pythonEnabled = ($pyExp.bEnablePythonForProject -is [bool]) -and $pyExp.bEnablePythonForProject
+    $toolsetsEnabled = ($toolsets.bEnableToolsetsForProject -is [bool]) -and $toolsets.bEnableToolsetsForProject
+    if ($pythonEnabled -and $toolsetsEnabled) {
+      Ok 'Python startup and Epic toolsets are already enabled.'
+    } else {
+      Set-Prop $pyExp 'bEnablePythonForProject' $true
+      Set-Prop $toolsets 'bEnableToolsetsForProject' $true
       # Backup once, then write pretty JSON preserving all other keys.
       $bak = "$($projFile.FullName).bak"
       if (-not (Test-Path -LiteralPath $bak)) { Copy-Item -LiteralPath $projFile.FullName -Destination $bak }
@@ -389,8 +392,6 @@ if ($PSCmdlet.ShouldProcess($projFile.FullName, "set bEnablePythonForProject + b
       [IO.File]::WriteAllText($projFile.FullName, ($json | ConvertTo-Json -Depth 64), (New-Object System.Text.UTF8Encoding $false))
       Ok "bEnablePythonForProject = true (backup: $bak)"
       Ok "bEnableToolsetsForProject = true (Epic Valkyrie MCP; relaunch the editor)"
-    } else {
-      Warn "could not set the flag -- set it in UEFN: Project Settings > Experimental > Python."
     }
   }
 } else {
@@ -429,8 +430,8 @@ if ($PSCmdlet.ShouldProcess($mcpJson, "merge-write .mcp.json + .cursor/mcp.json"
       if ($ContentRoot) { $rootArgs += @('--content-root', $ContentRoot) }
       & node $printer --index $indexJs --project $ProjectPath --hosted-url 'https://uefnmcp.com/mcp' --repo $RepoRoot --epic-url $EpicMcpUrl --write --quiet @rootArgs
       if ($LASTEXITCODE -eq 0) {
-        Ok "wrote $mcpJson"
-        Ok "wrote $cursorMcp"
+        Ok "configured $mcpJson"
+        Ok "configured $cursorMcp"
       } else {
         throw "print-mcp-config --write exited $LASTEXITCODE; inspect layout diagnostics before using this project binding."
       }

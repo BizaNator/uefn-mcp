@@ -44,3 +44,6 @@ jobs:
       - name: Exercise release installer with local download fixtures
         shell: powershell
         run: .\test\release-installer.test.ps1
+      - name: Exercise project setup with read-only project and config fixtures
+        shell: powershell
+        run: .\test\setup-readonly-project.test.ps1

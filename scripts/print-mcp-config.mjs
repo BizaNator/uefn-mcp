@@ -13,6 +13,7 @@
 //   --write also merge-writes EditorPerProjectUserSettings.ini (Epic MCP port/path)
 //   node scripts/print-mcp-config.mjs --verbose
 
+import { isDeepStrictEqual } from 'node:util';
 import { existsSync, mkdirSync, readFileSync, writeFileSync, readdirSync } from 'fs';
 import { dirname, join, resolve } from 'path';
 import { fileURLToPath } from 'url';
@@ -323,9 +324,12 @@ function writeMergedMcpFile(filePath, incoming) {
   if (!prior.ok) backupUnparseable(filePath, prior.raw || '');
   const existing = prior.ok ? prior.config : {};
   const merged = mergeMcpServers(existing, incoming);
+  if (!prior.missing && prior.ok && isDeepStrictEqual(existing, merged)) {
+    return false;
+  }
   mkdirSync(dirname(filePath), { recursive: true });
   writeFileSync(filePath, `${formatMcpServersJson(merged)}\n`, 'utf8');
-  return { path: filePath, created: Boolean(prior.missing), merged };
+  return true;
 }
 
 /**
@@ -357,15 +361,14 @@ export function writeProjectMcpJson({
     contentRoot,
   });
   const written = [];
-  if (writeClaude) {
-    const island = writeMergedMcpFile(projectMcpJsonPath(projectPath), incoming);
-    written.push(island.path);
+  const matched = [];
+  for (const path of [
+    ...(writeClaude ? [projectMcpJsonPath(projectPath)] : []),
+    ...(writeCursor ? [projectCursorMcpJsonPath(projectPath)] : []),
+  ]) {
+    (writeMergedMcpFile(path, incoming) ? written : matched).push(path);
   }
-  if (writeCursor) {
-    const cursor = writeMergedMcpFile(projectCursorMcpJsonPath(projectPath), incoming);
-    written.push(cursor.path);
-  }
-  return { written, config: incoming };
+  return { written, matched, config: incoming };
 }
 
 export function findUeFnProjectFile(projectPath) {
@@ -396,6 +399,9 @@ export function enableUeFnProjectToolsets(uefnprojectPath) {
     return { ok: false, reason: `parse: ${err.message}` };
   }
   if (!isPlainObject(json)) return { ok: false, reason: 'not-object' };
+  if (json.dataSets?.experimental?.toolsets?.bEnableToolsetsForProject === true) {
+    return { ok: true, path: uefnprojectPath };
+  }
   json.dataSets = isPlainObject(json.dataSets) ? json.dataSets : {};
   json.dataSets.experimental = isPlainObject(json.dataSets.experimental)
     ? json.dataSets.experimental
@@ -594,6 +600,9 @@ export function main(argv = process.argv.slice(2)) {
     }
     for (const p of writtenPaths) {
       process.stderr.write(`wrote ${p}\n`);
+    }
+    for (const p of result.matched) {
+      process.stderr.write(`already matched ${p}\n`);
     }
   }
 

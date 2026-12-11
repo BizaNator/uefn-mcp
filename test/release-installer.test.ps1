@@ -5,6 +5,8 @@ $installer = Join-Path (Split-Path -Parent $PSScriptRoot) 'install.ps1'
 $temp = Join-Path ([IO.Path]::GetTempPath()) ('uefn-mcp-installer-test-' + [guid]::NewGuid().ToString('N'))
 $destination = Join-Path $temp 'installed'
 $archive = Join-Path $temp 'release.zip'
+$oldPath = $env:PATH
+$oldNpmReceipt = $env:UEFN_TEST_NPM_RECEIPT
 $global:UefnReleaseFixture = @{ Requests = 0; BadChecksum = $false; Tag = $null; Archive = $archive }
 [IO.Directory]::CreateDirectory($destination) | Out-Null
 Add-Type -AssemblyName System.IO.Compression
@@ -68,10 +70,26 @@ function Assert-Rejected($Message) {
   throw "Expected failure: $Message"
 }
 
+# An updater must bypass a PowerShell npm wrapper and invoke the native launcher.
+function npm { throw 'Unexpected PowerShell npm wrapper' }
+
 try {
   [IO.File]::WriteAllText((Join-Path $destination 'hosted-mcp-oauth.json'), 'synthetic-session')
   New-ReleaseFixture 'v1.0.0'
-  Install-Fixture
+  $launcherDir = Join-Path $temp 'bin'
+  New-Item -ItemType Directory -Path $launcherDir | Out-Null
+  $env:UEFN_TEST_NPM_RECEIPT = Join-Path $temp 'npm-argv.txt'
+  if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) {
+    [IO.File]::WriteAllText((Join-Path $launcherDir 'npm.cmd'), ('@echo %*>"%UEFN_TEST_NPM_RECEIPT%"' + "`r`n"))
+  } else {
+    $launcher = Join-Path $launcherDir 'npm'
+    [IO.File]::WriteAllText($launcher, ('#!/bin/sh' + "`n" + 'printf "%s
+" "$*" >"$UEFN_TEST_NPM_RECEIPT"' + "`n"))
+    & chmod +x $launcher
+  }
+  $env:PATH = "$launcherDir$([IO.Path]::PathSeparator)$oldPath"
+  & $installer -InstallDir $destination -UpdateOnly -SkipSetup -SkipTask | Out-Null
+  Assert-Equal ((Get-Content -LiteralPath $env:UEFN_TEST_NPM_RECEIPT -Raw).Trim()) 'install'
   Assert-Equal (Get-Content -LiteralPath (Join-Path $destination 'VERSION')) 'v1.0.0'
   Assert-Equal (Get-Content -LiteralPath (Join-Path $destination 'hosted-mcp-oauth.json')) 'synthetic-session'
   [IO.Directory]::CreateDirectory((Join-Path $destination 'node_modules')) | Out-Null
@@ -103,6 +121,8 @@ try {
   Assert-Equal (Get-Content -LiteralPath (Join-Path $destination 'VERSION')) 'v1.0.1'
   Write-Host 'Release installer fixtures passed.'
 } finally {
+  $env:PATH = $oldPath
+  $env:UEFN_TEST_NPM_RECEIPT = $oldNpmReceipt
   Remove-Variable -Name UefnReleaseFixture -Scope Global
   Remove-Item -LiteralPath $temp -Force -Recurse
 }
