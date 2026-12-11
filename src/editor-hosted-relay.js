@@ -5,16 +5,17 @@ import { projectPreflight } from './project-preflight.js';
 // Outbound authenticated relay. No inbound port, provider secret or desktop sharing.
 import { randomUUID, createHash } from 'node:crypto';
 import { hostname, homedir } from 'node:os';
-import { join } from 'node:path';
+import { join, normalize } from 'node:path';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { currentCaller } from './request-context.js';
 import { currentProjectIdentity, detectProjectIdentity } from './project-identity.js';
 import { PlaytestHostedClient, redactEvidence } from './playtest-hosted.js';
 import { editorRelayTransport } from './editor-relay-hints.js';
+import { createAuthoredVerseSync } from './authored-verse-sync.js';
 import { discoverEditorCapabilities, withEditorCapabilityLock } from './editor-capabilities.js';
 import { EpicMcpClient } from './epic-mcp-client.js';
 import { UnrealMcpClient } from './unreal-mcp-client.js';
-import { editorIdentity, assertFreshEditor, bindEditorProject, islandFromEditorLogs, readEditorRuntime, validateLiveNativeTool } from './editor-execution-guard.js';
+import { editorIdentity, assertFreshEditor, bindEditorProject, islandFromEditorLogs, readEditorRuntime, validateLiveNativeTool, verifiedEditorProjectPath } from './editor-execution-guard.js';
 import { nativeInputSchema, schemaSha256 } from './epic-native-tools.js';
 import { withEditorRuntimeLock } from './editor-runtime-lock.js';
 import { capturePlaytestFrame } from './playtest-capture.js';
@@ -85,7 +86,11 @@ export async function startEditorRelay(args = {}, deps = {}) {
     const identity = editorIdentity(client);
     if (editorIdentity({ ...discovery.identity }) !== identity) throw new Error('editor_instance_changed_during_registration');
     const runtime = await readEditorRuntime(client, engine, deps.runtimeProbe);
-    const scope = await bindEditorProject(client, hosted, args, runtime ? { started: async () => runtime.startedAt } : undefined);
+    let localProjectPath;
+    const pathProof = runtime ? { started: async () => runtime.startedAt } : {};
+    const scope = await bindEditorProject(client, hosted, args, {
+      ...pathProof, onVerifiedPath: path => { localProjectPath = path; },
+    });
     const session_nonce = randomUUID();
     const registered = await hosted.call('editor_relay_register', {
       ...scope, machine_id, session_nonce, catalog, ...(runtime ? { editor_runtime_id: runtime.id } : {}),
@@ -96,11 +101,34 @@ export async function startEditorRelay(args = {}, deps = {}) {
       allowed: new Set(catalog.map(t => key(t.toolset, t.tool))),
       runtime, coordinated: Boolean(runtime && registered.editor_dispatch_coordinated === true),
     };
+    if (engine === 'uefn' && localProjectPath && secureVerseEndpoint(hosted.url)) {
+      const env = deps.env || process.env;
+      r.authoredVerseTick = createAuthoredVerseSync({
+        binding: { ...scope, machine_id, session_nonce, projectPath: localProjectPath },
+        hosted,
+        cacheDir: join(env.LOCALAPPDATA || homedir(), 'uefn-mcp', 'authored-verse-sync'),
+        verify: () => withEditorCapabilityLock(client.url, () => lockDispatchRuntime(r, deps, async () => {
+          if (active !== r || r.stop || r.state !== 'running') return false;
+          await assertFreshEditor(client, identity);
+          await assertDispatchRuntime(r, deps.runtimeProbe);
+          const now = await verifiedEditorProjectPath(client, pathProof);
+          const comparable = value => process.platform === 'win32' ? normalize(value).toLowerCase() : normalize(value);
+          return now && comparable(now) === comparable(localProjectPath) && active === r && !r.stop;
+        })),
+      });
+    }
     active = r;
     r.task = runRelay(r, deps).catch(error => { r.state = 'failed'; r.error = redactEvidence(error.message); })
       .finally(() => r.transport?.close());
     return summary(r);
   } finally { starting = false; }
+}
+
+function secureVerseEndpoint(url) {
+  try {
+    const endpoint = new URL(url);
+    return endpoint.protocol === 'https:' && !endpoint.username && !endpoint.password && /^\/mcp\/?$/.test(endpoint.pathname);
+  } catch { return false; }
 }
 
 async function assertDispatchRuntime(r, probe) {
@@ -246,21 +274,24 @@ export async function autoStartEditorRelay({ env = process.env, identity = curre
  * operator stopped with stop_editor_relay stays stopped until started again by hand.
  */
 export async function superviseEditorRelay(deps = {}) {
-  if ((deps.env || process.env).UEFN_HOSTED_EDITOR_RELAY === '0') return { state: 'disabled' };
+  const env = deps.env || process.env;
+  if (env.UEFN_HOSTED_EDITOR_RELAY === '0') return { state: 'disabled' };
   if (stoppedByOperator) return { state: 'stopped_by_operator' };
   if (starting) return { state: 'starting' };
   // Read the open project afresh each minute: the cached claim never notices a project opened later.
-  const project_id = await openProjectId({ env: deps.env || process.env, identity: deps.identity || (() => currentProjectIdentity({})), island: deps.island || islandFromEditorLogs });
+  const project_id = await openProjectId({ env, identity: deps.identity || (() => currentProjectIdentity({})), island: deps.island || islandFromEditorLogs });
   if (active?.requested === project_id && active.error === 'editor_relay_session_replaced') return summary(active);
   if (active?.state === 'running' && !active.stop) {
-    if (!project_id || project_id === active.requested) return summary(active);
+    if (!project_id || project_id === active.requested) {
+      if (project_id && env.UEFN_MACHINE_PRESENCE !== '0' && active.owner === owner()) void active.authoredVerseTick?.();
+      return summary(active);
+    }
     // A different project is open now: end this connector; the next minute registers the new one.
     active.stop = true;
     active.transport?.close();
     return { ...summary(active), state: 'switching_project' };
   }
   if (!project_id) return { state: 'no_project_open' };
-  const env = deps.env || process.env;
   return startEditorRelay({ project_id, org_id: env.UEFN_HOSTED_ORG_ID, machine_id: env.UEFN_HOSTED_MACHINE_ID || hostname() }, { ...deps, supervised: true });
 }
 

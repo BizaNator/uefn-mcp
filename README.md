@@ -901,3 +901,16 @@ or `node scripts/studiobrain-brief.mjs import <studio> <project> <file.md> [...]
 Use `-` for the Studio house brief. The export keeps the StudioBrain folder
 and file names and reports conflicts with locally edited files. Include WebP
 files to import pictures into slots named after their filenames.
+
+### Private search for project Verse
+
+When the machine presence runner is signed in and connected to a verified UEFN
+project, a compatible hosted service can index authored Verse from the island's
+Content and plugin Content folders. The runner sends changed source and
+digest-matched removals to that Studio project. It sends no absolute file
+paths, follows no symlinks, and skips generated digests and unsupported files.
+Only files up to 24 KiB are eligible. The local sync cache keeps relative
+paths and hashes for retry and deletion tracking.
+
+Machine presence and the editor relay control this background sync. Setting
+`UEFN_MACHINE_PRESENCE=0` or `UEFN_HOSTED_EDITOR_RELAY=0` stops it.

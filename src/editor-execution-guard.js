@@ -202,11 +202,18 @@ export async function assertFreshEditor(client, expected) {
   await client.connect();
   if (editorIdentity(client) !== expected) throw new Error('native_editor_identity_changed');
 }
-export async function bindEditorProject(client, hosted, requested, { env = process.env, islands = islandsFromEditorLogs, started = processStartedAt } = {}) {
+export async function verifiedEditorProjectPath(client, { env = process.env, islands = islandsFromEditorLogs, started = processStartedAt } = {}) {
+  editorIdentity(client);
+  const i = client.instance;
+  return namesBaseGame(i) ? provenEditorIsland(i, { env, islands, started }) : (i.projectFile || i.projectDirectory || '');
+}
+
+export async function bindEditorProject(client, hosted, requested, { env = process.env, islands = islandsFromEditorLogs,
+  started = processStartedAt, onVerifiedPath } = {}) {
   editorIdentity(client);
   const i = client.instance;
   const baseGame = namesBaseGame(i);
-  const projectPath = baseGame ? await provenEditorIsland(i, { env, islands, started }) : (i.projectFile || i.projectDirectory || '');
+  const projectPath = await verifiedEditorProjectPath(client, { env, islands, started });
   const claim = detectProjectIdentity({ env: { UEFN_PROJECT_PATH: projectPath }, editor: baseGame ? null : { project_dir: i.projectDirectory, project_name: i.projectName } });
   if (!claim) throw new Error('live_editor_project_identity_required');
   const { detected_from: _local, ...project } = claim;
@@ -216,6 +223,7 @@ export async function bindEditorProject(client, hosted, requested, { env = proce
   const normalized = value => String(value || '').toLowerCase().replace(/[{}\s-]/g, '');
   const allowed = [actual.canonical_id, claim.uefn_project_id, claim.island_code, claim.name].filter(Boolean).map(normalized);
   if (!allowed.includes(normalized(requested.project_id)) || (requested.org_id && identified.org_id !== requested.org_id)) throw new Error('selected_project_does_not_match_live_editor');
+  onVerifiedPath?.(projectPath);
   return { project_id: actual.canonical_id, org_id: identified.org_id };
 }
 export async function validateLiveNativeTool(client, command, registeredSchema) {
