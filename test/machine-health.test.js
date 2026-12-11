@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -130,9 +132,9 @@ test('volume helper uses the installed app, exact known roots, and fixed bounded
   const sizes = await readMachineVolumes({ env, activeProject: 'Q:\\Extra\\second.uefnproject', run: async (file, args, options) => {
     assert.equal(file, 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe');
     assert.deepEqual(args.slice(0, -1), ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File']);
-    assert.match(args.at(-1), /client[\/]machine-health-volumes\.ps1$/);
+    assert.match(args.at(-1), /client[\\/]machine-health-volumes\.ps1$/);
     assert.equal(options.shell, false);
-    assert.equal(options.timeout, 8_000);
+    assert.equal(options.timeout, 20_000);
     assert.equal(options.maxBuffer, 8192);
     assert.deepEqual(JSON.parse(options.env.UEFN_HEALTH_VOLUME_INPUT), {
       app: desktop, system: systemRoot, project: 'D:\\Projects\\First',
@@ -170,10 +172,19 @@ test('real Windows helper collapses several project descriptors on the same volu
   await writeFile(descriptor, '{}');
   await writeFile(join(two, 'two.uefnproject'), '{}');
   await writeFile(join(logs, 'UnrealEditorFortnite.log'), `LogValkyrie: Opening project '${descriptor}'\n`);
-  const results = cleanHealth(await readMachineVolumes({ projectHome, activeProject: descriptor,
+  let probeFailure;
+  const run = async (...args) => {
+    try { return await promisify(execFile)(...args); }
+    catch (error) {
+      probeFailure = error;
+      throw error;
+    }
+  };
+  const results = cleanHealth(await readMachineVolumes({ projectHome, activeProject: descriptor, run,
     env: { ...process.env, UEFN_MACHINE_TRAY: 'app', UEFN_DESKTOP_APP_EXE: app, UEFN_LOG_DIR: logs },
   }));
-  assert.equal(results.project_volumes?.length, 1);
+  assert.equal(probeFailure, undefined, String(probeFailure?.stderr || probeFailure?.message || ''));
+  assert.equal(results.project_volumes?.length, 1, JSON.stringify(results));
   assert.equal(results.project_volumes[0].total_gb, results.app_disk_total_gb);
   assert.ok(results.project_volumes[0].total_gb > 0);
   assert.equal(Object.hasOwn(results, 'project_volumes_truncated'), false);

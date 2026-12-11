@@ -35,7 +35,7 @@ export async function readMachineVolumes({ env, activeProject, run = promisify(e
   try {
     const { stdout } = await run(powershell, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', probeFile], {
       env: windowsPowerShellEnv(env, { UEFN_HEALTH_VOLUME_INPUT: JSON.stringify(data) }),
-      timeout: 8_000, maxBuffer: 8 * 1024, windowsHide: true, shell: false, encoding: 'buffer',
+      timeout: 20_000, maxBuffer: 8 * 1024, windowsHide: true, shell: false, encoding: 'buffer',
     });
     const { app, system: os, projects, truncated, epicLocal } = JSON.parse(decodePowerShellOutput(stdout));
     const tightest = Array.isArray(projects) ? projects[0] : undefined;
