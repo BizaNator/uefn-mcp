@@ -1,0 +1,86 @@
+name: Desktop app
+
+# Builds the Windows app (desktop/). A pull request gets an unsigned installer to try.
+# A desktop-v* tag builds the signed installer and the updater feed for uefnmcp.com/download/desktop/.
+on:
+  pull_request:
+    paths: ['desktop/**', 'src/machine-privacy.js', 'src/machine-presence.js', 'scripts/presence.mjs', '.github/workflows/desktop.yml']
+  push:
+    tags: ['desktop-v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    permissions:
+      contents: write   # attach the installer and feed to the tag's release
+    env:
+      SIGNED: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' && vars.UEFNMCP_UPDATER_PUBKEY != '' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            desktop/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri
+      - name: Tag and app version agree
+        if: startsWith(github.ref, 'refs/tags/desktop-v')
+        shell: bash
+        run: |
+          version=$(node -p "require('./desktop/src-tauri/tauri.conf.json').version")
+          [ "desktop-v${version}" = "${GITHUB_REF_NAME}" ] || { echo "tag ${GITHUB_REF_NAME} is not desktop-v${version}"; exit 1; }
+          [ "${SIGNED}" = "true" ] || { echo "a release needs the updater key (TAURI_SIGNING_PRIVATE_KEY secret, UEFNMCP_UPDATER_PUBKEY variable)"; exit 1; }
+      - name: Stage the client and the Node runtime
+        run: node desktop/scripts/stage-client.mjs
+      - name: Install the Tauri CLI
+        working-directory: desktop
+        run: npm ci
+      - name: Rust tests
+        working-directory: desktop/src-tauri
+        run: cargo test --locked
+      - name: Build the unsigned installer (no updater)
+        if: env.SIGNED != 'true'
+        working-directory: desktop
+        run: npx tauri build
+      - name: Build the signed installer and updater artifacts
+        if: env.SIGNED == 'true'
+        working-directory: desktop
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          UEFNMCP_UPDATER_PUBKEY: ${{ vars.UEFNMCP_UPDATER_PUBKEY }}
+        run: |
+          npx tauri build --config '{"bundle":{"createUpdaterArtifacts":true}}'
+          node scripts/make-latest.mjs src-tauri/target/release/bundle ../dist-desktop
+      - name: The staged client starts with the bundled Node runtime
+        shell: bash
+        run: |
+          cd desktop/src-tauri/resources
+          ./node/node.exe --input-type=module -e "await import('./client/src/machine-presence.js'); await import('./client/src/machine-privacy.js'); console.log('client loads')"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: uefnmcp-desktop-${{ env.SIGNED == 'true' && 'signed' || 'unsigned' }}
+          path: |
+            desktop/src-tauri/target/release/bundle/nsis/*-setup.exe
+            dist-desktop/
+          if-no-files-found: error
+      - name: Attach to the release
+        if: startsWith(github.ref, 'refs/tags/desktop-v')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "${GITHUB_REF_NAME}" dist-desktop/* --title "UEFNMCP for Windows ${GITHUB_REF_NAME#desktop-v}" --generate-notes --verify-tag

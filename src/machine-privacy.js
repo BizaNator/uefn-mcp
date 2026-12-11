@@ -68,7 +68,9 @@ const PS_PREFIX = [
   '$policyPath = "Software\\UEFN-MCP\\MachinePrivacy"',
   '$profile = [Microsoft.Win32.Registry]::CurrentUser',
 ].join('; ');
-const defaultEntry = () => {
+const defaultEntry = (env = process.env) => {
+  // The desktop app owns the sign-in entry when it runs this client: Windows starts the app, hidden.
+  if (env.UEFN_DESKTOP_APP_EXE) return '"' + env.UEFN_DESKTOP_APP_EXE.replace(/"/g, '') + '" --hidden';
   const quote = value => "'" + value.replace(/'/g, "''") + "'";
   const launcher = fileURLToPath(new URL('../scripts/presence.mjs', import.meta.url));
   return 'powershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -Command "& ' +
@@ -76,7 +78,7 @@ const defaultEntry = () => {
 };
 
 /** Read the actual HKCU Run entry. Setting it affects future sign-ins in this profile only. */
-export function windowsAutostart({ env=process.env, run=promisify(execFile), entry=defaultEntry() }={}) {
+export function windowsAutostart({ env=process.env, run=promisify(execFile), entry=defaultEntry(env) }={}) {
   return async desired => {
     const encoded = Buffer.from(entry, 'utf8').toString('base64');
     const write = desired === undefined ? '' : desired ? [
@@ -263,7 +265,8 @@ export function startPrivacyTray({ dir, env=process.env, platform=process.platfo
   const requestFile=join(dir,`tray-${process.pid}.request.json`);
   const script=fileURLToPath(new URL('../scripts/tray.ps1',import.meta.url));
   const powershell=win32.join(env.SystemRoot || 'C:\Windows','System32','WindowsPowerShell','v1.0','powershell.exe');
-  const child=launch(powershell,['-NoProfile','-WindowStyle','Hidden','-STA','-ExecutionPolicy','Bypass',
+  // UEFN_MACHINE_TRAY=app: the desktop app draws the tray and reads these same two files, so no PowerShell icon starts.
+  const child=env.UEFN_MACHINE_TRAY==='app' ? { on(){}, unref(){}, kill(){} } : launch(powershell,['-NoProfile','-WindowStyle','Hidden','-STA','-ExecutionPolicy','Bypass',
     '-File',script,'-ParentPid',String(process.pid),'-StateFile',state,'-RequestFile',requestFile],{windowsHide:true,stdio:'ignore'});
   child.on('error',()=>{});
   child.unref();

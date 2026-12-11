@@ -1,0 +1,14 @@
+{
+  "name": "uefnmcp-desktop",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "stage": "node scripts/stage-client.mjs",
+    "tauri": "tauri",
+    "build": "node scripts/stage-client.mjs && tauri build"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.13.0"
+  }
+}
