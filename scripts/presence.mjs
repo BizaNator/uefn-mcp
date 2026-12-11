@@ -14,3 +14,25 @@ if (!stop) {
 // Stay alive: the presence timer is unref'd so a stdio client can exit freely.
 setInterval(() => {}, 1 << 30);
 for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => { stop(); process.exit(0); });
+
+// Self-update (src/presence-self-update.js): check on start and every few hours, restart when idle.
+const { createPresenceSelfUpdate, SELF_UPDATE_TICK_MS, SELF_UPDATE_FIRST_MS } = await import('../src/presence-self-update.js');
+const { runBootUpdateCheck } = await import('../src/client-update.js');
+const { machineCommandRunning } = await import('../src/machine-launch.js');
+const { editorRelayStatus } = await import('../src/editor-hosted-relay.js');
+const log = line => { try { process.stderr.write(`[uefn-mcp presence] ${line}\n`); } catch { /* ignore */ } };
+const selfUpdate = createPresenceSelfUpdate({
+  check: () => runBootUpdateCheck({ log }),
+  idle: () => !machineCommandRunning() && !editorRelayStatus()?.active_call,
+  restart: async () => {
+    const { spawn } = await import('node:child_process');
+    const { fileURLToPath } = await import('node:url');
+    const script = fileURLToPath(import.meta.url);
+    // Free the per-user lock first: the new process exits at once if it is still held.
+    stop();
+    spawn(process.execPath, [script], { detached: true, stdio: 'ignore', windowsHide: true, cwd: fileURLToPath(new URL('..', import.meta.url)) }).unref();
+    process.exit(0);
+  },
+  log,
+});
+setTimeout(() => { void selfUpdate(); setInterval(() => { void selfUpdate(); }, SELF_UPDATE_TICK_MS); }, SELF_UPDATE_FIRST_MS);

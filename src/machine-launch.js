@@ -134,6 +134,8 @@ export async function runMachineCommand({ command, projectFile }, deps) {
 }
 
 let running;
+/** True while this process runs a machine command (open, close, sync, ...). */
+export function machineCommandRunning() { return Boolean(running); }
 const sessionReceipts = createMachineCommandReceipts();
 const incomplete = { outcome: 'failed', note: 'The command did not finish.' };
 const busyReceipt = { outcome: 'failed', note: 'This PC is already running a command.' };
