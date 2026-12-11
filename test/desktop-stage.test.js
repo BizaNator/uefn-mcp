@@ -130,3 +130,32 @@ test('desktop signing runs only on protected release tags and preserves the Node
   assert.match(signed, /merge-base --is-ancestor/);
   assert.match(signed, /gh release create .*--latest=false/);
 });
+
+test('a build publishes its exact installer first and then only its own channel feed', async () => {
+  const { publish, channelOf, feedUrl } = await import('../desktop/scripts/publish.mjs');
+  const { latestJson } = await import('../desktop/scripts/make-latest.mjs');
+  assert.equal(channelOf('0.2.0'), 'release');
+  assert.equal(channelOf('0.2.0-beta.3'), 'beta');
+  assert.equal(channelOf('0.2.0-alpha.41'), 'alpha');
+  assert.throws(() => channelOf('0.2.0-rc.1'));
+  assert.equal(feedUrl('release'), 'https://uefnmcp.com/download/desktop/latest.json');
+  assert.equal(feedUrl('alpha'), 'https://uefnmcp.com/download/desktop/alpha/latest.json');
+
+  const installer = 'UEFNMCP_0.2.0-beta.3_x64-setup.exe';
+  const feed = JSON.stringify(latestJson({ version: '0.2.0-beta.3', installer, signature: 'sig' }));
+  const sent = [];
+  const io = { read: path => (path.endsWith('latest.json') ? feed : Buffer.from('exe')), size: () => 3,
+    send: async (url, init) => { sent.push([init.method, url, init.headers.Authorization]); return new Response('{}'); } };
+  const done = await publish({ dir: 'out', channel: 'beta', key: 'k', ...io });
+  assert.equal(done.channel, 'beta');
+  assert.deepEqual(sent.map(([, url]) => url), ['https://uefnmcp.com/download/desktop/beta/' + installer,
+    'https://uefnmcp.com/download/desktop/beta/latest.json']);
+  assert.ok(sent.every(([method, , auth]) => method === 'PUT' && auth === 'Bearer k'));
+  await assert.rejects(publish({ dir: 'out', channel: 'release', key: 'k', ...io }), /not a release build/);
+  await assert.rejects(publish({ dir: 'out', channel: 'beta', key: '', ...io }), /PUBLISH_KEY/);
+  let traversed = false;
+  await assert.rejects(publish({ dir: 'out', channel: 'beta', key: 'k', ...io, read: () => feed.replace(installer, '../private-file') ,
+    send: async () => { traversed = true; return new Response('{}'); } }), /exact signed installer/);
+  assert.equal(traversed, false);
+  await assert.rejects(publish({ dir: 'out', channel: 'beta', key: 'k', ...io, send: async () => new Response('no', { status: 401 }) }), /installer: 401/);
+});

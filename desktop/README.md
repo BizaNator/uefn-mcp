@@ -65,6 +65,15 @@ workflow signs the release and verifies the exact installer against the configur
 key before publishing it. Preview channels need their own signed installer and feed. A Tauri
 signature authenticates the updater artifact and leaves Windows publisher verification separate.
 
+## Channels
+
+Release, Beta and Alpha use separate HTTPS feeds on uefnmcp.com. A channel's publication
+writes its signed installer before switching its own feed. Preview subscribers can also
+receive a newer Beta or Release build through that build's own feed. `scripts/publish.mjs` is the
+publisher client and requires the hosted publication integration and its scoped credential.
+The protected stable tag attaches the signed installer and feed to GitHub Releases without
+changing the Node client's latest release. Preview feeds remain inactive until approved delivery.
+
 ## Develop without Windows
 
 `cargo test` in `src-tauri` runs anywhere. To run the window against a checkout:

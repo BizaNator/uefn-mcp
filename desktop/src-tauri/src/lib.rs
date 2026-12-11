@@ -324,26 +324,12 @@ async fn run_update(app: &AppHandle, manual: bool) {
     let _guard = UpdateGuard(state.clone());
     set_update(app, "checking", None);
     let channel = state.lock().unwrap().settings.channel.clone();
-    let feed = feed_url(&channel).parse().expect("fixed address");
-    let updater = match app.updater_builder().pubkey(key)
-        .configure_client(|client| client.redirect(reqwest::redirect::Policy::none()))
-        .timeout(Duration::from_secs(90))
-        .endpoints(vec![feed]).and_then(|builder| builder.build()) {
-        Ok(updater) => updater,
-        Err(_) => return set_update(app, "failed", None),
-    };
-    let update = match updater.check().await {
+    let update = match find_channel_update(app, key, &channel).await {
         Ok(Some(update)) => update,
         Ok(None) => return set_update(app, "current", None),
-        Err(_) => return set_update(app, "failed", None),
+        Err(()) => return set_update(app, "failed", None),
     };
     let version = Some(update.version.clone());
-    let url = &update.download_url;
-    if url.scheme() != "https" || url.host_str() != Some("uefnmcp.com") ||
-        url.port().is_some() || !url.username().is_empty() || url.password().is_some() ||
-        !channel_installer_path(url.path(), &channel) || url.query().is_some() || url.fragment().is_some() {
-        return set_update(app, "failed", version);
-    }
     let bytes = match update.download(|_, _| {}, || {}).await {
         Ok(bytes) => bytes,
         Err(_) => return set_update(app, "failed", version),
@@ -375,6 +361,47 @@ async fn run_update(app: &AppHandle, manual: bool) {
             set_update(app, "failed", version);
         }
     }
+}
+
+// Preview subscribers can advance to a newer less experimental build. Fetch each
+// canonical feed separately so publishers never overwrite another channel.
+async fn find_channel_update(
+    app: &AppHandle, key: &str, selected: &str,
+) -> Result<Option<tauri_plugin_updater::Update>, ()> {
+    let allowed: &[&str] = match selected {
+        "alpha" => &["alpha", "beta", "release"],
+        "beta" => &["beta", "release"],
+        _ => &["release"],
+    };
+    let mut resolved = false;
+    let mut newest = None::<(semver::Version, tauri_plugin_updater::Update)>;
+    for &channel in allowed {
+        let feed = feed_url(channel).parse().expect("fixed address");
+        let Ok(updater) = app.updater_builder().pubkey(key)
+            .configure_client(|client| client.redirect(reqwest::redirect::Policy::none()))
+            .timeout(Duration::from_secs(30))
+            .endpoints(vec![feed]).and_then(|builder| builder.build()) else { continue };
+        let update = match updater.check().await {
+            Ok(Some(update)) => update,
+            Ok(None) => { resolved = true; continue; }
+            Err(_) => continue,
+        };
+        let Ok(version) = semver::Version::parse(&update.version) else { continue };
+        let valid_version = if channel == "release" { version.pre.is_empty() }
+            else { version.pre.as_str().strip_prefix(channel).and_then(|rest| rest.strip_prefix('.'))
+                .is_some_and(|serial| !serial.is_empty() && serial.bytes().all(|byte| byte.is_ascii_digit())) };
+        let url = &update.download_url;
+        let expected_path = format!("{}UEFNMCP_{}_x64-setup.exe", channel_path(channel), version);
+        if !valid_version || url.scheme() != "https" || url.host_str() != Some("uefnmcp.com") ||
+            url.port().is_some() || !url.username().is_empty() || url.password().is_some() ||
+            !channel_installer_path(url.path(), channel) || url.path() != expected_path ||
+            url.query().is_some() || url.fragment().is_some() { continue; }
+        resolved = true;
+        if newest.as_ref().map_or(true, |(prior, _)| version > *prior) {
+            newest = Some((version, update));
+        }
+    }
+    if resolved { Ok(newest.map(|(_, update)| update)) } else { Err(()) }
 }
 
 /// UEFN is open or the client is busy. Tell the person and the agent, wait a minute (the person can
