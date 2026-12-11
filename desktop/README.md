@@ -59,14 +59,10 @@ The installer lands in `desktop/src-tauri/target/release/bundle/nsis/`. It insta
 needs no administrator prompt. It is not Microsoft-signed, so Windows SmartScreen shows "unknown
 publisher" once on install.
 
-CI (`.github/workflows/desktop.yml`) signs every build (owner, 11 Dec 2026): pull requests, manual
-runs and `desktop-v<version>` tags all produce the signed installer and `latest.json` when the
-repository has the secrets `TAURI_SIGNING_PRIVATE_KEY` and (optional)
-`TAURI_SIGNING_PRIVATE_KEY_PASSWORD` and the variable `UEFNMCP_UPDATER_PUBKEY`. GitHub gives a pull
-request from a fork no secrets, so that one builds a plain installer with no updater. A tag must
-match the app version and point to a commit on main, fails without the key, and attaches the files to
-a GitHub release. Tauri verifies the update against its baked-in key. Windows SmartScreen publisher
-trust remains separate.
+Ordinary PR and manual builds run without signing credentials. The protected stable tag
+workflow signs the release and verifies the exact installer against the configured update public
+key before publishing it. Preview channels need their own signed installer and feed. A Tauri
+signature authenticates the updater artifact and leaves Windows publisher verification separate.
 
 ## Develop without Windows
 

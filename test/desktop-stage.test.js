@@ -32,8 +32,12 @@ test('the updater feed points at uefnmcp.com and refuses an unsigned installer',
   assert.deepEqual(feed, { version: '0.1.0', pub_date: '1970-01-01T00:00:00.000Z',
     platforms: { 'windows-x86_64': { signature: 'sig', url: 'https://uefnmcp.com/download/desktop/UEFNMCP_0.1.0_x64-setup.exe' } } });
   assert.throws(() => latestJson({ version: '0.1.0', installer: 'UEFNMCP_0.1.0_x64-setup.exe', signature: ' ' }), /not signed/);
-  assert.throws(() => latestJson({ version: '0.1', installer: 'a-setup.exe', signature: 's' }), /x\.y\.z/);
+  assert.throws(() => latestJson({ version: '0.1', installer: 'a-setup.exe', signature: 's' }), /invalid desktop release/);
   assert.throws(() => latestJson({ version: '0.1.0', installer: '../evil.exe', signature: 's' }), /installer name/);
+  const preview = latestJson({ version: '0.1.1-beta.1', installer: 'UEFNMCP_0.1.1-beta.1_x64-setup.exe', signature: 's' });
+  assert.equal(preview.platforms['windows-x86_64'].url, 'https://uefnmcp.com/download/desktop/beta/UEFNMCP_0.1.1-beta.1_x64-setup.exe');
+  assert.throws(() => latestJson({ version: '0.1.1-rc.1', installer: 'a-setup.exe', signature: 's' }), /invalid desktop release/);
+
 });
 
 test('the desktop control pipe refuses incompatible or busy presence before any stop', async () => {

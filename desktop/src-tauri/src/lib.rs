@@ -68,7 +68,13 @@ fn channel_installer_path(path: &str, channel: &str) -> bool {
 
 impl Default for AppSettings {
     fn default() -> Self {
-        Self { auto_update: true, channel: "release".into() }
+        let version = env!("CARGO_PKG_VERSION");
+        let channel = match version.split_once('-').map(|(_, suffix)| suffix) {
+            Some(suffix) if suffix.starts_with("alpha.") => "alpha",
+            Some(suffix) if suffix.starts_with("beta.") => "beta",
+            _ => "release",
+        };
+        Self { auto_update: true, channel: channel.into() }
     }
 }
 

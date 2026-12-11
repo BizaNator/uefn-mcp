@@ -41,6 +41,8 @@ jobs:
         working-directory: desktop/src-tauri
       - run: npx tauri build
         working-directory: desktop
+        env:
+          UEFNMCP_UPDATER_PUBKEY: ${{ vars.UEFNMCP_UPDATER_PUBKEY }}
       - uses: actions/upload-artifact@v4
         with:
           name: uefnmcp-desktop-unsigned
@@ -66,6 +68,7 @@ jobs:
         run: |
           set -euo pipefail
           version=$(node -p "require('./desktop/src-tauri/tauri.conf.json').version")
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           [ "desktop-v${version}" = "${GITHUB_REF_NAME}" ]
           git merge-base --is-ancestor HEAD origin/main
       - run: node desktop/scripts/stage-client.mjs

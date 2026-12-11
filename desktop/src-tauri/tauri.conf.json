@@ -41,7 +41,7 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDM0Mzg4MzZDOEM4ODNBN0UKUldSK09vaU1iSU00TkxsVlU2c1RQeGFpNS9ha3RmSmhMc0RVMXBQRkFFUUN1WVg1MmVORWdxdFEK",
       "endpoints": ["https://uefnmcp.com/download/desktop/latest.json"],
       "windows": {
         "installMode": "passive"
