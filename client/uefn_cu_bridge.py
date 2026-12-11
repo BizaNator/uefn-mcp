@@ -72,7 +72,7 @@ import zlib
 
 # Bumped whenever behaviour changes. init_unreal.py replaces a running bridge whose
 # version is lower than the deployed script's, and doctor.ps1 / client_status report it.
-BRIDGE_VERSION = 11
+BRIDGE_VERSION = 12
 
 HOST = "127.0.0.1"
 PORT = int(os.environ.get("CU_BRIDGE_PORT") or 8766)
@@ -1959,21 +1959,65 @@ _NEEDS_DESKTOP = _CU_INPUT_COMMANDS | {"screenshot", "window_screenshot", "posit
 _LOCK = threading.Lock()  # one mouse, one keyboard: never interleave two requests
 
 
+def _operator_seat_state():
+    path = os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"),
+                        "uefn-mcp", "operator-seat.json")
+    try:
+        with open(path, encoding="utf-8") as state:
+            data = json.load(state)
+            if not isinstance(data, dict) or not data:
+                raise ValueError("invalid_operator_seat_state")
+            return data
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError):
+        raise ValueError("operator_seat_configuration_unavailable") from None
+
+
+def _redeem_operator_seat(state, receipt, org_id, action_digest):
+    if (not isinstance(state, dict) or not isinstance(state.get("org_ids"), list)
+            or not state.get("node") or not state.get("program")
+            or not os.path.isabs(state["node"]) or not os.path.isabs(state["program"])):
+        raise ValueError("operator_seat_configuration_unavailable")
+    if org_id not in state["org_ids"]:
+        return False
+    completed = subprocess.run(
+        [state["node"], state["program"]],
+        input=json.dumps({"receipt": receipt, "digest": action_digest, "org_id": org_id}),
+        encoding="utf-8", stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+        timeout=10, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), check=False,
+    )
+    return completed.returncode == 0 and completed.stdout == "yes\n"
+
+
 def _admit_seat_input(req, seat_required, admit_operator_seat):
-    if not seat_required and admit_operator_seat is None and "seat_dispatch_receipt" not in req:
+    has_envelope = (req.get("cmd") == "operator_seat_dispatch"
+                    or "seat_dispatch_receipt" in req or "seat_action" in req or "seat_org_id" in req)
+    if not seat_required and admit_operator_seat is None and not has_envelope:
         return req
-    receipt = req.get("seat_dispatch_receipt")
     if admit_operator_seat is None:
         raise ValueError("operator_seat_validation_unavailable")
+    receipt = req.get("seat_dispatch_receipt")
     if (not isinstance(receipt, str) or not 1 <= len(receipt) <= 256
             or not all(ch.isascii() and (ch.isalnum() or ch in "-_") for ch in receipt)):
         raise ValueError("operator_seat_receipt_required")
-    action = {key: value for key, value in req.items() if key != "seat_dispatch_receipt"}
+    action_bytes = req.get("seat_action")
+    org_id = req.get("seat_org_id")
+    cmd = req.get("action_cmd") if req.get("cmd") == "operator_seat_dispatch" else req.get("cmd") or req.get("command")
+    if not isinstance(org_id, str) or not isinstance(action_bytes, str):
+        raise ValueError("operator_seat_action_invalid")
     try:
-        # Only the trusted runtime may supply this adapter. It must validate
-        # the exact current requester, registered PC, seat generation and action,
-        # then consume the one-use receipt. A client-supplied lease ID is not proof.
-        allowed = admit_operator_seat(receipt, action)
+        raw = action_bytes.encode("utf-8")
+        if not 1 <= len(raw) <= 64 * 1024:
+            raise ValueError("invalid input length")
+        action = json.loads(action_bytes)
+    except ValueError:
+        raise ValueError("operator_seat_action_invalid") from None
+    if not isinstance(action, dict) or (action.get("cmd") or action.get("command")) != cmd:
+        raise ValueError("operator_seat_action_invalid")
+    try:
+        # Hash the exact action bytes that supplied the only dispatched payload.
+        allowed = admit_operator_seat(receipt, org_id, hashlib.sha256(raw).hexdigest())
     except Exception:
         raise ValueError("operator_seat_validation_unavailable") from None
     if allowed is not True:
@@ -1981,7 +2025,7 @@ def _admit_seat_input(req, seat_required, admit_operator_seat):
     return action
 
 
-def _run_one(req, *, seat_required=False, admit_operator_seat=None):
+def _run_one(req, *, seat_required=False, admit_operator_seat=None, operator_seat_state=None):
     cmd = req.get("cmd") or req.get("command")
     if cmd == "input_status":
         try:
@@ -2008,6 +2052,10 @@ def _run_one(req, *, seat_required=False, admit_operator_seat=None):
             return {"ok": False, "error": str(exc)}
         _cancel_input(input_id)
         return {"ok": True, "cancel_requested": True, "input_id": input_id}
+    if cmd == "operator_seat_dispatch":
+        cmd = req.get("action_cmd")
+        if not isinstance(cmd, str) or cmd not in _CU_INPUT_COMMANDS:
+            return {"ok": False, "error": "operator_seat_action_invalid"}
     fn = _DISPATCH.get(cmd)
     if fn is None:
         return {"ok": False, "error": "unknown cmd: %r (have: %s)" % (cmd, ", ".join(sorted(_DISPATCH)))}
@@ -2022,7 +2070,12 @@ def _run_one(req, *, seat_required=False, admit_operator_seat=None):
             if cmd in _CU_INPUT_COMMANDS:
                 # An admitted request may have waited here behind another gesture.
                 # Check the current seat only after acquiring the dispatch lock.
-                req = _admit_seat_input(req, seat_required, admit_operator_seat)
+                state = operator_seat_state() if operator_seat_state is not None else None
+                if state is not None:
+                    req = _admit_seat_input(req, True,
+                                            lambda *args: _redeem_operator_seat(state, *args))
+                else:
+                    req = _admit_seat_input(req, seat_required, admit_operator_seat)
             return fn(req)
     except (ValueError, KeyError, RuntimeError) as exc:
         # Things the caller can act on: say what, without a traceback.
@@ -2031,7 +2084,7 @@ def _run_one(req, *, seat_required=False, admit_operator_seat=None):
         return {"ok": False, "error": traceback.format_exc()}
 
 
-def _handle(conn, seat_required=False, admit_operator_seat=None):
+def _handle(conn):
     conn.settimeout(120)
     f = conn.makefile("rwb")
     try:
@@ -2041,7 +2094,7 @@ def _handle(conn, seat_required=False, admit_operator_seat=None):
         if not line:
             return
         req = json.loads(line.decode("utf-8"))
-        out = _run_one(req, seat_required=seat_required, admit_operator_seat=admit_operator_seat)
+        out = _run_one(req, operator_seat_state=_operator_seat_state)
         f.write((json.dumps(out, default=str) + "\n").encode("utf-8"))
         f.flush()
     except Exception:
@@ -2057,11 +2110,7 @@ def _handle(conn, seat_required=False, admit_operator_seat=None):
             pass
 
 
-def main(*, seat_required=False, admit_operator_seat=None):
-    # The desktop service launcher owns policy selection, never the socket caller.
-    # Direct execution is the existing unmanaged launcher. A managed launcher
-    # must supply an authenticated single-use admission adapter.
-
+def main():
     if not _WIN:
         print("uefn_cu_bridge: Windows only.")
         return 1
@@ -2088,7 +2137,7 @@ def main(*, seat_required=False, admit_operator_seat=None):
             conn, _addr = srv.accept()
         except OSError:
             break
-        threading.Thread(target=_handle, args=(conn, seat_required, admit_operator_seat), daemon=True).start()
+        threading.Thread(target=_handle, args=(conn,), daemon=True).start()
     return 0
 
 

@@ -1,5 +1,7 @@
 """Seat checks at the desktop dispatch lock, using inert actions and receipts."""
 
+import hashlib
+import json
 import threading
 import unittest
 from unittest.mock import Mock, patch
@@ -34,8 +36,9 @@ class OperatorSeatTest(unittest.TestCase):
         grants = {"old": ("alice", "one"), "current": ("alice", "two")}
         holder = ("alice", "one")
 
-        def consume(receipt, incoming):
-            if incoming != action or grants.get(receipt) != holder:
+        def consume(receipt, org_id, digest):
+            expected_digest = hashlib.sha256(json.dumps(action).encode()).hexdigest()
+            if org_id != "studio" or digest != expected_digest or grants.get(receipt) != holder:
                 return False
             del grants[receipt]
             return True
@@ -43,8 +46,10 @@ class OperatorSeatTest(unittest.TestCase):
         admit = Mock(side_effect=consume)
 
         def submit(receipt, **changes):
-            return bridge._run_one(dict(action, seat_dispatch_receipt=receipt, **changes),
-                                   seat_required=True, admit_operator_seat=admit)
+            return bridge._run_one({
+                "cmd": "click", "seat_dispatch_receipt": receipt, "seat_org_id": "studio",
+                "seat_action": json.dumps(dict(action, **changes)),
+            }, seat_required=True, admit_operator_seat=admit)
 
         replies = []
         worker = threading.Thread(target=lambda: replies.append(submit("old")), daemon=True)
@@ -77,7 +82,8 @@ class OperatorSeatTest(unittest.TestCase):
         self.assertEqual(bridge._run_one(req, admit_operator_seat=invalid)["error"],
                          "operator_seat_receipt_required")
         invalid.assert_not_called()
-        req["seat_dispatch_receipt"] = "opaque-receipt"
+        req.update(seat_dispatch_receipt="opaque-receipt", seat_org_id="studio",
+                   seat_action='{"cmd":"click"}')
         self.assertEqual(bridge._run_one(req, admit_operator_seat=invalid)["error"],
                          "operator_seat_validation_unavailable")
         self.dispatch.assert_called_once_with({"cmd": "window_input"})
@@ -93,3 +99,24 @@ class OperatorSeatTest(unittest.TestCase):
             self.assertTrue(bridge._run_one(dict(request, cmd="input_status"), **scope)["ok"])
             cancel.assert_called_once_with("seat-fixture")
         deny.assert_not_called()
+
+    def test_raw_loopback_without_receipt_cannot_bypass_known_managed_bridge(self):
+        action = {"cmd": "key", "name": "x"}
+        state = {"org_ids": ["studio"], "node": "/test/node", "program": "/installed/redeem.mjs"}
+        scope = {"operator_seat_state": lambda: state}
+        with patch.object(bridge.subprocess, "run") as child:
+            self.assertEqual(bridge._run_one(action, **scope)["error"], "operator_seat_receipt_required")
+            child.assert_not_called()
+            child.return_value.returncode = 0
+            child.return_value.stdout = "yes\n"
+            payload = {"cmd": "operator_seat_dispatch", "action_cmd": "key",
+                       "seat_dispatch_receipt": "opaque", "seat_org_id": "studio",
+                       "seat_action": json.dumps(action)}
+            self.assertTrue(bridge._run_one(payload, **scope)["ok"])
+            self.dispatch.assert_called_once_with(action)
+            self.assertEqual(json.loads(child.call_args.kwargs["input"]), {
+                "org_id": "studio", "receipt": "opaque",
+                "digest": hashlib.sha256(payload["seat_action"].encode()).hexdigest(),
+            })
+            self.assertEqual(bridge._run_one(dict(payload, action_cmd="click"), **scope)["error"],
+                             "operator_seat_action_invalid")

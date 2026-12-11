@@ -9,6 +9,7 @@
 // connection, one JSON line back — same framing as the editor relay.
 
 import net from 'net';
+import { prepareOperatorInput } from './operator-seat.js';
 
 const HOST = process.env.CU_BRIDGE_HOST || '127.0.0.1';
 const PORT = Number(process.env.CU_BRIDGE_PORT) || 8766;
@@ -17,7 +18,8 @@ const PORT = Number(process.env.CU_BRIDGE_PORT) || 8766;
  * Send one command to the CU bridge and await its JSON reply.
  * Resolves to the bridge's response object (e.g. { ok, ... }).
  */
-export function callBridge(payload, { timeoutMs = 30_000, host = HOST, port = PORT, maxResponseBytes = 16 * 1024 * 1024 } = {}) {
+export async function callBridge(payload, { timeoutMs = 30_000, host = HOST, port = PORT, maxResponseBytes = 16 * 1024 * 1024 } = {}) {
+  const request = await prepareOperatorInput(payload);
   return new Promise((resolve, reject) => {
     if (!Number.isSafeInteger(maxResponseBytes) || maxResponseBytes < 1 || maxResponseBytes > 16 * 1024 * 1024) { reject(new Error('invalid_response_limit')); return; }
     const sock = net.createConnection(port, host);
@@ -36,7 +38,7 @@ export function callBridge(payload, { timeoutMs = 30_000, host = HOST, port = PO
       timeoutMs
     );
     sock.on('connect', () => {
-      sock.write(JSON.stringify(payload) + '\n', 'utf8');
+      sock.write(JSON.stringify(request) + '\n', 'utf8');
     });
     sock.on('data', (d) => {
       received += d.length;

@@ -20,6 +20,7 @@ import { closeSync, mkdirSync, openSync, readFileSync, unlinkSync, writeFileSync
 import { homedir, hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFile } from 'node:child_process';
+import { rememberSharedOperatorPC } from './operator-seat.js';
 import { createMachineCommandReceipts } from './machine-command-receipts.js';
 
 export const PRESENCE_INTERVAL_MS = 60_000;
@@ -89,6 +90,7 @@ export async function presenceTick(deps = {}) {
       let replayPending = false;
       try { replayPending = Boolean(deps.receipts?.pending().length); } catch { /* Check-in itself needs no local receipt file. */ }
       ({ checkin, ...commandContext } = await deps.hosted.checkInMachine(args, { replayPending }));
+      rememberSharedOperatorPC({ endpoint: commandContext.ownerEndpoint, machineId: machine_id, checkin });
     } else {
       checkin = await deps.hosted.call('studio_machine_checkin_all', args);
     }

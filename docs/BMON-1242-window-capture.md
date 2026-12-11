@@ -164,22 +164,25 @@ calculation helpers. Those remain separate increments. This patch neither
 launches nor configures those services, claims their readiness, nor duplicates
 existing Epic/performance tools.
 
-
 ### Shared Studio operator seat
 
-The bridge can enforce seat admission at the point where it takes its local
-input lock. A managed runtime must supply trusted admission for each queued
-input dispatch. Admission must check the exact authenticated requester and
-enrollment, registered machine/account and Studio scope, current seat lease
-generation, and requested action. It consumes a short-lived single-use
-receipt. A takeover must make an earlier queued receipt fail even if the new
-holder has the same displayed name. Read-only capture and the cancellation
-control stay outside seat admission.
+An official owner check-in that identifies this machine as shared for a named
+Studio enables the seat guard for desktop input. The local installation
+remembers that registration across restarts and Gateway outages. Input to an
+already-known shared machine requires bridge v12 and an active seat. Unmanaged
+machines keep accepting the original desktop commands. Capture, ping,
+cancellation and input status keep their original routes.
 
-The hosted `studio_machine_seat` validate call currently validates only the
-credential that made that hosted call. It cannot verify another requester's
-seat using the machine owner's credential. The shipped bridge launcher has
-no runtime-bound seat receipt issuer or authenticated adapter. Managed input
-enforcement cannot be enabled until that transport and the on-prem machine
-registration mapping are provided. Preserve the unmanaged path and do not
-pass a requester's bearer or self-reported lease to the desktop bridge as proof.
+For each input, the desktop client asks the official Gateway for a short-lived
+single-use receipt bound to the signed-in caller, exact seat generation, enrolled
+PC and the SHA-256 of the input bytes. The bridge redeems it after it acquires
+the input lock, using a local child process and the PC owner's installed
+noninteractive sign-in. The caller's bearer remains in the client. An expired,
+changed or consumed receipt fails before the desktop handler runs. If another
+operator takes over while a request waits, the earlier request is rejected.
+
+The supervised machine owner must use the same Windows account as the desktop
+bridge so both processes can read the local registration. An already-running
+v11 bridge reports the managed dispatch command as unsupported until the client
+update and normal editor restart replace it. Neither the receipt nor the
+machine capability is written to disk.
