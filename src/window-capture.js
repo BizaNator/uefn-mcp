@@ -82,13 +82,21 @@ export function captureWindowSelector(w) {
   return out;
 }
 
-function dialogsOf(list) {
+function dialogsOf(list, window) {
   if (list === undefined) return [];
   if (!Array.isArray(list) || list.length > 16) fail('unverified_window_capture');
   return list.map(d => {
     if (!d || !decimal(d.hwnd) || !vector(d.rect, 4) || typeof d.owned !== 'boolean'
       || typeof d.title !== 'string' || d.title.length > 128) fail('unverified_window_capture');
-    return { hwnd: d.hwnd, rect: d.rect, owned: d.owned, title: d.title };
+    const dialog = { hwnd: d.hwnd, rect: d.rect, owned: d.owned, title: d.title };
+    if (d.selector !== undefined) {
+      const selector = captureWindowSelector(d.selector);
+      if (selector.hwnd !== d.hwnd || selector.pid !== window.pid || selector.process_started !== window.process_started) {
+        fail('unverified_window_capture');
+      }
+      dialog.selector = selector;
+    }
+    return dialog;
   });
 }
 
@@ -129,7 +137,7 @@ export async function captureWindow({ target = 'uefn', window, roi, shot, region
     || typeof out.captured_at !== 'string' || !Number.isFinite(Date.parse(out.captured_at))) fail('unverified_window_capture');
   if (consoleCapture && out.capture_only !== true) fail('unverified_window_capture');
   if (wanted && Object.keys(wanted).some(k => w[k] !== wanted[k])) fail('window_identity_changed');
-  const dialogs = dialogsOf(out.dialogs);
+  const dialogs = dialogsOf(out.dialogs, w);
   if (consoleCapture && dialogs.length) fail('unverified_window_capture');
   const size = windowCaptureSize(out.roi[2], out.roi[3], maxEdge);
   if (!Number.isFinite(out.scale) || Math.abs(out.scale - size.scale) > 0.000001

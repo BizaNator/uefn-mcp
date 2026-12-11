@@ -12,7 +12,7 @@ import { dirname, join } from 'path';
 import { fileURLToPath } from 'url';
 import { CONFIG } from './config.js';
 import { resolveProjectLayout } from './project-layout.js';
-import { bridgeHealth } from './computer-use.js';
+import { bridgeHealth, discoverComputerUseFallback } from './computer-use.js';
 import { discoverDigests, digestProjectName } from './digest-db.js';
 import {
   hostedMcpConfigured,
@@ -142,6 +142,11 @@ export async function clientStatus(opts = {}) {
       verseWorkflow: { ...CONFIG.verseWorkflow, ...verse },
       relay: { ...CONFIG.relay, ...relay },
       cuBridge: { ...CONFIG.cuBridge, ...cu, ...bridge },
+    },
+    computerUse: {
+      captureTargets: ['uefn', 'fortnite'],
+      windowOnly: true,
+      fallback: discoverComputerUseFallback({ env: opts.env || process.env }),
     },
     project: {
       path: project || null,

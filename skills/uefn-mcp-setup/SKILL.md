@@ -260,6 +260,14 @@ Doctor reports leftover `UEFN-Watchdog` / `UEFN-Compile-Worker*` tasks as warnin
 ## 4c. Computer-Use desktop bridge (auto-armed with the relay)
 The `init_unreal.py` from step 4 also **auto-launches the Computer-Use bridge** alongside the
 relay — one UEFN launch arms BOTH `:8765` (relay) and `:8766` (CU bridge). Zero manual setup.
+- For the recovery check on an allocated Windows seat, inspect a floating
+  Session Options menu with `cu_screenshot`, capture its `dialogs[].selector`,
+  and use the fresh popup shot with `cu_click`. If the popup disappears or
+  changes before the click, the click must refuse. For a standalone Launcher
+  window, use `client_status.computerUse.fallback` to find the installed
+  window-only skill or its unavailability reason. On return from either
+  window, take a fresh editor `cu_screenshot` with `target=uefn` and use its new
+  window and shot for further input.
 - One-time prereq: a **standalone (non-UEFN) Python 3** — any install; the bridge is
   standard-library only, so there is nothing to `pip install`. UEFN's embedded Python can't
   host a desktop process. `init_unreal.py` auto-discovers `pythonw.exe` (override with
@@ -276,8 +284,9 @@ relay — one UEFN launch arms BOTH `:8765` (relay) and `:8766` (CU bridge). Zer
   UEFN, use a scheduled task with `/it` (interactive) or run it from the logged-in desktop —
   an SSH-spawned process won't see the screen.
 - Client env: `CU_BRIDGE_HOST` / `CU_BRIDGE_PORT` (default `127.0.0.1` / `8766`).
-- Verify: `cu_screenshot` → returns an inline PNG of the FULL editor desktop (you should see
-  the Details panel / Outliner / menus, not just the viewport).
+- Verify `cu_screenshot` with `target=uefn`. The inline PNG shows the selected
+  editor window, including its docked Details panel and Outliner. Capture an
+  owned floating window separately with its listed selector.
 
 ## 4b. Seed a Verse smoke device (auto-configures the compiler)
 A brand-new UEFN project has no Verse, so there's nothing to compile. Seed one:

@@ -9,16 +9,53 @@
 // Each function returns an MCP tool result. cu_screenshot returns an inline
 // image so a vision agent can read the Details panel.
 //
-// Capture requires scoped bridge v3; old input operations keep their existing
-// protocol. Never downgrade capture to the legacy desktop screenshot command.
+// Scoped capture and click use explicit bridge commands. Legacy absolute
+// input callers retain their existing protocol.
 
+import { closeSync, constants, fstatSync, openSync, readSync, realpathSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { isAbsolute, join } from 'node:path';
 import { callBridge } from './cu-bridge-client.js';
-import { captureWindow } from './window-capture.js';
+import { captureWindow, captureWindowSelector } from './window-capture.js';
 import { isComputerUseConflict, scheduleComputerUseRetry } from './pending-retries.js';
 export { DEFAULT_MAX_EDGE } from './window-capture.js';
 
 /** One wheel notch in raw Windows wheel-delta units. */
 export const WHEEL_DELTA = 120;
+const FALLBACK_ALIASES = ['fleet-computer-use', 'studio_computeruse'];
+const normalizeSkillName = name => name.toLowerCase().replace(/[-_]/g, '');
+const FALLBACK_NAMES = new Set(FALLBACK_ALIASES.map(normalizeSkillName));
+
+function installedSkill(candidate) {
+  let fd;
+  try {
+    const skillPath = realpathSync(candidate);
+    fd = openSync(skillPath, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
+    if (!fstatSync(fd).isFile()) return null;
+    const bytes = Buffer.alloc(8192);
+    const size = readSync(fd, bytes, 0, bytes.length, 0);
+    const header = /^\uFEFF?---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/.exec(bytes.toString('utf8', 0, size));
+    const name = header?.[1].match(/^name:[ \t]*['"]?([\w-]+)['"]?[ \t]*\r?$/m)?.[1];
+    if (name && FALLBACK_NAMES.has(normalizeSkillName(name))) return { name, skillPath };
+  } catch { /* An unresolvable installation is unavailable. */ }
+  finally { if (fd !== undefined) closeSync(fd); }
+  return null;
+}
+
+/** Report verified local skill files. Availability describes discovery only. */
+export function discoverComputerUseFallback({ env = process.env, home = homedir() } = {}) {
+  const configured = env.UEFN_MCP_COMPUTER_USE_SKILL_PATH?.trim();
+  const roots = [env.CODEX_HOME, env.CLAUDE_CONFIG_DIR, join(home, '.agents'), join(home, '.codex'), join(home, '.claude')];
+  const candidates = configured ? [configured] : roots.filter(root => root && isAbsolute(root))
+    .flatMap(root => FALLBACK_ALIASES.map(alias => join(root, 'skills', alias, 'SKILL.md')));
+  for (const candidate of new Set(candidates)) {
+    if (!isAbsolute(candidate)) continue;
+    const found = installedSkill(candidate);
+    if (found) return { available: true, ...found, aliases: [...FALLBACK_ALIASES], target: 'Epic Games Launcher', windowOnly: true };
+  }
+  return { available: false, name: null, skillPath: null, aliases: [...FALLBACK_ALIASES], target: 'Epic Games Launcher', windowOnly: true,
+    reason: configured ? 'configured_computer_use_skill_unavailable' : 'computer_use_skill_not_found' };
+}
 
 function textResult(obj) {
   return { content: [{ type: 'text', text: JSON.stringify(obj, null, 2) }], isError: obj && obj.ok === false && !obj.yielded };
@@ -52,8 +89,18 @@ export async function cuScreenshot(options = {}) {
   } catch (err) { return errResult(err); }
 }
 
-export async function cuClick({ x, y, button = 'left', clicks = 1, shot, timeoutMs = 15_000 } = {}) {
-  try { return textResult(yieldOrResult('cu_click', await callBridge(compact({ cmd: 'click', x, y, button, clicks, shot }), { timeoutMs }))); }
+export async function cuClick({ x, y, button = 'left', clicks = 1, shot, window, timeoutMs = 15_000 } = {}) {
+  try {
+    const scoped = typeof shot === 'string' && /^w[a-zA-Z0-9-]{1,80}$/.test(shot);
+    const selector = window === undefined ? undefined : captureWindowSelector(window);
+    if (selector && (!scoped || !selector.pid || !selector.process_started)) throw new Error('window_click_requires_scoped_shot_and_full_identity');
+    const req = compact({ cmd: scoped ? 'window_click' : 'click', x, y, button, clicks, shot, window: selector });
+    const result = await callBridge(req, { timeoutMs });
+    if (scoped && result?.ok === false && typeof result.error === 'string' && result.error.startsWith('unknown cmd')) {
+      throw new Error('scoped_window_click_bridge_required: update the local CU bridge');
+    }
+    return textResult(yieldOrResult('cu_click', result));
+  }
   catch (err) { return errResult(err); }
 }
 

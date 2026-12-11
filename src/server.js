@@ -447,6 +447,10 @@ inventing Python:
   iex "& { $(irm https://uefnmcp.com/install.ps1) } -UpdateOnly"
   Do not invent a different update path. Do not recommend gh repo sync .
   After a successful auto-pull, reconnect/reload so the new code loads.
+- For a floating Session Options window, use cu_screenshot and capture its listed
+  dialogs[].selector directly. For a standalone Epic Games Launcher, read
+  client_status.computerUse.fallback for the installed window-only skill.
+  After either transition, reacquire the editor with a fresh target=uefn shot.
 - First session (or when client_status.onboarding.complete is false): do not ask
   what to build. Infer wire-the-editor when a project path is set; otherwise use
   that default and continue. First action is always
@@ -2327,16 +2331,17 @@ server.tool(
 );
 
 // Tool: cu_screenshot (CLIENT, strict exact-window capture)
+const cuWindowSelector = z.object({
+  hwnd: z.union([z.string().regex(/^[1-9][0-9]{0,19}$/), z.number().int().positive()]),
+  pid: z.number().int().min(1).max(4294967295).optional(),
+  process_started: z.string().regex(/^[1-9][0-9]{0,19}$/).optional(),
+}).strict();
 server.tool(
   'cu_screenshot',
-  'CLIENT: capture one allow-listed window using PrintWindow. Targets include UEFN, Fortnite, approved desktop tools (obs, p4v, lore, vscode, epic_launcher, explorer), and the native Xbox app (xbox). Default target uefn selects the main editor and lists its dialogs. Xbox capture requires bridge v7 and an app-owned visible window. For an explicit Xbox selection supply hwnd, pid and process_started from a prior shot. Xbox shot IDs are capture-only. Capture leaves focus alone, refuses blank images, and excludes desktop and taskbar surfaces. Returns a bounded PNG or JPEG with window identity, shot ID, origin and scale. For a crop, supply a window-local ROI with its prior shot. Prefer Epic capture APIs where their installed schema supports the task.',
+  'CLIENT: capture one allow-listed window using PrintWindow. Targets include UEFN, Fortnite, approved desktop tools (obs, p4v, lore, vscode, epic_launcher, explorer), and the native Xbox app (xbox). Default target uefn selects the main editor and lists its dialogs. Use dialogs[].selector and a fresh shot for a guarded popup click. After a popup or Launcher transition, reacquire the editor. See client_status.computerUse.fallback for the installed Launcher fallback. Xbox capture requires bridge v7 and an app-owned visible window. For an explicit Xbox selection supply hwnd, pid and process_started from a prior shot. Xbox shot IDs are capture-only. Capture leaves focus alone, refuses blank images, and excludes desktop and taskbar surfaces. Returns a bounded PNG or JPEG with window identity, shot ID, origin and scale. For a crop, supply a window-local ROI with its prior shot. Prefer Epic capture APIs where their installed schema supports the task.',
   {
     target: z.enum(WINDOW_CAPTURE_TARGETS).optional(),
-    window: z.object({
-      hwnd: z.union([z.string().regex(/^[1-9][0-9]{0,19}$/), z.number().int().positive()]),
-      pid: z.number().int().min(1).max(4294967295).optional(),
-      process_started: z.string().regex(/^[1-9][0-9]{0,19}$/).optional(),
-    }).strict().optional().describe('Exact window identity. For console apps supply hwnd, pid, and process_started from a prior shot. Editor dialogs accept hwnd alone.'),
+    window: cuWindowSelector.optional().describe('Copy dialogs[].selector for a popup. For Xbox supply hwnd, pid, and process_started from a prior shot.'),
     roi: z.array(z.number().int().nonnegative()).length(4).optional().describe('Window-local [x,y,width,height], requires previous shot'),
     shot: z.string().max(81).optional(),
     // Retained schema names reject old inputs explicitly rather than silently dropping them.
@@ -2354,15 +2359,16 @@ server.tool(
 // Tool: cu_click (MUTATING — OS mouse click)
 server.tool(
   'cu_click',
-  'Click the mouse on the UEFN editor host via the Computer-Use bridge. MUTATING — injects a real OS click into the live desktop. Use to operate the Slate editor chrome (buttons, menus, Details-panel widgets) that has no API. Locate the target with cu_screenshot first and pass its shot id with the x/y you read off the image. Supports left/right/middle button and multi-click (e.g. clicks=2 for double-click).',
+  'CLIENT MUTATING: click a control using x/y from its fresh cu_screenshot and pass the shot id. Scoped clicks require a bridge with window_click (included in v8) and check the captured window identity, geometry, foreground and point. An owned editor popup requires unchanged captured pixels and one click per shot. Reacquire the editor after a popup or Launcher transition. Supports left/right/middle and up to ten scoped clicks for other windows. Omitting the shot retains legacy absolute coordinates for existing callers.',
   {
     x: z.number().describe('X pixel: in the screenshot named by shot, or an absolute desktop pixel when shot is omitted'),
     y: z.number().describe('Y pixel: in the screenshot named by shot, or an absolute desktop pixel when shot is omitted'),
-    shot: z.string().optional().describe('Shot id from the cu_screenshot the coordinates were read off. Required whenever that screenshot was downscaled or cropped (it says so); omit for absolute desktop pixels'),
+    shot: z.string().optional().describe('Fresh shot from cu_screenshot. Use the popup shot for popup clicks.'),
+    window: cuWindowSelector.optional().describe('Optional HWND/PID/process-start pins from the same screenshot.'),
     button: z.enum(['left', 'right', 'middle']).optional().describe('Mouse button (default left)'),
     clicks: z.number().optional().describe('Number of clicks (default 1; 2 = double-click)'),
   },
-  async ({ x, y, shot, button, clicks }) => uiGuard('cu_click') || cuClick({ x, y, shot, button, clicks })
+  async ({ x, y, shot, window, button, clicks }) => uiGuard('cu_click') || cuClick({ x, y, shot, window, button, clicks })
 );
 
 // Tool: cu_move (MUTATING — OS mouse move, e.g. to reveal hover state)
