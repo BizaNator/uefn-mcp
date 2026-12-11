@@ -852,4 +852,5 @@ For StudioBrain Markdown exchange, use
 `node scripts/studiobrain-brief.mjs export <studio> <project> <content-dir>`
 or `node scripts/studiobrain-brief.mjs import <studio> <project> <file.md> [...]`.
 Use `-` for the Studio house brief. The export keeps the StudioBrain folder
-and file names and reports conflicts with locally edited files.
+and file names and reports conflicts with locally edited files. Include WebP
+files to import pictures into slots named after their filenames.
