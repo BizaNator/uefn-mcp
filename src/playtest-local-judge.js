@@ -43,6 +43,13 @@ export function judgeMode(env = process.env) {
   return mode;
 }
 
+// Opt-in character-control benchmark (BMON-1646, vi-lead). Only when the operator sets this flag do
+// local answers drive control-mode rules and input; otherwise local mode stays advisory and control
+// is refused. The operator pin and per-run reachability probe still gate every run (ready()).
+export function localControlBenchmark(env = process.env) {
+  return env.UEFN_PLAYTEST_LOCAL_CONTROL_BENCHMARK === '1';
+}
+
 function privateHost(host) {
   const h = host.replace(/^\[|\]$/g, '').toLowerCase();
   if (h === 'localhost') return true;
@@ -249,12 +256,14 @@ export class LocalVisualJudge {
     for (const [id, q] of Object.entries(questions)) {
       if (q.type === 'box' && questions[box_gates?.[id]?.presence]?.type !== 'noul') throw new Error('local_judge_box_requires_presence_noul');
     }
+    const probeStarted = this.now();
     await this.assertLocalModel();
+    const probe_ms = this.now() - probeStarted;   // route reachability + supplemental listing checks
     const started = this.now();
     const { body, headers } = await this.#request('/chat/completions', { method: 'POST', body: JSON.stringify(buildJudgeRequest({ model: this.model, images, questions, target, context })) });
     const served_backend = this.#servedBy(headers, body);
     const plan = localCheckPlan({ questions, checks });
-    const base = { provider: 'local', model: `local:${this.model}`, served_backend, calibrated: false, advisory: true, ...plan, latency_ms: this.now() - started, usage: body?.usage || null };
+    const base = { provider: 'local', model: `local:${this.model}`, served_backend, calibrated: false, advisory: true, ...plan, latency_ms: this.now() - started, probe_ms, model_request_ms: this.now() - started, usage: body?.usage || null };
     const parsed = parseJudgeJson(body?.choices?.[0]?.message?.content);
     if (!parsed || !plain(parsed.answers)) return { ...base, status: 'review', reason: 'local_judge_unparseable', answers: {}, invalid: Object.keys(questions).map(id => ({ id, reason: 'unparseable' })), observations: [] };
     const answers = {}, invalid = [];
