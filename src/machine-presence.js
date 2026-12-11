@@ -199,6 +199,7 @@ export async function startMachinePresence(deps = {}) {
   let busy = false;
   let updatePaused = false;
   let stillWork = 0;
+  let commandReports = 0;
   let generation = 0;
   let stopped = false;
   let lastStill = '';
@@ -221,10 +222,18 @@ export async function startMachinePresence(deps = {}) {
         .then(logStill, () => logStill({ state: 'error' })).finally(() => { stillWork--; });
     };
     const result = await presenceTick({ ...deps, env, hosted, receipts, signedIn, version, lastRelay, scheduleStill, notifications, privacy, checkUefn: deps.checkUefn || (() => uefnRunning()), superviseRelay: deps.superviseRelay || superviseEditorRelay,
-      takeLaunches: deps.takeLaunches || ((answer, context) => takeCommands(answer, {
-        ...context, hosted, receipts, uefnRunning: () => uefnRunning(),
-        launch: async opts => (await import('./launch-editor.js')).launchEditor(opts),
-      })) })
+      takeLaunches: (answer, context) => {
+        const dispatch = deps.takeLaunches || ((data, binding) => takeCommands(data, {
+          ...binding, hosted, receipts, uefnRunning: () => uefnRunning(),
+          launch: async opts => (await import('./launch-editor.js')).launchEditor(opts),
+        }));
+        const command = dispatch(answer, context);
+        if (command?.done) {
+          commandReports++;
+          void Promise.resolve(command.done).catch(() => {}).finally(() => { commandReports--; });
+        }
+        return command;
+      } })
       .catch(error => ({ state: 'error', error: String(error?.message || error) }))
       .finally(() => { busy = false; });
     if (stopped) return result;
@@ -246,9 +255,9 @@ export async function startMachinePresence(deps = {}) {
   const stop = () => { stopped = true; clearInterval(timer); notifications.stop?.(); privacy.stop?.(); tray?.stop(); lock.release(); };
   const verifyClosed = deps.confirmEditorClosed || (async () => !await uefnRunning({ failClosed: true }));
   stop.recheckUpdateIdle = async () => updatePaused && !stopped && !busy && !stillWork
-    && !machineCommandRunning() && relayIdleForPresenceUpdate() && !receipts.pending().length && await verifyClosed();
+    && !commandReports && !machineCommandRunning() && relayIdleForPresenceUpdate() && !receipts.pending().length && await verifyClosed();
   stop.parkForUpdate = async () => {
-    if (stopped || updatePaused || busy || stillWork || machineCommandRunning()
+    if (stopped || updatePaused || busy || stillWork || commandReports || machineCommandRunning()
       || !relayIdleForPresenceUpdate() || receipts.pending().length) return false;
     updatePaused = true;
     try {

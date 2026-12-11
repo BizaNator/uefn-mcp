@@ -12,6 +12,7 @@ import { powershellExe } from './epic-update-state.js';
 export const SELF_UPDATE_TICK_MS = 15 * 60_000;
 export const SELF_UPDATE_FIRST_MS = 2 * 60_000;
 const runFile = promisify(execFile);
+const publicRemote = 'https://github.com/BizaNator/uefn-mcp.git';
 const canonicalRemote = /^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)BizaNator\/uefn-mcp(?:\.git)?$/i;
 
 function dependencyGraph(json) {
@@ -23,14 +24,14 @@ function dependencyGraph(json) {
 
 async function prepareGit(root, run = runFile) {
   const git = async (...args) => (await run('git', args, {
-    cwd: root, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' }, windowsHide: true, timeout: 60_000,
+    cwd: root, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'Never' }, windowsHide: true, timeout: 60_000,
   })).stdout.trim();
   const eligible = async () => canonicalRemote.test(await git('remote', 'get-url', 'origin'))
     && await git('symbolic-ref', '--short', 'HEAD') === 'main'
     && await git('status', '--porcelain', '--untracked-files=no') === '';
   if (!await eligible()) return null;
   const previous = await git('rev-parse', 'HEAD');
-  await git('fetch', 'origin', 'refs/heads/main:refs/remotes/origin/main');
+  await git('fetch', publicRemote, 'refs/heads/main:refs/remotes/origin/main');
   const candidate = await git('rev-parse', 'origin/main');
   if (candidate === previous) return null;
   if (await git('merge-base', previous, candidate) !== previous) return null;

@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { handoffPresence } from '../src/presence-handoff.js';
 import { createPresenceSelfUpdate, preparePresenceUpdate } from '../src/presence-self-update.js';
-import { takePresenceLock, transferPresenceLock, uefnRunning } from '../src/machine-presence.js';
+import { startMachinePresence, takePresenceLock, transferPresenceLock, uefnRunning } from '../src/machine-presence.js';
 
 test('presence parks before updating, and rollback resumes the old resident after startup failure', async () => {
   const history = [];
@@ -178,4 +178,29 @@ test('a real standby subprocess acknowledges its lock, and a failed standby retu
       assert.equal(stopped, true);
     }
   }
+});
+
+test('the running presence gate waits for detached receipt reporting and prevents new heartbeats while parked', async t => {
+  let report;
+  const done = new Promise(resolve => { report = resolve; });
+  let ticks = 0;
+  const stop = await startMachinePresence({
+    env: {}, tray: false, intervalMs: 20, checkUefn: async () => false, confirmEditorClosed: async () => true,
+    lock: { take: () => true, release() {} }, signedIn: async () => true,
+    receipts: { pending: () => [] }, log() {},
+    hosted: { async call() { ticks++; return { studios: [] }; } },
+    takeLaunches: () => ticks === 1 ? { state: 'replayed', done } : null,
+  });
+  t.after(stop);
+  assert.equal(await stop.parkForUpdate(), false);
+  report();
+  // Let the already settled receipt release the update guard without starting another check-in.
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(await stop.parkForUpdate(), true);
+  const parked = ticks;
+  await new Promise(resolve => setTimeout(resolve, 60));
+  assert.equal(ticks, parked);
+  stop.resumeAfterUpdate();
+  await new Promise(resolve => setTimeout(resolve, 60));
+  assert.ok(ticks > parked);
 });
