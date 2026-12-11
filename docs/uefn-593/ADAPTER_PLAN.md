@@ -12,6 +12,10 @@ Project context must be produced on Unreal's game thread by a maintained native 
 
 Cache entries retain fetched-at monotonic time, issuer absolute expiry with bounded skew, owner/fence and operation digest. Effective deadline is min(request deadline, authority expiry, cache freshness cutoff); no renewal after enqueue. Refresh happens outside the game thread. A stale/unavailable cache denies mutation, never falls back to hostname/owner fields. Cache invalidation alone cannot make cross-system revocation atomic: mutation requires an admission/lease primitive that excludes lane reassignment for its bounded operation, plus exact revalidation. That primitive is absent today and remains an implementation blocker. Ordinary lane polling/precheck must not be advertised as an atomic save guard.
 
+## Receipt and cancellation authority
+
+The staged listener does not authenticate a caller. The production adapter must scope submit, duplicate receipts and cancellation to the same authenticated principal, project generation and request. A request ID identifies work and grants no authority to read or cancel it. Reject direct v2 clients when that trusted session is unavailable.
+
 ## Typed save dispatcher
 
 No arbitrary Python or `save_all_dirty_packages` route participates. A server-owned `save_assets` handler resolves exact normalized Unreal package paths to an accepted request-specific allowlist and loaded assets. Reject map/world/external-actor packages, transient packages, path traversal/aliases/duplicates, unlisted peers, project-generation mismatch, and ambiguous object/package resolution. Confirm the current required admission before every save and report per-package terminal results, never claim a multi-save rollback. The precise maintained Unreal save API, P4 ownership/preimage adapter and exact package-class exclusions still need native-source pinning and offline/native acceptance. This plan does not claim they are implemented by the lifecycle module.

@@ -82,7 +82,12 @@ class Lifecycle:
             if len(self.requests) >= self.limit:
                 raise ValueError('request capacity exceeded')
             # Adapter absence/error always fails closed, including mutations.
-            binding = self.authorize(payload) if self.authorize else None
+            binding = None
+            if self.authorize is not None and self.dispatch is not None:
+                try:
+                    binding = self.authorize(payload)
+                except Exception:
+                    pass
             request = Request(ident, fingerprint, payload, received_at + seconds, binding)
             self.requests[ident] = request
             if binding is None or self.dispatch is None:

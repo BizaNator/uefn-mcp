@@ -32,6 +32,19 @@ class Tests(unittest.TestCase):
     def test_missing_authority_fails_closed(self):
         engine = module.Lifecycle(dispatch=lambda p: self.fail('must not execute'))
         self.assertEqual(engine.submit(self.payload).state, 'rejected')
+    def test_failed_enqueue_admission_is_terminal_and_replayed(self):
+        def unavailable(_payload):
+            raise RuntimeError('private adapter detail')
+
+        self.engine.authorize = unavailable
+        denied = self.engine.submit(self.payload)
+        self.assertEqual(denied.state, 'rejected')
+        self.assertEqual(denied.result, 'trusted authority/dispatcher unavailable')
+        self.engine.authorize = lambda _payload: self.binding
+        self.assertIs(self.engine.submit(self.payload), denied)
+        self.engine.drain()
+        self.assertEqual(self.calls, [])
+
     def test_enqueue_authorization_does_not_renew_timeout(self):
         def authorize(p): self.now = 2; return self.binding
         self.engine.authorize = authorize
