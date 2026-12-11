@@ -126,7 +126,7 @@ frame, another package or ambiguous child ownership is insufficient. The
 From bridge v11 the frame accepts scoped input, like the directly owned Xbox
 app window. The existing `cu_click`, `cu_move`, `cu_scroll` and `cu_drag`
 tools accept its shot ID. The bridge refuses changed focus or a hit outside
-the verified app content. Bridges v7–v10 can still capture Xbox windows.
+the verified app content.
 
 References: [Windows window cloaking](https://learn.microsoft.com/en-us/windows/win32/api/dwmapi/ne-dwmapi-dwmwindowattribute),
 [installed package identity](https://learn.microsoft.com/en-us/windows/win32/api/appmodel/nf-appmodel-getpackagefamilyname),

@@ -99,8 +99,7 @@ class Capture(unittest.TestCase):
                 self.assertEqual(out['window'], self.w)
                 self.assertEqual(out['backend'], 'printwindow')
                 self.assertNotIn('capture_only', out)
-                with self.assertRaisesRegex(ValueError, 'xbox_requires_scoped_input'):
-                    bridge._point({'shot': out['shot'], 'x': 0, 'y': 0})
+                bridge._point({'shot': out['shot'], 'x': 0, 'y': 0})
 
     def test_xbox_frame_host_requires_distinct_packaged_child(self):
         child = dict(hwnd='211', pid=43, process_started='456', executable='XboxPcApp.exe',
@@ -111,8 +110,7 @@ class Capture(unittest.TestCase):
         out = bridge._do_window_screenshot({'target': 'xbox', 'window': selector})
         self.assertEqual(out['window']['hosted_app'], child)
         self.assertNotIn('capture_only', out)
-        with self.assertRaisesRegex(ValueError, 'xbox_requires_scoped_input'):
-            bridge._point({'shot': out['shot'], 'x': 0, 'y': 0})
+        bridge._point({'shot': out['shot'], 'x': 0, 'y': 0})
         for wrong in [dict(child, package_family='Other.App'), dict(child, executable='Other.exe'),
                       dict(child, pid=self.w['pid']), dict(child, hwnd=self.w['hwnd'])]:
             self.w['hosted_app'] = wrong
