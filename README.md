@@ -494,7 +494,7 @@ checkouts. `-SkipFetch` uses the files already in the install directory.
 That script (this repo's [`install.ps1`](install.ps1), mirrored on the site) will:
 
 1. Fetch or update the checkout at **`%LOCALAPPDATA%\uefn-mcp`**
-2. Run `npm install`
+2. Install Node dependencies with `npm install --no-save --package-lock=true`
 3. Write the full paste-to-agent brief to `%LOCALAPPDATA%\uefn-mcp\CONNECT.md` and print **one line** to paste: `Read …\CONNECT.md and configure UEFN-MCP according to those instructions.` (`-VerbosePaste` / `npm run print-mcp-config -- --verbose` dumps the old full brief)
 4. With `-ProjectPath`: merge-write `<island>/.mcp.json` and `<island>/.cursor/mcp.json` (`uefn-mcp` stdio + `uefn-epic` HTTP), enable Epic toolsets in the `.uefnproject`, merge-write `EditorPerProjectUserSettings.ini` (`ServerPortNumber` / `ServerUrlPath`) so Editor Preferences MCP matches `uefn-epic`, copy the brief to `<island>\UEFN-MCP-CONNECT.md`, and tell the agent to **verify** those files (do not hand-author JSON from scratch)
 
@@ -566,6 +566,32 @@ Release updates verify the new ZIP before applying it and preserve local
 settings, OAuth files, and installed dependencies. The installer runs npm if
 the dependency lockfile changes or dependencies are absent. It arms a project
 during an update only when you also pass `-ProjectPath`.
+
+If a Git installation created by v1.0.9 refuses to update because npm reordered
+`package-lock.json`, the checkout owner can recover it from the installed directory.
+First record the revision and hash and save a copy of the edited lockfile outside
+the checkout. Use a filename that does not already exist.
+
+```powershell
+git rev-parse HEAD
+Get-FileHash -LiteralPath .\package-lock.json
+Copy-Item -LiteralPath .\package-lock.json -Destination (Join-Path $env:TEMP "uefn-mcp-lock-$([guid]::NewGuid()).json")
+git status --porcelain=v1 --untracked-files=no
+git --no-pager diff --no-ext-diff -- package-lock.json
+```
+
+Proceed only if Git lists exactly one unstaged modification (` M package-lock.json`)
+and the diff shows only object key reordering or whitespace. Check the values
+under each key, including dependency versions, source URLs, integrity hashes, and
+array order. Keep the backup and any genuine edits if the diff is unclear. Once
+you have verified the reorder, restore only the working copy of the lockfile,
+confirm the tracked status is clear, and use the fresh site installer above.
+
+```powershell
+git restore --worktree -- package-lock.json
+git status --porcelain=v1 --untracked-files=no
+Get-FileHash -LiteralPath .\package-lock.json
+```
 
 Do **not** run `gh repo sync .` (invalid destination; needs `owner/repo`) and
 do not pass a filesystem path to `gh repo sync`. Prefer the site one-liner.

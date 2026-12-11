@@ -1176,13 +1176,14 @@ if ($SkipNpm) {
 } elseif ($skipNpmBecauseLock) {
   Info 'package-lock.json unchanged -- skipped npm install'
 } elseif (-not $npmCommand) {
-  Warn "npm not on PATH -- install Node 18+ then run 'npm install' in $RepoRoot"
+  Warn "npm not on PATH -- install Node 18+ then run 'npm install --no-save --package-lock=true' in $RepoRoot"
 } elseif ($PSCmdlet.ShouldProcess($RepoRoot, 'npm install')) {
   Push-Location $RepoRoot
   try {
     $prev = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
-    try { & $npmCommand.Source install } finally { $ErrorActionPreference = $prev }
+    # Read the shipped lockfile without rewriting it on a consumer machine.
+    try { & $npmCommand.Source install --no-save --package-lock=true } finally { $ErrorActionPreference = $prev }
     if ($LASTEXITCODE -eq 0) { Ok "node deps installed in $RepoRoot" }
     else { Warn "npm install returned $LASTEXITCODE" }
   } finally { Pop-Location }

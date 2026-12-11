@@ -390,7 +390,12 @@ export function applyUpdate(dir, opts = {}) {
 
   const needNpm = result.lockfileChanged || !existsSync(join(repoRoot, 'node_modules'));
   if (needNpm && !opts.skipNpm && opts.npm !== false) {
-    const npm = run(process.platform === 'win32' ? 'npm.cmd' : 'npm', ['install'], { cwd: repoRoot, timeout: 300_000 });
+    // npm reads the shipped lockfile without writing to the checkout.
+    const npmArgs = ['install', '--no-save', '--package-lock=true'];
+    const npmOptions = { cwd: repoRoot, timeout: 300_000 };
+    const npm = process.platform === 'win32'
+      ? run('cmd.exe', ['/d', '/c', 'npm.cmd', ...npmArgs], npmOptions)
+      : run('npm', npmArgs, npmOptions);
     result.npmInstalled = npm.ok;
     if (!npm.ok) {
       result.note = `${result.note} npm install failed: ${npm.stderr || npm.stdout || npm.status}`;
