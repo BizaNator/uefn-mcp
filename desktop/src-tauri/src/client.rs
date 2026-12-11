@@ -38,6 +38,22 @@ pub fn atomic_write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     })
 }
 
+/// True when a UEFN editor runs on this PC (Windows only; the same check presence makes).
+pub fn uefn_running() -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        return Command::new("tasklist")
+            .args(["/FI", "IMAGENAME eq UnrealEditorFortnite-Win64-Shipping.exe", "/NH", "/FO", "CSV"])
+            .creation_flags(0x0800_0000)
+            .output()
+            .map(|out| String::from_utf8_lossy(&out.stdout).to_lowercase().contains("unrealeditorfortnite"))
+            .unwrap_or(false);
+    }
+    #[cfg(not(windows))]
+    false
+}
+
 /// Where the runtime and the client are: bundled beside the app, or a checkout while developing
 /// (`UEFNMCP_CLIENT_DIR`, with `node` from PATH).
 #[derive(Clone, Default)]

@@ -209,3 +209,16 @@ test('the desktop app hosts the tray files and owns the sign-in entry', async ()
   await registry(true);
   assert.equal(entry, '"C:\\Apps\\UEFNMCP\\uefnmcp.exe" --hidden');
 });
+
+test('under the desktop app an existing sign-in entry is pointed at the app once, and an opt-out stays off', async t => {
+  const on = fixture(t);
+  await on.open({ env: { UEFN_DESKTOP_APP_EXE: 'C:\\Apps\\uefnmcp.exe' } }).prepare(scope);
+  assert.deepEqual(on.registry, [true]);
+  const plain = fixture(t);
+  await plain.open().prepare(scope);
+  assert.deepEqual(plain.registry, []);
+  const off = fixture(t);
+  let asked = 0;
+  await off.open({ env: { UEFN_DESKTOP_APP_EXE: 'C:\\Apps\\uefnmcp.exe' }, autostart: async desired => { if (desired !== undefined) asked++; return false; } }).prepare(scope);
+  assert.equal(asked, 0);
+});

@@ -110,6 +110,7 @@ export function createMachinePrivacy({ dir, env=process.env, platform=process.pl
   let conflict = false;
   let local;
   let observedStartup;
+  let adopted=false;
   let startupReadAt=-Infinity;
   let statePath;
   let scopeToken;
@@ -187,6 +188,12 @@ export function createMachinePrivacy({ dir, env=process.env, platform=process.pl
       if (now()-startupReadAt>=5*60_000) {
         observedStartup=await autostart();
         startupReadAt=now();
+        // Under the desktop app, an existing sign-in entry from the PowerShell install is pointed at
+        // the app once, so the next sign-in starts one presence (the app's) and not two that race.
+        if (observedStartup && env.UEFN_DESKTOP_APP_EXE && !adopted) {
+          adopted=true;
+          observedStartup=await autostart(true);
+        }
       }
       if (!matches(scope) || conflict) return undefined;
       if (!account || !local) {

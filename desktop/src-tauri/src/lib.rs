@@ -24,6 +24,7 @@ use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 
 pub const PORTAL: &str = "https://uefnmcp.com/portal";
 const UPDATE_EVERY: Duration = Duration::from_secs(6 * 60 * 60);
+const UPDATE_RETRY: Duration = Duration::from_secs(15 * 60);
 
 /// What the owner chose in the app itself (not synced; the privacy switches live with the client).
 #[derive(Clone, Serialize, Deserialize)]
@@ -140,7 +141,7 @@ fn open_chat(app: AppHandle) {
 
 #[tauri::command]
 async fn check_update(app: AppHandle) -> Value {
-    run_update(&app, true).await;
+    run_update(&app, true, true).await;
     snapshot(&app)
 }
 
@@ -201,7 +202,7 @@ fn set_update(app: &AppHandle, state: &str, version: Option<String>) {
 
 /// Check the signed feed. `install` is false when the owner turned automatic updates off and this
 /// is the timed check: the update is then only announced.
-async fn run_update(app: &AppHandle, install: bool) {
+async fn run_update(app: &AppHandle, install: bool, manual: bool) {
     use tauri_plugin_updater::UpdaterExt;
     let Some(key) = option_env!("UEFNMCP_UPDATER_PUBKEY").filter(|key| !key.is_empty()) else {
         set_update(app, "off", None);
@@ -215,7 +216,10 @@ async fn run_update(app: &AppHandle, install: bool) {
     match updater.check().await {
         Ok(Some(update)) => {
             let version = Some(update.version.clone());
-            if !install {
+            // An update restarts the client, and a client restarted in the middle of an editor call
+            // can leave that call stuck. Until presence reports idle itself, an automatic install
+            // waits for UEFN to be closed; "Install now" is the owner's own choice.
+            if !install || (!manual && client::uefn_running()) {
                 return set_update(app, "ready", version);
             }
             set_update(app, "installing", version.clone());
@@ -236,7 +240,7 @@ async fn run_update(app: &AppHandle, install: bool) {
 
 /// The tray's "Check for updates" and "Install update": always installs what it finds.
 pub async fn run_update_now(app: &AppHandle) {
-    run_update(app, true).await;
+    run_update(app, true, true).await;
 }
 
 pub fn quit(app: &AppHandle) {
@@ -304,8 +308,10 @@ pub fn run() {
                 tokio_sleep(Duration::from_secs(45)).await;
                 loop {
                     let install = updater.state::<State>().lock().unwrap().settings.auto_update;
-                    run_update(&updater, install).await;
-                    tokio_sleep(UPDATE_EVERY).await;
+                    run_update(&updater, install, false).await;
+                    // An update that is waiting for UEFN to close is tried again sooner.
+                    let waiting = updater.state::<State>().lock().unwrap().update.state == "ready" && install;
+                    tokio_sleep(if waiting { UPDATE_RETRY } else { UPDATE_EVERY }).await;
                 }
             });
             Ok(())
