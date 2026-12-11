@@ -908,7 +908,14 @@ async function studioOutcome(report, waitMs = 8000) {
 }
 
 /** The moderation_gate tool body. */
-export async function moderationGate({ action, projectPath, page_text, page_path, module, asset, note, renamed_to, rejected_md5, drop_digest, hash, env = process.env, now = new Date(), log = (m) => process.stderr.write(m + '\n'), readFreeRam } = {}) {
+export async function moderationGate({ action, projectPath, page_text, page_path, module, asset, note, renamed_to, rejected_md5, drop_digest, hash, org_id, project_id, request_id, env = process.env, now = new Date(), log = (m) => process.stderr.write(m + '\n'), readFreeRam } = {}) {
+  if (action === 'test_alert') {
+    const { localEditorAlertTarget } = await import('./editor-hosted-relay.js');
+    const relay = localEditorAlertTarget();
+    const scope = org_id !== undefined || project_id !== undefined ? { org_id, project_id } : relay?.scope;
+    const localPath = projectPath || relay?.projectPath || env.UEFN_PROJECT_PATH || '';
+    return raiseTestAlert({ island: projectIsland(localPath), projectPath: localPath, env, scope, request_id });
+  }
   const loc = ledgerLocation({ projectPath, env });
   const ledgerFile = loc.file;
   const where = { ledger: ledgerFile || null, ledger_source: loc.source };
@@ -916,7 +923,6 @@ export async function moderationGate({ action, projectPath, page_text, page_path
     const guard = guardUpload({ projectPath, env, now, log, readFreeRam });
     return { ok: true, verdict: 'PASS', disabled: true, ...where, adopted: Boolean(ledgerFile && existsSync(ledgerFile)), note: guard.note, ...(guard.warnings?.length ? { warnings: guard.warnings } : {}) };
   }
-  if (action === 'test_alert') return { ...(await raiseTestAlert({ island: loc.island, env, now })), ...where };
   if (action === 'scan_logs' || action === 'ack_log') {
     const scan = runLogScan({ env, now, island: loc.island });
     if (action === 'ack_log') {

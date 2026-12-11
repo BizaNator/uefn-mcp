@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
-import { runLogScan } from '../src/moderation-gate.js';
+import { moderationGate, runLogScan } from '../src/moderation-gate.js';
 import { alertArgs, alertRequestId, assetPath, hostedPayload, raiseStudioAlerts, raiseTestAlert, showModerationToast, TEST_ASSET, toastScript } from '../src/studio-alerts.js';
 
 const text = (obj) => ({ content: [{ type: 'text', text: JSON.stringify(obj) }] });
@@ -105,39 +105,80 @@ describe('studio alerts from the moderation gate', () => {
     assert.equal(broken.error, undefined, 'a reporter failure never breaks the scan');
   });
 
-  it('test_alert shows the toast and raises a TEST validation alert, enrolling once, and never blocks', async () => {
-    const spawned = [];
-    const spawn = (cmd, args) => { spawned.push([cmd, args]); return { on() {}, unref() {} }; };
-    let first = true;
+  const scope = { org_id: 'org_1', project_id: 'p_rooftop' };
+  const projectReply = text({ found: true, org_id: scope.org_id,
+    project: { canonical_id: scope.project_id, uefn_project_id: claim().uefn_project_id } });
+  const auth = async () => ({ ok: true, token: 'fixture-only', url: 'https://fixture.invalid/mcp' });
+  const defaults = { island: '/isl/Rooftop', env: {}, scope, auth, identify: claim, platform: 'win32' };
+  it('sends one labeled test event and reuses the same Portal request and Windows tag for a retry', async () => {
+    const ran = [];
+    const run = async (_cmd, args) => ran.push(Buffer.from(args.at(-1), 'base64').toString('utf16le'));
     const { call, calls } = fakeHosted({
-      project_identify: { ok: true, result: text({ found: true, org_id: 'org_1', project: { canonical_id: 'p_rooftop' } }) },
-      studio_alert_raise: () => {
-        if (first) { first = false; return { ok: false, error: 'This credential is not enrolled in the Studio. Call studio_agent_enroll with this org_id first.' }; }
-        return { ok: true, result: text({ alert: { alert_id: 'al_1', count: 1 } }) };
-      },
-      studio_agent_enroll: { ok: true, result: text({ agent_id: 'a' }) },
+      project_identify: { ok: true, result: projectReply },
+      studio_alert_raise: (_args, calls) => ({ ok: true, result: text({ alert: { alert_id: 'al_1' }, replayed: calls.length > 2 }) }),
     });
-    const out = await raiseTestAlert({ island: '/isl/Rooftop', env: {}, call, host: 'STUDIO-PC', identify: claim, platform: 'win32', spawn, now: new Date('2026-12-11T16:00:00Z') });
-    assert.equal(out.ok, true);
-    assert.equal(out.toast.shown, true);
-    assert.deepEqual(out.studio, { raised: true, org_id: 'org_1', project_id: 'p_rooftop', alert_id: 'al_1', count: 1 });
-    const raise = calls.filter((c) => c.tool === 'studio_alert_raise').at(-1).args;
-    assert.equal(raise.kind, 'validation');
-    assert.equal(raise.severity, 'warning');
-    assert.equal(raise.asset, TEST_ASSET);
-    assert.match(raise.summary, /^TEST ALERT from STUDIO-PC: not a real problem, nothing is blocked/);
-    assert.match(raise.request_id, /^test-[0-9a-f]{32}$/);
-    assert.equal(calls.filter((c) => c.tool === 'studio_agent_enroll').length, 1);
-    assert.ok(calls.every((c) => c.opts?.oauth?.interactive === false), 'never opens a browser');
-    const script = Buffer.from(spawned[0][1].at(-1), 'base64').toString('utf16le');
-    const xml = Buffer.from(/FromBase64String\('([^']+)'\)/.exec(script)[1], 'base64').toString('utf8');
+    const first = await raiseTestAlert({ ...defaults, call, run });
+    const retry = await raiseTestAlert({ ...defaults, call, run, request_id: first.request_id });
+    assert.equal(first.toast.requested, true);
+    assert.equal(first.studio.raised, true);
+    assert.equal(first.studio.replayed, false);
+    assert.equal(retry.studio.replayed, true);
+    assert.deepEqual(calls.map(c => c.tool), ['project_identify', 'studio_alert_raise', 'project_identify', 'studio_alert_raise']);
+    assert.deepEqual(calls[0].args, scope);
+    assert.deepEqual(calls[1].args, calls[3].args);
+    assert.equal(calls[1].args.kind, 'validation');
+    assert.equal(calls[1].args.severity, 'warning');
+    assert.ok(calls[1].args.asset.startsWith(TEST_ASSET + '/'));
+    assert.match(calls[1].args.summary, /^TEST ALERT/);
+    assert.ok(calls.every(c => c.opts.oauth.interactive === false && c.opts.key === 'fixture-only'));
+    assert.equal(ran[0], ran[1]);
+    assert.match(ran[0], /\.Tag = '[0-9a-f]{16}'/);
+    const xml = Buffer.from(/FromBase64String\('([^']+)'\)/.exec(ran[0])[1], 'base64').toString('utf8');
     assert.match(xml, /UEFNMCP test alert \(Rooftop\)/);
-    // Off switches and a project outside any Studio come back as reasons.
-    const off = await raiseTestAlert({ env: { UEFN_STUDIO_ALERTS: '0', UEFN_MODERATION_TOAST: '0' }, call, platform: 'win32', spawn, identify: claim });
+  });
+
+  it('reports each availability independently and never enrolls, invents scope, or ignores mismatch', async () => {
+    const run = async () => { throw new Error('synthetic native failure'); };
+    const denied = fakeHosted({
+      project_identify: { ok: true, result: projectReply },
+      studio_alert_raise: { ok: false, error: 'This credential is not enrolled. Call studio_agent_enroll first.' },
+    });
+    const out = await raiseTestAlert({ ...defaults, call: denied.call, run });
+    assert.equal(out.ok, false);
+    assert.equal(out.toast.requested, false);
+    assert.match(out.toast.error, /failed/);
+    assert.match(out.studio.error, /not enrolled/);
+    assert.deepEqual(denied.calls.map(c => c.tool), ['project_identify', 'studio_alert_raise']);
+    const local = await raiseTestAlert({ ...defaults, scope: undefined, call: () => assert.fail('no lookup'), run: async () => {} });
+    assert.equal(local.toast.requested, true);
+    assert.equal(local.studio.raised, false);
+    const wrong = fakeHosted({ project_identify: { ok: true, result: text({ found: true, org_id: scope.org_id,
+      project: { canonical_id: scope.project_id, uefn_project_id: '1'.repeat(32) } }) } });
+    assert.match((await raiseTestAlert({ ...defaults, call: wrong.call, run })).studio.skipped, /does not match/);
+    assert.equal(wrong.calls.length, 1);
+    const off = await raiseTestAlert({ ...defaults, env: { UEFN_STUDIO_ALERTS: '0', UEFN_MODERATION_TOAST: '0' },
+      call: () => assert.fail('no hosted call'), run: () => assert.fail('no toast') });
     assert.equal(off.ok, false);
     assert.equal(off.studio.skipped, 'UEFN_STUDIO_ALERTS=0');
     assert.equal(off.toast.reason, 'UEFN_MODERATION_TOAST=0');
-    const none = await raiseTestAlert({ env: {}, call: fakeHosted({ project_identify: { ok: true, result: text({ found: false }) } }).call, platform: 'linux', spawn, identify: claim });
-    assert.equal(none.studio.skipped, 'project is not registered in a Studio');
+  });
+
+  it('routes the explicit tool action without entering the ledger and log enforcement path', async () => {
+    const island = mkdtempSync(join(tmpdir(), 'moderation-test-alert-'));
+    try {
+      const ledger = join(island, 'ledger.json');
+      writeFileSync(ledger, 'unchanged fixture');
+      const out = await moderationGate({ action: 'test_alert', projectPath: island, env: {
+        UEFN_MODERATION_LEDGER: ledger, UEFN_STUDIO_ALERTS: '0', UEFN_MODERATION_TOAST: '0',
+        UEFN_MODERATION_GATE: 'strict',
+      }, readFreeRam: () => assert.fail('test action must not run the moderation guard') });
+      assert.equal(out.ok, false);
+      assert.equal(out.verdict, undefined);
+      assert.equal(out.studio.raised, false);
+      assert.equal(out.toast.requested, false);
+      assert.equal(readFileSync(ledger, 'utf8'), 'unchanged fixture');
+    } finally {
+      rmSync(island, { recursive: true, force: true });
+    }
   });
 });

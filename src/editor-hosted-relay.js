@@ -40,6 +40,12 @@ const summary = r => r ? {
   ...(r.coordinated ? { editor_dispatch_coordinated: true } : {}),
 } : { state: 'stopped' };
 
+export function localEditorAlertTarget() {
+  if (currentCaller() || active?.owner !== owner() || active.state !== 'running'
+    || active.engine !== 'uefn' || active.stop || !active.localProjectPath) return null;
+  return { scope: active.scope, projectPath: active.localProjectPath };
+}
+
 export function editorRelayStatus() { if (active && active.owner !== owner()) throw new Error('relay_caller_mismatch'); return summary(active); }
 export function stopEditorRelay() {
   if (active && active.owner !== owner()) throw new Error('relay_caller_mismatch');

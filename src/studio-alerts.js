@@ -11,13 +11,15 @@
  * On Windows the same finding also shows a toast on this PC (built-in Windows
  * notifications through PowerShell, no module needed).
  */
-import { createHash } from 'node:crypto';
-import { spawn as spawnAsync } from 'node:child_process';
+import { createHash, randomUUID } from 'node:crypto';
+import { execFile, spawn as spawnAsync } from 'node:child_process';
 import { statSync } from 'node:fs';
 import { hostname } from 'node:os';
 import path from 'node:path';
-import { callHostedMcp } from './hosted-mcp-client.js';
-import { detectProjectIdentity } from './project-identity.js';
+import { promisify } from 'node:util';
+import { currentCaller } from './request-context.js';
+import { callHostedMcp, resolveHostedAccessToken } from './hosted-mcp-client.js';
+import { detectProjectIdentity, normalizeGuid } from './project-identity.js';
 
 const OFF = new Set(['0', 'false', 'off', 'no']);
 const isOff = (v) => OFF.has(String(v ?? '').trim().toLowerCase());
@@ -168,7 +170,7 @@ export async function raiseStudioAlerts(found, {
 const xml = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;');
 
 /** PowerShell that shows one toast with the built-in Windows notification API. */
-export function toastScript(title, body) {
+export function toastScript(title, body, testTag) {
   const doc = `<toast scenario="reminder"><visual><binding template="ToastGeneric"><text>${xml(title)}</text><text>${xml(body)}</text></binding></visual><actions><action content="OK" arguments="ok" activationType="foreground"/></actions></toast>`;
   // The XML travels as base64, so nothing in an asset path is ever read as PowerShell.
   const b64 = Buffer.from(doc, 'utf8').toString('base64');
@@ -180,7 +182,9 @@ export function toastScript(title, body) {
     '$d = New-Object Windows.Data.Xml.Dom.XmlDocument',
     '$d.LoadXml($x)',
     '$app = "{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WindowsPowerShell\\v1.0\\powershell.exe"',
-    '[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($app).Show([Windows.UI.Notifications.ToastNotification]::new($d))',
+    '$toast = [Windows.UI.Notifications.ToastNotification]::new($d)',
+    ...(testTag ? [`$toast.Tag = '${testTag}'; $toast.Group = 'UEFNMCP-Test'`] : []),
+    '[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($app).Show($toast)',
   ].join('; ');
 }
 
@@ -201,58 +205,72 @@ export function showToast(title, body, { env = process.env, platform = process.p
 
 export const TEST_ASSET = '/Test/UEFNMCP_Test_Alert';
 
-/**
- * moderation_gate action=test_alert: prove both ends without a real rejection.
- * Shows the toast on this PC and raises a validation alert marked TEST in the
- * Studio that holds this project. Writes nothing to the ledger or the log state
- * and blocks no upload. Each run is a new sighting (the open test alert counts
- * up, so the Portal pop-up shows again). Never throws.
- */
-export async function raiseTestAlert({
-  island = '',
-  env = process.env,
-  call = callHostedMcp,
-  host = hostname(),
-  identify = detectProjectIdentity,
-  platform = process.platform,
-  spawn = spawnAsync,
-  now = new Date(),
-} = {}) {
-  const project = island ? path.basename(island) : 'UEFN';
-  const toast = showToast(`UEFNMCP test alert (${project})`, `This is a test from moderation_gate on ${host}. Nothing is blocked. Check the Portal for the test alert.`, { env, platform, spawn });
-  let studio;
+async function showTestToast(title, body, tag, { env, platform, run }) {
+  if (platform !== 'win32') return { requested: false, reason: 'not Windows' };
+  if (toastOff(env)) return { requested: false, reason: 'UEFN_MODERATION_TOAST=0' };
   try {
-    if (studioAlertsOff(env)) studio = { raised: false, skipped: 'UEFN_STUDIO_ALERTS=0' };
-    else {
-      const target = await studioTarget({ island, env, call, identify });
-      if (target.skipped) studio = { raised: false, skipped: target.skipped };
-      else {
-        const args = {
-          org_id: target.orgId,
-          project_id: target.projectId,
-          request_id: `test-${createHash('sha256').update(`${host}\n${now.toISOString()}`, 'utf8').digest('hex').slice(0, 32)}`,
-          kind: 'validation',
-          severity: 'warning',
-          asset: TEST_ASSET,
-          asset_class: 'Test',
-          rule: 'Test alert',
-          summary: `TEST ALERT from ${host}: not a real problem, nothing is blocked. Raised by moderation_gate action=test_alert to check the Portal pop-up and the Windows toast. Mark it fixed when you have seen it.`.slice(0, 600),
-          machine: String(host).slice(0, 80),
-        };
-        const res = await raiseOne(call, args, target.opts, { enrolled: false });
-        if (res?.ok) {
-          const body = hostedPayload(res);
-          const alert = body.alert && typeof body.alert === 'object' ? body.alert : body;
-          studio = { raised: true, org_id: target.orgId, project_id: target.projectId, alert_id: alert.alert_id || '', count: alert.count ?? null };
-        } else {
-          studio = { raised: false, error: String(res?.error || 'failed').slice(0, 300) };
-        }
-      }
-    }
-  } catch (err) {
-    studio = { raised: false, error: err?.message || String(err) };
+    const encoded = Buffer.from(toastScript(title, body, tag), 'utf16le').toString('base64');
+    await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-EncodedCommand', encoded],
+      { windowsHide: true, timeout: 10_000, maxBuffer: 16_384 });
+    return { requested: true };
+  } catch {
+    return { requested: false, error: 'Windows notification command failed or timed out.' };
   }
-  return { ok: Boolean(toast.shown || studio.raised), toast, studio, note: 'A test: the ledger and the log state are unchanged and no upload is blocked.' };
+}
+
+async function raiseStudioTest({ island, env, scope, call, auth, identify, requestId, asset }) {
+  if (studioAlertsOff(env)) return { raised: false, skipped: 'UEFN_STUDIO_ALERTS=0' };
+  const { org_id, project_id } = scope || {};
+  if (!org_id || !project_id) {
+    return { raised: false, skipped: 'Connect the editor relay or supply both org_id and project_id for the existing registered project.' };
+  }
+  if (!/^[A-Za-z0-9_.:-]{1,128}$/.test(org_id) || !/^[A-Za-z0-9_.-]{1,63}$/.test(project_id)) {
+    return { raised: false, skipped: 'Invalid Studio or project ID.' };
+  }
+  const guid = normalizeGuid(identify({ env: { UEFN_PROJECT_PATH: island }, editor: null })?.uefn_project_id);
+  if (!guid) return { raised: false, skipped: 'Open a project with a verifiable .uefnproject GUID.' };
+  const oauth = { interactive: false };
+  const signedIn = await auth({ oauth });
+  if (!signedIn?.ok || !signedIn.token) return { raised: false, error: signedIn?.error || 'Hosted sign-in is unavailable.' };
+  const opts = { url: signedIn.url, key: signedIn.token, oauth, timeoutMs: 15_000 };
+  const target = await call('project_identify', { org_id, project_id }, opts);
+  if (!target?.ok) return { raised: false, error: target?.error || 'Project lookup failed.' };
+  const match = hostedPayload(target);
+  if (match.found !== true || match.org_id !== org_id || match.project?.canonical_id !== project_id
+      || match.project.merged_into || normalizeGuid(match.project.uefn_project_id) !== guid) {
+    return { raised: false, skipped: 'The local .uefnproject does not match that existing Studio project.' };
+  }
+  const res = await call('studio_alert_raise', {
+    org_id, project_id, request_id: requestId, kind: 'validation', severity: 'warning', asset,
+    asset_class: 'Test', rule: 'Test alert',
+    summary: 'TEST ALERT from moderation_gate. This checks the Portal notification and does not block uploads. Mark it fixed after checking.',
+  }, opts);
+  if (!res?.ok) return { raised: false, error: res?.error || 'Studio rejected the test alert.' };
+  const body = hostedPayload(res);
+  if (!body.alert?.alert_id) return { raised: false, error: 'Studio did not acknowledge the test alert.' };
+  return { raised: true, org_id, project_id, alert_id: body.alert.alert_id, replayed: body.replayed === true };
+}
+
+/** Explicit test action. The Portal and Windows receipts are independently observable. */
+export async function raiseTestAlert({
+  island = '', projectPath = island, env = process.env, scope, request_id = randomUUID(),
+  call = callHostedMcp, auth = resolveHostedAccessToken, identify = detectProjectIdentity,
+  platform = process.platform, run = promisify(execFile),
+} = {}) {
+  if (currentCaller()) return { ok: false, error: 'Run test_alert on the local client.' };
+  if (typeof request_id !== 'string' || !/^[a-zA-Z0-9_.:-]{1,80}$/.test(request_id)) {
+    return { ok: false, error: 'Invalid test alert request_id.' };
+  }
+  // A unique synthetic asset prevents open-alert coalescing from discarding a
+  // later event's idempotency receipt. Retries reuse the same asset and ID.
+  const event = createHash('sha256').update(request_id).digest('hex').slice(0, 32);
+  const [toast, studio] = await Promise.all([
+    showTestToast(`UEFNMCP test alert (${path.basename(island) || 'UEFN'})`,
+      'This is a test. No upload is blocked.', event.slice(0, 16), { env, platform, run }),
+    raiseStudioTest({ island: projectPath, env, scope, call, auth, identify, requestId: `test-${event}`, asset: `${TEST_ASSET}/${event}` })
+      .catch(error => ({ raised: false, error: String(error?.message || error).slice(0, 300) })),
+  ]);
+  return { ok: toast.requested || studio.raised, request_id, toast, studio };
 }
 
 /**
