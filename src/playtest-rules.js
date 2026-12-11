@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 // Jev supplies observations. This finite rule table decides the one next action.
 export const PLAYTEST_OUTCOMES = ['PASS', 'FAIL', 'OBSERVED', 'NOT_WITNESSED', 'CONTROLLER_REVIEW', 'ERROR', 'STOPPED'];
 // The bridge's full playtest key set (client/uefn_cu_bridge.py _PLAYTEST_KEYS): letters, digits
@@ -12,10 +13,17 @@ const ACTION_FIELDS = {
   click: ['type', 'box', 'presence'], mouse_hold: ['type', 'box', 'presence', 'button', 'ms'],
   key: ['type', 'key'], hold: ['type', 'key', 'ms'], ptt: ['type', 'key', 'ms'],
   gamepad: ['type', 'state', 'ms'], text: ['type', 'text'], wait: ['type', 'ms'], close_client: ['type'],
+  // Console runs only (BMON-1313): one typed controller choice, fixed (`choice`) or selected by
+  // the judge from a `choice` question (`from`), always with a bounded duration.
+  controller: ['type', 'choice', 'ms'],
   // `stop` ends the run before any input (outcome STOPPED); used by the opt-in control benchmark.
   stop: ['type'],
   voice: ['type', 'source', 'device'],
 };
+// Shared with BMON-1311/1312 through src/data/console-route-contract.json.
+export const CONSOLE_ROUTE_CONTRACT = JSON.parse(readFileSync(new URL('./data/console-route-contract.json', import.meta.url), 'utf8'));
+export const CONTROLLER_CHOICES = Object.freeze([...CONSOLE_ROUTE_CONTRACT.controller_choices]);
+const CONTROLLER_SET = new Set(CONTROLLER_CHOICES);
 // Optional fields per action (defaults applied by the runner).
 const OPTIONAL_FIELDS = { voice: ['key', 'gain_db', 'lead_ms', 'tail_ms'] };
 const PAD_BUTTONS = new Set(['a', 'b', 'x', 'y', 'start', 'back', 'lb', 'rb', 'ls', 'rs',
@@ -32,7 +40,7 @@ function validButtons(buttons) {
     && !(set.has('dpad_up') && set.has('dpad_down')) && !(set.has('dpad_left') && set.has('dpad_right'));
 }
 
-function validGamepadState(state) {
+export function validGamepadState(state) {
   if (!plain(state) || !Object.keys(state).length) return false;
   return Object.entries(state).every(([field, value]) => {
     if (field === 'buttons') return validButtons(value);
@@ -61,11 +69,17 @@ export function validateScenario(input) {
       if (rule.action) {
         const a = rule.action;
         if (!plain(a) || typeof a.type !== 'string' || !Object.hasOwn(ACTION_FIELDS, a.type)) throw new Error('unsupported_action');
-        const fields = ACTION_FIELDS[a.type], optional = OPTIONAL_FIELDS[a.type] || [];
+        const fields = a.type === 'controller' && Object.hasOwn(a, 'from') ? ['type', 'from', 'ms'] : ACTION_FIELDS[a.type], optional = OPTIONAL_FIELDS[a.type] || [];
         if (fields.some(key => !Object.hasOwn(a, key)) || Object.keys(a).some(key => !fields.includes(key) && !optional.includes(key))) throw new Error('invalid_action_fields');
         if ((['key', 'hold', 'ptt'].includes(a.type) || (a.type === 'voice' && a.key !== undefined)) && !KEYS.has(a.key)) throw new Error('invalid_action_key');
         if (['hold', 'ptt'].includes(a.type) && !bounded(a.ms, 1, HOLD_MS_TYPE_BOUND)) throw new Error('invalid_action_duration');
-        if (['mouse_hold', 'gamepad'].includes(a.type) && !bounded(a.ms, 1, 2000)) throw new Error('invalid_action_duration');
+        if (['mouse_hold', 'gamepad', 'controller'].includes(a.type) && !bounded(a.ms, 1, 2000)) throw new Error('invalid_action_duration');
+        if (a.type === 'controller' && Object.hasOwn(a, 'choice') && !CONTROLLER_SET.has(a.choice)) throw new Error('invalid_controller_choice');
+        if (a.type === 'controller' && Object.hasOwn(a, 'from')) {
+          const q = state.questions[a.from];
+          const keys = q?.type === 'choice' && plain(q.criteria) ? Object.keys(q.criteria) : [];
+          if (!keys.length || keys.length > CONTROLLER_CHOICES.length || keys.some(k => !CONTROLLER_SET.has(k))) throw new Error('controller_from_requires_choice_question_of_controller_choices');
+        }
         if (a.type === 'voice') {
           if (typeof a.source !== 'string' || !a.source.length || a.source.length > 4096) throw new Error('invalid_voice_source');
           if (typeof a.device !== 'string' || !a.device.trim() || a.device.length > 200) throw new Error('invalid_voice_device');
