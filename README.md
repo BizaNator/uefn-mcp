@@ -123,7 +123,7 @@ Create/spawn gap (forum [2743365](https://forums.unrealengine.com/t/unreal-mcp-f
 For a floating **Session Options** popup, take a main editor shot to list
 `dialogs` without raising them. Pass the popup's `dialogs[].selector` as
 `window` to capture it. Use its new `shot` and image coordinates with `cu_click`.
-Scoped clicks require bridge v6 and a shot no more than three seconds old.
+Scoped clicks require a bridge with window_click (included in v8) and a shot no more than three seconds old.
 The bridge rechecks the exact window and point, and takes a window-only pixel
 readback after pointer movement and before clicking an owned editor popup.
 If hover changes the popup, take a new shot at the settled pointer position.

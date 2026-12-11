@@ -2359,7 +2359,7 @@ server.tool(
 // Tool: cu_click (MUTATING — OS mouse click)
 server.tool(
   'cu_click',
-  'CLIENT MUTATING: click a control using x/y from its fresh cu_screenshot and pass the shot id. Scoped clicks require bridge v6 and check the captured window identity, geometry, foreground and point. An owned editor popup requires unchanged captured pixels and one click per shot. Reacquire the editor after a popup or Launcher transition. Supports left/right/middle and up to ten scoped clicks for other windows. Omitting the shot retains legacy absolute coordinates for existing callers.',
+  'CLIENT MUTATING: click a control using x/y from its fresh cu_screenshot and pass the shot id. Scoped clicks require a bridge with window_click (included in v8) and check the captured window identity, geometry, foreground and point. An owned editor popup requires unchanged captured pixels and one click per shot. Reacquire the editor after a popup or Launcher transition. Supports left/right/middle and up to ten scoped clicks for other windows. Omitting the shot retains legacy absolute coordinates for existing callers.',
   {
     x: z.number().describe('X pixel: in the screenshot named by shot, or an absolute desktop pixel when shot is omitted'),
     y: z.number().describe('Y pixel: in the screenshot named by shot, or an absolute desktop pixel when shot is omitted'),
