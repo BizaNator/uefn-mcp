@@ -113,25 +113,27 @@ test('evidence redaction removes nested credentials without removing model measu
   assert.equal(result.probability, .9);
 });
 
-test('relay WebSocket uses the registered HTTPS origin without forwarding URL parameters', async () => {
+test('relay WebSocket refreshes its bearer and uses the registered HTTPS origin', async () => {
   const mock = server();
   const url = new URL('https://example.test/mcp?existing_session=fixture');
   const attempts = [];
   const socket = {};
+  let token = 'fixture-bearer';
   const client = new PlaytestHostedClient({
     url,
     fetchImpl: mock.fetchImpl,
-    auth: async () => ({ ok: true, token: 'fixture-bearer' }),
+    auth: async () => ({ ok: true, token }),
     createWebSocket: (target, options) => { attempts.push({ url: String(target), headers: options.headers }); return socket; },
   });
   const scope = { org_id: 'personal_fixture', project_id: 'city', machine_id: 'fixture', session_nonce: 'fixture-session-1234' };
-  assert.equal(client.openEditorRelayNotifications(scope), null);
+  assert.equal(await client.openEditorRelayNotifications(scope), null);
   await client.call('editor_relay_register', scope);
-  assert.equal(client.openEditorRelayNotifications(scope), socket);
-  assert.equal(attempts[0].url, 'wss://example.test/mcp/editor-relay/notifications');
-  assert.equal(attempts[0].headers.Authorization, 'Bearer fixture-bearer');
+  token = 'fixture-refreshed';
+  assert.equal(await client.openEditorRelayNotifications(scope), socket);
+  assert.equal(attempts[0].url, 'wss://example.test/mcp/editor-relay/notifications/v2');
+  assert.equal(attempts[0].headers.Authorization, 'Bearer fixture-refreshed');
   url.hostname = 'different.test';
-  assert.equal(client.openEditorRelayNotifications(scope), null);
+  assert.equal(await client.openEditorRelayNotifications(scope), null);
   assert.equal(attempts.length, 1);
 });
 

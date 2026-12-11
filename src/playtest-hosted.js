@@ -160,14 +160,16 @@ export class PlaytestHostedClient {
     await this.connect();
     return unwrapHostedResult(await this.#post({ jsonrpc: '2.0', id: this.id++, method: 'tools/call', params: { name, arguments: args } }));
   }
-  openEditorRelayNotifications({ org_id, project_id, machine_id, session_nonce }) {
+  async openEditorRelayNotifications({ org_id, project_id, machine_id, session_nonce }) {
     if (!this.ready || String(this.url) !== this.#authenticatedUrl || !this.#token) return null;
     const endpoint = new URL(this.#authenticatedUrl);
     if (endpoint.protocol !== 'https:' || endpoint.username || endpoint.password || !/^\/mcp\/?$/.test(endpoint.pathname)) return null;
-    const target = new URL('/mcp/editor-relay/notifications', endpoint.origin);
+    await this.#authorize();
+    if (!this.ready || String(this.url) !== this.#authenticatedUrl) return null;
+    const target = new URL('/mcp/editor-relay/notifications/v2', endpoint.origin);
     target.protocol = 'wss:';
     return this.#createWebSocket(target, {
-      followRedirects: false, handshakeTimeout: 5000, maxPayload: 1024, perMessageDeflate: false,
+      followRedirects: false, handshakeTimeout: 5000, maxPayload: 256 * 1024, perMessageDeflate: false,
       headers: {
         Authorization: `Bearer ${this.#token}`,
         'x-uefnmcp-org-id': org_id,

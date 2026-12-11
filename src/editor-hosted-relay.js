@@ -10,7 +10,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { currentCaller } from './request-context.js';
 import { currentProjectIdentity, detectProjectIdentity } from './project-identity.js';
 import { PlaytestHostedClient, redactEvidence } from './playtest-hosted.js';
-import { editorRelayHints } from './editor-relay-hints.js';
+import { editorRelayTransport } from './editor-relay-hints.js';
 import { discoverEditorCapabilities, withEditorCapabilityLock } from './editor-capabilities.js';
 import { EpicMcpClient } from './epic-mcp-client.js';
 import { UnrealMcpClient } from './unreal-mcp-client.js';
@@ -29,7 +29,6 @@ let active, starting = false;
 // Set when someone stops the connector on purpose: the presence supervisor then leaves it stopped.
 let stoppedByOperator = false;
 const owner = () => currentCaller()?.uid || 'local-stdio';
-const pause = ms => new Promise(r => setTimeout(r, ms));
 const key = (set, tool) => `${set}\0${tool}`;
 const summary = r => r ? { state: r.state, project_id: r.scope.project_id, org_id: r.scope.org_id, machine_id: r.machine_id, engine: r.engine, catalog_sha256: r.catalog_sha256, tools: r.catalog.length, completed: r.completed, active_call: r.activeCall || null, error: r.error, stop_requested: r.stop } : { state: 'stopped' };
 
@@ -38,7 +37,7 @@ export function stopEditorRelay() {
   if (active && active.owner !== owner()) throw new Error('relay_caller_mismatch');
   if (active) {
     active.stop = true;
-    active.hints?.close();
+    active.transport?.close();
   }
   stoppedByOperator = true;
   return summary(active);
@@ -85,30 +84,31 @@ export async function startEditorRelay(args = {}, deps = {}) {
     const r = { requested: String(args.project_id), scope, hosted, client, identity, engine, catalog, machine_id, session_nonce, catalog_sha256: registered.catalog_sha256, owner: owner(), state: 'running', completed: 0, stop: false, allowed: new Set(catalog.map(t => key(t.toolset,t.tool))) };
     active = r;
     r.task = runRelay(r, deps).catch(error => { r.state = 'failed'; r.error = redactEvidence(error.message); })
-      .finally(() => r.hints?.close());
+      .finally(() => r.transport?.close());
     return summary(r);
   } finally { starting = false; }
 }
 
 async function runRelay(r, deps) {
   const scope = { ...r.scope, machine_id: r.machine_id, session_nonce: r.session_nonce };
-  const claimed = new Set();
-  if (typeof r.hosted.openEditorRelayNotifications === 'function') {
-    r.hints = editorRelayHints(() => r.hosted.openEditorRelayNotifications(scope));
-    r.hints.start();
-  }
+  const claimed = new Map();
+  const transport = r.transport = editorRelayTransport({
+    ...deps.transportClock,
+    openSocket: () => r.hosted.openEditorRelayNotifications?.(scope),
+    poll: () => r.hosted.call('editor_relay_poll', scope),
+    complete: data => r.hosted.call('editor_relay_complete', { ...scope, ...data }),
+  });
+  transport.start();
   while (!r.stop) {
-    r.hints?.beforePoll();
-    const polled = await r.hosted.call('editor_relay_poll', scope);
-    const command = polled.command;
-    if (!command) {
-      if (r.hints) await r.hints.waitForPoll(1500);
-      else if (!r.stop) await (deps.pause || pause)(1500);
+    const command = await transport.next();
+    if (!command) break;
+    if (typeof command.call_id !== 'string' || !command.call_id ||
+        typeof command.dispatch_token !== 'string' || !command.dispatch_token) throw new Error('invalid_editor_relay_claim');
+    if (claimed.has(command.call_id)) {
+      if (claimed.get(command.call_id) !== command.dispatch_token) throw new Error('duplicate_editor_relay_claim');
       continue;
     }
-    if (typeof command.call_id !== 'string' || !command.call_id) throw new Error('invalid_editor_relay_claim');
-    if (claimed.has(command.call_id)) throw new Error('duplicate_editor_relay_claim');
-    claimed.add(command.call_id);
+    claimed.set(command.call_id, command.dispatch_token);
     r.activeCall = command.call_id;
     let status = 'error', result, heartbeat, dispatched = false;
     try {
@@ -118,7 +118,9 @@ async function runRelay(r, deps) {
       const registered = r.catalog.find(tool => key(tool.toolset, tool.tool) === key(command.toolset, command.tool));
       if (schemaSha256(registered.inputSchema) !== command.schema_sha256) throw new Error('native_capability_schema_changed');
       // Heartbeat never claims work while a bounded editor call is in progress.
-      heartbeat = setInterval(() => { void r.hosted.call('editor_relay_poll', { ...scope, heartbeat_only: true }).catch(() => { r.stop = true; }); }, 20000);
+      heartbeat = setInterval(() => {
+        if (!transport.online) void r.hosted.call('editor_relay_poll', { ...scope, heartbeat_only: true }).catch(() => {});
+      }, 20_000);
       let raw;
       if (command.toolset === 'UEFNMCP.Client') {
         await withEditorCapabilityLock(r.client.url, () => assertFreshEditor(r.client, r.identity));
@@ -164,8 +166,8 @@ async function runRelay(r, deps) {
       status = dispatched && !error.refusedBeforeEffect ? 'uncertain' : 'error'; result = { error: redactEvidence(error.message), automatic_retry_allowed: false };
       r.stop = true; // Identity/schema/connection changes require a new explicit registration.
     } finally { if (heartbeat) clearInterval(heartbeat); }
-    // Completion transport is also single attempt. Server retains the running claim if this fails.
-    await r.hosted.call('editor_relay_complete', { ...scope, call_id: command.call_id, dispatch_token: command.dispatch_token, status, result });
+    // Re-delivery sends only the identical receipt. The native action runs once.
+    await transport.complete({ call_id: command.call_id, dispatch_token: command.dispatch_token, status, result }, () => r.stop);
     r.completed++; r.activeCall = null;
   }
   r.state = 'stopped';
@@ -221,11 +223,12 @@ export async function superviseEditorRelay(deps = {}) {
   if (starting) return { state: 'starting' };
   // Read the open project afresh each minute: the cached claim never notices a project opened later.
   const project_id = await openProjectId({ env: deps.env || process.env, identity: deps.identity || (() => currentProjectIdentity({})), island: deps.island || islandFromEditorLogs });
+  if (active?.requested === project_id && active.error === 'editor_relay_session_replaced') return summary(active);
   if (active?.state === 'running' && !active.stop) {
     if (!project_id || project_id === active.requested) return summary(active);
     // A different project is open now: end this connector; the next minute registers the new one.
     active.stop = true;
-    active.hints?.close();
+    active.transport?.close();
     return { ...summary(active), state: 'switching_project' };
   }
   if (!project_id) return { state: 'no_project_open' };
