@@ -75,6 +75,33 @@ class ScopedInput(unittest.TestCase):
                 out = self.call({'type': 'key', 'key': 'w'}, **({'max_age_ms': 3000} if change == 'age' else {}))
                 self.assertFalse(out['ok'], out); self.assertEqual(self.events, [])
 
+    def test_window_input_accepts_configured_age_15000(self):
+        # BMON-1646 regression: the runner may send UEFN_PLAYTEST_INPUT_MAX_AGE_MS (e.g. 15000).
+        self.clock = 14.0  # the shot is 4 s old: refused at the default 3000, accepted at 15000
+        out = self.call({'type': 'key', 'key': 'w'}, max_age_ms=15000)
+        self.assertTrue(out['ok'], out)
+        self.assertEqual([e[0] for e in self.events], ['key', 'key'])
+        with patch.object(bridge, '_WIN', False):
+            caps = bridge._do_ping({})['capabilities']
+        # Optional age (absent = off); input_max_age_ms is only the type bound for explicit values.
+        self.assertIs(caps['input_max_age_optional'], True)
+        self.assertEqual(caps['input_max_age_ms'], bridge.INPUT_MAX_AGE_LIMIT_MS)
+
+    def test_window_input_age_bounds_and_identity_still_enforced_at_15000(self):
+        for age in (0, 2**31, 1.5, '15000'):
+            with self.subTest(age=age):
+                bridge._SCOPED_SHOT_INPUT['fixture'] = dict(captured_monotonic=10.0, width=400, height=300, target='fortnite')
+                out = self.call({'type': 'key', 'key': 'w'}, max_age_ms=age)
+                self.assertFalse(out['ok'], out); self.assertIn('invalid_capture_age', out['error'])
+        bridge._SCOPED_SHOT_INPUT['fixture'] = dict(captured_monotonic=10.0, width=400, height=300, target='fortnite')
+        self.clock, self.identity['process_started'] = 14.0, '124'
+        out = self.call({'type': 'key', 'key': 'w'}, max_age_ms=15000)
+        self.assertFalse(out['ok'], out); self.assertEqual(self.events, [])
+        self.identity['process_started'] = '123'; self.clock = 26.0
+        bridge._SCOPED_SHOT_INPUT['fixture'] = dict(captured_monotonic=10.0, width=400, height=300, target='fortnite')
+        out = self.call({'type': 'key', 'key': 'w'}, max_age_ms=15000)
+        self.assertFalse(out['ok'], out); self.assertEqual(self.events, [])
+
     def test_unset_max_age_accepts_a_frame_older_than_three_seconds(self):
         self.clock = 70.0  # 60 s after capture
         out = self.call({'type': 'key', 'key': 'w'})

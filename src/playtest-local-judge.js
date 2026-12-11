@@ -15,6 +15,9 @@
 //   UEFN_PLAYTEST_LOCAL_JUDGE_MODEL    default qwen3.8-27b
 //   UEFN_PLAYTEST_LOCAL_JUDGE_HOSTS    optional comma list of extra allowed host names
 //   UEFN_PLAYTEST_LOCAL_JUDGE_BACKENDS optional comma list of extra accepted /models owned_by values
+//   UEFN_PLAYTEST_LOCAL_JUDGE_TRANSPORT openai (default; POST {url}/chat/completions, vLLM/llama.cpp)
+//                                       | systemone (POST {url}/systemone, TypeSafe System One format,
+//                                       e.g. Mapika decider-4b; joint mode, no box questions)
 // The URL host must be loopback, RFC 1918, link-local, or on the allow-list.
 //
 // AUTHORIZATION is the operator pin only: the operator verifies that the pinned URL is a
@@ -62,6 +65,12 @@ function privateHost(host) {
   return false;
 }
 
+export function judgeTransport(env = process.env) {
+  const t = env.UEFN_PLAYTEST_LOCAL_JUDGE_TRANSPORT || 'openai';
+  if (!['openai', 'systemone'].includes(t)) throw new Error('invalid_UEFN_PLAYTEST_LOCAL_JUDGE_TRANSPORT');
+  return t;
+}
+
 export function localJudgeConfig(env = process.env) {
   const raw = (env.UEFN_PLAYTEST_LOCAL_JUDGE_URL || DEFAULT_URL).replace(/\/+$/, '');
   let url;
@@ -69,7 +78,7 @@ export function localJudgeConfig(env = process.env) {
   if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) throw new Error('local_judge_url_invalid');
   const allow = (env.UEFN_PLAYTEST_LOCAL_JUDGE_HOSTS || '').split(',').map(s => s.trim().toLowerCase()).filter(Boolean);
   if (!privateHost(url.hostname) && !allow.includes(url.hostname.toLowerCase())) throw new Error('local_judge_host_not_local');
-  return { url: raw, host: url.hostname, model: env.UEFN_PLAYTEST_LOCAL_JUDGE_MODEL || DEFAULT_MODEL };
+  return { url: raw, host: url.hostname, model: env.UEFN_PLAYTEST_LOCAL_JUDGE_MODEL || DEFAULT_MODEL, transport: judgeTransport(env) };
 }
 
 // Operator pin (the authorization). Returns null when url exactly matches a pinned entry.
@@ -100,6 +109,50 @@ export function refuseBackendListing(listing, headers, model, env = process.env)
   const owner = String(card.owned_by || '');
   const extra = (env.UEFN_PLAYTEST_LOCAL_JUDGE_BACKENDS || '').split(',').map(x => x.trim()).filter(Boolean);
   if (!DIRECT_OWNERS.some(re => re.test(owner)) && !extra.includes(owner)) return 'not_a_direct_backend';
+  return null;
+}
+
+// SUPPLEMENTAL check of a System One (decider) /models listing (can refuse, never authorize).
+// Accepted shape (decider serve.py): {"models": [{"name": "<model>", ...}, ...]}. Refused: gateway
+// x-sb-* headers, routing fields (routes_offbox, offbox_tiers) or provider-chain/alias owners on
+// any entry, a missing/invalid "models" array, or the configured model name not listed.
+export function refuseSystemOneListing(listing, headers, model) {
+  const headerNames = typeof headers?.keys === 'function' ? [...headers.keys()] : Object.keys(headers || {});
+  if (headerNames.some(h => h.toLowerCase().startsWith('x-sb-'))) return 'gateway_listing';
+  const entries = Array.isArray(listing?.models) ? listing.models : null;
+  if (!entries) return 'listing_invalid';
+  for (const e of entries) {
+    if (!plain(e)) return 'listing_invalid';
+    if (['routes_offbox', 'offbox_tiers'].some(k => Object.hasOwn(e, k))) return 'gateway_listing';
+    if (['provider-chain', 'alias'].includes(String(e.owned_by || '').toLowerCase())) return 'gateway_listing';
+  }
+  return entries.some(e => e.name === model) ? null : 'model_not_listed';
+}
+
+// System One (TypeSafe-format) request body: joint mode, image as a state-referenced asset.
+export function buildSystemOneRequest({ model, images, questions }) {
+  const state = {}, assets = {};
+  for (const image of images) {
+    const ref = `pt_${image.id}_asset`;
+    state[image.id] = ref;
+    assets[ref] = { type: 'image', format: image.format === 'jpeg' ? 'jpeg' : 'png', data_base64: image.data_base64 };
+  }
+  const qs = Object.fromEntries(Object.entries(questions).map(([id, q]) => [id, { type: q.type, instructions: q.instructions, ...(q.criteria !== undefined ? { criteria: q.criteria } : {}) }]));
+  return { model, state, questions: qs, assets, independent: false };
+}
+
+// Map a System One answer to the raw shape validateAnswer() checks (no coercion).
+export function systemOneRaw(q, x) {
+  if (!plain(x)) return null;
+  if (q.type === 'noul') return { p_yes: x.noul };
+  if (q.type === 'choice') return { probabilities: x.probabilities };
+  if (q.type === 'score') {
+    const n = Array.isArray(q.criteria) ? q.criteria.length : 0;
+    if (!plain(x.probabilities)) return { probabilities: null };
+    const keys = Object.keys(x.probabilities);
+    if (keys.length !== n || !keys.every(k => /^\d+$/.test(k) && Number(k) < n)) return { probabilities: [] };
+    return { probabilities: Array.from({ length: n }, (_, i) => x.probabilities[String(i)]) };
+  }
   return null;
 }
 
@@ -232,7 +285,7 @@ export class LocalVisualJudge {
     const pin = pinnedRouteRefusal(this.url, this.env);
     if (pin) throw new Error(`local_judge_route_not_pinned:${pin}`);
     const { body: listing, headers } = await this.#request('/models', { method: 'GET' });
-    const reason = refuseBackendListing(listing, headers, this.model, this.env);
+    const reason = this.transport === 'systemone' ? refuseSystemOneListing(listing, headers, this.model) : refuseBackendListing(listing, headers, this.model, this.env);
     if (reason) throw new Error(`local_judge_supplemental_refused:${reason}`);
   }
 
@@ -260,6 +313,7 @@ export class LocalVisualJudge {
     await this.assertLocalModel();
     const probe_ms = this.now() - probeStarted;   // route reachability + supplemental listing checks
     const started = this.now();
+    if (this.transport === 'systemone') return this.#reviewSystemOne({ images, questions, checks, probe_ms, started });
     const { body, headers } = await this.#request('/chat/completions', { method: 'POST', body: JSON.stringify(buildJudgeRequest({ model: this.model, images, questions, target, context })) });
     const served_backend = this.#servedBy(headers, body);
     const plan = localCheckPlan({ questions, checks });
@@ -275,6 +329,23 @@ export class LocalVisualJudge {
       ? { ...base, status: 'review', reason: 'local_answers_invalid', answers, invalid, observations: [] }
       : { ...base, status: 'reviewed', answers, invalid: [], observations: [] };
   }
+
+  async #reviewSystemOne({ images, questions, checks, probe_ms, started }) {
+    if (Object.values(questions).some(q => q.type === 'box')) throw new Error('local_judge_box_unsupported_by_systemone');
+    const { body, headers } = await this.#request('/systemone', { method: 'POST', body: JSON.stringify(buildSystemOneRequest({ model: this.model, images, questions })) });
+    const served_backend = this.#servedBy(headers, body);
+    const plan = localCheckPlan({ questions, checks });
+    const base = { provider: 'local', transport: 'systemone', model: `local:${this.model}`, served_backend, calibrated: false, advisory: true, ...plan, latency_ms: this.now() - started, probe_ms, model_request_ms: this.now() - started, usage: body?.usage || null };
+    if (!plain(body?.answers)) return { ...base, status: 'review', reason: 'local_judge_unparseable', answers: {}, invalid: Object.keys(questions).map(id => ({ id, reason: 'unparseable' })), observations: [] };
+    const answers = {}, invalid = [];
+    for (const [id, q] of Object.entries(questions)) {
+      const result = validateAnswer(q, systemOneRaw(q, body.answers[id]));
+      if (result.answer) answers[id] = result.answer; else invalid.push({ id, reason: result.invalid });
+    }
+    return invalid.length
+      ? { ...base, status: 'review', reason: 'local_answers_invalid', answers, invalid, observations: [] }
+      : { ...base, status: 'reviewed', answers, invalid: [], observations: [] };
+  }
 }
 
 // Judge for one call, from client config only. deps.env exists for tests.
@@ -283,5 +354,5 @@ export function playtestJudge(hosted, deps = {}) {
   if (kind === 'hosted') return { kind, ready: async () => {}, review: payload => hosted.call('visual_review', payload) };
   // A fresh judge per call: config (pin, URL) is read each run, and no probe result is shared.
   const local = deps.localJudge || new LocalVisualJudge({ env: deps.env || process.env });
-  return { kind, ready: () => local.assertLocalModel(), review: payload => local.review(payload) };
+  return { kind, transport: local.transport || judgeTransport(deps.env || process.env), ready: () => local.assertLocalModel(), review: payload => local.review(payload) };
 }

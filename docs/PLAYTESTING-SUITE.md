@@ -336,10 +336,11 @@ Local mode stays advisory by default: `control` is refused while
 `UEFN_PLAYTEST_JUDGE=local`. For an operator-run character-control
 benchmark only, setting `UEFN_PLAYTEST_LOCAL_CONTROL_BENCHMARK=1` in the
 client environment lets validated local answers drive a `control`
-scenario. The benchmark is a local-operator path only. Before any route probe,
+scenario. Before any route probe,
 capture or run record, it requires:
 
-- a local stdio caller (LAN/HTTP callers are refused);
+- any caller: local stdio, or an authenticated LAN/HTTP caller (owner
+  ruling);
 - no editor-relay binding;
 - `source:"fortnite"`.
 
@@ -355,9 +356,10 @@ All of these still apply:
   rule when an input frame-age limit is set (`UEFN_PLAYTEST_INPUT_MAX_AGE_MS`;
   off by default), bounded actions, input release, stop and deadline
   checks, and one control runner at a time;
-- a finite movement list: scenario actions are limited to `hold`/`key` on
-  `w a s d space`, `wait`, and `stop`. Any other action is refused before
-  run creation. A `stop` choice ends the run as STOPPED/`benchmark_stop`
+- no separate benchmark action list (owner ruling): every action type and
+  key that the normal control runner allows is accepted. The only
+  exception is the `systemone` transport, which refuses box questions and
+  point actions. A `stop` choice ends the run as STOPPED/`benchmark_stop`
   before any input. `stop` is benchmark-only: a hosted or advisory scenario
   containing it is refused before run creation;
 - PASS still needs its deterministic witness. Media stays local;
@@ -373,10 +375,132 @@ All of these still apply:
   - `input_ms`: bridge dispatch.
 
 An unavailable or mismatched route, an invalid choice, a judge timeout or a
-changed frame stops before input. Transport is the existing pinned
-OpenAI-compatible route (e.g. qwen3.8-27b on a direct vLLM engine). A
-TypeSafe-format `/v1/systemone` decision-model transport (decider-4b) is a
-separate later proposal.
+changed frame stops before input.
+
+#### Local judge transports (`UEFN_PLAYTEST_LOCAL_JUDGE_TRANSPORT`)
+
+- `openai` (default): `POST {url}/chat/completions` on a pinned direct
+  engine (e.g. qwen3.8-27b on vLLM). The supplemental `GET {url}/models`
+  check expects the OpenAI listing `{data:[{id, owned_by}]}`.
+- `systemone`: `POST {url}/systemone` in TypeSafe System One format (e.g.
+  Mapika decider-4b v3, FP8). The body is
+  `{model, state:{frame:<ref>}, questions, assets:{<ref>:{type:"image",format:"png",data_base64}}, independent:false}`
+  (joint mode). Only `noul`, `choice` and `score` are sent. The server has
+  no `box` support (it answers 422), so a benchmark scenario that needs a
+  box question or a point action is refused before run creation, with no
+  stripping; a direct `review` with a box question is refused too. Answers
+  are mapped into the existing shapes (`noul` to `p_yes`; `choice` and
+  `score` probabilities, with score keys `"0".."n-1"`) and pass the same
+  strict validation. The supplemental listing check accepts the decider's
+  `GET {url}/models` shape, `{models:[{name, description, release_date}]}`,
+  and requires the configured model name in it. Routers are still refused:
+  `x-sb-*` headers, `routes_offbox`/`offbox_tiers` fields, or
+  `provider-chain`/`alias` owners. Every response must name the configured
+  model id (provenance).
+
+The same operator pin applies to both: the judge URL must exactly match
+`UEFN_PLAYTEST_LOCAL_JUDGE_PINNED_URL`. Advisory and hosted runs are
+unchanged.
+
+#### No extra benchmark gates (owner ruling)
+
+The benchmark follows the existing crew setup and adds no gates beyond the
+existing window-identity checks: HWND/PID/process start, geometry and the
+foreground root, so a press never lands in the wrong window. There is no
+second-frame agreement check, no start-of-run timing check, no engine-load
+check and no per-judgment latency limit. A slow local judgment still
+proceeds to a press when the frame identity matches (and, if one is set,
+within the optional frame-age limit below).
+
+#### Input frame-age limit (`UEFN_PLAYTEST_INPUT_MAX_AGE_MS`)
+
+Optional and **off by default** (owner ruling; #261). Unset, a capable bridge
+gets no age check: the judged frame's scoped shot is pressed with no recapture
+and no `max_age_ms`. `UEFN_PLAYTEST_INPUT_MAX_AGE_MS` (positive integer ms) opts
+in; an invalid value is refused before capture or run creation. It applies to
+every control run, hosted or benchmark. Window identity, geometry and the
+foreground root are checked on every press either way.
+
+**Bridge negotiation** (from the bridge `ping`):
+
+- `capabilities.input_max_age_optional: true` (bridges from #261 on): the
+  configured value is used as is; unset means no age check. The bridge also
+  advertises `input_max_age_ms` as the type bound (2^31-1) of an explicit value.
+- Older bridges keep their guard. Unset means 3000. The press age is
+  `min(configured or 3000, capabilities.input_max_age_ms or 3000)`. That
+  covers the deployed Dec 1 bridge (1..3000, nothing advertised) and #260-era
+  bridges that advertise a 60000 cap.
+
+**Which frame is pressed** when a limit applies:
+- A judged frame younger than the press age is pressed directly.
+- A judged frame older than the press age but younger than the configured
+  limit gets ONE fresh capture of the same window right before the press.
+  That capture must have the same HWND/PID/process start and geometry; the
+  bridge also re-checks the exe and the foreground root. Pixel changes are
+  allowed here (owner ruling).
+- A judged frame older than the configured limit falls under the exact-frame
+  recapture rule, which refuses if pixels or identity changed.
+
+**Records.** `step_timings` and the input event's `frame_ages` record
+`judged_frame_age_ms`, `press_frame_age_ms`, `bridge_max_age_ms` (`null` when
+off), and `press_refresh` when a fresh capture was taken.
+
+#### Window pin (`window` argument)
+
+The optional playtest argument `window: {hwnd, pid, process_started}` names
+the instance from the operator's yield. It is control mode only and is
+refused on the editor relay.
+
+- The first control capture, taken before run creation, must match it
+  exactly; otherwise the run is refused with `window_pin_mismatch` and no
+  run is created.
+- Every later capture, including press refreshes, must keep matching it.
+  A mismatch stops the run before input.
+- A malformed pin is refused with `invalid_window_pin`.
+
+### Hosted-to-local judge fallback (owner-approved)
+
+The hosted judge stays the default for control runs. Setting
+`UEFN_PLAYTEST_JUDGE_FALLBACK=local` arms a single fallback to the
+configured local judge. That judge uses the existing local env:
+`UEFN_PLAYTEST_LOCAL_JUDGE_URL`, `_PINNED_URL`, `_TRANSPORT` and `_MODEL`
+(for example decider-4b over `systemone`). With the variable unset,
+behaviour is unchanged.
+
+- **Trigger.** Two CONSECUTIVE hosted judgments each take longer than
+  `UEFN_PLAYTEST_JUDGE_FALLBACK_SLOW_MS` (an integer, 500-60000, default
+  3000). A fast judgment resets the count. The run then switches to the
+  local judge for the rest of that run.
+- **The triggering judgment counts.** Its answer is used if the frame-age
+  and identity checks pass. The switch is attempted between steps, never
+  between judging and the press, and local judging starts at the next step.
+- **Same checks as local mode.** At switch time the runner checks typed
+  questions in every state and the transport limits (no box under
+  `systemone`). It then applies the operator pin and a fresh route probe.
+- **Refusal keeps hosted.** If the local judge is unreachable or refused,
+  that is recorded and the run continues on hosted; the switch is
+  attempted once per run.
+- **Scope.** Local control in this mode does not need
+  `UEFN_PLAYTEST_LOCAL_CONTROL_BENCHMARK`, but it does need the pin and the
+  #253 scope: no editor relay and the Fortnite source. LAN (authenticated)
+  callers are allowed (owner ruling). Outside that scope the fallback is recorded as disabled
+  (`metadata.judge_fallback = {enabled:false, reason}`) and the run stays
+  hosted.
+- **No other gates.** The existing window-identity checks still apply to every
+  press, and the optional frame-age rule (`UEFN_PLAYTEST_INPUT_MAX_AGE_MS`)
+  when it is set.
+- **Records:**
+  - `metadata.judge_fallback = {enabled:true, to:"local", slow_ms}` at
+    run creation;
+  - every step records which judge decided it, in `step_timings[]` as
+    `{judge:"hosted"|"local", model, model_decision_ms}`;
+  - each switch attempt is recorded as `judge_switch:{from:"hosted",
+    to:"local", model, url, reason:"slow_x2", latencies_ms:[a,b], at_step,
+    status:"switched"|"refused", error?}`, in `step_timings[]`, as a
+    `judge_switch` event, in `playtest_status.judge_switches`, and in
+    `judge_switches` on the finishing update. Run metadata is fixed when
+    the run is created, so the switches are reported in these places
+    rather than in metadata.
 
 ## Check packs, references and sampled frames
 
