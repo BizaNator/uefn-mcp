@@ -1,0 +1,49 @@
+name: Installed Desktop smoke
+
+on:
+  workflow_dispatch:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+    paths:
+      - '.github/workflows/desktop-installed-smoke.yml'
+      - 'test/windows-desktop-installed-smoke/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-installed-smoke-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.pull_request.head.repo.full_name == github.repository &&
+      startsWith(github.event.pull_request.title, '[installed desktop smoke]'))
+    runs-on: windows-latest
+    timeout-minutes: 28
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri
+      - run: node desktop/scripts/stage-client.mjs
+      - run: npm ci
+        working-directory: desktop
+      - run: npx tauri build
+        working-directory: desktop
+      - name: Launch installed Settings and open offline Chat
+        shell: pwsh
+        timeout-minutes: 4
+        run: |
+          $installers = @(Get-ChildItem -File desktop/src-tauri/target/release/bundle/nsis/*-setup.exe)
+          if ($installers.Length -ne 1) { throw 'Expected exactly one unsigned Windows installer.' }
+          ./test/windows-desktop-installed-smoke/install-and-check.ps1 -Installer $installers[0].FullName
