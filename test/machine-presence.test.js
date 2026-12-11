@@ -315,7 +315,10 @@ test('machine check-in identifies and reports a command with the same authentica
       return Response.json({ jsonrpc: '2.0', id: message.id, result: value });
     },
   });
-  assert.deepEqual(await client.checkInMachine({ machine_id: 'fixture' }), { checkin: { studios: [] } });
+  const registered = await client.registerEditorRelay({ machine_id: 'fixture' });
+  const idle = await client.checkInMachine({ machine_id: 'fixture' });
+  assert.deepEqual(idle.checkin, { studios: [] });
+  assert.equal(await idle.matchesRegistration(registered.matchesRegistration), true);
   assert.ok(!requests.some(([url]) => url.endsWith('/whoami')));
   command = true;
   const checked = await client.checkInMachine({ machine_id: 'fixture' });

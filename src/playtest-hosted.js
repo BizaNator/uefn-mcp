@@ -166,6 +166,20 @@ export class PlaytestHostedClient {
     await this.connect();
     return unwrapHostedResult(await this.#post({ jsonrpc: '2.0', id: this.id++, method: 'tools/call', params: { name, arguments: args } }), resultOptions);
   }
+  /** Bind private automatic uploads to the credential that registered this exact relay. */
+  async registerEditorRelay(args) {
+    await this.connect();
+    await this.#authorize();
+    const credential = { token: this.#token, session: this.session, url: String(this.url) };
+    const registered = unwrapHostedResult(await this.#post({
+      jsonrpc: '2.0', id: this.id++, method: 'tools/call', params: { name: 'editor_relay_register', arguments: args },
+    }, { credential }));
+    return { registered, matchesRegistration: async (url, token, identify) => {
+      if (url !== credential.url) return false;
+      if (token === credential.token) return true;
+      return Boolean(registered.actor_uid && registered.actor_uid === await identify());
+    } };
+  }
   /** Use the exact check-in credential to identify and report any delivered command. */
   async checkInMachine(args, { replayPending = false } = {}) {
     await this.connect();
@@ -175,17 +189,27 @@ export class PlaytestHostedClient {
       jsonrpc: '2.0', id: this.id++, method: 'tools/call', params: { name, arguments: fields },
     }, { credential }).then(unwrapHostedResult);
     const checkin = await request('studio_machine_checkin_all', args);
+    let account;
+    const identify = async () => {
+      account ??= fetchWhoami(whoamiUrlFor(credential.url), credential.token, this.fetch, this.timeoutMs);
+      return (await account).uid;
+    };
+    const stillContext = this.#caller ? {} : {
+      matchesRegistration: matches => matches(credential.url, credential.token, identify),
+      identifyStillProject: fields => request('project_identify', fields),
+      sendStill: fields => request('studio_machine_still_upload', fields),
+    };
     const ownerEndpoint = !this.#caller && checkin?.studios?.some(studio => typeof studio.operator_seat_managed === 'boolean')
       ? credential.url : undefined;
     if (!replayPending && !checkin?.studios?.some(studio => studio?.ok && studio.command?.command_id)) {
-      return { checkin, ...(ownerEndpoint ? { ownerEndpoint } : {}) };
+      return { checkin, ...stillContext, ...(ownerEndpoint ? { ownerEndpoint } : {}) };
     }
     try {
-      const { uid } = await fetchWhoami(whoamiUrlFor(credential.url), credential.token, this.fetch, this.timeoutMs);
-      return { checkin, accountUid: uid, endpoint: credential.url, ...(ownerEndpoint ? { ownerEndpoint } : {}), report: fields => request('studio_machine_command_report', fields) };
+      const uid = await identify();
+      return { checkin, ...stillContext, accountUid: uid, endpoint: credential.url, ...(ownerEndpoint ? { ownerEndpoint } : {}), report: fields => request('studio_machine_command_report', fields) };
     } catch {
       // Presence remains usable if the credential cannot authorize command execution.
-      return { checkin, ...(ownerEndpoint ? { ownerEndpoint } : {}) };
+      return { checkin, ...stillContext, ...(ownerEndpoint ? { ownerEndpoint } : {}) };
     }
   }
   async openEditorRelayNotifications({ org_id, project_id, machine_id, session_nonce }) {

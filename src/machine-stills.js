@@ -1,90 +1,75 @@
 // Copyright (c) 2026 Biloxi Studios Inc. Licensed under the MIT License.
-//
-// Timed pictures for the Studio Machines page. While UEFN is open, the presence loop takes one
-// picture of the UEFN editor window (never the whole screen) every stills_interval_min minutes,
-// as each Studio's check-in answer gives it, and uploads it with studio_machine_still_upload.
-// The Portal shows the newest one as the PC's screen on its Machines card.
-//
-// The picture comes from the Computer-Use bridge (:8766, uefn_cu_bridge.py), which
-// init_unreal.py starts with the editor. When the bridge is not running there is no picture;
-// the reason is kept and tried again in five minutes. Nothing is captured while UEFN is closed.
-// Opt out on this PC: UEFN_MACHINE_STILLS=0. A Studio owner turns pictures off for the whole
-// Studio with an interval of 0 (Machines page, Timed pictures).
-import { createHash } from 'node:crypto';
+
+import { randomUUID } from 'node:crypto';
 
 export const STILL_MAX_BYTES = 1024 * 1024;
 export const STILL_RETRY_MS = 5 * 60_000;
-// A tick runs about once a minute: take the picture when its minute has nearly come.
-const SLACK_MS = 30_000;
 
-/** The Studios that want a picture from this PC now, from one check-in answer. */
-export function stillsDue(checkin, last = {}, now = Date.now()) {
-  const due = [];
-  for (const s of Array.isArray(checkin?.studios) ? checkin.studios : []) {
-    if (!s?.ok || typeof s.org_id !== 'string' || s.stills_enabled === false) continue;
-    const every = Number(s.stills_interval_min);
-    if (!Number.isFinite(every) || every <= 0) continue;
-    // The Studio chose which apps a picture may show. This loop only takes the UEFN editor.
-    if (Array.isArray(s.stills_apps) && s.stills_apps.length && !s.stills_apps.includes('uefn')) continue;
-    const at = last[s.org_id] || 0;
-    if (now - at >= every * 60_000 - SLACK_MS) due.push(s.org_id);
-  }
-  return due;
-}
-
-/** One editor picture as JPEG within the server's 1 MiB limit, or throws with a short code. */
-export async function captureEditorStill(captureWindow) {
+/** Capture only the main UEFN window belonging to the proven local editor process. */
+export async function captureEditorStill(captureWindow, timedEditor) {
   for (const [maxEdge, quality] of [[1280, 72], [960, 55], [720, 45]]) {
-    const shot = await captureWindow({ target: 'uefn', maxEdge, format: 'jpeg', quality, timeoutMs: 15_000 });
-    if (shot.image.length <= STILL_MAX_BYTES) return { image: shot.image, captured_at: shot.out?.captured_at || new Date().toISOString() };
+    const shot = await captureWindow({ target: 'uefn', timedEditor, maxEdge, format: 'jpeg', quality,
+      captureTimeout: 8, timeoutMs: 10_000 });
+    if (shot.image.length <= STILL_MAX_BYTES) return { image: shot.image, captured_at: shot.out.captured_at };
   }
   throw new Error('still_too_large');
 }
 
-/**
- * Make the uploader the presence loop calls after each check-in.
- * deps: hosted (call), capture (() => {image, captured_at}), now, env, log.
- */
-export function createStillUploader({ hosted, capture, now = () => Date.now(), env = process.env } = {}) {
-  const last = {};
-  let failedAt = 0;
-  let lastError = '';
-  return async function uploadStill({ checkin, running, machine_id }) {
-    if (env.UEFN_MACHINE_STILLS === '0') return { state: 'disabled' };
-    if (!running) return { state: 'uefn_closed' };
-    if (!checkin || checkin.error) return { state: 'no_checkin' };
+export function createStillUploader({ capture, now = () => Date.now(), env = process.env } = {}) {
+  const attempted = new Map();
+  let busy = false;
+  let failedAt = -Infinity;
+  const enabled = () => env.UEFN_MACHINE_STILLS !== '0' && env.UEFN_MACHINE_PRESENCE !== '0'
+    && env.UEFN_HOSTED_EDITOR_RELAY !== '0';
+  return async function uploadStill({ checkin, relay, machine_id, matchesRegistration, identifyStillProject, sendStill, current = () => true }) {
+    if (!enabled()) return { state: 'disabled' };
+    if (busy) return { state: 'busy' };
+    if (relay?.state !== 'running' || relay.stop_requested || relay.engine !== 'uefn'
+      || !relay.org_id || !relay.project_id || relay.machine_id !== machine_id
+      || typeof matchesRegistration !== 'function' || typeof identifyStillProject !== 'function' || typeof sendStill !== 'function') return { state: 'not_routed' };
+    if (checkin?.error || !Array.isArray(checkin?.studios) || checkin.studios.some(s => s?.command)) return { state: 'not_due' };
+    const matching = checkin.studios.filter(s => s?.org_id === relay.org_id);
+    if (matching.length !== 1) return { state: 'not_due' };
+    const [studio] = matching;
+    const interval = studio.stills_interval_min;
+    if (studio.ok !== true || studio.stills_enabled !== true || !Number.isSafeInteger(interval) || interval <= 0
+      || !Array.isArray(studio.stills_apps) || !studio.stills_apps.includes('uefn')) return { state: 'not_due' };
+
     const t = now();
-    const due = stillsDue(checkin, last, t);
-    if (!due.length) return { state: 'not_due' };
-    if (failedAt && t - failedAt < STILL_RETRY_MS) return { state: 'waiting_retry', error: lastError };
-    let shot;
+    if (t - (attempted.get(relay.org_id) ?? -Infinity) < interval * 60_000) return { state: 'not_due' };
+    if (t - failedAt < STILL_RETRY_MS) return { state: 'waiting_retry' };
+
+    const routing = { org_id: relay.org_id, project_id: relay.project_id, machine_id };
+    busy = true;
     try {
-      shot = await capture();
-    } catch (error) {
-      failedAt = t;
-      lastError = String(error?.message || error).replace(/[^\w .:-]/g, '').slice(0, 80) || 'capture_failed';
-      return { state: 'capture_failed', error: lastError };
-    }
-    failedAt = 0;
-    lastError = '';
-    const data_base64 = Buffer.from(shot.image).toString('base64');
-    const request_id = `still:${createHash('sha256').update(shot.image).digest('hex').slice(0, 32)}`;
-    const sent = [];
-    const failed = [];
-    for (const org_id of due) {
+      let shot;
       try {
-        const out = await hosted.call('studio_machine_still_upload', {
-          org_id, machine_id, content_type: 'image/jpeg', data_base64, captured_at: shot.captured_at, app: 'uefn', request_id,
-        });
-        if (out?.error || out?.code) throw new Error(String(out.code || out.error).slice(0, 80));
-        last[org_id] = t;
-        sent.push(org_id);
-      } catch (error) {
-        // A Studio that refused (no storage, too large) is tried again at its next interval, not every minute.
-        last[org_id] = t;
-        failed.push(String(error?.message || error).replace(/[^\w .:-]/g, '').slice(0, 80));
+        shot = await capture(routing, matchesRegistration, identifyStillProject, () => current() && enabled());
+      } catch {
+        failedAt = now();
+        return { state: 'capture_failed' };
       }
+      if (!shot) {
+        failedAt = now();
+        return { state: 'not_routed' };
+      }
+      if (!shot.current() || !current() || !enabled()) return { state: 'not_routed' };
+      attempted.set(routing.org_id, now());
+      try {
+        const out = await sendStill({
+          org_id: routing.org_id, machine_id, content_type: 'image/jpeg', app: 'uefn',
+          captured_at: shot.captured_at, data_base64: shot.image.toString('base64'),
+          request_id: `still:${randomUUID().replaceAll('-', '')}`,
+        });
+        if (out?.error || out?.code) return { state: 'upload_failed' };
+        return { state: 'uploaded' };
+      } catch {
+        // A lost acknowledgement may have committed. Wait for the next interval
+        // before taking a new picture, just as for a definitive refusal.
+        return { state: 'upload_failed' };
+      }
+    } finally {
+      busy = false;
     }
-    return { state: sent.length ? 'uploaded' : 'upload_failed', studios: sent.length, bytes: shot.image.length, ...(failed.length ? { error: failed[0] } : {}) };
   };
 }

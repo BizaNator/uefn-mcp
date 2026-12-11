@@ -6,7 +6,7 @@ import { editorRelayTransport } from '../src/editor-relay-hints.js';
 import { PlaytestHostedClient } from '../src/playtest-hosted.js';
 import { schemaSha256 } from '../src/epic-native-tools.js';
 import { readEditorRuntime } from '../src/editor-execution-guard.js';
-import { startEditorRelay, stopEditorRelay, editorRelayStatus, relayCatalog, superviseEditorRelay } from '../src/editor-hosted-relay.js';
+import { startEditorRelay, stopEditorRelay, editorRelayStatus, relayCatalog, superviseEditorRelay, withTimedEditor } from '../src/editor-hosted-relay.js';
 const discovery = { ok: true, endpoint: 'http://127.0.0.1:8010/mcp', identity: { instance: { processId: 42, projectName: 'City' }, serverInfo: { name: 'Epic' } }, catalog: { toolsets: [{ name: 'Test.Tools', described: true, tools: [{ name: 'Test.Tools.Act', inputSchema: { type: 'object', properties: {} } }] }] } };
 const schema = discovery.catalog.toolsets[0].tools[0].inputSchema;
 const makeClient = (act, connect) => ({ url: discovery.endpoint, instance: discovery.identity.instance, serverInfo: discovery.identity.serverInfo, connect: connect || (async () => {}), request: async (method, args) => { if (method === 'tools/list') return { tools: [{ name: 'describe_toolset' }, { name: 'call_tool' }] }; if (args.name === 'describe_toolset') return { structuredContent: { tools: discovery.catalog.toolsets[0].tools } }; return act(); } });
@@ -60,6 +60,51 @@ test('only eligible loopback Windows UEFN probes derive a process-specific ID', 
   assert.deepEqual(calls, [{ pid: '42', port: '8010' }, { pid: '43', port: '8010' }]);
   assert.equal(await readEditorRuntime(client, 'uefn', runtimeProbe({ unavailable: true })), null);
   assert.equal(await readEditorRuntime(client, 'uefn', runtimeProbe({ hostKey: 'bad' })), null);
+});
+
+test('timed capture requires the enrolled canonical Studio, current project and unchanged editor process', async () => {
+  const client = { ...makeClient(async () => {}), instance: { ...discovery.identity.instance, projectFile: '/fixture/City.uefnproject' } };
+  const runtimeDiscovery = { ...discovery, identity: { ...discovery.identity, instance: client.instance } };
+  let ticks = startTicks;
+  let captures = 0;
+  let identifies = 0;
+  const matcher = () => true;
+  const scoped = { org_id: project.org_id, project_id: project.project.canonical_id, machine_id: 'fixture-PC' };
+  const hosted = {
+    call: async name => {
+      if (name === 'project_identify') return project;
+      await new Promise(resolve => setTimeout(resolve, 5));
+      return { command: null };
+    },
+    registerEditorRelay: async () => ({ registered: { catalog_sha256: 'fixture' }, matchesRegistration: matcher }),
+  };
+  const identify = async () => { identifies++; return project; };
+  const capture = async selector => {
+    captures++;
+    assert.deepEqual(selector, { pid: 42, process_started: String(BigInt(startTicks) - 504911232000000000n) });
+    return { image: Buffer.from('fixture') };
+  };
+  await startEditorRelay(scoped, { hosted, client, discover: async () => runtimeDiscovery,
+    runtimeProbe: runtimeProbe({ ticks: () => ticks }), withRuntimeLock: async (_id, operate) => operate() });
+  try {
+    assert.equal(await withTimedEditor({ ...scoped, org_id: 'another-studio' }, matcher, identify, capture), null);
+    assert.equal(await withTimedEditor(scoped, () => false, identify, capture), null);
+    assert.equal(await withTimedEditor(scoped, matcher, async () => ({ ...project, found: false }), capture)
+      .catch(error => error.message), 'live_editor_project_resolution_failed');
+    assert.equal(captures, 0);
+    assert.equal(identifies, 0);
+    assert.equal((await withTimedEditor(scoped, matcher, identify, capture)).current(), true);
+    await assert.rejects(withTimedEditor(scoped, matcher, identify, async selector => {
+      const frame = await capture(selector);
+      ticks = '639326664000010000';
+      return frame;
+    }), /native_editor_identity_changed/);
+    assert.equal(captures, 2);
+  } finally {
+    stopEditorRelay();
+    await done();
+  }
+  assert.equal(await withTimedEditor(scoped, matcher, identify, capture), null);
 });
 
 test('registration derives one private runtime for two aliases and changes it after process restart', async () => {
