@@ -27,6 +27,7 @@ export const DEFAULT_PS1_FILES = [
   'client/relaunch_editor.ps1',
   'client/editor-lifecycle.ps1',
   'client/desktop-presence-peer.ps1',
+  'client/machine-health-volumes.ps1',
   'skills/uefn-epic-update-troubleshooting/scripts/Get-EpicUpdateState.ps1',
   'skills/uefn-epic-update-troubleshooting/scripts/Get-FortniteStudioComponents.ps1',
   'skills/uefn-editor-dialogs/scripts/editor_dialogs.ps1',
