@@ -187,6 +187,7 @@ export function createMachinePrivacy({ dir, env=process.env, platform=process.pl
       if (now()-startupReadAt>=5*60_000) {
         observedStartup=await autostart();
         startupReadAt=now();
+
       }
       if (!matches(scope) || conflict) return undefined;
       if (!account || !local) {
