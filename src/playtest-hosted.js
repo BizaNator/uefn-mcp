@@ -182,6 +182,7 @@ export class PlaytestHostedClient {
   }
   /** Use the exact check-in credential to identify and report any delivered command. */
   #noticeCompatibility;
+  #privacyCompatibility;
   async checkInMachine(args, { replayPending = false, notifications } = {}) {
     await this.connect();
     await this.#authorize();
@@ -202,15 +203,35 @@ export class PlaytestHostedClient {
     if (this.#noticeCompatibility?.endpoint === credential.url &&
         this.#noticeCompatibility.retryAt > Date.now()) acks = undefined;
     let checkin;
+    // A Studio server older than the privacy switches may refuse the field: send the check-in without it then.
+    if (this.#privacyCompatibility?.endpoint === credential.url && this.#privacyCompatibility.retryAt > Date.now() && 'privacy' in args) {
+      const { privacy: _privacy, ...rest } = args;
+      args = rest;
+    }
+    const strictRefusal = (error, field) => {
+      const message = String(error?.hosted?.message || error?.message || '');
+      return new RegExp(`\\b${field}\\b`).test(message) && /unrecognized|unknown|unexpected|not allowed|additional propert/i.test(message);
+    };
+    const send = async fields => {
+      try {
+        return await request('studio_machine_checkin_all', fields);
+      } catch (error) {
+        if (!('privacy' in fields) || !strictRefusal(error, 'privacy')) throw error;
+        this.#privacyCompatibility = { endpoint: credential.url, retryAt: Date.now() + 5 * 60_000 };
+        const { privacy: _privacy, ...rest } = fields;
+        args = rest;
+        return request('studio_machine_checkin_all', rest);
+      }
+    };
     try {
-      checkin = await request('studio_machine_checkin_all', acks === undefined ? args : { ...args, notice_acks: acks });
+      checkin = await send(acks === undefined ? args : { ...args, notice_acks: acks });
     } catch (error) {
       // A strict legacy argument validator must explicitly identify the field.
       const message = String(error?.hosted?.message || error?.message || '');
       if (acks === undefined || !/\bnotice_acks\b/.test(message) ||
           !/unrecognized|unknown|unexpected|not allowed|additional propert/i.test(message)) throw error;
       this.#noticeCompatibility = { endpoint: credential.url, retryAt: Date.now() + 5 * 60_000 };
-      checkin = await request('studio_machine_checkin_all', args);
+      checkin = await send(args);
       acks = undefined;
     }
     if (acks !== undefined) {

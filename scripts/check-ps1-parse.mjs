@@ -30,6 +30,7 @@ export const DEFAULT_PS1_FILES = [
   'skills/uefn-epic-update-troubleshooting/scripts/Get-FortniteStudioComponents.ps1',
   'skills/uefn-editor-dialogs/scripts/editor_dialogs.ps1',
   'client/play-to-device.ps1',
+  'scripts/tray.ps1',
 ];
 
 // UTF-8 sequences that Windows-1252 misreads as quote-like bytes (0x92/0x94).
