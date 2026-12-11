@@ -925,3 +925,14 @@ place.
 
 Machine presence and the editor relay control this background sync. Setting
 `UEFN_MACHINE_PRESENCE=0` or `UEFN_HOSTED_EDITOR_RELAY=0` stops it.
+
+### Reported apps on Machines
+
+Signed Windows presence can report a short list of detected apps and tools on
+the Machines page. Other Studio members see that report only while the PC is
+shared. The PC owner can choose **Keep to my account** under the PC’s settings.
+The inventory is based on local file evidence. It carries no paths, app versions,
+usernames, sign-in state, or proof that an app is ready to use. The detector
+runs at most once an hour and never starts an app. To stop reporting and clear
+the previous list, set `UEFN_MACHINE_CAPABILITIES=0` in the environment of the
+presence runner and restart that runner when it is idle.

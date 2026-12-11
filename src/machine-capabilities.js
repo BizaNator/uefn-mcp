@@ -2,10 +2,10 @@
 
 // What this PC can do, for the Studio's Machines page and for agents choosing a PC
 // (studio_status_list machines[].capabilities). Only fixed words leave the PC: never a path,
-// version string or user name. Detection is file existence and PATH lookups, no process launch.
+// version string or user name. Detection uses bounded local file probes and never launches a process.
 // Mirror of vi-do-uefnmcp-studio MACHINE_CAPABILITIES.
 
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { closeSync, existsSync, openSync, opendirSync, readSync } from 'node:fs';
 import { win32 } from 'node:path';
 
 export const MACHINE_CAPABILITIES = Object.freeze([
@@ -14,20 +14,56 @@ export const MACHINE_CAPABILITIES = Object.freeze([
 ]);
 
 const unique = list => [...new Set(list.filter(Boolean))];
+const MAX_ENTRIES = 128;
+const MAX_MANIFEST_BYTES = 256 * 1024;
+// Ignore relative and UNC paths from the launcher manifest, PATH and local environment.
+const localPath = path => typeof path === 'string' && /^[A-Za-z]:[\\/]/.test(path) &&
+  path.length <= 512 && !/[\x00-\x1f]/.test(path);
+
+function listLocal(dir) {
+  const handle = opendirSync(dir);
+  const names = [];
+  try {
+    while (names.length < MAX_ENTRIES) {
+      const row = handle.readSync();
+      if (!row) break;
+      names.push(row.name);
+    }
+    return names;
+  } finally {
+    handle.closeSync();
+  }
+}
+
+function readManifest(path) {
+  const handle = openSync(path, 'r');
+  try {
+    const buffer = Buffer.alloc(MAX_MANIFEST_BYTES + 1);
+    const size = readSync(handle, buffer, 0, buffer.length, null);
+    if (size > MAX_MANIFEST_BYTES) return '';
+    return buffer.toString('utf8', 0, size);
+  } finally {
+    closeSync(handle);
+  }
+}
 
 /** Fortnite install folders: the Epic launcher's list first, then the default folder. */
 function fortniteRoots(env, fsx) {
   const roots = [];
   try {
     const data = JSON.parse(fsx.read(win32.join(env.ProgramData || 'C:\\ProgramData', 'Epic', 'UnrealEngineLauncher', 'LauncherInstalled.dat')));
-    for (const row of data.InstallationList || []) if (String(row.AppName) === 'Fortnite' && row.InstallLocation) roots.push(row.InstallLocation);
+    if (Array.isArray(data.InstallationList)) {
+      for (const row of data.InstallationList.slice(0, MAX_ENTRIES)) {
+        if (row?.AppName === 'Fortnite' && localPath(row.InstallLocation)) roots.push(row.InstallLocation);
+      }
+    }
   } catch { /* no launcher list */ }
   for (const base of unique([env.ProgramFiles, env.ProgramW6432, 'C:\\Program Files'])) roots.push(win32.join(base, 'Epic Games', 'Fortnite'));
-  return unique(roots);
+  return unique(roots).filter(localPath).slice(0, 16);
 }
 
 function onPath(env, fsx, names) {
-  for (const dir of String(env.PATH || env.Path || '').split(';').filter(Boolean)) {
+  for (const dir of String(env.PATH || env.Path || '').slice(0, 16_384).split(';', 48).filter(localPath)) {
     for (const name of names) if (fsx.exists(win32.join(dir, name))) return true;
   }
   return false;
@@ -36,16 +72,16 @@ function onPath(env, fsx, names) {
 function anyUnder(fsx, dir, pattern, file) {
   let names = [];
   try { names = fsx.list(dir); } catch { return false; }
-  return names.some(name => pattern.test(name) && fsx.exists(win32.join(dir, name, file)));
+  return names.slice(0, MAX_ENTRIES).some(name => !/[\\/]/.test(name) && pattern.test(name) && fsx.exists(win32.join(dir, name, file)));
 }
 
 /** Detect this PC's capabilities. Windows only; elsewhere an empty list. */
 export function detectMachineCapabilities({ env = process.env, platform = process.platform, fsx = {} } = {}) {
   if (platform !== 'win32') return [];
   const io = {
-    exists: fsx.exists || existsSync,
-    list: fsx.list || (dir => readdirSync(dir)),
-    read: fsx.read || (path => readFileSync(path, 'utf8')),
+    exists: path => localPath(path) && (fsx.exists || existsSync)(path),
+    list: path => localPath(path) ? (fsx.list || listLocal)(path) : [],
+    read: path => localPath(path) ? (fsx.read || readManifest)(path) : '',
   };
   const pf = unique([env.ProgramFiles, env.ProgramW6432, 'C:\\Program Files']);
   const pf86 = unique([env['ProgramFiles(x86)'], 'C:\\Program Files (x86)']);
@@ -68,12 +104,26 @@ export function detectMachineCapabilities({ env = process.env, platform = proces
   // existsSync is false for an app execution alias (a reparse point), so read the folder's names.
   let aliases = [];
   try { aliases = local ? io.list(win32.join(local, 'Microsoft', 'WindowsApps')) : []; } catch { /* no Store apps */ }
-  if (aliases.some(name => /^XboxPcApp(CE)?\.exe$/i.test(name))) found.add('xbox_app');
+  if (aliases.slice(0, MAX_ENTRIES).some(name => /^XboxPcApp(CE)?\.exe$/i.test(name))) found.add('xbox_app');
   if (inAny([...pf86, ...pf], 'Sony', 'PS Remote Play', 'RemotePlay.exe')) found.add('ps_remote_play');
   if (inAny(pf, 'chiaki-ng', 'chiaki.exe') || (local && io.exists(win32.join(local, 'Programs', 'chiaki-ng', 'chiaki.exe')))
     || onPath(env, io, ['chiaki.exe'])) found.add('chiaki');
-  // An installed OBS, or this client's private recorder (docs/RECORDER.md).
-  if (inAny(pf, 'obs-studio', 'bin', '64bit', 'obs64.exe') || (local && io.exists(win32.join(local, 'uefn-mcp', 'recorder')))) found.add('obs');
-  if (inAny(pf, 'Nefarius Software Solutions', 'ViGEm Bus Driver')) found.add('gamepad');
+  if (inAny(pf, 'obs-studio', 'bin', '64bit', 'obs64.exe')) found.add('obs');
+  if (io.exists(win32.join(env.SystemRoot || 'C:\\Windows', 'System32', 'drivers', 'ViGEmBus.sys'))) found.add('gamepad');
   return MACHINE_CAPABILITIES.filter(id => found.has(id));
+}
+
+
+/** Cache passive probes per resident process and withdraw without probing when disabled. */
+export function createMachineCapabilityReport({ env = process.env, now = Date.now, detect = detectMachineCapabilities } = {}) {
+  let cached;
+  let checkedAt = -Infinity;
+  return () => {
+    if (env.UEFN_MACHINE_CAPABILITIES === '0') return [];
+    if (now() - checkedAt >= 60 * 60 * 1000) {
+      checkedAt = now();
+      try { cached = detect({ env }); } catch { cached = undefined; }
+    }
+    return cached;
+  };
 }

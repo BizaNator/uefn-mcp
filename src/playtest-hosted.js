@@ -182,7 +182,7 @@ export class PlaytestHostedClient {
   }
   /** Use the exact check-in credential to identify and report any delivered command. */
   #checkinCompatibility;
-  async checkInMachine(args, { replayPending = false, notifications, privacy } = {}) {
+  async checkInMachine(args, { replayPending = false, notifications, privacy, capabilityReport } = {}) {
     await this.connect();
     await this.#authorize();
     const credential = { token: this.#token, session: this.session, url: String(this.url) };
@@ -190,7 +190,7 @@ export class PlaytestHostedClient {
       jsonrpc: '2.0', id: this.id++, method: 'tools/call', params: { name, arguments: fields },
     }, { credential }).then(unwrapHostedResult);
     const endpoint = new URL(credential.url);
-    const checkinScope = (notifications || privacy) && !this.#caller && endpoint.protocol === 'https:'
+    const checkinScope = (notifications || privacy || capabilityReport) && !this.#caller && endpoint.protocol === 'https:'
       && !endpoint.username && !endpoint.password && !endpoint.search && !endpoint.hash && /^\/mcp\/?$/.test(endpoint.pathname)
       ? { endpoint: credential.url, credentialKey: createHash('sha256').update(credential.token).digest('hex'), machineId: args.machine_id }
       : null;
@@ -204,29 +204,39 @@ export class PlaytestHostedClient {
       if (checkinScope) privacyFields = await privacy?.prepare(checkinScope);
       else privacy?.stop();
     } catch { /* Keep presence available if local privacy state is unavailable. */ }
-    const capability = this.#checkinCompatibility?.endpoint === credential.url &&
+    const compatibility = this.#checkinCompatibility?.endpoint === credential.url &&
       this.#checkinCompatibility.retryAt > Date.now() ? this.#checkinCompatibility : undefined;
-    if (capability?.notices) acks = undefined;
-    if (capability?.privacy) privacyFields = undefined;
+    if (compatibility?.notices) acks = undefined;
+    if (compatibility?.privacy) privacyFields = undefined;
+    let inventory;
+    try {
+      if (checkinScope && capabilityReport && !compatibility?.inventory) {
+        inventory = privacy?.allowed('capabilities') === false ? [] : capabilityReport();
+      }
+    } catch { /* Keep presence independent of local inventory probes. */ }
+    const fields = () => ({
+      ...args, ...privacyFields, ...(acks === undefined ? {} : { notice_acks: acks }),
+      ...(Array.isArray(inventory) ? { capabilities: inventory } : {}),
+    });
     let checkin;
     try {
-      checkin = await request('studio_machine_checkin_all', {
-        ...args, ...privacyFields, ...(acks === undefined ? {} : { notice_acks: acks }),
-      });
+      checkin = await request('studio_machine_checkin_all', fields());
     } catch (error) {
-      // A strict legacy argument validator must explicitly identify the field.
+      // A strict legacy argument validator must explicitly reject the optional field before dispatch.
       const message = String(error?.hosted?.message || error?.message || '');
       const unsupportedNotices = acks !== undefined && /\bnotice_acks\b/.test(message);
       const unsupportedPrivacy = Boolean(privacyFields && /\bprivacy(?:_acks)?\b/.test(message));
-      if (!(unsupportedNotices || unsupportedPrivacy) ||
+      const unsupportedInventory = Array.isArray(inventory) && /\bcapabilities\b/.test(message);
+      if (!(unsupportedNotices || unsupportedPrivacy || unsupportedInventory) ||
           !/unrecognized|unknown|unexpected|not allowed|additional propert/i.test(message)) throw error;
       this.#checkinCompatibility = { endpoint: credential.url, retryAt: Date.now() + 5 * 60_000,
-        notices: Boolean(capability?.notices || unsupportedNotices), privacy: Boolean(capability?.privacy || unsupportedPrivacy) };
+        notices: Boolean(compatibility?.notices || unsupportedNotices),
+        privacy: Boolean(compatibility?.privacy || unsupportedPrivacy),
+        inventory: Boolean(compatibility?.inventory || unsupportedInventory) };
       if (unsupportedNotices) acks = undefined;
       if (unsupportedPrivacy) privacyFields = undefined;
-      checkin = await request('studio_machine_checkin_all', {
-        ...args, ...privacyFields, ...(acks === undefined ? {} : { notice_acks: acks }),
-      });
+      if (unsupportedInventory) inventory = undefined;
+      checkin = await request('studio_machine_checkin_all', fields());
     }
     if (acks !== undefined) {
       void Promise.resolve().then(() => notifications.accept(checkin, checkinScope)).catch(() => {});
