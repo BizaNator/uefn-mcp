@@ -2381,7 +2381,7 @@ server.tool(
     shot: z.string().optional().describe('Shot id from the cu_screenshot the coordinates were read off. Required whenever that screenshot was downscaled or cropped (it says so); omit for absolute desktop pixels'),
     duration: z.number().optional().describe('Glide duration in seconds (default 0 = instant)'),
   },
-  async ({ x, y, shot, duration }) => cuMove({ x, y, shot, duration })
+  async ({ x, y, shot, duration }, { signal } = {}) => cuMove({ x, y, shot, duration, signal })
 );
 
 // Tool: cu_type (MUTATING — OS keyboard text)
@@ -2473,7 +2473,7 @@ server.tool(
     y: z.number().optional().describe('Optional Y pixel to scroll at (default current cursor); in the screenshot named by shot, else absolute'),
     shot: z.string().optional().describe('Shot id from the cu_screenshot the coordinates were read off. Required whenever that screenshot was downscaled or cropped (it says so); omit for absolute desktop pixels'),
   },
-  async ({ amount, x, y, shot }) => cuScroll({ amount, x, y, shot })
+  async ({ amount, x, y, shot }, { signal } = {}) => cuScroll({ amount, x, y, shot, signal })
 );
 
 // Tool: cu_drag (MUTATING — press-move-release)
@@ -2489,7 +2489,7 @@ server.tool(
     button: z.enum(['left', 'right', 'middle']).optional().describe('Mouse button (default left)'),
     duration: z.number().optional().describe('Drag duration in seconds (default 0.25)'),
   },
-  async ({ x1, y1, x2, y2, shot, button, duration }) => cuDrag({ x1, y1, x2, y2, shot, button, duration })
+  async ({ x1, y1, x2, y2, shot, button, duration }, { signal } = {}) => cuDrag({ x1, y1, x2, y2, shot, button, duration, signal })
 );
 
 // ===========================================================================

@@ -180,7 +180,8 @@ export async function captureWindow({ target = 'uefn', window, roi, shot, region
     } else consoleIdentity.package_family = w.package_family;
   }
   const xboxReadOnly = consoleCapture && (out.capture_only === true || out.xbox_input_scoped !== true);
-  return { png, image, mimeType, out: { ok: true, capture_version: 1, target,
+  return { png, image, mimeType, ...(consoleCapture && !xboxReadOnly && out.xbox_pointer_scoped === true ? { xboxPointerScoped: true } : {}),
+    out: { ok: true, capture_version: 1, target,
     ...(xboxReadOnly ? { capture_only: true } : {}),
     window: { hwnd:w.hwnd, pid:w.pid, process_started:w.process_started, executable:w.executable, rect:w.rect, owner_chain:w.owner_chain, ...consoleIdentity },
     title, title_unique: titleUnique,

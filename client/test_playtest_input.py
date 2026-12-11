@@ -22,6 +22,7 @@ class ScopedInput(unittest.TestCase):
             '_input_foreground_root': lambda: self.foreground,
             '_input_window_at_point_root': lambda x, y: self.foreground,
             '_input_modifiers_down': lambda: False,
+            '_input_mouse_buttons_down': lambda: False,
             '_input_post_close': lambda hwnd: self.events.append(('close', hwnd)),
             'key_event': lambda vk, up=False: self.events.append(('key', vk, up)),
             'unicode_event': lambda unit, up=False: self.events.append(('text', unit, up)),
@@ -321,6 +322,72 @@ class ScopedInput(unittest.TestCase):
             out = self.call({'type': 'click', 'x': 0, 'y': 0})
         self.assertEqual(out.get('error'), 'input_point_occluded')
         self.assertEqual(self.events, [])
+
+    def xbox_pointer(self, gesture, **fields):
+        return bridge._run_one(dict(cmd='xbox_pointer', shot='fixture', gesture=gesture, **fields))
+
+    def test_xbox_pointer_moves_and_wheels_only_from_verified_crop(self):
+        self.use_console_shot()
+        bridge._SCOPED_SHOT_INPUT['fixture'].update(roi=[10, 20, 780, 550], width=390, height=275)
+        result = self.xbox_pointer('move', x=5, y=6)
+        self.assertEqual(result, {'ok': True, 'pos': [-80, 82]})
+        self.assertEqual(self.xbox_pointer('move', x=5, y=6)['error'], 'shot_stale')
+        bridge._SCOPED_SHOT_INPUT['fixture'] = dict(captured_monotonic=10.0, width=400, height=300)
+        self.use_console_shot()
+        with patch.object(bridge, 'M_WHEEL', 0x800, create=True), patch.object(
+                bridge, '_mouse', lambda flags, data: self.events.append(('wheel', data))):
+            result = self.xbox_pointer('scroll', x=1, y=2, amount=-240)
+        self.assertEqual(result, {'ok': True, 'scrolled': -240, 'at': [-98, 54]})
+        self.assertEqual(self.events[-2:], [('move', -98, 54), ('wheel', -240)])
+
+    def test_xbox_pointer_refuses_wrong_target_occlusion_and_other_hover(self):
+        self.assertEqual(self.xbox_pointer('move', x=0, y=0)['error'], 'window_target_mismatch')
+        self.use_console_shot()
+        with patch.object(bridge, '_guard_xbox_point', side_effect=ValueError('input_point_occluded')):
+            self.assertEqual(self.xbox_pointer('scroll', amount=120, x=0, y=0)['error'], 'input_point_occluded')
+        self.cursor = (1000, 1000)
+        self.assertEqual(self.xbox_pointer('scroll', amount=120)['error'], 'input_outside_capture')
+        self.assertEqual(self.xbox_pointer('move', x=0, y=0, duration=.2)['error'], 'input_outside_capture')
+        self.foreground = '900'
+        self.assertEqual(self.xbox_pointer('move', x=0, y=0)['error'], 'window_focus_changed')
+        self.assertEqual(self.events, [])
+
+    def test_xbox_drag_releases_on_cancel_or_focus_loss(self):
+        for mode in ('cancel', 'focus'):
+            with self.subTest(mode=mode):
+                bridge._SCOPED_SHOT_INPUT['fixture'] = dict(captured_monotonic=10.0, width=400, height=300)
+                self.use_console_shot()
+                self.clock, self.foreground = 10.0, '101'
+                self.events.clear()
+                token = 'fixture-drag-' + mode
+
+                def change(seconds):
+                    self.sleep(seconds)
+                    if mode == 'cancel':
+                        # The control channel bypasses the gesture lock.
+                        bridge._run_one({'cmd': 'input_cancel', 'input_id': token})
+                    else:
+                        self.foreground = '999'
+
+                with patch.object(bridge.time, 'sleep', change):
+                    result = self.xbox_pointer('drag', x1=0, y1=0, x2=50, y2=50, duration=.2, input_id=token)
+                self.assertEqual(result['error'], 'input_cancelled' if mode == 'cancel' else 'window_focus_changed')
+                self.assertEqual(result['outcome'], 'partial_or_unknown')
+                self.assertEqual(self.events, [('move', -100, 50), ('mouse', 2), ('mouse', 4)])
+                self.assertEqual(self.xbox_pointer('move', x=0, y=0)['error'], 'shot_stale')
+                with bridge._INPUT_CANCEL_LOCK:
+                    if token in bridge._INPUT_CANCELLED:
+                        bridge._INPUT_CANCELLED.remove(token)
+
+    def test_xbox_drag_moves_only_the_checked_segments(self):
+        self.use_console_shot()
+        checked = []
+        with patch.object(bridge, '_guard_xbox_point', side_effect=lambda identity, pos: checked.append(pos)):
+            result = self.xbox_pointer('drag', x1=0, y1=0, x2=40, y2=20, duration=.04)
+        self.assertTrue(result['ok'], result)
+        self.assertIn((-60, 70), checked)
+        self.assertEqual(self.events, [('move', -100, 50), ('mouse', 2), ('move', -60, 70),
+                                       ('move', -20, 90), ('mouse', 4)])
 
     def test_console_shot_still_refuses_input_when_focus_changed(self):
         self.use_console_shot()
