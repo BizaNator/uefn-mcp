@@ -73,6 +73,8 @@ import zlib
 # Bumped whenever behaviour changes. init_unreal.py replaces a running bridge whose
 # version is lower than the deployed script's, and doctor.ps1 / client_status report it.
 BRIDGE_VERSION = 12
+# Lets the launcher replace older builds of the same wire protocol.
+BRIDGE_BUILD = "xbox-window-targeting"
 
 HOST = "127.0.0.1"
 PORT = int(os.environ.get("CU_BRIDGE_PORT") or 8766)
@@ -799,7 +801,7 @@ def _button(req):
 
 
 def _do_ping(req):
-    out = {"ok": True, "pong": True, "version": BRIDGE_VERSION, "backend": "native", "pid": os.getpid(),
+    out = {"ok": True, "pong": True, "version": BRIDGE_VERSION, "build": BRIDGE_BUILD, "backend": "native", "pid": os.getpid(),
            "python": "%d.%d.%d" % sys.version_info[:3],
            "capabilities": {"window_input": 1, "window_click": 1, "mouse_hold": True, "ptt": True,
                             # max_age_ms is optional in window_input and the gamepad worker:
@@ -882,6 +884,7 @@ CAPTURE_TIMEOUT_S = _capture_timeout_default()
 MAX_CAPTURE_PIXELS = 16777216
 MAX_CAPTURE_BYTES = 8 * 1024 * 1024
 _SCOPED_SHOTS = {}
+_XBOX_LEGACY_SHOTS = {}
 _SCOPED_SHOT_INPUT = {}  # Monotonic age and pixel bounds, never caller-supplied.
 
 
@@ -1213,10 +1216,14 @@ def _do_window_screenshot(req):
     _SCOPED_SHOTS[sid] = identity
     _SCOPED_SHOT_INPUT[sid] = {"captured_monotonic": captured_monotonic,
                               "width": ow, "height": oh, "target": target, "roi": roi, "edge": edge, "sha256": digest, "scale": scale}
+    if target == "xbox":
+        # Legacy callers can reuse the shot without reusing a scoped input nonce.
+        _XBOX_LEGACY_SHOTS[sid] = _SCOPED_SHOT_INPUT[sid]
     while len(_SCOPED_SHOTS) > 64:
         expired = next(iter(_SCOPED_SHOTS))
         del _SCOPED_SHOTS[expired]
         _SCOPED_SHOT_INPUT.pop(expired, None)
+        _XBOX_LEGACY_SHOTS.pop(expired, None)
     # The window's title, and whether no other window of this executable has the same one, so a recorder
     # that finds windows by title (OBS) can be bound to this exact window. None when it was not listed.
     titles = [t for w, t in windows if w["hwnd"] == identity["hwnd"]]
@@ -1590,14 +1597,15 @@ def _do_window_input_inner(req):
             "action": kind, "shot": sid, "window": selector}
 
 
-def _do_window_click(req):
+def _do_window_click(req, *, legacy_xbox=False):
     """Bind cu_click to one recent scoped screenshot. No activation or retry."""
-    if set(req) - {"cmd", "shot", "window", "x", "y", "button", "clicks"}:
+    if not legacy_xbox and set(req) - {"cmd", "shot", "window", "x", "y", "button", "clicks"}:
         raise ValueError("invalid_window_click")
     sid = req.get("shot")
-    if not isinstance(sid, str) or sid not in _SCOPED_SHOTS or sid not in _SCOPED_SHOT_INPUT:
+    shots = _XBOX_LEGACY_SHOTS if legacy_xbox else _SCOPED_SHOT_INPUT
+    if not isinstance(sid, str) or sid not in _SCOPED_SHOTS or sid not in shots:
         raise ValueError("shot_stale")
-    identity, shot = _SCOPED_SHOTS[sid], _SCOPED_SHOT_INPUT[sid]
+    identity, shot = _SCOPED_SHOTS[sid], shots[sid]
     selector = {k: identity[k] for k in ("hwnd", "pid", "process_started")}
     if "window" in req and _selector(req["window"]) != selector:
         raise ValueError("window_identity_changed")
@@ -1614,15 +1622,24 @@ def _do_window_click(req):
             newer = _SCOPED_SHOTS[newer_sid]
             if (newer["pid"], newer["process_started"]) == (identity["pid"], identity["process_started"]) and newer["hwnd"] != identity["hwnd"]:
                 raise ValueError("shot_stale")
-    if not _integer(req.get("x"), 0, shot["width"] - 1) or not _integer(req.get("y"), 0, shot["height"] - 1):
-        raise ValueError("input_outside_capture")
+    use_cursor = legacy_xbox and req.get("x") is None and req.get("y") is None
+    if not use_cursor:
+        _check_shot_coordinates(shot, req.get("x"), req.get("y"), legacy_xbox)
     clicks = req.get("clicks", 1)
-    if not _integer(clicks, 1, 1 if owned_popup else 10):
+    interval = max(.05, float(req.get("interval", 0))) if legacy_xbox else .05
+    if legacy_xbox:
+        clicks = max(1, int(clicks))
+    elif not _integer(clicks, 1, 1 if owned_popup else 10):
         raise ValueError("invalid_click_count")
     name, (down, up) = _button(req)
     x, y, width, height = identity["rect"]
-    px, py = _scoped_input_point(sid, identity, shot, req["x"], req["y"])
     rx, ry, rw, rh = shot["roi"]
+    if use_cursor:
+        px, py = cursor_pos()
+        if not x + rx <= px < x + rx + rw or not y + ry <= py < y + ry + rh:
+            raise ValueError("input_outside_capture")
+    else:
+        px, py = _scoped_input_point(sid, identity, shot, req["x"], req["y"])
     # Rounding a downscaled or enlarged edge can otherwise land one pixel
     # past the observed crop, even though it is still inside the window.
     pos = (min(x + rx + rw - 1, max(x + rx, px)), min(y + ry + rh - 1, max(y + ry, py)))
@@ -1645,7 +1662,8 @@ def _do_window_click(req):
 
     require_fresh()
     guard()
-    del _SCOPED_SHOT_INPUT[sid]
+    if not legacy_xbox:
+        del _SCOPED_SHOT_INPUT[sid]
     attempted = False
 
     def guard_cursor():
@@ -1668,7 +1686,7 @@ def _do_window_click(req):
                 raise ValueError("window_pixels_changed")
         for index in range(clicks):
             if index:
-                time.sleep(0.05)
+                time.sleep(interval)
             guard_cursor()
             require_fresh()
             attempted = True
@@ -1681,27 +1699,38 @@ def _do_window_click(req):
         outcome = "partial_or_unknown" if attempted else "input_refused"
         return {"ok": False, "error": str(exc), "outcome": outcome, "shot": sid, "window": selector}
     return {"ok": True, "outcome": "input_sent", "shot": sid, "window": selector,
-            "clicked": list(pos), "button": name, "clicks": clicks}
+            "clicked": None if use_cursor else list(pos), "button": name, "clicks": clicks}
 
 
-def _do_xbox_pointer(req):
-    """One scoped move, wheel or drag from a recent Xbox screenshot."""
-    if set(req) - {"cmd", "shot", "input_id", "gesture", "x", "y", "x1", "y1", "x2", "y2",
+def _check_shot_coordinates(shot, x, y, legacy):
+    for coordinate, length in ((x, shot["width"]), (y, shot["height"])):
+        if legacy:
+            if type(coordinate) not in (int, float) or not 0 <= coordinate < length:
+                raise ValueError("input_outside_capture")
+        elif not _integer(coordinate, 0, length - 1):
+            raise ValueError("input_outside_capture")
+
+
+def _do_xbox_pointer(req, *, legacy_xbox=False):
+    """One verified move, wheel or drag from an Xbox screenshot."""
+    if not legacy_xbox and set(req) - {"cmd", "shot", "input_id", "gesture", "x", "y", "x1", "y1", "x2", "y2",
                    "duration", "amount", "button"}:
         raise ValueError("invalid_xbox_pointer")
     sid = req.get("shot")
     identity = _SCOPED_SHOTS.get(sid) if isinstance(sid, str) else None
-    shot = _SCOPED_SHOT_INPUT.get(sid) if identity else None
+    shots = _XBOX_LEGACY_SHOTS if legacy_xbox else _SCOPED_SHOT_INPUT
+    shot = shots.get(sid) if identity else None
     if not shot:
         raise ValueError("shot_stale")
     if shot["target"] != "xbox" or not _capture_executable(identity, "xbox"):
         raise ValueError("window_target_mismatch")
-    gesture = req.get("gesture")
+    gesture = (req.get("cmd") or req.get("command")) if legacy_xbox else req.get("gesture")
     if gesture not in ("move", "scroll", "drag"):
         raise ValueError("invalid_xbox_pointer")
     input_id = _input_id(req.get("input_id"))
-    duration = req.get("duration", 0)
-    if type(duration) not in (float, int) or not 0 <= duration <= 2:
+    duration = req.get("duration", .25 if legacy_xbox and gesture == "drag" else 0)
+    if (type(duration) not in (float, int) or not math.isfinite(duration)
+            or duration < 0 or (not legacy_xbox and duration > 2)):
         raise ValueError("invalid_xbox_pointer_duration")
 
     def check(pos):
@@ -1709,6 +1738,9 @@ def _do_xbox_pointer(req):
             if input_id is not None and input_id in _INPUT_CANCELLED:
                 raise ValueError("input_cancelled")
         _guard_input_window(identity, "xbox")
+        capture_root = _input_mouse_capture_root()
+        if capture_root is not None and capture_root != identity["hwnd"]:
+            raise ValueError("input_mouse_captured_elsewhere")
         if _input_modifiers_down():
             raise ValueError("external_modifier_held")
         x, y = identity["rect"][:2]
@@ -1719,8 +1751,7 @@ def _do_xbox_pointer(req):
 
     def point(xkey="x", ykey="y"):
         x, y = req.get(xkey), req.get(ykey)
-        if not _integer(x, 0, shot["width"] - 1) or not _integer(y, 0, shot["height"] - 1):
-            raise ValueError("input_outside_capture")
+        _check_shot_coordinates(shot, x, y, legacy_xbox)
         return _scoped_input_point(sid, identity, shot, x, y)
 
     def move(pos):
@@ -1747,9 +1778,10 @@ def _do_xbox_pointer(req):
         start, end = point("x1", "y1"), point("x2", "y2")
         name, (down, up) = _button(req)
     elif gesture == "scroll":
-        end = cursor_pos() if "x" not in req and "y" not in req else point()
-        delta = req.get("amount")
-        if not _integer(delta, -10 * WHEEL_DELTA, 10 * WHEEL_DELTA):
+        use_cursor = req.get("x") is None and req.get("y") is None
+        end = cursor_pos() if use_cursor else point()
+        delta = wheel_delta(req) if legacy_xbox else req.get("amount")
+        if not legacy_xbox and not _integer(delta, -10 * WHEEL_DELTA, 10 * WHEEL_DELTA):
             raise ValueError("invalid_xbox_wheel_delta")
     else:
         end = point()
@@ -1762,7 +1794,8 @@ def _do_xbox_pointer(req):
         check(start)  # Do not glide through another app to enter Xbox.
     if _input_mouse_buttons_down():
         raise ValueError("external_mouse_button_held")
-    del _SCOPED_SHOT_INPUT[sid]
+    if not legacy_xbox:
+        del _SCOPED_SHOT_INPUT[sid]
 
     if gesture == "move":
         if duration:
@@ -1778,7 +1811,7 @@ def _do_xbox_pointer(req):
             raise ValueError("input_cursor_moved")
         if delta:
             _mouse(M_WHEEL, data=delta)
-        return {"ok": True, "scrolled": delta, "at": list(end)}
+        return {"ok": True, "scrolled": delta, "at": None if legacy_xbox and use_cursor else list(end)}
 
     move(start)
     check(start)
@@ -1796,7 +1829,14 @@ def _do_xbox_pointer(req):
     return {"ok": True, "from": list(start), "to": list(end), "button": name}
 
 
+def _known_legacy_xbox_shot(req):
+    sid = req.get("shot")
+    return isinstance(sid, str) and sid in _XBOX_LEGACY_SHOTS
+
+
 def _do_click(req):
+    if _known_legacy_xbox_shot(req):
+        return _do_window_click(req, legacy_xbox=True)
     identity = _SCOPED_SHOTS.get(req.get("shot"))
     if identity and identity["executable"] == UEFN_EDITOR_EXE and identity["owner_chain"]:
         raise ValueError("owned_window_requires_scoped_click")
@@ -1818,12 +1858,16 @@ def _do_click(req):
 
 
 def _do_move(req):
+    if _known_legacy_xbox_shot(req):
+        return _do_xbox_pointer(req, legacy_xbox=True)
     x, y = _point(req)
     glide(x, y, float(req.get("duration", 0.0)))
     return {"ok": True, "pos": [x, y]}
 
 
 def _do_drag(req):
+    if _known_legacy_xbox_shot(req):
+        return _do_xbox_pointer(req, legacy_xbox=True)
     name, (down, up) = _button(req)
     x1, y1 = _point(req, "x1", "y1")
     x2, y2 = _point(req, "x2", "y2")
@@ -1840,6 +1884,8 @@ def _do_drag(req):
 
 
 def _do_scroll(req):
+    if _known_legacy_xbox_shot(req):
+        return _do_xbox_pointer(req, legacy_xbox=True)
     delta = wheel_delta(req)
     pos = None
     if req.get("x") is not None and req.get("y") is not None:

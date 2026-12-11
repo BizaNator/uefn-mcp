@@ -126,10 +126,10 @@ class OperatorSeatTest(unittest.TestCase):
 
 
 class OperatorSeatBridgeUpgradeTest(unittest.TestCase):
-    def test_normal_editor_start_replaces_v11_with_shipped_v12(self):
+    def test_normal_editor_start_replaces_old_bridges_and_keeps_current_build(self):
         client_dir = Path(__file__).resolve().parent
         startup = client_dir / "init_unreal.py"
-        functions = {"_script_bridge_version", "_launch_cu_bridge"}
+        functions = {"_script_bridge_version", "_script_bridge_build", "_launch_cu_bridge"}
         parsed = ast.parse(startup.read_text(encoding="utf-8"))
         startup_functions = ast.Module(
             body=[node for node in parsed.body if isinstance(node, ast.FunctionDef) and node.name in functions],
@@ -153,5 +153,11 @@ class OperatorSeatBridgeUpgradeTest(unittest.TestCase):
             self.assertEqual(launch.call_args.args[0], ["fixture-pythonw", bridge_path])
             running["version"] = 12
             config["_launch_cu_bridge"]()
-            self.assertEqual(retire.call_count, 1)
-            self.assertEqual(launch.call_count, 1)
+            self.assertEqual(retire.call_count, 2)
+            self.assertEqual(launch.call_count, 2)
+            running["build"] = bridge.BRIDGE_BUILD
+            config["_launch_cu_bridge"]()
+            running["version"] = 13
+            config["_launch_cu_bridge"]()
+            self.assertEqual(retire.call_count, 2)
+            self.assertEqual(launch.call_count, 2)

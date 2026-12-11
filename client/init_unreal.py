@@ -164,6 +164,16 @@ def _script_bridge_version(path):
         return 1
 
 
+def _script_bridge_build(path):
+    import re
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            match = re.search(r'^BRIDGE_BUILD\s*=\s*"([a-z0-9-]+)"', f.read(), re.M)
+        return match.group(1) if match else None
+    except OSError:
+        return None
+
+
 def _port_owner_pid(port=_BRIDGE_PORT):
     import subprocess
     try:
@@ -264,7 +274,8 @@ def _launch_cu_bridge():
                 return
             running = int(state.get("version") or 1)
             deployed = _script_bridge_version(bridge)
-            if running >= deployed:
+            build = _script_bridge_build(bridge)
+            if running > deployed or (running == deployed and (not build or state.get("build") == build)):
                 note = ""
                 if state.get("warning") or state.get("usable") is False:
                     note = " — but it reports it CANNOT drive the desktop: %s" % (
@@ -272,8 +283,12 @@ def _launch_cu_bridge():
                 print("init_unreal: CU bridge v%d already running on :%d; skipping spawn%s."
                       % (running, _BRIDGE_PORT, note))
                 return
-            print("init_unreal: CU bridge on :%d is v%d, deployed script is v%d — replacing it."
-                  % (_BRIDGE_PORT, running, deployed))
+            if running == deployed:
+                print("init_unreal: updating the running CU bridge v%d build on :%d."
+                      % (running, _BRIDGE_PORT))
+            else:
+                print("init_unreal: CU bridge on :%d is v%d, deployed script is v%d — replacing it."
+                      % (_BRIDGE_PORT, running, deployed))
             if not _retire_bridge():
                 print("init_unreal: WARNING could not stop the old CU bridge; it keeps running. "
                       "End the python process holding :%d and bounce UEFN." % (_BRIDGE_PORT,))
