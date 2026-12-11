@@ -21,7 +21,7 @@ function New-ReleaseFixture([string]$Tag, [string]$Unexpected = '') {
   try {
     $files = @{
       VERSION = $Tag
-      'package.json' = '{}'
+      'package.json' = (@{ version = $Tag.Substring(1) } | ConvertTo-Json -Compress)
       'package-lock.json' = '{}'
       'index.js' = $Tag
       'install.ps1' = '# fixture installer'

@@ -120,7 +120,7 @@
 
 .PARAMETER UpdateOnly
   Update the installed public release or fast-forward to origin/<Branch>, then run npm install only if the lockfile
-  changed, print old/new SHA, then exit. Does not arm a project and does not
+  changed, report the active version, then exit. Does not arm a project and does not
   write CONNECT.md / print the paste-to-agent one-liner unless -ProjectPath
   is also given.
 
@@ -559,6 +559,8 @@ function Expand-VerifiedRelease([string]$Archive, [string]$Destination, [string]
   if ((Get-Content -LiteralPath (Join-Path $Destination 'VERSION') -Raw).Trim() -cne $Tag) {
     throw "Release archive VERSION does not match $Tag"
   }
+  $manifest = Get-Content -LiteralPath (Join-Path $Destination 'package.json') -Raw | ConvertFrom-Json
+  if (("v" + $manifest.version) -cne $Tag) { throw "Release package.json version does not match $Tag" }
 }
 
 function Publish-ReleaseTree([string]$Staging, [string]$Destination, [string]$Backup) {

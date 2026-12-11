@@ -17,7 +17,7 @@
 
 import { spawnSync } from 'child_process';
 import { createConnection } from 'net';
-import { readdirSync } from 'fs';
+import { readFileSync, readdirSync } from 'fs';
 import { fileURLToPath, pathToFileURL } from 'url';
 import { dirname, join } from 'path';
 
@@ -211,6 +211,9 @@ try {
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   const client = new Client({ name: 'smoke', version: '0' }, { capabilities: {} });
   await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+  const version = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')).version;
+  if (client.getServerVersion()?.version === version) ok('installed MCP version matches package.json');
+  else fail('installed MCP version', 'reported version does not match package.json');
   const { tools } = await client.listTools();
   const registered = new Set(tools.map((t) => t.name));
 

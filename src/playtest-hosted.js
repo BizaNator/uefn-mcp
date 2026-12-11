@@ -4,6 +4,7 @@ import { readFile, stat } from 'node:fs/promises';
 import { basename, extname } from 'node:path';
 import { createRequire } from 'node:module';
 import { MCP_ACCEPT, MCP_PROTOCOL_VERSION, parseMcpHttpBody, pickJsonRpcResponse, resolveHostedAccessToken, resolveHostedMcpUrl } from './hosted-mcp-client.js';
+import { CLIENT_VERSION } from './client-version.js';
 import { currentCaller } from './request-context.js';
 import { MAX_PLAYTEST_VIDEO_BYTES, readCheckedPlaytestVideo } from './check-clip.js';
 
@@ -133,7 +134,7 @@ export class PlaytestHostedClient {
     this.#caller = currentCaller();
     await this.#authorize(true);
     this.#authenticatedUrl = this.url instanceof URL ? this.url.href : String(this.url);
-    const result = await this.#post({ jsonrpc: '2.0', id: this.id++, method: 'initialize', params: { protocolVersion: this.protocol, capabilities: {}, clientInfo: { name: 'uefn-mcp-playtest', version: '1.0.0' } } }, { refreshAuth: false });
+    const result = await this.#post({ jsonrpc: '2.0', id: this.id++, method: 'initialize', params: { protocolVersion: this.protocol, capabilities: {}, clientInfo: { name: 'uefn-mcp-playtest', version: CLIENT_VERSION } } }, { refreshAuth: false });
     this.protocol = result.protocolVersion || this.protocol;
     await this.#post({ jsonrpc: '2.0', method: 'notifications/initialized' }, { refreshAuth: false });
     this.ready = true;
