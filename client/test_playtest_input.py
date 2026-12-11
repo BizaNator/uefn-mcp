@@ -260,7 +260,7 @@ class ScopedInput(unittest.TestCase):
         self.assertAlmostEqual(self.clock, 10.5)
         self.assertEqual(self.events, [('key', 86, False), ('key', 86, True)])
 
-    def test_gamepad_focus_loss_neutralizes_and_removes_the_target(self):
+    def test_gamepad_focus_loss_neutralizes_and_removes_the_fortnite_target(self):
         @contextmanager
         def target():
             self.events.append('attach')
@@ -280,6 +280,32 @@ class ScopedInput(unittest.TestCase):
                             'left_trigger': 255, 'right_stick': [-32768, 32767]}, 'ms': 500})
         self.assertEqual(out.get('error'), 'window_focus_changed')
         self.assertEqual(self.events, ['attach', '0810ff00000000000080ff7f', '00'*12, 'remove'])
+
+    def use_console_shot(self):
+        self.identity.update(executable='XboxPcApp.exe', window_class='FixtureApp', cloaked=False,
+                             package_family='Microsoft.GamingApp_8wekyb3d8bbwe')
+        bridge._SCOPED_SHOTS['fixture'] = copy.deepcopy(self.identity)
+        bridge._SCOPED_SHOT_INPUT['fixture']['target'] = 'xbox'
+
+    def test_console_shot_rejects_all_input_before_dispatch(self):
+        self.use_console_shot()
+        actions = ({'type': 'gamepad', 'state': {'buttons': ['a']}, 'ms': 100},
+                   {'type': 'key', 'key': 'w'}, {'type': 'click', 'x': 0, 'y': 0},
+                   {'type': 'text', 'text': 'test'}, {'type': 'close_client'})
+        for action in actions:
+            with self.subTest(action=action):
+                with patch.object(bridge, '_gamepad_adapter', side_effect=AssertionError('gamepad touched')):
+                    out = self.call(action)
+                self.assertEqual(out.get('error'), 'console_capture_only')
+        self.assertEqual(self.events, [])
+
+    def test_gamepad_worker_rejects_console_identity_before_loading_adapter(self):
+        self.use_console_shot()
+        request = dict(window=self.identity, captured=10.0, state={'buttons': ['a']}, ms=100)
+        with patch.object(bridge, '_gamepad_adapter', side_effect=AssertionError('gamepad touched')):
+            with self.assertRaisesRegex(ValueError, 'invalid_gamepad_request'):
+                bridge._dispatch_gamepad(request)
+        self.assertEqual(self.events, [])
 
     def test_gamepad_validates_the_report_before_connecting(self):
         for state in ({'buttons': ['dpad_left', 'dpad_right']}, {'left_trigger': True},

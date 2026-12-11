@@ -40,8 +40,27 @@ function normalizeKind(kind) {
  * paths[] are read here (relative to projectRoot or absolute) so an agent can
  * check the files it just edited without pasting them.
  */
+/** Shown in sent.files for a one-file source check that gave no name (hosted default). */
+export const UNNAMED_COMPILE_CHECK_FILE = 'snippet.verse';
+
+/** The caller's file name for inline source: name, or its aliases filename / file. */
+export function compileCheckName({ name, filename, file } = {}) {
+  for (const v of [name, filename, file]) {
+    if (typeof v === 'string' && v.trim()) return v.trim();
+  }
+  return '';
+}
+
+/** Mirror the hosted name rules for display: forward slashes, drop ./, add .verse. */
+export function displayCompileCheckName(raw) {
+  let n = String(raw || '').trim().replace(/\\/g, '/').replace(/^\.\//, '');
+  if (!n) return UNNAMED_COMPILE_CHECK_FILE;
+  if (!n.toLowerCase().endsWith('.verse')) n = n + '.verse';
+  return n;
+}
+
 export async function buildCompileCheckArgs(
-  { source, files, paths, kind, timeout } = {},
+  { source, files, paths, kind, timeout, name, filename, file } = {},
   { projectRoot = '', readFileImpl = (p) => readFile(p, 'utf8') } = {},
 ) {
   const list = [];
@@ -75,7 +94,11 @@ export async function buildCompileCheckArgs(
   }
   const args = {};
   if (list.length) args.files = list;
-  else args.source = single;
+  else {
+    args.source = single;
+    const n = compileCheckName({ name, filename, file });
+    if (n) args.name = n;
+  }
   const k = normalizeKind(kind);
   if (k) args.kind = k;
   if (timeout != null && Number.isFinite(Number(timeout))) args.timeout = Math.trunc(Number(timeout));
@@ -184,7 +207,9 @@ export async function runCompileCheck(input = {}, opts = {}) {
   const hosted = await call(HOSTED_COMPILE_CHECK_TOOL, args, { timeoutMs: COMPILE_CHECK_TIMEOUT_MS });
   const out = summarizeCompileCheck(hosted);
   out.sent = {
-    files: args.files ? args.files.map((f) => f.path) : ['snippet.verse'],
+    files: args.files
+      ? args.files.map((f) => f.path)
+      : [args.name ? displayCompileCheckName(args.name) : UNNAMED_COMPILE_CHECK_FILE],
     kind: args.kind || (args.files && args.files.length > 1 ? 'module' : 'snippet'),
   };
   return out;

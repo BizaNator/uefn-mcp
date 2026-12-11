@@ -71,7 +71,7 @@ import zlib
 
 # Bumped whenever behaviour changes. init_unreal.py replaces a running bridge whose
 # version is lower than the deployed script's, and doctor.ps1 / client_status report it.
-BRIDGE_VERSION = 5
+BRIDGE_VERSION = 7
 
 HOST = "127.0.0.1"
 PORT = int(os.environ.get("CU_BRIDGE_PORT") or 8766)
@@ -379,6 +379,8 @@ if _WIN:
 
     # Capture identities never inspect command lines, accounts, or window titles.
     EnumWindows = _proto(user32, "EnumWindows", wt.BOOL, ctypes.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM), wt.LPARAM)
+    EnumChildWindows = _proto(user32, "EnumChildWindows", wt.BOOL, ctypes.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM), wt.LPARAM)
+    GetSystemDirectoryW = _proto(kernel32, "GetSystemDirectoryW", wt.UINT, wt.LPWSTR, wt.UINT)
     IsWindow = _proto(user32, "IsWindow", wt.BOOL, wt.HWND)
     IsWindowVisible = _proto(user32, "IsWindowVisible", wt.BOOL, wt.HWND)
     IsIconic = _proto(user32, "IsIconic", wt.BOOL, wt.HWND)
@@ -397,6 +399,9 @@ if _WIN:
     CloseHandle = _proto(kernel32, "CloseHandle", wt.BOOL, wt.HANDLE)
     QueryFullProcessImageNameW = _proto(kernel32, "QueryFullProcessImageNameW", wt.BOOL, wt.HANDLE, wt.DWORD, wt.LPWSTR, ctypes.POINTER(wt.DWORD))
     GetProcessTimes = _proto(kernel32, "GetProcessTimes", wt.BOOL, wt.HANDLE, ctypes.POINTER(wt.FILETIME), ctypes.POINTER(wt.FILETIME), ctypes.POINTER(wt.FILETIME), ctypes.POINTER(wt.FILETIME))
+    GetPackageFamilyName = _proto(kernel32, "GetPackageFamilyName", wt.LONG, wt.HANDLE, ctypes.POINTER(wt.UINT), wt.LPWSTR)
+    DwmGetWindowAttribute = _proto(ctypes.WinDLL("dwmapi"), "DwmGetWindowAttribute", wt.LONG,
+                                  wt.HWND, wt.DWORD, ctypes.c_void_p, wt.DWORD)
 
     def _input_foreground_root():
         foreground = _proto(user32, "GetForegroundWindow", wt.HWND)()
@@ -416,6 +421,77 @@ if _WIN:
         if not post(int(hwnd), 0x0010, 0, 0):
             raise RuntimeError("window_close_request_failed")
 
+    def _console_window_details(hwnd, pid, handle, executable):
+        target_session = wt.DWORD()
+        if not ProcessIdToSessionId(pid, ctypes.byref(target_session)) or target_session.value != session_id():
+            raise ValueError("window_identity_unavailable")
+        cloak = wt.DWORD()
+        if DwmGetWindowAttribute(hwnd, 14, ctypes.byref(cloak), ctypes.sizeof(cloak)) != 0:  # DWMWA_CLOAKED
+            raise ValueError("window_unavailable")
+        window_class = _window_class(hwnd)
+        if not 0 < len(window_class) <= 254:
+            raise ValueError("window_identity_unavailable")
+        details = {"window_class": window_class, "cloaked": bool(cloak.value)}
+        if executable in CONSOLE_CAPTURE_TARGETS["xbox"]:
+            details["package_family"] = _package_family(handle)
+        return details
+
+    def _package_family(handle):
+        family = ctypes.create_unicode_buffer(256)
+        length = wt.UINT(len(family))
+        if GetPackageFamilyName(handle, ctypes.byref(length), family) == 0:
+            return family.value
+        return None
+
+    def _process_identity(handle):
+        path = ctypes.create_unicode_buffer(32768)
+        size = wt.DWORD(len(path))
+        creation, exit_time, kernel, user = wt.FILETIME(), wt.FILETIME(), wt.FILETIME(), wt.FILETIME()
+        if not QueryFullProcessImageNameW(handle, 0, path, ctypes.byref(size)) or not GetProcessTimes(
+                handle, ctypes.byref(creation), ctypes.byref(exit_time), ctypes.byref(kernel), ctypes.byref(user)):
+            raise ValueError("window_identity_unavailable")
+        return path.value, str((creation.dwHighDateTime << 32) | creation.dwLowDateTime)
+
+    def _xbox_frame_child(hwnd, frame_pid, host_path):
+        system_dir = ctypes.create_unicode_buffer(32768)
+        length = GetSystemDirectoryW(system_dir, len(system_dir))
+        if not 0 < length < len(system_dir) or ntpath.normcase(host_path) != ntpath.normcase(
+                ntpath.join(system_dir.value, FRAME_HOST_IMAGE)):
+            raise ValueError("window_target_mismatch")
+
+        # A shell frame's caption is shared. Bind its visible app content to the
+        # installed package, and refuse a second visible hosted app window.
+        children = []
+        def callback(child, _):
+            if (IsWindowVisible(child) and int(GetAncestor(child, 2) or 0) == hwnd
+                    and _window_class(child).casefold() == "windows.ui.core.corewindow"):
+                child_pid = wt.DWORD()
+                if GetWindowThreadProcessId(child, ctypes.byref(child_pid)) and child_pid.value != frame_pid:
+                    children.append((int(child), child_pid.value))
+            return len(children) < 2
+
+        cb = ctypes.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)(callback)
+        EnumChildWindows(hwnd, cb, 0)  # return value is unused by Win32
+        if len(children) != 1:
+            raise ValueError("window_target_mismatch")
+        child, pid = children[0]
+        child_session = wt.DWORD()
+        if not ProcessIdToSessionId(pid, ctypes.byref(child_session)) or child_session.value != session_id():
+            raise ValueError("window_target_mismatch")
+        handle = OpenProcess(0x1000, False, pid)
+        if not handle:
+            raise ValueError("window_target_mismatch")
+        try:
+            path, started = _process_identity(handle)
+            image = CONSOLE_IMAGES.get(ntpath.basename(path).casefold())
+            family = _package_family(handle)
+            if image not in CONSOLE_CAPTURE_TARGETS["xbox"] or (family or "").casefold() != XBOX_PACKAGE_FAMILY:
+                raise ValueError("window_target_mismatch")
+        finally:
+            CloseHandle(handle)
+        return {"hwnd": str(child), "pid": pid, "process_started": started,
+                "executable": image, "package_family": family}
+
     def _capture_window_identity(hwnd):
         try:
             context = _proto(user32, "GetThreadDpiAwarenessContext", ctypes.c_void_p)()
@@ -434,13 +510,15 @@ if _WIN:
         if not handle:
             raise ValueError("window_identity_unavailable")
         try:
-            path = ctypes.create_unicode_buffer(32768)
-            size = wt.DWORD(len(path))
-            creation, exit_time, kernel, user = wt.FILETIME(), wt.FILETIME(), wt.FILETIME(), wt.FILETIME()
-            if not QueryFullProcessImageNameW(handle, 0, path, ctypes.byref(size)) or not GetProcessTimes(handle, ctypes.byref(creation), ctypes.byref(exit_time), ctypes.byref(kernel), ctypes.byref(user)):
-                raise ValueError("window_identity_unavailable")
-            started = str((creation.dwHighDateTime << 32) | creation.dwLowDateTime)
-            executable = ntpath.basename(path.value)
+            path, started = _process_identity(handle)
+            executable = ntpath.basename(path)
+            canonical = CONSOLE_IMAGES.get(executable.casefold())
+            details = _console_window_details(hwnd, pid.value, handle, canonical) if canonical else {}
+            if executable.casefold() == FRAME_HOST_IMAGE.casefold():
+                details = _console_window_details(hwnd, pid.value, handle, FRAME_HOST_IMAGE)
+                if details["window_class"].casefold() != FRAME_HOST_CLASS:
+                    raise ValueError("window_target_mismatch")
+                details["hosted_app"] = _xbox_frame_child(hwnd, pid.value, path)
         finally:
             CloseHandle(handle)
         owners, owner = [], int(GetWindow(hwnd, 4) or 0)  # GW_OWNER
@@ -456,7 +534,7 @@ if _WIN:
         if not GetWindowRect(hwnd, ctypes.byref(rect)):
             raise ValueError("window_bounds_unavailable")
         return {"hwnd": str(hwnd), "pid": pid.value, "process_started": started, "executable": executable,
-                "rect": [rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top], "owner_chain": owners}
+                "rect": [rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top], "owner_chain": owners, **details}
 
     def _window_title(hwnd):
         buf = ctypes.create_unicode_buffer(256)
@@ -476,7 +554,7 @@ if _WIN:
         def callback(hwnd, _):
             try:
                 identity = _capture_window_identity(hwnd)
-                if identity["executable"].lower() == CAPTURE_TARGETS[target].lower() and not _is_shell_window(hwnd):
+                if _capture_executable(identity, target) and not _is_shell_window(hwnd):
                     found.append((identity, _window_title(hwnd)))
             except (ValueError, OSError):
                 pass  # ineligible/unknown windows are never capture targets
@@ -726,13 +804,17 @@ CAPTURE_TARGETS = {
 }
 # Window classes of the Windows shell (desktop, wallpaper host, taskbars): never captured.
 SHELL_WINDOW_CLASSES = frozenset({"Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd"})
-
-
-def _is_shell_window(hwnd):
-    try:
-        return _window_class(hwnd) in SHELL_WINDOW_CLASSES
-    except (NameError, OSError, ValueError):
-        return False
+CONSOLE_CAPTURE_TARGETS = {
+    "xbox": ("XboxPcApp.exe", "XboxPcAppCE.exe"),
+}
+# Reserved route IDs. The unpackaged clients need verified installation identity.
+DISABLED_CONSOLE_CAPTURE_TARGETS = frozenset({"ps_remote_play", "chiaki"})
+SCREENSHOT_TARGETS = {**{target: (image,) for target, image in CAPTURE_TARGETS.items()}, **CONSOLE_CAPTURE_TARGETS}
+CONSOLE_IMAGES = {image.casefold(): image for images in CONSOLE_CAPTURE_TARGETS.values() for image in images}
+XBOX_PACKAGE_FAMILY = "microsoft.gamingapp_8wekyb3d8bbwe"
+FRAME_HOST_IMAGE = "ApplicationFrameHost.exe"
+FRAME_HOST_CLASS = "applicationframewindow"
+CONSOLE_EXCLUDED_CLASSES = frozenset(name.casefold() for name in SHELL_WINDOW_CLASSES)
 MAIN_WINDOW_TITLE = "Unreal Editor for Fortnite"
 PW_RENDERFULLCONTENT = 0x2
 PRINT_MODES = ("full_content", "legacy")
@@ -776,6 +858,55 @@ def _selector(value):
 
 def _area(identity):
     return identity["rect"][2] * identity["rect"][3]
+
+
+def _is_shell_window(hwnd):
+    try:
+        return _window_class(hwnd) in SHELL_WINDOW_CLASSES
+    except (NameError, OSError, ValueError):
+        return False
+
+
+def _capture_executable(identity, target):
+    """Return the canonical image name only for a matching capture identity."""
+    executable = identity.get("executable")
+    if not isinstance(executable, str):
+        return None
+    window_class = identity.get("window_class")
+    if target == "xbox" and isinstance(window_class, str) and window_class.casefold() == FRAME_HOST_CLASS:
+        app = identity.get("hosted_app")
+        if (executable.casefold() == FRAME_HOST_IMAGE.casefold() and identity.get("cloaked") is False
+                and identity.get("owner_chain") == [] and isinstance(app, dict)
+                and app.get("hwnd") != identity.get("hwnd") and app.get("pid") != identity.get("pid")
+                and app.get("executable") in CONSOLE_CAPTURE_TARGETS["xbox"]
+                and str(app.get("package_family", "")).casefold() == XBOX_PACKAGE_FAMILY):
+            return FRAME_HOST_IMAGE
+        return None
+    for image in SCREENSHOT_TARGETS.get(target, ()):
+        if image.casefold() == executable.casefold():
+            if target in CONSOLE_CAPTURE_TARGETS:
+                window_class = identity.get("window_class")
+                if (identity.get("owner_chain") != [] or identity.get("cloaked") is not False
+                        or not isinstance(window_class, str) or not window_class
+                        or window_class.casefold() in CONSOLE_EXCLUDED_CLASSES):
+                    return None
+                if target == "xbox":
+                    family = identity.get("package_family")
+                    if not isinstance(family, str) or family.casefold() != XBOX_PACKAGE_FAMILY:
+                        return None
+            return image
+    return None
+
+
+def _capture_target(identity):
+    return next((target for target in SCREENSHOT_TARGETS if _capture_executable(identity, target)), None)
+
+
+def _same_capture_window(identity, target):
+    current = _capture_window_identity(identity["hwnd"])
+    current["executable"] = _capture_executable(current, target)
+    if current != identity or _is_shell_window(identity["hwnd"]):
+        raise ValueError("window_identity_changed")
 
 
 def _is_main_title(title):
@@ -871,24 +1002,17 @@ def _capture_child_main():
             raise ValueError("window_capture_failed")
         identity = req["window"]
         _selector({k: identity[k] for k in ("hwnd", "pid", "process_started")})
-        if identity["executable"] not in CAPTURE_TARGETS.values():
+        target = _capture_target(identity)
+        if not target or identity["executable"] != _capture_executable(identity, target):
             raise ValueError("window_capture_failed")
-        before = _capture_window_identity(identity["hwnd"])
-        if before["executable"].lower() == identity["executable"].lower():
-            before["executable"] = identity["executable"]
-        if before != identity:
-            raise ValueError("window_identity_changed")
+        _same_capture_window(identity, target)
         rect, roi, edge = identity["rect"], req["roi"], req["max_edge"]
         if not isinstance(rect, list) or len(rect) != 4 or not all(_integer(x, -100000, 100000) for x in rect) or min(rect[2:]) < 1 or rect[2]*rect[3] > MAX_CAPTURE_PIXELS:
             raise ValueError("window_capture_failed")
         if type(edge) is not int or not CAPTURE_MIN_SIDE <= edge <= CAPTURE_MAX_SIDE or not isinstance(roi, list) or len(roi) != 4 or not all(_integer(x, 0, 100000) for x in roi) or min(roi[2:]) < 1 or roi[0]+roi[2] > rect[2] or roi[1]+roi[3] > rect[3]:
             raise ValueError("window_capture_failed")
         pixels, w, h, scale, mode = _capture_window_pixels_native(identity, roi, edge)
-        after = _capture_window_identity(identity["hwnd"])
-        if after["executable"].lower() == identity["executable"].lower():
-            after["executable"] = identity["executable"]
-        if after != identity:
-            raise ValueError("window_identity_changed")
+        _same_capture_window(identity, target)
         if len(pixels) != w*h*4 or max(w, h) > CAPTURE_MAX_SIDE:
             raise ValueError("window_capture_failed")
         result = {"ok": True, "pixels": base64.b64encode(pixels).decode("ascii"), "width": w, "height": h, "scale": scale,
@@ -974,7 +1098,9 @@ def _do_window_screenshot(req):
     if set(req) - {"cmd", "target", "window", "roi", "shot", "max_edge", "capture_timeout"}:
         raise ValueError("scoped_capture_required")
     target = req.get("target", "uefn")
-    if not isinstance(target, str) or target not in CAPTURE_TARGETS:
+    if isinstance(target, str) and target in DISABLED_CONSOLE_CAPTURE_TARGETS:
+        raise ValueError("console_capture_target_unverified")
+    if not isinstance(target, str) or target not in SCREENSHOT_TARGETS:
         raise ValueError("invalid_capture_bounds")
     edge = clamp_capture_edge(req.get("max_edge", CAPTURE_DEFAULT_EDGE))
     timeout = req.get("capture_timeout", CAPTURE_TIMEOUT_S)
@@ -982,12 +1108,14 @@ def _do_window_screenshot(req):
         raise ValueError("invalid_capture_bounds")
     expected = req.get("window")
     if expected is not None:
+        _selector(expected)
+        if target in CONSOLE_CAPTURE_TARGETS and set(expected) != {"hwnd", "pid", "process_started"}:
+            raise ValueError("window_capture_requires_full_identity")
         try:
             windows = _list_capture_windows(target)
         except ValueError:
             windows = []  # dialog report only; the explicit window is still exact
         # Explicit selection may name an owned dialog (get_editor_dialogs hwnd).
-        _selector(expected)
         identity = _capture_window_identity(expected["hwnd"])
         if any(identity.get(k) != expected[k] for k in expected):
             raise ValueError("window_identity_changed")
@@ -996,10 +1124,11 @@ def _do_window_screenshot(req):
     else:
         windows = _list_capture_windows(target)
         identity = _choose_capture_window(windows, target)
-    if identity["executable"].lower() != CAPTURE_TARGETS[target].lower():
+    executable = _capture_executable(identity, target)
+    if executable is None:
         raise ValueError("window_target_mismatch")
     # Canonical executable spelling in the public finite contract.
-    identity["executable"] = CAPTURE_TARGETS[target]
+    identity["executable"] = executable
     rect = identity["rect"]
     if len(rect) != 4 or not all(_integer(x, -100000, 100000) for x in rect) or min(rect[2:]) < 1 or rect[2] * rect[3] > MAX_CAPTURE_PIXELS:
         raise ValueError("invalid_window_bounds")
@@ -1012,16 +1141,10 @@ def _do_window_screenshot(req):
     if prior is not None:
         if not isinstance(prior, str) or _SCOPED_SHOTS.get(prior) != identity:
             raise ValueError("shot_stale")
-    before = _capture_window_identity(identity["hwnd"])
-    before["executable"] = CAPTURE_TARGETS[target] if before["executable"].lower() == CAPTURE_TARGETS[target].lower() else before["executable"]
-    if before != identity:
-        raise ValueError("window_identity_changed")
+    _same_capture_window(identity, target)
     captured_monotonic = time.monotonic()
     bgra, ow, oh, scale, print_mode = _capture_window_pixels(identity, roi, edge, timeout)
-    after = _capture_window_identity(identity["hwnd"])
-    after["executable"] = CAPTURE_TARGETS[target] if after["executable"].lower() == CAPTURE_TARGETS[target].lower() else after["executable"]
-    if after != identity:
-        raise ValueError("window_identity_changed")
+    _same_capture_window(identity, target)
     if (scale, ow, oh) != window_capture_size(roi[2], roi[3], edge) or len(bgra) != ow * oh * 4 or print_mode not in PRINT_MODES:
         raise ValueError("invalid_capture_pixels")
     if capture_blank_reason(bgra, ow, oh):
@@ -1030,7 +1153,10 @@ def _do_window_screenshot(req):
     if len(data) > MAX_CAPTURE_BYTES:
         raise ValueError("capture_output_too_large")
     x, y = rect[0] + roi[0], rect[1] + roi[1]
-    sid = _SHOTS.add(x, y, scale, sid="w" + uuid.uuid4().hex)
+    sid = "w" + uuid.uuid4().hex
+    capture_only = target in CONSOLE_CAPTURE_TARGETS
+    if not capture_only:
+        _SHOTS.add(x, y, scale, sid=sid)
     _SCOPED_SHOTS[sid] = identity
     _SCOPED_SHOT_INPUT[sid] = {"captured_monotonic": captured_monotonic,
                               "width": ow, "height": oh, "target": target}
@@ -1043,12 +1169,16 @@ def _do_window_screenshot(req):
     titles = [t for w, t in windows if w["hwnd"] == identity["hwnd"]]
     title = titles[0] if titles else None
     title_unique = bool(title) and sum(1 for _, t in windows if t == title) == 1
-    return {"ok": True, "capture_version": 1, "target": target, "window": identity, "roi": roi,
+    result = {"ok": True, "capture_version": 1, "target": target, "window": identity, "roi": roi,
             "title": title[:256] if title else None, "title_unique": title_unique,
             "backend": "printwindow", "captured_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
             "sha256": hashlib.sha256(data).hexdigest(), "format": "png", "width": ow, "height": oh, "bytes": len(data),
             "scale": round(scale, 6), "origin": [x, y], "shot": sid, "print_mode": print_mode,
-            "dialogs": _other_windows(windows, identity), "base64": base64.b64encode(data).decode("ascii")}
+            "dialogs": [] if capture_only else _other_windows(windows, identity),
+            "base64": base64.b64encode(data).decode("ascii")}
+    if capture_only:
+        result["capture_only"] = True
+    return result
 
 
 HOLD_MS_TYPE_BOUND = 1800000
@@ -1090,14 +1220,9 @@ def _require_input_fresh(captured, max_age):
         raise ValueError("shot_stale")
 
 
-def _guard_input_window(identity):
-    hwnd, executable = identity["hwnd"], identity["executable"]
-    current = _capture_window_identity(hwnd)
-    if current.get("executable", "").lower() == executable.lower():
-        current["executable"] = executable
-    if current != identity:
-        raise ValueError("window_identity_changed")
-    if _input_foreground_root() != hwnd:
+def _guard_input_window(identity, target):
+    _same_capture_window(identity, target)
+    if _input_foreground_root() != identity["hwnd"]:
         raise ValueError("window_focus_changed")
 
 
@@ -1216,9 +1341,8 @@ def _gamepad_worker(req):
 
 
 def _dispatch_gamepad(req):
-    adapter = _gamepad_adapter()
     if req == {}:
-        return {"ok": True, "gamepad": adapter.probe()}
+        return {"ok": True, "gamepad": _gamepad_adapter().probe()}
     required = {"window", "captured", "state", "ms"}
     if not isinstance(req, dict) or not required <= set(req) <= required | {"max_age_ms"}:
         raise ValueError("invalid_gamepad_request")
@@ -1227,21 +1351,24 @@ def _dispatch_gamepad(req):
         max_age = _input_max_age(req.get("max_age_ms"))
     except ValueError:
         raise ValueError("invalid_gamepad_request")
-    if (not isinstance(identity, dict) or identity.get("executable") not in CAPTURE_TARGETS.values()
-            or type(captured) not in (float, int) or not _integer(req["ms"], 1, 2000)):
+    target = _capture_target(identity) if isinstance(identity, dict) else None
+    if (target not in CAPTURE_TARGETS or identity.get("executable") != CAPTURE_TARGETS[target]
+            or type(captured) not in (float, int)
+            or not _integer(req["ms"], 1, 2000)):
         raise ValueError("invalid_gamepad_request")
     _selector({key: identity.get(key) for key in ("hwnd", "pid", "process_started")})
+    adapter = _gamepad_adapter()
     report = adapter.build_report(req["state"])
 
     def require_fresh():
         _require_input_fresh(captured, max_age)
 
     require_fresh()
-    _guard_input_window(identity)
+    _guard_input_window(identity, target)
     with adapter.x360_target() as send:
         # Attachment can outlast the capture or change foreground.
         _hold_input(lambda: send(report), lambda: send(adapter.XusbReport()), req["ms"] / 1000,
-                    lambda: _guard_input_window(identity), require_fresh)
+                    lambda: _guard_input_window(identity, target), require_fresh)
     return {"ok": True}
 
 
@@ -1291,13 +1418,15 @@ def _do_window_input_inner(req):
 
     require_fresh()
     target = shot.get("target")
-    if target not in CAPTURE_TARGETS or identity.get("executable") != CAPTURE_TARGETS[target]:
+    if target not in SCREENSHOT_TARGETS or identity.get("executable") != _capture_executable(identity, target):
         raise ValueError("window_target_mismatch")
     if any(identity.get(key) != value for key, value in selector.items()):
         raise ValueError("window_identity_changed")
+    if target in CONSOLE_CAPTURE_TARGETS:
+        raise ValueError("console_capture_only")
 
     def guard():
-        _guard_input_window(identity)
+        _guard_input_window(identity, target)
 
     action = req.get("action")
     if not isinstance(action, dict):
