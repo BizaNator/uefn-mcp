@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createMachinePrivacy, windowsAutostart, MAX_PAUSE_MS } from '../src/machine-privacy.js';
@@ -163,4 +163,19 @@ test('tray owner action is scoped, blocks a pending restriction, and commits on 
   incoming.scope=current.scope;
   assert.equal(p.allowed('stills'),false);
   assert.equal((await p.prepare(scope)).privacy.stills,false);
+});
+
+test('known corrupt persisted settings fail closed instead of resetting commands and stills to on',async t=>{
+  const {open,dir}=fixture(t);
+  const p=open();
+  await p.prepare(scope);
+  await p.accept(response(row(a,1,{stills:false})),scope);
+  const path=join(dir,readdirSync(dir)[0]);
+  writeFileSync(path,'{broken');
+  const restart=open();
+  assert.equal((await restart.prepare(scope)).privacy.remote_commands,false);
+  await restart.accept(response(),scope);
+  assert.equal(restart.allowed('remote_commands'),false);
+  assert.equal(restart.allowed('stills'),false);
+  assert.deepEqual((await restart.prepare(scope)).privacy_acks,[]);
 });

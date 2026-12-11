@@ -486,5 +486,5 @@ test('installer uses one per-user startup entry and starts the same resident imm
   assert.match(definition, /Join-Path \$Dir 'scripts\\presence\.mjs'/);
   assert.match(definition, /Set-ItemProperty -Path \$runKey -Name \$name -Value \$cmd/);
   assert.match(definition, /Start-Process -FilePath \$node[\s\S]*?-WindowStyle Hidden/);
-  assert.match(installer, /if \(\$NoBackgroundPresence\) \{ Set-BackgroundPresence -Dir \$RepoRoot -Remove \}\s*else \{ Set-BackgroundPresence -Dir \$RepoRoot \}/);
+  assert.match(installer, /if \(\$NoBackgroundPresence\) \{ Set-BackgroundPresence -Dir \$RepoRoot -Remove \}\s*else \{ Set-BackgroundPresence -Dir \$RepoRoot -PreserveAbsent:\$existingBeforeUpdate \}/);
 });
