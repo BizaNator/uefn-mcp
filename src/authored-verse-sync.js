@@ -140,19 +140,21 @@ export function createAuthoredVerseSync({ binding, hosted, verify, cacheDir, now
   }
 
   async function shareGraph(local, authored, graph) {
-    if (!graph || !fileHash(authored.manifestHash) || !local.complete || local.files.size !== local.observed.size) return;
+    if (!graph || !fileHash(authored.manifestHash) || !local.complete || local.files.size !== local.observed.size) return true;
     const localHash = digest([...local.files.values()].map(({ path, sha256 }) => [path, sha256]).sort());
-    if (localHash !== authored.manifestHash) return;
-    if (graph.current?.revision === authored.revision && graph.current?.sha256 === localHash) return;
+    if (localHash !== authored.manifestHash) return true;
+    if (graph.current?.revision === authored.revision && graph.current?.sha256 === localHash) return true;
     const snapshot = authoredGraphSnapshot(local.files, localHash, now());
-    if (String(hosted.url || '') !== namespace || !await verify()) return;
-    await hosted.call(SHARE_GRAPH, {
+    if (String(hosted.url || '') !== namespace || !await verify()) return false;
+    const receipt = await hosted.call(SHARE_GRAPH, {
       org_id, project_id,
       request_id: digest([org_id, project_id, authored.revision, localHash, graph.revision]),
       expected_revision: graph.revision,
       authored_manifest: { revision: authored.revision, sha256: localHash },
       snapshot,
     });
+    if (receipt?.revision !== graph.revision + 1) throw new Error('invalid_verse_graph_receipt');
+    return true;
   }
 
   return async function tick() {
@@ -180,8 +182,7 @@ export function createAuthoredVerseSync({ binding, hosted, verify, cacheDir, now
       const { upserts, deletes, remainder } = selectBatch(state, remote.contents, local);
       if (!upserts.length && !deletes.length) {
         await saveState(cacheDir, file, state);
-        await shareGraph(local, remote, remote.graph);
-        idleSignature = signature;
+        if (await shareGraph(local, remote, remote.graph)) idleSignature = signature;
         return;
       }
       state.upserts = upserts.map(({ path, sha256 }) => ({ path, sha256 }));
@@ -197,10 +198,8 @@ export function createAuthoredVerseSync({ binding, hosted, verify, cacheDir, now
       state.upserts = [];
       state.deletes = [];
       await saveState(cacheDir, file, state);
-      if (!remainder) {
-        await shareGraph(local, { revision: result.revision, manifestHash: result.manifest_sha256 }, remote.graph);
-        idleSignature = signature;
-      }
+      const finalManifest = { revision: result.revision, manifestHash: result.manifest_sha256 };
+      if (!remainder && await shareGraph(local, finalManifest, remote.graph)) idleSignature = signature;
     } catch (error) {
       const issue = error?.hosted;
       if (issue?.code === 'forbidden' || (!established && (issue?.code === 'not_found'

@@ -110,7 +110,8 @@ export async function startEditorRelay(args = {}, deps = {}) {
         cacheDir: join(env.LOCALAPPDATA || homedir(), 'uefn-mcp', 'authored-verse-sync'),
         onStatus: value => { r.authoredVerseStatus = value; },
         verify: () => withEditorCapabilityLock(client.url, () => lockDispatchRuntime(r, deps, async () => {
-          if (active !== r || r.stop || r.state !== 'running') return false;
+          if (active !== r || r.stop || r.state !== 'running'
+              || env.UEFN_MACHINE_PRESENCE === '0' || env.UEFN_HOSTED_EDITOR_RELAY === '0') return false;
           await assertFreshEditor(client, identity);
           await assertDispatchRuntime(r, deps.runtimeProbe);
           const now = await verifiedEditorProjectPath(client, pathProof);
