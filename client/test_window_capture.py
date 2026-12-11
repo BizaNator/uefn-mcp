@@ -155,6 +155,18 @@ class Capture(unittest.TestCase):
         self.assertEqual(out['origin'], [-100, 50]); self.assertEqual(self.calls[0][2], 1280)
         self.assertEqual(out['print_mode'], 'full_content'); self.assertEqual(out['dialogs'], [])
         self.assertEqual(self.calls[0][3], bridge.CAPTURE_TIMEOUT_S)
+    def test_title_and_its_uniqueness_are_reported_for_a_title_bound_recorder(self):
+        other = window('102', 43)
+        cases = [([(copy.deepcopy(self.w), MAIN_TITLE)], MAIN_TITLE, True),
+                 ([(copy.deepcopy(self.w), MAIN_TITLE), (other, MAIN_TITLE)], MAIN_TITLE, False),
+                 ([(copy.deepcopy(self.w), MAIN_TITLE), (other, 'Message Log')], MAIN_TITLE, True),
+                 ([(copy.deepcopy(self.w), '')], None, False),
+                 ([(other, 'Message Log')], None, False)]
+        for listed, title, unique in cases:
+            with patch.object(bridge, '_list_capture_windows', lambda target, listed=listed: listed, create=True), patch.object(bridge, '_WIN', True), patch.object(bridge, 'desktop_problem', lambda: None, create=True):
+                out = self.run_capture(window={'hwnd': self.w['hwnd'], 'pid': self.w['pid']})
+            self.assertTrue(out['ok'], out)
+            self.assertEqual((out['title'], out['title_unique']), (title, unique), listed)
     def test_ambiguity_refuses_without_capture(self):
         # Two editor processes, both main-titled or both untitled: refuse.
         for pair in ([(window(), MAIN_TITLE), (window('102', 43), MAIN_TITLE)],

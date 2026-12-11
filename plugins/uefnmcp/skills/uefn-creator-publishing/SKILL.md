@@ -1,6 +1,6 @@
 ---
 name: uefn-creator-publishing
-description: Publish this island from Creator Portal — private version through release, IARC, media specs, and tags. Hosted aliases creator-portal, publish-island, iarc. Child of uefn-production-workflow. Child skill: uefn-upload-moderation-gate. Pointer to the hosted playbook. No CLIENT publish or upload tool. 43.10: Enable Control Rigs in Verse may fail to launch; experimental Perception and Loot Pool cannot publish yet. 43.11: Creator Portal can block publish with Experimental editor setting(s) even when every Experimental Access option is off.
+description: Publish this island from Creator Portal — private version through release, IARC, media specs, and tags. Hosted aliases creator-portal, publish-island, iarc. Child of uefn-production-workflow. Child skill: uefn-upload-moderation-gate. Pointer to the hosted playbook. No CLIENT publish or upload tool. 43.10: Enable Control Rigs in Verse may fail to launch; experimental Perception and Loot Pool cannot publish yet. 43.11: Creator Portal can block publish with Experimental editor setting(s) even when every Experimental Access option is off. 43.12: errors.com.epicgames.cookplugin.heartbeattimeout (FORT-1206359, Needs Triage, escalated by Epic) is an Epic-side cook/validation backend failure.
 ---
 
 # Creator publishing
@@ -16,6 +16,8 @@ Hosted tools ride on this same stdio process: `call_hosted_mcp` with `tool` `lis
 **Publish / Project Size cook failure:** `errors.com.epicgames.cookplugin.cookfailure` is server-side. File an Epic bug with the cook job IDs. Not a local fix. Details: `get_skill('uefn-creator-publishing')` and `get_skill('uefn-performance-audit')`.
 
 Linux server cook failures (Epic FORT-1201205, since 21 Nov 2026) show as cook.timeout / cookplugin.cookfailure / versebuildscripterror on linux-server-vm / ServerReadyForClientsTimeout / FailedToBuildManifestServer / 'Content Download Error #2', while client cooks and edit sessions work. Treat it as a likely Epic server-side problem: don't edit Verse or re-push repeatedly. Details: `get_skill('uefn-creator-publishing')`.
+
+**Private version (FORT-1206359, Needs Triage, escalated by Epic):** Private-version publish fails Verse validation with `errors.com.epicgames.cookplugin.heartbeattimeout` even when the editor reports no Verse errors (FORT-1206359, Needs Triage, escalated by Epic). The publish validation service timed out. The cause is unconfirmed. Retry once and record the evidence. Do not edit Verse. Details: `get_skill('uefn-creator-publishing')` and `get_skill('uefn-epic-update-troubleshooting')`.
 
 **43.12 Create Release:** `errors.com.epicgames.content-service.verse_validation_build_info_resolve_error` is a transient Epic content-service backend error, not a Verse compile or validation failure. Retry Create Release after a short wait. Do not edit Verse. Details: `get_skill('uefn-creator-publishing')`.
 

@@ -1095,7 +1095,13 @@ def _do_window_screenshot(req):
         expired = next(iter(_SCOPED_SHOTS))
         del _SCOPED_SHOTS[expired]
         _SCOPED_SHOT_INPUT.pop(expired, None)
+    # The window's title, and whether no other window of this executable has the same one, so a recorder
+    # that finds windows by title (OBS) can be bound to this exact window. None when it was not listed.
+    titles = [t for w, t in windows if w["hwnd"] == identity["hwnd"]]
+    title = titles[0] if titles else None
+    title_unique = bool(title) and sum(1 for _, t in windows if t == title) == 1
     result = {"ok": True, "capture_version": 1, "target": target, "window": identity, "roi": roi,
+            "title": title[:256] if title else None, "title_unique": title_unique,
             "backend": "printwindow", "captured_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
             "sha256": hashlib.sha256(data).hexdigest(), "format": "png", "width": ow, "height": oh, "bytes": len(data),
             "scale": round(scale, 6), "origin": [x, y], "shot": sid, "print_mode": print_mode,

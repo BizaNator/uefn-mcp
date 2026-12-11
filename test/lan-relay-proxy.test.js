@@ -78,7 +78,7 @@ test('LAN session registers every relay + CU tool stdio has and proxies them', a
     await createUeFnMcpServer({ toolsets: 'all', localClipInspection: true }).connect(clipServerTransport);
     await stdioOnly.connect(clipClientTransport);
     const stdioTools = await names(stdioOnly);
-    const localOnlyTools = ['check_clip', 'check_virtual_mic_loopback', 'link_editor_frame', 'record_playtest_clip', 'share_playtest_clip'];
+    const localOnlyTools = ['check_clip', 'check_virtual_mic_loopback', 'install_recorder', 'install_virtual_audio_cable', 'link_editor_frame', 'record_playtest_clip', 'recording_status', 'share_playtest_clip', 'start_recording', 'stop_recording'];
     assert.deepEqual([...stdioTools].filter((n) => !lanTools.has(n)).sort(), localOnlyTools);
     const must = ['run_editor_python', 'take_screenshot', 'cu_screenshot', 'cu_click', 'cu_move', 'cu_type', 'cu_key', 'cu_hotkey', 'cu_scroll', 'cu_drag'];
     for (const n of must) assert.ok(lanTools.has(n), `${n} registered in LAN session`);

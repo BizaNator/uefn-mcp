@@ -56,6 +56,7 @@ test('healthy structured result and guarded default action preserve existing edi
 for (const [label,fields] of [
  ['different operation',{operationId:'wrong'}],['different project',{projectFile:'C:\\Elsewhere\\City.uefnproject'}],
  ['TCP without RPC',{relay:false}],['missing Verse',{verseWorkflow:false}],['session zero',{sessionId:0}],['unknown outcome',{uncertain:true}],
+ ['project not opened',{projectOpenVerified:false}],['elevated replacement',{launchedElevated:true}],
  ['no process',{pid:null}],['reported failure',{ok:false}],
 ]) test(`rejects success with ${label}`,async t=>{
  const opts=fixture(t);const r=await launchEditor({...opts,spawn:childResult([],0,fields)});assert.equal(r.ok,false);

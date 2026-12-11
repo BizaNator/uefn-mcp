@@ -26,6 +26,16 @@ stop_blender_relay({})
 | `UEFN_BLENDER_ROOTS` | Extra folders inputs may be read from, separated like `PATH` (`;` on Windows, `:` elsewhere). |
 | `UEFN_BLENDER_SCRIPT_DIR` | Folder of your own `.py` scripts to expose as `run_owner_script`. |
 
+### Linux and macOS
+
+When `blender` is not on the `PATH` the connector sees (a service or scheduled
+job often has a short one), it looks in `/usr/local/bin`, `/usr/bin`,
+`/snap/bin`, unpacked tarball folders such as `/opt/blender-5.1.2-linux-x64` or
+`~/blender-5.1.2-linux-x64` (newest first), `~/.local/bin`, and last the flatpak
+launcher `org.blender.Blender` (its sandbox must be able to read the work folder).
+On macOS it looks in `/Applications/Blender.app` and `~/Applications/Blender.app`.
+Set `UEFN_BLENDER_PATH` to pin one.
+
 ### Windows
 
 The Blender installer does not put `blender.exe` on `PATH`. The connector looks
