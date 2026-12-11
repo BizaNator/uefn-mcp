@@ -22,10 +22,19 @@ control with input in real-world use. PlayStation routes
 (console:ps_remote_play, console:chiaki) are reserved by the bridge. Report
 each route with the status word the hosted playbook gives it.
 
-The `gamepad` action in `enable_toolset('playtest')` is a PC playtest input.
-It plugs a virtual Xbox 360 controller in for each action, and it is not
-evidence for a console route. A driver install or an administrator prompt
-belongs to the host operator.
+How to run an Xbox playtest:
+
+1. Launch the Xbox app on the Windows PC, sign in, and start the console
+   stream in a window.
+2. Connect: `cu_screenshot` with `target: "xbox"` captures the Xbox app
+   window and returns its shot ID and window identity.
+3. Send input on that shot: `window_input` with a gamepad state, click, key
+   or text, or `cu_click` on the shot.
+4. For a scripted run, call `playtest` with `platform: "xbox"`,
+   `source: "console:xbox"` and `mode: "control"`, and give controller
+   choices such as `{"type":"controller","choice":"a_button","ms":600}`
+   in the scenario. The built-in action map turns each choice into a
+   controller report.
 
 PC playtests stay `get_skill('uefn-playtesting')`. The report is
 `get_skill('uefn-reports')`.
