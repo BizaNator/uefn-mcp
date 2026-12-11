@@ -362,6 +362,21 @@ test('an authoritative quota denial suppresses unchanged re-POSTs and allows a c
   assert.equal(calls.at(-1).input.upserts[0].text,'main := 2');
 });
 
+test('a known rejected upload cannot gain removal ownership from another checkout', async t => {
+  const {root,put,cacheDir}=await fixture(t);
+  const {hosted,files,calls}=hosting();
+  const tick=createAuthoredVerseSync({binding:binding(root),hosted,cacheDir,verify:()=>true});
+  await put('Content/Main.verse','main := 1');
+  hosted.rejectSource=true;
+  await tick();
+  hosted.rejectSource=false;
+  files.set('content/main.verse',hash('main := 1'));
+  await fs.rm(join(root,'Content/Main.verse'));
+  await tick();
+  assert.equal(files.has('content/main.verse'),true);
+  assert.equal(calls.filter(call=>call.tool==='studio_project_verse_sync').length,1);
+});
+
 test('serialized graph stays under the byte cap at maximum node, edge and finding counts', () => {
   for (const label of ['a'.repeat(80), 'α"\\'.repeat(25)]) {
     const index = count=>Array.from({length:count},(_,i)=>i);

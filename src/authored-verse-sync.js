@@ -217,6 +217,10 @@ export function createAuthoredVerseSync({ binding, hosted, verify, cacheDir, now
         // The hosted batch is atomic. Stay idle on this rejected source set until an edit or reconnect.
         quotaSignature = signature;
         onStatus({ ...status, state: 'quota_blocked', complete: false });
+        // A deterministic refusal did not publish any part of the journaled batch.
+        state.upserts = [];
+        state.deletes = [];
+        await saveState(cacheDir, file, state);
         return;
       }
       if (result?.schema_version !== VERSION || !revision(result.revision) || result.revision < remote.revision) {
