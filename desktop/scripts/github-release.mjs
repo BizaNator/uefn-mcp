@@ -18,16 +18,18 @@ export function githubRelease({ command, repository, tag, dir, run = gh }) {
   const lookup = () => {
     // The tag endpoint can omit drafts. The authenticated contents:write job
     // can see drafts in the release list. An API failure is never absence.
-    const pages = JSON.parse(run(['api', '--paginate', '--slurp', `${releases}?per_page=100`]));
-    if (!Array.isArray(pages) || !pages.length || pages.some(page => !Array.isArray(page)
-      || page.some(item => typeof item?.tag_name !== 'string' || !Number.isSafeInteger(item.id)))) {
+    const output = run(['api', '--paginate', '--jq', '.[] | [.id,.tag_name] | @json', `${releases}?per_page=100`]).trim();
+    const entries = output ? output.split(/\r?\n/).map(line => JSON.parse(line)) : [];
+    if (entries.some(item => !Array.isArray(item) || item.length !== 2 ||
+      !Number.isSafeInteger(item[0]) || item[0] < 1 || typeof item[1] !== 'string')) {
       throw new Error('Unexpected GitHub release listing');
     }
-    const matches = pages.flat().filter(release => release.tag_name === tag);
+    const matches = entries.filter(([, name]) => name === tag);
     if (matches.length > 1) throw new Error('GitHub lists multiple releases for the same tag');
     if (!matches.length) return null;
-    const release = JSON.parse(run(['api', `${releases}/${matches[0].id}`]));
-    if (release.id !== matches[0].id || release.tag_name !== tag || release.prerelease !== prerelease
+    const [id] = matches[0];
+    const release = JSON.parse(run(['api', `${releases}/${id}`]));
+    if (release.id !== id || release.tag_name !== tag || release.prerelease !== prerelease
         || typeof release.draft !== 'boolean' || !Array.isArray(release.assets)
         || release.assets.some(asset => typeof asset?.name !== 'string')) {
       throw new Error('Existing GitHub release does not match the approved tag or channel');

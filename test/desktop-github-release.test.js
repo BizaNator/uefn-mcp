@@ -29,8 +29,9 @@ function fixture(t, tag = 'desktop-v0.4.0-alpha.1') {
       const path = args.at(-1);
       if (path.includes('/tags/')) throw new Error('HTTP 404: tag endpoint is published-only');
       if (args.includes('--paginate')) {
-        assert.ok(args.includes('--slurp'));
-        return `[[${serialize(other)}],[${releases.has(101) ? serialize(releases.get(101)) : ''}]]`;
+        assert.equal(args[args.indexOf('--jq') + 1], '.[] | [.id,.tag_name] | @json');
+        return [other, ...(releases.has(101) ? [releases.get(101)] : [])]
+          .map(release => JSON.stringify([release.id, release.tag_name])).join('\r\n');
       }
       assert.equal(path, repo + '/101');
       return serialize(releases.get(101));
