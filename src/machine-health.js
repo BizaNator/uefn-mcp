@@ -1,116 +1,154 @@
 // Copyright (c) 2026 Biloxi Studios Inc. Licensed under the MIT License.
 
-// How this PC is doing, for the Studio's Machines page: CPU, RAM and GPU use, free disk, and a
-// temperature. Only numbers leave the PC: never a path, a drive letter, a device or process name.
-// Every field is optional: the report holds what this PC could read this minute.
-// Mirror of VerseIsland packages/cloudflare-worker/machine-health.ts (fields and ranges).
-//
-// CPU and RAM come from Node's own counters. Disk comes from statfs on the drive that holds the
-// user profile (where Documents\Fortnite Projects lives by default). GPU use and temperature come from nvidia-smi when the NVIDIA
-// driver installed it: one short call per check-in with a 3 s limit, skipped when it is absent.
-// The temperature is the GPU's: Windows does not give a CPU temperature without an admin driver.
-// UEFN_MACHINE_HEALTH=0 turns the report off on this PC.
-
+// PC-local Windows metrics for the signed presence check-in. The wire contains optional
+// scalars only. Its ranges and units match VerseIsland's machine-health.ts.
 import { execFile } from 'node:child_process';
-import { existsSync, statfsSync } from 'node:fs';
+import { access, statfs } from 'node:fs/promises';
 import { cpus, freemem, homedir, totalmem } from 'node:os';
-import { join } from 'node:path';
+import { win32 } from 'node:path';
 
-export const HEALTH_LIMITS = Object.freeze({
+const LIMITS = Object.freeze({
   cpu_pct: 100, ram_pct: 100, gpu_pct: 100, disk_free_gb: 1_000_000, disk_total_gb: 1_000_000, temp_c: 150,
 });
+const CPU_TIMES = ['user', 'nice', 'sys', 'irq', 'idle'];
+const GIB = 1024 ** 3;
+const MINUTE = 60_000;
 
-const GB = 1024 ** 3;
-const round = n => Math.round(n * 10) / 10;
-
-/** Keep only known fields with plain numbers in range, rounded to one decimal. */
+// Round and project again at the transport boundary. No extra properties survive.
 export function cleanHealth(raw) {
   const out = {};
-  for (const [key, max] of Object.entries(HEALTH_LIMITS)) {
-    const value = raw?.[key];
-    if (typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= max) out[key] = round(value);
+  for (const [key, max] of Object.entries(LIMITS)) {
+    const value = raw && Object.hasOwn(raw, key) ? raw[key] : undefined;
+    if (typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= max) {
+      out[key] = Math.round(value * 10) / 10;
+    }
+  }
+  if (out.disk_free_gb > out.disk_total_gb) {
+    delete out.disk_free_gb;
+    delete out.disk_total_gb;
   }
   return out;
 }
 
-/** Busy share of all cores since the previous sample (null on the first). */
 export function cpuBusy(previous, current) {
   if (!previous || previous.length !== current.length) return null;
   let busy = 0;
   let total = 0;
   for (let i = 0; i < current.length; i++) {
-    const a = previous[i].times;
-    const b = current[i].times;
-    const idle = b.idle - a.idle;
-    const all = (b.user - a.user) + (b.nice - a.nice) + (b.sys - a.sys) + (b.irq - a.irq) + idle;
-    busy += all - idle;
-    total += all;
+    const before = previous[i].times;
+    const after = current[i].times;
+    for (const kind of CPU_TIMES) {
+      const delta = after[kind] - before[kind];
+      if (!Number.isFinite(delta) || delta < 0) return null;
+      total += delta;
+      if (kind !== 'idle') busy += delta;
+    }
   }
   return total > 0 ? (busy / total) * 100 : null;
 }
 
-/** First GPU's use and temperature from nvidia-smi's csv line, e.g. "37, 61". */
 export function parseNvidiaSmi(text) {
-  const line = String(text || '').split(/\r?\n/).find(l => l.trim());
-  if (!line) return {};
-  const [use, temp] = line.split(',').map(s => Number(s.trim()));
-  return cleanHealth({ gpu_pct: use, temp_c: temp });
+  const line = (typeof text === 'string' ? text : '').split(/\r?\n/).find(value => value.trim());
+  const values = line?.split(',');
+  if (values?.length !== 2) return {};
+  const [gpu_pct, temp_c] = values.map(value => /^\d+(?:\.\d+)?$/.test(value.trim()) ? Number(value.trim()) : undefined);
+  return cleanHealth({ gpu_pct, temp_c });
 }
 
-function nvidiaSmiPath(env) {
-  if (process.platform !== 'win32') return 'nvidia-smi';
-  const system = join(env.SystemRoot || 'C:\\Windows', 'System32', 'nvidia-smi.exe');
-  if (existsSync(system)) return system;
-  const program = join(env.ProgramFiles || 'C:\\Program Files', 'NVIDIA Corporation', 'NVSMI', 'nvidia-smi.exe');
-  return existsSync(program) ? program : null;
+async function nvidiaSmiPath(env, readAccess) {
+  const roots = [env.SystemRoot || 'C:\\Windows', env.ProgramFiles || 'C:\\Program Files'];
+  const candidates = [
+    win32.join(roots[0], 'System32', 'nvidia-smi.exe'),
+    win32.join(roots[1], 'NVIDIA Corporation', 'NVSMI', 'nvidia-smi.exe'),
+  ];
+  for (const path of candidates) {
+    if (!/^[A-Za-z]:\\/.test(path)) continue;
+    try { await readAccess(path); return path; } catch { /* Missing driver utility. */ }
+  }
+  return null;
 }
 
-function runNvidiaSmi(file) {
+function readNvidia(file, run) {
   return new Promise(resolve => {
-    execFile(file, ['--query-gpu=utilization.gpu,temperature.gpu', '--format=csv,noheader,nounits'],
-      { timeout: 3000, windowsHide: true, maxBuffer: 16 * 1024 }, (error, stdout) => resolve(error ? '' : stdout));
+    run(file, ['--query-gpu=utilization.gpu,temperature.gpu', '--format=csv,noheader,nounits'],
+      { timeout: 3_000, windowsHide: true, maxBuffer: 16 * 1024, shell: false },
+      (error, stdout) => resolve(error ? '' : stdout));
   });
 }
 
-/**
- * A function the presence check-in calls once a minute. It returns the health object, or null when the
- * report is off. deps lets tests replace the probes.
- */
-export function createMachineHealthReport({ env = process.env, deps = {} } = {}) {
-  if (env.UEFN_MACHINE_HEALTH === '0') return null;
-  const readCpus = deps.cpus || cpus;
-  const readMem = deps.mem || (() => ({ total: totalmem(), free: freemem() }));
-  const statfs = deps.statfs || statfsSync;
-  const smi = deps.nvidiaSmi || (() => {
-    const file = nvidiaSmiPath(env);
-    return file ? runNvidiaSmi(file) : Promise.resolve('');
-  });
-  let lastCpus = null;
-  let smiMissing = false;
-  return async ({ folder } = {}) => {
-    const raw = {};
+function diskRoot(home, env) {
+  const drive = win32.parse(home).root;
+  // Probe the Windows system volume only for a profile on that volume. A redirected
+  // profile (including UNC or a mapped volume) is outside this PC-local measurement.
+  const system = win32.parse(env.SystemRoot || 'C:\\Windows').root;
+  return /^[A-Za-z]:\\$/.test(drive) && drive.toLowerCase() === system.toLowerCase() ? drive : null;
+}
+
+function backgroundProbe(read, { clock, interval, maxAge, stopOnEmpty = false }) {
+  let inFlight = false;
+  let available = true;
+  let earliest = 0;
+  let sample;
+  let generation = 0;
+  return {
+    get() {
+      const now = clock();
+      if (available && !inFlight && now >= earliest) {
+        earliest = now + interval;
+        inFlight = true;
+        const epoch = generation;
+        Promise.resolve().then(read).catch(() => ({})).then(values => {
+          if (generation !== epoch) return;
+          sample = Object.keys(values).length ? { values, at: clock() } : undefined;
+          if (stopOnEmpty && !sample) available = false;
+        }).finally(() => { inFlight = false; });
+      }
+      return sample && now - sample.at < maxAge ? sample.values : undefined;
+    },
+    suspend() {
+      generation++;
+      earliest = 0;
+      sample = undefined;
+    },
+  };
+}
+
+/** Keep the signed presence tick independent of filesystem and GPU probing. */
+export function createMachineHealthReport({ env = process.env, platform = process.platform, deps = {} } = {}) {
+  if (platform !== 'win32' || env.UEFN_MACHINE_HEALTH === '0') return null;
+  const readCpus = deps.cpus ?? cpus;
+  const readMem = deps.mem ?? (() => ({ total: totalmem(), free: freemem() }));
+  const clock = deps.clock ?? (() => performance.now());
+  const disk = backgroundProbe(async () => {
+    const root = diskRoot((deps.homedir ?? homedir)(), env);
+    if (!root) return {};
+    const s = await (deps.statfs ?? statfs)(root);
+    if (!(s.bsize > 0 && s.blocks > 0 && s.bavail >= 0 && s.bavail <= s.blocks)) return {};
+    return cleanHealth({ disk_free_gb: s.bavail * s.bsize / GIB, disk_total_gb: s.blocks * s.bsize / GIB });
+  }, { clock, interval: 5 * MINUTE, maxAge: 6 * MINUTE });
+  const gpu = backgroundProbe(async () => {
+    const file = await nvidiaSmiPath(env, deps.access ?? access);
+    return file ? parseNvidiaSmi(await readNvidia(file, deps.execFile ?? execFile)) : {};
+  }, { clock, interval: 2 * MINUTE, maxAge: 3 * MINUTE, stopOnEmpty: true });
+
+  let previous;
+  const report = () => {
+    const values = { ...disk.get(), ...gpu.get() };
     try {
-      const now = readCpus();
-      const busy = cpuBusy(lastCpus, now);
-      lastCpus = now;
-      if (busy !== null) raw.cpu_pct = busy;
-    } catch { /* CPU counters unavailable */ }
+      const current = readCpus();
+      values.cpu_pct = cpuBusy(previous, current);
+      previous = current;
+    } catch { previous = undefined; }
     try {
       const { total, free } = readMem();
-      if (total > 0) raw.ram_pct = ((total - free) / total) * 100;
-    } catch { /* memory counters unavailable */ }
-    try {
-      const s = statfs(folder || homedir());
-      raw.disk_free_gb = (Number(s.bavail) * Number(s.bsize)) / GB;
-      raw.disk_total_gb = (Number(s.blocks) * Number(s.bsize)) / GB;
-    } catch { /* no such folder */ }
-    if (!smiMissing) {
-      try {
-        const text = await smi();
-        if (!text) smiMissing = !deps.nvidiaSmi; // absent or failing driver: stop asking until the next start
-        Object.assign(raw, parseNvidiaSmi(text));
-      } catch { smiMissing = true; }
-    }
-    return cleanHealth(raw);
+      if (total > 0 && free >= 0 && free <= total) values.ram_pct = ((total - free) / total) * 100;
+    } catch { /* Keep the other metrics. */ }
+    return cleanHealth(values);
   };
+  report.suspend = () => {
+    previous = undefined;
+    disk.suspend();
+    gpu.suspend();
+  };
+  return report;
 }

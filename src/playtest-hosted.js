@@ -8,6 +8,7 @@ import { fetchWhoami, whoamiUrlFor } from './lan-auth.js';
 import { currentCaller } from './request-context.js';
 import { MAX_PLAYTEST_VIDEO_BYTES, readCheckedPlaytestVideo } from './check-clip.js';
 import { CLIENT_VERSION } from './client-version.js';
+import { cleanHealth } from './machine-health.js';
 
 const require = createRequire(import.meta.url);
 function openWebSocket(url, options) {
@@ -182,7 +183,7 @@ export class PlaytestHostedClient {
   }
   /** Use the exact check-in credential to identify and report any delivered command. */
   #checkinCompatibility;
-  async checkInMachine(args, { replayPending = false, notifications, privacy, capabilityReport, healthReport } = {}) {
+  async checkInMachine(args, { replayPending = false, notifications, privacy, capabilityReport, editorLog, healthReport } = {}) {
     await this.connect();
     await this.#authorize();
     const credential = { token: this.#token, session: this.session, url: String(this.url) };
@@ -190,7 +191,13 @@ export class PlaytestHostedClient {
       jsonrpc: '2.0', id: this.id++, method: 'tools/call', params: { name, arguments: fields },
     }, { credential }).then(unwrapHostedResult);
     const endpoint = new URL(credential.url);
-    const checkinScope = (notifications || privacy || capabilityReport || healthReport) && !this.#caller && endpoint.protocol === 'https:'
+    let account;
+    const identify = async () => {
+      account ??= fetchWhoami(whoamiUrlFor(credential.url), credential.token, this.fetch, this.timeoutMs);
+      return (await account).uid;
+    };
+    const matchesRegistration = matches => matches(credential.url, credential.token, identify);
+    const checkinScope = (notifications || privacy || capabilityReport) && !this.#caller && endpoint.protocol === 'https:'
       && !endpoint.username && !endpoint.password && !endpoint.search && !endpoint.hash && /^\/mcp\/?$/.test(endpoint.pathname)
       ? { endpoint: credential.url, credentialKey: createHash('sha256').update(credential.token).digest('hex'), machineId: args.machine_id }
       : null;
@@ -214,15 +221,33 @@ export class PlaytestHostedClient {
         inventory = privacy?.allowed('capabilities') === false ? [] : capabilityReport();
       }
     } catch { /* Keep presence independent of local inventory probes. */ }
-    // CPU, RAM, GPU, disk and temperature as numbers only (machine-health.js).
+    const officialTelemetryEndpoint = !this.#caller && ['uefnmcp.com', 'verseisland.com'].includes(endpoint.hostname)
+      && endpoint.protocol === 'https:' && !endpoint.port && !endpoint.username && !endpoint.password
+      && !endpoint.search && !endpoint.hash && /^\/mcp\/?$/.test(endpoint.pathname);
+    let logField;
+    if (editorLog) {
+      try {
+        if (officialTelemetryEndpoint && !compatibility?.editorLog && privacy?.allowed('capabilities') !== false) {
+          logField = await editorLog.prepare(matchesRegistration);
+          if (privacy?.allowed('capabilities') === false) { editorLog.suspend(); logField = undefined; }
+        } else editorLog.suspend();
+      } catch { editorLog.suspend(); }
+    }
     let health;
-    try {
-      if (checkinScope && healthReport && !compatibility?.health) health = await healthReport();
-    } catch { /* Keep presence independent of local health probes. */ }
-    if (health && !Object.keys(health).length) health = undefined;
+    if (healthReport) {
+      try {
+        if (officialTelemetryEndpoint && !compatibility?.health && privacy?.allowed('capabilities') !== false) {
+          const values = cleanHealth(await healthReport());
+          if (privacy?.allowed('capabilities') === false) healthReport.suspend?.();
+          else if (Object.keys(values).length) health = values;
+        } else healthReport.suspend?.();
+      } catch { /* Leave a failed health sample out of the signed check-in. */ }
+    }
+    const { editor_log: _unscopedLog, health: _unscopedHealth, ...presenceFields } = args;
     const fields = () => ({
-      ...args, ...privacyFields, ...(acks === undefined ? {} : { notice_acks: acks }),
+      ...presenceFields, ...privacyFields, ...(acks === undefined ? {} : { notice_acks: acks }),
       ...(Array.isArray(inventory) ? { capabilities: inventory } : {}),
+      ...(logField ? { editor_log: logField } : {}),
       ...(health ? { health } : {}),
     });
     let checkin;
@@ -234,19 +259,32 @@ export class PlaytestHostedClient {
       const unsupportedNotices = acks !== undefined && /\bnotice_acks\b/.test(message);
       const unsupportedPrivacy = Boolean(privacyFields && /\bprivacy(?:_acks)?\b/.test(message));
       const unsupportedInventory = Array.isArray(inventory) && /\bcapabilities\b/.test(message);
-      const unsupportedHealth = Boolean(health) && /\bhealth\b/.test(message);
-      if (!(unsupportedNotices || unsupportedPrivacy || unsupportedInventory || unsupportedHealth) ||
+      const unsupportedEditorLog = Boolean(logField) && /\beditor_log\b/.test(message)
+        && /-32602|invalid (?:arguments|params)|input validation error/i.test(message);
+      const unsupportedHealth = Boolean(health) && /\bhealth\b/.test(message)
+        && /-32602|invalid (?:arguments|params)|input validation error/i.test(message);
+      if (!(unsupportedNotices || unsupportedPrivacy || unsupportedInventory || unsupportedEditorLog || unsupportedHealth) ||
           !/unrecognized|unknown|unexpected|not allowed|additional propert/i.test(message)) throw error;
       this.#checkinCompatibility = { endpoint: credential.url, retryAt: Date.now() + 5 * 60_000,
         notices: Boolean(compatibility?.notices || unsupportedNotices),
         privacy: Boolean(compatibility?.privacy || unsupportedPrivacy),
         inventory: Boolean(compatibility?.inventory || unsupportedInventory),
+        editorLog: Boolean(compatibility?.editorLog || unsupportedEditorLog),
         health: Boolean(compatibility?.health || unsupportedHealth) };
       if (unsupportedNotices) acks = undefined;
       if (unsupportedPrivacy) privacyFields = undefined;
       if (unsupportedInventory) inventory = undefined;
-      if (unsupportedHealth) health = undefined;
+      // Retry only a strict argument rejection that happened before dispatch.
+      if (unsupportedEditorLog) { editorLog.suspend(); logField = undefined; }
+      if (unsupportedHealth) { healthReport.suspend?.(); health = undefined; }
       checkin = await request('studio_machine_checkin_all', fields());
+    }
+    if (logField) {
+      if (!checkin?.editor_log || checkin.editor_log.skipped === 'unsupported') {
+        this.#checkinCompatibility = { ...this.#checkinCompatibility, endpoint: credential.url,
+          retryAt: Date.now() + 5 * 60_000, editorLog: true };
+        editorLog.suspend();
+      } else editorLog.accept(logField, checkin.editor_log);
     }
     if (acks !== undefined) {
       void Promise.resolve().then(() => notifications.accept(checkin, checkinScope)).catch(() => {});
@@ -254,16 +292,11 @@ export class PlaytestHostedClient {
     if (privacyFields) {
       try { await privacy.accept(checkin, checkinScope); } catch { /* Keep the check-in usable. */ }
     }
-    let account;
-    const identify = async () => {
-      account ??= fetchWhoami(whoamiUrlFor(credential.url), credential.token, this.fetch, this.timeoutMs);
-      return (await account).uid;
-    };
     const stillEndpoint = new URL(credential.url);
     const secureStills = !this.#caller && stillEndpoint.protocol === 'https:' && !stillEndpoint.username
       && !stillEndpoint.password && /^\/mcp\/?$/.test(stillEndpoint.pathname);
     const stillContext = !secureStills ? {} : {
-      matchesRegistration: matches => matches(credential.url, credential.token, identify),
+      matchesRegistration,
       identifyStillProject: fields => request('project_identify', fields),
       sendStill: fields => request('studio_machine_still_upload', fields),
     };

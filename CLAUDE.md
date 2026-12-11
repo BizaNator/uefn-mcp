@@ -48,10 +48,16 @@ Windows first-run: `irm https://uefnmcp.com/install.ps1 | iex` then one stdio
   Studio's Timed pictures interval (`src/machine-stills.js`).
   The updated `:8766` bridge loads after project setup and an editor restart.
   Set `UEFN_MACHINE_STILLS=0` to opt this PC out.
-  Each check-in also carries PC health as numbers only (CPU, RAM and GPU
-  percent, free and total disk of the profile drive, GPU temperature from
-  nvidia-smi when the driver installed it) for the Machines squares
-  (`src/machine-health.js`). `UEFN_MACHINE_HEALTH=0` turns it off.
+  While a registered UEFN project is open, each check-in can carry up to 200 new editor log
+  lines (errors, warnings and known problems such as a crash, Epic services down,
+  an import error or a resized texture), redacted on the PC. Lines can link to a
+  hosted playtest in the same project (`src/editor-log-stream.js`). Pause stops collections.
+  Set `UEFN_EDITOR_LOG_STREAM=0` to opt this PC out.
+  Signed Windows presence can also send CPU, RAM and GPU utilization and GPU temperature with a
+  supported NVIDIA driver. Disk capacity uses GiB from the Windows system volume when it holds the
+  user profile. Missing readings are omitted. No device names or paths are sent. The PC privacy
+  pause stops health reporting. Set `UEFN_MACHINE_HEALTH=0` to opt out. An omitted report expires
+  after ten minutes from its latest accepted check-in.
   The PC owner's privacy switches (owner, 11 Dec 2026: default on, with pause or
   disable, synced to the Portal): start at sign-in, remote open/close/sync, timed
   pictures, and a pause of up to 7 days. Preferences are stored by verified
