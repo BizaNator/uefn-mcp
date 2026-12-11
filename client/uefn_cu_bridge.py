@@ -1953,11 +1953,35 @@ _DISPATCH = {
     "scroll": _do_scroll, "type": _do_type, "key": _do_key, "hotkey": _do_hotkey, "position": _do_position,
     "quit": _do_quit,
 }
-_NEEDS_DESKTOP = {"screenshot", "window_screenshot", "window_input", "window_click", "xbox_pointer", "click", "move", "drag", "scroll", "type", "key", "hotkey", "position"}
+_CU_INPUT_COMMANDS = {"window_input", "window_click", "xbox_pointer", "click", "move", "drag",
+                      "scroll", "type", "key", "hotkey"}
+_NEEDS_DESKTOP = _CU_INPUT_COMMANDS | {"screenshot", "window_screenshot", "position"}
 _LOCK = threading.Lock()  # one mouse, one keyboard: never interleave two requests
 
 
-def _run_one(req):
+def _admit_seat_input(req, seat_required, admit_operator_seat):
+    if not seat_required and admit_operator_seat is None and "seat_dispatch_receipt" not in req:
+        return req
+    receipt = req.get("seat_dispatch_receipt")
+    if admit_operator_seat is None:
+        raise ValueError("operator_seat_validation_unavailable")
+    if (not isinstance(receipt, str) or not 1 <= len(receipt) <= 256
+            or not all(ch.isascii() and (ch.isalnum() or ch in "-_") for ch in receipt)):
+        raise ValueError("operator_seat_receipt_required")
+    action = {key: value for key, value in req.items() if key != "seat_dispatch_receipt"}
+    try:
+        # Only the trusted runtime may supply this adapter. It must validate
+        # the exact current requester, registered PC, seat generation and action,
+        # then consume the one-use receipt. A client-supplied lease ID is not proof.
+        allowed = admit_operator_seat(receipt, action)
+    except Exception:
+        raise ValueError("operator_seat_validation_unavailable") from None
+    if allowed is not True:
+        raise ValueError("operator_seat_not_held")
+    return action
+
+
+def _run_one(req, *, seat_required=False, admit_operator_seat=None):
     cmd = req.get("cmd") or req.get("command")
     if cmd == "input_status":
         try:
@@ -1995,6 +2019,10 @@ def _run_one(req):
                 problem = desktop_problem()
                 if problem:
                     return {"ok": False, "error": problem}
+            if cmd in _CU_INPUT_COMMANDS:
+                # An admitted request may have waited here behind another gesture.
+                # Check the current seat only after acquiring the dispatch lock.
+                req = _admit_seat_input(req, seat_required, admit_operator_seat)
             return fn(req)
     except (ValueError, KeyError, RuntimeError) as exc:
         # Things the caller can act on: say what, without a traceback.
@@ -2003,7 +2031,7 @@ def _run_one(req):
         return {"ok": False, "error": traceback.format_exc()}
 
 
-def _handle(conn):
+def _handle(conn, seat_required=False, admit_operator_seat=None):
     conn.settimeout(120)
     f = conn.makefile("rwb")
     try:
@@ -2013,7 +2041,7 @@ def _handle(conn):
         if not line:
             return
         req = json.loads(line.decode("utf-8"))
-        out = _run_one(req)
+        out = _run_one(req, seat_required=seat_required, admit_operator_seat=admit_operator_seat)
         f.write((json.dumps(out, default=str) + "\n").encode("utf-8"))
         f.flush()
     except Exception:
@@ -2029,7 +2057,11 @@ def _handle(conn):
             pass
 
 
-def main():
+def main(*, seat_required=False, admit_operator_seat=None):
+    # The desktop service launcher owns policy selection, never the socket caller.
+    # Direct execution is the existing unmanaged launcher. A managed launcher
+    # must supply an authenticated single-use admission adapter.
+
     if not _WIN:
         print("uefn_cu_bridge: Windows only.")
         return 1
@@ -2056,7 +2088,7 @@ def main():
             conn, _addr = srv.accept()
         except OSError:
             break
-        threading.Thread(target=_handle, args=(conn,), daemon=True).start()
+        threading.Thread(target=_handle, args=(conn, seat_required, admit_operator_seat), daemon=True).start()
     return 0
 
 

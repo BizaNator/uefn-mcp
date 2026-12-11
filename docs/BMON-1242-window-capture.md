@@ -163,3 +163,23 @@ console feeds, local Qwen screen reading on :7077, and reuse of cleanup/memory
 calculation helpers. Those remain separate increments. This patch neither
 launches nor configures those services, claims their readiness, nor duplicates
 existing Epic/performance tools.
+
+
+### Shared Studio operator seat
+
+The bridge can enforce seat admission at the point where it takes its local
+input lock. A managed runtime must supply trusted admission for each queued
+input dispatch. Admission must check the exact authenticated requester and
+enrollment, registered machine/account and Studio scope, current seat lease
+generation, and requested action. It consumes a short-lived single-use
+receipt. A takeover must make an earlier queued receipt fail even if the new
+holder has the same displayed name. Read-only capture and the cancellation
+control stay outside seat admission.
+
+The hosted `studio_machine_seat` validate call currently validates only the
+credential that made that hosted call. It cannot verify another requester's
+seat using the machine owner's credential. The shipped bridge launcher has
+no runtime-bound seat receipt issuer or authenticated adapter. Managed input
+enforcement cannot be enabled until that transport and the on-prem machine
+registration mapping are provided. Preserve the unmanaged path and do not
+pass a requester's bearer or self-reported lease to the desktop bridge as proof.
