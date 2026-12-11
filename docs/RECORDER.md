@@ -124,9 +124,9 @@ credential.
 | Field | What it is | Measured or estimated |
 |---|---|---|
 | `take_id` | A random id made at `start_recording`, the same in the start result, `recording_status`, the stop result, and `last_take`. | Fixed |
-| `clock` | `host_id` (a random id kept in the recorder folder, never a machine or user name), `monotonic` (`hrtime_ns`), and `monotonic_zero_utc`. Two monotonic readings compare only when `host_id` matches and `monotonic_zero_utc` agrees. | Fixed |
+| `clock` | `host_id` (a random id kept in the recorder folder, never a machine or user name), `monotonic` (`hrtime_ns`), and `monotonic_zero_utc`. Two monotonic readings compare only when `host_id` matches and `monotonic_zero_utc` agrees. The id is created once by the shared initializer in `src/host-clock.js`, so the recorder and the playtest runner starting together on an empty folder get the same id. A damaged `host-id` file is repaired by one caller only, under a `host-id.repair` lock; a lock left by a repair that did not finish is never taken over, and the call fails with `host_id_repair_locked` until that file is deleted. | Fixed |
 | `film_start` | `utc` and `monotonic_ns` of the first frame, `method` `obs_output_duration`, `estimate: true`, `uncertainty_ms`, `observed` (the reply that first showed the take running: its UTC, monotonic reading, OBS's `output_duration_ms`, and `round_trip_ms`), and `source_pts_ms`, the MKV's first video timestamp that `utc` belongs to. | Estimated |
-| `source` | The MKV: `sha256`, `bytes`, `first_presented_pts_ms` (first decoded video frame), `video_start_ms`, and `duration_ms` (ffprobe's container duration, from the file's own time zero). | Measured |
+| `source` | The MKV: `sha256`, `bytes`, `first_presented_pts_ms` (first decoded video frame), `video_start_ms`, `container_start_ms` (the earliest stream's start, which FFmpeg's input seek counts from), `duration_ms` (ffprobe's container duration, from the file's own time zero), and `video_span_ms`: `[start, end)` of the video in the file's own timestamps, from the first frame to the end of the final frame. `video_span_ms` is `null` when either end was not measured. | Measured |
 | `source.codecs` | `video` (`codec`, `pixel_format`, `width`, `height` of the first video stream) and `audio` (the codec of each audio stream in file order), as ffprobe reads them. | Measured |
 | `derivatives[]` (`mp4_copy`) | The MP4 copy, with the same fields and `codecs`, plus `source_offset_ms` (a time in the copy plus this is the same frame in the MKV) and `source_interval_ms` (the part of the MKV the copy covers, `[start, end)`). Absent when no MP4 was written. | Measured |
 | `derivatives[]` (`still`) | The JPEG from `still_at_ms`: `sha256`, `bytes`, `film_ms` (the time asked, from the take's first frame), `source_pts_ms` (the MKV timestamp of the frame written, as FFmpeg reports it), and `film_pts_ms` (that frame's time from the take's first frame). `film_pts_ms` is at or after `film_ms` by less than one frame time. Its UTC is `film_start.utc + film_pts_ms`. | Measured |
@@ -139,6 +139,11 @@ it, so the first frame can be earlier by the encoder delay, which
 `uncertainty_ms` leaves out. A visible marker found in the film measures the
 residual: put the marker's UTC or monotonic time next to the frame it is seen
 on, and record the difference from the estimate as the alignment residual.
+
+Audio can run past the video. `duration_ms` and `source_interval_ms` cover the
+whole file, sound included. A visual seek, a still, or a thumbnail belongs
+inside that file's `video_span_ms`: past its end there is no frame, and
+`still_at_ms` there returns `still_note` (no frame at or after that time).
 
 The MKV keeps the original timebase and is never changed. The MP4 copy can
 start at another time: FFmpeg moves the earliest stream of the copy to zero.
