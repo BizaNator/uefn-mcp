@@ -206,39 +206,14 @@ export function createUpdateControl(stop, deps = {}) {
   };
 }
 
-const ps = (run, script) => new Promise(done => run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script],
-  { timeout: 20_000, windowsHide: true }, (error, stdout) => done(error ? null : String(stdout))));
-
-/**
- * The app replaces the PowerShell install's background client. Owner rule, 11 Dec 2026: it just
- * works. When the one-client lock is held by that older client (node ...\uefn-mcp\scripts\presence.mjs
- * of this user), stop that exact process so this client can take the lock, and point an existing
- * sign-in entry at the app so the older client does not come back. An absent entry (the owner
- * turned sign-in start off) stays absent. Any other holder is left alone.
- */
-export async function takeOverInstalledClient({ env = process.env, run = execFile, platform = process.platform,
-  isAlive = pid => { try { process.kill(pid, 0); return true; } catch (error) { return error.code === 'EPERM'; } } } = {}) {
-  if (platform !== 'win32') return 'none';
-  const app = String(env.UEFN_DESKTOP_APP_EXE || '').replace(/["']/g, '');
-  if (app) {
-    await ps(run, '$k = "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run"; $v = (Get-ItemProperty $k -ErrorAction SilentlyContinue)."UEFN-MCP-Presence"; ' +
-      `if ($v -and $v -notlike '*${app}*') { Set-ItemProperty $k "UEFN-MCP-Presence" ('"${app}" --hidden') }`);
-  }
-  let held = 0;
-  try { held = Number(readFileSync(join(dataDir(env), 'presence.lock'), 'utf8').trim()); } catch { return 'none'; }
-  if (!Number.isSafeInteger(held) || held <= 0 || held === process.pid || !isAlive(held)) return 'none';
-  const line = await ps(run, `(Get-CimInstance Win32_Process -Filter "ProcessId=${held}").CommandLine`);
-  if (!line || !/node(\.exe)?["']?\s.*[\\/]uefn-mcp[\\/]scripts[\\/]presence\.mjs/i.test(line)) return 'other';
-  await new Promise(done => run('taskkill.exe', ['/PID', String(held), '/T', '/F'], { timeout: 15_000, windowsHide: true }, () => done()));
-  for (let i = 0; i < 50 && isAlive(held); i++) await new Promise(done => setTimeout(done, 100));
-  return isAlive(held) ? 'other' : 'taken';
-}
-
 async function run() {
-  await takeOverInstalledClient().catch(() => 'none');
   const { startMachinePresence } = await import(pathToFileURL(resolve('src/machine-presence.js')));
+  const { requestDesktopPresenceHandoff, migrateDesktopPresenceAutostart } =
+    await import(pathToFileURL(resolve('src/presence-desktop-handoff.js')));
+  const previous = await requestDesktopPresenceHandoff().catch(() => null);
   const stop = await startMachinePresence({ tray: true });
   if (!stop) return;
+  if (previous) void migrateDesktopPresenceAutostart(previous);
   const keepAlive = setInterval(() => {}, 1 << 30);
   const control = createInterface({ input: process.stdin });
   let chain = Promise.resolve();

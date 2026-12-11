@@ -42,7 +42,7 @@ function render(state) {
   $('check-update').textContent = state.update.state === 'ready' ? 'Install now' : 'Check for updates';
   countdown = state.countdown;
   drawCountdown();
-  $('client-words').textContent = state.client_notice || clientWords(view.client, state.client_version);
+  $('client-words').textContent = state.client_notice || (view.state === 'other_client' ? view.words : clientWords(view.client, state.client_version));
 }
 
 let countdown = null;

@@ -376,7 +376,7 @@ pub fn view(published: &Option<Value>, pending: &mut Option<Pending>, client: &'
         "limited" => "Checked in, some switches off".into(),
         "trouble" if client == "missing" => "The client is missing. Reinstall UEFNMCP".into(),
         "trouble" => "Cannot reach UEFNMCP just now".into(),
-        "other_client" => "Waiting for another UEFNMCP client on this PC".into(),
+        "other_client" => "Waiting for presence. If the PowerShell installation is still running, update it to v1.0.22 or later so it can hand off when idle.".into(),
         "starting" => "Starting".into(),
         _ => "Not signed in yet".into(),
     };

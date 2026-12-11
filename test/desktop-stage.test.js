@@ -272,30 +272,9 @@ test('only a confirmed responsive save rejection at least 15 minutes earlier arm
   assert.equal(calls.at(-1), false);
 });
 
-test('the app takes over from the PowerShell install: only that older client is stopped, and the sign-in entry follows', async () => {
-  const { mkdtempSync, mkdirSync, writeFileSync } = await import('node:fs');
-  const { tmpdir } = await import('node:os');
-  const { join } = await import('node:path');
-  const child = await import('../desktop/scripts/presence-child.mjs');
-  const env = { LOCALAPPDATA: mkdtempSync(join(tmpdir(), 'desk-take-')), UEFN_DESKTOP_APP_EXE: 'C:\\Apps\\UEFNMCP\\uefnmcp-desktop.exe' };
-  mkdirSync(join(env.LOCALAPPDATA, 'uefn-mcp'));
-  writeFileSync(join(env.LOCALAPPDATA, 'uefn-mcp', 'presence.lock'), '4242');
-  const make = commandLine => {
-    const calls = []; let alive = true;
-    const run = (file, args, _options, done) => {
-      calls.push([file, args.join(' ')]);
-      if (file === 'taskkill.exe') alive = false;
-      done(null, /Win32_Process/.test(args.join(' ')) ? commandLine : '');
-    };
-    return { calls, deps: { env, run, platform: 'win32', isAlive: () => alive } };
-  };
-  const older = make('"C:\\Program Files\\nodejs\\node.exe"  "C:\\Users\\A\\AppData\\Local\\uefn-mcp\\scripts\\presence.mjs"');
-  assert.equal(await child.takeOverInstalledClient(older.deps), 'taken');
-  assert.match(older.calls[0][1], /UEFN-MCP-Presence.*--hidden/);
-  assert.deepEqual(older.calls.at(-1), ['taskkill.exe', '/PID 4242 /T /F']);
-
-  const stranger = make('"C:\\Program Files\\nodejs\\node.exe" C:\\other\\server.js');
-  assert.equal(await child.takeOverInstalledClient(stranger.deps), 'other');
-  assert.equal(stranger.calls.some(call => call[0] === 'taskkill.exe'), false);
-  assert.equal(await child.takeOverInstalledClient({ ...older.deps, platform: 'linux' }), 'none');
+test('Desktop startup requests cooperative handoff before it can migrate a legacy registration', () => {
+  const startup = readFileSync(new URL('../desktop/scripts/presence-child.mjs', import.meta.url), 'utf8').split('async function run()')[1];
+  assert.match(startup, /await requestDesktopPresenceHandoff\(\)[\s\S]*await startMachinePresence[\s\S]*if \(!stop\) return;[\s\S]*if \(previous\) void migrateDesktopPresenceAutostart\(previous\)/);
+  assert.doesNotMatch(startup, /taskkill|Stop-Process/);
+  assert.ok(clientFiles(['client/desktop-presence-peer.ps1']).includes('client/desktop-presence-peer.ps1'));
 });

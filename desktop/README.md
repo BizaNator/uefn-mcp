@@ -10,7 +10,7 @@ What it does:
 - Draws the tray icon and the settings window from the state file presence publishes, and hands the
   PC owner's switches back through the request file, the same two files `tray.ps1` used. Presence is
   started with `UEFN_MACHINE_TRAY=app`, so no PowerShell icon starts, and with `UEFN_DESKTOP_APP_EXE`,
-  so an explicit “Start at sign-in” change can start the app (`--hidden`). Starting the app preserves an existing sign-in choice and does not migrate it.
+  so an explicit “Start at sign-in” change can start the app (`--hidden`). The app preserves the profile’s existing sign-in choice.
 - Opens Messages from the Portal in its own window. That window loads uefnmcp.com and gets none of
   the app's commands (`src-tauri/capabilities/default.json` lists the settings window only).
 - Updates itself from `https://uefnmcp.com/download/desktop/latest.json`. The update is verified
@@ -93,9 +93,8 @@ release), live view, remote control and take over.
 
 ## Taking over from the PowerShell install
 
-The app replaces the background client the PowerShell install starts at sign-in. When the app's
-client starts and the one-client lock is held by that older client (`node ...\uefn-mcp\scripts\presence.mjs`
-of the same user), it stops that exact process and takes the lock, and an existing
-`UEFN-MCP-Presence` sign-in entry is pointed at the app (`--hidden`). An entry the owner removed
-stays removed. Any other lock holder is left alone and the window says it is waiting.
-`takeOverInstalledClient` in `scripts/presence-child.mjs`. First seen missing on a real PC, 11 Dec 2026.
+Desktop asks an existing PowerShell-installed resident to hand off when idle. This requires
+native client v1.0.22 or later. On an older install, update that client through its normal
+update path, then reopen Desktop. The existing resident keeps serving until it can release
+its own lock. Desktop migrates the existing standard sign-in entry after it owns presence.
+The per-user opt-out and custom startup entries stay in effect.
