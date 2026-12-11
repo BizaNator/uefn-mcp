@@ -322,7 +322,10 @@ export async function withTimedEditor(routing, matchesRegistration, identifyStil
     const comparable = value => process.platform === 'win32' ? normalize(value).toLowerCase() : normalize(value);
     return current() && path && comparable(path) === comparable(r.localProjectPath) && onDiskGuid(path) === guid;
   };
-  if (!await verify() || !await matchesRegistration(r.matchesRegistration)) return null;
+  // Refuse closed/replaced listeners before hosted work, without refreshing the
+  // shared native MCP session outside its capability lock.
+  await assertDispatchRuntime(r, r.runDeps.runtimeProbe);
+  if (!current() || !await matchesRegistration(r.matchesRegistration)) return null;
   const resolved = await identifyStillProject({ org_id: routing.org_id, project_id: routing.project_id });
   if (!current() || resolved?.found !== true || resolved.org_id !== routing.org_id
       || resolved.project?.canonical_id !== routing.project_id || resolved.project.merged_into

@@ -71,7 +71,12 @@ test('timed capture requires the enrolled canonical Studio, current project and 
   const projectFile = join(dir, 'City.uefnproject');
   const guid = '7457519bef99428995f74a1d97a16c38';
   await writeFile(projectFile, JSON.stringify({ bindings: { projectId: guid } }));
-  const client = { ...makeClient(async () => {}), instance: { ...discovery.identity.instance, projectFile } };
+  let lockHeld = false;
+  let enforceLock = false;
+  const client = {
+    ...makeClient(async () => {}, async () => { if (enforceLock) assert.equal(lockHeld, true); }),
+    instance: { ...discovery.identity.instance, projectFile },
+  };
   const runtimeDiscovery = { ...discovery, identity: { ...discovery.identity, instance: client.instance } };
   let ticks = startTicks;
   let captures = 0;
@@ -97,7 +102,11 @@ test('timed capture requires the enrolled canonical Studio, current project and 
     return { image: Buffer.from('fixture') };
   };
   await startEditorRelay(scoped, { hosted, client, discover: async () => runtimeDiscovery,
-    runtimeProbe: runtimeProbe({ ticks: () => ticks }), withRuntimeLock: async (_id, operate) => operate() });
+    runtimeProbe: runtimeProbe({ ticks: () => ticks }), withRuntimeLock: async (_id, operate) => {
+      lockHeld = true;
+      try { return await operate(); } finally { lockHeld = false; }
+    } });
+  enforceLock = true;
   try {
     assert.equal(await withTimedEditor({ ...scoped, org_id: 'another-studio' }, matcher, identify, capture), null);
     assert.equal(await withTimedEditor(scoped, () => false, identify, capture), null);
