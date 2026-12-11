@@ -110,13 +110,13 @@ test('a reused PID before dispatch refuses the claim without calling the replace
   const calls = [];
   let native = 0;
   let ticks = startTicks;
+  const lock = [];
   const client = makeClient(async () => { native++; });
   const hosted = { call: async (name, args) => {
     if (name === 'project_identify') return project;
     if (name === 'editor_relay_register') return { catalog_sha256: 'hash', editor_dispatch_coordinated: true };
     assert.ok(!Object.hasOwn(args, 'editor_runtime_id'));
     if (name === 'editor_relay_poll') {
-      ticks = '639326664000010000';
       return { command: { call_id: 'reused-pid', dispatch_token: 'dispatch', toolset: 'Test.Tools', tool: 'Act',
         arguments: {}, catalog_sha256: 'hash', schema_sha256: schemaSha256(schema) } };
     }
@@ -124,9 +124,17 @@ test('a reused PID before dispatch refuses the claim without calling the replace
     return {};
   } };
   await startEditorRelay({ project_id: 'city' }, { hosted, client, discover: async () => discovery,
-    runtimeProbe: runtimeProbe({ calls, ticks: () => ticks }) });
+    runtimeProbe: runtimeProbe({ calls, ticks: () => ticks }),
+    withRuntimeLock: async (id, dispatch) => {
+      assert.match(id, /^[0-9a-f]{64}$/);
+      lock.push('acquired');
+      ticks = '639326664000010000';
+      try { return await dispatch(); } finally { lock.push('released'); }
+    },
+  });
   assert.equal((await done()).state, 'stopped');
   assert.equal(native, 0);
+  assert.deepEqual(lock, ['acquired', 'released']);
   assert.equal(calls.length, 2);
   assert.deepEqual(completed.map(({ status, result }) => [status, result.error]), [['error', 'native_editor_identity_changed']]);
 });

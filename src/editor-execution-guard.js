@@ -133,10 +133,12 @@ export async function withVerifiedEditorRuntime(read, operation, { signal, expec
   const runtime = await read();
   signal?.throwIfAborted();
   if (expectedRuntimeId && runtime?.id !== expectedRuntimeId) throw new Error('native_editor_identity_changed');
-  if (!runtime) {
-    if (activeEditorRuntime()) throw new Error('native_editor_identity_changed');
+  const held = activeEditorRuntime();
+  if (held) {
+    if (runtime?.id !== held) throw new Error('native_editor_identity_changed');
     return operation();
   }
+  if (!runtime) return operation();
   return lock(runtime.id, async () => {
     if ((await read())?.id !== runtime.id) throw new Error('native_editor_identity_changed');
     return operation();
@@ -145,10 +147,12 @@ export async function withVerifiedEditorRuntime(read, operation, { signal, expec
 
 export async function withEpicEditorRuntime(client, operation) {
   const runtime = await readEditorRuntime(client, 'uefn');
-  if (!runtime) {
-    if (activeEditorRuntime()) throw new Error('native_editor_identity_changed');
+  const held = activeEditorRuntime();
+  if (held) {
+    if (runtime?.id !== held) throw new Error('native_editor_identity_changed');
     return operation();
   }
+  if (!runtime) return operation();
   const { projectName, projectFile, projectDirectory } = client.instance;
   const fingerprint = projectName || projectFile || projectDirectory ? editorIdentity(client) : null;
   return withEditorRuntimeLock(runtime.id, async () => {

@@ -39,7 +39,7 @@ export function editorBindingFrom(relay) {
   return {
     engine: relay.engine,
     processId: instance.processId,
-    ...(relay.runtime ? { processStartedFileTime: relay.runtime.fileTime } : {}),
+    ...(relay.runtime ? { editorRuntimeId: relay.runtime.id, processStartedFileTime: relay.runtime.fileTime } : {}),
     projectName: instance.projectName || '',
     projectFile: instance.projectFile || '',
     projectDirectory: instance.projectDirectory || '',

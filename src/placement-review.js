@@ -215,7 +215,9 @@ export async function placementProbe(args = {}, deps = {}) {
   const code = buildPlacementProbe(args, deps.editorBinding);
   const common = { proof_level: 'native_editor_probe', read_only: true, navigation: 'NOT_WITNESSED', runtime: 'NOT_WITNESSED' };
   try {
-    const reply = await (deps.runEditorPython || runEditorPython)(code, { timeoutMs: 20000 });
+    const reply = await (deps.runEditorPython || runEditorPython)(code, {
+      timeoutMs: 20000, expectedEditorRuntimeId: deps.editorBinding?.editorRuntimeId,
+    });
     if (String(reply?.error || '').includes('editor_transport_not_bound')) throw refusal('editor_transport_not_bound');
     if (!reply?.ok || !reply.result || reply.result.schema_version !== 1 || !Array.isArray(reply.result.actors) || !Array.isArray(reply.result.probes)) return { ...common, status: 'unavailable', error: redactEvidence(reply?.error || 'native probe result unavailable') };
     const result = redactEvidence(reply.result);

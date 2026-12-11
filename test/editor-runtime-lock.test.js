@@ -50,6 +50,10 @@ test('waiters recheck runtime and nested context cannot outlive the held mutex',
   await lock(first, async () => {
     assert.equal(activeEditorRuntime(), first);
     assert.equal(await lock(first, () => 'nested'), 'nested');
+    let reads = 0;
+    assert.equal(await withVerifiedEditorRuntime(async () => { reads++; return { id: first }; }, () => 'auxiliary', { lock }), 'auxiliary');
+    assert.equal(reads, 1);
+    await assert.rejects(withVerifiedEditorRuntime(read, () => assert.fail('wrong transport'), { lock }), /native_editor_identity_changed/);
     await assert.rejects(lock(second, () => assert.fail('cross-runtime nesting')), /native_editor_identity_changed/);
     detached = held.then(() => lock(first, () => activeEditorRuntime()));
   });

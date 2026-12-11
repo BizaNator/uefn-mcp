@@ -16,6 +16,7 @@ import { EpicMcpClient } from './epic-mcp-client.js';
 import { UnrealMcpClient } from './unreal-mcp-client.js';
 import { editorIdentity, assertFreshEditor, bindEditorProject, islandFromEditorLogs, readEditorRuntime, validateLiveNativeTool } from './editor-execution-guard.js';
 import { nativeInputSchema, schemaSha256 } from './epic-native-tools.js';
+import { withEditorRuntimeLock } from './editor-runtime-lock.js';
 import { capturePlaytestFrame } from './playtest-capture.js';
 import { rememberStagedEditorFrame, selectStagedEditorFrame } from './editor-frame-history.js';
 import {
@@ -108,6 +109,10 @@ async function assertDispatchRuntime(r, probe) {
   if (runtime?.id !== r.runtime.id) throw new Error('native_editor_identity_changed');
 }
 
+function lockDispatchRuntime(r, deps, dispatch) {
+  return r.runtime ? (deps.withRuntimeLock || withEditorRuntimeLock)(r.runtime.id, dispatch) : dispatch();
+}
+
 async function runRelay(r, deps) {
   const scope = { ...r.scope, machine_id: r.machine_id, session_nonce: r.session_nonce };
   const claimed = new Map();
@@ -158,20 +163,22 @@ async function runRelay(r, deps) {
           }
         }
         if (command.tool === 'project_preflight' || command.tool === 'triage_project') parsed.projectPath = boundPreflightPath(parsed.projectPath, binding);
-        await assertDispatchRuntime(r, deps.runtimeProbe);
-        if (r.stop) throw new Error('connector_stopped_before_dispatch');
-        const fn = (deps.clientTools || clientTools)[command.tool];
-        if (!fn) throw new Error('unsupported_client_tool');
-        dispatched = true;
-        raw = await fn({ ...parsed, project_id: r.scope.project_id, ...(r.scope.org_id ? { org_id: r.scope.org_id } : {}) }, callDeps);
-      } else raw = await withEditorCapabilityLock(r.client.url, async () => {
+        raw = await lockDispatchRuntime(r, deps, async () => {
+          await assertDispatchRuntime(r, deps.runtimeProbe);
+          if (r.stop) throw new Error('connector_stopped_before_dispatch');
+          const fn = (deps.clientTools || clientTools)[command.tool];
+          if (!fn) throw new Error('unsupported_client_tool');
+          dispatched = true;
+          return fn({ ...parsed, project_id: r.scope.project_id, ...(r.scope.org_id ? { org_id: r.scope.org_id } : {}) }, callDeps);
+        });
+      } else raw = await withEditorCapabilityLock(r.client.url, () => lockDispatchRuntime(r, deps, async () => {
         await assertFreshEditor(r.client, r.identity);
         await validateLiveNativeTool(r.client, command, registered.inputSchema);
         await assertDispatchRuntime(r, deps.runtimeProbe);
         if (r.stop) throw new Error('connector_stopped_before_dispatch');
         dispatched = true;
         return r.client.request('tools/call', { name: 'call_tool', arguments: { toolset_name: command.toolset, tool_name: command.tool, arguments: command.arguments } });
-      });
+      }));
       status = raw?.isError ? 'error' : 'completed';
       result = redactEvidence(raw);
       const bytes = Buffer.from(JSON.stringify(result));
