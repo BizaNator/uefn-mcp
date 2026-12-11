@@ -135,6 +135,8 @@ export function unrealUnreachableMessage(url, why) {
 }
 
 export class UnrealMcpClient extends EpicMcpClient {
+  get editorRuntimeEngine() { return 'unreal'; }
+
   resolveUrl(explicit, env) {
     return resolveUnrealClientUrl(explicit, env);
   }

@@ -13,6 +13,7 @@ import { dirname } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { captureWindow } from './window-capture.js';
 import { CONFIG } from './config.js';
+import { readEditorPortRuntime, withVerifiedEditorRuntime } from './editor-execution-guard.js';
 import { checkDialogsAfterTimeout, formatDialogNote } from './editor-dialogs.js';
 
 const HOST = process.env.UEFN_RELAY_HOST || '127.0.0.1';
@@ -103,7 +104,16 @@ function dialogPayload(raw) {
  * timeout error carries them as `err.dialogs`; a relay timeout reply gets
  * `dialogs` and `hint` fields.
  */
-export function runEditorPython(code, {
+export function editorPythonRuntime({ host = HOST, port = PORT } = {}) {
+  return readEditorPortRuntime(host, port);
+}
+
+export function runEditorPython(code, options = {}) {
+  return withVerifiedEditorRuntime(() => editorPythonRuntime(options), () => sendEditorPython(code, options),
+    { signal: options.signal, expectedRuntimeId: options.expectedEditorRuntimeId });
+}
+
+function sendEditorPython(code, {
   timeoutMs = 30_000,
   host = HOST,
   port = PORT,

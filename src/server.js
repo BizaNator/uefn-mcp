@@ -24,7 +24,8 @@ import {
   readEditorLogWindow,
 } from './verse-push-warning.js';
 import { annotateStaleComponents, annotateStaleMcpResult, evidenceFromPushText } from './stale-components.js';
-import { runEditorPython } from './editor-python-client.js';
+import { editorPythonRuntime, runEditorPython } from './editor-python-client.js';
+import { withVerifiedEditorRuntime } from './editor-execution-guard.js';
 import { wrapEditorTransaction } from './editor-prelude.js';
 import {
   ACTOR_TRANSFORM_AXES,
@@ -857,6 +858,15 @@ server.tool(
   }
 );
 
+// Force-save and its dependent editor action share one hold when both TCP
+// services are proved to belong to the same running editor.
+function withVerseSaveAndEffect(client, operation) {
+  return withVerifiedEditorRuntime(async () => {
+    const [python, verse] = await Promise.all([editorPythonRuntime(), client.runtime()]);
+    return python?.id === verse?.id ? verse : null;
+  }, operation);
+}
+
 // Tool: compile_project (NATIVE build — replaces vscode-mcp pushVerseChanges)
 server.tool(
   'compile_project',
@@ -865,13 +875,19 @@ server.tool(
     timeout: z.number().optional().describe('Build timeout in seconds AFTER the force-save (default 180)'),
   },
   async ({ timeout }) => {
-    const preSave = await forceSaveBeforeVerseWorkflow();
-    if (!preSave.ok) return abortVerseWorkflow('compile', preSave);
     const client = new VerseWorkflowClient(CONFIG.verseWorkflow);
+    let preSave;
     try {
-      await client.connect();
-      const logMark = markEditorLog();
-      const result = await client.compileProject({ timeoutMs: (timeout || 180) * 1000 });
+      const effect = await withVerseSaveAndEffect(client, async () => {
+        preSave = await forceSaveBeforeVerseWorkflow();
+        if (!preSave.ok) return null;
+        await client.connect();
+        const logMark = markEditorLog();
+        const result = await client.compileProject({ timeoutMs: (timeout || 180) * 1000 });
+        return { result, editorText: readEditorLogSince(logMark) };
+      });
+      if (!effect) return abortVerseWorkflow('compile', preSave);
+      const { result, editorText } = effect;
       const numErrors = result.numErrors || 0;
       const out = annotateLeakedObjects({
         ok: numErrors === 0,
@@ -884,7 +900,7 @@ server.tool(
       }, collectPushWindowText({
         logs: client.logs,
         result,
-        editorText: readEditorLogSince(logMark),
+        editorText,
       }));
       // VISL-128 / VISL-432: optional remote KB hints on unknown-identifier
       // errors. Never imports Vectorize; no-op without a key or stored OAuth
@@ -932,18 +948,20 @@ server.tool(
       const gate = uploadGuard('push_verse_changes');
       if (!gate.ok) return gate.result;
     }
-    const preSave = await forceSaveBeforeVerseWorkflow();
-    if (!preSave.ok) return abortVerseWorkflow('push_verse_changes', preSave);
     const client = new VerseWorkflowClient(CONFIG.verseWorkflow);
+    let preSave;
     try {
-      await client.connect();
-      const logMark = markEditorLog();
-      const result = await client.pushChanges(verseOnly !== false);
-      const pushText = collectPushWindowText({
-        logs: client.logs,
-        result,
-        editorText: readEditorLogSince(logMark),
+      const effect = await withVerseSaveAndEffect(client, async () => {
+        preSave = await forceSaveBeforeVerseWorkflow();
+        if (!preSave.ok) return null;
+        await client.connect();
+        const logMark = markEditorLog();
+        const result = await client.pushChanges(verseOnly !== false);
+        return { result, editorText: readEditorLogSince(logMark) };
       });
+      if (!effect) return abortVerseWorkflow('push_verse_changes', preSave);
+      const { result, editorText } = effect;
+      const pushText = collectPushWindowText({ logs: client.logs, result, editorText });
       const out = annotateStaleComponents(annotateLeakedObjects({
         ok: true,
         result,

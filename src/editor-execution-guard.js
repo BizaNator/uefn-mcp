@@ -8,6 +8,7 @@ import { detectProjectIdentity } from './project-identity.js';
 import { editorLogCandidates } from './log-identity.js';
 import { decodePowerShellOutput, powershellExe, windowsPowerShellEnv } from './epic-update-state.js';
 import { assertLoopbackEpicMcpUrl } from './epic-mcp-client.js';
+import { activeEditorRuntime, withEditorRuntimeLock } from './editor-runtime-lock.js';
 import { EDITOR_PROCESS_NAME } from './editor-dialogs.js';
 
 // [2026.12.09-19.28.33:541][485]LogValkyrie: Opening project 'C:/Projects/Island/Island.uefnproject'
@@ -63,43 +64,102 @@ export async function processStartedAt(pid, { platform = process.platform, run =
 // process handle while checking listener ownership to detect an exit or PID reuse.
 const READ_EDITOR_RUNTIME = String.raw`
 $ErrorActionPreference = 'Stop'
-$observed = Get-Process -Id ([int]$env:UEFN_RELAY_PID)
+$port = [int]$env:UEFN_RELAY_PORT
+$target = [int]$env:UEFN_RELAY_PID
+if ($target -eq 0) {
+    $owners = @(Get-NetTCPConnection -State Listen -LocalPort $port | Select-Object -ExpandProperty OwningProcess -Unique)
+    if ($owners.Count -ne 1) { exit 1 }
+    $target = [int]$owners[0]
+}
+$observed = Get-Process -Id $target
 if ($observed.ProcessName -ne '${EDITOR_PROCESS_NAME}' -or $observed.SessionId -le 0) { exit 1 }
 $null = $observed.Handle
 $ticks = $observed.StartTime.ToUniversalTime().Ticks
-$listeners = @(Get-NetTCPConnection -State Listen -LocalPort ([int]$env:UEFN_RELAY_PORT))
+$listeners = @(Get-NetTCPConnection -State Listen -LocalPort $port)
 $observed.Refresh()
 if ($observed.HasExited -or $listeners.Count -eq 0 -or @($listeners | Where-Object OwningProcess -ne $observed.Id).Count -ne 0) { exit 1 }
 $registry = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::LocalMachine, [Microsoft.Win32.RegistryView]::Registry64)
 $key = $registry.OpenSubKey('SOFTWARE\Microsoft\Cryptography')
-@{start_ticks = $ticks.ToString(); host_key = [string]$key.GetValue('MachineGuid')} | ConvertTo-Json -Compress
+@{pid = $target; start_ticks = $ticks.ToString(); host_key = [string]$key.GetValue('MachineGuid')} | ConvertTo-Json -Compress
 `;
 const HOST_KEY = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** Return derived identity only for a proven Windows UEFN listener. */
-export async function readEditorRuntime(client, engine, { platform = process.platform, run = promisify(execFile) } = {}) {
+export async function readEditorRuntime(client, engine, options) {
   const pid = client.instance?.processId;
-  if (engine !== 'uefn' || platform !== 'win32' || !Number.isInteger(pid) || pid <= 0 || pid > 0x7fffffff) return null;
+  if (engine !== 'uefn' || !Number.isInteger(pid) || pid <= 0 || pid > 0x7fffffff) return null;
   try {
     const url = new URL(assertLoopbackEpicMcpUrl(client.url));
-    const port = url.port || (url.protocol === 'https:' ? '443' : '80');
+    return await readEditorPortRuntime(url.hostname, Number(url.port || (url.protocol === 'https:' ? '443' : '80')),
+      { ...options, expectedPid: pid });
+  } catch { return null; }
+}
+
+/** Borrow the same identity for the editor's own Python and Verse listeners. */
+export async function readEditorPortRuntime(host, port, {
+  expectedPid, platform = process.platform, run = promisify(execFile),
+} = {}) {
+  if (platform !== 'win32' || !Number.isInteger(port) || port < 1 || port > 65535) return null;
+  try {
+    // Reuse the URL loopback policy. A forwarded listener is still refused by
+    // the OS process-name/ownership check below.
+    const endpoint = host === '::1' ? '[::1]' : host;
+    if (typeof endpoint !== 'string' || !/^(?:localhost|127\.\d+\.\d+\.\d+|\[::1\])$/i.test(endpoint)) return null;
+    assertLoopbackEpicMcpUrl('http://' + endpoint + ':' + port);
     const { stdout } = await run(powershellExe(process.env, platform), [
       '-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(READ_EDITOR_RUNTIME, 'utf16le').toString('base64'),
-    ], { env: windowsPowerShellEnv(process.env, { UEFN_RELAY_PID: String(pid), UEFN_RELAY_PORT: port }),
+    ], { env: windowsPowerShellEnv(process.env, { UEFN_RELAY_PID: String(expectedPid || 0), UEFN_RELAY_PORT: String(port) }),
       encoding: 'buffer', timeout: 10_000, maxBuffer: 2048, windowsHide: true });
-    const { start_ticks, host_key } = JSON.parse(decodePowerShellOutput(stdout));
-    if (typeof start_ticks !== 'string' || !/^[1-9][0-9]{17}$/.test(start_ticks) ||
+    const { pid, start_ticks, host_key } = JSON.parse(decodePowerShellOutput(stdout));
+    const owner = pid ?? expectedPid;
+    if (!Number.isInteger(owner) || owner <= 0 || owner > 0x7fffffff ||
+        (expectedPid !== undefined && owner !== expectedPid) ||
+        typeof start_ticks !== 'string' || !/^[1-9][0-9]{17}$/.test(start_ticks) ||
         typeof host_key !== 'string' || !HOST_KEY.test(host_key) || host_key === '00000000-0000-0000-0000-000000000000') return null;
 
     // Registry identity is a private local key. The digest is scoped to this process
     // creation, so it is shared across connectors without disclosing a host identifier.
     const id = createHmac('sha256', Buffer.from(host_key.replaceAll('-', ''), 'hex'))
-      .update(`uefn-editor-relay-runtime/v1\0${pid}\0${start_ticks}`).digest('hex');
+      .update(`uefn-editor-relay-runtime/v1\0${owner}\0${start_ticks}`).digest('hex');
     const ticks = BigInt(start_ticks);
     const startedAt = Number((ticks - 621355968000000000n) / 10_000n);
     const fileTime = String(ticks - 504911232000000000n);
     return startedAt > 0 ? { id, startedAt, fileTime } : null;
   } catch { return null; }
+}
+
+/** Recheck the transport after waiting so a replacement editor never inherits a call. */
+export async function withVerifiedEditorRuntime(read, operation, { signal, expectedRuntimeId, lock = withEditorRuntimeLock } = {}) {
+  const runtime = await read();
+  signal?.throwIfAborted();
+  if (expectedRuntimeId && runtime?.id !== expectedRuntimeId) throw new Error('native_editor_identity_changed');
+  if (!runtime) {
+    if (activeEditorRuntime()) throw new Error('native_editor_identity_changed');
+    return operation();
+  }
+  return lock(runtime.id, async () => {
+    if ((await read())?.id !== runtime.id) throw new Error('native_editor_identity_changed');
+    return operation();
+  }, { signal });
+}
+
+export async function withEpicEditorRuntime(client, operation) {
+  const runtime = await readEditorRuntime(client, 'uefn');
+  if (!runtime) {
+    if (activeEditorRuntime()) throw new Error('native_editor_identity_changed');
+    return operation();
+  }
+  const { projectName, projectFile, projectDirectory } = client.instance;
+  const fingerprint = projectName || projectFile || projectDirectory ? editorIdentity(client) : null;
+  return withEditorRuntimeLock(runtime.id, async () => {
+    if (fingerprint) await assertFreshEditor(client, fingerprint);
+    else {
+      client.connected = false;
+      await client.connect();
+    }
+    if ((await readEditorRuntime(client, 'uefn'))?.id !== runtime.id) throw new Error('native_editor_identity_changed');
+    return operation();
+  });
 }
 
 /**
