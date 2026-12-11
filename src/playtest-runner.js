@@ -680,6 +680,9 @@ async function startPlaytest(args, deps) {
   if (pin && deps.editorBinding) throw new Error('window_pin_not_on_editor_relay');
   let ageLimits = { inputMaxAge: null, pressMaxAge: null, bridgeCap: null };
   let holdMax = LEGACY_BRIDGE_HOLD_MAX_MS, inputCancel = false, pttKey = null;
+  if (mode === 'control' && consoleRun) {
+    ageLimits = inputAgeLimits(configuredInputMaxAge, { input_max_age_optional: true });
+  }
   if (mode === 'control' && !consoleRun) {
     const actions = new Set(Object.values(scenario.states).flatMap(state => state.rules.map(rule => rule.action?.type)));
     const gamepad = actions.has('gamepad');

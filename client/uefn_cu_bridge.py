@@ -72,7 +72,7 @@ import zlib
 
 # Bumped whenever behaviour changes. init_unreal.py replaces a running bridge whose
 # version is lower than the deployed script's, and doctor.ps1 / client_status report it.
-BRIDGE_VERSION = 9
+BRIDGE_VERSION = 10
 
 HOST = "127.0.0.1"
 PORT = int(os.environ.get("CU_BRIDGE_PORT") or 8766)
@@ -787,7 +787,14 @@ if _WIN:
 # ---------------------------------------------------------------------------
 # Commands
 # ---------------------------------------------------------------------------
+def _refuse_legacy_xbox_shot(req):
+    identity = _SCOPED_SHOTS.get(req.get("shot"))
+    if identity and _capture_executable(identity, "xbox"):
+        raise ValueError("xbox_requires_scoped_input")
+
+
 def _point(req, xk="x", yk="y"):
+    _refuse_legacy_xbox_shot(req)
     return _SHOTS.to_screen(req.get("shot"), req[xk], req[yk])
 
 
@@ -1208,7 +1215,8 @@ def _do_window_screenshot(req):
     x, y = rect[0] + roi[0], rect[1] + roi[1]
     sid = "w" + uuid.uuid4().hex
     console_capture = target in CONSOLE_CAPTURE_TARGETS
-    _SHOTS.add(x, y, scale, sid=sid)
+    if not console_capture:
+        _SHOTS.add(x, y, scale, sid=sid)
     digest = hashlib.sha256(data).hexdigest()
     _SCOPED_SHOTS[sid] = identity
     _SCOPED_SHOT_INPUT[sid] = {"captured_monotonic": captured_monotonic,
@@ -1229,6 +1237,8 @@ def _do_window_screenshot(req):
             "scale": round(scale, 6), "origin": [x, y], "shot": sid, "print_mode": print_mode,
             "dialogs": [] if console_capture else _other_windows(windows, identity),
             "base64": base64.b64encode(data).decode("ascii")}
+    if console_capture:
+        result["xbox_input_scoped"] = True
     return result
 
 
@@ -1681,6 +1691,7 @@ def _do_window_click(req):
 
 
 def _do_click(req):
+    _refuse_legacy_xbox_shot(req)
     identity = _SCOPED_SHOTS.get(req.get("shot"))
     if identity and identity["executable"] == UEFN_EDITOR_EXE and identity["owner_chain"]:
         raise ValueError("owned_window_requires_scoped_click")
@@ -1724,6 +1735,7 @@ def _do_drag(req):
 
 
 def _do_scroll(req):
+    _refuse_legacy_xbox_shot(req)
     delta = wheel_delta(req)
     pos = None
     if req.get("x") is not None and req.get("y") is not None:

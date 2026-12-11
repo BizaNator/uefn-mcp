@@ -100,7 +100,7 @@ test('real MCP registration dispatches exact selector and refuses monitor captur
     assert.deepEqual(seen, [{ cmd: 'window_screenshot', target, max_edge: 1280 }]);
     const capture = JSON.parse(captured.content[0].text);
     assert.equal(capture.window.executable, executable);
-    assert.equal(capture.capture_only, undefined);
+    assert.equal(capture.capture_only, true);
     reply = () => ({ ...good(), target, window: { ...consoleIdentity, cloaked: true }, capture_only: true });
     const hidden = await client.callTool({ name: 'cu_screenshot', arguments: { target } });
     assert.equal(hidden.isError, true);
@@ -227,4 +227,19 @@ test('Xbox frame host has a distinct packaged child', async () => {
   result=await cu.cuScreenshot({target:'xbox'});
   assert.equal(result.isError,true);
  }
+});
+
+test('legacy Xbox screenshots remain readable and cannot authorize input', async () => {
+ const window = {...identity, executable:'XboxPcApp.exe',window_class:'FixtureXbox',cloaked:false,package_family:'Microsoft.GamingApp_8wekyb3d8bbwe'};
+ seen = [];
+ reply=()=>({...good(),target:'xbox',window});
+ const frame=JSON.parse((await cu.cuScreenshot({target:'xbox'})).content[0].text);
+ assert.equal(frame.capture_only,true);
+ assert.match(frame.shot,/^xbox-readonly:/);
+ for (const perform of [cu.cuClick,cu.cuMove,cu.cuScroll,cu.cuDrag]) assert.equal((await perform({shot:frame.shot,x:0,y:0})).isError,true);
+ assert.equal(seen.length,1);
+ await cu.cuScreenshot({target:'xbox',shot:frame.shot,roi:[0,0,560,280]});
+ assert.equal(seen.at(-1).shot,'w-test');
+ reply=()=>({...good(),target:'xbox',window,xbox_input_scoped:true});
+ assert.equal(JSON.parse((await cu.cuScreenshot({target:'xbox'})).content[0].text).shot,'w-test');
 });

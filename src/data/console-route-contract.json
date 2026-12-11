@@ -1,6 +1,6 @@
 {
   "schema": "uefn-console-route-contract/1",
-  "status": "Xbox (native Xbox app window, bridge v9) supports capture and control, verified by Bulkshit Dragon's dragoncamp crew in real-world use. PS routes (ps_remote_play, chiaki) are reserved by the bridge.",
+  "status": "Xbox (native Xbox app window, bridge v10) supports capture and control, verified by Bulkshit Dragon's dragoncamp crew in real-world use. PS routes (ps_remote_play, chiaki) are reserved by the bridge.",
   "owners": {
     "capture": "BMON-1312",
     "action_map": "BMON-1311",
@@ -54,7 +54,7 @@
         "control": "refused"
       }
     },
-    "9": {
+    "10": {
       "xbox": {
         "capture": "supported",
         "capture_only": false,
@@ -117,7 +117,7 @@
     ],
     "single_use_shot": true,
     "foreground_required": true,
-    "status": "on: bridge v9 accepts window_input (gamepad, click, key, text) on xbox shots; the bridge still checks shot, identity, foreground and hit-test before dispatch"
+    "status": "on: bridge v10 accepts window_input (gamepad, click, key, text) on xbox shots; the bridge still checks shot, identity, foreground and hit-test before dispatch"
   },
   "action_map": {
     "schema": "uefn-console-action-map/2",
