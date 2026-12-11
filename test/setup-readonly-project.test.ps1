@@ -85,3 +85,5 @@ try {
   $env:USERPROFILE = $oldUserProfile
   Remove-Item -LiteralPath $temp -Force -Recurse
 }
+# The expected failed Node subprocess leaves LASTEXITCODE nonzero in PowerShell 5.1.
+exit 0
