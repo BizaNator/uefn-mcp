@@ -45,6 +45,18 @@ export function openProjectFile({ run = execFile, platform = process.platform } 
   });
 }
 
+async function ownEditorRuntime() {
+  const { CONFIG } = await import(pathToFileURL(resolve('src/config.js')));
+  const { readEditorPortRuntime } = await import(pathToFileURL(resolve('src/editor-execution-guard.js')));
+  return readEditorPortRuntime('127.0.0.1', CONFIG.relay.port);
+}
+
+async function holdEditorRuntime(id, operation) {
+  const { acquireEditorRuntimeMutex, withEditorRuntimeLock } =
+    await import(pathToFileURL(resolve('src/editor-runtime-lock.js')));
+  return withEditorRuntimeLock(id, operation, { acquire: runtime => acquireEditorRuntimeMutex(runtime, { waitMs: 0 }) });
+}
+
 /**
  * Save everything that is unsaved and close UEFN the normal way. Work is never thrown away: when
  * the save cannot run and UEFN asks about unsaved work, the close fails and the update waits.
@@ -62,7 +74,15 @@ export async function saveAndClose(deps = {}) {
     const projectFile = await (deps.openProjectFile || openProjectFile)();
     if (!projectFile) return report('failed', 'Could not tell which project UEFN has open.');
     const launch = deps.launchEditor || (await import(pathToFileURL(resolve('src/launch-editor.js')))).launchEditor;
-    const closed = await launch({ projectPath: projectFile, action: 'close', saveBeforeClose: true, allowSavedHungClose: true, useScheduledTask: false });
+    const readRuntime = deps.readRuntime || ownEditorRuntime;
+    const runtime = await readRuntime();
+    if (!runtime) return report('failed', 'The current editor lifetime could not be verified.');
+    // Block ordinary editor tools for this exact runtime until save and close finish.
+    const closed = await (deps.holdRuntime || holdEditorRuntime)(runtime.id, async () => {
+      if ((await readRuntime())?.id !== runtime.id) return null;
+      return launch({ projectPath: projectFile, action: 'close', saveBeforeClose: true,
+        allowSavedHungClose: true, expectedEditorPid: runtime.pid, expectedStartFileTime: runtime.fileTime, useScheduledTask: false });
+    });
     if (!closed?.ok || closed.closed !== true) {
       return report('failed', 'The exact UEFN project could not be saved and closed safely.');
     }

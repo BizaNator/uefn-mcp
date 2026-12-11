@@ -139,8 +139,9 @@ try {
   $script:IdleValue=600
   function Get-LifecycleIdleSeconds { return $script:IdleValue }
   function Stop-Process { param([int]$Id,[switch]$Force,$ErrorAction) $script:StopCalls++; $script:Processes=@() }
+  $runtimeStart=[datetime]::Parse('2026-12-01T12:00:00+00:00').ToUniversalTime()
   function Reset-Case {
-    $script:Processes=@(@{pid=77;startTimeUtcTicks='777';exe=$editor;sessionId=4;commandLine=('"'+$editor+'" "'+$project+'"');name='UnrealEditorFortnite-Win64-Shipping'})
+    $script:Processes=@(@{pid=77;startTimeUtcTicks=$runtimeStart.Ticks.ToString();exe=$editor;sessionId=4;commandLine=('"'+$editor+'" "'+$project+'"');name='UnrealEditorFortnite-Win64-Shipping'})
     $script:Census=0; $script:Race=$false; $script:RelayCalls=0; $script:SaveCalls=0; $script:SaveConfirmed=$false; $script:FrozenCalls=0; $script:StopCalls=0; $script:ElapsedFallback=$false; $script:Frozen=$false; $script:UnknownInput=$false; $script:ChangedInput=$false; $script:CloseCalls=0; $script:StartCalls=0
     $script:Dirty=@(); $script:Queue=0; $script:RelayFailure=$false; $script:Listener=$true
     $script:CloseExit=$true; $script:CloseAccepted=$true; $script:StartFailure=$false; $script:RelayReady=$true; $script:EnableCalls=0; $script:EnableFailure=$false; $script:ReadinessOnlyReceived=$null; $script:NoRelayAfterReadiness=$false; $script:CloseDelay=0; $script:ContextCalls=0; $script:ContextDelayAt=0; $script:ContextDelay=700; $script:CensusDelayAt=0; $script:NewProcessTicks='888'; $script:StartMode='ok'
@@ -154,7 +155,11 @@ try {
     if ($Action -eq 'launch') {$script:Record.expectedProcess=$null;$script:Record.expectedAbsence=$true}
     [IO.File]::WriteAllText($script:Approval,($script:Record|ConvertTo-Json -Depth 8))
   }
-  function Run-Case([string]$Action='relaunch',[switch]$PythonReadinessOnly,[switch]$SaveBeforeClose,[switch]$AllowSavedHungClose) { Invoke-EditorLifecycle -ProjectPath $project -EditorExe $editor -Action $Action -ApprovalFile $script:Approval -OperationId ([guid]::NewGuid().ToString()) -TimeoutSec 2 -RelayPort 8765 -VersePort 1962 -PythonReadinessOnly:$PythonReadinessOnly -SaveBeforeClose:$SaveBeforeClose -AllowSavedHungClose:$AllowSavedHungClose }
+  function Run-Case([string]$Action='relaunch',[switch]$PythonReadinessOnly,[switch]$SaveBeforeClose,[switch]$AllowSavedHungClose,[switch]$WrongRuntime) {
+    $expected=if ($AllowSavedHungClose) { $(if ($WrongRuntime) { $runtimeStart.AddSeconds(1) } else { $runtimeStart }).ToFileTimeUtc().ToString() }
+    $timeout=if ($AllowSavedHungClose) { 1 } else { 2 }
+    Invoke-EditorLifecycle -ProjectPath $project -EditorExe $editor -Action $Action -ApprovalFile $script:Approval -OperationId ([guid]::NewGuid().ToString()) -TimeoutSec $timeout -RelayPort 8765 -VersePort 1962 -PythonReadinessOnly:$PythonReadinessOnly -SaveBeforeClose:$SaveBeforeClose -AllowSavedHungClose:$AllowSavedHungClose -ExpectedEditorPid 77 -ExpectedStartFileTime $expected
+  }
   $count=0
   Reset-Case; $r=Run-Case 'skip'; Check ($script:CloseCalls -eq 0 -and $script:StartCalls -eq 0 -and $script:RelayCalls -eq 0) 'skip performed effects'; $count++
   Reset-Case; $r=Run-Case 'launch'; Check ($r.ok -and $r.alreadyOpen -and $script:CloseCalls -eq 0 -and $script:StartCalls -eq 0) 'healthy launch must preserve editor'; $count++
@@ -176,6 +181,9 @@ try {
   Reset-Case; Write-Approval 'close'; $script:SaveConfirmed=$true; $script:CloseExit=$false; $script:ElapsedFallback=$true; $script:Frozen=$true
   $r=Run-Case 'close' -SaveBeforeClose -AllowSavedHungClose
   Check ($r.ok -and $r.closed -and $r.status -ceq 'closed_saved_frozen' -and $r.savedFrozenTerminated -and $script:SaveCalls -eq 1 -and $script:FrozenCalls -eq 1) 'eligible exact saved and frozen editor did not advance'; $count++
+  Reset-Case; Write-Approval 'close'; $script:SaveConfirmed=$true
+  $r=Run-Case 'close' -SaveBeforeClose -AllowSavedHungClose -WrongRuntime
+  Check (-not $r.ok -and $script:SaveCalls -eq 0 -and $script:CloseCalls -eq 0) 'replacement editor lifetime received old update custody'; $count++
   Reset-Case; Write-Approval 'close'; $script:CloseExit=$false; $script:ElapsedFallback=$true; $script:Frozen=$true
   $r=Run-Case 'close' -SaveBeforeClose -AllowSavedHungClose
   Check (-not $r.ok -and $script:FrozenCalls -eq 0 -and $script:CloseCalls -eq 0) 'a freeze before verified save allowed termination'; $count++

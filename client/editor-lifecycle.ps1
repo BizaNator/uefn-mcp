@@ -461,14 +461,17 @@ function Invoke-LifecycleEnablePython($Config,[string]$ApprovalFile,[string]$Ope
 
 function Invoke-EditorLifecycle {
   param([string]$ProjectPath,[string]$EditorExe,[string]$Action='skip',[string]$ApprovalFile,[string]$OperationId,
-    [int]$TimeoutSec=300,[int]$RelayPort=8765,[int]$VersePort=1962,[switch]$WhatIfOnly,[switch]$UseScheduledTask,[string]$EpicMcpUrl,[switch]$Force,[int]$HumanIdleSec=-1,[switch]$PythonReadinessOnly,[switch]$SaveBeforeClose,[switch]$AllowSavedHungClose)
+    [int]$TimeoutSec=300,[int]$RelayPort=8765,[int]$VersePort=1962,[switch]$WhatIfOnly,[switch]$UseScheduledTask,[string]$EpicMcpUrl,[switch]$Force,[int]$HumanIdleSec=-1,[switch]$PythonReadinessOnly,[switch]$SaveBeforeClose,[switch]$AllowSavedHungClose,[int]$ExpectedEditorPid,[string]$ExpectedStartFileTime)
   $result=[pscustomobject][ordered]@{ok=$false;status='refused';action=$Action;operationId=$OperationId;projectFile=$ProjectPath;launched=$false;closed=$false;alreadyOpen=$false;pid=$null;sessionId=$null;relay=$false;verseWorkflow=$false;verseVerification='owned_listener_only';existingElevated=$null;existingIntegrityLevel=$null;launchedElevated=$null;launchedIntegrityLevel=$null;projectStartup=$null;projectOpenVerified=$false;uncertain=$false;retryAllowed=$false;error=$null}
   $mutex=$null; $effectAttempted=$false; $intentAttempted=$false; $approval=$null
   $clock=[Diagnostics.Stopwatch]::StartNew()
   try {
     $guid=[guid]::Empty
     if ($Action -cnotin @('skip','launch','relaunch','close') -or -not [guid]::TryParseExact($OperationId,'D',[ref]$guid) -or $OperationId -cne $guid.ToString('D')) { throw 'Invalid action or operationId' }
-    if (($SaveBeforeClose -and ($Action -ne 'close' -or $Force)) -or ($AllowSavedHungClose -and -not $SaveBeforeClose)) { throw 'Verified save requires normal close' }
+    if (($SaveBeforeClose -and ($Action -ne 'close' -or $Force)) -or
+        ($AllowSavedHungClose -and (-not $SaveBeforeClose -or $ExpectedEditorPid -lt 1 -or $ExpectedStartFileTime -cnotmatch '^[1-9][0-9]{16,17}$'))) {
+      throw 'Verified save requires normal close and a pinned editor lifetime for the frozen fallback'
+    }
     if ($TimeoutSec -lt 1 -or $TimeoutSec -gt 600 -or $RelayPort -lt 1 -or $RelayPort -gt 65535 -or $VersePort -lt 1 -or $VersePort -gt 65535 -or $RelayPort -eq $VersePort) { throw 'Invalid bounded timeout or relay/Verse ports; readiness cannot be disabled' }
     $project=Resolve-LifecycleProject $ProjectPath $EditorExe
     $result.projectFile=$project.file
@@ -491,6 +494,10 @@ function Invoke-EditorLifecycle {
         $result | Add-Member -NotePropertyName census -NotePropertyValue (Get-LifecycleCensusSummary $inventory) -Force
         $hint=if ($Action -in @('close','relaunch') -and -not $Force) { ' Pass force=true to close the one editor of this exe in this session (graceful close, then kill).' } else { '' }
         throw ('Existing editor/game/crash process conflicts with exact project custody.'+$hint)
+      }
+      if ($ExpectedStartFileTime -and ($ExpectedEditorPid -ne $target.pid -or
+          [datetime]::FromFileTimeUtc([long]$ExpectedStartFileTime).Ticks.ToString() -cne $target.startTimeUtcTicks)) {
+        throw 'Editor lifetime changed after maintenance acquired its runtime lock'
       }
       $result.pid=$target.pid; $result.sessionId=$target.sessionId
       $owner=Get-LifecycleProcessToken $target.pid

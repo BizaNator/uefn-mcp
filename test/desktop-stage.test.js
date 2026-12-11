@@ -78,13 +78,25 @@ test('desktop update binds notice, verified close and reopening to one attempt a
   let elapsed = 0;
   let park = false;
   let verified = false;
+  let hold = false;
+  const fileTime = "134168400000000000";
   const projectPath = 'C:/Islands/Demo/Demo.uefnproject';
   const a = '00000000-0000-4000-8000-000000000001';
   const b = '00000000-0000-4000-8000-000000000002';
   const control = child.createUpdateControl({ parkForDesktopMaintenance: () => park }, {
     env, now: () => now, monotonic: () => elapsed, uefnRunning: async () => true,
     openProjectFile: async () => projectPath,
-    launchEditor: async options => { calls.push(options); return { ok: verified, closed: verified }; },
+    readRuntime: async () => ({ id: 'exact-editor', pid: 77, fileTime }),
+    holdRuntime: async (id, operation) => {
+      assert.equal(id, 'exact-editor');
+      hold = true;
+      try { return await operation(); } finally { hold = false; }
+    },
+    launchEditor: async options => {
+      if (options.action === 'close') assert.equal(hold, true);
+      calls.push(options);
+      return { ok: verified, closed: verified };
+    },
   });
   const report = () => JSON.parse(readFileSync(child.closeFile(env), 'utf8'));
   const { pendingRestartNotice } = await import('../src/client-status.js');
@@ -116,7 +128,7 @@ test('desktop update binds notice, verified close and reopening to one attempt a
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(report().id, a);
   assert.equal(report().state, 'closed');
-  assert.deepEqual(calls.at(-1), { projectPath, action: 'close', saveBeforeClose: true, allowSavedHungClose: true, useScheduledTask: false });
+  assert.deepEqual(calls.at(-1), { projectPath, action: 'close', saveBeforeClose: true, allowSavedHungClose: true, expectedEditorPid: 77, expectedStartFileTime: fileTime, useScheduledTask: false });
   assert.equal(await control('commit', b, '1.2.3'), false);
   assert.equal(await control('reopen', 'read', '1.2.3'), false);
   assert.equal(await control('commit', a, '1.2.3'), true);

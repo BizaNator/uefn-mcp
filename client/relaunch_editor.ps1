@@ -27,12 +27,12 @@ param(
   [string]$OperationId=([guid]::NewGuid().ToString('D')),
   [int]$TimeoutSec=300,[int]$RelayPort=8765,[int]$VersePort=1962,
   [switch]$NoClearVerse,[switch]$KillOnly,[switch]$UseScheduledTask,[string]$TaskUser,[string]$EpicMcpUrl,
-  [switch]$Force,[int]$HumanIdleSec=-1,[switch]$SaveBeforeClose,[switch]$AllowSavedHungClose
+  [switch]$Force,[int]$HumanIdleSec=-1,[switch]$SaveBeforeClose,[switch]$AllowSavedHungClose,[int]$ExpectedEditorPid,[string]$ExpectedStartFileTime
 )
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'editor-lifecycle.ps1')
 if ($KillOnly) { $Action='close' }
-$result=Invoke-EditorLifecycle -ProjectPath $ProjectPath -EditorExe $EditorExe -Action $Action -ApprovalFile $ApprovalFile -OperationId $OperationId -TimeoutSec $TimeoutSec -RelayPort $RelayPort -VersePort $VersePort -WhatIfOnly:$WhatIfPreference -UseScheduledTask:$UseScheduledTask -EpicMcpUrl $EpicMcpUrl -Force:$Force -HumanIdleSec $HumanIdleSec -SaveBeforeClose:$SaveBeforeClose -AllowSavedHungClose:$AllowSavedHungClose
+$result=Invoke-EditorLifecycle -ProjectPath $ProjectPath -EditorExe $EditorExe -Action $Action -ApprovalFile $ApprovalFile -OperationId $OperationId -TimeoutSec $TimeoutSec -RelayPort $RelayPort -VersePort $VersePort -WhatIfOnly:$WhatIfPreference -UseScheduledTask:$UseScheduledTask -EpicMcpUrl $EpicMcpUrl -Force:$Force -HumanIdleSec $HumanIdleSec -SaveBeforeClose:$SaveBeforeClose -AllowSavedHungClose:$AllowSavedHungClose -ExpectedEditorPid $ExpectedEditorPid -ExpectedStartFileTime $ExpectedStartFileTime
 Write-Output ('UEFN_LIFECYCLE_RESULT='+($result|ConvertTo-Json -Depth 6 -Compress))
 if ($result.ok -or $result.status -eq 'read_only_no_effects') { exit 0 }
 exit 1

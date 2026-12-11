@@ -102,6 +102,8 @@ export function buildRelaunchArgs(opts) {
   if (opts.force) args.push('-Force');
   if (opts.saveBeforeClose) args.push('-SaveBeforeClose');
   if (opts.allowSavedHungClose) args.push('-AllowSavedHungClose');
+  if (opts.expectedEditorPid) args.push('-ExpectedEditorPid', String(opts.expectedEditorPid));
+  if (opts.expectedStartFileTime) args.push('-ExpectedStartFileTime', opts.expectedStartFileTime);
   if (opts.whatIf) args.push('-WhatIf');
   return args;
 }
@@ -209,7 +211,9 @@ export async function launchEditor(opts = {}) {
   const timeoutSec = opts.timeoutSec ?? DEFAULT_TIMEOUT_SEC;
   const relayPort = opts.relayPort ?? CONFIG.relay.port;
   const versePort = opts.versePort ?? CONFIG.verseWorkflow.port;
-  if ((opts.saveBeforeClose && (opts.force || action !== 'close')) || (opts.allowSavedHungClose && !opts.saveBeforeClose)) return refused('Verified save requires normal close.');
+  if ((opts.saveBeforeClose && (opts.force || action !== 'close')) || (opts.allowSavedHungClose &&
+      (!opts.saveBeforeClose || !Number.isInteger(opts.expectedEditorPid) || opts.expectedEditorPid <= 0 ||
+        opts.expectedEditorPid > 0x7fffffff || !/^[1-9]\d{16,17}$/.test(opts.expectedStartFileTime || '')))) return refused('Verified save requires normal close.');
   if (!['skip','launch','relaunch','close'].includes(action)) return refused('Unsupported lifecycle action.');
   if (!Number.isInteger(timeoutSec) || timeoutSec < 1 || timeoutSec > 600) return refused('timeoutSec must be an integer from 1 to 600.');
   if (opts.skipRelay || !Number.isInteger(relayPort) || relayPort < 1 || relayPort > 65535
@@ -228,7 +232,7 @@ export async function launchEditor(opts = {}) {
   const args = buildRelaunchArgs({scriptPath, projectPath:projectFile, timeoutSec,
     relayPort, versePort, editorExe:opts.editorExe, action, operationId,
     approvalFile:env.UEFN_EDITOR_LIFECYCLE_APPROVAL_FILE, whatIf:opts.whatIf,
-    force:opts.force === true, saveBeforeClose:opts.saveBeforeClose === true, allowSavedHungClose:opts.allowSavedHungClose === true, humanIdleSec:opts.humanIdleSec});
+    force:opts.force === true, saveBeforeClose:opts.saveBeforeClose === true, allowSavedHungClose:opts.allowSavedHungClose === true, expectedEditorPid:opts.expectedEditorPid, expectedStartFileTime:opts.expectedStartFileTime, humanIdleSec:opts.humanIdleSec});
   try {
     const timeoutMs = (timeoutSec+90)*1000;
     const result = viaTask
