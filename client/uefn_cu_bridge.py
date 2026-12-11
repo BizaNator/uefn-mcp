@@ -417,17 +417,44 @@ if _WIN:
             (name, wt.HWND) for name in ("hwndActive", "hwndFocus", "hwndCapture", "hwndMenuOwner", "hwndMoveSize", "hwndCaret")
         ] + [("rcCaret", wt.RECT)]
 
-    def _input_mouse_capture_root():
+    def _input_gui_info():
         info = GUITHREADINFO(cbSize=ctypes.sizeof(GUITHREADINFO))
         get_info = _proto(user32, "GetGUIThreadInfo", wt.BOOL, wt.DWORD, ctypes.POINTER(GUITHREADINFO))
         if not get_info(0, ctypes.byref(info)):
-            raise ValueError("input_capture_unavailable")
-        if not info.hwndCapture:
+            raise ValueError("input_focus_unavailable")
+        return info
+
+    def _input_mouse_capture_root():
+        capture = _input_gui_info().hwndCapture
+        if not capture:
             return None
-        root = GetAncestor(info.hwndCapture, 2)
+        root = GetAncestor(capture, 2)
         if not root:
             raise ValueError("input_capture_unavailable")
         return str(int(root))
+
+    def _xbox_owns_input_window(identity, hwnd):
+        app = identity.get("hosted_app") or identity
+        app_hwnd = int(app["hwnd"])
+        if not hwnd or int(GetAncestor(hwnd, 2) or 0) != int(identity["hwnd"]):
+            return False
+        pid = wt.DWORD()
+        if not GetWindowThreadProcessId(hwnd, ctypes.byref(pid)) or pid.value != app["pid"]:
+            return False
+        is_child = _proto(user32, "IsChild", wt.BOOL, wt.HWND, wt.HWND)
+        return int(hwnd) == app_hwnd or bool(is_child(app_hwnd, hwnd))
+
+    def _guard_xbox_focus(identity):
+        if not _xbox_owns_input_window(identity, _input_gui_info().hwndFocus):
+            raise ValueError("window_focus_changed")
+
+    def _guard_xbox_point(identity, pos):
+        hwnd = _proto(user32, "WindowFromPoint", wt.HWND, wt.POINT)(wt.POINT(*pos))
+        capture = _input_gui_info().hwndCapture
+        if capture and not _xbox_owns_input_window(identity, capture):
+            raise ValueError("input_mouse_captured_elsewhere")
+        if not _xbox_owns_input_window(identity, hwnd):
+            raise ValueError("input_point_occluded")
 
     def _input_mouse_buttons_down():
         state = _proto(user32, "GetAsyncKeyState", ctypes.c_short, ctypes.c_int)
@@ -760,7 +787,14 @@ if _WIN:
 # ---------------------------------------------------------------------------
 # Commands
 # ---------------------------------------------------------------------------
+def _refuse_legacy_xbox_shot(req):
+    identity = _SCOPED_SHOTS.get(req.get("shot"))
+    if identity and _capture_executable(identity, "xbox"):
+        raise ValueError("xbox_requires_scoped_input")
+
+
 def _point(req, xk="x", yk="y"):
+    _refuse_legacy_xbox_shot(req)
     return _SHOTS.to_screen(req.get("shot"), req[xk], req[yk])
 
 
@@ -1181,11 +1215,12 @@ def _do_window_screenshot(req):
     x, y = rect[0] + roi[0], rect[1] + roi[1]
     sid = "w" + uuid.uuid4().hex
     console_capture = target in CONSOLE_CAPTURE_TARGETS
-    _SHOTS.add(x, y, scale, sid=sid)
+    if not console_capture:
+        _SHOTS.add(x, y, scale, sid=sid)
     digest = hashlib.sha256(data).hexdigest()
     _SCOPED_SHOTS[sid] = identity
     _SCOPED_SHOT_INPUT[sid] = {"captured_monotonic": captured_monotonic,
-                              "width": ow, "height": oh, "target": target, "roi": roi, "edge": edge, "sha256": digest}
+                              "width": ow, "height": oh, "target": target, "roi": roi, "edge": edge, "sha256": digest, "scale": scale}
     while len(_SCOPED_SHOTS) > 64:
         expired = next(iter(_SCOPED_SHOTS))
         del _SCOPED_SHOTS[expired]
@@ -1249,6 +1284,27 @@ def _guard_input_window(identity, target, allow_owner_foreground=False):
     foreground = _input_foreground_root()
     if foreground != identity["hwnd"] and not (allow_owner_foreground and foreground in identity["owner_chain"]):
         raise ValueError("window_focus_changed")
+
+
+    if target == "xbox":
+        _guard_xbox_focus(identity)
+
+
+def _scoped_input_point(sid, identity, shot, x, y):
+    if shot["target"] != "xbox":
+        return _SHOTS.to_screen(sid, x, y)
+    ox, oy = identity["rect"][:2]
+    rx, ry, rw, rh = shot["roi"]
+    # Use only the bridge's verified screenshot crop and scale.
+    return (ox + rx + min(rw - 1, round(x / shot["scale"])),
+            oy + ry + min(rh - 1, round(y / shot["scale"])))
+
+
+def _guard_scoped_point(identity, target, pos):
+    if target == "xbox":
+        _guard_xbox_point(identity, pos)
+    elif _input_window_at_point_root(*pos) != identity["hwnd"]:
+        raise ValueError("input_point_occluded")
 
 
 def _input_id(value):
@@ -1382,6 +1438,8 @@ def _dispatch_gamepad(req):
             or not _integer(req["ms"], 1, 2000)):
         raise ValueError("invalid_gamepad_request")
     _selector({key: identity.get(key) for key in ("hwnd", "pid", "process_started")})
+    if target == "xbox":
+        max_age = min(max_age or 3000, 3000)
     adapter = _gamepad_adapter()
     report = adapter.build_report(req["state"])
 
@@ -1436,13 +1494,15 @@ def _do_window_input_inner(req):
     if not isinstance(sid, str) or sid not in _SCOPED_SHOTS or sid not in _SCOPED_SHOT_INPUT:
         raise ValueError("shot_stale")
     identity, shot = _SCOPED_SHOTS[sid], _SCOPED_SHOT_INPUT[sid]
+    target = shot.get("target")
     max_age = _input_max_age(req.get("max_age_ms"))
+    if target == "xbox":
+        max_age = min(max_age or 3000, 3000)
 
     def require_fresh():
         _require_input_fresh(shot["captured_monotonic"], max_age)
 
     require_fresh()
-    target = shot.get("target")
     if target not in SCREENSHOT_TARGETS or identity.get("executable") != _capture_executable(identity, target):
         raise ValueError("window_target_mismatch")
     if any(identity.get(key) != value for key, value in selector.items()):
@@ -1464,7 +1524,7 @@ def _do_window_input_inner(req):
     if kind in ("click", "mouse_hold"):
         if not _integer(action["x"], 0, shot["width"] - 1) or not _integer(action["y"], 0, shot["height"] - 1):
             raise ValueError("input_outside_capture")
-        pos = _SHOTS.to_screen(sid, action["x"], action["y"])
+        pos = _scoped_input_point(sid, identity, shot, action["x"], action["y"])
         x, y, width, height = identity["rect"]
         if not x <= pos[0] < x + width or not y <= pos[1] < y + height:
             raise ValueError("input_outside_window")
@@ -1489,15 +1549,14 @@ def _do_window_input_inner(req):
     guard()
     if _input_modifiers_down():
         raise ValueError("external_modifier_held")
-    if pos is not None and _input_window_at_point_root(*pos) != selector["hwnd"]:
-        raise ValueError("input_point_occluded")
+    if pos is not None:
+        _guard_scoped_point(identity, target, pos)
 
     def guard_point():
         guard()
         if cursor_pos() != pos:
             raise ValueError("input_cursor_moved")
-        if _input_window_at_point_root(*pos) != selector["hwnd"]:
-            raise ValueError("input_point_occluded")
+        _guard_scoped_point(identity, target, pos)
 
     # A timeout/error can have a partial effect. Consume before dispatch so the
     # caller must observe again; ROI capture reuse remains unchanged.
@@ -1522,6 +1581,7 @@ def _do_window_input_inner(req):
         elif kind == "text":
             for ch in action["text"]:
                 guard()
+                require_fresh()
                 data = ch.encode("utf-16-le")
                 for i in range(0, len(data), 2):
                     unit = data[i] | (data[i + 1] << 8)
@@ -1570,7 +1630,7 @@ def _do_window_click(req):
         raise ValueError("invalid_click_count")
     name, (down, up) = _button(req)
     x, y, width, height = identity["rect"]
-    px, py = _SHOTS.to_screen(sid, req["x"], req["y"])
+    px, py = _scoped_input_point(sid, identity, shot, req["x"], req["y"])
     rx, ry, rw, rh = shot["roi"]
     # Rounding a downscaled or enlarged edge can otherwise land one pixel
     # past the observed crop, even though it is still inside the window.
@@ -1589,8 +1649,7 @@ def _do_window_click(req):
             raise ValueError("external_mouse_button_held")
         if _input_modifiers_down():
             raise ValueError("external_modifier_held")
-        if _input_window_at_point_root(*pos) != selector["hwnd"]:
-            raise ValueError("input_point_occluded")
+        _guard_scoped_point(identity, target, pos)
 
     require_fresh()
     guard()
@@ -1634,6 +1693,7 @@ def _do_window_click(req):
 
 
 def _do_click(req):
+    _refuse_legacy_xbox_shot(req)
     identity = _SCOPED_SHOTS.get(req.get("shot"))
     if identity and identity["executable"] == UEFN_EDITOR_EXE and identity["owner_chain"]:
         raise ValueError("owned_window_requires_scoped_click")
@@ -1677,6 +1737,7 @@ def _do_drag(req):
 
 
 def _do_scroll(req):
+    _refuse_legacy_xbox_shot(req)
     delta = wheel_delta(req)
     pos = None
     if req.get("x") is not None and req.get("y") is not None:

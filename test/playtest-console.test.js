@@ -62,8 +62,14 @@ function harness(options = {}) {
       if (name === 'playtest_run_update') return { run: { revision: ++revision } };
       if (name === 'playtest_run_stop') return { run: { revision: ++revision, stop_requested: true } };
       if (name === 'visual_review') {
-        if (judge) return judge(args);
-        return { status: 'reviewed', answers: Object.fromEntries(Object.entries(args.questions).map(([qid]) => [qid, { type: 'noul', noul: qid.startsWith('runner_') ? .01 : .95 }])) };
+        if (judge) {
+          const result = await judge(args);
+          if (args.questions.runner_console_gameplay && result.answers && !Object.hasOwn(result.answers, 'runner_console_gameplay')) {
+            result.answers.runner_console_gameplay = { type: 'noul', noul: .95 };
+          }
+          return result;
+        }
+        return { status: 'reviewed', answers: Object.fromEntries(Object.entries(args.questions).map(([qid]) => [qid, { type: 'noul', noul: qid === 'runner_console_gameplay' || !qid.startsWith('runner_') ? .95 : .01 }])) };
       }
       return { status: 'ok' };
     },
@@ -173,17 +179,18 @@ test('bridge 8: the newest pinned table not above it (v7) applies; Xbox observes
 });
 
 test('bridge v9: Xbox control runs with the built-in action map, no opt-in and no receipts', async () => {
-  const h = harness({ v7: true, health: v9Pad(), map: undefined, env: {} });
+  const h = harness({ v7: true, health: v9Pad(), map: undefined, env: {}, frames: () => frame() });
   await runPlaytest(consoleArgs(), h.deps);
   const result = await completed(h.id);
   assert.equal(result.outcome, 'OBSERVED', result.reason);
   assert.equal(h.inputs.length, 1);
   assert.deepEqual(h.inputs[0].action, { type: 'gamepad', state: { buttons: ['a'] }, ms: 120 });
   assert.deepEqual(h.inputs[0].window, { hwnd: '77', pid: 501, process_started: '133000000000000000' });
-  // Frames from a v7/v8 bridge carry capture_only:true; the frame check no longer reads it.
+  // A mixed-version capture-only frame must never authorize control.
   const legacyFrame = harness({ v7: true, health: v9Pad(), frames: () => frame({ captureOnly: true }) });
   await runPlaytest(consoleArgs(), legacyFrame.deps);
-  assert.equal((await completed(legacyFrame.id)).inputs, 1);
+  assert.equal((await completed(legacyFrame.id)).reason, 'console_capture_only');
+  assert.equal(legacyFrame.inputs.length, 0);
   // A control run still needs a controller that can attach right now.
   const noPad = harness({ v7: true, health: v9(), map: undefined, env: {} });
   await assert.rejects(runPlaytest(consoleArgs(), noPad.deps), /console_control_transport_unverified: controller_unavailable/);
@@ -313,7 +320,7 @@ test('hypothetical control route: a fixed choice dispatches the reviewed report 
   // Only fields the bridge accepts; it derives the console target from the shot. max_age_ms is
   // optional since #261 (sent only when an input frame-age limit is configured).
   assert.deepEqual(Object.keys(input).filter(k => !CONSOLE_ROUTE_CONTRACT.control_input.request_fields.includes(k)), []);
-  assert.deepEqual(Object.keys(input).sort(), ['action', 'cmd', 'shot', 'window']);
+  assert.deepEqual(Object.keys(input).sort(), ['action', 'cmd', 'max_age_ms', 'shot', 'window']);
   assert.deepEqual(input.action, { type: 'gamepad', state: { buttons: ['a'] }, ms: 120 });
   assert.deepEqual(input.window, { hwnd: '77', pid: 501, process_started: '133000000000000000' });
   assert.equal(h.captures[0].source, 'console:xbox');
@@ -430,6 +437,16 @@ test('the Xbox frame-host window is admitted, v7 refuses its control, and hosted
   await runPlaytest(consoleArgs({ mode: 'observe', scenario: undefined, limits: { max_steps: 2 } }), drift.deps);
   assert.match((await completed(drift.id)).reason, /console_window_lost/);
   assert.equal(drift.inputs.length, 0);
+});
+
+test('automation requires visible Fortnite gameplay before a controller press', async () => {
+  const h = harness({ v9: true, judge: () => ({ status: 'reviewed', answers: {
+    runner_login: { type: 'noul', noul: .01 }, runner_disconnect: { type: 'noul', noul: .01 },
+    runner_console_gameplay: { type: 'noul', noul: .1 },
+  } }) });
+  await runPlaytest(consoleArgs(), h.deps);
+  assert.equal((await completed(h.id)).reason, 'console_gameplay_not_verified');
+  assert.equal(h.inputs.length, 0);
 });
 
 test('a stale console frame stops before judgment, input or image evidence', async () => {

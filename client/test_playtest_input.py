@@ -285,7 +285,11 @@ class ScopedInput(unittest.TestCase):
         self.identity.update(executable='XboxPcApp.exe', window_class='FixtureApp', cloaked=False,
                              package_family='Microsoft.GamingApp_8wekyb3d8bbwe')
         bridge._SCOPED_SHOTS['fixture'] = copy.deepcopy(self.identity)
-        bridge._SCOPED_SHOT_INPUT['fixture']['target'] = 'xbox'
+        bridge._SCOPED_SHOT_INPUT['fixture'].update(target='xbox', roi=[0, 0, 800, 600], scale=.5)
+        for name in ('_guard_xbox_focus', '_guard_xbox_point'):
+            guard = patch.object(bridge, name, lambda *_: None, create=True)
+            guard.start()
+            self.addCleanup(guard.stop)
 
     def test_console_shot_accepts_key_click_and_text_input(self):
         # Bridge v9: Xbox shots take input like any other allow-listed window; the identity,
@@ -296,12 +300,27 @@ class ScopedInput(unittest.TestCase):
                 bridge._SCOPED_SHOTS['fixture'] = copy.deepcopy(self.identity)
                 bridge._SCOPED_SHOT_INPUT['fixture'] = dict(captured_monotonic=10.0, width=400, height=300, target='fortnite')
                 self.use_console_shot()
-                bridge._SHOTS.add(-100, 50, 0.5, sid='fixture')
                 self.events.clear()
                 out = self.call(action)
                 self.assertTrue(out.get('ok'), out)
                 self.assertEqual(out.get('outcome'), 'input_sent')
                 self.assertTrue(self.events, action)
+
+    def test_console_cap_is_mandatory_and_shared_host_focus_refuses(self):
+        self.use_console_shot()
+        self.clock += 4
+        out = self.call({'type': 'key', 'key': 'w'}, max_age_ms=60000)
+        self.assertEqual(out.get('error'), 'shot_stale')
+        self.assertEqual(self.events, [])
+        self.clock -= 4
+        with patch.object(bridge, '_guard_xbox_focus', side_effect=ValueError('window_focus_changed')):
+            out = self.call({'type': 'key', 'key': 'w'})
+        self.assertEqual(out.get('error'), 'window_focus_changed')
+        self.assertEqual(self.events, [])
+        with patch.object(bridge, '_guard_xbox_point', side_effect=ValueError('input_point_occluded')):
+            out = self.call({'type': 'click', 'x': 0, 'y': 0})
+        self.assertEqual(out.get('error'), 'input_point_occluded')
+        self.assertEqual(self.events, [])
 
     def test_console_shot_still_refuses_input_when_focus_changed(self):
         self.use_console_shot()
