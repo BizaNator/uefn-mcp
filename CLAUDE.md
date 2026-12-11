@@ -54,10 +54,14 @@ Windows first-run: `irm https://uefnmcp.com/install.ps1 | iex` then one stdio
   hosted playtest in the same project (`src/editor-log-stream.js`). Pause stops collections.
   Set `UEFN_EDITOR_LOG_STREAM=0` to opt this PC out.
   Signed Windows presence can also send CPU, RAM and GPU utilization and GPU temperature with a
-  supported NVIDIA driver. Disk capacity uses decimal GB from the Windows system volume when it holds the
-  user profile. Missing readings are omitted. No device names or paths are sent. The PC privacy
-  pause stops health reporting. Set `UEFN_MACHINE_HEALTH=0` to opt out. An omitted report expires
-  after ten minutes from its latest accepted check-in.
+  supported NVIDIA driver. Disk capacity (decimal GB) covers the app disk (the Windows system drive)
+  and the fullest local drive that holds a UEFN project (`localIslandFolders`, refreshed every 30 min);
+  Machines warns under 20 GB or 10% free. Pending updates (`fortnite_update`, `launcher_update`) come
+  from the Epic Games Launcher manifest files every 30 min. Health is sent at most every 5 min, sooner
+  only on a real change (15 points RAM/GPU, 10 degrees, a disk turning low, an update appearing);
+  CPU is the average since the previous report. Missing readings are omitted. No device names, drive
+  letters or paths are sent. The PC privacy pause stops health reporting. Set `UEFN_MACHINE_HEALTH=0`
+  to opt out. An omitted report expires after ten minutes from its latest accepted check-in.
   The PC owner's privacy switches (owner, 11 Dec 2026: default on, with pause or
   disable, synced to the Portal): start at sign-in, remote open/close/sync, timed
   pictures, and a pause of up to 7 days. Preferences are stored by verified

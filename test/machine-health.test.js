@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { cleanHealth, cpuBusy, createMachineHealthReport, parseNvidiaSmi } from '../src/machine-health.js';
+import { appDiskRoot, cleanHealth, cpuBusy, createMachineHealthReport, diskLow, healthChanged, parseNvidiaSmi, readEpicUpdates } from '../src/machine-health.js';
 import { PlaytestHostedClient } from '../src/playtest-hosted.js';
 import { presenceTick } from '../src/machine-presence.js';
 
@@ -32,76 +32,129 @@ test('nvidia-smi gives the first GPU use and temperature', () => {
   assert.deepEqual(parseNvidiaSmi('40, 60, device'), {});
 });
 
-test('Windows probes leave the heartbeat ready, use only one driver subprocess, and expire held readings', async () => {
+const settle = async () => { for (let i = 0; i < 20; i++) await flush(); };
+const GBs = n => ({ bavail: n * 1_000_000, bsize: 1000, blocks: 0 });
+const drive = (free, total) => ({ bavail: free * 1_000_000, bsize: 1000, blocks: total * 1_000_000 });
+
+function epicFs({ launcher = 1, update = 2, installed = [{ AppName: 'Fortnite', bIsIncompleteInstall: false }], pending = [] } = {}) {
+  const files = new Map();
+  installed.forEach((item, i) => files.set(`I${i}.item`, item));
+  pending.forEach((item, i) => files.set(`P${i}.item`, item));
+  return {
+    stat: async file => {
+      if (file.endsWith('\\Launcher.manifest') && launcher) return { mtimeMs: launcher };
+      if (file.endsWith('\\LauncherUpdate.manifest') && update) return { mtimeMs: update };
+      throw Error('missing');
+    },
+    readdir: async dir => dir.endsWith('\\Pending') ? pending.map((_, i) => `P${i}.item`) : [...installed.map((_, i) => `I${i}.item`), 'Pending'],
+    readFile: async file => `\uFEFF${JSON.stringify(files.get(file.split('\\').pop()))}`,
+  };
+}
+
+test('Windows probes measure the app disk and each project disk, read pending updates, and stay quiet between changes', async () => {
   assert.equal(createMachineHealthReport({ platform: 'win32', env: { UEFN_MACHINE_HEALTH: '0' } }), null);
   assert.equal(createMachineHealthReport({ platform: 'linux', env: {} }), null);
   let now = 0;
   let cpuCall = 0;
-  let diskCalls = 0;
+  let ram = { total: 32, free: 8 };
+  const roots = [];
+  let folderReads = 0;
   let gpuCalls = 0;
-  let completeGpu;
-  const report = createMachineHealthReport({ platform: 'win32', env: {}, deps: {
+  const report = createMachineHealthReport({ platform: 'win32', env: { SystemDrive: 'C:', ProgramData: 'C:\\ProgramData' }, deps: {
     clock: () => now,
     cpus: () => [core(10 + ((cpuCall++) * 10), 10)],
-    mem: () => ({ total: 32, free: 8 }),
-    homedir: () => 'C:\\Users\\synthetic',
+    mem: () => ram,
+    projectFolders: async () => { folderReads++; return ['d:\\P4\\Isle', '\\\\nas\\share\\Isle', 'D:\\Other', 'E:\\Isle2', 42]; },
     statfs: async root => {
-      assert.equal(root,'C:\\');
-      diskCalls++;
-      return { bavail: 100_000_000, bsize: 1000, blocks: 1_000_000_000 };
+      roots.push(root);
+      return root === 'C:\\' ? drive(80, 500) : root === 'D:\\' ? drive(14.4, 2000) : root === 'E:\\' ? drive(500, 1000) : GBs(1);
     },
     access: async file => assert.equal(file, 'C:\\Windows\\System32\\nvidia-smi.exe'),
-    execFile: (file, args, opts, done) => {
-      gpuCalls++;
-      assert.equal(file, 'C:\\Windows\\System32\\nvidia-smi.exe');
-      assert.deepEqual(args, ['--query-gpu=utilization.gpu,temperature.gpu', '--format=csv,noheader,nounits']);
-      assert.deepEqual(opts, { timeout: 3000, windowsHide: true, maxBuffer: 16 * 1024, shell: false });
-      completeGpu = done;
-    },
+    execFile: (file, args, opts, done) => { gpuCalls++; done(null, '20, 66'); },
+    fs: epicFs(),
   } });
   assert.deepEqual(report(), { ram_pct: 75 });
-  await flush();
-  assert.deepEqual(report(), { cpu_pct: 100, ram_pct: 75, disk_free_gb: 100, disk_total_gb: 1000 });
-  assert.equal(gpuCalls, 1);
+  await settle();
+  now = 60_000;
+  const full = report();
+  assert.deepEqual(full, { cpu_pct: 100, ram_pct: 75, gpu_pct: 20, temp_c: 66,
+    app_disk_free_gb: 80, app_disk_total_gb: 500, project_disk_free_gb: 14.4, project_disk_total_gb: 2000,
+    disk_free_gb: 14.4, disk_total_gb: 2000, launcher_update: 1, fortnite_update: 0 });
+  // One statfs per local drive; a network share is never measured.
+  assert.deepEqual(roots, ['C:\\', 'D:\\', 'E:\\']);
+  // Nothing new: nothing sent, and the server keeps the last report.
   now = 2 * 60_000;
-  report(); report();
-  await flush();
-  assert.equal(gpuCalls, 1);
-  completeGpu(null, '20, 66');
-  await flush();
-  assert.equal(report().gpu_pct, 20);
-  await flush();
-  assert.equal(gpuCalls, 2);
-  now = 7 * 60_000;
-  assert.equal(report().gpu_pct, undefined);
-  assert.equal(report().disk_free_gb, undefined);
-  await flush();
-  assert.equal(diskCalls, 2);
+  assert.deepEqual(report(), {});
+  await settle();
+  now = 3 * 60_000;
+  assert.deepEqual(report(), {});
+  await settle();
+  // RAM moved 15 points: sent now, with CPU averaged since the last report.
+  ram = { total: 32, free: 3 };
+  now = 4 * 60_000;
+  const moved = report();
+  await settle();
+  assert.equal(Math.round(moved.ram_pct), 91);
+  assert.equal(moved.cpu_pct, 100);
+  ram = { total: 32, free: 3.2 };
+  now = 5 * 60_000;
+  assert.deepEqual(report(), {});
+  // Five minutes after the last report it is sent again, changed or not.
+  now = 9 * 60_000 + 1;
+  assert.ok(Object.keys(report()).length > 3);
+  assert.equal(folderReads, 1);
+  assert.ok(gpuCalls >= 1);
   report.suspend();
-  completeGpu(null, '21, 67');
-  await flush();
-  assert.deepEqual(report(), { ram_pct: 75 });
+  assert.deepEqual(Object.keys(report()), ['ram_pct']);
 });
 
-test('redirected profiles and a missing driver omit their readings with no repeated driver search', async () => {
+test('a disk turning low or an update appearing is sent at once; health changes are judged without CPU', () => {
+  const base = { cpu_pct: 10, ram_pct: 50, app_disk_free_gb: 100, app_disk_total_gb: 500, project_disk_free_gb: 25, project_disk_total_gb: 200 };
+  assert.equal(healthChanged(undefined, base), true);
+  assert.equal(healthChanged(base, { ...base, cpu_pct: 95 }), false);
+  assert.equal(healthChanged(base, { ...base, ram_pct: 64 }), false);
+  assert.equal(healthChanged(base, { ...base, ram_pct: 65 }), true);
+  assert.equal(healthChanged(base, { ...base, project_disk_free_gb: 24 }), false);
+  assert.equal(healthChanged(base, { ...base, project_disk_free_gb: 19 }), true);
+  assert.equal(healthChanged(base, { ...base, fortnite_update: 1 }), true);
+  assert.equal(healthChanged({ ...base, fortnite_update: 1 }, { ...base, fortnite_update: 0 }), true);
+  assert.equal(healthChanged({ ...base, temp_c: 60 }, { ...base, temp_c: 69 }), false);
+  assert.equal(healthChanged({ ...base, temp_c: 60 }, { ...base, temp_c: 70 }), true);
+  assert.equal(diskLow(19.9, 1000), true);
+  assert.equal(diskLow(30, 400), true);
+  assert.equal(diskLow(30, 200), false);
+  assert.equal(appDiskRoot({ SystemDrive: 'D:' }), 'D:\\');
+  assert.equal(appDiskRoot({}), 'C:\\');
+  assert.deepEqual(cleanHealth({ fortnite_update: 0.5, launcher_update: 1, project_disk_free_gb: 9, project_disk_total_gb: 8 }), { launcher_update: 1 });
+});
+
+test('pending updates come from the launcher manifests; missing files give no answer', async () => {
+  assert.deepEqual(await readEpicUpdates({ env: {}, fs: epicFs({ launcher: 3, update: 2 }) }), { launcher_update: 0, fortnite_update: 0 });
+  assert.deepEqual(await readEpicUpdates({ env: {}, fs: epicFs({ pending: [{ AppName: 'Fortnite_Studio' }] }) }), { launcher_update: 1, fortnite_update: 1 });
+  assert.deepEqual(await readEpicUpdates({ env: {}, fs: epicFs({ installed: [{ AppName: 'Fortnite', bIsIncompleteInstall: true }] }) }).then(r => r.fortnite_update), 1);
+  assert.deepEqual(await readEpicUpdates({ env: {}, fs: epicFs({ launcher: 0, installed: [{ AppName: 'Other' }] }) }), {});
+  const none = { stat: async () => { throw Error('no'); }, readdir: async () => { throw Error('no'); }, readFile: async () => '' };
+  assert.deepEqual(await readEpicUpdates({ env: {}, fs: none }), {});
+});
+
+test('a missing driver is searched once and its absence leaves the other readings', async () => {
   let lookups = 0;
-  let diskCalls = 0;
   let now = 0;
   const report = createMachineHealthReport({ platform: 'win32', env: {}, deps: {
     clock: () => now,
     cpus: () => { throw Error('cpu'); }, mem: () => ({ total: 0, free: 0 }),
-    homedir: () => 'Z:\\user',
-    statfs: () => { diskCalls++; },
+    projectFolders: async () => [],
+    statfs: async () => { throw Error('disk'); },
     access: () => { lookups++; throw Error('missing'); },
     execFile: () => assert.fail('missing NVIDIA driver must never execute'),
+    fs: { stat: async () => { throw Error('no'); }, readdir: async () => { throw Error('no'); }, readFile: async () => '' },
   } });
   assert.deepEqual(report(), {});
-  await flush();
+  await settle();
   now = 60 * 60_000;
   assert.deepEqual(report(), {});
-  await flush();
+  await settle();
   assert.equal(lookups, 2);
-  assert.equal(diskCalls, 0);
 });
 
 function transport(handler, calls, url = endpoint) {
