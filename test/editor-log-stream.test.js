@@ -131,24 +131,29 @@ test('mixed profile paths, structured secrets, network addresses, and overlong U
   const lines = selectEditorLogLines([WARN('🙂'.repeat(400)).trim()]).lines;
   assert.ok(Buffer.byteLength(lines[0].text) <= 500);
   assert.doesNotMatch(lines[0].text, /\ufffd/);
+  assert.equal(selectEditorLogLines([`${STAMP}Log${'Long'.repeat(20)}: Error: example`]).lines[0].category, undefined);
 });
 
 test('late acknowledgements, retry and run tags use an immutable, project-specific batch', t => {
   const f = tailFixture(t), env = { LOCALAPPDATA: f.dir };
   const at = Date.parse('2026-12-11T22:15:30.471Z');
-  assert.equal(markEditorLogRun('run-foreign', { scope: {...SCOPE, org_id: 'org_bbbbbbbbbbbbbbbb'}, env, now: at - 1000 }), true);
+  const ownRun = '1a8dca1e-ad6e-4e33-870a-b1fbc02ae111';
+  const foreignRun = '1a8dca1e-ad6e-4e33-870a-b1fbc02ae222';
+  const personal = {...SCOPE, org_id: 'personal_discord.123'};
+  assert.equal(markEditorLogRun(foreignRun, { scope: personal, env, now: at - 1000 }), true);
+  assert.equal(activeEditorLogRun({ scope: personal, env, now: at }).run_id, foreignRun);
   assert.equal(activeEditorLogRun({ scope: SCOPE, env, now: at }), null);
-  assert.equal(markEditorLogRun('run-own', { scope: SCOPE, env, now: at - 1000 }), true);
+  assert.equal(markEditorLogRun(ownRun, { scope: SCOPE, env, now: at - 1000 }), true);
   assert.equal(clearEditorLogRun('another-run', { scope: SCOPE, env }), false);
   writeFileSync(f.path, OPEN(PROJECT) + WARN('first'));
   let tick = at;
   const delivery = createEditorLogDelivery(f.stream, { env, now: () => tick });
   const first = delivery.prepare(f.authority);
   assert.match(first.batch_id, /^[0-9a-f-]{36}$/);
-  assert.equal(first.run_id, 'run-own');
+  assert.equal(first.run_id, ownRun);
   assert.equal(first.org_id, SCOPE.org_id);
   appendFileSync(f.path, WARN('next'));
-  clearEditorLogRun('run-own', { scope: SCOPE, env });
+  clearEditorLogRun(ownRun, { scope: SCOPE, env });
   delivery.accept(first, { org_id: 'org_bbbbbbbbbbbbbbbb', stored: 1 });
   assert.deepEqual(delivery.prepare(f.authority), first);
   delivery.accept(first, { org_id: SCOPE.org_id, code: 'temporarily_unavailable', stored: 0 });

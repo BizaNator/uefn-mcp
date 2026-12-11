@@ -123,7 +123,8 @@ export function selectEditorLogLines(rawLines, { max = EDITOR_LOG_BATCH_MAX } = 
       last.repeat = Math.min((last.repeat || 1) + 1, 1000);
       continue;
     }
-    out.push({ ...(parsed.at ? { at: parsed.at } : {}), level, ...(parsed.category ? { category: parsed.category } : {}), text, ...(flag ? { flag } : {}) });
+    out.push({ ...(parsed.at ? { at: parsed.at } : {}), level,
+      ...(parsed.category && parsed.category.length <= 64 ? { category: parsed.category } : {}), text, ...(flag ? { flag } : {}) });
   }
   if (out.length <= max) return { lines: out, dropped: 0 };
   const keep = out.map((line, i) => ({ line, i, score: (line.flag ? 0 : 10) + RANK[line.level] }))
@@ -132,8 +133,9 @@ export function selectEditorLogLines(rawLines, { max = EDITOR_LOG_BATCH_MAX } = 
 }
 
 const runFile = (env, scope) => join(env.LOCALAPPDATA || join(homedir(), '.uefn-mcp'), 'uefn-mcp', 'editor-log-runs', `${scope.org_id}_${scope.project_id}.json`);
-const validScope = scope => /^[A-Za-z0-9_-]{1,128}$/.test(scope?.org_id || '') && /^[a-z0-9][a-z0-9-]{0,62}$/.test(scope?.project_id || '');
-const validRun = id => typeof id === 'string' && /^[A-Za-z0-9_.:@-]{1,160}$/.test(id);
+const validScope = scope => /^(?:personal_[A-Za-z0-9._-]{1,119}|org_[a-f0-9]{16,32})$/.test(scope?.org_id || '')
+  && /^[a-z0-9][a-z0-9-]{0,62}$/.test(scope?.project_id || '');
+const validRun = id => typeof id === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id);
 
 /** A hosted, resolved playtest may link only lines from this exact Studio/project. */
 export function markEditorLogRun(runId, { scope, env = process.env, now = Date.now() } = {}) {
