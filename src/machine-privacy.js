@@ -253,7 +253,9 @@ export function createMachinePrivacy({ dir, env=process.env, platform=process.pl
     const pending=queued?.request_id!==local?.trayRequest ? queued?.patch : undefined;
     if ([local?.intent?.patch,pending].some(patch=>patch?.[feature]===false || patch?.paused_until>now())) return false;
     const value=policy();
-    return value[feature] === true && !(value.paused_until && value.paused_until>now());
+    // Inventory has its own local opt-out and follows the existing PC pause.
+    const enabled = feature === 'capabilities' || value[feature] === true;
+    return enabled && !(value.paused_until && value.paused_until>now());
   }
   return { prepare,accept,allowed,stop };
 }
