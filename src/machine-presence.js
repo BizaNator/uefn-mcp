@@ -96,6 +96,10 @@ export async function presenceTick(deps = {}) {
       machine_id, label: machine_id.slice(0, 80), client_version: deps.version || '',
       uefn_running: running, ...(before?.state === 'running' && before.project_id ? { project_id: String(before.project_id).slice(0, 63) } : {}),
     };
+    // What this PC can do (src/machine-capabilities.js): fixed words only, never a path.
+    let capabilities = [];
+    try { capabilities = deps.capabilities ? deps.capabilities() : []; } catch { /* the check-in goes on without them */ }
+    if (Array.isArray(capabilities) && capabilities.length) args.capabilities = capabilities;
     if (deps.hosted.checkInMachine) {
       let replayPending = false;
       try { replayPending = Boolean(deps.receipts?.pending().length); } catch { /* Check-in itself needs no local receipt file. */ }
@@ -168,6 +172,14 @@ export async function startMachinePresence(deps = {}) {
   const privacy = deps.privacy || createMachinePrivacy({
     dir: join(privacyRoot, 'machine-privacy'), env, diagnostic: log, tray,
   });
+  // Installed apps change rarely: detect at start, then at most once an hour.
+  const { detectMachineCapabilities } = await import('./machine-capabilities.js');
+  let caps = null;
+  let capsAt = 0;
+  const capabilities = deps.capabilities || (() => {
+    if (!caps || Date.now() - capsAt > 60 * 60 * 1000) { caps = detectMachineCapabilities({ env }); capsAt = Date.now(); }
+    return caps;
+  });
   let last = '';
   let lastRelay = null;
   let busy = false;
@@ -191,7 +203,7 @@ export async function startMachinePresence(deps = {}) {
       void uploadStill({ ...input, current: () => !stopped && generation === tickGeneration && privacy.allowed('stills') })
         .then(logStill, () => logStill({ state: 'error' }));
     };
-    const result = await presenceTick({ ...deps, env, hosted, receipts, signedIn, version, lastRelay, scheduleStill, notifications, privacy, checkUefn: deps.checkUefn || (() => uefnRunning()), superviseRelay: deps.superviseRelay || superviseEditorRelay,
+    const result = await presenceTick({ ...deps, env, hosted, receipts, signedIn, version, lastRelay, scheduleStill, notifications, privacy, capabilities, checkUefn: deps.checkUefn || (() => uefnRunning()), superviseRelay: deps.superviseRelay || superviseEditorRelay,
       takeLaunches: deps.takeLaunches || ((answer, context) => takeCommands(answer, {
         ...context, hosted, receipts, uefnRunning: () => uefnRunning(),
         launch: async opts => (await import('./launch-editor.js')).launchEditor(opts),
