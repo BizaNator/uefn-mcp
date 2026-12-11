@@ -15,9 +15,40 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # Every build signs its update package when the repository has the key. A pull request from a
-  # fork gets no secrets from GitHub, so it builds the plain installer with no updater.
   windows:
+    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri
+      - run: node desktop/scripts/stage-client.mjs
+      - name: Bundled client smoke
+        shell: bash
+        run: |
+          cd desktop/src-tauri/resources
+          ./node/node.exe --input-type=module -e "await import('./client/src/machine-presence.js'); await import('./client/src/machine-privacy.js'); console.log('client loads')"
+      - run: npm ci
+        working-directory: desktop
+      - run: cargo test --locked
+        working-directory: desktop/src-tauri
+      - run: npx tauri build
+        working-directory: desktop
+      - uses: actions/upload-artifact@v4
+        with:
+          name: uefnmcp-desktop-unsigned
+          path: desktop/src-tauri/target/release/bundle/nsis/*-setup.exe
+          if-no-files-found: error
+
+  signed-release:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/desktop-v') && github.ref_protected
     runs-on: windows-latest
     permissions:
       contents: write
@@ -30,11 +61,7 @@ jobs:
         with:
           node-version: 22
       - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: desktop/src-tauri
-      - name: A release tag names the version on main
-        if: startsWith(github.ref, 'refs/tags/desktop-v')
+      - name: Verify the approved release ref
         shell: bash
         run: |
           set -euo pipefail
@@ -51,7 +78,7 @@ jobs:
         working-directory: desktop
       - run: cargo test --locked
         working-directory: desktop/src-tauri
-      - name: Build, signed when the key is here
+      - name: Build and sign the Tauri update artifact
         working-directory: desktop
         shell: bash
         env:
@@ -60,24 +87,11 @@ jobs:
           UEFNMCP_UPDATER_PUBKEY: ${{ vars.UEFNMCP_UPDATER_PUBKEY }}
         run: |
           set -euo pipefail
-          if [ -n "$TAURI_SIGNING_PRIVATE_KEY" ] && [ -n "$UEFNMCP_UPDATER_PUBKEY" ]; then
-            npx tauri build --config '{"bundle":{"createUpdaterArtifacts":true}}'
-            node scripts/make-latest.mjs src-tauri/target/release/bundle ../dist-desktop
-            echo "SIGNED=1" >> "$GITHUB_ENV"
-          else
-            case "$GITHUB_REF" in refs/tags/desktop-v*) echo "A release needs the signing key."; exit 1;; esac
-            unset TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD UEFNMCP_UPDATER_PUBKEY
-            npx tauri build
-          fi
-      - uses: actions/upload-artifact@v4
-        with:
-          name: uefnmcp-desktop
-          path: |
-            desktop/src-tauri/target/release/bundle/nsis/*-setup.exe
-            dist-desktop/*
-          if-no-files-found: error
-      - name: Attach installer and updater feed to the release
-        if: startsWith(github.ref, 'refs/tags/desktop-v')
+          test -n "$TAURI_SIGNING_PRIVATE_KEY"
+          test -n "$UEFNMCP_UPDATER_PUBKEY"
+          npx tauri build --config '{"bundle":{"createUpdaterArtifacts":true}}'
+          node scripts/make-latest.mjs src-tauri/target/release/bundle ../dist-desktop
+      - name: Attach installer and updater feed to the protected tag
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
