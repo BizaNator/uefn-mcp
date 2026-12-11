@@ -7,6 +7,7 @@ import { fork } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { startMachinePresence, transferPresenceLock } from '../src/machine-presence.js';
 import { expectPresenceMessage, handoffPresence } from '../src/presence-handoff.js';
+import { serveDesktopPresenceHandoff } from '../src/presence-desktop-handoff.js';
 import {
   createPresenceSelfUpdate, preparePresenceUpdate, SELF_UPDATE_FIRST_MS, SELF_UPDATE_TICK_MS,
 } from '../src/presence-self-update.js';
@@ -48,6 +49,9 @@ if (!stop) {
   log('another presence process is running for this user, or presence is off');
   process.exit(standby ? 1 : 0);
 }
+let disposeHandoff = () => {};
+try { disposeHandoff = serveDesktopPresenceHandoff(stop); } catch { log('desktop_presence_handoff_unavailable'); }
+process.once('exit', disposeHandoff);
 setInterval(() => {}, 1 << 30);
 for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => { stop(); process.exit(0); });
 
