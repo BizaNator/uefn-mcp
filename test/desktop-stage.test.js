@@ -103,18 +103,18 @@ test('desktop update binds notice, verified close and reopening to one attempt a
   assert.equal(await control('notice', a, '60'), true);
   assert.equal(pendingRestartNotice({ env, now }).pendingRestart.seconds_left, 60);
   now += 60_000;
-  assert.equal(await control('close', a), false, 'wall-clock movement cannot skip the minute');
+  assert.equal(await control('close', a, '1.2.3'), false, 'wall-clock movement cannot skip the minute');
   assert.equal(await control('clear', a), true);
   now += 60_000;
-  assert.equal(await control('close', a), false);
+  assert.equal(await control('close', a, '1.2.3'), false);
 
   assert.equal(await control('notice', b, '60'), true);
   now += 60_000;
   elapsed += 60_000;
-  assert.equal(await control('close', b), false);
+  assert.equal(await control('close', b, '1.2.3'), false);
   assert.deepEqual(calls, []);
   park = true;
-  assert.equal(await control('close', b), true);
+  assert.equal(await control('close', b, '1.2.3'), true);
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(report().state, 'failed');
   assert.equal(await control('commit', b, '1.2.3'), false);
@@ -123,12 +123,13 @@ test('desktop update binds notice, verified close and reopening to one attempt a
   now += 60_000;
   elapsed += 60_000;
   verified = true;
-  assert.equal(await control('close', a), true);
-  assert.equal(await control('close', a), false);
+  assert.equal(await control('close', a, '1.2.3'), true);
+  assert.equal(await control('close', a, '1.2.3'), false);
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(report().id, a);
   assert.equal(report().state, 'closed');
-  assert.deepEqual(calls.at(-1), { projectPath, action: 'close', saveBeforeClose: true, allowSavedHungClose: true, expectedEditorPid: 77, expectedStartFileTime: fileTime, useScheduledTask: false });
+  assert.deepEqual(calls.at(-1), { projectPath, action: 'close', saveBeforeClose: true, allowSavedHungClose: true, expectedEditorPid: 77, expectedStartFileTime: fileTime, useScheduledTask: false,
+    desktopUpdateRecovery: true, secondDesktopSaveFailure: false, desktopUpdateAttempt: a, desktopUpdateVersion: '1.2.3' });
   assert.equal(await control('commit', b, '1.2.3'), false);
   assert.equal(await control('reopen', 'read', '1.2.3'), false);
   assert.equal(await control('commit', a, '1.2.3'), true);
@@ -219,4 +220,54 @@ test('an unverified save or replacement editor never triggers a force-close retr
   await child.saveAndClose({ ...deps, readRuntime: async () => (++reads > 1 ? { ...runtime, id: 'r2' } : runtime) });
   assert.deepEqual(calls, []);
   assert.equal(JSON.parse(readFileSync(child.closeFile(env), 'utf8')).state, 'failed');
+});
+
+test('only a confirmed responsive save rejection at least 15 minutes earlier arms another attempt', async t => {
+  const { mkdtempSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const child = await import('../desktop/scripts/presence-child.mjs');
+  const env = { LOCALAPPDATA: mkdtempSync(join(tmpdir(), 'desktop-save-retry-')) };
+  t.after(() => rmSync(env.LOCALAPPDATA, { recursive: true, force: true }));
+  let elapsed = 0;
+  let seen;
+  let status = 'save_failed_responsive';
+  const calls = [];
+  const control = child.createUpdateControl({ parkForDesktopMaintenance: () => true }, {
+    env, monotonic: () => elapsed, uefnRunning: async () => true,
+    openProjectFile: async () => 'C:/Islands/Demo/Demo.uefnproject',
+    readRuntime: async () => ({ id: 'same-editor', pid: 77, fileTime: '134000000000000000' }),
+    holdRuntime: async (_id, operation) => operation(),
+    launchEditor: async opts => {
+      calls.push(opts.secondDesktopSaveFailure);
+      seen = opts;
+      return { ok: false, uncertain: false, status };
+    },
+  });
+  const attempt = async (suffix, version = '1.2.3') => {
+    const id = '00000000-0000-4000-8000-' + String(suffix).padStart(12, '0');
+    assert.equal(await control('notice', id, '60'), true);
+    elapsed += 60_000;
+    assert.equal(await control('close', id, version), true);
+    await new Promise(resolve => setImmediate(resolve));
+  };
+  await attempt(1);
+  assert.equal(seen.desktopUpdateVersion, '1.2.3');
+  await attempt(2); // only one minute elapsed, even when "Install now" initiated it.
+  assert.deepEqual(calls, [false]);
+  elapsed += 13 * 60_000;
+  status = 'refused';
+  await attempt(3);
+  assert.deepEqual(calls, [false, true]);
+  await attempt(4); // a generic lifecycle failure does not arm the next attempt.
+  assert.deepEqual(calls, [false, true, false]);
+  status = 'save_failed_responsive';
+  await attempt(5);
+  elapsed += 14 * 60_000;
+  await attempt(6, '1.2.4');
+  assert.equal(calls.at(-1), false);
+  assert.equal(await control('invalidate', 'read'), true);
+  elapsed += 14 * 60_000;
+  await attempt(7, '1.2.4');
+  assert.equal(calls.at(-1), false);
 });

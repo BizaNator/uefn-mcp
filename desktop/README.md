@@ -19,12 +19,13 @@ What it does:
   Beta and Alpha each use their own configured subdirectory and require a separately published
   signed feed. A missing channel feed leaves the installed app in place. When UEFN is open or the client is busy, the app
   displays a 60-second notice and offers “Wait 15 minutes” up to four times. Agents can see the
-  countdown in `client_status.pendingRestart`. The update requires the exact editor session to
-  prove its project was saved. It holds the exact editor runtime's ordinary tool lock through
-  the save and first attempts normal close. On a frozen editor alone, a
-  bounded fallback can terminate the same saved process if custody, the hung native window and
-  unchanged user input are still confirmed. If any proof is unavailable, it waits another 15 minutes.
-  The updater leaves editor dialogs for the user. A committed attempt can reopen its project once under the installed target version.
+  countdown in `client_status.pendingRestart`. The update holds the exact editor runtime's ordinary tool lock through
+  the save and attempts normal close. A genuinely frozen editor can be terminated even when the
+  save cannot be confirmed. If a responsive editor explicitly rejects the save, the updater waits
+  at least 15 minutes and tries once more before it can terminate that same editor. Unsaved work
+  can be lost in either exceptional case. A permission error, changed editor, unclear status, or
+  ordinary close dialog does not count as a rejected save. A committed attempt can reopen its
+  project once under the installed target version.
 
 The app reuses the native client sign-in for this Windows profile. If the app says “Not signed in
 yet,” use your usual native MCP client's first hosted call to sign in in the system browser.

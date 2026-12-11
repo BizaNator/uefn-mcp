@@ -88,6 +88,7 @@ pub struct Shared {
     pub update: UpdateState,
     pub quitting: bool,
     pub update_busy: bool,
+    pub update_cancelled: bool,
     pub client_notice: Option<String>,
     pub countdown: Option<Countdown>,
     /// Delays already taken for the update that is waiting.
@@ -193,9 +194,18 @@ fn set_auto_update(app: AppHandle, window: WebviewWindow, on: bool) -> Result<Va
         let mut shared = state.lock().unwrap();
         let settings = AppSettings { auto_update: on, ..shared.settings.clone() };
         save_settings(&settings)?;
+        if !on {
+            shared.update_cancelled = true;
+            revoke_editor_recovery(&mut shared.client);
+        }
         shared.settings = settings;
     }
     Ok(snapshot(&app))
+}
+
+fn revoke_editor_recovery(client: &mut client::Supervisor) {
+    let _ = std::fs::remove_file(client::data_dir().join("desktop-update-admission.json"));
+    client.update_step("invalidate read");
 }
 
 #[tauri::command]
@@ -207,6 +217,10 @@ fn set_channel(app: AppHandle, window: WebviewWindow, channel: String) -> Result
         let mut shared = state.lock().unwrap();
         let settings = AppSettings { channel, ..shared.settings.clone() };
         save_settings(&settings)?;
+        if settings.channel != shared.settings.channel {
+            shared.update_cancelled = true;
+            revoke_editor_recovery(&mut shared.client);
+        }
         shared.settings = settings;
     }
     Ok(snapshot(&app))
@@ -320,6 +334,7 @@ async fn run_update(app: &AppHandle, manual: bool) {
         let mut shared = state.lock().unwrap();
         if shared.update_busy || shared.quitting || (!manual && !shared.settings.auto_update) { return; }
         shared.update_busy = true;
+        shared.update_cancelled = false;
     }
     let _guard = UpdateGuard(state.clone());
     set_update(app, "checking", None);
@@ -336,7 +351,7 @@ async fn run_update(app: &AppHandle, manual: bool) {
     };
     let still_selected = {
         let shared = state.lock().unwrap();
-        shared.settings.channel == channel && (manual || shared.settings.auto_update)
+        !shared.update_cancelled && shared.settings.channel == channel && (manual || shared.settings.auto_update)
     };
     if !still_selected {
         return set_update(app, "ready", version);
@@ -347,7 +362,7 @@ async fn run_update(app: &AppHandle, manual: bool) {
     }
     let install_allowed = {
         let mut shared = state.lock().unwrap();
-        let allowed = !shared.quitting && shared.settings.channel == channel && (manual || shared.settings.auto_update);
+        let allowed = !shared.quitting && !shared.update_cancelled && shared.settings.channel == channel && (manual || shared.settings.auto_update);
         if !allowed && !shared.quitting { shared.client.start(); }
         allowed
     };
@@ -407,6 +422,7 @@ async fn find_channel_update(
 /// UEFN is open or the client is busy. Tell the person and the agent, wait a minute (the person can
 /// put it off), have the client save and close UEFN, then stop the client. True when it stopped.
 async fn close_uefn_with_notice(app: &AppHandle, state: &State, version: &Option<String>, manual: bool, channel: &str) -> bool {
+    let Some(target) = version.as_deref() else { return false };
     // Tie the notice, close, report and reopen intent to one attempt.
     let attempt = uuid::Uuid::new_v4().to_string();
     let give_up = |words: Option<&str>| {
@@ -444,7 +460,7 @@ async fn close_uefn_with_notice(app: &AppHandle, state: &State, version: &Option
     loop {
         tokio_sleep(Duration::from_millis(500)).await;
         let mut shared = state.lock().unwrap();
-        if shared.quitting || shared.settings.channel != channel || (!manual && !shared.settings.auto_update) {
+        if shared.quitting || shared.update_cancelled || shared.settings.channel != channel || (!manual && !shared.settings.auto_update) {
             drop(shared);
             return give_up(None);
         }
@@ -459,10 +475,10 @@ async fn close_uefn_with_notice(app: &AppHandle, state: &State, version: &Option
     let _ = std::fs::remove_file(client::data_dir().join("desktop-update-close.json"));
     let close_admitted = {
         let mut shared = state.lock().unwrap();
-        !shared.quitting && shared.settings.channel == channel &&
+        !shared.quitting && !shared.update_cancelled && shared.settings.channel == channel &&
             (manual || shared.settings.auto_update) &&
             (!shared.delay_asked || shared.delays_used >= UPDATE_DELAYS) &&
-            shared.client.update_step(&format!("close {attempt}"))
+            shared.client.update_step(&format!("close {attempt} {target}"))
     };
     if !close_admitted {
         return give_up(Some("The client could not confirm admission for a verified close. The update tries again in 15 minutes."));
@@ -481,7 +497,6 @@ async fn close_uefn_with_notice(app: &AppHandle, state: &State, version: &Option
             _ => {}
         }
     }
-    let Some(target) = version.as_deref() else { return give_up(None) };
     if !state.lock().unwrap().client.update_step(&format!("commit {attempt} {target}")) {
         return give_up(Some("The update could not record which project to reopen."));
     }
@@ -528,6 +543,10 @@ pub fn quit(app: &AppHandle) {
     {
         let state = app.state::<State>();
         let mut shared = state.lock().unwrap();
+        if shared.update_busy {
+            shared.update_cancelled = true;
+            revoke_editor_recovery(&mut shared.client);
+        }
         if shared.update_busy || (shared.client.has_child() && !shared.client.stop_when_idle()) {
             shared.client_notice = Some("Close UEFN and let the client finish its work before quitting.".into());
             drop(shared);

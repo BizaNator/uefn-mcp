@@ -26,6 +26,8 @@ export const noticeFile = env => join(dataDir(env), 'update-notice.json');
 export const closeFile = env => join(dataDir(env), 'desktop-update-close.json');
 /** The project that was open when the update closed UEFN, reopened once after the app restarts. */
 export const reopenFile = env => join(dataDir(env), 'desktop-update-reopen.json');
+const admissionFile = env => join(dataDir(env), 'desktop-update-admission.json');
+const SAVE_RETRY_MS = 15 * 60_000;
 
 function writeJson(path, value) {
   mkdirSync(resolve(path, '..'), { recursive: true });
@@ -77,18 +79,45 @@ export async function saveAndClose(deps = {}) {
     const readRuntime = deps.readRuntime || ownEditorRuntime;
     const runtime = await readRuntime();
     if (!runtime) return report('failed', 'The current editor lifetime could not be verified.');
+    const update = deps.update;
+    const retry = update?.retry;
+    const same = retry?.runtime === runtime.id && retry.projectFile === projectFile &&
+      retry.version === update?.version && retry.attempt !== deps.id;
+    const elapsed = same ? update.monotonic() - retry.at : Infinity;
+    if (same && elapsed >= 0 && elapsed < SAVE_RETRY_MS) {
+      return report('failed', 'The confirmed save failure is waiting for its 15-minute retry.');
+    }
     // Block ordinary editor tools for this exact runtime until save and close finish.
     const closed = await (deps.holdRuntime || holdEditorRuntime)(runtime.id, async () => {
       if ((await readRuntime())?.id !== runtime.id) return null;
-      // A responsive prompt or an unverified save may still contain work.
-      // The lifecycle helper alone handles a confirmed, saved and frozen editor.
-      return launch({ projectPath: projectFile, action: 'close', saveBeforeClose: true,
-        allowSavedHungClose: true, expectedEditorPid: runtime.pid, expectedStartFileTime: runtime.fileTime,
-        useScheduledTask: false });
+      if (update && !update.valid()) return null;
+      const recovery = update && {
+        desktopUpdateRecovery: true,
+        secondDesktopSaveFailure: same && elapsed >= SAVE_RETRY_MS && elapsed <= 2 * 60 * 60_000,
+        desktopUpdateAttempt: deps.id,
+        desktopUpdateVersion: update.version,
+      };
+      if (recovery) writeJson(admissionFile(env), {
+        attempt: deps.id, version: update.version, pid: runtime.pid, fileTime: runtime.fileTime,
+        expires: Date.now() + 7 * 60_000,
+      });
+      try {
+        return await launch({ projectPath: projectFile, action: 'close', saveBeforeClose: true,
+          allowSavedHungClose: true, expectedEditorPid: runtime.pid, expectedStartFileTime: runtime.fileTime,
+          useScheduledTask: false, ...recovery });
+      } finally {
+        if (recovery) rmSync(admissionFile(env), { force: true });
+      }
     });
     if (!closed?.ok || closed.closed !== true) {
+      if (update && closed?.status === 'save_failed_responsive' && closed.uncertain === false) {
+        update.record({ runtime: runtime.id, projectFile, version: update.version, attempt: deps.id, at: update.monotonic() });
+        return report('failed', 'UEFN rejected the save. A second confirmed failure may close it and lose unsaved changes.');
+      }
+      update?.record(undefined);
       return report('failed', 'The exact UEFN project could not be saved and closed safely.');
     }
+    update?.record(undefined);
     writeJson(reopenFile(env), { id: deps.id, projectFile, at: Date.now(), version: null });
     report('closed');
     return true;
@@ -119,8 +148,16 @@ export function createUpdateControl(stop, deps = {}) {
   let armedAt;
   let closing = false;
   let closedId;
+  let retry;
+  let generation = 0;
   const validVersion = version => /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/.test(version || '');
   return async (operation, id, argument) => {
+    if (operation === 'invalidate' && id === 'read') {
+      generation++;
+      retry = undefined;
+      rmSync(admissionFile(env), { force: true });
+      return true;
+    }
     if (operation === 'reopen' && validVersion(argument)) return reopenAfterUpdate({ ...deps, version: argument });
     if (!/^[a-f0-9-]{36}$/.test(id)) return false;
     if (operation === 'notice') {
@@ -133,6 +170,7 @@ export function createUpdateControl(stop, deps = {}) {
     }
     if (operation === 'clear') {
       if (closing || (notice?.id !== id && closedId !== id)) return false;
+      if (notice?.id === id) retry = undefined;
       if (closedId === id) {
         closedId = undefined;
         stop.resumeAfterUpdate?.();
@@ -143,12 +181,15 @@ export function createUpdateControl(stop, deps = {}) {
     }
     if (operation === 'close') {
       // Refuse an expired, postponed, or replayed notice before touching the editor.
-      if (closing || notice?.id !== id || monotonic() - armedAt < 60_000 || monotonic() - armedAt > 70_000 ||
+      if (closing || !validVersion(argument) || notice?.id !== id || monotonic() - armedAt < 60_000 || monotonic() - armedAt > 70_000 ||
           !stop.parkForDesktopMaintenance?.()) return false;
       closing = true;
       notice = undefined;
       rmSync(noticeFile(env), { force: true });
-      void saveAndClose({ ...deps, id }).then(ok => { if (ok) closedId = id; }).catch(() => {}).finally(() => {
+      const admission = generation;
+      const valid = () => admission === generation;
+      const update = { version: argument, retry, monotonic, valid, record: value => { if (valid()) retry = value; } };
+      void saveAndClose({ ...deps, id, update }).then(ok => { if (ok) closedId = id; }).catch(() => {}).finally(() => {
         closing = false;
         if (closedId !== id) stop.resumeAfterUpdate?.();
       });
@@ -175,7 +216,7 @@ async function run() {
   let stopping = false;
   const updateControl = createUpdateControl(stop);
   control.on('line', line => {
-    const update = /^(\d{1,12}) (notice|clear|close|commit|reopen) ([a-f0-9-]{36}|read)(?: ([0-9A-Za-z.+-]{1,64}))?$/.exec(line);
+    const update = /^(\d{1,12}) (notice|clear|close|commit|reopen|invalidate) ([a-f0-9-]{36}|read)(?: ([0-9A-Za-z.+-]{1,64}))?$/.exec(line);
     if (update) {
       void updateControl(update[2], update[3], update[4]).catch(() => false)
         .then(ok => process.stdout.write(update[1] + (ok ? ' ok\n' : ' busy\n')));
