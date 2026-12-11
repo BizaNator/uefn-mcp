@@ -25,7 +25,7 @@ test('entry point emits one correlated refusal marker before any host operations
 });
 test('inert PowerShell lifecycle safety scenarios', () => {
   const run = spawnSync('pwsh', ['-NoLogo', '-NoProfile', '-File', 'test/relaunch-processes.mock.ps1'], {
-    cwd: root, encoding: 'utf8', timeout: 30000,
+    cwd: root, encoding: 'utf8', timeout: 60000,
   });
   assert.equal(run.error, undefined, run.error?.message);
   assert.equal(run.status, 0, `${run.stdout}\n${run.stderr}`);

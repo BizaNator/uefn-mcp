@@ -103,18 +103,18 @@ test('desktop update binds notice, verified close and reopening to one attempt a
   assert.equal(await control('notice', a, '60'), true);
   assert.equal(pendingRestartNotice({ env, now }).pendingRestart.seconds_left, 60);
   now += 60_000;
-  assert.equal(await control('close', a), false, 'wall-clock movement cannot skip the minute');
+  assert.equal(await control('close', a, '1.2.3'), false, 'wall-clock movement cannot skip the minute');
   assert.equal(await control('clear', a), true);
   now += 60_000;
-  assert.equal(await control('close', a), false);
+  assert.equal(await control('close', a, '1.2.3'), false);
 
   assert.equal(await control('notice', b, '60'), true);
   now += 60_000;
   elapsed += 60_000;
-  assert.equal(await control('close', b), false);
+  assert.equal(await control('close', b, '1.2.3'), false);
   assert.deepEqual(calls, []);
   park = true;
-  assert.equal(await control('close', b), true);
+  assert.equal(await control('close', b, '1.2.3'), true);
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(report().state, 'failed');
   assert.equal(await control('commit', b, '1.2.3'), false);
@@ -123,12 +123,13 @@ test('desktop update binds notice, verified close and reopening to one attempt a
   now += 60_000;
   elapsed += 60_000;
   verified = true;
-  assert.equal(await control('close', a), true);
-  assert.equal(await control('close', a), false);
+  assert.equal(await control('close', a, '1.2.3'), true);
+  assert.equal(await control('close', a, '1.2.3'), false);
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(report().id, a);
   assert.equal(report().state, 'closed');
-  assert.deepEqual(calls.at(-1), { projectPath, action: 'close', saveBeforeClose: true, allowSavedHungClose: true, expectedEditorPid: 77, expectedStartFileTime: fileTime, useScheduledTask: false });
+  assert.deepEqual(calls.at(-1), { projectPath, action: 'close', saveBeforeClose: true, allowSavedHungClose: true, expectedEditorPid: 77, expectedStartFileTime: fileTime, useScheduledTask: false,
+    desktopUpdateRecovery: true, secondDesktopSaveFailure: false, desktopUpdateAttempt: a, desktopUpdateVersion: '1.2.3' });
   assert.equal(await control('commit', b, '1.2.3'), false);
   assert.equal(await control('reopen', 'read', '1.2.3'), false);
   assert.equal(await control('commit', a, '1.2.3'), true);
@@ -161,13 +162,30 @@ test('a build publishes its exact installer first and then only its own channel 
   const installer = 'UEFNMCP_0.2.0-beta.3_x64-setup.exe';
   const feed = JSON.stringify(latestJson({ version: '0.2.0-beta.3', installer, signature: 'sig' }));
   const sent = [];
-  const io = { read: path => (path.endsWith('latest.json') ? feed : Buffer.from('exe')), size: () => 3,
-    send: async (url, init) => { sent.push([init.method, url, init.headers.Authorization]); return new Response('{}'); } };
+  const io = { read: path => (path.endsWith('latest.json') ? feed : Buffer.from('exe')),
+    send: async (url, init) => {
+      sent.push([init.method, url, init.headers || {}]);
+      return new Response(init.method === 'GET' ? 'exe' : '{}');
+    } };
   const done = await publish({ dir: 'out', channel: 'beta', key: 'k', ...io });
   assert.equal(done.channel, 'beta');
-  assert.deepEqual(sent.map(([, url]) => url), ['https://uefnmcp.com/download/desktop/beta/' + installer,
-    'https://uefnmcp.com/download/desktop/beta/latest.json']);
-  assert.ok(sent.every(([method, , auth]) => method === 'PUT' && auth === 'Bearer k'));
+  assert.deepEqual(sent.map(([method, url]) => [method, url]), [
+    ['PUT', 'https://uefnmcp.com/download/desktop/beta/' + installer],
+    ['GET', 'https://uefnmcp.com/download/desktop/beta/' + installer],
+    ['PUT', 'https://uefnmcp.com/download/desktop/beta/latest.json'],
+  ]);
+  assert.equal(sent[0][2]['Content-Length'], '3');
+  assert.equal(sent[0][2]['X-Desktop-Signature'], 'sig');
+  assert.match(sent[0][2]['X-Desktop-SHA256'], /^[0-9a-f]{64}$/);
+  assert.equal(sent[1][2].Authorization, undefined);
+  assert.equal(sent[2][2]['X-Desktop-Readback-SHA256'], done.sha256);
+  assert.equal(sent[0][2].Authorization, 'Bearer k');
+  assert.equal(sent[2][2].Authorization, 'Bearer k');
+  const invalidReadback = [];
+  await assert.rejects(publish({ dir: 'out', channel: 'beta', key: 'k', ...io,
+    send: async (_url, init) => { invalidReadback.push(init.method); return new Response(init.method === 'GET' ? 'bad' : '{}'); },
+  }), /installer readback digest differs/);
+  assert.deepEqual(invalidReadback, ['PUT', 'GET']);
   await assert.rejects(publish({ dir: 'out', channel: 'release', key: 'k', ...io }), /not a release build/);
   await assert.rejects(publish({ dir: 'out', channel: 'beta', key: '', ...io }), /PUBLISH_KEY/);
   let traversed = false;
@@ -177,48 +195,81 @@ test('a build publishes its exact installer first and then only its own channel 
   await assert.rejects(publish({ dir: 'out', channel: 'beta', key: 'k', ...io, send: async () => new Response('no', { status: 401 }) }), /installer: 401/);
 });
 
-test('an update never waits on a frozen editor: after the failed save and close, the same process is closed by force', async () => {
-  const { mkdtempSync, readFileSync } = await import('node:fs');
+test('an unverified save or replacement editor never triggers a force-close retry', async t => {
+  const { mkdtempSync, readFileSync, rmSync } = await import('node:fs');
   const { tmpdir } = await import('node:os');
   const { join } = await import('node:path');
   const child = await import('../desktop/scripts/presence-child.mjs');
   const env = { LOCALAPPDATA: mkdtempSync(join(tmpdir(), 'desk-frozen-')) };
+  t.after(() => rmSync(env.LOCALAPPDATA, { recursive: true, force: true }));
   const calls = [];
   const runtime = { id: 'r1', pid: 77, fileTime: '134000000000000000' };
-  const deps = { env, id: 'attempt', uefnRunning: async () => true, openProjectFile: async () => 'C:\\Islands\\Demo\\Demo.uefnproject',
-    readRuntime: async () => runtime, holdRuntime: async (_id, work) => work(), editorResponding: async () => false,
-    launchEditor: async opts => { calls.push(opts.force ? 'force' : 'save-close'); assert.equal(opts.expectedEditorPid, 77); return { ok: opts.force === true, closed: opts.force === true }; } };
-  assert.equal(await child.saveAndClose(deps), true);
-  assert.deepEqual(calls, ['save-close', 'force']);
-  assert.equal(JSON.parse(readFileSync(child.closeFile(env), 'utf8')).state, 'closed');
-
-  // Another editor took its place meanwhile: nothing is forced.
-  calls.length = 0;
-  let reads = 0;
-  await child.saveAndClose({ ...deps, readRuntime: async () => (++reads > 2 ? { ...runtime, id: 'r2' } : runtime),
-    launchEditor: async opts => { calls.push(opts.force ? 'force' : 'save-close'); return { ok: false }; } });
-  assert.deepEqual(calls, ['save-close']);
-  assert.equal(JSON.parse(readFileSync(child.closeFile(env), 'utf8')).state, 'failed');
-});
-
-test('a responsive editor whose save failed gets one retry, then the same process is closed by force', async () => {
-  const { mkdtempSync, readFileSync, existsSync } = await import('node:fs');
-  const { tmpdir } = await import('node:os');
-  const { join } = await import('node:path');
-  const child = await import('../desktop/scripts/presence-child.mjs');
-  const env = { LOCALAPPDATA: mkdtempSync(join(tmpdir(), 'desk-retry-')) };
-  const calls = [];
-  const runtime = { id: 'r1', pid: 77, fileTime: '134000000000000000' };
-  const deps = { env, id: 'a1', uefnRunning: async () => true, openProjectFile: async () => 'C:\\Islands\\Demo\\Demo.uefnproject',
-    readRuntime: async () => runtime, holdRuntime: async (_id, work) => work(), editorResponding: async () => true,
-    launchEditor: async opts => { calls.push(opts.force ? 'force' : 'save-close'); return { ok: opts.force === true, closed: opts.force === true }; } };
+  const deps = { env, id: 'attempt', uefnRunning: async () => true, openProjectFile: async () => 'C:/Islands/Demo/Demo.uefnproject',
+    readRuntime: async () => runtime, holdRuntime: async (_id, work) => work(),
+    launchEditor: async opts => {
+      calls.push(opts.force ? 'force' : 'save-close');
+      assert.equal(opts.expectedEditorPid, 77);
+      return { ok: false, closed: false };
+    } };
   await child.saveAndClose(deps);
   assert.deepEqual(calls, ['save-close']);
   assert.equal(JSON.parse(readFileSync(child.closeFile(env), 'utf8')).state, 'failed');
-  await child.saveAndClose({ ...deps, id: 'a2' });
-  assert.deepEqual(calls, ['save-close', 'save-close', 'force']);
-  assert.equal(JSON.parse(readFileSync(child.closeFile(env), 'utf8')).state, 'closed');
-  assert.equal(existsSync(child.retryFile(env)), false);
+
+  calls.length = 0;
+  let reads = 0;
+  await child.saveAndClose({ ...deps, readRuntime: async () => (++reads > 1 ? { ...runtime, id: 'r2' } : runtime) });
+  assert.deepEqual(calls, []);
+  assert.equal(JSON.parse(readFileSync(child.closeFile(env), 'utf8')).state, 'failed');
+});
+
+test('only a confirmed responsive save rejection at least 15 minutes earlier arms another attempt', async t => {
+  const { mkdtempSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const child = await import('../desktop/scripts/presence-child.mjs');
+  const env = { LOCALAPPDATA: mkdtempSync(join(tmpdir(), 'desktop-save-retry-')) };
+  t.after(() => rmSync(env.LOCALAPPDATA, { recursive: true, force: true }));
+  let elapsed = 0;
+  let seen;
+  let status = 'save_failed_responsive';
+  const calls = [];
+  const control = child.createUpdateControl({ parkForDesktopMaintenance: () => true }, {
+    env, monotonic: () => elapsed, uefnRunning: async () => true,
+    openProjectFile: async () => 'C:/Islands/Demo/Demo.uefnproject',
+    readRuntime: async () => ({ id: 'same-editor', pid: 77, fileTime: '134000000000000000' }),
+    holdRuntime: async (_id, operation) => operation(),
+    launchEditor: async opts => {
+      calls.push(opts.secondDesktopSaveFailure);
+      seen = opts;
+      return { ok: false, uncertain: false, status };
+    },
+  });
+  const attempt = async (suffix, version = '1.2.3') => {
+    const id = '00000000-0000-4000-8000-' + String(suffix).padStart(12, '0');
+    assert.equal(await control('notice', id, '60'), true);
+    elapsed += 60_000;
+    assert.equal(await control('close', id, version), true);
+    await new Promise(resolve => setImmediate(resolve));
+  };
+  await attempt(1);
+  assert.equal(seen.desktopUpdateVersion, '1.2.3');
+  await attempt(2); // only one minute elapsed, even when "Install now" initiated it.
+  assert.deepEqual(calls, [false]);
+  elapsed += 13 * 60_000;
+  status = 'refused';
+  await attempt(3);
+  assert.deepEqual(calls, [false, true]);
+  await attempt(4); // a generic lifecycle failure does not arm the next attempt.
+  assert.deepEqual(calls, [false, true, false]);
+  status = 'save_failed_responsive';
+  await attempt(5);
+  elapsed += 14 * 60_000;
+  await attempt(6, '1.2.4');
+  assert.equal(calls.at(-1), false);
+  assert.equal(await control('invalidate', 'read'), true);
+  elapsed += 14 * 60_000;
+  await attempt(7, '1.2.4');
+  assert.equal(calls.at(-1), false);
 });
 
 test('the app takes over from the PowerShell install: only that older client is stopped, and the sign-in entry follows', async () => {

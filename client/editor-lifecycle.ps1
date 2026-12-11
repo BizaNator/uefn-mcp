@@ -162,12 +162,14 @@ public static class UefnLifecycleInput {
     long at = InputTick();
     return at < 0 ? -1 : unchecked((uint)Environment.TickCount - (uint)at)/1000.0;
   }
-  public static bool TryTerminateFrozen(IntPtr handle, IntPtr hwnd, uint pid, long savedInputTick) {
+  public static int WindowState(IntPtr hwnd, uint pid) {
     uint actual;
-    if (hwnd == IntPtr.Zero || savedInputTick < 0 ||
-        GetWindowThreadProcessId(hwnd, out actual) == 0 || actual != pid ||
-        !IsHungAppWindow(hwnd) || InputTick() != savedInputTick) return false;
-    return TerminateProcess(handle, 1);
+    if (hwnd == IntPtr.Zero || GetWindowThreadProcessId(hwnd, out actual) == 0 || actual != pid) return 0;
+    return IsHungAppWindow(hwnd) ? 2 : 1;
+  }
+  public static bool TryTerminateScoped(IntPtr handle, IntPtr hwnd, uint pid, long inputTick, int state) {
+    return inputTick >= 0 && WindowState(hwnd, pid) == state &&
+        InputTick() == inputTick && TerminateProcess(handle, 1);
   }
 }
 '@
@@ -259,13 +261,16 @@ for _lc_plugin in _lc_plugins:
     _lc_paths.append({'name': _lc_plugin['name'], 'path': os.path.normcase(os.path.abspath(_lc_path)) if _lc_path else None})
 _lc_saver = unreal.EditorLoadingAndSavingUtils
 _lc_save_ok = False
+_lc_save_failed = False
 if $save and os.getpid() == $($Target.pid) and int(time.time() * 1000) < $deadline and builtins._PYRELAY_Q.qsize() == 0:
     _lc_expected = {p['name']: os.path.normcase(os.path.abspath(p['path'])) for p in _lc_plugins}
     _lc_seen = {p['name']: p['path'] for p in _lc_paths}
     if _lc_expected and _lc_expected == _lc_seen:
         _lc_dirty = list(_lc_saver.get_dirty_map_packages()) + list(_lc_saver.get_dirty_content_packages())
-        _lc_save_ok = not _lc_dirty or _lc_saver.save_dirty_packages(True, True) is True
-RESULT = {'nonce': '$nonce', 'pid': os.getpid(), 'plugins': _lc_paths, 'saveVerified': _lc_save_ok, 'dirtyMapPackages': [p.get_name() for p in unreal.EditorLoadingAndSavingUtils.get_dirty_map_packages()], 'dirtyContentPackages': [p.get_name() for p in unreal.EditorLoadingAndSavingUtils.get_dirty_content_packages()], 'queueSize': builtins._PYRELAY_Q.qsize()}
+        _lc_save_result = _lc_saver.save_dirty_packages(True, True) if _lc_dirty else True
+        _lc_save_ok = _lc_save_result is True
+        _lc_save_failed = _lc_save_result is False
+RESULT = {'nonce': '$nonce', 'pid': os.getpid(), 'plugins': _lc_paths, 'saveVerified': _lc_save_ok, 'saveFailed': _lc_save_failed, 'dirtyMapPackages': [p.get_name() for p in unreal.EditorLoadingAndSavingUtils.get_dirty_map_packages()], 'dirtyContentPackages': [p.get_name() for p in unreal.EditorLoadingAndSavingUtils.get_dirty_content_packages()], 'queueSize': builtins._PYRELAY_Q.qsize()}
 "@
   $client=New-Object Net.Sockets.TcpClient
   $watch=[Diagnostics.Stopwatch]::StartNew()
@@ -305,7 +310,7 @@ function ConvertFrom-LifecycleRelayProof($Response,[string]$Nonce,$Target,$Proje
     if ($proofs.Count -ne 1) { throw 'Relay project plugin path proof failed' }
   }
   if (-not ($result.dirtyMapPackages -is [array]) -or -not ($result.dirtyContentPackages -is [array]) -or -not ($result.queueSize -is [int] -or $result.queueSize -is [long]) -or $result.queueSize -lt 0) { throw 'Relay dirty/queue observation missing or invalid' }
-  return @{nonceVerified=$true;pid=$result.pid;pluginVerified=$true;saveVerified=($result.saveVerified -is [bool] -and $result.saveVerified);dirtyMapPackages=$result.dirtyMapPackages;dirtyContentPackages=$result.dirtyContentPackages;queueSize=$result.queueSize}
+  return @{nonceVerified=$true;pid=$result.pid;pluginVerified=$true;saveVerified=($result.saveVerified -is [bool] -and $result.saveVerified);saveFailed=($result.saveFailed -is [bool] -and $result.saveFailed);dirtyMapPackages=$result.dirtyMapPackages;dirtyContentPackages=$result.dirtyContentPackages;queueSize=$result.queueSize}
 }
 
 function Test-LifecycleCompanion($Process) {
@@ -349,8 +354,18 @@ function Send-LifecycleClose($Target) {
 }
 function Test-LifecycleSavedCloseGrace($Watch) { return $Watch.Elapsed.TotalSeconds -ge 15 }
 
-function Stop-LifecycleSavedFrozen($Target,$Controller,$Context,$SavedInputTick) {
-  if ($null -eq $SavedInputTick -or (Get-LifecycleInputTick) -ne $SavedInputTick) { return $false }
+function Get-LifecycleOwnedWindowState($Target) {
+  $process=Get-Process -Id $Target.pid -ErrorAction Stop
+  try {
+    if ($process.StartTime.ToUniversalTime().Ticks.ToString() -cne $Target.startTimeUtcTicks -or
+        $process.Path -ine $Target.exe -or $process.SessionId -ne $Target.sessionId) { return 0 }
+    Initialize-LifecycleInput
+    return [UefnLifecycleInput]::WindowState($process.MainWindowHandle,$Target.pid)
+  } finally { $process.Dispose() }
+}
+
+function Stop-LifecycleScopedWindow($Target,$Controller,$Context,$InputTick,[int]$State,[string]$DesktopUpdateAttempt,[string]$DesktopUpdateVersion) {
+  if ($null -eq $InputTick -or (Get-LifecycleInputTick) -ne $InputTick) { return $false }
   $current=Get-LifecycleContext
   if ($current.host -cne $Context.host -or $current.sessionId -ne $Context.sessionId) { return $false }
   $process=Get-Process -Id $Target.pid -ErrorAction Stop
@@ -363,8 +378,44 @@ function Stop-LifecycleSavedFrozen($Target,$Controller,$Context,$SavedInputTick)
     if ($owner.UserSid -cne $Controller.UserSid -or $owner.SessionId -ne $Context.sessionId -or
         $owner.IntegrityLevel -gt $Controller.IntegrityLevel) { return $false }
     Initialize-LifecycleInput
-    return [UefnLifecycleInput]::TryTerminateFrozen($handle,$process.MainWindowHandle,$Target.pid,$SavedInputTick)
+    if ($DesktopUpdateAttempt) { Assert-LifecycleDesktopAdmission $Target $DesktopUpdateAttempt $DesktopUpdateVersion }
+    return [UefnLifecycleInput]::TryTerminateScoped($handle,$process.MainWindowHandle,$Target.pid,$InputTick,$State)
   } finally { $process.Dispose() }
+}
+
+function Stop-LifecycleSavedFrozen($Target,$Controller,$Context,$SavedInputTick,[string]$DesktopUpdateAttempt,[string]$DesktopUpdateVersion) {
+  return Stop-LifecycleScopedWindow $Target $Controller $Context $SavedInputTick 2 $DesktopUpdateAttempt $DesktopUpdateVersion
+}
+
+function Assert-LifecycleDesktopAdmission($Target,[string]$Attempt,[string]$Version) {
+  if ($Attempt -cnotmatch '^[a-f0-9-]{36}$' -or $Version -cnotmatch '^[0-9]+\.[0-9]+\.[0-9]+(?:[-+][A-Za-z0-9.+-]+)?$') {
+    throw 'Automatic recovery lacks the exact Desktop update attempt'
+  }
+  $path=Join-Path (Join-Path $env:LOCALAPPDATA 'uefn-mcp') 'desktop-update-admission.json'
+  if ((Get-Item -LiteralPath $path -ErrorAction Stop).Length -gt 2048) { throw 'Invalid Desktop update admission' }
+  $receipt=Get-Content -Raw -LiteralPath $path | ConvertFrom-Json
+  if ($receipt.attempt -cne $Attempt -or $receipt.version -cne $Version -or $receipt.pid -ne $Target.pid -or
+      [datetime]::FromFileTimeUtc([long]$receipt.fileTime).Ticks.ToString() -cne $Target.startTimeUtcTicks -or
+      $receipt.expires -le [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()) {
+    throw 'Desktop update admission expired or changed'
+  }
+}
+
+function Complete-LifecycleEmergencyClose($Target,$Controller,$Context,$Approval,$ApprovalFile,$OperationId,$Clock,$TimeoutSec,$InputTick,[int]$State,[string]$DesktopUpdateAttempt,[string]$DesktopUpdateVersion) {
+  $current=@(Get-LifecycleCensus $false)
+  if ($current.Count -ne 1 -or -not (Test-LifecycleExactProcess $current[0] $Target)) { throw 'Editor changed before automatic recovery' }
+  Assert-LifecycleIntentStillCurrent $ApprovalFile $Approval
+  if ($Clock.Elapsed.TotalSeconds -ge $TimeoutSec) { throw 'Automatic recovery deadline elapsed' }
+  Use-LifecycleApproval $Approval $OperationId
+  Assert-LifecycleDesktopAdmission $Target $DesktopUpdateAttempt $DesktopUpdateVersion
+  if (-not (Stop-LifecycleScopedWindow $Target $Controller $Context $InputTick $State $DesktopUpdateAttempt $DesktopUpdateVersion)) { throw 'The editor window or user activity changed before automatic recovery' }
+  while ($Clock.Elapsed.TotalSeconds -lt $TimeoutSec) {
+    $remaining=@(Get-LifecycleCensus $false)
+    if ($remaining.Count -eq 0) { return }
+    if ($remaining.Count -ne 1 -or -not (Test-LifecycleExactProcess $remaining[0] $Target)) { throw 'Unexpected editor after automatic recovery' }
+    Wait-LifecyclePause
+  }
+  throw 'Automatic recovery exit could not be verified'
 }
 
 function Initialize-LifecycleTokenType {
@@ -461,7 +512,7 @@ function Invoke-LifecycleEnablePython($Config,[string]$ApprovalFile,[string]$Ope
 
 function Invoke-EditorLifecycle {
   param([string]$ProjectPath,[string]$EditorExe,[string]$Action='skip',[string]$ApprovalFile,[string]$OperationId,
-    [int]$TimeoutSec=300,[int]$RelayPort=8765,[int]$VersePort=1962,[switch]$WhatIfOnly,[switch]$UseScheduledTask,[string]$EpicMcpUrl,[switch]$Force,[int]$HumanIdleSec=-1,[switch]$PythonReadinessOnly,[switch]$SaveBeforeClose,[switch]$AllowSavedHungClose,[int]$ExpectedEditorPid,[string]$ExpectedStartFileTime)
+    [int]$TimeoutSec=300,[int]$RelayPort=8765,[int]$VersePort=1962,[switch]$WhatIfOnly,[switch]$UseScheduledTask,[string]$EpicMcpUrl,[switch]$Force,[int]$HumanIdleSec=-1,[switch]$PythonReadinessOnly,[switch]$SaveBeforeClose,[switch]$AllowSavedHungClose,[switch]$DesktopUpdateRecovery,[switch]$SecondDesktopSaveFailure,[string]$DesktopUpdateAttempt,[string]$DesktopUpdateVersion,[int]$ExpectedEditorPid,[string]$ExpectedStartFileTime)
   $result=[pscustomobject][ordered]@{ok=$false;status='refused';action=$Action;operationId=$OperationId;projectFile=$ProjectPath;launched=$false;closed=$false;alreadyOpen=$false;pid=$null;sessionId=$null;relay=$false;verseWorkflow=$false;verseVerification='owned_listener_only';existingElevated=$null;existingIntegrityLevel=$null;launchedElevated=$null;launchedIntegrityLevel=$null;projectStartup=$null;projectOpenVerified=$false;uncertain=$false;retryAllowed=$false;error=$null}
   $mutex=$null; $effectAttempted=$false; $intentAttempted=$false; $approval=$null
   $clock=[Diagnostics.Stopwatch]::StartNew()
@@ -469,7 +520,8 @@ function Invoke-EditorLifecycle {
     $guid=[guid]::Empty
     if ($Action -cnotin @('skip','launch','relaunch','close') -or -not [guid]::TryParseExact($OperationId,'D',[ref]$guid) -or $OperationId -cne $guid.ToString('D')) { throw 'Invalid action or operationId' }
     if (($SaveBeforeClose -and ($Action -ne 'close' -or $Force)) -or
-        ($AllowSavedHungClose -and (-not $SaveBeforeClose -or $ExpectedEditorPid -lt 1 -or $ExpectedStartFileTime -cnotmatch '^[1-9][0-9]{16,17}$'))) {
+        (($AllowSavedHungClose -or $DesktopUpdateRecovery) -and (-not $SaveBeforeClose -or $ExpectedEditorPid -lt 1 -or $ExpectedStartFileTime -cnotmatch '^[1-9][0-9]{16,17}$')) -or
+        ($SecondDesktopSaveFailure -and -not $DesktopUpdateRecovery)) {
       throw 'Verified save requires normal close and a pinned editor lifetime for the frozen fallback'
     }
     if ($TimeoutSec -lt 1 -or $TimeoutSec -gt 600 -or $RelayPort -lt 1 -or $RelayPort -gt 65535 -or $VersePort -lt 1 -or $VersePort -gt 65535 -or $RelayPort -eq $VersePort) { throw 'Invalid bounded timeout or relay/Verse ports; readiness cannot be disabled' }
@@ -547,6 +599,17 @@ function Invoke-EditorLifecycle {
         # Force: a hung, relay-less or dirty editor is still closed (graceful first, then killed).
         $result | Add-Member -NotePropertyName forced -NotePropertyValue $true -Force
       } else {
+        $updateInputTick=$null
+        if ($DesktopUpdateRecovery) {
+          Assert-LifecycleDesktopAdmission $target $DesktopUpdateAttempt $DesktopUpdateVersion
+          $updateInputTick=Get-LifecycleInputTick
+          if ($null -ne $updateInputTick -and (Get-LifecycleOwnedWindowState $target) -eq 2) {
+            $effectAttempted=$true
+            Complete-LifecycleEmergencyClose $target $controller $context $approval $ApprovalFile $OperationId $clock $TimeoutSec $updateInputTick 2 $DesktopUpdateAttempt $DesktopUpdateVersion
+            $result.ok=$true; $result.closed=$true; $result.status='closed_frozen_save_unconfirmed'
+            return [pscustomobject]$result
+          }
+        }
         if (-not (Test-LifecycleOwnedListener $RelayPort $target.pid)) { throw 'Exact editor does not own the Python relay; dirty state unknown. Pass force=true to close it anyway.' }
         # One actual read, after file/intent preflight. Its observation must remain at
         # most two seconds old through the adjacent census and normal close decision.
@@ -554,8 +617,31 @@ function Invoke-EditorLifecycle {
           Assert-LifecycleIntentStillCurrent $ApprovalFile $approval
           if ($clock.Elapsed.TotalSeconds -ge $TimeoutSec) { throw 'Deadline elapsed before save' }
           if ($AllowSavedHungClose) { $savedInputTick=Get-LifecycleInputTick }
-          $saved=Invoke-LifecycleRelay $RelayPort $target $project ([Math]::Min(10,$TimeoutSec)) $true
-          if ($saved.saveVerified -cne $true) { throw 'The exact UEFN project was not verified saved' }
+          try {
+            $saved=Invoke-LifecycleRelay $RelayPort $target $project ([Math]::Min(10,$TimeoutSec)) $true
+          } catch {
+            if (-not $DesktopUpdateRecovery -or $null -eq $updateInputTick -or (Get-LifecycleOwnedWindowState $target) -ne 2) { throw }
+            $effectAttempted=$true
+            Complete-LifecycleEmergencyClose $target $controller $context $approval $ApprovalFile $OperationId $clock $TimeoutSec $updateInputTick 2 $DesktopUpdateAttempt $DesktopUpdateVersion
+            $result.ok=$true; $result.closed=$true; $result.status='closed_frozen_save_unconfirmed'
+            return [pscustomobject]$result
+          }
+          if ($saved.saveVerified -cne $true) {
+            if ($DesktopUpdateRecovery -and $saved.saveFailed -ceq $true -and $saved.queueSize -eq 0 -and
+                $null -ne $updateInputTick -and (Get-LifecycleInputTick) -eq $updateInputTick -and
+                (Get-LifecycleOwnedWindowState $target) -eq 1) {
+              if ($SecondDesktopSaveFailure) {
+                $effectAttempted=$true
+                Complete-LifecycleEmergencyClose $target $controller $context $approval $ApprovalFile $OperationId $clock $TimeoutSec $updateInputTick 1 $DesktopUpdateAttempt $DesktopUpdateVersion
+                $result.ok=$true; $result.closed=$true; $result.status='closed_after_repeated_save_failure'
+              } else {
+                $result.status='save_failed_responsive'
+                $result.error='UEFN explicitly declined the save. Eligible to try again in 15 minutes.'
+              }
+              return [pscustomobject]$result
+            }
+            throw 'The exact UEFN project was not verified saved'
+          }
           Assert-LifecycleClean $saved
           $dirtyWatch.Restart()
         }
@@ -570,6 +656,7 @@ function Invoke-EditorLifecycle {
     Use-LifecycleApproval $approval $OperationId
     if ($target) {
       Assert-LifecycleIntentStillCurrent $ApprovalFile $approval
+      if ($DesktopUpdateRecovery) { Assert-LifecycleDesktopAdmission $target $DesktopUpdateAttempt $DesktopUpdateVersion }
       if (-not $Force -and $dirtyWatch.ElapsedMilliseconds -gt 2000) { throw 'Dirty observation became stale while recording intent; no close allowed' }
       $effectAttempted=$true
       $accepted=Send-LifecycleClose $target
@@ -589,7 +676,8 @@ function Invoke-EditorLifecycle {
           Assert-LifecycleIntentStillCurrent $ApprovalFile $approval
           $savedTick=$savedInputTick; $savedInputTick=$null # One conditional termination attempt.
           if ((Get-LifecycleInputTick) -eq $savedTick) {
-            $killed=Stop-LifecycleSavedFrozen $target $controller $context $savedTick
+            if ($DesktopUpdateRecovery) { Assert-LifecycleDesktopAdmission $target $DesktopUpdateAttempt $DesktopUpdateVersion }
+            $killed=Stop-LifecycleSavedFrozen $target $controller $context $savedTick $DesktopUpdateAttempt $DesktopUpdateVersion
           }
           if ($killed) { $result | Add-Member -NotePropertyName savedFrozenTerminated -NotePropertyValue $true -Force }
         }
