@@ -41,6 +41,13 @@ export const CORE_TOOLS = Object.freeze([
   'start_editor_relay',
   'editor_relay_status',
   'stop_editor_relay',
+  'start_blender_relay',
+  'blender_relay_status',
+  'stop_blender_relay',
+  'start_unreal_headless_relay',
+  'unreal_headless_relay_status',
+  'stop_unreal_headless_relay',
+  'check_package_headers',
   'complete_onboarding',
   'launch_editor',
   'dev_app',
@@ -124,7 +131,7 @@ export const TOOLSETS = Object.freeze([
     id: 'scene',
     title: 'Scene, actors, assets',
     when_to_use:
-      "Inventory/transform/delete actors, camera, props, Content Browser library ops, validation, texture audit (audit_textures; read-only unless fix=true), screenshots. UEFN v43.12 Content Browser Semantic Search is the AI toggle beside the editor search bar (blue while on). search_assets and list_assets stay substring and class filters. There is no scripting API for that toggle. get_skill('uefn-asset-org'). share_screenshot publishes a public expiring link. extract_pak_icons reads local Fortnite paks and writes icon PNGs; upload is optional. Place/select basics are already in core. Scene Graph vehicles, traffic, and rides: get_skill('uefn-scene-graph-vehicles'). Native vehicle spawners stay get_skill('uefn-level-scripting'). Props, signs, and dressing: get_skill('uefn-scene-graph-props'). LEGO brick mode is available again; if it is missing, update UEFN. Details: get_skill('uefn-building'). World Outliner folder loss (alias outliner-folders): snapshot_outliner_folders, then restore_outliner_folders (dryRun defaults true). keyframed_movement_component on a fort_character jitters (FORT-1204957, Needs Triage): get_skill('uefn-scene-graph-kits').",
+      "Inventory/transform/delete actors, camera, props, Content Browser library ops, validation, texture audit (audit_textures; read-only unless fix=true), screenshots. Pre-publish read-only scans: scan_duplicate_folder_names and scan_material_function_instances (neither writes nor fixes). UEFN v43.12 Content Browser Semantic Search is the AI toggle beside the editor search bar (blue while on). search_assets and list_assets stay substring and class filters. There is no scripting API for that toggle. get_skill('uefn-asset-org'). share_screenshot publishes a public expiring link. extract_pak_icons reads local Fortnite paks and writes icon PNGs; upload is optional. Place/select basics are already in core. Scene Graph vehicles, traffic, and rides: get_skill('uefn-scene-graph-vehicles'). Native vehicle spawners stay get_skill('uefn-level-scripting'). Props, signs, and dressing: get_skill('uefn-scene-graph-props'). LEGO brick mode is available again; if it is missing, update UEFN. Details: get_skill('uefn-building'). World Outliner folder loss (alias outliner-folders): snapshot_outliner_folders, then restore_outliner_folders (dryRun defaults true). keyframed_movement_component on a fort_character jitters (FORT-1204957, Needs Triage): get_skill('uefn-scene-graph-kits').",
     tools: [
       'list_level_actors',
       'get_actor_details',
@@ -146,6 +153,7 @@ export const TOOLSETS = Object.freeze([
       'list_assets',
       'search_assets',
       'scan_duplicate_folder_names',
+      'scan_material_function_instances',
       'get_actor_properties',
       'set_actor_property',
       'set_actor_properties',
@@ -174,6 +182,8 @@ export const TOOLSETS = Object.freeze([
     ],
     already_in_core: ['place_device', 'place_verse_device', 'place_prop', 'select_actors', 'get_selected_actors'],
     hosted_skills: [
+      'uefn-production-workflow',
+      'uefn-environment-dressing',
       'uefn-scene-building',
       'uefn-building',
       'uefn-scene-graph-kits',
@@ -198,7 +208,7 @@ export const TOOLSETS = Object.freeze([
     id: 'skeletal',
     title: 'Skeletal mesh / animation / character',
     when_to_use:
-      "SkeletalMesh, animation, character assets. Custom characters, NPCs, Blender delivery, clips, stylized looks, and modular parts: get_skill('uefn-characters'). Fortnite skeleton choice and ARKit morphs: get_skill('blender-character-interchange'), child of get_skill('blender-to-uefn'). LLM persona conversations: get_skill('uefn-npc-personas'). AI-generated fictional heads: get_skill('uefn-ai-generated-heads'). Discover installed Epic IK Retargeter and animation toolsets before choosing the workflow.",
+      "SkeletalMesh, animation, character assets. Custom characters, NPCs, Blender delivery, clips, stylized looks, and modular parts: get_skill('uefn-characters'). Fortnite skeleton choice and ARKit morphs: get_skill('blender-character-interchange'), child of get_skill('blender-to-uefn'). Canvas cards, props, and custom outfits: get_skill('uefn-canvas'). LLM persona conversations: get_skill('uefn-npc-personas'). AI-generated fictional heads: get_skill('uefn-ai-generated-heads'). Discover installed Epic IK Retargeter and animation toolsets before choosing the workflow.",
     tools: [],
     already_in_core: [],
     hosted_skills: [
@@ -208,6 +218,7 @@ export const TOOLSETS = Object.freeze([
       'uefn-character-import',
       'blender-to-uefn',
       'blender-character-interchange',
+      'uefn-canvas',
       'uefn-character-animation',
       'uefn-stylized-characters',
       'uefn-modular-characters',
@@ -267,7 +278,7 @@ export const TOOLSETS = Object.freeze([
     id: 'hosted',
     title: 'Hosted KB / playbooks',
     when_to_use:
-      "How-to, skills, lore, corpus. search_hosted_kb / call_hosted_mcp are already in core. LOOKUP ORDER is still hosted-first for how-to. Publish this island: get_skill('uefn-creator-publishing'). UEFN 43.11: Creator Portal can block publish with \"Experimental editor setting(s)\" even when every Experimental Access option is off. Warning only. Leave those options unchanged. get_skill('uefn-creator-publishing') and get_skill('uefn-epic-update-troubleshooting'). Upload moderation: get_skill('uefn-upload-moderation-gate').",
+      "How-to, skills, lore, corpus. search_hosted_kb / call_hosted_mcp are already in core. LOOKUP ORDER is still hosted-first for how-to. Publish this island: get_skill('uefn-creator-publishing'). Diagnose an island's weakest metric: get_skill('uefn-island-metrics'). UEFN 43.11: Creator Portal can block publish with \"Experimental editor setting(s)\" even when every Experimental Access option is off. Warning only. Leave those options unchanged. get_skill('uefn-creator-publishing') and get_skill('uefn-epic-update-troubleshooting'). Upload moderation: get_skill('uefn-upload-moderation-gate').",
     tools: [],
     already_in_core: ['search_hosted_kb', 'call_hosted_mcp'],
     hosted_skills: [
@@ -286,6 +297,7 @@ export const TOOLSETS = Object.freeze([
       'uefn-character-import',
       'blender-to-uefn',
       'blender-character-interchange',
+      'uefn-canvas',
       'uefn-character-animation',
       'uefn-stylized-characters',
       'uefn-modular-characters',
@@ -314,6 +326,7 @@ export const TOOLSETS = Object.freeze([
       'uefn-welcome',
       'uefn-in-island-transactions',
       'uefn-creator-publishing',
+      'uefn-island-metrics',
       'uefn-upload-moderation-gate',
     ],
     hosted_tools: ['list_skills', 'get_skill', 'search_lore', 'get_lore_entry', 'list_agent_types', 'write_design_doc'],
@@ -402,8 +415,8 @@ export const TOOLSETS = Object.freeze([
     id: 'audio',
     title: 'Imported audio convert',
     when_to_use:
-      'Shrink a file before UEFN import, measure integrated LUFS and true peak, or transcribe audio to MIDI for Song Sync, a Patchwork player, or a drum device. enable_toolset(audio) then optimize_audio / measure_audio_loudness / audio_to_midi. How-to: get_skill(uefn-audio-optimize) / get_skill(uefn-audio-midi).',
-    tools: ['optimize_audio', 'measure_audio_loudness', 'audio_to_midi'],
+      'Shrink a file before UEFN import, measure integrated LUFS and true peak, or transcribe audio to MIDI for Song Sync, a Patchwork player, or a drum device. enable_toolset(audio) then analyze_audio (read-only size checks: silence, loops, fake stereo, sample rate) / optimize_audio / measure_audio_loudness / audio_to_midi. How-to: get_skill(uefn-audio-optimize) / get_skill(uefn-audio-midi).',
+    tools: ['optimize_audio', 'analyze_audio', 'measure_audio_loudness', 'audio_to_midi'],
     already_in_core: [],
     hosted_skills: [
       'uefn-audio',
@@ -422,11 +435,11 @@ export const TOOLSETS = Object.freeze([
     id: 'playtest',
     title: 'Playtesting, scene review and evidence',
     when_to_use: 'Run a bounded game scenario, judge layout/reference/UI, review capture streams, upload private evidence and generate a hosted report, record an explicit Windows playtest window with record_playtest_clip, or QA a finalized local recording with check_clip. Preflight and Epic capability discovery are core. Cinematic and level checks use discover_editor_capabilities, then upload_playtest_evidence. get_toolset returns check_routes. Recording playbook: get_skill(uefn-recording). Private mic playback uses list_audio_devices and play_clip_to_virtual_mic (get_skill(uefn-voice-lines)). This client cannot detect a live public party voice channel.',
-    tools: ['playtest', 'review_scene', 'placement_probe', 'review_placement', 'run_playtest', 'playtest_status', 'stop_playtest', 'list_playtest_sources', 'capture_playtest_frame', 'list_playtest_scenarios', 'upload_playtest_evidence', 'triage_project', 'record_playtest_clip', 'share_playtest_clip', 'check_clip', 'list_audio_devices', 'play_clip_to_virtual_mic', 'check_virtual_mic_loopback'],
+    tools: ['playtest', 'review_scene', 'placement_probe', 'review_placement', 'run_playtest', 'playtest_status', 'stop_playtest', 'list_playtest_sources', 'capture_playtest_frame', 'list_playtest_scenarios', 'upload_playtest_evidence', 'link_editor_frame', 'triage_project', 'record_playtest_clip', 'share_playtest_clip', 'check_clip', 'list_audio_devices', 'play_clip_to_virtual_mic', 'check_virtual_mic_loopback', 'install_virtual_audio_cable', 'install_recorder', 'start_recording', 'stop_recording', 'recording_status'],
     already_in_core: ['discover_editor_capabilities', 'project_preflight'],
-    hosted_skills: ['uefn-playtesting', 'uefn-production-loops', 'uefn-recording', 'uefn-voice-lines', 'uefn-audio-routing'],
+    hosted_skills: ['uefn-playtesting', 'uefn-production-loops', 'uefn-recording', 'uefn-voice-lines', 'uefn-audio-routing', 'uefn-validation-loops', 'uefn-reports', 'uefn-voice-loop-test', 'uefn-persona-voice-test', 'uefn-console-playtest'],
     hosted_tools: ['visual_review', 'judge_state', 'list_visual_checks', 'playtest_run_list', 'playtest_report_get'],
-    notes: 'Use playtest for bounded runs; run_playtest is a deprecated compatibility alias to the same runner. Private project evidence and reports; local deterministic bounded input. No editor-wide playtest lock. Stream inputs require a separately verified window mapping. PASS requires deterministic evidence; reports do not upgrade outcomes. Do not auto-execute destructive native tools. The offline catalog is not live availability. Stdio tool record_playtest_clip records an explicit Windows window for 2–120 seconds. check_clip provides finalized-recording QA. Use upload_playtest_evidence with kind=video for a private run. Use share_playtest_clip only to publish an explicit public share with optional Studio gallery filing. LAN lists local-only tools under missing. list_audio_devices and play_clip_to_virtual_mic play one named Windows playback device and change no default device, microphone, or game setting. This client cannot detect a live public party voice channel.',
+    notes: 'Use playtest for bounded runs; run_playtest is a deprecated compatibility alias to the same runner. Private project evidence and reports; local deterministic bounded input. No editor-wide playtest lock. Stream inputs require a separately verified window mapping. PASS requires deterministic evidence; reports do not upgrade outcomes. Do not auto-execute destructive native tools. The offline catalog is not live availability. Stdio tool record_playtest_clip records an explicit Windows window for 2–120 seconds. check_clip provides finalized-recording QA. Use upload_playtest_evidence with kind=video for a private run. Use share_playtest_clip only to publish an explicit public share with optional Studio gallery filing. LAN lists local-only tools under missing. list_audio_devices and play_clip_to_virtual_mic play one named Windows playback device and change no default device, microphone, or game setting. Stdio tool install_virtual_audio_cable installs the VB-Audio Virtual Cable from the vendor when it is missing (one administrator prompt; reboot_required when Windows has not listed it). Stdio tools install_recorder, start_recording, stop_recording and recording_status run a private OBS Studio kept in the folder of this client: a take is the Fortnite or UEFN window with game, voice_in and mix audio tracks, start_recording returns film_started_at, and stop_recording returns the check_clip arguments. An OBS already installed on the machine is never read, changed, or closed. After a change to UI animation, input bindings, visuals, gameplay, scoring, accolades, or persistence run get_skill(uefn-validation-loops); reports and review cards are get_skill(uefn-reports). This client cannot detect a live public party voice channel.',
     always_on: false,
   },
   {

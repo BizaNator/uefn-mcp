@@ -392,6 +392,7 @@ if _WIN:
     # not send WM_GETTEXT, so a hung editor cannot block it. Titles only rank the
     # main editor window and label reported dialogs; they are never identity.
     GetWindowTextW = _proto(user32, "GetWindowTextW", ctypes.c_int, wt.HWND, wt.LPWSTR, ctypes.c_int)
+    GetClassNameW = _proto(user32, "GetClassNameW", ctypes.c_int, wt.HWND, wt.LPWSTR, ctypes.c_int)
     PatBlt = _proto(gdi32, "PatBlt", wt.BOOL, wt.HDC, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wt.DWORD)
     OpenProcess = _proto(kernel32, "OpenProcess", wt.HANDLE, wt.DWORD, wt.BOOL, wt.DWORD)
     CloseHandle = _proto(kernel32, "CloseHandle", wt.BOOL, wt.HANDLE)
@@ -484,6 +485,11 @@ if _WIN:
         GetWindowTextW(int(hwnd), buf, len(buf))
         return buf.value
 
+    def _window_class(hwnd):
+        buf = ctypes.create_unicode_buffer(256)
+        GetClassNameW(int(hwnd), buf, len(buf))
+        return buf.value
+
     def _list_capture_windows(target):
         """Every visible top-level window of the target executable, owned dialogs
         included, as (identity, title) pairs. Selection happens in
@@ -492,7 +498,7 @@ if _WIN:
         def callback(hwnd, _):
             try:
                 identity = _capture_window_identity(hwnd)
-                if identity["executable"].lower() == CAPTURE_TARGETS[target].lower():
+                if identity["executable"].lower() == CAPTURE_TARGETS[target].lower() and not _is_shell_window(hwnd):
                     found.append((identity, _window_title(hwnd)))
             except (ValueError, OSError):
                 pass  # ineligible/unknown windows are never capture targets
@@ -690,7 +696,13 @@ def _button(req):
 def _do_ping(req):
     out = {"ok": True, "pong": True, "version": BRIDGE_VERSION, "backend": "native", "pid": os.getpid(),
            "python": "%d.%d.%d" % sys.version_info[:3],
-           "capabilities": {"window_input": 1, "window_click": 1, "mouse_hold": True, "ptt": True}}
+           "capabilities": {"window_input": 1, "window_click": 1, "mouse_hold": True, "ptt": True,
+                            # max_age_ms is optional in window_input and the gamepad worker:
+                            # absent means no frame-age check (owner ruling, off by default).
+                            "input_max_age_optional": True,
+                            # hold/ptt ms accepted (type bound: the runner's 1800 s run ceiling;
+                            # no policy cap). input_cancel interrupts a hold and releases the key.
+                            "hold_max_ms": HOLD_MS_TYPE_BOUND, "input_cancel": True, "input_status": True}}
     probe_gamepad = req.get("probe_gamepad") is True
     if not _WIN:
         out.update(usable=False, problem="the bridge only runs on Windows", screen=None)
@@ -718,7 +730,29 @@ def _do_ping(req):
 # get_editor_dialogs target (src/editor-dialogs.js EDITOR_PROCESS_NAME).
 UEFN_EDITOR_EXE = "UnrealEditorFortnite-Win64-Shipping.exe"
 FORTNITE_CLIENT_EXE = "FortniteClient-Win64-Shipping.exe"
-CAPTURE_TARGETS = {"uefn": UEFN_EDITOR_EXE, "fortnite": FORTNITE_CLIENT_EXE}
+# Exact-window capture targets. uefn / fortnite are the editor and the game; the
+# rest are the owner-approved tools around them (MJ26 2026-11-16): OBS, P4V, Lore,
+# VS Code, the Epic Games Launcher and File Explorer windows. Capture stays
+# window-only: Explorer's desktop and taskbar windows are never targets.
+CAPTURE_TARGETS = {
+    "uefn": UEFN_EDITOR_EXE,
+    "fortnite": FORTNITE_CLIENT_EXE,
+    "obs": "obs64.exe",
+    "p4v": "p4v.exe",
+    "lore": "lore-desktop.exe",
+    "vscode": "Code.exe",
+    "epic_launcher": "EpicGamesLauncher.exe",
+    "explorer": "explorer.exe",
+}
+# Window classes of the Windows shell (desktop, wallpaper host, taskbars): never captured.
+SHELL_WINDOW_CLASSES = frozenset({"Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd"})
+
+
+def _is_shell_window(hwnd):
+    try:
+        return _window_class(hwnd) in SHELL_WINDOW_CLASSES
+    except (NameError, OSError, ValueError):
+        return False
 MAIN_WINDOW_TITLE = "Unreal Editor for Fortnite"
 PW_RENDERFULLCONTENT = 0x2
 PRINT_MODES = ("full_content", "legacy")
@@ -981,6 +1015,8 @@ def _do_window_screenshot(req):
         identity = _capture_window_identity(expected["hwnd"])
         if any(identity.get(k) != expected[k] for k in expected):
             raise ValueError("window_identity_changed")
+        if _is_shell_window(expected["hwnd"]):
+            raise ValueError("window_target_mismatch")
     else:
         windows = _list_capture_windows(target)
         identity = _choose_capture_window(windows, target)
@@ -1027,12 +1063,33 @@ def _do_window_screenshot(req):
         expired = next(iter(_SCOPED_SHOTS))
         del _SCOPED_SHOTS[expired]
         _SCOPED_SHOT_INPUT.pop(expired, None)
+    # The window's title, and whether no other window of this executable has the same one, so a recorder
+    # that finds windows by title (OBS) can be bound to this exact window. None when it was not listed.
+    titles = [t for w, t in windows if w["hwnd"] == identity["hwnd"]]
+    title = titles[0] if titles else None
+    title_unique = bool(title) and sum(1 for _, t in windows if t == title) == 1
     return {"ok": True, "capture_version": 1, "target": target, "window": identity, "roi": roi,
+            "title": title[:256] if title else None, "title_unique": title_unique,
             "backend": "printwindow", "captured_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
             "sha256": digest, "format": "png", "width": ow, "height": oh, "bytes": len(data),
             "scale": round(scale, 6), "origin": [x, y], "shot": sid, "print_mode": print_mode,
             "dialogs": _other_windows(windows, identity), "base64": base64.b64encode(data).decode("ascii")}
 
+
+HOLD_MS_TYPE_BOUND = 1800000
+# input_cancel {input_id} is lock-free and marks that id cancelled; a window_input carrying the
+# same input_id checks it before dispatch and on every hold tick. Ids are caller-chosen per action,
+# so a late cancel can never reach a different action. Bounded FIFO.
+_INPUT_CANCELLED = []
+_INPUT_CANCEL_LOCK = threading.Lock()
+_CURRENT_INPUT_ID = [None]
+# input_status {input_id} (lock-free): "held" only after the guarded press of that input succeeded
+# on the verified window, until its release. A voice line starts playback only on held.
+_INPUT_HELD = {}
+
+
+# Type bound only (signed 32-bit ms); the age check itself is opt-in per request.
+INPUT_MAX_AGE_LIMIT_MS = 2**31 - 1
 
 _PLAYTEST_KEYS = {name: ord(name.upper()) for name in "abcdefghijklmnopqrstuvwxyz0123456789"}
 _PLAYTEST_KEYS.update({"space": 0x20, "enter": 0x0D, "escape": 0x1B, "esc": 0x1B,
@@ -1040,7 +1097,19 @@ _PLAYTEST_KEYS.update({"space": 0x20, "enter": 0x0D, "escape": 0x1B, "esc": 0x1B
                        "left": 0x25, "right": 0x27, "shift": 0x10})
 
 
+def _input_max_age(value):
+    """Optional input frame-age limit in ms. None (absent) disables the age check;
+    shot, identity, foreground and hit-test guards are unaffected."""
+    if value is None:
+        return None
+    if not _integer(value, 1, INPUT_MAX_AGE_LIMIT_MS):
+        raise ValueError("invalid_capture_age")
+    return value
+
+
 def _require_input_fresh(captured, max_age):
+    if max_age is None:
+        return
     age = (time.monotonic() - captured) * 1000
     if not 0 <= age <= max_age:
         raise ValueError("shot_stale")
@@ -1058,22 +1127,60 @@ def _guard_input_window(identity, allow_owner_foreground=False):
         raise ValueError("window_focus_changed")
 
 
+def _input_id(value):
+    if value is None:
+        return None
+    if not isinstance(value, str) or not 1 <= len(value) <= 64 or not all(ch.isalnum() or ch in "-_" for ch in value):
+        raise ValueError("invalid_input_id")
+    return value
+
+
+def _cancel_input(input_id):
+    with _INPUT_CANCEL_LOCK:
+        if input_id not in _INPUT_CANCELLED:
+            _INPUT_CANCELLED.append(input_id)
+            del _INPUT_CANCELLED[:-32]
+
+
+def _require_not_cancelled():
+    current = _CURRENT_INPUT_ID[0]
+    if current is not None:
+        with _INPUT_CANCEL_LOCK:
+            if current in _INPUT_CANCELLED:
+                raise ValueError("input_cancelled")
+
+
 def _hold_input(press, release, duration, guard, require_fresh):
     guard()
     if _input_modifiers_down():
         raise ValueError("external_modifier_held")
     require_fresh()
+    _require_not_cancelled()
+    current = _CURRENT_INPUT_ID[0]
     try:
         press()
+        if current is not None:
+            # Positive confirmation: the press happened and the verified window still holds
+            # identity and foreground right after it.
+            guard()
+            with _INPUT_CANCEL_LOCK:
+                _INPUT_HELD.clear()
+                _INPUT_HELD[current] = "held"
         deadline = time.monotonic() + duration
         while True:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 break
             time.sleep(min(0.05, remaining))
+            _require_not_cancelled()
             guard()
     finally:
-        release()
+        try:
+            release()
+        finally:
+            if current is not None:
+                with _INPUT_CANCEL_LOCK:
+                    _INPUT_HELD[current] = "released"
 
 
 def _gamepad_adapter():
@@ -1138,12 +1245,16 @@ def _dispatch_gamepad(req):
     adapter = _gamepad_adapter()
     if req == {}:
         return {"ok": True, "gamepad": adapter.probe()}
-    if not isinstance(req, dict) or set(req) != {"window", "captured", "max_age_ms", "state", "ms"}:
+    required = {"window", "captured", "state", "ms"}
+    if not isinstance(req, dict) or not required <= set(req) <= required | {"max_age_ms"}:
         raise ValueError("invalid_gamepad_request")
-    identity, captured, max_age = req["window"], req["captured"], req["max_age_ms"]
+    identity, captured = req["window"], req["captured"]
+    try:
+        max_age = _input_max_age(req.get("max_age_ms"))
+    except ValueError:
+        raise ValueError("invalid_gamepad_request")
     if (not isinstance(identity, dict) or identity.get("executable") not in CAPTURE_TARGETS.values()
-            or type(captured) not in (float, int)
-            or not _integer(max_age, 1, 3000) or not _integer(req["ms"], 1, 2000)):
+            or type(captured) not in (float, int) or not _integer(req["ms"], 1, 2000)):
         raise ValueError("invalid_gamepad_request")
     _selector({key: identity.get(key) for key in ("hwnd", "pid", "process_started")})
     report = adapter.build_report(req["state"])
@@ -1177,12 +1288,21 @@ def _gamepad_child_main():
 def _do_window_input(req):
     """One bounded action under _run_one's lock; never changes focus.
 
-    Input uses a single fresh capture once. Identity, geometry, focus and click
+    Input uses a single scoped capture once; its age is checked only when the
+    request carries max_age_ms (optional, off when absent). Identity, geometry, focus and click
     hit-testing are checked immediately before dispatch. Windows does not offer
     an atomic foreground+SendInput primitive; guards are repeated between events.
     """
-    if set(req) - {"cmd", "shot", "window", "action", "max_age_ms"}:
+    if set(req) - {"cmd", "shot", "window", "action", "max_age_ms", "input_id"}:
         raise ValueError("invalid_window_input")
+    _CURRENT_INPUT_ID[0] = _input_id(req.get("input_id"))
+    try:
+        return _do_window_input_inner(req)
+    finally:
+        _CURRENT_INPUT_ID[0] = None
+
+
+def _do_window_input_inner(req):
     selector = _selector(req.get("window"))
     if set(selector) != {"hwnd", "pid", "process_started"}:
         raise ValueError("window_input_requires_full_identity")
@@ -1190,9 +1310,7 @@ def _do_window_input(req):
     if not isinstance(sid, str) or sid not in _SCOPED_SHOTS or sid not in _SCOPED_SHOT_INPUT:
         raise ValueError("shot_stale")
     identity, shot = _SCOPED_SHOTS[sid], _SCOPED_SHOT_INPUT[sid]
-    max_age = req.get("max_age_ms", 3000)
-    if not _integer(max_age, 1, 3000):
-        raise ValueError("invalid_capture_age")
+    max_age = _input_max_age(req.get("max_age_ms"))
 
     def require_fresh():
         _require_input_fresh(shot["captured_monotonic"], max_age)
@@ -1224,7 +1342,9 @@ def _do_window_input(req):
         x, y, width, height = identity["rect"]
         if not x <= pos[0] < x + width or not y <= pos[1] < y + height:
             raise ValueError("input_outside_window")
-    if kind in ("hold", "ptt", "mouse_hold", "gamepad") and not _integer(action["ms"], 1, 2000):
+    if kind in ("hold", "ptt") and not _integer(action["ms"], 1, HOLD_MS_TYPE_BOUND):
+        raise ValueError("invalid_hold_duration")
+    if kind in ("mouse_hold", "gamepad") and not _integer(action["ms"], 1, 2000):
         raise ValueError("invalid_hold_duration")
     if kind == "mouse_hold":
         if not isinstance(action["button"], str) or action["button"] not in BUTTONS:
@@ -1266,8 +1386,11 @@ def _do_window_input(req):
             vk = _PLAYTEST_KEYS[action["key"]]
             _hold_input(lambda: key_event(vk), lambda: key_event(vk, up=True), action.get("ms", 20) / 1000, guard, require_fresh)
         elif kind == "gamepad":
-            result = _gamepad_worker({"window": identity, "captured": shot["captured_monotonic"], "max_age_ms": max_age,
-                                      "state": action["state"], "ms": action["ms"]})
+            worker_req = {"window": identity, "captured": shot["captured_monotonic"],
+                          "state": action["state"], "ms": action["ms"]}
+            if max_age is not None:
+                worker_req["max_age_ms"] = max_age
+            result = _gamepad_worker(worker_req)
             if not result["ok"]:
                 raise RuntimeError(result["error"])
         elif kind == "text":
@@ -1531,6 +1654,31 @@ _LOCK = threading.Lock()  # one mouse, one keyboard: never interleave two reques
 
 def _run_one(req):
     cmd = req.get("cmd") or req.get("command")
+    if cmd == "input_status":
+        try:
+            if set(req) - {"cmd", "command", "input_id"}:
+                raise ValueError("invalid_input_status")
+            input_id = _input_id(req.get("input_id"))
+            if input_id is None:
+                raise ValueError("invalid_input_status")
+        except ValueError as exc:
+            return {"ok": False, "error": str(exc)}
+        with _INPUT_CANCEL_LOCK:
+            state = _INPUT_HELD.get(input_id, "pending")
+        return {"ok": True, "input_id": input_id, "state": state}
+    if cmd == "input_cancel":
+        # Lock-free on purpose: a running hold owns _LOCK. Releasing is done by the hold itself
+        # (its finally sends key-up) at the next 50 ms tick.
+        try:
+            if set(req) - {"cmd", "command", "input_id"}:
+                raise ValueError("invalid_input_cancel")
+            input_id = _input_id(req.get("input_id"))
+            if input_id is None:
+                raise ValueError("invalid_input_cancel")
+        except ValueError as exc:
+            return {"ok": False, "error": str(exc)}
+        _cancel_input(input_id)
+        return {"ok": True, "cancel_requested": True, "input_id": input_id}
     fn = _DISPATCH.get(cmd)
     if fn is None:
         return {"ok": False, "error": "unknown cmd: %r (have: %s)" % (cmd, ", ".join(sorted(_DISPATCH)))}

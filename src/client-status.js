@@ -11,6 +11,7 @@ import { homedir } from 'os';
 import { dirname, join } from 'path';
 import { fileURLToPath } from 'url';
 import { CONFIG } from './config.js';
+import { resolveProjectLayout } from './project-layout.js';
 import { bridgeHealth, discoverComputerUseFallback } from './computer-use.js';
 import { discoverDigests, digestProjectName } from './digest-db.js';
 import {
@@ -74,11 +75,11 @@ export function describeBridge(health, shipped) {
 }
 
 export async function clientStatus(opts = {}) {
-  const project = opts.project || process.env.UEFN_PROJECT_PATH || '';
+  const layout = resolveProjectLayout({ projectPath: opts.project || process.env.UEFN_PROJECT_PATH,
+    contentRoot: opts.contentRoot, verseRoot: opts.verseRoot });
+  const project = layout.projectPath || '';
   const projectName = opts.projectName || digestProjectName();
-  const contentRoot = opts.contentRoot
-    || process.env.UEFN_CONTENT_ROOT
-    || (project ? join(project, 'Content') : '');
+  const contentRoot = layout.contentRoot || '';
   const pythonScripts = project
     ? ['uefn_pyrelay.py', 'uefn_cu_bridge.py', 'init_unreal.py'].map((f) => ({
       file: f,
@@ -151,7 +152,8 @@ export async function clientStatus(opts = {}) {
       path: project || null,
       name: projectName || null,
       contentRoot: contentRoot || null,
-      verseRoot: process.env.UEFN_PROJECT_ROOT || (contentRoot ? join(contentRoot, 'Verse') : null),
+      verseRoot: layout.verseRoot,
+      layout,
       pythonScripts,
     },
     digest: digests,

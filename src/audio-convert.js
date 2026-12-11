@@ -1,4 +1,4 @@
-// CLIENT optimize_audio / measure_audio_loudness / audio_to_midi.
+// CLIENT optimize_audio / analyze_audio / measure_audio_loudness / audio_to_midi.
 // Spawns client/audio_convert.py on the machine Python (soundfile, soxr, mido).
 // Not the in-editor Unreal interpreter: those wheels are not part of UEFN's Python.
 
@@ -66,6 +66,23 @@ export function optimizeAudio(args = {}, opts = {}) {
   if (args.sampleRate != null) cmd.push('--sample-rate', String(args.sampleRate));
   if (args.bitDepth != null) cmd.push('--bit-depth', String(args.bitDepth));
   if (args.mono === false) cmd.push('--keep-stereo');
+  if (args.trimSilence) cmd.push('--trim-silence');
+  if (args.loopSeconds != null) cmd.push('--loop-seconds', String(args.loopSeconds));
+  if (args.loopStart != null) cmd.push('--loop-start', String(args.loopStart));
+  return runAudioConvert(cmd, opts);
+}
+
+export const AUDIO_PURPOSES = ['auto', 'music', 'ambience', 'voice', 'sfx'];
+
+export function analyzeAudio(args = {}, opts = {}) {
+  if (!args.inputPath) {
+    return Promise.reject(new Error('inputPath is required'));
+  }
+  const cmd = ['analyze', '--input', args.inputPath];
+  if (args.purpose) {
+    if (!AUDIO_PURPOSES.includes(args.purpose)) return Promise.reject(new Error(`purpose must be one of ${AUDIO_PURPOSES.join(', ')}`));
+    cmd.push('--purpose', args.purpose);
+  }
   return runAudioConvert(cmd, opts);
 }
 

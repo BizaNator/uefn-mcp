@@ -603,13 +603,14 @@ describe('install.ps1 bootstrap contract', () => {
     assert.match(ps1, /github\.com\/BizaNator\/uefn-mcp\.git/);
   });
 
-  it('prefers authenticated gh for the private repo and fails cleanly otherwise', () => {
+  it('allows plain Git for public installs and retains authenticated gh as an option', () => {
     assert.match(ps1, /gh repo clone/);
     assert.match(ps1, /git fetch origin/);
     assert.match(ps1, /gh repo sync \./);
     assert.match(ps1, /gh auth status/);
     assert.match(ps1, /gh auth login/);
-    assert.match(ps1, /BizaNator\/uefn-mcp is a private GitHub repo/);
+    assert.match(ps1, /public default repository does not require a GitHub login/);
+    assert.doesNotMatch(ps1, /BizaNator\/uefn-mcp is a private GitHub repo/i);
     assert.match(ps1, /Remove-PartialCheckout/);
     assert.match(ps1, /Test-GitCanFetch/);
     assert.match(ps1, /does not leave a[\s\S]*partial install dir|removed incomplete checkout/);
@@ -712,10 +713,9 @@ describe('docs lead with the one-liner, not clone-by-hand', () => {
       assert.match(text, /LOCALAPPDATA/);
       assert.match(text, /paste-to-agent/);
       assert.match(text, /CONNECT\.md/);
-      assert.match(text, /private/);
-      assert.match(text, /gh auth login/);
+      assert.match(text, /public repository/);
+      assert.doesNotMatch(text, /gh auth login/);
     }
-    assert.match(readme, /The installer script is public/);
     assert.match(setup, /The site serves this repo's/);
     const agents = readFileSync(join(ROOT, 'AGENTS.md'), 'utf8');
     for (const text of [readme, setup, skill, agents]) {

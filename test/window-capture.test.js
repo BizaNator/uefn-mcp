@@ -171,3 +171,12 @@ test('scoped clicks refuse on an older bridge without retrying through legacy cl
  assert.equal(result.isError, true);
  assert.deepEqual(seen.map(req => req.cmd), ['window_click']);
 });
+
+test('the window title and its uniqueness pass through for a title-bound recorder; an older bridge gives none',async()=>{
+ const meta=async r=>{reply=()=>r;const out=await cu.cuScreenshot({window:{hwnd:'101',pid:42,process_started:'123'}});assert.equal(out.isError,false);return JSON.parse(out.content[0].text);};
+ let m=await meta({...good(),title:'Island - Unreal Editor for Fortnite',title_unique:true});assert.equal(m.title,'Island - Unreal Editor for Fortnite');assert.equal(m.title_unique,true);
+ m=await meta({...good(),title:'Island - Unreal Editor for Fortnite',title_unique:false});assert.equal(m.title_unique,false);
+ m=await meta(good());assert.equal(m.title,null);assert.equal(m.title_unique,false);
+ m=await meta({...good(),title:'x'.repeat(300),title_unique:true});assert.equal(m.title,null);assert.equal(m.title_unique,false);
+ m=await meta({...good(),title:null,title_unique:true});assert.equal(m.title_unique,false);
+});

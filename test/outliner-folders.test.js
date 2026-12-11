@@ -104,6 +104,7 @@ unreal.ScopedEditorTransaction = _Transaction
 unreal.EditorLevelLibrary = types.SimpleNamespace(get_editor_world=lambda: _World())
 unreal.Paths = types.SimpleNamespace(project_saved_dir=lambda: _payload["savedDir"])
 unreal.EditorAssetLibrary = types.SimpleNamespace(save_asset=lambda *a, **k: (_ for _ in ()).throw(AssertionError("save_asset")))
+unreal.SystemLibrary = types.SimpleNamespace(get_engine_version=lambda: "6.0.0-1+++Fortnite+Release-43.10-CL-1")  # a 43.x editor
 sys.modules["unreal"] = unreal
 `;
 }

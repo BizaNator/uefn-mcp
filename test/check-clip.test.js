@@ -5,7 +5,7 @@ import { mkdtemp, readFile, rm, writeFile, stat, utimes } from 'node:fs/promises
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { createUeFnMcpServer } from '../src/server.js';
-import { checkClip } from '../src/check-clip.js';
+import { checkClip, readCheckedPlaytestVideo } from '../src/check-clip.js';
 
 test('generated recordings exercise local clip verdicts', async t => {
   try {
@@ -127,4 +127,38 @@ test('social master delivery requirements each reject an isolated mismatch', asy
       }
     }
   });
+});
+
+test('a quiet or loud mix is reported but does not refuse a playtest upload', async t => {
+  let encoders;
+  try {
+    execFileSync('ffprobe', ['-version']);
+    encoders = execFileSync('ffmpeg', ['-hide_banner', '-encoders'], { encoding: 'utf8' });
+  } catch (err) {
+    if (err.code === 'ENOENT') return t.skip('FFmpeg and ffprobe required');
+    throw err;
+  }
+  if (!/\blibx264\b/.test(encoders)) return t.skip('FFmpeg with libx264 required');
+  const dir = await mkdtemp(join(tmpdir(), 'clip-upload-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const make = (name, mix) => {
+    const path = join(dir, name + '.mp4');
+    execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=1280x720:rate=30', '-f', 'lavfi', '-i', mix,
+      '-map', '0:v', '-map', '1:a', '-t', '3', '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-movflags', '+faststart', path]);
+    return path;
+  };
+  const { createHash } = await import('node:crypto');
+  const hash = async path => createHash('sha256').update(await readFile(path)).digest('hex');
+  const quiet = make('quiet', 'sine=frequency=440:sample_rate=48000,volume=-40dB');
+  const silent = make('silent', 'anullsrc=r=48000:cl=stereo');
+  const loud = make('loud', 'sine=frequency=440:sample_rate=48000,volume=24dB');
+  for (const [path, codes] of [[quiet, ['mix_loudness']], [silent, ['mix_loudness']], [loud, ['mix_loudness', 'mix_peak']]]) {
+    const checked = await readCheckedPlaytestVideo(path, await hash(path));
+    assert.equal(checked.check.verdict, 'FAIL');
+    assert.deepEqual(checked.check.findings.map(finding => finding.code), codes);
+  }
+  // Any other finding still refuses the upload.
+  const mpeg4 = join(dir, 'mpeg4.mp4');
+  execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=1280x720:rate=30', '-t', '3', '-c:v', 'mpeg4', '-movflags', '+faststart', mpeg4]);
+  await assert.rejects(readCheckedPlaytestVideo(mpeg4, await hash(mpeg4)), /bounded H\.264 MP4/);
 });
