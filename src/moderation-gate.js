@@ -38,7 +38,7 @@ import path from 'node:path';
 import { stripPythonLiterals } from './python-scripting.js';
 import { listStagedModules, pickStagedModule, projectContentRoots } from './verse-file-budget.js';
 import { lowFreeRamPreflight } from './low-free-ram.js';
-import { raiseStudioAlerts, showModerationToast } from './studio-alerts.js';
+import { raiseStudioAlerts, raiseTestAlert, showModerationToast } from './studio-alerts.js';
 
 export const SANCTIONS_PAGE = 'https://safety.epicgames.com/sanctions-and-appeals/my-sanctions-and-appeals';
 export const DEFAULT_MAX_SYNC_AGE_HOURS = 24;
@@ -908,7 +908,14 @@ async function studioOutcome(report, waitMs = 8000) {
 }
 
 /** The moderation_gate tool body. */
-export async function moderationGate({ action, projectPath, page_text, page_path, module, asset, note, renamed_to, rejected_md5, drop_digest, hash, env = process.env, now = new Date(), log = (m) => process.stderr.write(m + '\n'), readFreeRam } = {}) {
+export async function moderationGate({ action, projectPath, page_text, page_path, module, asset, note, renamed_to, rejected_md5, drop_digest, hash, org_id, project_id, request_id, env = process.env, now = new Date(), log = (m) => process.stderr.write(m + '\n'), readFreeRam } = {}) {
+  if (action === 'test_alert') {
+    const { localEditorAlertTarget } = await import('./editor-hosted-relay.js');
+    const relay = localEditorAlertTarget();
+    const scope = org_id !== undefined || project_id !== undefined ? { org_id, project_id } : relay?.scope;
+    const localPath = projectPath || relay?.projectPath || env.UEFN_PROJECT_PATH || '';
+    return raiseTestAlert({ island: projectIsland(localPath), projectPath: localPath, env, scope, request_id });
+  }
   const loc = ledgerLocation({ projectPath, env });
   const ledgerFile = loc.file;
   const where = { ledger: ledgerFile || null, ledger_source: loc.source };
@@ -973,5 +980,5 @@ export async function moderationGate({ action, projectPath, page_text, page_path
     const reasons = checkLedger(ledger, { now, contentRoot, env });
     return { ok: true, ...where, asset, fixed_md5: a.fixed_md5, verdict: reasons.length ? 'BLOCK' : 'PASS', reasons, ...(saveNote ? { note: saveNote } : {}) };
   }
-  return { ok: false, error: `Unknown action ${action}. Use check, sync, resolve, status, scan_logs or ack_log.` };
+  return { ok: false, error: `Unknown action ${action}. Use check, sync, resolve, status, scan_logs, ack_log or test_alert.` };
 }

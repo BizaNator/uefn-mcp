@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
-import { runLogScan } from '../src/moderation-gate.js';
-import { alertArgs, alertRequestId, assetPath, hostedPayload, raiseStudioAlerts, showModerationToast, toastScript } from '../src/studio-alerts.js';
+import { moderationGate, runLogScan } from '../src/moderation-gate.js';
+import { alertArgs, alertRequestId, assetPath, hostedPayload, raiseStudioAlerts, raiseTestAlert, showModerationToast, TEST_ASSET, toastScript } from '../src/studio-alerts.js';
 
 const text = (obj) => ({ content: [{ type: 'text', text: JSON.stringify(obj) }] });
 const REJ = ['rejection', 'Textures/T_Poster.uasset', '[2026.12.10-18.00.00:000][  0]LogVKEditorModeration: Error: /Rooftop/Textures/T_Poster rejected'];
@@ -103,5 +103,82 @@ describe('studio alerts from the moderation gate', () => {
     assert.equal(seen.filter((k) => k.includes('rejection')).length, 1);
     const broken = runLogScan({ env, onFindings: () => { throw new Error('boom'); } });
     assert.equal(broken.error, undefined, 'a reporter failure never breaks the scan');
+  });
+
+  const scope = { org_id: 'org_1', project_id: 'p_rooftop' };
+  const projectReply = text({ found: true, org_id: scope.org_id,
+    project: { canonical_id: scope.project_id, uefn_project_id: claim().uefn_project_id } });
+  const auth = async () => ({ ok: true, token: 'fixture-only', url: 'https://fixture.invalid/mcp' });
+  const defaults = { island: '/isl/Rooftop', env: {}, scope, auth, identify: claim, platform: 'win32' };
+  it('sends one labeled test event and reuses the same Portal request and Windows tag for a retry', async () => {
+    const ran = [];
+    const run = async (_cmd, args) => ran.push(Buffer.from(args.at(-1), 'base64').toString('utf16le'));
+    const { call, calls } = fakeHosted({
+      project_identify: { ok: true, result: projectReply },
+      studio_alert_raise: (_args, calls) => ({ ok: true, result: text({ alert: { alert_id: 'al_1' }, replayed: calls.length > 2 }) }),
+    });
+    const first = await raiseTestAlert({ ...defaults, call, run });
+    const retry = await raiseTestAlert({ ...defaults, call, run, request_id: first.request_id });
+    assert.equal(first.toast.requested, true);
+    assert.equal(first.studio.raised, true);
+    assert.equal(first.studio.replayed, false);
+    assert.equal(retry.studio.replayed, true);
+    assert.deepEqual(calls.map(c => c.tool), ['project_identify', 'studio_alert_raise', 'project_identify', 'studio_alert_raise']);
+    assert.deepEqual(calls[0].args, scope);
+    assert.deepEqual(calls[1].args, calls[3].args);
+    assert.equal(calls[1].args.kind, 'validation');
+    assert.equal(calls[1].args.severity, 'warning');
+    assert.ok(calls[1].args.asset.startsWith(TEST_ASSET + '/'));
+    assert.match(calls[1].args.summary, /^TEST ALERT/);
+    assert.ok(calls.every(c => c.opts.oauth.interactive === false && c.opts.key === 'fixture-only'));
+    assert.equal(ran[0], ran[1]);
+    assert.match(ran[0], /\.Tag = '[0-9a-f]{16}'/);
+    const xml = Buffer.from(/FromBase64String\('([^']+)'\)/.exec(ran[0])[1], 'base64').toString('utf8');
+    assert.match(xml, /UEFNMCP test alert \(Rooftop\)/);
+  });
+
+  it('reports each availability independently and never enrolls, invents scope, or ignores mismatch', async () => {
+    const run = async () => { throw new Error('synthetic native failure'); };
+    const denied = fakeHosted({
+      project_identify: { ok: true, result: projectReply },
+      studio_alert_raise: { ok: false, error: 'This credential is not enrolled. Call studio_agent_enroll first.' },
+    });
+    const out = await raiseTestAlert({ ...defaults, call: denied.call, run });
+    assert.equal(out.ok, false);
+    assert.equal(out.toast.requested, false);
+    assert.match(out.toast.error, /failed/);
+    assert.match(out.studio.error, /not enrolled/);
+    assert.deepEqual(denied.calls.map(c => c.tool), ['project_identify', 'studio_alert_raise']);
+    const local = await raiseTestAlert({ ...defaults, scope: undefined, call: () => assert.fail('no lookup'), run: async () => {} });
+    assert.equal(local.toast.requested, true);
+    assert.equal(local.studio.raised, false);
+    const wrong = fakeHosted({ project_identify: { ok: true, result: text({ found: true, org_id: scope.org_id,
+      project: { canonical_id: scope.project_id, uefn_project_id: '1'.repeat(32) } }) } });
+    assert.match((await raiseTestAlert({ ...defaults, call: wrong.call, run })).studio.skipped, /does not match/);
+    assert.equal(wrong.calls.length, 1);
+    const off = await raiseTestAlert({ ...defaults, env: { UEFN_STUDIO_ALERTS: '0', UEFN_MODERATION_TOAST: '0' },
+      call: () => assert.fail('no hosted call'), run: () => assert.fail('no toast') });
+    assert.equal(off.ok, false);
+    assert.equal(off.studio.skipped, 'UEFN_STUDIO_ALERTS=0');
+    assert.equal(off.toast.reason, 'UEFN_MODERATION_TOAST=0');
+  });
+
+  it('routes the explicit tool action without entering the ledger and log enforcement path', async () => {
+    const island = mkdtempSync(join(tmpdir(), 'moderation-test-alert-'));
+    try {
+      const ledger = join(island, 'ledger.json');
+      writeFileSync(ledger, 'unchanged fixture');
+      const out = await moderationGate({ action: 'test_alert', projectPath: island, env: {
+        UEFN_MODERATION_LEDGER: ledger, UEFN_STUDIO_ALERTS: '0', UEFN_MODERATION_TOAST: '0',
+        UEFN_MODERATION_GATE: 'strict',
+      }, readFreeRam: () => assert.fail('test action must not run the moderation guard') });
+      assert.equal(out.ok, false);
+      assert.equal(out.verdict, undefined);
+      assert.equal(out.studio.raised, false);
+      assert.equal(out.toast.requested, false);
+      assert.equal(readFileSync(ledger, 'utf8'), 'unchanged fixture');
+    } finally {
+      rmSync(island, { recursive: true, force: true });
+    }
   });
 });
