@@ -8,7 +8,7 @@ import { hostname, homedir } from 'node:os';
 import { join, normalize } from 'node:path';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { currentCaller } from './request-context.js';
-import { currentProjectIdentity, detectProjectIdentity, normalizeGuid } from './project-identity.js';
+import { currentProjectIdentity, detectProjectIdentity, findProjectFile, normalizeGuid } from './project-identity.js';
 import { PlaytestHostedClient, redactEvidence } from './playtest-hosted.js';
 import { editorRelayTransport } from './editor-relay-hints.js';
 import { createAuthoredVerseSync } from './authored-verse-sync.js';
@@ -44,6 +44,23 @@ export function localEditorAlertTarget() {
   if (currentCaller() || active?.owner !== owner() || active.state !== 'running'
     || active.engine !== 'uefn' || active.stop || !active.localProjectPath) return null;
   return { scope: active.scope, projectPath: active.localProjectPath };
+}
+
+/** Local log delivery borrows the registered editor, machine and signed caller. */
+export async function localEditorLogAuthority(routing, matchesRegistration) {
+  const r = active;
+  const current = () => active === r && r?.state === 'running' && !r.stop;
+  if (currentCaller() || !current() || r.owner !== owner() || r.engine !== 'uefn'
+      || !r.runtime || !r.localProjectPath || !r.matchesRegistration
+      || r.machine_id !== routing.machine_id || r.scope.org_id !== routing.org_id
+      || r.scope.project_id !== routing.project_id) return null;
+  const projectFile = findProjectFile(r.localProjectPath);
+  if (!projectFile) return null;
+  return { ...r.scope, session: r.session_nonce, projectFile, startedAt: r.runtime.startedAt, verify: async () => {
+    if (!current() || !await matchesRegistration(r.matchesRegistration) || !current()) return false;
+    await assertDispatchRuntime(r, r.runDeps.runtimeProbe);
+    return current();
+  } };
 }
 
 export function editorRelayStatus() { if (active && active.owner !== owner()) throw new Error('relay_caller_mismatch'); return summary(active); }

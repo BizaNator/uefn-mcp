@@ -5,14 +5,12 @@ import { promisify } from 'node:util';
 import { canonicalJson, nativeInputSchema, schemaSha256 } from './epic-native-tools.js';
 import { describeEditorToolset, editorDescribeTool, editorDiscoveryPayload, editorDiscoveryRows } from './editor-capabilities.js';
 import { detectProjectIdentity } from './project-identity.js';
-import { editorLogCandidates } from './log-identity.js';
+import { editorLogCandidates, EDITOR_LOG_OPENING_PROJECT } from './log-identity.js';
 import { decodePowerShellOutput, powershellExe, windowsPowerShellEnv } from './epic-update-state.js';
 import { assertLoopbackEpicMcpUrl } from './epic-mcp-client.js';
 import { activeEditorRuntime, editorRequestSignal, withEditorRuntimeLock } from './editor-runtime-lock.js';
 import { EDITOR_PROCESS_NAME } from './editor-dialogs.js';
 
-// [2026.12.09-19.28.33:541][485]LogValkyrie: Opening project 'C:/Projects/Island/Island.uefnproject'
-const OPENING_PROJECT_RE = /LogValkyrie: Opening project '([^'\r\n]+\.uefnproject)'/g;
 // UEFN writes the line while the editor starts, so the head of a log is enough. A log can run to hundreds of MB.
 const LOG_HEAD_BYTES = 8 * 1024 * 1024;
 // A log is counted as written by this editor when it changed after the editor started (file times are coarse).
@@ -35,7 +33,7 @@ export async function islandsFromEditorLogs({ candidates = editorLogCandidates, 
     let text = '';
     try { text = await read(path); } catch { continue; }
     let last = '';
-    for (const m of text.matchAll(OPENING_PROJECT_RE)) last = m[1];
+    for (const m of text.matchAll(EDITOR_LOG_OPENING_PROJECT)) last = m[1];
     if (last) found.push({ path, mtime: Number(mtime) || 0, island: last });
   }
   return found;

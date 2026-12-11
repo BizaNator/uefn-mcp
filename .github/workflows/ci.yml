@@ -44,7 +44,7 @@ jobs:
           cache: npm
       - run: npm ci
       - name: Exercise Studio notification and presence contracts
-        run: node --test test/studio-notify.test.js test/machine-presence.test.js test/machine-stills.test.js test/studio-alerts.test.js test/machine-privacy.test.js test/presence-self-update.test.js
+        run: node --test test/studio-notify.test.js test/machine-presence.test.js test/machine-stills.test.js test/studio-alerts.test.js test/machine-privacy.test.js test/presence-self-update.test.js test/editor-log-stream.test.js
       - name: Exercise Desktop update custody with inert editor fixtures
         run: node --test test/desktop-stage.test.js test/relaunch-safety.test.js
       - name: Verify Lore status against the pinned Epic Windows CLI

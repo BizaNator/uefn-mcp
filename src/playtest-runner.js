@@ -1,3 +1,4 @@
+import { clearEditorLogRun, markEditorLogRun } from './editor-log-stream.js';
 import { randomUUID, createHash } from 'node:crypto';
 import { hostname, homedir } from 'node:os';
 import { hostClockIdentity, clockSample } from './host-clock.js';
@@ -751,9 +752,15 @@ async function startPlaytest(args, deps) {
   if (deps.editorBinding && source === 'uefn' && mode === 'observe') r.rememberEditorFrame = deps.rememberEditorFrame;
   noteEvidenceBudget(r, created);   // returned beside the run by VISL-553/568 Workers
   runs.set(id, r); await persist(r);
+  const confirmed = projectScope(created);
+  const logScope = source === 'uefn' && !consoleRun && confirmed?.org_id === scope.org_id
+    && confirmed?.project_id === scope.project_id ? scope : null;
+  const logRun = { scope: logScope, env: deps.env || process.env };
+  const tagLogs = logScope && markEditorLogRun(id, logRun);
   r.task = execute(r, args, scenario, limits, starts, { ...deps, bridge })
     .then(() => finish(r, args, deps), error => finish(r, args, deps, error))
-    .catch(async error => { r.state = 'failed'; r.outcome = 'ERROR'; r.syncError = errorText(error); await persist(r).catch(() => {}); });
+    .catch(async error => { r.state = 'failed'; r.outcome = 'ERROR'; r.syncError = errorText(error); await persist(r).catch(() => {}); })
+    .finally(() => { if (tagLogs) clearEditorLogRun(id, logRun); });
   return snapshot(r);
 }
 

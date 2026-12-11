@@ -38,6 +38,10 @@ import { SOURCES, CONFIG } from './config.js';
 //   Template_CharacterCamerasAndNPCs/Verse/Verse.digest.verse
 const DIGEST_PROJECT_RE = /VerseProject[\/\\]([A-Za-z0-9_.\-]+)[\/\\]/g;
 
+// Recorded in a real UEFN session. The full file path disambiguates islands
+// with the same display name or folder basename.
+export const EDITOR_LOG_OPENING_PROJECT = /LogValkyrie: Opening project '([^'\r\n]+\.uefnproject)'/g;
+
 // NOTE: this module answers WHOSE log this is, and nothing else. It deliberately does
 // NOT parse compile verdicts. That regex is pinned production code shared with
 // an earlier compile broker and lives in exactly one place, client/canary_verdict.py
@@ -77,7 +81,7 @@ export function deriveProjectName(explicitPath) {
 }
 
 /** Every live (non-backup) editor log, newest first. */
-export function editorLogCandidates() {
+export function editorLogCandidates({ maxCandidates = Infinity } = {}) {
   const src = SOURCES.editor;
   let files;
   try {
@@ -85,8 +89,9 @@ export function editorLogCandidates() {
   } catch {
     return [];
   }
-  return files
-    .filter((f) => src.match.test(f))
+  const logs = files.filter((f) => src.match.test(f));
+  if (logs.length > maxCandidates) return [];
+  return logs
     .map((f) => {
       const p = join(src.dir, f);
       try {
