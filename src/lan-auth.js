@@ -50,11 +50,11 @@ class WhoamiError extends Error {
   }
 }
 
-async function fetchWhoami(url, token, fetchImpl, timeoutMs) {
+export async function fetchWhoami(url, token, fetchImpl, timeoutMs) {
   let res;
   try {
     res = await fetchImpl(url, {
-      method: 'GET',
+      method: 'GET', redirect: 'error',
       headers: { authorization: `Bearer ${token}`, accept: 'application/json' },
       signal: AbortSignal.timeout(timeoutMs),
     });

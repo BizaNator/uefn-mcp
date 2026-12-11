@@ -11,6 +11,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
+import { createMachineCommandReceipts, machineCommandKey, machineCommandPayload } from './machine-command-receipts.js';
 import { findProjectFile, normalizeGuid, parseProjectFile } from './project-identity.js';
 
 const norm = value => String(value || '').trim().toLowerCase().replace(/[{}]/g, '');
@@ -113,39 +114,86 @@ export async function runMachineCommand({ command, projectFile }, deps) {
   return { ok: true, steps };
 }
 
-let running = false;
+let running;
+const sessionReceipts = createMachineCommandReceipts();
+const incomplete = { outcome: 'failed', note: 'The command did not finish.' };
+const busyReceipt = { outcome: 'failed', note: 'This PC is already running a command.' };
+const knownNotes = new Set([
+  'Unknown command.',
+  'UEFN is already open on this PC.',
+  'UEFN is not open on this PC.',
+  'That project is not on this PC.',
+  'No island folder on this PC to sync.',
+  'UEFN did not close. It may be asking to save work.',
+  'p4 sync did not finish.',
+  'The editor did not start.',
+]);
 
-/**
- * Act on a command the check-in answer carries (from the Portal or an agent of this account).
- * Returns at once; the command runs in the background, reports each step, then done or failed.
- * deps: hosted, launch, p4, find, uefnRunning (tests). One command at a time.
- */
+/** Act on authenticated commands, running at most one editor action at a time. */
 export function takeCommands(checkin, deps) {
   const studios = Array.isArray(checkin?.studios) ? checkin.studios : [];
-  const asked = studios.find(s => s?.ok && s.command?.command_id && s.command?.command);
-  if (!asked) return { state: 'none' };
+  const actions = studios.filter(s => s?.ok && s.command?.command_id && s.command?.command)
+    .map(studio => takeCommand(studio, deps));
+  return actions.find(action => action.state === 'running') || actions[0] || { state: 'none' };
+}
+
+function takeCommand(asked, deps) {
+  if (!deps.accountUid || !asked.org_id) return { state: 'unverified' };
   const { command_id, command, project_id } = asked.command;
-  const report = (outcome, extra = {}) => deps.hosted.call('studio_machine_command_report', {
-    org_id: asked.org_id, command_id, outcome, ...extra, ...(extra.note ? { note: String(extra.note).slice(0, 200) } : {}),
-  }).catch(() => {});
-  if (running) {
-    void report('failed', { note: 'This PC is already running a command.' });
-    return { state: 'busy' };
+  const key = machineCommandKey(deps.endpoint || deps.hosted?.url || '', deps.accountUid, asked.org_id, command_id);
+  const fingerprint = machineCommandPayload(command, project_id);
+  const receipts = deps.receipts || sessionReceipts;
+  const report = async fields => {
+    const args = { org_id: asked.org_id, command_id, ...fields };
+    try {
+      return await (deps.report ? deps.report(args) : deps.hosted.call('studio_machine_command_report', args));
+    } catch { /* The recorded outcome remains replayable after a transport failure. */ }
+  };
+
+  if (running?.key === key) {
+    if (running.fingerprint !== fingerprint) return { state: 'conflict' };
+    return { state: 'duplicate', done: running.done };
   }
-  running = true;
-  const run = (async () => {
+  try {
+    const prior = receipts.get(key);
+    if (prior) {
+      if (prior.fingerprint !== fingerprint) return { state: 'conflict' };
+      // An interrupted execution might already have changed the editor or workspace.
+      // A restarted client cannot distinguish success from a partial action.
+      const terminal = prior.terminal || incomplete;
+      if (!prior.terminal) receipts.save(key, fingerprint, terminal);
+      return { state: 'replayed', done: report(terminal) };
+    }
+    if (running) {
+      receipts.save(key, fingerprint, busyReceipt);
+      return { state: 'busy', done: report(busyReceipt) };
+    }
+    receipts.save(key, fingerprint);
+  } catch {
+    return { state: 'receipt_unavailable' };
+  }
+
+  const current = { key, fingerprint, done: null };
+  running = current;
+  current.done = (async () => {
+    let terminal = incomplete;
     try {
       const projectFile = await projectFileFor(project_id, deps);
       const p4 = deps.p4 || (async (cmd, opts) => (await import('./p4.js')).runP4(cmd, opts));
-      const result = await runMachineCommand({ command, projectFile }, { ...deps, p4, progress: step => report('working', { step }) });
-      return result.ok ? report('done') : report('failed', { note: result.note });
-    } catch {
-      return report('failed', { note: 'The command did not finish.' });
+      const result = await runMachineCommand({ command, projectFile }, {
+        ...deps, p4, progress: step => report({ outcome: 'working', step }),
+      });
+      if (result.ok) terminal = { outcome: 'done' };
+      else if (knownNotes.has(result.note)) terminal = { outcome: 'failed', note: result.note };
+    } catch { /* Retain the ambiguous outcome without retrying the editor action. */ }
+    try { receipts.save(key, fingerprint, terminal); } catch { /* The started marker still fences a restart. */ }
+    try {
+      return await report(terminal);
     } finally {
-      running = false;
+      running = undefined;
     }
   })();
-  return { state: 'running', command, command_id, done: run };
+  return { state: 'running', command, command_id, done: current.done };
 }
 
 /** Older name, kept for callers of the first version. */
