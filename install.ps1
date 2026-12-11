@@ -974,6 +974,13 @@ function Set-BackgroundPresence {
   $runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
   $name = 'UEFN-MCP-Presence'
   $policyKey = 'HKCU:\Software\UEFN-MCP\MachinePrivacy'
+  function Read-PresenceValue([string]$Path, [string]$Property) {
+    try { Get-ItemPropertyValue -LiteralPath $Path -Name $Property -ErrorAction Stop }
+    catch [System.Management.Automation.ItemNotFoundException], [System.Management.Automation.PSArgumentException] {
+      # Windows PowerShell raises for a missing value in an existing Registry key.
+      return $null
+    }
+  }
   if ($Remove) {
     if ($PSCmdlet.ShouldProcess($name, 'remove sign-in entry')) {
       if ($env:OS -eq 'Windows_NT') {
@@ -985,12 +992,12 @@ function Set-BackgroundPresence {
     }
     return
   }
-  if ($env:OS -eq 'Windows_NT' -and (Get-ItemPropertyValue -LiteralPath $policyKey -Name 'AutostartOff' -ErrorAction SilentlyContinue) -eq 1) {
+  if ($env:OS -eq 'Windows_NT' -and (Read-PresenceValue $policyKey 'AutostartOff') -eq 1) {
     Info 'background presence remains off in this Windows profile'
     return
   }
   if ($PreserveAbsent -and $env:OS -eq 'Windows_NT' -and
-      -not (Get-ItemPropertyValue -LiteralPath $runKey -Name $name -ErrorAction SilentlyContinue)) {
+      -not (Read-PresenceValue $runKey $name)) {
     # Older releases only removed the Run value. Migrate that opt-out on update.
     if ($PSCmdlet.ShouldProcess($name, 'preserve absent sign-in registration')) {
       New-Item -Path $policyKey -Force | Out-Null

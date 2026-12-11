@@ -86,7 +86,7 @@ test('UEFN detection reads the editor process on Windows only', async () => {
 });
 
 test('the connector supervisor waits for a project, leaves an operator stop alone, and honours the opt-out', async () => {
-  assert.deepEqual(await superviseEditorRelay({ identity: () => null }), { state: 'no_project_open' });
+  assert.deepEqual(await superviseEditorRelay({ env: {}, identity: () => null, island: async () => null }), { state: 'no_project_open' });
   stopEditorRelay();
   assert.deepEqual(await superviseEditorRelay({ identity: () => ({ uefn_project_id: 'abc' }) }), { state: 'stopped_by_operator' });
   const prev = process.env.UEFN_HOSTED_EDITOR_RELAY;

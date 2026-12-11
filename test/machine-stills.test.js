@@ -1,4 +1,5 @@
-import test from 'node:test';
+import test, { before, after } from 'node:test';
+import { createServer } from 'node:net';
 import assert from 'node:assert/strict';
 import { createStillUploader, captureEditorStill, STILL_MAX_BYTES, STILL_RETRY_MS } from '../src/machine-stills.js';
 import { presenceTick, startMachinePresence } from '../src/machine-presence.js';
@@ -9,6 +10,27 @@ const relay = { state: 'running', engine: 'uefn', machine_id, org_id: 'org_a', p
 const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4, 0xff, 0xd9]);
 const frame = { image: JPEG, captured_at: '2026-12-11T15:00:00.000Z', current: () => true };
 const matcher = () => true;
+
+const bridgeCalls = [];
+const bridge = createServer(socket => {
+  let pending = '';
+  socket.on('error', () => {});
+  socket.on('data', chunk => {
+    pending += chunk;
+    if (!pending.includes('\n')) return;
+    bridgeCalls.push(JSON.parse(pending.trim()));
+    socket.end(JSON.stringify({ ok: false, error: 'scoped_capture_required' }) + '\n');
+  });
+});
+before(async () => {
+  await new Promise((resolve, reject) => {
+    bridge.once('error', reject);
+    bridge.listen(0, '127.0.0.1', resolve);
+  });
+  process.env.CU_BRIDGE_HOST = '127.0.0.1';
+  process.env.CU_BRIDGE_PORT = String(bridge.address().port);
+});
+after(() => new Promise(resolve => bridge.close(resolve)));
 
 test('pictures go only to the canonical active Studio, at its full interval, with one event ID per capture', async () => {
   let t = 1_000_000_000;
@@ -133,5 +155,63 @@ test('a stalled picture does not block the next presence heartbeat', async () =>
     assert.equal(inFlight.current(), false);
   } finally {
     stop(); release.resolve(); clearTimeout(keepAlive);
+  }
+});
+
+test('presence reports only stable still and relay labels across repeated failures', async () => {
+  const { captureWindow } = await import('../src/window-capture.js');
+  const relayFailure = 'C:\\Users\\fixture\\Project.uefnproject Bearer uefn_sk_fixture\nextra';
+  const secrets = ['uefn_sk_fixture', 'fixture-PC', 'canonical-city', 'org_a', JPEG.toString('base64')];
+  const lines = [];
+  const done = Promise.withResolvers();
+  const keepAlive = setTimeout(() => done.reject(new Error('presence fixture stalled')), 3000);
+  let ticks = 0;
+  let shots = 0;
+  const uploadStill = createStillUploader({ env: {}, now: () => ticks * STILL_RETRY_MS / 5, capture: async () => {
+    shots++;
+    if (shots === 3) throw Object.assign(new Error(relayFailure), { code: 'private_project_handle' });
+    return captureEditorStill(captureWindow, { pid: 42, process_started: '123' });
+  } });
+  const stop = await startMachinePresence({
+    env: {}, tray: false, machineId: machine_id, intervalMs: 5,
+    lock: { take: () => true, release: () => {} }, signedIn: async () => true,
+    log: line => {
+      lines.push(line);
+      if (shots === 4 && line === 'stills=capture_failed reason=scoped_capture_required') done.resolve();
+    },
+    notifications: { stop() {} }, privacy: { allowed: () => true, stop() {} }, receipts: { pending: () => [] },
+    checkUefn: async () => true, takeLaunches: () => null,
+    superviseRelay: async () => {
+      if (ticks === 1) throw Object.assign(new Error(relayFailure), { cause: { code: 'ECONNREFUSED' } });
+      if (ticks === 2) return { state: 'failed', error: relayFailure };
+      if (ticks === 3) return { state: 'failed', error: 'different_live_editor_id' };
+      return relay;
+    },
+    hosted: { checkInMachine: async () => {
+      ticks++;
+      if (ticks <= 3) throw new Error(relayFailure);
+      return { checkin: { checked_in: 1, studios: [studio('org_a')] }, matchesRegistration: matcher,
+        identifyStillProject: () => {}, sendStill: () => assert.fail('no capture can upload') };
+    } }, uploadStill,
+  });
+  try {
+    await done.promise;
+    assert.equal(shots, 4);
+    assert.equal(bridgeCalls.length, 3);
+    assert.ok(bridgeCalls.every(req => req.cmd === 'window_screenshot' && req.target === 'uefn'));
+    assert.deepEqual(lines, [
+      'ok relay=error reason=ECONNREFUSED checkin_error',
+      'ok relay=failed reason=unknown checkin_error',
+      'ok relay=running studios=1',
+      'stills=capture_failed reason=scoped_capture_required',
+      'stills=capture_failed reason=unknown',
+      'stills=capture_failed reason=scoped_capture_required',
+    ]);
+    for (const secret of [...secrets, 'private_project_handle', 'different_live_editor_id', 'extra']) {
+      assert.ok(!lines.some(line => line.includes(secret)));
+    }
+  } finally {
+    stop();
+    clearTimeout(keepAlive);
   }
 });

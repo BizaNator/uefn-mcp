@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Biloxi Studios Inc. Licensed under the MIT License.
 
 import { randomUUID } from 'node:crypto';
+import { captureDiagnostic } from './presence-diagnostics.js';
 
 export const STILL_MAX_BYTES = 1024 * 1024;
 export const STILL_RETRY_MS = 5 * 60_000;
@@ -45,9 +46,9 @@ export function createStillUploader({ capture, now = () => Date.now(), env = pro
       let shot;
       try {
         shot = await capture(routing, matchesRegistration, identifyStillProject, () => current() && enabled());
-      } catch {
+      } catch (err) {
         failedAt = now();
-        return { state: 'capture_failed' };
+        return { state: 'capture_failed', reason: captureDiagnostic(err) };
       }
       if (!shot) {
         failedAt = now();

@@ -27,6 +27,7 @@ import { join } from 'node:path';
 import { execFile } from 'node:child_process';
 import { rememberSharedOperatorPC } from './operator-seat.js';
 import { createMachineCommandReceipts } from './machine-command-receipts.js';
+import { captureDiagnostic, relayDiagnostic } from './presence-diagnostics.js';
 
 export const PRESENCE_INTERVAL_MS = 60_000;
 
@@ -113,7 +114,7 @@ export async function presenceTick(deps = {}) {
     (deps.privacy?.allowed('remote_commands') ?? true) ? deps.takeLaunches(checkin, commandContext) : null;
   // One reconnect loop: this supervisor, once a minute, only while UEFN runs.
   const relay = running
-    ? await deps.superviseRelay().catch(error => ({ state: 'error', error: String(error?.message || error).slice(0, 200) }))
+    ? await deps.superviseRelay().catch(error => ({ state: 'error', error: relayDiagnostic(error) }))
     : { state: 'uefn_closed' };
   // Wait for a check-in that announced this same canonical project before
   // scheduling a picture. Capture/upload never owns the presence tick.
@@ -172,19 +173,23 @@ export async function startMachinePresence(deps = {}) {
   let busy = false;
   let generation = 0;
   let stopped = false;
-  let stillState = '';
+  let lastStill = '';
+  const logStill = ({ state, reason }) => {
+    // Busy, cadence, and retry waits are normal. Keep the last actionable
+    // outcome across those ticks so an unchanged failure stays one line.
+    if (stopped || !['disabled', 'not_routed', 'capture_failed', 'upload_failed', 'uploaded', 'error'].includes(state)) return;
+    const line = 'stills=' + state + (state === 'capture_failed' ? ' reason=' + captureDiagnostic(reason) : '');
+    if (line === lastStill) return;
+    lastStill = line;
+    log(line);
+  };
   const tick = async () => {
     if (busy) return { state: 'busy' }; // a slow minute never stacks a second pass
     busy = true;
     const tickGeneration = ++generation;
     const scheduleStill = input => {
       void uploadStill({ ...input, current: () => !stopped && generation === tickGeneration && privacy.allowed('stills') })
-        .then(({ state }) => {
-          if (!['busy', 'waiting_retry'].includes(state) && state !== stillState) {
-            stillState = state;
-            if (state === 'capture_failed' || state === 'upload_failed') log(`stills=${state}`);
-          }
-        }).catch(() => log('stills=error'));
+        .then(logStill, () => logStill({ state: 'error' }));
     };
     const result = await presenceTick({ ...deps, env, hosted, receipts, signedIn, version, lastRelay, scheduleStill, notifications, privacy, checkUefn: deps.checkUefn || (() => uefnRunning()), superviseRelay: deps.superviseRelay || superviseEditorRelay,
       takeLaunches: deps.takeLaunches || ((answer, context) => takeCommands(answer, {
@@ -193,9 +198,16 @@ export async function startMachinePresence(deps = {}) {
       })) })
       .catch(error => ({ state: 'error', error: String(error?.message || error) }))
       .finally(() => { busy = false; });
+    if (stopped) return result;
     if (result.relay) lastRelay = result.relay;
     tray?.status(result.state==='ok' && result.checkin?.error ? 'trouble' : result.state, result.checkin?.checked_in);
-    const line = `${result.state}${result.relay?.state ? ` relay=${result.relay.state}` : ''}${result.checkin?.error ? ` checkin_error=${result.checkin.error}` : result.checkin?.checked_in != null ? ` studios=${result.checkin.checked_in}` : ''}`;
+    const relayState = result.relay?.state;
+    const knownRelayState = ['uefn_closed', 'disabled', 'stopped_by_operator', 'starting', 'no_project_open',
+      'running', 'switching_project', 'failed', 'error', 'stopped'].includes(relayState) ? relayState : null;
+    const relayReason = result.relay?.error ? ' reason=' + relayDiagnostic(result.relay.error) : '';
+    const checkedIn = result.checkin?.checked_in;
+    const checkinStatus = result.checkin?.error ? ' checkin_error' : Number.isSafeInteger(checkedIn) && checkedIn >= 0 ? ' studios=' + checkedIn : '';
+    const line = result.state + (knownRelayState ? ' relay=' + knownRelayState + relayReason : '') + checkinStatus;
     if (line !== last) { log(line); last = line; }
     return result;
   };
