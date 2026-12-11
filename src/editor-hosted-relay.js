@@ -30,7 +30,12 @@ let active, starting = false;
 let stoppedByOperator = false;
 const owner = () => currentCaller()?.uid || 'local-stdio';
 const key = (set, tool) => `${set}\0${tool}`;
-const summary = r => r ? { state: r.state, project_id: r.scope.project_id, org_id: r.scope.org_id, machine_id: r.machine_id, engine: r.engine, catalog_sha256: r.catalog_sha256, tools: r.catalog.length, completed: r.completed, active_call: r.activeCall || null, ...(r.coordinated ? { editor_dispatch_coordinated: true } : {}), error: r.error, stop_requested: r.stop } : { state: 'stopped' };
+const summary = r => r ? {
+  state: r.state, project_id: r.scope.project_id, org_id: r.scope.org_id, machine_id: r.machine_id,
+  engine: r.engine, catalog_sha256: r.catalog_sha256, tools: r.catalog.length,
+  completed: r.completed, active_call: r.activeCall || null, error: r.error, stop_requested: r.stop,
+  ...(r.coordinated ? { editor_dispatch_coordinated: true } : {}),
+} : { state: 'stopped' };
 
 export function editorRelayStatus() { if (active && active.owner !== owner()) throw new Error('relay_caller_mismatch'); return summary(active); }
 export function stopEditorRelay() {
@@ -84,7 +89,10 @@ export async function startEditorRelay(args = {}, deps = {}) {
     const registered = await hosted.call('editor_relay_register', {
       ...scope, machine_id, session_nonce, catalog, ...(runtime ? { editor_runtime_id: runtime.id } : {}),
     });
-    const r = { requested: String(args.project_id), scope, hosted, client, identity, engine, catalog, machine_id, session_nonce, catalog_sha256: registered.catalog_sha256, owner: owner(), state: 'running', completed: 0, stop: false, allowed: new Set(catalog.map(t => key(t.toolset,t.tool))),
+    const r = {
+      requested: String(args.project_id), scope, hosted, client, identity, engine, catalog, machine_id, session_nonce,
+      catalog_sha256: registered.catalog_sha256, owner: owner(), state: 'running', completed: 0, stop: false,
+      allowed: new Set(catalog.map(t => key(t.toolset, t.tool))),
       runtime, coordinated: Boolean(runtime && registered.editor_dispatch_coordinated === true),
     };
     active = r;
