@@ -6,6 +6,8 @@ $ast=[System.Management.Automation.Language.Parser]::ParseFile($CandidatePath,[r
 if ($errors.Count) { throw ($errors | Out-String) }
 if (-not (Test-Path -LiteralPath $CandidatePath)) { throw 'Lifecycle helper missing' }
 . $CandidatePath
+# Compile the Windows declarations without calling the host APIs.
+Initialize-LifecycleInput
 function Check($Condition,$Message) { if (-not $Condition) { throw $Message } }
 # Real census logic against fake processes (dev machine run 2026-11-17: a process exiting mid-census).
 $script:RealInventory=${function:Get-LifecycleInventory}
