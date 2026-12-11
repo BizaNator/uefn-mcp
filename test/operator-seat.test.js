@@ -27,6 +27,9 @@ test('only official host check-in marks a PC managed; unknown response keeps kno
   assert.equal(await prepareOperatorInput(action, { path }), action);
   rememberSharedOperatorPC({ endpoint, machineId, checkin }, path);
   rememberSharedOperatorPC({ endpoint, machineId, checkin: { studios: [] } }, path);
+  await assert.rejects(prepareOperatorInput(action, { path, hosted: {
+    call: async () => { throw new Error('legacy_gateway_has_no_seat_tool'); },
+  } }), /operator_seat_not_held/);
   const hosted = { call: async (name, fields) => {
     assert.equal(name, 'studio_machine_seat');
     assert.deepEqual(fields, { org_id: 'studio', machine_id: machineId, pc_account: 'fixture-owner', op: 'issue',
@@ -43,6 +46,21 @@ test('only official host check-in marks a PC managed; unknown response keeps kno
   const unshare = { studios: [{ ...checkin.studios[0], operator_seat_managed: false }] };
   rememberSharedOperatorPC({ endpoint, machineId, checkin: unshare }, path);
   assert.equal(await prepareOperatorInput(action, { path }), action);
+});
+
+test('managed input checks loopback and the bridge wire cap before issuing a receipt', async t => {
+  const path = fixture(t);
+  const harmless = { cmd: 'key', name: 'x' };
+  const hosted = { call: async () => assert.fail('Rejected requests cannot issue a receipt') };
+  assert.equal(await prepareOperatorInput(harmless, { path, host: 'remote.invalid', hosted }), harmless);
+  rememberSharedOperatorPC({ endpoint, machineId: 'fixture',
+    checkin: { studios: [{ ok: true, org_id: 'studio', account_uid: 'fixture-owner', operator_seat_managed: true }] } }, path);
+  await assert.rejects(prepareOperatorInput(harmless, { path, host: 'remote.invalid', hosted }),
+    /operator_seat_requires_local_bridge/);
+  // The action fits on its own but escaping it again makes the bridge envelope too large.
+  const large = { cmd: 'type', text: '"'.repeat(20_000) };
+  assert.ok(Buffer.byteLength(JSON.stringify(large)) < 64 * 1024);
+  await assert.rejects(prepareOperatorInput(large, { path, hosted }), /operator_seat_action_too_large/);
 });
 
 test('local redemption uses the enrolled machine capability and pinned endpoint', async t => {

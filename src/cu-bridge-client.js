@@ -19,7 +19,7 @@ const PORT = Number(process.env.CU_BRIDGE_PORT) || 8766;
  * Resolves to the bridge's response object (e.g. { ok, ... }).
  */
 export async function callBridge(payload, { timeoutMs = 30_000, host = HOST, port = PORT, maxResponseBytes = 16 * 1024 * 1024 } = {}) {
-  const request = await prepareOperatorInput(payload);
+  const request = await prepareOperatorInput(payload, { host });
   return new Promise((resolve, reject) => {
     if (!Number.isSafeInteger(maxResponseBytes) || maxResponseBytes < 1 || maxResponseBytes > 16 * 1024 * 1024) { reject(new Error('invalid_response_limit')); return; }
     const sock = net.createConnection(port, host);
