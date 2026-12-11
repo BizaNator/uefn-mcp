@@ -787,14 +787,7 @@ if _WIN:
 # ---------------------------------------------------------------------------
 # Commands
 # ---------------------------------------------------------------------------
-def _refuse_legacy_xbox_shot(req):
-    identity = _SCOPED_SHOTS.get(req.get("shot"))
-    if identity and _capture_executable(identity, "xbox"):
-        raise ValueError("xbox_requires_scoped_input")
-
-
 def _point(req, xk="x", yk="y"):
-    _refuse_legacy_xbox_shot(req)
     return _SHOTS.to_screen(req.get("shot"), req[xk], req[yk])
 
 
@@ -1215,8 +1208,7 @@ def _do_window_screenshot(req):
     x, y = rect[0] + roi[0], rect[1] + roi[1]
     sid = "w" + uuid.uuid4().hex
     console_capture = target in CONSOLE_CAPTURE_TARGETS
-    if not console_capture:
-        _SHOTS.add(x, y, scale, sid=sid)
+    _SHOTS.add(x, y, scale, sid=sid)
     digest = hashlib.sha256(data).hexdigest()
     _SCOPED_SHOTS[sid] = identity
     _SCOPED_SHOT_INPUT[sid] = {"captured_monotonic": captured_monotonic,
@@ -1438,8 +1430,6 @@ def _dispatch_gamepad(req):
             or not _integer(req["ms"], 1, 2000)):
         raise ValueError("invalid_gamepad_request")
     _selector({key: identity.get(key) for key in ("hwnd", "pid", "process_started")})
-    if target == "xbox":
-        max_age = min(max_age or 3000, 3000)
     adapter = _gamepad_adapter()
     report = adapter.build_report(req["state"])
 
@@ -1496,8 +1486,6 @@ def _do_window_input_inner(req):
     identity, shot = _SCOPED_SHOTS[sid], _SCOPED_SHOT_INPUT[sid]
     target = shot.get("target")
     max_age = _input_max_age(req.get("max_age_ms"))
-    if target == "xbox":
-        max_age = min(max_age or 3000, 3000)
 
     def require_fresh():
         _require_input_fresh(shot["captured_monotonic"], max_age)
@@ -1693,7 +1681,6 @@ def _do_window_click(req):
 
 
 def _do_click(req):
-    _refuse_legacy_xbox_shot(req)
     identity = _SCOPED_SHOTS.get(req.get("shot"))
     if identity and identity["executable"] == UEFN_EDITOR_EXE and identity["owner_chain"]:
         raise ValueError("owned_window_requires_scoped_click")
@@ -1737,7 +1724,6 @@ def _do_drag(req):
 
 
 def _do_scroll(req):
-    _refuse_legacy_xbox_shot(req)
     delta = wheel_delta(req)
     pos = None
     if req.get("x") is not None and req.get("y") is not None:

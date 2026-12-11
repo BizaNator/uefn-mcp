@@ -700,8 +700,9 @@ Frontier models plan/review; typed observations and code drive each declared ste
 ### Console platforms
 
 `playtest` takes `platform`: `pc` (default), `xbox` or `ps`. Xbox console
-runs (BMON-1313) default to observation. Explicit control runs use typed
-controller choices. DragonCamp witnessed Xbox console control in field use. The shared contract that the runner, the 1312 bridge and the 1311 map
+runs (BMON-1313) are enabled by default, for observe and for control. Bulkshit
+Dragon's dragoncamp crew verified Xbox console control with input in real-world
+use. The shared contract that the runner, the 1312 bridge and the 1311 map
 use is `src/data/console-route-contract.json`. It covers route IDs, capture
 identity, the control input shape and the action-map binding.
 
@@ -721,7 +722,7 @@ reads this pinned table for the reported version. A bridge version without a
 table supports no console route, so v6 is refused. Generic `window_input` or
 gamepad health from the bridge never counts as console evidence.
 
-**Scoped Xbox input requires bridge v9 with this update.** Bridges v7 and v8 still refuse input on
+**Xbox control is on** from bridge v9. Bridges v7 and v8 still refuse input on
 Xbox shots, so a control run on those bridges returns
 `console_control_requires_bridge_v9`. PlayStation routes are reserved.
 
@@ -741,9 +742,7 @@ hosted run record is made.
    - `choices:{<choice>:<gamepad state>}`, covering every choice the scenario can send.
 
    Review blocks and route receipts are optional. Otherwise: `console_action_map_unverified: <reason>`.
-5. **Control.** A control run needs a bridge that supports control on the route (v9 for xbox) and a controller that can attach right now. An automated press requires
-   a fresh, positively identified Fortnite playtest screen. The bridge checks
-   the exact Xbox focus and, for scoped clicks, the current hit window.
+5. **Control.** A control run needs a bridge that supports control on the route (v9 for xbox) and a controller that can attach right now.
 
    Otherwise: `console_control_transport_unverified: <reason>`.
 

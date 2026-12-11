@@ -172,7 +172,6 @@ export async function captureWindow({ target = 'uefn', window, roi, shot, region
     } else consoleIdentity.package_family = w.package_family;
   }
   return { png, image, mimeType, out: { ok: true, capture_version: 1, target,
-    ...(consoleCapture && out.capture_only === true ? { capture_only: true } : {}),
     window: { hwnd:w.hwnd, pid:w.pid, process_started:w.process_started, executable:w.executable, rect:w.rect, owner_chain:w.owner_chain, ...consoleIdentity },
     title, title_unique: titleUnique,
     roi:out.roi, backend:out.backend, print_mode:out.print_mode, captured_at:out.captured_at, format,

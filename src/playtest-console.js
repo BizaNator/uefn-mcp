@@ -233,7 +233,6 @@ export function assertConsoleFrame(frame, consoleRun, pinnedWindow, pinnedApp) {
   const out = frame?.out, w = out?.window, route = CONSOLE_ROUTES[consoleRun.route];
   const bad = () => refusal('console_capture_identity_unverified');
   if (!out || out.capture_version !== IDENTITY.capture_version || out.target !== route.capture_target || out.backend !== IDENTITY.backend) throw bad();
-  if (out.capture_only === true && consoleRun.mode === 'control') throw refusal('console_capture_only');
   if (!w || IDENTITY.selector_fields.some(k => w[k] === undefined || w[k] === null)) throw refusal('console_window_lost');
   if (consoleRun.route !== 'xbox' || !isXboxCaptureIdentity(w)) throw bad();
   if (pinnedApp !== undefined && !isDeepStrictEqual(pinnedApp, w.hosted_app ?? null)) throw refusal('console_window_lost');

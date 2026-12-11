@@ -100,7 +100,7 @@ test('real MCP registration dispatches exact selector and refuses monitor captur
     assert.deepEqual(seen, [{ cmd: 'window_screenshot', target, max_edge: 1280 }]);
     const capture = JSON.parse(captured.content[0].text);
     assert.equal(capture.window.executable, executable);
-    assert.equal(capture.capture_only, true);
+    assert.equal(capture.capture_only, undefined);
     reply = () => ({ ...good(), target, window: { ...consoleIdentity, cloaked: true }, capture_only: true });
     const hidden = await client.callTool({ name: 'cu_screenshot', arguments: { target } });
     assert.equal(hidden.isError, true);
