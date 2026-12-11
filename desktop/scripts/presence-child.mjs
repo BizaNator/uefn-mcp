@@ -212,7 +212,8 @@ const ps = (run, script) => new Promise(done => run('powershell.exe', ['-NoProfi
 /**
  * The app replaces the PowerShell install's background client. Owner rule, 11 Dec 2026: it just
  * works. When the one-client lock is held by that older client (node ...\uefn-mcp\scripts\presence.mjs
- * of this user), stop that exact process so this client can take the lock, and point an existing
+ * of this user) and that client is not in the middle of a sync or command, stop that exact process
+ * so this client can take the lock, and point an existing
  * sign-in entry at the app so the older client does not come back. An absent entry (the owner
  * turned sign-in start off) stays absent. Any other holder is left alone.
  */
@@ -229,6 +230,14 @@ export async function takeOverInstalledClient({ env = process.env, run = execFil
   if (!Number.isSafeInteger(held) || held <= 0 || held === process.pid || !isAlive(held)) return 'none';
   const line = await ps(run, `(Get-CimInstance Win32_Process -Filter "ProcessId=${held}").CommandLine`);
   if (!line || !/node(\.exe)?["']?\s.*[\\/]uefn-mcp[\\/]scripts[\\/]presence\.mjs/i.test(line)) return 'other';
+  // Never in the middle of work: a sync or a machine command runs as a child process of the old
+  // client (p4, lore, PowerShell). Its tray icon and console hosts do not count. While anything else
+  // runs, leave it; the app starts this client again shortly and asks again.
+  const busy = await ps(run, `$all = Get-CimInstance Win32_Process; $ids = @(${held}); $work = @(); ` +
+    'do { $kids = @($all | Where-Object { $ids -contains $_.ParentProcessId -and $ids -notcontains $_.ProcessId }); $ids += $kids.ProcessId; ' +
+    '$work += $kids | Where-Object { $_.Name -ne "conhost.exe" -and $_.CommandLine -notlike "*tray.ps1*" } } while ($kids.Count); ' +
+    'if ($work.Count -or ($all | Where-Object { $_.Name -match "^(p4|lore)\\.exe$" })) { "busy" } else { "idle" }');
+  if (!busy || !/idle/.test(busy)) return 'busy';
   await new Promise(done => run('taskkill.exe', ['/PID', String(held), '/T', '/F'], { timeout: 15_000, windowsHide: true }, () => done()));
   for (let i = 0; i < 50 && isAlive(held); i++) await new Promise(done => setTimeout(done, 100));
   return isAlive(held) ? 'other' : 'taken';

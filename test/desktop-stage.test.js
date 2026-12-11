@@ -280,12 +280,13 @@ test('the app takes over from the PowerShell install: only that older client is 
   const env = { LOCALAPPDATA: mkdtempSync(join(tmpdir(), 'desk-take-')), UEFN_DESKTOP_APP_EXE: 'C:\\Apps\\UEFNMCP\\uefnmcp-desktop.exe' };
   mkdirSync(join(env.LOCALAPPDATA, 'uefn-mcp'));
   writeFileSync(join(env.LOCALAPPDATA, 'uefn-mcp', 'presence.lock'), '4242');
-  const make = commandLine => {
+  const make = (commandLine, work = 'idle') => {
     const calls = []; let alive = true;
     const run = (file, args, _options, done) => {
       calls.push([file, args.join(' ')]);
       if (file === 'taskkill.exe') alive = false;
-      done(null, /Win32_Process/.test(args.join(' ')) ? commandLine : '');
+      const text = args.join(' ');
+      done(null, /"busy"/.test(text) ? work : /Win32_Process/.test(text) ? commandLine : '');
     };
     return { calls, deps: { env, run, platform: 'win32', isAlive: () => alive } };
   };
@@ -293,6 +294,10 @@ test('the app takes over from the PowerShell install: only that older client is 
   assert.equal(await child.takeOverInstalledClient(older.deps), 'taken');
   assert.match(older.calls[0][1], /UEFN-MCP-Presence.*--hidden/);
   assert.deepEqual(older.calls.at(-1), ['taskkill.exe', '/PID 4242 /T /F']);
+
+  const syncing = make('"C:\\Program Files\\nodejs\\node.exe"  "C:\\Users\\A\\AppData\\Local\\uefn-mcp\\scripts\\presence.mjs"', 'busy');
+  assert.equal(await child.takeOverInstalledClient(syncing.deps), 'busy');
+  assert.equal(syncing.calls.some(call => call[0] === 'taskkill.exe'), false);
 
   const stranger = make('"C:\\Program Files\\nodejs\\node.exe" C:\\other\\server.js');
   assert.equal(await child.takeOverInstalledClient(stranger.deps), 'other');
