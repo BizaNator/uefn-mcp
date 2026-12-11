@@ -48,6 +48,10 @@ Windows first-run: `irm https://uefnmcp.com/install.ps1 | iex` then one stdio
   Studio's Timed pictures interval (`src/machine-stills.js`).
   The updated `:8766` bridge loads after project setup and an editor restart.
   Set `UEFN_MACHINE_STILLS=0` to opt this PC out.
+  Each check-in also carries PC health as numbers only (CPU, RAM and GPU
+  percent, free and total disk of the profile drive, GPU temperature from
+  nvidia-smi when the driver installed it) for the Machines squares
+  (`src/machine-health.js`). `UEFN_MACHINE_HEALTH=0` turns it off.
   The PC owner's privacy switches (owner, 11 Dec 2026: default on, with pause or
   disable, synced to the Portal): start at sign-in, remote open/close/sync, timed
   pictures, and a pause of up to 7 days. Preferences are stored by verified

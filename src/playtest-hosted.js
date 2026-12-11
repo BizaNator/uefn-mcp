@@ -182,7 +182,7 @@ export class PlaytestHostedClient {
   }
   /** Use the exact check-in credential to identify and report any delivered command. */
   #checkinCompatibility;
-  async checkInMachine(args, { replayPending = false, notifications, privacy, capabilityReport } = {}) {
+  async checkInMachine(args, { replayPending = false, notifications, privacy, capabilityReport, healthReport } = {}) {
     await this.connect();
     await this.#authorize();
     const credential = { token: this.#token, session: this.session, url: String(this.url) };
@@ -190,7 +190,7 @@ export class PlaytestHostedClient {
       jsonrpc: '2.0', id: this.id++, method: 'tools/call', params: { name, arguments: fields },
     }, { credential }).then(unwrapHostedResult);
     const endpoint = new URL(credential.url);
-    const checkinScope = (notifications || privacy || capabilityReport) && !this.#caller && endpoint.protocol === 'https:'
+    const checkinScope = (notifications || privacy || capabilityReport || healthReport) && !this.#caller && endpoint.protocol === 'https:'
       && !endpoint.username && !endpoint.password && !endpoint.search && !endpoint.hash && /^\/mcp\/?$/.test(endpoint.pathname)
       ? { endpoint: credential.url, credentialKey: createHash('sha256').update(credential.token).digest('hex'), machineId: args.machine_id }
       : null;
@@ -214,9 +214,16 @@ export class PlaytestHostedClient {
         inventory = privacy?.allowed('capabilities') === false ? [] : capabilityReport();
       }
     } catch { /* Keep presence independent of local inventory probes. */ }
+    // CPU, RAM, GPU, disk and temperature as numbers only (machine-health.js).
+    let health;
+    try {
+      if (checkinScope && healthReport && !compatibility?.health) health = await healthReport();
+    } catch { /* Keep presence independent of local health probes. */ }
+    if (health && !Object.keys(health).length) health = undefined;
     const fields = () => ({
       ...args, ...privacyFields, ...(acks === undefined ? {} : { notice_acks: acks }),
       ...(Array.isArray(inventory) ? { capabilities: inventory } : {}),
+      ...(health ? { health } : {}),
     });
     let checkin;
     try {
@@ -227,15 +234,18 @@ export class PlaytestHostedClient {
       const unsupportedNotices = acks !== undefined && /\bnotice_acks\b/.test(message);
       const unsupportedPrivacy = Boolean(privacyFields && /\bprivacy(?:_acks)?\b/.test(message));
       const unsupportedInventory = Array.isArray(inventory) && /\bcapabilities\b/.test(message);
-      if (!(unsupportedNotices || unsupportedPrivacy || unsupportedInventory) ||
+      const unsupportedHealth = Boolean(health) && /\bhealth\b/.test(message);
+      if (!(unsupportedNotices || unsupportedPrivacy || unsupportedInventory || unsupportedHealth) ||
           !/unrecognized|unknown|unexpected|not allowed|additional propert/i.test(message)) throw error;
       this.#checkinCompatibility = { endpoint: credential.url, retryAt: Date.now() + 5 * 60_000,
         notices: Boolean(compatibility?.notices || unsupportedNotices),
         privacy: Boolean(compatibility?.privacy || unsupportedPrivacy),
-        inventory: Boolean(compatibility?.inventory || unsupportedInventory) };
+        inventory: Boolean(compatibility?.inventory || unsupportedInventory),
+        health: Boolean(compatibility?.health || unsupportedHealth) };
       if (unsupportedNotices) acks = undefined;
       if (unsupportedPrivacy) privacyFields = undefined;
       if (unsupportedInventory) inventory = undefined;
+      if (unsupportedHealth) health = undefined;
       checkin = await request('studio_machine_checkin_all', fields());
     }
     if (acks !== undefined) {

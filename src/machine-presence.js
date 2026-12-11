@@ -119,7 +119,7 @@ export async function presenceTick(deps = {}) {
     if (deps.hosted.checkInMachine) {
       let replayPending = false;
       try { replayPending = Boolean(deps.receipts?.pending().length); } catch { /* Check-in itself needs no local receipt file. */ }
-      ({ checkin, ...commandContext } = await deps.hosted.checkInMachine(args, { replayPending, notifications: deps.notifications, privacy: deps.privacy, capabilityReport: deps.capabilities }));
+      ({ checkin, ...commandContext } = await deps.hosted.checkInMachine(args, { replayPending, notifications: deps.notifications, privacy: deps.privacy, capabilityReport: deps.capabilities, healthReport: deps.health || undefined }));
       rememberSharedOperatorPC({ endpoint: commandContext.ownerEndpoint, machineId: machine_id, checkin });
     } else {
       checkin = await deps.hosted.call('studio_machine_checkin_all', args);
@@ -196,6 +196,8 @@ export async function startMachinePresence(deps = {}) {
     dir: join(privacyRoot, 'machine-privacy'), env, diagnostic: log, tray,
   });
   const capabilities = deps.capabilities || createMachineCapabilityReport({ env });
+  const { createMachineHealthReport } = await import('./machine-health.js');
+  const health = deps.health === undefined ? createMachineHealthReport({ env }) : deps.health;
   let last = '';
   let lastRelay = null;
   let busy = false;
@@ -223,7 +225,7 @@ export async function startMachinePresence(deps = {}) {
       void Promise.resolve().then(() => uploadStill({ ...input, current: () => !stopped && generation === tickGeneration && privacy.allowed('stills') }))
         .then(logStill, () => logStill({ state: 'error' })).finally(() => { stillWork--; });
     };
-    const result = await presenceTick({ ...deps, env, hosted, receipts, signedIn, version, lastRelay, scheduleStill, notifications, privacy, capabilities, checkUefn: deps.checkUefn || (() => uefnRunning()), superviseRelay: deps.superviseRelay || superviseEditorRelay,
+    const result = await presenceTick({ ...deps, env, hosted, receipts, signedIn, version, lastRelay, scheduleStill, notifications, privacy, capabilities, health, checkUefn: deps.checkUefn || (() => uefnRunning()), superviseRelay: deps.superviseRelay || superviseEditorRelay,
       takeLaunches: (answer, context) => {
         const dispatch = deps.takeLaunches || ((data, binding) => takeCommands(data, {
           ...binding, hosted, receipts, uefnRunning: () => uefnRunning(),
