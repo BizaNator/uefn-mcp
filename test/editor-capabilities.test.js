@@ -68,3 +68,52 @@ test('discovery never invents toolsets from workflow names and rejects remote ta
   assert.equal(result.workflows.find(w => w.id === 'cinematics').state, 'not_discovered');
   await assert.rejects(discoverEditorCapabilities({ url: 'https://example.com/mcp' }, deps), /loopback/);
 });
+
+test('discovery lists toolsets undescribed when the description tool wants arguments it does not send', async () => {
+  const { describeToolFits, discoverEditorCapabilities } = await import('../src/editor-capabilities.js');
+  assert.equal(describeToolFits({ name: 'describe_toolset', inputSchema: { type: 'object', properties: { toolset_name: {} }, required: ['toolset_name'] } }), true);
+  assert.equal(describeToolFits({ name: 'describe_toolset', inputSchema: { type: 'object', properties: { toolset_name: {}, depth: {} }, required: ['toolset_name', 'depth'] } }), false);
+  assert.equal(describeToolFits({ name: 'describe_toolset' }), false);
+  assert.equal(describeToolFits({ name: 'describe_toolsets', inputSchema: { type: 'object' } }), true);
+  assert.equal(describeToolFits({ name: 'describe_toolsets', inputSchema: { type: 'object', properties: { toolset_names: {}, include_schemas: {} }, required: ['toolset_names'] } }), true);
+  assert.equal(describeToolFits({ name: 'describe_toolsets', inputSchema: { type: 'object', properties: { names: {} }, required: ['names'] } }), false);
+  assert.equal(describeToolFits({ name: 'describe_toolsets', inputSchema: { type: 'object', properties: { toolset_names: {}, session: {} }, required: ['toolset_names', 'session'] } }), false);
+  let described = 0;
+  const clientFactory = () => ({
+    url: 'http://127.0.0.1:8010/mcp', sessionId: 's1',
+    async connect() { this.serverInfo = { name: 'epic', version: '44.00' }; this.instance = { processId: 9 }; },
+    async request(method, args) {
+      if (method === 'tools/list') return { tools: [
+        { name: 'list_toolsets', inputSchema: { type: 'object', properties: {} } },
+        { name: 'describe_toolsets', inputSchema: { type: 'object', properties: { toolset_names: {}, session: {} }, required: ['toolset_names', 'session'] } },
+      ] };
+      if (args.name === 'list_toolsets') return textResult([{ name: 'InstalledPCG', description: 'PCG graph tools' }]);
+      described++;
+      throw new Error('session is required');
+    },
+  });
+  const result = await discoverEditorCapabilities({ query: 'pcg' }, { clientFactory, cache: new Map() });
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.catalog.toolsets.map(set => [set.name, set.described]), [['InstalledPCG', false]]);
+  assert.equal(described, 0);
+});
+
+test('unreal-mcp 6 discovery: text toolset list and describe_toolsets', async () => {
+  const { describeEditorToolset, editorDescribeTool, editorDiscoveryPayload, parseToolsetListText } = await import('../src/editor-capabilities.js');
+  const listed = parseToolsetListText('- EditorToolset.LevelToolset: Level tools,\nincluding actors.\n- Graph: a bullet inside the description\n- ValkyrieFortniteToolset.SessionToolset: Sessions');
+  assert.deepEqual(listed.toolsets.map(s => s.name), ['EditorToolset.LevelToolset', 'ValkyrieFortniteToolset.SessionToolset']);
+  assert.match(listed.toolsets[0].description, /including actors[\s\S]*- Graph: a bullet/);
+  assert.deepEqual(editorDiscoveryPayload({ content: [{ type: 'text', text: '- A.B: one' }] }), { toolsets: [{ name: 'A.B', description: 'one' }] });
+  assert.equal(editorDescribeTool([{ name: 'call_tool' }, { name: 'describe_toolsets' }]), 'describe_toolsets');
+  assert.equal(editorDescribeTool([{ name: 'describe_toolset' }]), 'describe_toolset');
+  assert.equal(editorDescribeTool([{ name: 'call_tool' }]), null);
+  const calls = [];
+  const request = async (method, params) => {
+    calls.push(params);
+    return { content: [{ type: 'text', text: JSON.stringify({ toolsets: { 'S.T': { name: 'S.T', tools: [{ name: 'S.T.Run', inputSchema: { type: 'object' } }] } } }) }] };
+  };
+  const tools = await describeEditorToolset(request, 'describe_toolsets', 'S.T');
+  assert.deepEqual(tools.map(t => t.name), ['S.T.Run']);
+  assert.deepEqual(calls[0], { name: 'describe_toolsets', arguments: { toolset_names: ['S.T'], include_schemas: true } });
+  await assert.rejects(() => describeEditorToolset(request, null, 'S.T'), /no toolset description tool/);
+});

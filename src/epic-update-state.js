@@ -24,6 +24,19 @@ export function powershellExe(env = process.env, platform = process.platform) {
   return platform === 'win32' ? 'powershell.exe' : 'pwsh';
 }
 
+/**
+ * Environment for a Windows PowerShell child. A client started from a PowerShell 7
+ * window inherits PowerShell 7's PSModulePath; Windows PowerShell then cannot load
+ * Microsoft.PowerShell.Security, Get-AuthenticodeSignature returns nothing, and a
+ * correctly signed installer reads as unsigned. Without the variable, Windows
+ * PowerShell builds its own default module path.
+ */
+export function windowsPowerShellEnv(base = process.env, extra = {}) {
+  const env = { ...base, ...extra };
+  for (const key of Object.keys(env)) if (key.toLowerCase() === 'psmodulepath') delete env[key];
+  return env;
+}
+
 export function decodePowerShellOutput(buf) {
   if (buf == null) return '';
   const b = Buffer.isBuffer(buf) ? buf : Buffer.from(String(buf));

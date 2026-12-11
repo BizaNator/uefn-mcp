@@ -32,7 +32,7 @@ function fixture({ ledger, logLines = [] } = {}) {
   mkdirSync(logs);
   writeFileSync(join(logs, 'UnrealEditorFortnite.log'), logLines.join('\n') + '\n');
   if (ledger) writeFileSync(join(island, '.uefn-mcp', 'moderation-ledger.json'), JSON.stringify(ledger));
-  const env = { UEFN_LOG_DIR: logs, UEFN_MODERATION_LOG_STATE: join(root, 'state.json'), UEFN_MODERATION_P4: '0' };
+  const env = { UEFN_LOG_DIR: logs, UEFN_MODERATION_LOG_STATE: join(root, 'state.json'), UEFN_MODERATION_P4: '0', UEFN_STUDIO_ALERTS: '0', UEFN_MODERATION_TOAST: '0' };
   return { root, island, logs, env };
 }
 

@@ -48,10 +48,8 @@ The installer can't do these — they require interactive sign-in, hardware, and
 3. **Auto-login recommended** (`AutoAdminLogon=1`) so the box boots straight into the
    interactive desktop session — the CU bridge must run in that session (session 1) to see and
    drive the screen. On a dedicated build host this is already set.
-4. **Node 18+**, **GitHub access to this private repo**, and a real Python (miniconda or
-   python.org) installed. The one-liner script is public on uefnmcp.com; the checkout is
-   `BizaNator/uefn-mcp` (private). Prefer GitHub CLI (`winget install GitHub.cli` then
-   `gh auth login`). Git for Windows is enough only if credentials already work.
+4. **Node 18+**, **Git for Windows**, and Python (miniconda or python.org).
+   The `BizaNator/uefn-mcp` repository is public.
    `client\setup.ps1` locates Python from `%USERPROFILE%` and `PATH` and does **not**
    install Node/Python/Git/gh themselves. Override with `UEFN_CU_PYTHON` /
    `UEFN_CU_PYTHONW` if you need a specific interpreter.
@@ -64,18 +62,18 @@ The installer can't do these — they require interactive sign-in, hardware, and
 ### 1. Workstation bootstrap (no clone-by-hand)
 
 Default checkout: **`%LOCALAPPDATA%\uefn-mcp`**. The site serves this repo's
-[`install.ps1`](../install.ps1) **publicly**. The git checkout is still the **private**
-`BizaNator/uefn-mcp` repo — the box needs `gh auth login` (or working Git credentials):
+[`install.ps1`](../install.ps1) publicly. Git can clone the public repository directly.
 
 ```powershell
 irm https://uefnmcp.com/install.ps1 | iex
 ```
 
-Fetch order: `gh repo clone` for a first checkout; updates prefer
+The installer uses `gh repo clone` for a first checkout if already authenticated.
+Otherwise it uses Git. Updates prefer
 `git fetch origin` + `git merge --ff-only origin/main` (`npm run update` /
 `install.ps1 -UpdateOnly`). Do **not** run `gh repo sync .` (destination must
-be `owner/repo`; this repo is not a fork). If neither git nor `gh` can fetch, the
-script exits with `gh auth login` steps and does **not** leave a partial install dir.
+be `owner/repo`; this repo is not a fork). If cloning fails, the installer
+reports the repository access error and cleans up the partial checkout.
 
 Hosted workers auto-deploy from VerseIsland (Workers Builds). This client does
 not auto-deploy. Stdio boot ff-pulls when safe (default ON). Opt out with
@@ -136,11 +134,11 @@ The installer is **idempotent** (safe to re-run). It:
 1. Resolves + validates the project, the `.uefnproject`, the pipeline root, and the editor exe.
 2. Finds a standalone Python (+ `pythonw`). The Computer-Use bridge needs **no packages** (any
    Python 3 runs it); `pillow` is installed only because `capture_device_icons` uses it.
-3. Deploys **all three** runtime scripts — `uefn_pyrelay.py`, `uefn_cu_bridge.py` and
-   `init_unreal.py` — into `<ProjectPath>\Content\Python\`. The project becomes
+3. Deploys `uefn_pyrelay.py`, `uefn_cu_bridge.py`, `uefn_virtual_gamepad.py` and
+   `init_unreal.py` into `<ProjectPath>\Content\Python\`. The project becomes
    self-contained: it carries everything needed to arm itself, and the scripts are visible
    to agent tooling. See [Script resolution](#script-resolution-and-the-a-trap).
-4. With `-SharedScripts`, *additionally* mirrors the relay + bridge into the pipeline root
+4. With `-SharedScripts`, *additionally* mirrors the relay, bridge and gamepad adapter into the pipeline root
    for a fleet-shared copy. Purely additive — the in-project copies still win.
 5. Sets `pythonExperimental.bEnablePythonForProject = true` **and**
    `toolsets.bEnableToolsetsForProject = true` in the `.uefnproject` (JSON edit,

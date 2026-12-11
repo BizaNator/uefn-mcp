@@ -24,11 +24,11 @@ Or put AssetExtractor (AssetExtractor.exe on Windows) on PATH, or next to this l
 (client/extract_assets.sh, client/extract_assets.cmd).
 
 This client does not ship the binary. Build it from the AssetExtractor project.
-In the hosted repository that project is hydra/ (the AssetExtractor there).
+In the hosted repository that project is in the hosted project folder (the AssetExtractor there).
 There is no download URL and no machine path to copy.
 
 The build must accept this argv and print one JSON object on stdout:
-  --class device|character|item|prop
+  --class device|character|item|prop|sidekick
   --paks <FortniteGame/Content/Paks>
   --out <directory>
   --limit <1-500>          optional

@@ -69,17 +69,15 @@ turn it on. Use uefn-mcp for Python, compile,
 place/select, playtest and computer use. Playbook: `get_skill('epic-valkyrie-mcp')`.
 
 ## 1. Install the server (ONE stdio server — includes cloud grounding)
-- Ensure Node 18+ is installed (`node --version`). This repo is **private**; the
-  one-liner script is public on `https://uefnmcp.com/install.ps1`, but the checkout
-  still needs GitHub access. Prefer GitHub CLI: `gh auth login` then re-run. Git
-  credentials are a fallback only when they already work.
+- Ensure Node 18+ (`node --version`) and Git for Windows are installed. Git can
+  clone the public repository directly.
 - **Primary path (Windows testers — no clone-by-hand).** Have the user run:
 
   ```powershell
   irm https://uefnmcp.com/install.ps1 | iex
   ```
 
-  Default checkout: `%LOCALAPPDATA%\uefn-mcp`. The script prefers `gh repo clone`
+  Default checkout: `%LOCALAPPDATA%\uefn-mcp`. The script fetches
   `BizaNator/uefn-mcp`, runs `npm install`, writes the self-contained
   **paste-to-agent** brief to `%LOCALAPPDATA%\uefn-mcp\CONNECT.md` (and
   `<island>\UEFN-MCP-CONNECT.md` when `-ProjectPath` is set), and prints **one
@@ -266,7 +264,7 @@ relay — one UEFN launch arms BOTH `:8765` (relay) and `:8766` (CU bridge). Zer
   standard-library only, so there is nothing to `pip install`. UEFN's embedded Python can't
   host a desktop process. `init_unreal.py` auto-discovers `pythonw.exe` (override with
   `UEFN_CU_PYTHONW`); on the build host it's `C:\Users\<you>\miniconda3\pythonw.exe`.
-- Copy `uefn_cu_bridge.py` (repo `client/`) next to `uefn_pyrelay.py` (override path with
+- Copy `uefn_cu_bridge.py` and `uefn_virtual_gamepad.py` (repo `client/`) next to `uefn_pyrelay.py` (override the bridge path with
   `UEFN_CU_BRIDGE`). `init_unreal.py` spawns it **detached** (`DETACHED_PROCESS`), idempotent
   (asks whatever holds `:8766` for its version: an up-to-date bridge is kept, an older one is
   replaced), and defensive (never breaks editor startup).
@@ -324,6 +322,21 @@ and recent human input (`humanIdleSec`, default 60) blocks close/relaunch. From
 SSH, `launch_editor` uses a one-shot interactive scheduled task automatically.
 For Fortnite, the launcher, P4V, Lore, URC, VS Code, Cursor and OBS use
 `dev_app` (start / stop / restart / status).
+
+**First launch on a new seat: Epic sign-in.** `launch_editor` starts the editor
+exe directly. On a seat whose editor has never been started by the Epic launcher
+there is no cached Epic token, so the editor falls back to the device-code flow
+(log: `DeviceCodePollTask ... epicgames.com/activate?userCode=...`) and waits for a
+person. `launch_editor` then reports an unknown outcome and `doctor` reports
+`epic-login` FAIL. To make the seat unattended, close that editor and start UEFN
+once through the signed-in Epic launcher, which passes an exchange code:
+`com.epicgames.launcher://apps/fn%3A1e8bda5cfbb641b9a9aea8bd62285f73%3AFortnite_Studio?action=launch&silent=true`
+(from SSH, run it through an interactive scheduled task, as `dev_app` does). The log
+shows `LoginWithType FLoginWithExchangeCode`. Later direct launches, including
+`launch_editor`, log `FLoginWithPersistentRefreshToken` and need no person. The
+launcher must already be signed in; that sign-in stays a person's step. Verified on
+two Hyper-V seats (UEFN 44.00, December 2026). If the launcher opens the UEFN
+library page instead of starting it, press Launch there once.
 
 `launch_editor` defaults `projectPath` to `UEFN_PROJECT_PATH`. An already-open,
 healthy selected project can be reported without a lifecycle effect.

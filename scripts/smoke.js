@@ -114,6 +114,7 @@ const EXPECTED_TOOLS = [
   'list_assets',
   'search_assets',
   'scan_duplicate_folder_names',
+  'scan_material_function_instances',
   'place_prop',
   'get_actor_properties',
   'set_actor_property',
@@ -175,15 +176,22 @@ const EXPECTED_TOOLS = [
   'build_performance_audit',
   'convert_mesh_to_vcol',
   'optimize_audio',
+  'analyze_audio',
   'measure_audio_loudness',
   'audio_to_midi',
   'p4',
   'client_status',
   'discover_editor_capabilities', 'refresh_editor_tools', 'project_preflight', 'triage_project',
   'author_verse', 'build_scene_graph', 'start_editor_relay', 'editor_relay_status', 'stop_editor_relay',
+  'start_blender_relay', 'blender_relay_status', 'stop_blender_relay',
+  'start_unreal_headless_relay', 'unreal_headless_relay_status', 'stop_unreal_headless_relay', 'check_package_headers',
   'placement_probe', 'review_placement',
   'playtest', 'review_scene', 'run_playtest', 'playtest_status', 'stop_playtest',
   'list_playtest_sources', 'capture_playtest_frame', 'list_playtest_scenarios', 'upload_playtest_evidence',
+  'check_clip',
+  'list_audio_devices',
+  'play_clip_to_virtual_mic',
+  'check_virtual_mic_loopback',
   'complete_onboarding',
   'list_toolsets',
   'get_toolset',
@@ -194,9 +202,10 @@ try {
   const { createUeFnMcpServer } = await import(pathToFileURL(join(ROOT, 'src/server.js')).href);
   const { Client } = await import('@modelcontextprotocol/sdk/client/index.js');
   const { InMemoryTransport } = await import('@modelcontextprotocol/sdk/inMemory.js');
-  // Full surface: VISL-450 default is a small core + named toolsets.
+  // Full stdio surface: VISL-450 default is a small core + named toolsets.
   // Smoke still proves every tool registers when the dump is restored.
-  const server = createUeFnMcpServer({ toolsets: 'all' });
+  // localClipInspection matches index.js so the stdio-only check_clip registers.
+  const server = createUeFnMcpServer({ toolsets: 'all', localClipInspection: true });
 
   // Connect via InMemoryTransport and list tools
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();

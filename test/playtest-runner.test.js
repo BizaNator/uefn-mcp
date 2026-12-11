@@ -1,11 +1,13 @@
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, rm, writeFile, appendFile, readFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, rm, writeFile, appendFile, readFile, truncate } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID, createHash } from 'node:crypto';
-import { runPlaytest, playtestStatus, stopPlaytest } from '../src/playtest-runner.js';
+import { reviewScene, runPlaytest, playtestStatus, stopPlaytest } from '../src/playtest-runner.js';
 import { runWithCaller } from '../src/request-context.js';
+import { encodeJpeg } from '../src/capture-image.js';
+import { withProjectScope } from './fixtures/hosted-scope.js';
 
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAARgAAAEYAQAAAACv9dQhAAAATklEQVR42u3ZoQ3AMAADwU8X6f47RkpJigqKI52pD5l6rH5zxTAMwzAMwzBMVWtnfpr7rWzIMAzDMAzDMAzDMMzpZvgQGYZhGIZhGKaqB4heFTaRz7VhAAAAAElFTkSuQmCC', 'base64');
 let directory, previousDirectory;
@@ -15,6 +17,84 @@ const limits = { max_steps: 2, max_seconds: 2, settle_ms: 0 };
 function frame(captured_at = new Date().toISOString()) {
   return { image: png, mimeType: 'image/png', out: { ok: true, source: 'fortnite', captured_at, width: 280, height: 280, sha256: createHash('sha256').update(png).digest('hex'), shot: 'fixture-shot', window: { hwnd: '42', pid: 99, process_started: 'fixture-start' } } };
 }
+test('review_scene sends a local image as the concept reference without its path', async () => {
+  const jpeg = encodeJpeg(Buffer.alloc(280 * 280 * 3, 64), 280, 280);
+  for (const [ext, format, bytes] of [['png', 'png', png], ['jpg', 'jpeg', jpeg]]) {
+    const reference = join(directory, `private-concept.${ext}`);
+    await writeFile(reference, bytes);
+    let captures = 0;
+    const concept_match = { advisory_only: true, dimensions: [], differences: [], next_action: { message: 'Example.' } };
+    const result = await reviewScene({ project_id: 'project', reference_path: reference, kind: 'hud', request_id: `compare-${ext}` }, {
+      capture: async ({ source }) => { captures++; assert.equal(source, 'uefn'); return frame(); },
+      hosted: { call: async (name, args) => {
+        assert.equal(name, 'visual_review');
+        assert.equal(args.request_id, `compare-${ext}`);
+        assert.deepEqual(args.checks, ['concept_match']);
+        assert.equal(args.kind, 'hud');
+        assert.deepEqual(args.images.map(({ id, role, format }) => ({ id, role, format })), [
+          { id: 'frame', role: 'current', format: 'png' }, { id: 'reference', role: 'reference', format },
+        ]);
+        assert.deepEqual(Buffer.from(args.images[1].data_base64, 'base64'), bytes);
+        assert.ok(!JSON.stringify(args).includes('private-concept'));
+        return { status: 'reviewed', concept_match };
+      } },
+    });
+    assert.equal(captures, 1);
+    assert.deepEqual(result.concept_match, concept_match);
+    assert.ok(!JSON.stringify(result).includes('private-concept'));
+  }
+});
+
+test('review_scene refuses malformed, oversized, ambiguous, and remote local references before inference', async () => {
+  const valid = join(directory, 'valid.png');
+  const malformed = join(directory, 'bad.png');
+  const mismatched = join(directory, 'png-masquerading-as-jpeg.jpg');
+  const oversized = join(directory, 'oversized.png');
+  await Promise.all([writeFile(valid, png), writeFile(malformed, png.subarray(0, 30)), writeFile(mismatched, png), writeFile(oversized, png)]);
+  await truncate(oversized, 8 * 1024 * 1024 + 1);
+  let captures = 0, calls = 0;
+  const deps = { capture: async () => { captures++; return frame(); }, hosted: { call: async () => { calls++; return {}; } } };
+  const input = { project_id: 'project' };
+  await assert.rejects(reviewScene({ ...input, reference_path: malformed }, deps), /reference_image_invalid/);
+  await assert.rejects(reviewScene({ ...input, reference_path: mismatched }, deps), /reference_image_invalid/);
+  await assert.rejects(reviewScene({ ...input, reference_path: oversized }, deps), /reference_image_too_large/);
+  await assert.rejects(reviewScene({ ...input, reference_path: 'https://example.com/concept.png' }, deps), /reference_path_invalid/);
+  await assert.rejects(reviewScene({ ...input, reference_path: join(directory, 'missing.png') }, deps), error => {
+    assert.equal(error.message, 'reference_file_unavailable');
+    return true;
+  });
+  await assert.rejects(reviewScene({ ...input, reference_path: valid, reference_source: 'ref' }, deps), /reference_path_or_reference_source/);
+  await assert.rejects(runWithCaller({ uid: 'remote' }, () => reviewScene({ ...input, reference_path: valid }, deps)), /reference_path_requires_local_stdio/);
+  await assert.rejects(reviewScene({ ...input, reference_path: valid }, { ...deps, editorBinding: {} }), /reference_path_requires_local_stdio/);
+  assert.deepEqual([captures, calls], [0, 0]);
+});
+
+test('review_scene keeps configured reference capture and its legacy default check', async () => {
+  const sources = [];
+  const deps = {
+    capture: async ({ source }) => { sources.push(source); return frame(); },
+    hosted: { call: async (_name, args) => {
+      assert.deepEqual(args.checks, ['layout']);
+      assert.deepEqual(args.images.map(i => i.role), ['current', 'reference']);
+      assert.equal(args.kind, undefined);
+      return {};
+    } },
+  };
+  await reviewScene({ project_id: 'project', reference_source: 'configured-reference' }, deps);
+  assert.deepEqual(sources, ['uefn', 'configured-reference']);
+});
+
+test('review_scene bounds the combined input bytes before hosted review', async () => {
+  const reference = join(directory, 'small.png');
+  await writeFile(reference, png);
+  let calls = 0;
+  await assert.rejects(reviewScene({ project_id: 'project', reference_path: reference }, {
+    capture: async () => ({ ...frame(), image: Buffer.alloc(8 * 1024 * 1024) }),
+    hosted: { call: async () => { calls++; } },
+  }), /reference_images_exceed_review_limit/);
+  assert.equal(calls, 0);
+});
+
 function harness({ present = true, beforeCapture, capturedAt, judge, id = `fixture-${randomUUID()}`, beforeStop, beforeUpload, replayed = false } = {}) {
   const calls = [], inputs = [], uploads = [], ordering = [];
   let revision = 0;
@@ -37,9 +117,9 @@ function harness({ present = true, beforeCapture, capturedAt, judge, id = `fixtu
       }
       return { status: 'ok' };
     },
-    upload: async (_scope, upload) => { ordering.push('upload'); await beforeUpload?.(upload); uploads.push(upload); return { revision: ++revision, evidence: { id: `evidence-${uploads.length}`, bytes: upload.bytes.length, kind: upload.kind } }; },
+    upload: async (scope, upload) => { ordering.push('upload'); await beforeUpload?.(upload, scope); uploads.push(upload); return { revision: ++revision, evidence: { id: `evidence-${uploads.length}`, bytes: upload.bytes.length, kind: upload.kind } }; },
   };
-  const deps = { hosted, evidence: { resolve: () => null }, capture: async () => { await beforeCapture?.(); return frame(capturedAt); }, bridge: async request => {
+  const deps = { hosted: withProjectScope(hosted), evidence: { resolve: () => null }, capture: async () => { await beforeCapture?.(); return frame(capturedAt); }, bridge: async request => {
     if (request.cmd === 'ping') return { capabilities: { window_input: true } };
     ordering.push('input'); inputs.push(request); return { ok: true, window: request.window };
   } };
@@ -56,12 +136,67 @@ async function completed(run_id) {
 
 test('observation run records evidence and OBSERVED without touching input', async () => {
   const h = harness();
-  await runPlaytest({ project_id: 'fixture-project', mode: 'observe', limits: { ...limits, max_steps: 1 }, report: false }, h.deps);
+  await runPlaytest({ project_id: 'fixture-project', mode: 'observe', code: '0000-0000-0000', limits: { ...limits, max_steps: 1 }, report: false }, h.deps);
   const result = await completed(h.id);
   assert.equal(result.outcome, 'OBSERVED');
   assert.equal(h.inputs.length, 0);
   assert.equal(h.calls.filter(c => c.name === 'visual_review').length, 1);
+  const { metadata } = h.calls.find(call => call.name === 'playtest_run_create').args;
+  assert.equal(metadata.island_code, '0000-0000-0000');
+  assert.equal(metadata.private_version_receipt, undefined);
   assert.ok(h.uploads.length >= 1);
+});
+
+const privateVersionReceipt = {
+  project_id: 'fixture-project',
+  epic_project_id: '12345678123456781234567812345678',
+  private_version: 17,
+  build_manifest_sha256: 'a'.repeat(64),
+  masked_receipt_sha256: 'b'.repeat(64),
+};
+
+test('playtest stores the operator version receipt with the same scoped observation evidence', async () => {
+  const files = [];
+  const h = harness({ beforeUpload: (upload, scope) => files.push({ upload, scope }) });
+  const maskedReceiptPath = join(directory, 'masked-private-version.jpg');
+  const maskedReceipt = encodeJpeg(Buffer.alloc(280 * 280 * 3, 64), 280, 280);
+  await writeFile(maskedReceiptPath, maskedReceipt);
+  const versionReceipt = { ...privateVersionReceipt, masked_receipt_sha256: createHash('sha256').update(maskedReceipt).digest('hex') };
+  const args = {
+    org_id: 'fixture-org', project_id: 'fixture-project', client_id: 'fixture-client',
+    private_version_receipt: versionReceipt,
+    metadata: { private_version_receipt: { forged: true } },
+    attachments: [{ path: maskedReceiptPath, kind: 'screenshot' }],
+    limits: { ...limits, max_steps: 1 }, report: false,
+  };
+  await runPlaytest(args, h.deps);
+  assert.equal((await completed(h.id)).outcome, 'OBSERVED');
+  const create = h.calls.find(call => call.name === 'playtest_run_create').args;
+  assert.deepEqual(create.metadata.private_version_receipt, { schema_version: 1, source: 'operator', ...versionReceipt });
+  assert.equal(create.metadata.island_code, undefined);
+  assert.ok(files.some(({ upload }) => upload.bytes.equals(maskedReceipt) && upload.kind === 'screenshot'));
+  assert.ok(files.some(({ upload }) => upload.bytes.equals(png) && upload.kind === 'screenshot'));
+  for (const { scope } of files) {
+    assert.equal(scope.org_id, args.org_id);
+    assert.equal(scope.project_id, args.project_id);
+    assert.equal(scope.client_id, args.client_id);
+    assert.equal(scope.run_id, h.id);
+  }
+});
+
+test('playtest rejects mismatched, malformed, and code-bearing receipts before capture or hosted calls', async () => {
+  const h = harness({ beforeCapture: () => assert.fail('capture must not start') });
+  const args = { project_id: 'fixture-project', private_version_receipt: privateVersionReceipt };
+  for (const [change, reason] of [
+    [{ private_version_receipt: { ...privateVersionReceipt, project_id: 'wrong-project' } }, /private_version_receipt_project_mismatch/],
+    [{ private_version_receipt: { ...privateVersionReceipt, build_manifest_sha256: 'bad' } }, /invalid_private_version_receipt/],
+    [{ private_version_receipt: { ...privateVersionReceipt, code: '0000-0000-0000' } }, /invalid_private_version_receipt/],
+    [{ scenario: 'join_published', code: '0000-0000-0000' }, /private_version_receipt_requires_observe_without_code/],
+    [{ mode: 'control' }, /private_version_receipt_requires_observe_without_code/],
+  ]) {
+    await assert.rejects(runPlaytest({ ...args, ...change }, h.deps), reason);
+  }
+  assert.equal(h.calls.length, 0);
 });
 
 test('interaction crosses the hosted Box contract then emits one scoped input', async () => {
@@ -81,6 +216,164 @@ test('missing target cannot trigger a click despite a returned Box', async () =>
   const result = await completed(h.id);
   assert.equal(result.outcome, 'CONTROLLER_REVIEW');
   assert.equal(h.inputs.length, 0);
+});
+
+const actionScenario = action => ({ name: 'Bounded input', initial: 'act', states: {
+  act: { questions: action.type === 'mouse_hold'
+      ? { present: { type: 'noul' }, button: { type: 'box', instructions: 'Find the button in @image:frame.' } } : {},
+    rules: [{ action, next: 'done' }] },
+  done: { questions: {}, rules: [{ outcome: 'OBSERVED' }] },
+} });
+
+function slowJudgment(t, onRecapture = () => {}, { captureMs = 0, judgeMs = 4000 } = {}) {
+  let now = Date.now();
+  t.mock.method(Date, 'now', () => now);
+  const h = harness({ judge: async () => {
+    now += judgeMs;
+    return { status: 'reviewed', answers: {} };
+  } });
+  const captures = [];
+  h.deps.capture = async request => {
+    captures.push(request);
+    now += captureMs;
+    const result = frame(new Date(now).toISOString());
+    result.png = png;
+    result.out.roi = result.out.window.rect = [0, 0, 280, 280];
+    result.out.origin = [0, 0];
+    result.out.scale = 1;
+    if (captures.length === 2) {
+      result.out.shot = 'refreshed-shot';
+      await onRecapture(result, h.id, ms => { now += ms; });
+    }
+    return result;
+  };
+  return { ...h, captures };
+}
+
+const slowJudgmentArgs = { project_id: 'fixture-project', mode: 'control',
+  scenario: actionScenario({ type: 'key', key: 'w' }), limits: { ...limits, max_steps: 1, max_seconds: 10 }, report: false };
+
+test('slow judgment dispatches once from a fresh shot of the exact judged frame', async t => {
+  const h = slowJudgment(t);
+  await runPlaytest(slowJudgmentArgs, h.deps);
+  const result = await completed(h.id);
+  const window = { hwnd: '42', pid: 99, process_started: 'fixture-start' };
+  assert.deepEqual(h.captures, [{ source: 'fortnite', window: undefined }, { source: 'fortnite', window }]);
+  assert.equal(h.calls.filter(call => call.name === 'visual_review').length, 1);
+  assert.deepEqual(h.inputs, [{ cmd: 'window_input', shot: 'refreshed-shot', window, action: { type: 'key', key: 'w' }, max_age_ms: 3000 }]);
+  assert.equal(result.inputs, 1, result.reason);
+  const events = h.calls.flatMap(call => call.args.event?.events || []);
+  const observation = events.find(event => event.type === 'observation');
+  const dispatch = events.find(event => event.type === 'input');
+  assert.equal(dispatch.recapture.shot, 'refreshed-shot');
+  assert.equal(dispatch.recapture.image_sha256, observation.image_sha256);
+  assert.equal(Date.parse(dispatch.recapture.captured_at) - Date.parse(observation.captured_at), 4000);
+});
+
+for (const [change, mutate, reason] of [
+  ['judged image bytes', f => { f.image = Buffer.from('changed'); }, 'input_recapture_image_changed'],
+  ['native image bytes', f => { f.png = Buffer.from('changed'); }, 'input_recapture_image_changed'],
+  ['HWND', f => { f.out.window.hwnd = '43'; }, 'input_recapture_window_changed'],
+  ['PID', f => { f.out.window.pid++; }, 'input_recapture_window_changed'],
+  ['process start', f => { f.out.window.process_started += '-new'; }, 'input_recapture_window_changed'],
+  ['window rectangle', f => { f.out.window.rect = [1, 0, 280, 280]; }, 'input_recapture_geometry_changed'],
+  ['capture dimensions', f => { f.out.width++; }, 'input_recapture_geometry_changed'],
+  ['capture timestamp', f => { f.out.captured_at = new Date(Date.now() - 3001).toISOString(); }, 'fresh_window_required_for_input'],
+  ['shot ID reused', f => { f.out.shot = 'fixture-shot'; }, 'fresh_window_required_for_input'],
+]) {
+  test(`slow judgment refuses to dispatch with changed ${change}`, async t => {
+    const h = slowJudgment(t, mutate);
+    await runPlaytest(slowJudgmentArgs, h.deps);
+    const result = await completed(h.id);
+    assert.equal(h.captures.length, 2);
+    assert.equal(result.reason, reason);
+    assert.deepEqual(h.inputs, []);
+  });
+}
+
+test('local stop during exact-frame recapture prevents the pending input', async t => {
+  const h = slowJudgment(t, (_frame, run_id) => stopPlaytest({ run_id }));
+  await runPlaytest(slowJudgmentArgs, h.deps);
+  assert.equal((await completed(h.id)).outcome, 'STOPPED');
+  assert.equal(h.captures.length, 2);
+  assert.deepEqual(h.inputs, []);
+});
+
+test('hosted stop during slow judgment prevents the exact-frame recapture', async t => {
+  const h = slowJudgment(t);
+  const call = h.deps.hosted.call;
+  h.deps.hosted.call = async (name, args) => {
+    const result = await call(name, args);
+    if (name === 'playtest_run_get' && h.calls.some(entry => entry.name === 'visual_review')) result.run.stop_requested = true;
+    return result;
+  };
+  await runPlaytest(slowJudgmentArgs, h.deps);
+  const result = await completed(h.id);
+  assert.equal(result.outcome, 'STOPPED');
+  assert.equal(result.reason, 'hosted_stop');
+  assert.equal(h.captures.length, 1);
+  assert.deepEqual(h.inputs, []);
+});
+
+test('input freshness includes elapsed capture time before the bridge stamps the frame', async t => {
+  const h = slowJudgment(t, undefined, { captureMs: 1200, judgeMs: 2000 });
+  await runPlaytest(slowJudgmentArgs, h.deps);
+  const result = await completed(h.id);
+  assert.equal(h.captures.length, 2);
+  assert.equal(result.inputs, 1, result.reason);
+  assert.equal(h.inputs[0].shot, 'refreshed-shot');
+});
+
+test('run deadline during exact-frame recapture prevents the pending input', async t => {
+  const h = slowJudgment(t, (_frame, _id, advance) => advance(6000));
+  await runPlaytest(slowJudgmentArgs, h.deps);
+  const result = await completed(h.id);
+  assert.equal(result.reason, 'stopped_before_input');
+  assert.equal(h.captures.length, 2);
+  assert.deepEqual(h.inputs, []);
+});
+
+test('mouse holds use the same companion presence and window proof as clicks', async () => {
+  const action = { type: 'mouse_hold', button: 'right', box: 'button', presence: 'present', ms: 250 };
+  for (const present of [false, true]) {
+    const h = harness({ present });
+    const { bridge } = h.deps;
+    h.deps.bridge = async request => request.cmd === 'ping'
+      ? { capabilities: { window_input: true, mouse_hold: true } } : bridge(request);
+    await runPlaytest({ project_id: 'fixture-project', mode: 'control', scenario: actionScenario(action), limits, report: false }, h.deps);
+    const result = await completed(h.id);
+    if (!present) {
+      assert.match(result.reason, /target_presence_uncertain/);
+      assert.deepEqual(h.inputs, []);
+    } else {
+      assert.equal(result.outcome, 'OBSERVED');
+      assert.equal(h.inputs[0].shot, 'fixture-shot');
+      assert.deepEqual(h.inputs[0].action, { type: 'mouse_hold', button: 'right', ms: 250, x: 56, y: 84 });
+    }
+  }
+});
+
+test('gamepad transport must be available before a control run can send input', async () => {
+  const action = { type: 'gamepad', state: { buttons: ['dpad_right'] }, ms: 200 };
+  for (const available of [false, true]) {
+    const h = harness();
+    const { bridge } = h.deps;
+    h.deps.bridge = async request => request.cmd === 'ping' && request.probe_gamepad
+      ? { capabilities: { window_input: true }, gamepad: { available, reason: 'vigem_bus_unavailable' } } : bridge(request);
+    const run = runPlaytest({ project_id: 'fixture-project', mode: 'control', scenario: actionScenario(action), limits, report: false }, h.deps);
+    if (!available) {
+      await assert.rejects(run, /gamepad_unavailable: vigem_bus_unavailable/);
+      assert.equal(h.calls.length, 0);
+      assert.deepEqual(h.inputs, []);
+    } else {
+      await run;
+      const result = await completed(h.id);
+      assert.equal(result.outcome, 'OBSERVED', result.reason);
+      assert.equal(h.inputs.length, 1);
+      assert.equal(h.inputs[0].cmd, 'window_input');
+      assert.deepEqual(h.inputs[0].action, action);
+    }
+  }
 });
 
 test('PASS requires a new deterministic log witness, not a historical matching line', async () => {

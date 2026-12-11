@@ -85,7 +85,7 @@ for(const inputSchema of [false,null,0,''])test('explicit invalid schema cannot 
  const o=fixture(t),calls=[];const r=await enableEditorPython({...o,fetchImpl:transport(calls,{tools:[{name:'EnablePythonInUEFN',inputSchema,parameters:[]}]})});assert.equal(r.ok,false);assert.equal(r.attempted,false);assert.equal(mutations(calls).length,0);
 });
 
-// UEFN 43.10 describe_toolset, verbatim shape captured read-only on EROS 2026-11-17 (BMON-1293).
+// UEFN 43.10 describe_toolset, verbatim shape captured read-only on a dev machine 2026-11-17 (BMON-1293).
 const UEFN_4310={name:'ValkyrieToolset.ValkyriePythonToolset',version:'1.0',description:'Enables Python for the main UEFN project.',tools:[
  {name:'ValkyrieToolset.ValkyriePythonToolset.IsPythonReadyForMainProject',inputSchema:{type:'object'},outputSchema:{type:'object',properties:{returnValue:{type:'boolean'}},required:['returnValue']},annotations:{accessMode:'execute'}},
  {description:'Enables the main UEFN project Python setting.',name:'ValkyrieToolset.ValkyriePythonToolset.EnablePythonForMainProject',inputSchema:{type:'object'},annotations:{accessMode:'execute'}}]};

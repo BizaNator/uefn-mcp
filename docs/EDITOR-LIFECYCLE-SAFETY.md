@@ -32,7 +32,7 @@ Guards that stay:
   refused if the desktop saw keyboard/mouse input in the last `humanIdleSec`
   (default 60, env `UEFN_LIFECYCLE_HUMAN_IDLE_SEC`).
 - From SSH (session 0) `launch_editor` runs the helper through a one-shot
-  interactive (`/IT`) scheduled task in the logged-on user's session, reads the
+  interactive (`/IT`, `/RL LIMITED`) scheduled task in the logged-on user's session, reads the
   result back and deletes the task. `useScheduledTask=false` disables this;
   `UEFN_LIFECYCLE_AUTO_TASK=0` disables the automatic choice.
 - Functional Python relay + Verse readiness is still required after launch.
@@ -42,6 +42,66 @@ Guards that stay:
   psmux/tmux, shells, sshd) and refuses to stop an app that hosts this MCP or an
   agent. It never presses Verse build/validation dialog buttons and performs no
   uploads or publishes.
+
+## Opening the requested project on UEFN 44.00
+
+For launch or relaunch, finish the usual project arming first, including for
+new projects. Once the editor is absent, the lifecycle helper sets the
+requested project in the interactive user's `EditorPerProjectUserSettings.ini`
+under `%LOCALAPPDATA%\UnrealEditorFortnite\Saved\Config\WindowsEditor`. It sets
+`ValkyrieLoadAtStartupMostRecentProject=LastProject` and the requested
+`LastProjectFileName` in `[/Script/ValkyrieEditor.ValkyrieEditorConfig]`.
+It also sets `bStartupWithLastProject=True` and the startup mode in
+`[EditorStartup]`. The helper backs up an existing INI at `.bak-<operationId>`
+before editing. UEFN can rewrite this file at exit, so the patch runs after
+shutdown and before the direct launch with `-ValkyrieProject`. The exact
+project's relay and owned Verse listener must respond before
+`projectOpenVerified` is true. For native
+verification, check the fresh UEFN log for the requested `Opening project` path
+and completion of `OpenProject_FinalizeAndLoadMap`.
+
+The helper removes its backup after a verified launch. If launch or readiness
+is unsuccessful or uncertain, the helper restores the previous startup settings
+and removes the consumed backup. It removes an INI it created when it can
+confirm the file is still the one it wrote. Rollback preserves unrelated edits.
+If a startup setting changed again, `projectStartup` reports `rollback_failed`
+and keeps any existing backup for recovery.
+
+The helper reads the editor's Windows token for its exact owner, session and
+integrity level. If a medium controller encounters a higher-integrity editor,
+run the helper from an elevated shell for the same signed-in user in the active
+desktop session. SSH and Session 0 use `useScheduledTask=true`, which dispatches
+a `/RL LIMITED` task. Elevated-editor recovery requires the interactive shell.
+The controller applies the usual close safeguards, then
+launches with that user's medium-integrity desktop token. It verifies the new
+process token before editor automation. Use `existingIntegrityLevel` and
+`launchedIntegrityLevel` in the result when checking the replacement.
+
+## Start a session without desktop input
+
+Start with the project open and Epic's in-editor MCP server running. Use
+`call_epic_mcp` with `action: "list"` to verify `StartSession` and
+`GetSessionStatus` in `ValkyrieFortniteToolset.SessionToolset`. To start, use the
+client's existing guarded call with the live tool's arguments:
+
+```json
+{
+  "action": "call",
+  "name": "call_tool",
+  "arguments": {
+    "toolset_name": "ValkyrieFortniteToolset.SessionToolset",
+    "tool_name": "StartSession",
+    "arguments": {}
+  }
+}
+```
+
+Confirm session progress with `GetSessionStatus`, `GetGameState`, or the fresh
+UEFN log. A native 44.00 run called `StartSession` through the Python relay and
+observed a connected beacon, content distribution and `PreGame`. The session
+later disconnected without a Fortnite client. The editor and server still
+have to be running. The existing `session_control` hotkey route needs keyboard
+focus and loaded bindings.
 
 The sections below describe the original approval-file contract, which still
 applies when an approval file is supplied.

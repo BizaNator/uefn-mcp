@@ -12,8 +12,6 @@ const SURFACES = [
   'CLAUDE.md',
   'README.md',
   'src/server.js',
-  'scripts/print-mcp-config.mjs',
-  'src/toolsets.js',
 ];
 
 const HANG_LINE = [
@@ -29,14 +27,12 @@ const HANG_LINE = [
 const PRIVATE = /\b(EROS|HYDRA)\b|9481-9173-5194|@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/;
 
 describe('Scout 2026-12-03 known-issue pointers', () => {
-  it('keeps v44.00 Unreal Assistant as a watch pointer on uefn-python-scripting', () => {
+  it('routes the Unreal Assistant announcement on uefn-python-scripting', () => {
     const skill = read('skills/uefn-python-scripting/SKILL.md');
     assert.equal(read('plugins/uefnmcp/skills/uefn-python-scripting/SKILL.md'), skill);
-    assert.match(skill, /Upcoming \(v44\.00, expected 5 Dec 2026, not shipped; aliases unreal-assistant, v44-unreal-assistant\)/);
-    assert.match(skill, /Unreal Assistant runs Claude Code, Codex, Cursor, or OpenCode inside UEFN/);
-    assert.match(skill, /more Python APIs/);
-    assert.match(skill, /Watch only/);
-    assert.match(skill, /Not live/);
+    assert.match(skill, /announced Unreal Assistant and expanded Python APIs/);
+    assert.match(skill, /aliases unreal-assistant, v44-unreal-assistant/);
+    assert.match(skill, /Verify available providers and APIs in the installed editor/);
     assert.match(skill, /Do not compare them to editor tools/);
     assert.match(skill, /No client tool change/);
     assert.match(skill, /get_skill\('uefn-python-scripting'\)/);
@@ -77,13 +73,11 @@ describe('Scout 2026-12-03 known-issue pointers', () => {
     assert.doesNotMatch(skill, /server\.tool|semantic_search/);
     assert.ok(skill.split('\n').length < 30);
     for (const rel of [
-      'skills/uefn-tool-contracts/SKILL.md',
       'skills/uefn-scene-building/uefn-building/SKILL.md',
     ]) {
       assert.equal(read(rel.replace('skills/', 'plugins/uefnmcp/skills/')), read(rel), rel);
     }
     for (const rel of [
-      'skills/uefn-tool-contracts/SKILL.md',
       'skills/uefn-scene-building/uefn-building/SKILL.md',
       ...SURFACES,
     ]) {

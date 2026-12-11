@@ -35,3 +35,19 @@ test('scenario actions refuse fields and keys the scoped bridge cannot execute',
   assert.doesNotThrow(() => validateScenario(withAction({ type: 'close_client' })));
   assert.doesNotThrow(() => validateScenario(withAction({ type: 'hold', key: 'w', ms: 250 })));
 });
+
+test('bounded gamepad, mouse and push-to-talk actions are validated before dispatch', () => {
+  const validate = action => validateScenario({ ...scenario, states: { ...scenario.states,
+    seek: { ...scenario.states.seek, rules: [{ action }] },
+  } });
+  assert.doesNotThrow(() => validate({ type: 'mouse_hold', box: 'button', presence: 'visible', button: 'right', ms: 250 }));
+  assert.doesNotThrow(() => validate({ type: 'ptt', key: 'v', ms: 1000 }));
+  assert.doesNotThrow(() => validate({ type: 'gamepad', state: { buttons: ['a', 'dpad_right'], right_stick: [-32768, 32767], left_trigger: 255 }, ms: 250 }));
+  assert.throws(() => validate({ type: 'mouse_hold', box: 'button', presence: 'button', button: 'right', ms: 250 }), /presence/);
+  assert.throws(() => validate({ type: 'ptt', key: 'alt', ms: 1000 }), /key/);
+  for (const state of [{}, { buttons: ['guide'] }, { buttons: ['dpad_left', 'dpad_right'] },
+    { buttons: ['a', 'a'] }, { right_stick: [0, 32768] }, { left_trigger: -1 }, { device: 0 }]) {
+    assert.throws(() => validate({ type: 'gamepad', state, ms: 250 }), /gamepad/, JSON.stringify(state));
+  }
+  assert.throws(() => validate({ type: 'gamepad', state: { buttons: ['a'] }, ms: 2001 }), /duration/);
+});
