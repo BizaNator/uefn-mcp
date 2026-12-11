@@ -13,7 +13,20 @@ export const MAX_SIDE = 1568;
 export const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
 export const DEFAULT_JPEG_QUALITY = 85;
 // Same image name as get_editor_dialogs, the watchdog, setup.ps1 and relaunch_editor.ps1.
-export const CAPTURE_EXECUTABLES = Object.freeze({ uefn: `${EDITOR_PROCESS_NAME}.exe`, fortnite: 'FortniteClient-Win64-Shipping.exe' });
+// Owner-approved extra targets (MJ26, 2026-11-16): the tools around the editor. Must match
+// CAPTURE_TARGETS in client/uefn_cu_bridge.py. Explorer's desktop / taskbar windows are
+// refused by the bridge (window-only capture, never the desktop).
+export const CAPTURE_EXECUTABLES = Object.freeze({
+  uefn: `${EDITOR_PROCESS_NAME}.exe`,
+  fortnite: 'FortniteClient-Win64-Shipping.exe',
+  obs: 'obs64.exe',
+  p4v: 'p4v.exe',
+  lore: 'lore-desktop.exe',
+  vscode: 'Code.exe',
+  epic_launcher: 'EpicGamesLauncher.exe',
+  explorer: 'explorer.exe',
+});
+export const CAPTURE_TARGET_NAMES = Object.freeze(Object.keys(CAPTURE_EXECUTABLES));
 const EXES = CAPTURE_EXECUTABLES;
 const integer = (n, lo, hi) => Number.isSafeInteger(n) && n >= lo && n <= hi;
 const decimal = s => typeof s === 'string' && /^[1-9][0-9]{0,19}$/.test(s);
@@ -118,8 +131,13 @@ export async function captureWindow({ target = 'uefn', window, roi, shot, region
     if (image.length > MAX_IMAGE_BYTES) fail('capture_output_too_large');
   }
   // Project only the finite contract; do not pass unrelated bridge fields to MCP.
+  // Title and whether it is unique among this executable's windows: a title-bound recorder (OBS) can then be held to
+  // this exact window. An older bridge sends neither: title null, title_unique false.
+  const title = typeof out.title === 'string' && out.title.length <= 256 ? out.title : null;
+  const titleUnique = title !== null && out.title_unique === true;
   return { png, image, mimeType, out: { ok: true, capture_version: 1, target,
     window: { hwnd:w.hwnd, pid:w.pid, process_started:w.process_started, executable:w.executable, rect:w.rect, owner_chain:w.owner_chain },
+    title, title_unique: titleUnique,
     roi:out.roi, backend:out.backend, print_mode:out.print_mode, captured_at:out.captured_at, format,
     sha256: format === 'png' ? out.sha256 : createHash('sha256').update(image).digest('hex'), png_sha256: out.sha256,
     width:out.width, height:out.height, bytes:image.length, scale:out.scale, origin:out.origin, shot:out.shot, dialogs } };

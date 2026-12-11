@@ -248,10 +248,9 @@ const VERSE_VALIDATION_BUILD_INFO_FORUM =
   'https://forums.unrealengine.com/t/creator-portal-create-release-fails-with-verse-validation-error-on-multiple-private-versions/2858603';
 
 // Private-version publish dies in Verse validation with a cook heartbeat
-// timeout. The editor can have no Verse errors. The failure is Epic's
-// cook/validation backend (FORT-1206359, Unconfirmed, escalated by Epic).
+// timeout. Epic is investigating FORT-1206359.
 export const COOKPLUGIN_HEARTBEAT_TIMEOUT_HINT =
-  'Private-version publish fails Verse validation with errors.com.epicgames.cookplugin.heartbeattimeout every time, even with no Verse errors in the editor (FORT-1206359, Unconfirmed, escalated by Epic). Epic-side cook/validation backend failure. Not caused by Verse code. Retry once and record the evidence. Do not edit Verse. Details: get_skill(\'uefn-creator-publishing\') and get_skill(\'uefn-epic-update-troubleshooting\').';
+  'Private-version publish fails Verse validation with errors.com.epicgames.cookplugin.heartbeattimeout even when the editor reports no Verse errors (FORT-1206359, Needs Triage, escalated by Epic). The publish validation service timed out. The cause is unconfirmed. Retry once and record the evidence. Do not edit Verse. Details: get_skill(\'uefn-creator-publishing\') and get_skill(\'uefn-epic-update-troubleshooting\').';
 
 const COOKPLUGIN_HEARTBEAT_TIMEOUT_RE =
   /errors\.com\.epicgames\.cookplugin\.heartbeattimeout\b/i;
@@ -303,10 +302,9 @@ function cookpluginHeartbeatTimeoutIssue(text) {
     signals: ['cookplugin_heartbeattimeout'],
     classification: 'epic_cook_validation_backend',
     serverSide: true,
-    verseFailure: false,
     remediation: 'retry_once_record_evidence',
     ticket: 'FORT-1206359',
-    status: 'Unconfirmed',
+    status: 'Needs Triage',
     forum: COOKPLUGIN_HEARTBEAT_TIMEOUT_FORUM,
     line: text.trim(),
   };
@@ -379,10 +377,10 @@ export const MEMORY_CALC_MODULE_NOT_FOUND_HINT =
   'Memory calculation failed: content-service module_not_found (Epic FORT-1185425). Server-side, no client fix. A MemoryManifest.json path usually points at referenced Epic content, not your module. Epic reported a deployed fix on Nov 2, 2026: retry once, then send logs to the forum thread.';
 
 export const VERSE_PROGRESSION_3587_HINT =
-  'Script error 3587 on /Verse.org/Progression in Creator Portal validation (Epic FORT-1185445, unconfirmed). The 43.00 digest does contain /Verse.org/Progression, and the same code builds in UEFN, so the validator is rejecting a module that exists. A live island built from it can show CONTENT DOWNLOAD ERROR (#2). No confirmed project fix: do not delete the using line to pass validation. Follow the forum thread and add your project ID. Details: get_skill(\'uefn-verse-pitfalls\').';
+  'Script error 3587 on /Verse.org/Progression in Creator Portal validation (Epic FORT-1185445, Closed as Fixed on Nov 5, 2026; no fix version named). The 43.00 digest does contain /Verse.org/Progression, and the same code builds in UEFN, so the validator is rejecting a module that exists. A live island built from it can show CONTENT DOWNLOAD ERROR (#2). Upload a new private version and retest before changing code; do not delete the using line to pass validation. If it still fails, add your project ID to the forum thread. Details: get_skill(\'uefn-verse-pitfalls\').';
 
 export const AMBIGUOUS_PUBLISH_IDENTIFIER_HINT =
-  'Publish validation found an ambiguous identifier. Since 43.00, folders with reflected assets are visible project-wide, so two folders with the same name collide. Run scan_duplicate_folder_names, rename one folder or qualify the Verse reference, then upload a new private version. If every error is under sys/published (the live release), no upload fixes it: report it to Epic. Details: get_skill(\'uefn-epic-update-troubleshooting\').';
+  'Publish validation found an ambiguous identifier. Since 43.00, folders with reflected assets are visible project-wide, so two folders with the same name collide. Run scan_duplicate_folder_names, rename one folder or qualify the Verse reference, then upload a new private version. If every error is under sys/published (the live release), Epic posted on Nov 4, 2026 that a fix is deployed: upload a new version from UEFN with no changes and publish that version. Older versions can still show the error. Do not rename identifiers for that case alone. Not live-tested. Details: get_skill(\'uefn-epic-update-troubleshooting\').';
 
 export const VERSE_AWAITABLE_LISTENABLE_HINT =
   'Verse 43.00 rejects a payload listenable assigned to awaitable() (the compiler prints that as awaitable(true); forum 2849206, Epic FORT-1186985, Ready for QA). listenable(payload) is an awaitable(payload). On that thread the editor compile succeeded with awaitable(any) when the payload is ignored; awaitable(<payload type>) keeps it. Confirm the event with get_symbol, then compile_check. If every error is under sys/published (the live release), Creator Portal is still checking that published file and a new upload does not replace the check. Not live-tested on 43.00. Details: get_skill(\'uefn-verse-pitfalls\').';

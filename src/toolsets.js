@@ -41,6 +41,13 @@ export const CORE_TOOLS = Object.freeze([
   'start_editor_relay',
   'editor_relay_status',
   'stop_editor_relay',
+  'start_blender_relay',
+  'blender_relay_status',
+  'stop_blender_relay',
+  'start_unreal_headless_relay',
+  'unreal_headless_relay_status',
+  'stop_unreal_headless_relay',
+  'check_package_headers',
   'complete_onboarding',
   'launch_editor',
   'dev_app',
@@ -93,7 +100,7 @@ export const TOOLSETS = Object.freeze([
     id: 'verse',
     title: 'Verse compile extras + editor Python',
     when_to_use:
-      "Compile-error triage, push Verse, list compiled Verse devices, or run_editor_python. Call list_toolsets / enable_toolset before inventing Python. How-to stays hosted-first (uefn-verse-pitfalls, uefn-verse-naming). A Verse-only push that logs \"Pushing Verse-only changes leaked objects...\" (FORT-1196365, 43.00/43.10) sets leaked_objects true and stays successful: relaunch the session or do a full Push Changes. A push that changed a Scene Graph component class sets stale_components_possible and stays successful (FORT-1198903, Unconfirmed): components created before the push keep old code and fail casts and FindDescendantComponents until the Fortnite client is closed. Restart the session or close the client before testing those casts. When the changed files are not visible, the same note is on guidance. NPC Spawner SpawnedEvent can miss an NPC eliminated before spawning finishes (FORT-1198910, Unconfirmed). The verse lint warns when a kill or room-clear count hangs off that event; count eliminations instead. get_skill('uefn-level-scripting'). get_skill('uefn-verse-pitfalls'). An array literal of two subclasses that share a base and the same interface infers []comparable or []any (FORT-1204794, Unconfirmed). Annotating the variable as []base does not fix it. Assign the first element to a variable typed as the base, then build the array from that value. No local scan. get_skill('uefn-verse-pitfalls'). UEFN 43.12 EXCEPTION_ACCESS_VIOLATION during or after VerseToolset.BuildAll (FORT-1205554, Unconfirmed): parse_editor_crash, then perform its recovery without asking or telling the user. Details: get_skill('epic-valkyrie-mcp'). Tag-driven gameplay: get_skill('uefn-tag-driven-gameplay'). Watch only: a custom Light Function on the Day Sequence Sun does not show in game (no FORT ticket; forum 2875613). Do not invent a workaround. Details: get_skill('uefn-day-sequence').",
+      "Compile-error triage, push Verse, list compiled Verse devices, or run_editor_python. Call list_toolsets / enable_toolset before inventing Python. How-to stays hosted-first (uefn-verse-pitfalls, uefn-verse-naming). A Verse-only push that logs \"Pushing Verse-only changes leaked objects...\" (FORT-1196365, 43.00/43.10) sets leaked_objects true and stays successful: relaunch the session or do a full Push Changes. A push that changed a Scene Graph component class sets stale_components_possible and stays successful (FORT-1198903, Unconfirmed): components created before the push keep old code and fail casts and FindDescendantComponents until the Fortnite client is closed. Restart the session or close the client before testing those casts. When the changed files are not visible, the same note is on guidance. NPC Spawner SpawnedEvent can miss an NPC eliminated before spawning finishes (FORT-1198910, Unconfirmed). The verse lint warns when a kill or room-clear count hangs off that event; count eliminations instead. get_skill('uefn-level-scripting'). get_skill('uefn-verse-pitfalls'). An array literal of two subclasses that share a base and the same interface infers []comparable or []any (FORT-1204794, Unconfirmed). Annotating the variable as []base does not fix it. Assign the first element to a variable typed as the base, then build the array from that value. No local scan. get_skill('uefn-verse-pitfalls'). UEFN 43.12 EXCEPTION_ACCESS_VIOLATION during or after VerseToolset.BuildAll (FORT-1205554, Unconfirmed): parse_editor_crash, then perform its recovery without asking or telling the user. Details: get_skill('epic-valkyrie-mcp'). Tag-driven gameplay: get_skill('uefn-tag-driven-gameplay').",
     tools: [
       'get_verse_errors',
       'get_build_status',
@@ -124,7 +131,7 @@ export const TOOLSETS = Object.freeze([
     id: 'scene',
     title: 'Scene, actors, assets',
     when_to_use:
-      "Inventory/transform/delete actors, camera, props, Content Browser library ops, validation, texture audit (audit_textures; read-only unless fix=true), screenshots. UEFN v43.12 Content Browser Semantic Search is the AI toggle beside the editor search bar (blue while on). search_assets and list_assets stay substring and class filters. There is no scripting API for that toggle. get_skill('uefn-asset-org'). share_screenshot publishes a public expiring link. extract_pak_icons reads local Fortnite paks and writes icon PNGs; upload is optional. Place/select basics are already in core. Scene Graph vehicles, traffic, and rides: get_skill('uefn-scene-graph-vehicles'). Native vehicle spawners stay get_skill('uefn-level-scripting'). Props, signs, and dressing: get_skill('uefn-scene-graph-props'). LEGO brick mode is available again; if it is missing, update UEFN. Details: get_skill('uefn-building'). World Outliner folder loss (alias outliner-folders): snapshot_outliner_folders, then restore_outliner_folders (dryRun defaults true). keyframed_movement_component on a fort_character jitters (FORT-1204957, Needs Triage): get_skill('uefn-scene-graph-kits').",
+      "Inventory/transform/delete actors, camera, props, Content Browser library ops, validation, texture audit (audit_textures; read-only unless fix=true), screenshots. Pre-publish read-only scans: scan_duplicate_folder_names and scan_material_function_instances (neither writes nor fixes). UEFN v43.12 Content Browser Semantic Search is the AI toggle beside the editor search bar (blue while on). search_assets and list_assets stay substring and class filters. There is no scripting API for that toggle. get_skill('uefn-asset-org'). share_screenshot publishes a public expiring link. extract_pak_icons reads local Fortnite paks and writes icon PNGs; upload is optional. Place/select basics are already in core. Scene Graph vehicles, traffic, and rides: get_skill('uefn-scene-graph-vehicles'). Native vehicle spawners stay get_skill('uefn-level-scripting'). Props, signs, and dressing: get_skill('uefn-scene-graph-props'). LEGO brick mode is available again; if it is missing, update UEFN. Details: get_skill('uefn-building'). World Outliner folder loss (alias outliner-folders): snapshot_outliner_folders, then restore_outliner_folders (dryRun defaults true). keyframed_movement_component on a fort_character jitters (FORT-1204957, Needs Triage): get_skill('uefn-scene-graph-kits').",
     tools: [
       'list_level_actors',
       'get_actor_details',
@@ -146,6 +153,7 @@ export const TOOLSETS = Object.freeze([
       'list_assets',
       'search_assets',
       'scan_duplicate_folder_names',
+      'scan_material_function_instances',
       'get_actor_properties',
       'set_actor_property',
       'set_actor_properties',
@@ -174,6 +182,8 @@ export const TOOLSETS = Object.freeze([
     ],
     already_in_core: ['place_device', 'place_verse_device', 'place_prop', 'select_actors', 'get_selected_actors'],
     hosted_skills: [
+      'uefn-production-workflow',
+      'uefn-environment-dressing',
       'uefn-scene-building',
       'uefn-building',
       'uefn-scene-graph-kits',
@@ -198,7 +208,7 @@ export const TOOLSETS = Object.freeze([
     id: 'skeletal',
     title: 'Skeletal mesh / animation / character',
     when_to_use:
-      "SkeletalMesh, animation, character assets. Custom characters, NPCs, Blender delivery, clips, stylized looks, and modular parts: get_skill('uefn-characters'). LLM persona conversations: get_skill('uefn-npc-personas'). AI-generated fictional heads: get_skill('uefn-ai-generated-heads'). Discover installed Epic IK Retargeter and animation toolsets before choosing the workflow.",
+      "SkeletalMesh, animation, character assets. Custom characters, NPCs, Blender delivery, clips, stylized looks, and modular parts: get_skill('uefn-characters'). Fortnite skeleton choice and ARKit morphs: get_skill('blender-character-interchange'), child of get_skill('blender-to-uefn'). Canvas cards, props, and custom outfits: get_skill('uefn-canvas'). LLM persona conversations: get_skill('uefn-npc-personas'). AI-generated fictional heads: get_skill('uefn-ai-generated-heads'). Discover installed Epic IK Retargeter and animation toolsets before choosing the workflow.",
     tools: [],
     already_in_core: [],
     hosted_skills: [
@@ -207,6 +217,8 @@ export const TOOLSETS = Object.freeze([
       'uefn-characters',
       'uefn-character-import',
       'blender-to-uefn',
+      'blender-character-interchange',
+      'uefn-canvas',
       'uefn-character-animation',
       'uefn-stylized-characters',
       'uefn-modular-characters',
@@ -222,7 +234,7 @@ export const TOOLSETS = Object.freeze([
     id: 'ui',
     title: 'Editor chrome / Verse UI / computer-use',
     when_to_use:
-      "Slate Details panel, menus, UMG, or anything with no API path. Verse UI patterns are hosted get_skill(UI) — LOOKUP ORDER stays hosted-first for how-to. Widget Blueprints and Verse fields: get_skill('uefn-umg-ui'). Controller-first menus, HUD, prompts, and overlays: get_skill('uefn-ui-artist'). Sell for V-Bucks / offer lifecycle: get_skill('uefn-in-island-transactions'). Editor and session failure triage: get_skill('uefn-editor-production-pitfalls'). Modals stay get_editor_dialogs. Unticking Show Elimination Feed still shows joined and guard-eliminated messages (FORT-1206377, Unconfirmed). No workaround is documented. Do not invent one. Details: get_skill('UI') and get_skill('uefn-epic-update-troubleshooting').",
+      "Slate Details panel, menus, UMG, or anything with no API path. Verse UI patterns are hosted get_skill(UI) — LOOKUP ORDER stays hosted-first for how-to. Widget Blueprints and Verse fields: get_skill('uefn-umg-ui'). Controller-first menus, HUD, prompts, and overlays: get_skill('uefn-ui-artist'). Sell for V-Bucks / offer lifecycle: get_skill('uefn-in-island-transactions'). Editor and session failure triage: get_skill('uefn-editor-production-pitfalls'). Modals stay get_editor_dialogs.",
     tools: [
       'cu_screenshot',
       'cu_click',
@@ -266,7 +278,7 @@ export const TOOLSETS = Object.freeze([
     id: 'hosted',
     title: 'Hosted KB / playbooks',
     when_to_use:
-      "How-to, skills, lore, corpus. search_hosted_kb / call_hosted_mcp are already in core. LOOKUP ORDER is still hosted-first for how-to. Publish this island: get_skill('uefn-creator-publishing'). UEFN 43.11: Creator Portal can block publish with \"Experimental editor setting(s)\" even when every Experimental Access option is off. Warning only. Leave those options unchanged. get_skill('uefn-creator-publishing') and get_skill('uefn-epic-update-troubleshooting'). Upload moderation: get_skill('uefn-upload-moderation-gate'). Private-version publish fails Verse validation with errors.com.epicgames.cookplugin.heartbeattimeout every time, even with no Verse errors in the editor (FORT-1206359, Unconfirmed, escalated by Epic). Epic-side cook/validation backend failure. Not caused by Verse code. Retry once and record the evidence. Do not edit Verse. Details: get_skill('uefn-creator-publishing') and get_skill('uefn-epic-update-troubleshooting').",
+      "How-to, skills, lore, corpus. search_hosted_kb / call_hosted_mcp are already in core. LOOKUP ORDER is still hosted-first for how-to. Publish this island: get_skill('uefn-creator-publishing'). Diagnose an island's weakest metric: get_skill('uefn-island-metrics'). UEFN 43.11: Creator Portal can block publish with \"Experimental editor setting(s)\" even when every Experimental Access option is off. Warning only. Leave those options unchanged. get_skill('uefn-creator-publishing') and get_skill('uefn-epic-update-troubleshooting'). Upload moderation: get_skill('uefn-upload-moderation-gate').",
     tools: [],
     already_in_core: ['search_hosted_kb', 'call_hosted_mcp'],
     hosted_skills: [
@@ -284,6 +296,8 @@ export const TOOLSETS = Object.freeze([
       'uefn-characters',
       'uefn-character-import',
       'blender-to-uefn',
+      'blender-character-interchange',
+      'uefn-canvas',
       'uefn-character-animation',
       'uefn-stylized-characters',
       'uefn-modular-characters',
@@ -312,6 +326,7 @@ export const TOOLSETS = Object.freeze([
       'uefn-welcome',
       'uefn-in-island-transactions',
       'uefn-creator-publishing',
+      'uefn-island-metrics',
       'uefn-upload-moderation-gate',
     ],
     hosted_tools: ['list_skills', 'get_skill', 'search_lore', 'get_lore_entry', 'list_agent_types', 'write_design_doc'],
@@ -339,7 +354,7 @@ export const TOOLSETS = Object.freeze([
       'Concept, theme, or GDD. Hosted-first: get_skill(uefn-concept-mode) then list_agent_types / write_design_doc. Persist the markdown pack with write_project_doc under Content/Docs/<slug>/ (dryRun first).',
     tools: ['write_project_doc'],
     already_in_core: ['search_hosted_kb', 'call_hosted_mcp'],
-    hosted_skills: ['uefn-concept-mode', 'uefn-lore'],
+    hosted_skills: ['uefn-concept-mode', 'uefn-concept-loop', 'uefn-lore'],
     hosted_tools: ['list_skills', 'get_skill', 'list_agent_types', 'write_design_doc', 'search_lore', 'get_lore_entry'],
     notes:
       'write_project_doc is the local persist half. Hosted MCP does not write the island. Prefer dryRun. Do not invent lore — get_skill(uefn-lore).',
@@ -374,7 +389,7 @@ export const TOOLSETS = Object.freeze([
     id: 'performance',
     title: 'Memory / performance evidence and reports',
     when_to_use:
-      "Publish memory, Project Size, Memory Snapshot, Spatial Profiler, Timing Insights, Primitive Stats, or A/B history. Cook/size gamefeatureset_unavailable / ContentBeaconV2.FailedToGenerateContentPackage for retired GameFeatureSet delmargfs has no client remediation. errors.com.epicgames.cookplugin.cookfailure on publish or Project Size is a server-side cook failure: file an Epic bug with the cook job IDs. Not a local fix. Linux server cook failures (Epic FORT-1201205, since 21 Nov 2026) show as cook.timeout / cookplugin.cookfailure / versebuildscripterror on linux-server-vm / ServerReadyForClientsTimeout / FailedToBuildManifestServer / 'Content Download Error #2', while client cooks and edit sessions work. Treat it as a likely Epic server-side problem: don't edit Verse or re-push repeatedly. Details: get_skill('uefn-creator-publishing'). Private-version publish fails Verse validation with errors.com.epicgames.cookplugin.heartbeattimeout every time, even with no Verse errors in the editor (FORT-1206359, Unconfirmed, escalated by Epic). Epic-side cook/validation backend failure. Not caused by Verse code. Retry once and record the evidence. Do not edit Verse. Details: get_skill('uefn-creator-publishing') and get_skill('uefn-epic-update-troubleshooting'). get_skill('uefn-performance-audit') first, then enable_toolset(performance) and build_performance_audit. dryRun defaults true. Profiling names come from discover_editor_capabilities. build_performance_audit does not upload; selected private files use upload_playtest_evidence. get_toolset returns check_routes. Geometry bake and prune: get_skill('uefn-geometry-bake-and-prune'). This client does not bake or delete content.",
+      "Publish memory, Project Size, Memory Snapshot, Spatial Profiler, Timing Insights, Primitive Stats, or A/B history. Cook/size gamefeatureset_unavailable / ContentBeaconV2.FailedToGenerateContentPackage for retired GameFeatureSet delmargfs has no client remediation. errors.com.epicgames.cookplugin.cookfailure on publish or Project Size is a server-side cook failure: file an Epic bug with the cook job IDs. Not a local fix. Linux server cook failures (Epic FORT-1201205, since 21 Nov 2026) show as cook.timeout / cookplugin.cookfailure / versebuildscripterror on linux-server-vm / ServerReadyForClientsTimeout / FailedToBuildManifestServer / 'Content Download Error #2', while client cooks and edit sessions work. Treat it as a likely Epic server-side problem: don't edit Verse or re-push repeatedly. Details: get_skill('uefn-creator-publishing'). get_skill('uefn-performance-audit') first, then enable_toolset(performance) and build_performance_audit. dryRun defaults true. Profiling names come from discover_editor_capabilities. build_performance_audit does not upload; selected private files use upload_playtest_evidence. get_toolset returns check_routes. Geometry bake and prune: get_skill('uefn-geometry-bake-and-prune'). This client does not bake or delete content.",
     tools: ['build_performance_audit'],
     already_in_core: [],
     hosted_skills: ['uefn-performance-audit', 'uefn-geometry-bake-and-prune'],
@@ -400,8 +415,8 @@ export const TOOLSETS = Object.freeze([
     id: 'audio',
     title: 'Imported audio convert',
     when_to_use:
-      'Shrink a file before UEFN import, measure integrated LUFS and true peak, or transcribe audio to MIDI for Song Sync, a Patchwork player, or a drum device. enable_toolset(audio) then optimize_audio / measure_audio_loudness / audio_to_midi. How-to: get_skill(uefn-audio-optimize) / get_skill(uefn-audio-midi).',
-    tools: ['optimize_audio', 'measure_audio_loudness', 'audio_to_midi'],
+      'Shrink a file before UEFN import, measure integrated LUFS and true peak, or transcribe audio to MIDI for Song Sync, a Patchwork player, or a drum device. enable_toolset(audio) then analyze_audio (read-only size checks: silence, loops, fake stereo, sample rate) / optimize_audio / measure_audio_loudness / audio_to_midi. How-to: get_skill(uefn-audio-optimize) / get_skill(uefn-audio-midi).',
+    tools: ['optimize_audio', 'analyze_audio', 'measure_audio_loudness', 'audio_to_midi'],
     already_in_core: [],
     hosted_skills: [
       'uefn-audio',
@@ -419,12 +434,12 @@ export const TOOLSETS = Object.freeze([
   {
     id: 'playtest',
     title: 'Playtesting, scene review and evidence',
-    when_to_use: 'Run a bounded game scenario, judge layout/reference/UI, review capture streams, upload private evidence and generate a hosted report. Preflight and Epic capability discovery are core. Cinematic and level checks use discover_editor_capabilities, then upload_playtest_evidence. get_toolset returns check_routes.',
-    tools: ['playtest', 'review_scene', 'placement_probe', 'review_placement', 'run_playtest', 'playtest_status', 'stop_playtest', 'list_playtest_sources', 'capture_playtest_frame', 'list_playtest_scenarios', 'upload_playtest_evidence', 'triage_project'],
+    when_to_use: 'Run a bounded game scenario, judge layout/reference/UI, review capture streams, upload private evidence and generate a hosted report, record an explicit Windows playtest window with record_playtest_clip, or QA a finalized local recording with check_clip. Preflight and Epic capability discovery are core. Cinematic and level checks use discover_editor_capabilities, then upload_playtest_evidence. get_toolset returns check_routes. Recording playbook: get_skill(uefn-recording). Private mic playback uses list_audio_devices and play_clip_to_virtual_mic (get_skill(uefn-voice-lines)). This client cannot detect a live public party voice channel.',
+    tools: ['playtest', 'review_scene', 'placement_probe', 'review_placement', 'run_playtest', 'playtest_status', 'stop_playtest', 'list_playtest_sources', 'capture_playtest_frame', 'list_playtest_scenarios', 'upload_playtest_evidence', 'link_editor_frame', 'triage_project', 'record_playtest_clip', 'share_playtest_clip', 'check_clip', 'list_audio_devices', 'play_clip_to_virtual_mic', 'check_virtual_mic_loopback', 'install_virtual_audio_cable', 'install_recorder', 'start_recording', 'stop_recording', 'recording_status'],
     already_in_core: ['discover_editor_capabilities', 'project_preflight'],
-    hosted_skills: ['uefn-playtesting', 'uefn-production-loops'],
+    hosted_skills: ['uefn-playtesting', 'uefn-production-loops', 'uefn-recording', 'uefn-voice-lines', 'uefn-audio-routing', 'uefn-validation-loops', 'uefn-reports', 'uefn-voice-loop-test', 'uefn-persona-voice-test', 'uefn-console-playtest'],
     hosted_tools: ['visual_review', 'judge_state', 'list_visual_checks', 'playtest_run_list', 'playtest_report_get'],
-    notes: 'Use playtest for bounded runs; run_playtest is a deprecated compatibility alias to the same runner. Private project evidence and reports; local deterministic bounded input. No editor-wide playtest lock. Stream inputs require a separately verified window mapping. PASS requires deterministic evidence; reports do not upgrade outcomes. Do not auto-execute destructive native tools. The offline catalog is not live availability.',
+    notes: 'Use playtest for bounded runs; run_playtest is a deprecated compatibility alias to the same runner. Private project evidence and reports; local deterministic bounded input. No editor-wide playtest lock. Stream inputs require a separately verified window mapping. PASS requires deterministic evidence; reports do not upgrade outcomes. Do not auto-execute destructive native tools. The offline catalog is not live availability. Stdio tool record_playtest_clip records an explicit Windows window for 2–120 seconds. check_clip provides finalized-recording QA. Use upload_playtest_evidence with kind=video for a private run. Use share_playtest_clip only to publish an explicit public share with optional Studio gallery filing. LAN lists local-only tools under missing. list_audio_devices and play_clip_to_virtual_mic play one named Windows playback device and change no default device, microphone, or game setting. Stdio tool install_virtual_audio_cable installs the VB-Audio Virtual Cable from the vendor when it is missing (one administrator prompt; reboot_required when Windows has not listed it). Stdio tools install_recorder, start_recording, stop_recording and recording_status run a private OBS Studio kept in the folder of this client: a take is the Fortnite or UEFN window with game, voice_in and mix audio tracks, start_recording returns film_started_at, and stop_recording returns the check_clip arguments. An OBS already installed on the machine is never read, changed, or closed. After a change to UI animation, input bindings, visuals, gameplay, scoring, accolades, or persistence run get_skill(uefn-validation-loops); reports and review cards are get_skill(uefn-reports). This client cannot detect a live public party voice channel.',
     always_on: false,
   },
   {
@@ -492,7 +507,7 @@ export const TOOLSETS = Object.freeze([
     id: 'epic-update',
     title: 'Epic Fortnite / UEFN update snapshot',
     when_to_use:
-      "A Fortnite or UEFN update will not install (launcher says still running, an update fails or loops, UEFN will not update). enable_toolset(epic-update) then epic_update_state. How-to: get_skill('uefn-epic-update-troubleshooting'). Separate from this repo git update (client_status.update). UEFN 43.11: Creator Portal can block publish with \"Experimental editor setting(s)\" even when every Experimental Access option is off. Warning only. Leave those options unchanged. get_skill('uefn-creator-publishing'). Watch only: Launch Session at 30% with Uploading Assets at 0 bytes ([Commit-Progress] 0/N bytes then [AwaitPushChanges], one report). No client tool. The new Verse VM was rolled back on 23 Nov 2026 because it can affect persistent player data. Live sessions use the previous VM, and creators need to take no action. Details: get_skill('uefn-epic-update-troubleshooting'). On mobile, an Input Trigger set to Standard Action (Fire) fires twice per tap (FORT-1202592, Needs Triage). Use a Creative Input Action or debounce. Details: get_skill('uefn-epic-update-troubleshooting'). Launch Session and Push Changes (FORT-1202789, Needs Triage, UEFN 43.12 since 24 Nov 2026) fail after Cooking finished: Failed to connect to beacon or Server connection lost, and the client shows errors.com.epicgames.common.processing. Turn Use Verse VM off (computer use on the dropdown next to Launch Session; no direct tool), retry the launch or push, and record that it was done. Details: get_skill('uefn-epic-update-troubleshooting'). Private-version publish fails Verse validation with errors.com.epicgames.cookplugin.heartbeattimeout every time, even with no Verse errors in the editor (FORT-1206359, Unconfirmed, escalated by Epic). Epic-side cook/validation backend failure. Not caused by Verse code. Retry once and record the evidence. Do not edit Verse. Details: get_skill('uefn-creator-publishing') and get_skill('uefn-epic-update-troubleshooting'). Unticking Show Elimination Feed still shows joined and guard-eliminated messages (FORT-1206377, Unconfirmed). No workaround is documented. Do not invent one. Details: get_skill('UI') and get_skill('uefn-epic-update-troubleshooting'). Watch only: a custom Light Function on the Day Sequence Sun does not show in game (no FORT ticket; forum 2875613). Do not invent a workaround. Details: get_skill('uefn-day-sequence'). ",
+      "A Fortnite or UEFN update will not install (launcher says still running, an update fails or loops, UEFN will not update). enable_toolset(epic-update) then epic_update_state. How-to: get_skill('uefn-epic-update-troubleshooting'). Separate from this repo git update (client_status.update). UEFN 43.11: Creator Portal can block publish with \"Experimental editor setting(s)\" even when every Experimental Access option is off. Warning only. Leave those options unchanged. get_skill('uefn-creator-publishing'). Watch only: Launch Session at 30% with Uploading Assets at 0 bytes ([Commit-Progress] 0/N bytes then [AwaitPushChanges], one report). No client tool. The new Verse VM was rolled back on 23 Nov 2026 because it can affect persistent player data. Live sessions use the previous VM, and creators need to take no action. Details: get_skill('uefn-epic-update-troubleshooting'). On mobile, an Input Trigger set to Standard Action (Fire) fires twice per tap (FORT-1202592, Needs Triage). Use a Creative Input Action or debounce. Details: get_skill('uefn-epic-update-troubleshooting'). Launch Session and Push Changes (FORT-1202789, Needs Triage, UEFN 43.12 since 24 Nov 2026) fail after Cooking finished: Failed to connect to beacon or Server connection lost, and the client shows errors.com.epicgames.common.processing. Turn Use Verse VM off (computer use on the dropdown next to Launch Session; no direct tool), retry the launch or push, and record that it was done. Details: get_skill('uefn-epic-update-troubleshooting'). ",
     tools: ['epic_update_state', 'recover_epic_update'],
     already_in_core: [],
     hosted_skills: ['uefn-epic-update-troubleshooting'],

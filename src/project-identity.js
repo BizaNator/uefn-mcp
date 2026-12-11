@@ -17,8 +17,20 @@
 //   3. The live editor's project name (content root of the open world).
 //   4. The .uefnproject file name / island folder name.
 // Nothing is sent when nothing is found. No paths are ever sent.
+//
+// UEFN team (epic_team): UEFN logs, each time a project opens,
+//   LogValkyrie: Ensuring project <Name> (id: <projectId>) in team [<team>]
+// where <projectId> equals bindings.projectId in the .uefnproject. The newest
+// such line for this project gives the team. `[None]` (a personal project,
+// also a Perforce-shared one) sends nothing. UEFN_EPIC_TEAM /
+// UEFN_EPIC_TEAM_NAME override it, for example so a Perforce crew whose seats
+// each own a copy can share one label. The team is an organizing rule, not a
+// permission: the hosted side files a new project into a Studio this account
+// owns or edits that groups the team, else adds the team as a group to the
+// account's default (or only) Studio, else makes a Studio for the account.
+// A team never adds this account to anyone's Studio; that takes an invite.
 
-import { existsSync, readFileSync, readdirSync, statSync } from 'fs';
+import { closeSync, existsSync, openSync, readFileSync, readSync, readdirSync, statSync } from 'fs';
 import { basename, extname, join, resolve } from 'path';
 
 export const PROJECT_HEADER = 'x-uefnmcp-project';
@@ -27,7 +39,7 @@ const ID_KEYS = ['projectguid', 'projectid', 'guid', 'id', 'uefnprojectid'];
 const NAME_KEYS = ['title', 'projectname', 'friendlyname', 'displayname', 'name'];
 const CODE_KEYS = ['islandcode', 'mnemonic', 'linkcode', 'code'];
 
-const BOGUS = /^(?:uefn-?mcp(?:[-_ ].*)?|uefnmcp(?:[-_ ].*)?|grok(?:[-_ ].*)?|claude(?:[-_ ]?(?:code|desktop|ai))?|cursor|chatgpt|openai|codex|copilot|gemini|windsurf|cline|mcp(?:[-_ ]?client)?|client|agent|smoke(?:[-_ ]?test)?|test|default|untitled|project)$/i;
+const BOGUS = /^(?:uefn-?mcp(?:[-_ ].*)?|uefnmcp(?:[-_ ].*)?|grok(?:[-_ ].*)?|claude(?:[-_ ]?(?:code|desktop|ai))?|cursor|chatgpt|openai|codex|copilot|gemini|windsurf|cline|mcp(?:[-_ ]?client)?|client|agent|smoke(?:[-_ ]?test)?|test|default|untitled|project|fortnitegame)$/i;
 
 export function isBogusProjectLabel(raw) {
   const s = String(raw ?? '').trim();
@@ -107,6 +119,81 @@ export function parseProjectFile(text, fileName = '') {
   return out;
 }
 
+const TEAM_LINE_RE = /Ensuring project .*? \(id: \{?([0-9a-fA-F-]{32,36})\}?\) in team \[([^\]\r\n]*)\]/g;
+const GUID_IN_RE = /\{?([0-9a-fA-F]{8}-?[0-9a-fA-F]{4}-?[0-9a-fA-F]{4}-?[0-9a-fA-F]{4}-?[0-9a-fA-F]{12})\}?/;
+const TEAM_TAIL_BYTES = 8 * 1024 * 1024;
+
+/** Turn the text inside `in team [...]` into { epic_team, epic_team_name }; '' fields for None. */
+export function parseTeamLabel(raw) {
+  const s = String(raw ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').trim();
+  if (!s || /^(?:none|null|n\/a|-)$/i.test(s)) return { epic_team: '', epic_team_name: '' };
+  const g = GUID_IN_RE.exec(s);
+  if (g) {
+    const name = s.replace(g[0], '').replace(/[()\[\]:,|]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80);
+    return { epic_team: normalizeGuid(g[1]), epic_team_name: name };
+  }
+  return { epic_team: s.slice(0, 96), epic_team_name: '' };
+}
+
+/**
+ * Newest `in team [...]` for this project id in the given log text.
+ * Returns null when the text never mentions the project.
+ */
+export function teamFromLogText(text, projectId) {
+  const want = normalizeGuid(projectId);
+  if (!want) return null;
+  let hit = null;
+  TEAM_LINE_RE.lastIndex = 0;
+  for (let m; (m = TEAM_LINE_RE.exec(String(text || ''))); ) {
+    if (normalizeGuid(m[1]) === want) hit = parseTeamLabel(m[2]);
+  }
+  return hit;
+}
+
+function editorLogsDir(env) {
+  if (env?.UEFN_LOG_DIR) return env.UEFN_LOG_DIR;
+  return env?.LOCALAPPDATA ? join(env.LOCALAPPDATA, 'UnrealEditorFortnite', 'Saved', 'Logs') : '';
+}
+
+function readTail(file, io) {
+  if (io.readFileSync) return String(io.readFileSync(file, 'utf8'));
+  const size = statSync(file).size;
+  const start = Math.max(0, size - TEAM_TAIL_BYTES);
+  const fd = openSync(file, 'r');
+  try {
+    const buf = Buffer.alloc(size - start);
+    readSync(fd, buf, 0, buf.length, start);
+    return buf.toString('utf8');
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/** Team for a project from the newest editor logs (newest first, up to 6 files). */
+export function teamFromEditorLogs(projectId, { env = process.env, io = {} } = {}) {
+  const dir = editorLogsDir(env);
+  if (!dir || !normalizeGuid(projectId)) return null;
+  const readdir = io.readdirSync || readdirSync;
+  const stat = io.statSync || statSync;
+  let files = [];
+  try {
+    files = readdir(dir)
+      .filter((n) => /^UnrealEditorFortnite.*\.log$/i.test(String(n)))
+      .map((n) => { const f = join(dir, n); let t = 0; try { t = stat(f).mtimeMs || 0; } catch { t = 0; } return { f, t }; })
+      .sort((a, b) => b.t - a.t)
+      .slice(0, 6);
+  } catch {
+    return null;
+  }
+  for (const { f } of files) {
+    let text = '';
+    try { text = readTail(f, io); } catch { continue; }
+    const hit = teamFromLogText(text, projectId);
+    if (hit) return hit;
+  }
+  return null;
+}
+
 let editorHint = null; // { project_dir, project_name } from get_project_info
 let cache = null;
 
@@ -154,15 +241,36 @@ export function detectProjectIdentity({ env = process.env, io = {}, editor = edi
   const display = cleanName(env.UEFN_PROJECT_DISPLAY_NAME);
   if (display && !isBogusProjectLabel(display)) { claim.name = display; claim.source = 'creator_portal'; sources.push('env'); }
   if (!claim.uefn_project_id && !claim.island_code && !claim.name) return null;
+  const envTeam = parseTeamLabel(env.UEFN_EPIC_TEAM);
+  if (envTeam.epic_team) {
+    claim.epic_team = envTeam.epic_team;
+    const n = cleanName(env.UEFN_EPIC_TEAM_NAME) || envTeam.epic_team_name;
+    if (n) claim.epic_team_name = n;
+    sources.push('env');
+  } else if (claim.uefn_project_id) {
+    const logTeam = teamFromEditorLogs(claim.uefn_project_id, { env, io });
+    if (logTeam?.epic_team) {
+      claim.epic_team = logTeam.epic_team;
+      if (logTeam.epic_team_name) claim.epic_team_name = logTeam.epic_team_name;
+      sources.push('editor_log');
+    }
+  }
   return { ...claim, detected_from: [...new Set(sources)] };
 }
 
 /** Cached claim for this process (cleared when the editor reports a different project). */
+let cacheAt = 0;
+const TEAM_RECHECK_MS = 60_000;
+
 export function currentProjectIdentity(opts) {
-  if (cache === null || opts) {
+  // The team line is logged when the project opens, which can be after this
+  // process first looked. A cached claim without a team is re-read once a minute.
+  const stale = cache && !cache.epic_team && cache.uefn_project_id && Date.now() - cacheAt > TEAM_RECHECK_MS;
+  if (cache === null || opts || stale) {
     const found = detectProjectIdentity(opts);
     if (opts) return found;
     cache = found || false;
+    cacheAt = Date.now();
   }
   return cache || null;
 }

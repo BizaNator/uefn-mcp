@@ -7,7 +7,7 @@ description: "Audit and visualize UEFN memory, download size, and startup perfor
 
 **When to use:** publish memory, Project Size, Memory Snapshot, Spatial Profiler, Primitive Stats, or Timing Insights, or when download size doubles (FORT-1179685, Unconfirmed), or cook/size fails with `gamefeatureset_unavailable` / `ContentBeaconV2.FailedToGenerateContentPackage` for retired GameFeatureSet `delmargfs` (no client remediation). Example project: `/ExampleProject`.
 
-Call hosted MCP `list_skills`, then `get_skill('uefn-performance-audit')` through `call_hosted_mcp` for the full playbook. Do not invent parallel flows.
+Production cadence: `get_skill('uefn-production-workflow')`; detailed dressing: `get_skill('uefn-environment-dressing')`. Call hosted MCP `list_skills`, then `get_skill('uefn-performance-audit')` through `call_hosted_mcp` for the full playbook. Do not invent parallel flows.
 
 Local Python 3.10+ stdlib scripts do not upload, control the editor, or delete content:
 

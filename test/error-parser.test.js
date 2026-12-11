@@ -401,7 +401,7 @@ describe('matchKnownLogIssues cookplugin.heartbeattimeout', () => {
   const PORTAL = `[DEP] Backend dependency returned unexpected error ${CODE}`;
   const VALIDATION = `Verse validation failed: ${CODE}`;
 
-  it('classifies a private-version publish as an Epic cook/validation backend failure', () => {
+  it('classifies a private-version publish as a publish validation timeout', () => {
     for (const line of [CODE, PORTAL, VALIDATION, `Upload failed ${CODE}.`, CODE.toUpperCase()]) {
       const hits = matchKnownLogIssues(line);
       const hit = hits.find((item) => item.id === 'cookplugin_heartbeattimeout');
@@ -411,13 +411,13 @@ describe('matchKnownLogIssues cookplugin.heartbeattimeout', () => {
       assert.equal(hit.classification, 'epic_cook_validation_backend');
       assert.equal(hit.transient, undefined);
       assert.equal(hit.serverSide, true);
-      assert.equal(hit.verseFailure, false);
+      assert.equal(hit.verseFailure, undefined);
       assert.equal(hit.remediation, 'retry_once_record_evidence');
       assert.equal(hit.ticket, 'FORT-1206359');
-      assert.equal(hit.status, 'Unconfirmed');
+      assert.equal(hit.status, 'Needs Triage');
       assert.equal(hit.hint, COOKPLUGIN_HEARTBEAT_TIMEOUT_HINT);
-      assert.match(hit.summary, /Epic-side cook\/validation backend failure/);
-      assert.match(hit.summary, /Not caused by Verse code/);
+      assert.match(hit.summary, /The publish validation service timed out/);
+      assert.match(hit.summary, /The cause is unconfirmed/);
       assert.match(hit.summary, /Retry once and record the evidence/);
       assert.match(hit.summary, /Do not edit Verse/);
       assert.match(hit.summary, /escalated by Epic/);
@@ -470,20 +470,20 @@ describe('matchKnownLogIssues cookplugin.heartbeattimeout', () => {
     assert.equal(hit.skill, 'uefn-creator-publishing');
     assert.equal(hit.also, 'uefn-epic-update-troubleshooting');
     assert.equal(hit.classification, 'epic_cook_validation_backend');
-    assert.equal(hit.verseFailure, false);
+    assert.equal(hit.verseFailure, undefined);
     assert.equal(hit.serverSide, true);
     assert.equal(hit.transient, undefined);
     assert.equal(hit.remediation, 'retry_once_record_evidence');
     assert.equal(hit.ticket, 'FORT-1206359');
-    assert.equal(hit.status, 'Unconfirmed');
+    assert.equal(hit.status, 'Needs Triage');
     assert.equal(hit.hint, COOKPLUGIN_HEARTBEAT_TIMEOUT_HINT);
     assert.match(hit.summary, /get_skill\('uefn-creator-publishing'\)/);
     assert.match(hit.summary, /get_skill\('uefn-epic-update-troubleshooting'\)/);
     assert.doesNotMatch(hit.summary, /ask the user|tell the user|wait for the user/i);
     const tool = readFileSync(join(ROOT, 'src', 'server.js'), 'utf8');
     assert.match(tool, new RegExp(CODE.replace(/\./g, '\\.')));
-    assert.match(tool, /Epic-side cook\/validation backend failure/);
-    assert.match(tool, /Not caused by Verse code/);
+    assert.match(tool, /The publish validation service timed out/);
+    assert.match(tool, /The cause is unconfirmed/);
     assert.match(tool, /Retry once and record the evidence/);
     assert.match(tool, /get_skill\(\\?'uefn-creator-publishing\\?'\)/);
     assert.match(tool, /get_skill\(\\?'uefn-epic-update-troubleshooting\\?'\)/);

@@ -37,6 +37,31 @@ class ExecutableNames(unittest.TestCase):
         self.assertIn("EDITOR_PROCESS_NAME = '%s'" % UEFN_EXE[:-4], js)
 
 
+class OwnerApprovedTargets(unittest.TestCase):
+    # Literal image names (MJ26 owner list, 2026-11-16), not the constants under test.
+    EXPECTED = {'obs': 'obs64.exe', 'p4v': 'p4v.exe', 'lore': 'lore-desktop.exe', 'vscode': 'Code.exe',
+                'epic_launcher': 'EpicGamesLauncher.exe', 'explorer': 'explorer.exe'}
+
+    def test_extra_targets_are_the_owner_list(self):
+        for name, exe in self.EXPECTED.items():
+            self.assertEqual(bridge.CAPTURE_TARGETS[name], exe)
+        self.assertEqual(set(bridge.CAPTURE_TARGETS), {'uefn', 'fortnite', *self.EXPECTED})
+
+    def test_js_and_python_target_maps_match(self):
+        js = (ROOT/'src/window-capture.js').read_text(encoding='utf-8')
+        for name, exe in self.EXPECTED.items():
+            self.assertRegex(js, r"%s: '%s'" % (re.escape(name), re.escape(exe)))
+        server = (ROOT/'src/server.js').read_text(encoding='utf-8')
+        self.assertIn("z.enum(['uefn', 'fortnite', 'obs', 'p4v', 'lore', 'vscode', 'epic_launcher', 'explorer'])", server)
+
+    def test_shell_windows_are_never_targets(self):
+        self.assertTrue({'Progman', 'WorkerW', 'Shell_TrayWnd', 'Shell_SecondaryTrayWnd'} <= bridge.SHELL_WINDOW_CLASSES)
+        with patch.object(bridge, '_window_class', create=True, return_value='Shell_TrayWnd'):
+            self.assertTrue(bridge._is_shell_window(1))
+        with patch.object(bridge, '_window_class', create=True, return_value='CabinetWClass'):
+            self.assertFalse(bridge._is_shell_window(1))
+
+
 class Capture(unittest.TestCase):
     def setUp(self):
         self.w = window()
@@ -70,6 +95,18 @@ class Capture(unittest.TestCase):
         self.assertEqual(out['origin'], [-100, 50]); self.assertEqual(self.calls[0][2], 1280)
         self.assertEqual(out['print_mode'], 'full_content'); self.assertEqual(out['dialogs'], [])
         self.assertEqual(self.calls[0][3], bridge.CAPTURE_TIMEOUT_S)
+    def test_title_and_its_uniqueness_are_reported_for_a_title_bound_recorder(self):
+        other = window('102', 43)
+        cases = [([(copy.deepcopy(self.w), MAIN_TITLE)], MAIN_TITLE, True),
+                 ([(copy.deepcopy(self.w), MAIN_TITLE), (other, MAIN_TITLE)], MAIN_TITLE, False),
+                 ([(copy.deepcopy(self.w), MAIN_TITLE), (other, 'Message Log')], MAIN_TITLE, True),
+                 ([(copy.deepcopy(self.w), '')], None, False),
+                 ([(other, 'Message Log')], None, False)]
+        for listed, title, unique in cases:
+            with patch.object(bridge, '_list_capture_windows', lambda target, listed=listed: listed, create=True), patch.object(bridge, '_WIN', True), patch.object(bridge, 'desktop_problem', lambda: None, create=True):
+                out = self.run_capture(window={'hwnd': self.w['hwnd'], 'pid': self.w['pid']})
+            self.assertTrue(out['ok'], out)
+            self.assertEqual((out['title'], out['title_unique']), (title, unique), listed)
     def test_ambiguity_refuses_without_capture(self):
         # Two editor processes, both main-titled or both untitled: refuse.
         for pair in ([(window(), MAIN_TITLE), (window('102', 43), MAIN_TITLE)],
@@ -277,5 +314,59 @@ class WorkerClosure(unittest.TestCase):
                     bridge._capture_worker_call(window(),[0,0,100,50],1280)
             pid=int(pidfile.read_text())
             with self.assertRaises(ProcessLookupError): os.kill(pid,0)
+
+
+class VideoCapture(unittest.TestCase):
+    def setUp(self):
+        self.identity = window(rect=[0, 0, 640, 360])
+        self.request = {"target": "uefn", "window": {key: self.identity[key] for key in ("hwnd", "pid", "process_started")},
+                        "width": 640, "height": 360, "seconds": 2}
+        self.frames = []
+        self.now = 0
+
+    def sleep(self, delay):
+        self.now += delay
+
+    def write(self, pixels):
+        self.frames.append(len(pixels))
+
+    def flush(self):
+        pass
+
+    def test_streams_the_exact_window_at_bounded_frame_count(self):
+        pixels = bytes(640 * 360 * 4)
+        with patch.object(bridge, '_capture_window_identity', return_value=self.identity, create=True), \
+             patch.object(bridge, '_capture_window_pixels_native', return_value=(pixels, 640, 360, 1, 'full_content'), create=True) as paint:
+            bridge._record_window_frames(self.request, self, lambda: self.now, self.sleep)
+        self.assertEqual(self.frames, [len(pixels)] * 60)
+        self.assertEqual(paint.call_count, 60)
+        paint.assert_called_with(self.identity, [0, 0, 640, 360], bridge.CAPTURE_DEFAULT_EDGE)
+        self.assertAlmostEqual(self.now, 59 / 30)
+
+    def test_process_change_before_frame_write_refuses(self):
+        other = dict(self.identity, process_started='124')
+        with patch.object(bridge, '_capture_window_identity', side_effect=[self.identity, self.identity, other], create=True), \
+             patch.object(bridge, '_capture_window_pixels_native', return_value=(b'', 640, 360, 1, 'full_content'), create=True):
+            with self.assertRaisesRegex(ValueError, 'window_identity_changed'):
+                bridge._record_window_frames(self.request, self)
+        self.assertEqual(self.frames, [])
+
+    def test_slower_frames_preserve_media_wall_time(self):
+        pixels = bytes(640 * 360 * 4)
+        def paint(*_):
+            self.now += 0.05
+            return pixels, 640, 360, 1, 'full_content'
+        with patch.object(bridge, '_capture_window_identity', return_value=self.identity, create=True), \
+             patch.object(bridge, '_capture_window_pixels_native', side_effect=paint, create=True) as calls:
+            bridge._record_window_frames(self.request, self, lambda: self.now, self.sleep)
+        self.assertEqual(len(self.frames), 60)
+        self.assertLess(calls.call_count, 60)
+        self.assertLess(self.now, 2.1)
+
+    def test_video_selector_requires_all_identity_pins(self):
+        del self.request['window']['pid']
+        with patch.object(bridge, '_capture_window_identity', side_effect=AssertionError('unexpected OS capture'), create=True):
+            with self.assertRaisesRegex(ValueError, 'invalid_video_target'):
+                bridge._record_window_frames(self.request, self)
 
 if __name__ == '__main__': unittest.main()

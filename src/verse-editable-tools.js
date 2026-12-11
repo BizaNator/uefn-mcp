@@ -29,6 +29,7 @@
 // Background: B:/Brains/Skills/Unreal/UEFN-MCP-TOOLING.md section 3.
 
 import { runEditorPython } from './editor-python-client.js';
+import { SAFE_ACTORS_PY } from './safe-actors.js';
 
 // Native Creative device wrapper classes (the type of a device @editable).
 // Epic ships them from /CreativeCoreDevices/ and from one /CRD_<Name>/ game
@@ -124,7 +125,7 @@ RESULT = {
   'outer_actor': None if outer_actor is None else outer_actor.get_path_name(),
   'outer_actor_label': None if outer_actor is None else outer_actor.get_actor_label(),
   'outer_actor_class': None if outer_actor is None else outer_actor.get_class().get_path_name(),
-  'outer_actor_in_loaded_level': None if outer_actor is None else outer_actor in actors,
+  'outer_actor_in_loaded_level': None if outer_actor is None else _uefn_in_level(outer_actor),
   'outer_actor_distinct_from_device': None if outer_actor is None else outer_actor != pad,
   'outer_chain': outer_chain,
   'outer_status': outer_status,
@@ -249,7 +250,7 @@ wrapper_name = None
 if initializing:
     # The script pointer is established by the existing Verse graph inspector.
     # Discover the real instance; never synthesize an inner/hashed property path.
-    if not isinstance(pad, unreal.Actor) or pad not in actors:
+    if not isinstance(pad, unreal.Actor) or not _uefn_in_level(pad):
         raise Exception('Device is not an Actor in the loaded level - refusing to initialize reference')
     script = pad.get_editor_property('script')
     if script is None or isinstance(script, unreal.Actor):
@@ -295,7 +296,7 @@ if not isinstance(target, unreal.Actor):
 # 3b. must live in the currently loaded editor world, not another package.
 editor_world = unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).get_editor_world()
 target_world = target.get_world()
-if editor_world is None or target_world is None or target_world != editor_world or target not in actors:
+if editor_world is None or target_world is None or target_world != editor_world or not _uefn_in_level(target):
     raise Exception('Target %s is not in the current loaded world (%s) - refusing to bind'
                     % (target.get_path_name(),
                        'None' if editor_world is None else editor_world.get_path_name()))
@@ -491,6 +492,7 @@ export function buildBindVerseEditableReferenceArray({
   }
   return `
 import json, re, unreal
+${SAFE_ACTORS_PY}
 FIELD = ${JSON.stringify(field)}
 DEVICE_LABEL = ${deviceLabel ? JSON.stringify(deviceLabel) : 'None'}
 DEVICE_PATH  = ${devicePath ? JSON.stringify(devicePath) : 'None'}
@@ -500,7 +502,8 @@ EXPECTED_TARGET_CLASS = ${JSON.stringify(expectedTargetClass)}
 COMPONENT_PATH = ${verseComponentPath ? JSON.stringify(verseComponentPath) : 'None'}
 APPEND, SAVE, FORCE, DRY_RUN = ${bool(append)}, ${bool(save)}, ${bool(force)}, ${bool(dryRun)}
 
-actors = unreal.get_editor_subsystem(unreal.EditorActorSubsystem).get_all_level_actors()
+# UEFN 44.00 crashes on whole-level enumeration (FORT-1209377); this queries by class there.
+actors = _uefn_level_actors()
 if DEVICE_PATH:
     pad = unreal.find_object(None, DEVICE_PATH)
     if pad is None:
@@ -672,11 +675,13 @@ function bool(v) { return v ? 'True' : 'False'; }
 function pythonPreamble({ deviceLabel, devicePath, field }, { readSavedActor = true } = {}) {
   return `
 import json, re, unreal
+${SAFE_ACTORS_PY}
 FIELD = ${JSON.stringify(field)}
 DEVICE_LABEL = ${deviceLabel ? JSON.stringify(deviceLabel) : 'None'}
 DEVICE_PATH  = ${devicePath ? JSON.stringify(devicePath) : 'None'}
 
-actors = unreal.get_editor_subsystem(unreal.EditorActorSubsystem).get_all_level_actors()
+# UEFN 44.00 crashes on whole-level enumeration (FORT-1209377); this queries by class there.
+actors = _uefn_level_actors()
 
 # --- 1. discovery ---------------------------------------------------------------
 if DEVICE_PATH:

@@ -44,7 +44,7 @@ beforeEach(() => {
   mkdirSync(content, { recursive: true });
   writeFileSync(join(island, 'SampleIsland.uefnproject'), '{}');
   const local = mkdtempSync(join(tmpdir(), 'modgate-local-'));
-  env = { UEFN_PROJECT_PATH: island, LOCALAPPDATA: local, UEFN_LOG_DIR: join(local, 'Logs'), UEFN_MODERATION_LOG_STATE: join(local, 'log_state.json') };
+  env = { UEFN_PROJECT_PATH: island, LOCALAPPDATA: local, UEFN_LOG_DIR: join(local, 'Logs'), UEFN_MODERATION_LOG_STATE: join(local, 'log_state.json'), UEFN_STUDIO_ALERTS: '0', UEFN_MODERATION_TOAST: '0' };
 });
 
 const gate = (args, now = new Date('2026-11-04T12:00:00Z')) => moderationGate({ projectPath: island, env, now, ...args });

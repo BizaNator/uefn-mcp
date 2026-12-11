@@ -5,7 +5,7 @@
 // A paid license purchase stays on UEFN_MCP_AUTONOMY_SPEND.
 
 import { autonomyMode, AUTONOMY_GATES } from './autonomy-policy.js';
-import { editorDiscoveryPayload, editorDiscoveryRows } from './editor-capabilities.js';
+import { describeEditorToolset, editorDescribeTool, editorDiscoveryPayload, editorDiscoveryRows } from './editor-capabilities.js';
 
 const PURCHASE = /\b(purchase|purchasing|buy|buying|checkout)\b/i;
 const INSTALL = /\binstall(?:ing|s|ed)?\b/i;
@@ -114,13 +114,10 @@ export async function loadLiveFabIndex(request) {
     toolsets = editorDiscoveryRows(editorDiscoveryPayload(raw), 'toolsets');
   }
   const fabSets = toolsets.filter((set) => mentionsFab(`${set.name} ${set.description || ''}`));
-  if (top.some((tool) => tool.name === 'describe_toolset')) {
+  const describeTool = editorDescribeTool(top);
+  if (describeTool) {
     for (const set of fabSets) {
-      const raw = await request('tools/call', {
-        name: 'describe_toolset',
-        arguments: { toolset_name: set.name },
-      });
-      const described = editorDiscoveryRows(editorDiscoveryPayload(raw), 'tools');
+      const described = await describeEditorToolset(request, describeTool, set.name);
       for (const tool of described) {
         tools.push({
           ...tool,

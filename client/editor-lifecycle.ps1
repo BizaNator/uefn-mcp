@@ -60,10 +60,19 @@ function Get-LifecycleInventory {
   foreach ($process in @(Get-Process -ErrorAction Stop | Where-Object { $names -contains $_.ProcessName })) {
     $cim=Get-CimInstance -ClassName Win32_Process -Filter "ProcessId = $($process.Id)" -OperationTimeoutSec 3 -ErrorAction Stop
     # A process that exited during the census is absent, not a custody conflict
-    # (EROS 2026-11-17: the crash reporter exits a few seconds after a forced kill).
+    # (dev machine run 2026-11-17: the crash reporter exits a few seconds after a forced kill).
     $process.Refresh()
     if ($process.HasExited) { continue }
-    if (-not $cim -or -not $cim.ExecutablePath -or -not $cim.CommandLine) { throw 'Process identity unavailable; cannot establish absence or custody' }
+    if (-not $cim -or -not $cim.ExecutablePath -or -not $cim.CommandLine) {
+      $owner=$null; $caller=$null
+      if ($process.ProcessName -eq 'UnrealEditorFortnite-Win64-Shipping') {
+        try { $owner=Get-LifecycleProcessToken $process.Id; $caller=Get-LifecycleProcessToken $PID } catch { }
+      }
+      if ($owner -and $caller -and $owner.Elevated -and $owner.UserSid -ceq $caller.UserSid -and $owner.SessionId -eq $caller.SessionId) {
+        throw 'Elevated editor process identity unavailable. Use an elevated lifecycle controller from the same user and desktop session to establish custody.'
+      }
+      throw 'Process identity unavailable; cannot establish absence or custody'
+    }
     $ticks=$process.StartTime.ToUniversalTime().Ticks.ToString([Globalization.CultureInfo]::InvariantCulture)
     if ([int]$cim.SessionId -ne $process.SessionId) { throw 'Process identity changed during census' }
     @{pid=$process.Id;startTimeUtcTicks=$ticks;exe=[string]$cim.ExecutablePath;sessionId=[int]$cim.SessionId;commandLine=[string]$cim.CommandLine;name=$process.ProcessName}
@@ -72,9 +81,10 @@ function Get-LifecycleInventory {
 
 function Test-LifecycleProjectProcess($Target,$Project,$Context) {
   if ($Target.name -ne 'UnrealEditorFortnite-Win64-Shipping' -or $Target.exe -ine $Project.exe -or $Target.sessionId -ne $Context.sessionId) { return $false }
-  $quoted='(?:^|\s)"'+[regex]::Escape($Project.file)+'"(?=\s|$)'
-  $bare='(?:^|\s)'+[regex]::Escape($Project.file)+'(?=\s|$)'
-  return [bool]($Target.commandLine -match $quoted -or ($Project.file -notmatch '\s' -and $Target.commandLine -match $bare))
+  $arguments=@([regex]::Matches($Target.commandLine,'(?:[^\s"]|"[^"]*")+') | Select-Object -Skip 1 | ForEach-Object { $_.Value.Replace('"','') })
+  $paths=@($arguments | Where-Object { $_ -imatch '^-ValkyrieProject=' -or ($_ -notlike '-*' -and $_ -ilike '*.uefnproject') } |
+    ForEach-Object { ($_ -ireplace '^-ValkyrieProject=','').Replace('\','/') } | Select-Object -Unique)
+  return ($paths.Count -eq 1 -and $paths[0] -ieq $Project.file.Replace('\','/'))
 }
 
 function Test-LifecycleExactProcess($Left,$Right) {
@@ -264,7 +274,7 @@ function ConvertFrom-LifecycleRelayProof($Response,[string]$Nonce,$Target,$Proje
 
 function Test-LifecycleCompanion($Process) {
   # Every UEFN launch starts its own crash reporter with -MONITOR=<editor pid>
-  # (EROS 2026-11-17). It is the editor's companion, never an independent editor.
+  # (dev machine run 2026-11-17). It is the editor's companion, never an independent editor.
   return ($Process.name -like 'CrashReportClient*' -and [string]$Process.commandLine -match '(?:^|\s)-MONITOR=\d+(?=\s|$)')
 }
 function Get-LifecycleCompanions([int]$EditorPid) {
@@ -301,12 +311,53 @@ function Send-LifecycleClose($Target) {
   if ($process.StartTime.ToUniversalTime().Ticks.ToString() -cne $Target.startTimeUtcTicks -or $process.Path -ine $Target.exe -or $process.SessionId -ne $Target.sessionId) { throw 'Process changed immediately before normal close' }
   return $process.CloseMainWindow()
 }
-function Start-LifecycleProcess($Project,[string]$EditorExe) {
+function Initialize-LifecycleTokenType {
+  if (-not ('UefnLifecycleToken' -as [type])) { Add-Type -Path (Join-Path $PSScriptRoot 'editor-launch-token.cs') -ErrorAction Stop }
+}
+function Get-LifecycleProcessToken([int]$ProcessId) {
+  Initialize-LifecycleTokenType
+  return [UefnLifecycleToken]::ReadProcess($ProcessId)
+}
+function Test-LifecycleMediumToken($Token) {
+  return (-not $Token.Elevated -and $Token.IntegrityLevel -ge 0x2000 -and $Token.IntegrityLevel -lt 0x3000)
+}
+function Get-LifecycleLaunchProfile($Context,$Controller) {
+  Initialize-LifecycleTokenType
+  [UefnLifecycleToken]::CheckDesktop($Controller.UserSid,$Context.sessionId)
+  $localAppData=[Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData,[Environment+SpecialFolderOption]::DoNotVerify)
+  if (-not $localAppData) { throw 'The desktop user LocalAppData path is unavailable' }
+  if (-not $Controller.Elevated -and -not (Test-LifecycleMediumToken $Controller)) { throw 'Lifecycle launch must run in a medium or elevated interactive user shell' }
+  return @{localAppData=$localAppData;useDesktopToken=[bool]$Controller.Elevated;userSid=$Controller.UserSid;sessionId=$Context.sessionId}
+}
+function Set-LifecycleProjectStartup($Project,$Profile,$Config,[string]$OperationId) {
+  $output=& $Config.node $Config.startupHelper $Profile.localAppData $Project.file $OperationId
+  if ($LASTEXITCODE -ne 0) { throw 'Could not prepare the desktop user startup INI; no editor was launched' }
+  $receipt=$output | ConvertFrom-Json -ErrorAction Stop
+  if (-not $receipt.iniPath -or -not ($receipt.changed -is [bool]) -or ($receipt.changed -and $receipt.previousSha256 -cnotmatch '^(absent|[0-9a-f]{64})$')) { throw 'Editor startup INI helper result is invalid' }
+  return $receipt
+}
+function Complete-LifecycleProjectStartup($Project,$Profile,$Config,[string]$OperationId,$Receipt,[string]$Disposition) {
+  $output=& $Config.node $Config.startupHelper $Profile.localAppData $Project.file $OperationId $Disposition $Receipt.previousSha256
+  if ($LASTEXITCODE -ne 0) { throw 'Editor startup INI disposition failed; inspect the startup receipt and any retained backup' }
+  $resolved=$output | ConvertFrom-Json -ErrorAction Stop
+  $expected=if ($Disposition -ceq 'verified') { 'verified' } else { 'restored' }
+  if ($resolved.status -cne $expected -or $null -ne $resolved.backupPath) { throw 'Editor startup INI disposition result is invalid' }
+  return $resolved
+}
+function Start-LifecycleProcess($Project,[string]$EditorExe,$Profile) {
   # No universal UEFN Python launch flag is verified. Project flag/init are mandatory;
   # functional relay proof is required after normal project-only startup. Never use
   # -ExecutePythonScript: that mode shuts down the editor after the script completes.
-  $started=Start-Process -FilePath $EditorExe -ArgumentList ('"'+$Project.file+'"') -WorkingDirectory (Split-Path -Parent $EditorExe) -PassThru -ErrorAction Stop
-  return @{pid=$started.Id;startTimeUtcTicks=$started.StartTime.ToUniversalTime().Ticks.ToString();sessionId=$started.SessionId}
+  $arguments='-ValkyrieProject="'+$Project.file+'"'
+  if ($Profile.useDesktopToken) {
+    $started=[UefnLifecycleToken]::StartFromDesktop($EditorExe,$arguments,$Profile.userSid,$Profile.sessionId)
+    return @{pid=$started.Pid;startTimeUtcTicks=$started.StartTicks.ToString();sessionId=$Profile.sessionId}
+  }
+  $info=New-Object Diagnostics.ProcessStartInfo
+  $info.FileName=$EditorExe; $info.Arguments=$arguments; $info.WorkingDirectory=Split-Path -Parent $EditorExe; $info.UseShellExecute=$false
+  $process=[Diagnostics.Process]::Start($info)
+  try { return @{pid=$process.Id;startTimeUtcTicks=$process.StartTime.ToUniversalTime().Ticks.ToString();sessionId=$process.SessionId} }
+  finally { $process.Dispose() }
 }
 
 function Resolve-LifecyclePythonEnable([string]$EpicMcpUrl) {
@@ -317,7 +368,9 @@ function Resolve-LifecyclePythonEnable([string]$EpicMcpUrl) {
   $node=(Get-Command node -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
   $helper=Join-Path (Split-Path -Parent $PSScriptRoot) 'scripts/enable-editor-python.mjs'
   if (-not (Test-Path -LiteralPath $helper -PathType Leaf)) { throw 'Packaged bounded Python enable helper is missing; no lifecycle effects allowed' }
-  return @{url=$uri.AbsoluteUri;port=$uri.Port;node=$node;helper=$helper}
+  $startupHelper=Join-Path (Split-Path -Parent $PSScriptRoot) 'src/editor-project-startup.js'
+  if (-not (Test-Path -LiteralPath $startupHelper -PathType Leaf)) { throw 'Packaged editor startup INI helper is missing; no lifecycle effects allowed' }
+  return @{url=$uri.AbsoluteUri;port=$uri.Port;node=$node;helper=$helper;startupHelper=$startupHelper}
 }
 function Invoke-LifecycleEnablePython($Config,[string]$ApprovalFile,[string]$OperationId,[int]$TimeoutMs,[switch]$ReadinessOnly) {
   if ($TimeoutMs -lt 100) { throw 'No deadline remains for Python enable' }
@@ -338,7 +391,7 @@ function Invoke-LifecycleEnablePython($Config,[string]$ApprovalFile,[string]$Ope
     if (-not $process.WaitForExit($TimeoutMs)) { throw 'Python enable helper deadline elapsed; outcome unknown. Do not repeat.' }
     if (-not $out.Wait(100) -or -not $err.Wait(100)) { throw 'Python enable helper output incomplete; outcome unknown' }
     if ($process.ExitCode -ne 0) {
-      # Surface the helper's own bounded reason (EROS 2026-11-17 only saw the generic text).
+      # Surface the helper's own bounded reason (a dev machine run 2026-11-17 only saw the generic text).
       $reason=''
       try { $reason=[string]($out.Result | ConvertFrom-Json).error } catch { $reason=([string]$err.Result).Trim() }
       if ($reason.Length -gt 300) { $reason=$reason.Substring(0,300) }
@@ -353,7 +406,7 @@ function Invoke-LifecycleEnablePython($Config,[string]$ApprovalFile,[string]$Ope
 function Invoke-EditorLifecycle {
   param([string]$ProjectPath,[string]$EditorExe,[string]$Action='skip',[string]$ApprovalFile,[string]$OperationId,
     [int]$TimeoutSec=300,[int]$RelayPort=8765,[int]$VersePort=1962,[switch]$WhatIfOnly,[switch]$UseScheduledTask,[string]$EpicMcpUrl,[switch]$Force,[int]$HumanIdleSec=-1,[switch]$PythonReadinessOnly)
-  $result=[pscustomobject][ordered]@{ok=$false;status='refused';action=$Action;operationId=$OperationId;projectFile=$ProjectPath;launched=$false;closed=$false;alreadyOpen=$false;pid=$null;sessionId=$null;relay=$false;verseWorkflow=$false;verseVerification='owned_listener_only';uncertain=$false;retryAllowed=$false;error=$null}
+  $result=[pscustomobject][ordered]@{ok=$false;status='refused';action=$Action;operationId=$OperationId;projectFile=$ProjectPath;launched=$false;closed=$false;alreadyOpen=$false;pid=$null;sessionId=$null;relay=$false;verseWorkflow=$false;verseVerification='owned_listener_only';existingElevated=$null;existingIntegrityLevel=$null;launchedElevated=$null;launchedIntegrityLevel=$null;projectStartup=$null;projectOpenVerified=$false;uncertain=$false;retryAllowed=$false;error=$null}
   $mutex=$null; $effectAttempted=$false; $intentAttempted=$false; $approval=$null
   $clock=[Diagnostics.Stopwatch]::StartNew()
   try {
@@ -365,6 +418,8 @@ function Invoke-EditorLifecycle {
     $context=Get-LifecycleContext
     if ($WhatIfOnly -or $Action -eq 'skip') { $result.status='read_only_no_effects'; return [pscustomobject]$result }
     $mutex=Enter-LifecycleMutex
+    $controller=Get-LifecycleProcessToken $PID
+    if ($controller.SessionId -ne $context.sessionId) { throw 'Lifecycle controller token is outside the active desktop session' }
     $inventory=@(Get-LifecycleCensus $false)
     $target=$null; $adopted=$false
     if ($inventory.Count -gt 0) {
@@ -381,6 +436,11 @@ function Invoke-EditorLifecycle {
         throw ('Existing editor/game/crash process conflicts with exact project custody.'+$hint)
       }
       $result.pid=$target.pid; $result.sessionId=$target.sessionId
+      $owner=Get-LifecycleProcessToken $target.pid
+      if ($owner.UserSid -cne $controller.UserSid -or $owner.SessionId -ne $context.sessionId) { throw 'Existing editor is owned by another Windows user or session; no close or launch allowed' }
+      $result.existingElevated=[bool]$owner.Elevated; $result.existingIntegrityLevel=$owner.IntegrityLevel
+      if ($owner.Elevated -and $Action -eq 'launch') { throw 'Existing editor is elevated. Request relaunch to replace it using the normal lifecycle close safeguards.' }
+      if ($owner.IntegrityLevel -gt $controller.IntegrityLevel) { throw 'Existing editor has higher integrity than the lifecycle controller. Run the same-user controller elevated in this desktop session for a guarded close or relaunch.' }
     }
     if ($Action -eq 'launch' -and $target) {
       if (-not (Test-LifecycleOwnedListener $RelayPort $target.pid) -or -not (Test-LifecycleOwnedListener $VersePort $target.pid)) { throw 'Existing editor is not verified healthy; launch never closes an existing editor' }
@@ -389,12 +449,15 @@ function Invoke-EditorLifecycle {
       $fresh=@(Get-LifecycleCensus $adopted)
       if ($fresh.Count -ne 1 -or -not (Test-LifecycleExactProcess $fresh[0] $target)) { throw 'Process changed during readiness observation' }
       if ($clock.Elapsed.TotalSeconds -ge $TimeoutSec) { throw 'Operation deadline elapsed during existing editor verification' }
-      $result.ok=$true; $result.alreadyOpen=$true; $result.relay=$true; $result.verseWorkflow=$true; $result.status='already_open_verified'
+      $result.ok=$true; $result.alreadyOpen=$true; $result.relay=$true; $result.verseWorkflow=$true; $result.projectOpenVerified=$true; $result.status='already_open_verified'
       return [pscustomobject]$result
     }
     if ($Action -ne 'launch' -and -not $target) { throw 'Approved close/relaunch requires the exact existing editor' }
-    $enableConfig=$null
-    if ($Action -ne 'close') { $enableConfig=Resolve-LifecyclePythonEnable $EpicMcpUrl }
+    $enableConfig=$null; $launchProfile=$null
+    if ($Action -ne 'close') {
+      $launchProfile=Get-LifecycleLaunchProfile $context $controller
+      $enableConfig=Resolve-LifecyclePythonEnable $EpicMcpUrl
+    }
     if ($target) {
       if ($HumanIdleSec -lt 0) { $HumanIdleSec=if ($env:UEFN_LIFECYCLE_HUMAN_IDLE_SEC) { [int]$env:UEFN_LIFECYCLE_HUMAN_IDLE_SEC } else { 60 } }
       $idle=Get-LifecycleIdleSeconds
@@ -473,7 +536,10 @@ function Invoke-EditorLifecycle {
     Assert-LifecycleIntentStillCurrent $ApprovalFile $approval
     if ($clock.Elapsed.TotalSeconds -ge $TimeoutSec) { throw 'Operation deadline elapsed at final launch boundary' }
     $effectAttempted=$true
-    $started=Start-LifecycleProcess $project $project.exe
+    $result.projectStartup=Set-LifecycleProjectStartup $project $launchProfile $enableConfig $OperationId
+    Assert-LifecycleIntentStillCurrent $ApprovalFile $approval
+    if (@(Get-LifecycleCensus $adopted).Count -ne 0 -or $clock.Elapsed.TotalSeconds -ge $TimeoutSec) { throw 'Process custody or deadline changed while preparing the startup INI; no editor was launched' }
+    $started=Start-LifecycleProcess $project $project.exe $launchProfile
     $newId=$started.pid
     $result.launched=$true; $result.pid=$newId
     if ($newId -le 0 -or $started.sessionId -ne $context.sessionId -or $started.startTimeUtcTicks -notmatch '^[1-9][0-9]*$') { throw 'Started process identity could not be anchored' }
@@ -495,6 +561,9 @@ function Invoke-EditorLifecycle {
       if ($launched -and -not (Test-LifecycleExactProcess $current[0] $launched)) { throw 'Launched process identity changed' }
       $launched=$current[0]; $result.sessionId=$launched.sessionId
       if (-not $launchRecorded) {
+        $openedToken=Get-LifecycleProcessToken $newId
+        $result.launchedElevated=[bool]$openedToken.Elevated; $result.launchedIntegrityLevel=$openedToken.IntegrityLevel
+        if ($openedToken.UserSid -cne $launchProfile.userSid -or $openedToken.SessionId -ne $launchProfile.sessionId -or -not (Test-LifecycleMediumToken $openedToken)) { throw 'Started editor is not verified as the requested desktop user at medium integrity; readiness automation stopped' }
         Write-LifecycleLaunchRecord $approval $OperationId $launched $enableConfig.url
         $launchRecorded=$true
       }
@@ -517,12 +586,25 @@ function Invoke-EditorLifecycle {
     $last=@(Get-LifecycleCensus $adopted)
     if ($last.Count -ne 1 -or -not (Test-LifecycleExactProcess $last[0] $launched)) { throw 'Process changed during final readiness observation' }
     if ($clock.Elapsed.TotalSeconds -ge $TimeoutSec) { throw 'Operation deadline elapsed during final readiness verification' }
-    $result.ok=$true; $result.relay=$true; $result.verseWorkflow=$true; $result.status='launched_python_verified'
+    $result.ok=$true; $result.relay=$true; $result.verseWorkflow=$true; $result.projectOpenVerified=$true; $result.status='launched_python_verified'
   } catch {
     $result.error=$_.Exception.Message
     $result.uncertain=$effectAttempted
     if ($effectAttempted) { $result.status='outcome_unknown_do_not_retry' }
   } finally {
+    if ($result.projectStartup -and $result.projectStartup.changed) {
+      $startup=$result.projectStartup
+      $disposition=if ($result.ok -and $result.projectOpenVerified) { 'verified' } else { 'rollback' }
+      try {
+        $resolved=Complete-LifecycleProjectStartup $project $launchProfile $enableConfig $OperationId $startup $disposition
+        $result.projectStartup=[pscustomobject]@{iniPath=$startup.iniPath;changed=$true;backupPath=$resolved.backupPath;status=$resolved.status}
+      } catch {
+        $status=if ($disposition -ceq 'verified') { 'cleanup_failed' } else { 'rollback_failed' }
+        $detail=$_.Exception.Message
+        $result.projectStartup=[pscustomobject]@{iniPath=$startup.iniPath;changed=$true;backupPath=$startup.backupPath;status=$status;error=$detail}
+        if ($disposition -ceq 'rollback') { $result.error+=' Startup INI rollback could not be confirmed: '+$detail }
+      }
+    }
     try { Exit-LifecycleMutex $mutex } catch { $result.ok=$false; $result.uncertain=$true; $result.status='outcome_unknown_do_not_retry'; $result.error='Lifecycle mutex release failed: '+$_.Exception.Message }
     if ($intentAttempted) {
       try { Write-LifecycleOutcomeJournal $approval $result }

@@ -10,7 +10,7 @@ const read = (rel) => readFileSync(join(root, rel), 'utf8');
 const ASK = /ask the user|tell the user|wait for the user/i;
 const PRIVATE = /[A-Za-z]:\\|GameDev|CityOfBrains/;
 
-const HEARTBEAT = /Private-version publish fails Verse validation with `?errors\.com\.epicgames\.cookplugin\.heartbeattimeout`? every time, even with no Verse errors in the editor \(FORT-1206359, Unconfirmed, escalated by Epic\)\. Epic-side cook\/validation backend failure\. Not caused by Verse code\. Retry once and record the evidence\. Do not edit Verse\. Details: `?get_skill\(\\?'uefn-creator-publishing\\?'\)`? and `?get_skill\(\\?'uefn-epic-update-troubleshooting\\?'\)`?/;
+const HEARTBEAT = /Private-version publish fails Verse validation with `?errors\.com\.epicgames\.cookplugin\.heartbeattimeout`? even when the editor reports no Verse errors \(FORT-1206359, Needs Triage, escalated by Epic\)\. The publish validation service timed out\. The cause is unconfirmed\. Retry once and record the evidence\. Do not edit Verse\. Details: `?get_skill\(\\?'uefn-creator-publishing\\?'\)`? and `?get_skill\(\\?'uefn-epic-update-troubleshooting\\?'\)`?/;
 const ELIMINATION = /Unticking Show Elimination Feed still shows joined and guard-eliminated messages \(FORT-1206377, Unconfirmed\)\. No workaround is documented\. Do not invent one\. Details: `?get_skill\(\\?'UI\\?'\)`? and `?get_skill\(\\?'uefn-epic-update-troubleshooting\\?'\)`?/;
 const LIGHT = /Watch only: a custom Light Function on the Day Sequence Sun does not show in game \(no FORT ticket; forum 2875613\)\. Do not invent a workaround\. Details: `?get_skill\(\\?'uefn-day-sequence\\?'\)`?/;
 
@@ -18,8 +18,6 @@ const LOOKUP = [
   'AGENTS.md',
   'CLAUDE.md',
   'src/server.js',
-  'src/toolsets.js',
-  'scripts/print-mcp-config.mjs',
 ];
 
 function window(text, start) {
@@ -29,7 +27,7 @@ function window(text, start) {
 }
 
 describe('Scout 2026-12-02 known-issue pointers', () => {
-  it('classifies FORT-1206359 as an Epic cook/validation backend failure', () => {
+  it('classifies FORT-1206359 as a publish validation timeout', () => {
     const publishing = read('skills/uefn-creator-publishing/SKILL.md');
     assert.equal(read('plugins/uefnmcp/skills/uefn-creator-publishing/SKILL.md'), publishing);
     assert.match(publishing, HEARTBEAT);
