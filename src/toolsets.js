@@ -362,14 +362,14 @@ export const TOOLSETS = Object.freeze([
   },
   {
     id: 'p4',
-    title: 'Perforce (read-only)',
+    title: 'Perforce',
     when_to_use:
-      "Depot path, opened files, where, sync preview, status. Submit stays human-gated. Playbook: get_skill(uefn-p4). Unreal Revision Control is Lore-backed UEFN source control, not Perforce. A hang on autosave, sync, or check-in (FORT-1205553, Unconfirmed, watch-only; aliases urc-hang, revision-control-hang, fort-1205553) has no tool and no fix: leave it running, do not disable revision control, and do not delete .lore or .urc. Playbook: get_skill('uefn-lore'). Unconfirmed (no FORT number; aliases lore-repository-not-found, urc-repository-not-found; forum https://forums.unrealengine.com/t/2876753; UEFN 43.12): every new project created with Lore checked can fail Revision Control connect with Repository not found while the editor title shows the same repository id. This is not the FORT-1205553 hang. A fresh sign-in is not a repair. Do not invent lore.exe flags. lore.exe revision sync then lore.exe revision restore stays the missing .uefnproject recovery, not this error. Do not move or delete .lore or .urc. No client repair. Not tested in a live UEFN editor. Details: get_skill('uefn-p4'). Several agents on one editor or depot: get_skill('uefn-ai-crew-production').",
-    tools: ['p4'],
+      "Depot path, opened files, where, sync preview, status, and p4_sync_cycle (close UEFN normally, p4 sync with it closed, reopen). Submit stays human-gated. Playbook: get_skill(uefn-p4). Unreal Revision Control is Lore-backed UEFN source control, not Perforce. A hang on autosave, sync, or check-in (FORT-1205553, Unconfirmed, watch-only; aliases urc-hang, revision-control-hang, fort-1205553) has no tool and no fix: leave it running, do not disable revision control, and do not delete .lore or .urc. Playbook: get_skill('uefn-lore'). Unconfirmed (no FORT number; aliases lore-repository-not-found, urc-repository-not-found; forum https://forums.unrealengine.com/t/2876753; UEFN 43.12): every new project created with Lore checked can fail Revision Control connect with Repository not found while the editor title shows the same repository id. This is not the FORT-1205553 hang. A fresh sign-in is not a repair. Do not invent lore.exe flags. lore.exe revision sync then lore.exe revision restore stays the missing .uefnproject recovery, not this error. Do not move or delete .lore or .urc. No client repair. Not tested in a live UEFN editor. Details: get_skill('uefn-p4'). Several agents on one editor or depot: get_skill('uefn-ai-crew-production').",
+    tools: ['p4', 'p4_sync_cycle'],
     already_in_core: [],
-    hosted_skills: ['uefn-p4', 'uefn-ai-crew-production'],
-    hosted_tools: ['list_skills', 'get_skill'],
-    notes: 'Read-only local wrapper. Never submit / edit / add / delete from this client.',
+    hosted_skills: ['uefn-p4', 'uefn-ai-crew-production', 'uefn-crew-machines'],
+    hosted_tools: ['list_skills', 'get_skill', 'studio_machine_command', 'studio_machine_book'],
+    notes: 'p4 is read-only. p4_sync_cycle runs p4 sync only with the editor closed (UEFN_MCP_AUTONOMY_P4_SUBMIT). Never submit / edit / add / delete from this client.',
     always_on: false,
   },
   {

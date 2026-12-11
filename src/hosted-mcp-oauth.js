@@ -668,6 +668,22 @@ export async function resolveOauthAccessToken({
     if (isOauthUnavailable(refreshed.status, refreshed.body) || refreshed.error === 'Hosted MCP OAuth is not live yet.') {
       return refreshed;
     }
+    // Another process for this user (an agent app's client and the background presence
+    // share this store) may have rotated the refresh token first. Use what it wrote.
+    const latest = readTokenStore(path);
+    if (latest?.refresh_token && latest.refresh_token !== store.refresh_token) {
+      if (latest.access_token && !tokenNeedsRefresh(latest, now)) {
+        return { ok: true, accessToken: latest.access_token, source: 'store' };
+      }
+      const retried = await refreshAccessToken(metadata, {
+        refreshToken: latest.refresh_token, clientId: resolveClientId(latest) || storedClientId, resource: resolvedResource, fetchImpl,
+      });
+      if (retried.ok) {
+        const record = { ...latest, issuer: metadata.issuer || latest.issuer, ...retried.tokens, refresh_token: retried.tokens.refresh_token || latest.refresh_token };
+        writeTokenStore(path, record);
+        return { ok: true, accessToken: record.access_token, source: 'refresh' };
+      }
+    }
     // Refresh failed for a session reason — fall through to interactive re-auth.
   }
 

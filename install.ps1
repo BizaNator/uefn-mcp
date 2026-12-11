@@ -129,6 +129,15 @@
   that runs this script -UpdateOnly. Desktop default is off. Same bar as
   VISL-440 -- never created by irm | iex. Never uses the ONSTART trigger.
 
+.PARAMETER NoBackgroundPresence
+  Skip the background presence start. By default (owner decision, 10 Dec 2026) the
+  installer adds a per-user sign-in entry (HKCU Run, value UEFN-MCP-Presence; no
+  administrator rights) that runs scripts\presence.mjs hidden, and starts it now.
+  It keeps this PC on every Studio's Machines page and the editor connector up with
+  no agent app open. It does nothing until a hosted sign-in exists and never opens
+  the browser. Sends no IP address, user name or file path. Remove later with
+  -NoBackgroundPresence (deletes the entry) or set UEFN_MACHINE_PRESENCE=0.
+
 .PARAMETER VerbosePaste
   Dump the full mcpServers JSON + paste-to-agent brief to the console
   (old default). Without this switch, the brief is written to CONNECT.md
@@ -174,6 +183,7 @@ param(
   [switch]$UpdateOnly,
   [switch]$RegisterDailyUpdate,
   [switch]$VerbosePaste,
+  [switch]$NoBackgroundPresence,
   [string[]]$Agents
 )
 
@@ -958,6 +968,35 @@ function Register-DailyUpdateTask {
   }
 }
 
+function Set-BackgroundPresence {
+  param([string]$Dir, [switch]$Remove)
+  $runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+  $name = 'UEFN-MCP-Presence'
+  if ($Remove) {
+    if ($PSCmdlet.ShouldProcess($name, 'remove sign-in entry')) {
+      Remove-ItemProperty -Path $runKey -Name $name -ErrorAction SilentlyContinue
+      Ok 'background presence sign-in entry removed (-NoBackgroundPresence)'
+    }
+    return
+  }
+  $script = Join-Path $Dir 'scripts\presence.mjs'
+  $node = (Get-Command node -ErrorAction SilentlyContinue).Source
+  if (-not (Test-Path -LiteralPath $script) -or -not $node) {
+    Warn 'background presence not set up -- node or scripts\presence.mjs missing'
+    return
+  }
+  $cmd = 'powershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -Command "& ''' + $node + ''' ''' + $script + '''"'
+  if ($PSCmdlet.ShouldProcess($name, 'add per-user sign-in entry and start now')) {
+    New-Item -Path $runKey -Force | Out-Null
+    Set-ItemProperty -Path $runKey -Name $name -Value $cmd
+    # Start now so the PC shows on Machines without a sign-out; a second copy exits at once (one per user).
+    Start-Process -FilePath $node -ArgumentList @("`"$script`"") -WindowStyle Hidden -WorkingDirectory $Dir | Out-Null
+    Ok 'background presence: starts at sign-in (HKCU Run UEFN-MCP-Presence) and is running now'
+  } else {
+    Info '(WhatIf) would add the UEFN-MCP-Presence sign-in entry and start presence'
+  }
+}
+
 # irm | iex cannot pass -ProjectPath; honor the same env setup.ps1 / MCP use.
 if (-not $ProjectPath) { $ProjectPath = $env:UEFN_PROJECT_PATH }
 
@@ -1187,6 +1226,11 @@ if ($RegisterDailyUpdate) {
   Step 'Register daily update task (opt-in VISL-444)'
   Register-DailyUpdateTask -Dir $RepoRoot
 }
+
+# On by default, including -UpdateOnly, so existing installs pick it up on their next update.
+Step 'Background presence (this PC on the portal with no agent app open)'
+if ($NoBackgroundPresence) { Set-BackgroundPresence -Dir $RepoRoot -Remove }
+else { Set-BackgroundPresence -Dir $RepoRoot }
 
 $fromSha = $script:UpdatedFromSha
 $toSha = $script:UpdatedToSha

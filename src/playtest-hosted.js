@@ -4,6 +4,7 @@ import { readFile, stat } from 'node:fs/promises';
 import { basename, extname } from 'node:path';
 import { createRequire } from 'node:module';
 import { MCP_ACCEPT, MCP_PROTOCOL_VERSION, parseMcpHttpBody, pickJsonRpcResponse, resolveHostedAccessToken, resolveHostedMcpUrl } from './hosted-mcp-client.js';
+import { fetchWhoami, whoamiUrlFor } from './lan-auth.js';
 import { currentCaller } from './request-context.js';
 import { MAX_PLAYTEST_VIDEO_BYTES, readCheckedPlaytestVideo } from './check-clip.js';
 import { CLIENT_VERSION } from './client-version.js';
@@ -114,13 +115,15 @@ export class PlaytestHostedClient {
     if (!auth?.ok || !auth.token) throw new Error('hosted_authentication_required');
     this.#token = auth.token;
   }
-  async #post(message, { refreshAuth = true } = {}) {
-    if (refreshAuth) await this.#authorize();
-    const response = await this.fetch(this.url, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(this.timeoutMs),
-      headers: { Authorization: `Bearer ${this.#token}`, 'Content-Type': 'application/json', Accept: MCP_ACCEPT,
-        'MCP-Protocol-Version': this.protocol, ...(this.session ? { 'Mcp-Session-Id': this.session } : {}) }, body: JSON.stringify(message) });
+  async #post(message, { refreshAuth = true, credential } = {}) {
+    if (refreshAuth && !credential) await this.#authorize();
+    const token = credential ? credential.token : this.#token;
+    const session = credential ? credential.session : this.session;
+    const response = await this.fetch(credential?.url ?? this.url, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(this.timeoutMs),
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', Accept: MCP_ACCEPT,
+        'MCP-Protocol-Version': this.protocol, ...(session ? { 'Mcp-Session-Id': session } : {}) }, body: JSON.stringify(message) });
     if (!response.ok) throw new Error(`hosted_http_${response.status}`);
-    this.session = response.headers.get('mcp-session-id') || this.session;
+    if (!credential) this.session = response.headers.get('mcp-session-id') || this.session;
     if (message.id === undefined) { await response.body?.cancel(); return null; }
     const parsed = parseMcpHttpBody(await response.text(), response.headers.get('content-type') || '');
     const rpc = pickJsonRpcResponse(parsed, message.id);
@@ -161,14 +164,34 @@ export class PlaytestHostedClient {
     await this.connect();
     return unwrapHostedResult(await this.#post({ jsonrpc: '2.0', id: this.id++, method: 'tools/call', params: { name, arguments: args } }));
   }
-  openEditorRelayNotifications({ org_id, project_id, machine_id, session_nonce }) {
+  /** Use the exact check-in credential to identify and report any delivered command. */
+  async checkInMachine(args, { replayPending = false } = {}) {
+    await this.connect();
+    await this.#authorize();
+    const credential = { token: this.#token, session: this.session, url: String(this.url) };
+    const request = (name, fields) => this.#post({
+      jsonrpc: '2.0', id: this.id++, method: 'tools/call', params: { name, arguments: fields },
+    }, { credential }).then(unwrapHostedResult);
+    const checkin = await request('studio_machine_checkin_all', args);
+    if (!replayPending && !checkin?.studios?.some(studio => studio?.ok && studio.command?.command_id)) return { checkin };
+    try {
+      const { uid } = await fetchWhoami(whoamiUrlFor(credential.url), credential.token, this.fetch, this.timeoutMs);
+      return { checkin, accountUid: uid, endpoint: credential.url, report: fields => request('studio_machine_command_report', fields) };
+    } catch {
+      // Presence remains usable if the credential cannot authorize command execution.
+      return { checkin };
+    }
+  }
+  async openEditorRelayNotifications({ org_id, project_id, machine_id, session_nonce }) {
     if (!this.ready || String(this.url) !== this.#authenticatedUrl || !this.#token) return null;
     const endpoint = new URL(this.#authenticatedUrl);
     if (endpoint.protocol !== 'https:' || endpoint.username || endpoint.password || !/^\/mcp\/?$/.test(endpoint.pathname)) return null;
-    const target = new URL('/mcp/editor-relay/notifications', endpoint.origin);
+    await this.#authorize();
+    if (!this.ready || String(this.url) !== this.#authenticatedUrl) return null;
+    const target = new URL('/mcp/editor-relay/notifications/v2', endpoint.origin);
     target.protocol = 'wss:';
     return this.#createWebSocket(target, {
-      followRedirects: false, handshakeTimeout: 5000, maxPayload: 1024, perMessageDeflate: false,
+      followRedirects: false, handshakeTimeout: 5000, maxPayload: 256 * 1024, perMessageDeflate: false,
       headers: {
         Authorization: `Bearer ${this.#token}`,
         'x-uefnmcp-org-id': org_id,

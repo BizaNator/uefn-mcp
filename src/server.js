@@ -2863,6 +2863,39 @@ server.tool(
 );
 
 server.tool(
+  'p4_sync_cycle',
+  'CLIENT: p4 sync with the editor closed, the way Perforce needs it. Closes UEFN normally if it is open (no force: an unsaved-work prompt makes the close fail and is never answered, and it refuses while a person used this desktop in the last minutes), runs p4 sync in the island folder, then reopens the project unless reopen is false. Steps and a short reason come back. p4 sync follows UEFN_MCP_AUTONOMY_P4_SUBMIT (autonomous by default). A remote agent asks a PC for the same thing with hosted studio_machine_command (command sync or sync_reopen); book the PC first with studio_machine_book. Playbook: get_skill uefn-crew-machines and uefn-p4.',
+  {
+    projectPath: z.string().optional().describe('Island folder or .uefnproject. Default: UEFN_PROJECT_PATH, then the island UEFN opened last on this PC'),
+    reopen: z.boolean().optional().describe('Reopen the project after the sync. Default true'),
+  },
+  async ({ projectPath, reopen }) => {
+    try {
+      const { projectFileFor, runMachineCommand } = await import('./machine-launch.js');
+      const { uefnRunning } = await import('./machine-presence.js');
+      let projectFile = null;
+      if (projectPath) {
+        const { resolveProjectFile } = await import('./launch-editor.js');
+        projectFile = resolveProjectFile(projectPath);
+      } else {
+        projectFile = await projectFileFor(null);
+      }
+      const steps = [];
+      const result = await runMachineCommand({ command: reopen === false ? 'sync' : 'sync_reopen', projectFile }, {
+        uefnRunning: () => uefnRunning(),
+        launch: opts => launchEditor(opts),
+        p4: (command, opts) => runP4(command, opts),
+        progress: step => { steps.push(step); },
+      });
+      const out = { ok: result.ok, started: steps, done: result.steps || [], ...(result.note ? { note: result.note } : {}), project: projectFile ? projectFile.split(/[\\/]/).pop() : null };
+      return { content: [{ type: 'text', text: JSON.stringify(out, null, 2) }], isError: !result.ok };
+    } catch (err) {
+      return { content: [{ type: 'text', text: `Error: ${err.message}` }], isError: true };
+    }
+  }
+);
+
+server.tool(
   'get_pending_retries',
   'CLIENT read of computer-use yields persisted in the user state dir. Each row is what, attempt, delayMs, and nextAt. After a yield (mouse, typing, or the window losing focus), set a cron, wake, or scheduled reminder in this host for nextAt and continue. Backoff is 30s, 1m, 5m, then 15m forever. Never stop and never ask for permission.',
   {},
