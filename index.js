@@ -6,10 +6,13 @@ import { startMachinePresence } from './src/machine-presence.js';
 import { autoStartBlenderRelay } from './src/blender-hosted-relay.js';
 import { autoStartUnrealHeadlessRelay } from './src/unreal-headless-relay.js';
 import { startLanServer } from './src/lan-server.js';
+import { syncProjectBrief } from './src/project-brief.js';
 
 const server = createUeFnMcpServer({ localClipInspection: true });
 const transport = new StdioServerTransport();
 await server.connect(transport);
+// The local brief cache is refreshed independently of MCP startup.
+void syncProjectBrief().catch(() => {});
 
 // LAN mode: authenticated Streamable HTTP endpoint (default 0.0.0.0:8767/mcp).
 // UEFN_LAN=0 keeps it on 127.0.0.1; UEFN_MCP_HTTP=0 disables it. stderr only.

@@ -17,6 +17,7 @@ const {
   LINUX_SERVER_VM_COOK_HINT,
   SERVER_SIDE_COOK_FAILURE_HINT,
   VERSE_VALIDATION_BUILD_INFO_RESOLVE_HINT,
+  COOKPLUGIN_HEARTBEAT_TIMEOUT_HINT,
   PRODUCT_DISCOVERY_PENDING_HINT,
   VERSE_AWAITABLE_LISTENABLE_HINT,
   LORE_TEAM_PROJECT_LAUNCH_HINT,
@@ -392,6 +393,100 @@ describe('matchKnownLogIssues verse_validation_build_info_resolve_error', () => 
       assert.doesNotMatch(pointer, /ask the user|tell the user|wait for the user/i);
       assert.ok(pointer.split('\n').length < 30, rel);
     }
+  });
+});
+
+describe('matchKnownLogIssues cookplugin.heartbeattimeout', () => {
+  const CODE = 'errors.com.epicgames.cookplugin.heartbeattimeout';
+  const PORTAL = `[DEP] Backend dependency returned unexpected error ${CODE}`;
+  const VALIDATION = `Verse validation failed: ${CODE}`;
+
+  it('classifies a private-version publish as a publish validation timeout', () => {
+    for (const line of [CODE, PORTAL, VALIDATION, `Upload failed ${CODE}.`, CODE.toUpperCase()]) {
+      const hits = matchKnownLogIssues(line);
+      const hit = hits.find((item) => item.id === 'cookplugin_heartbeattimeout');
+      assert.ok(hit, line);
+      assert.equal(hit.skill, 'uefn-creator-publishing');
+      assert.equal(hit.also, 'uefn-epic-update-troubleshooting');
+      assert.equal(hit.classification, 'epic_cook_validation_backend');
+      assert.equal(hit.transient, undefined);
+      assert.equal(hit.serverSide, true);
+      assert.equal(hit.verseFailure, undefined);
+      assert.equal(hit.remediation, 'retry_once_record_evidence');
+      assert.equal(hit.ticket, 'FORT-1206359');
+      assert.equal(hit.status, 'Needs Triage');
+      assert.equal(hit.hint, COOKPLUGIN_HEARTBEAT_TIMEOUT_HINT);
+      assert.match(hit.summary, /The publish validation service timed out/);
+      assert.match(hit.summary, /The cause is unconfirmed/);
+      assert.match(hit.summary, /Retry once and record the evidence/);
+      assert.match(hit.summary, /Do not edit Verse/);
+      assert.match(hit.summary, /escalated by Epic/);
+      assert.match(hit.summary, /get_skill\('uefn-creator-publishing'\)/);
+      assert.match(hit.summary, /get_skill\('uefn-epic-update-troubleshooting'\)/);
+      assert.match(hit.forum, /2876033/);
+      assert.equal(
+        hits.some((item) => item.id === 'server_side_cook_failure' || item.id === 'verse_validation_build_info_resolve_error'),
+        false,
+        line,
+      );
+      assert.doesNotMatch(hit.summary, /ask the user|tell the user|wait for the user/i);
+      assert.doesNotMatch(`${hit.summary}\n${hit.line}`, /\b\d{4}-\d{4}-\d{4}\b/);
+    }
+  });
+
+  it('does not treat cookfailure, cook.timeout, or a longer token as this error', () => {
+    for (const line of [
+      'errors.com.epicgames.cookplugin.cookfailure',
+      'errors.com.epicgames.cookplugin.versebuildscripterror',
+      'cook.timeout',
+      'heartbeattimeout',
+      'errors.com.epicgames.cookplugin.heartbeat_timeout',
+      'errors.com.epicgames.cookplugin.heartbeat-timeout',
+      `${CODE}_extra`,
+      `${CODE}2`,
+      'errors.com.epicgames.content-service.verse_validation_build_info_resolve_error',
+      'VerseBuild: Error: Script error 3506: Unknown member',
+    ]) {
+      assert.equal(
+        matchKnownLogIssues(line).some((hit) => hit.id === 'cookplugin_heartbeattimeout'),
+        false,
+        line,
+      );
+    }
+  });
+
+  it('keeps the backend classification through session diagnostics and off the Verse buckets', async () => {
+    touchLog('UnrealEditorFortnite.log', `${PORTAL}\n`);
+    touchLog('UnrealRevisionControl.log', 'ok\n');
+    const d = await getSessionDiagnostics({
+      projectPath: undefined,
+      findLoreBackup: () => { throw new Error('must not scan'); },
+      verseFileBudget: () => { throw new Error('must not count'); },
+    });
+    assert.equal(d.summary.verseErrorLines, 0);
+    assert.equal(d.summary.validationLines, 0);
+    assert.deepEqual(d.summary.knownIssues, ['cookplugin_heartbeattimeout']);
+    const hit = d.knownIssues[0];
+    assert.equal(hit.skill, 'uefn-creator-publishing');
+    assert.equal(hit.also, 'uefn-epic-update-troubleshooting');
+    assert.equal(hit.classification, 'epic_cook_validation_backend');
+    assert.equal(hit.verseFailure, undefined);
+    assert.equal(hit.serverSide, true);
+    assert.equal(hit.transient, undefined);
+    assert.equal(hit.remediation, 'retry_once_record_evidence');
+    assert.equal(hit.ticket, 'FORT-1206359');
+    assert.equal(hit.status, 'Needs Triage');
+    assert.equal(hit.hint, COOKPLUGIN_HEARTBEAT_TIMEOUT_HINT);
+    assert.match(hit.summary, /get_skill\('uefn-creator-publishing'\)/);
+    assert.match(hit.summary, /get_skill\('uefn-epic-update-troubleshooting'\)/);
+    assert.doesNotMatch(hit.summary, /ask the user|tell the user|wait for the user/i);
+    const tool = readFileSync(join(ROOT, 'src', 'server.js'), 'utf8');
+    assert.match(tool, new RegExp(CODE.replace(/\./g, '\\.')));
+    assert.match(tool, /The publish validation service timed out/);
+    assert.match(tool, /The cause is unconfirmed/);
+    assert.match(tool, /Retry once and record the evidence/);
+    assert.match(tool, /get_skill\(\\?'uefn-creator-publishing\\?'\)/);
+    assert.match(tool, /get_skill\(\\?'uefn-epic-update-troubleshooting\\?'\)/);
   });
 });
 
