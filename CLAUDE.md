@@ -78,8 +78,8 @@ Windows first-run: `irm https://uefnmcp.com/install.ps1 | iex` then one stdio
   growing backoff while a person is using the desktop.
 - Client checkout auto-updates on stdio boot when safe (clean `main`,
   behind). Background presence runs the same check on start and every few
-  hours and restarts itself only while idle (no machine command, no editor
-  call in flight; `src/presence-self-update.js`). After a pull, reconnect so new code loads. If
+  hours; after an update it toasts and restarts itself within a minute without
+  waiting for an agent (never mid machine command; `src/presence-self-update.js`). After a pull, reconnect so new code loads. If
   `client_status.update.stale` or the pull was refused, continue other work and
   run `iex "& { $(irm https://uefnmcp.com/install.ps1) } -UpdateOnly"`.
   Opt out: `UEFN_MCP_AUTO_UPDATE=0`. Do not run `gh repo sync .`.

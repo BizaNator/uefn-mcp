@@ -15,15 +15,27 @@ if (!stop) {
 setInterval(() => {}, 1 << 30);
 for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => { stop(); process.exit(0); });
 
-// Self-update (src/presence-self-update.js): check on start and every few hours, restart when idle.
-const { createPresenceSelfUpdate, SELF_UPDATE_TICK_MS, SELF_UPDATE_FIRST_MS } = await import('../src/presence-self-update.js');
+// Self-update (src/presence-self-update.js): check on start and every few hours; after an update,
+// a toast, then a restart within a minute (sooner when no editor call is in flight).
+const { createPresenceSelfUpdate, SELF_UPDATE_TICK_MS, SELF_UPDATE_FIRST_MS, SELF_UPDATE_RETRY_MS } = await import('../src/presence-self-update.js');
 const { runBootUpdateCheck } = await import('../src/client-update.js');
 const { machineCommandRunning } = await import('../src/machine-launch.js');
 const { editorRelayStatus } = await import('../src/editor-hosted-relay.js');
 const log = line => { try { process.stderr.write(`[uefn-mcp presence] ${line}\n`); } catch { /* ignore */ } };
 const selfUpdate = createPresenceSelfUpdate({
   check: () => runBootUpdateCheck({ log }),
-  idle: () => !machineCommandRunning() && !editorRelayStatus()?.active_call,
+  idle: () => !editorRelayStatus()?.active_call,
+  commandRunning: () => machineCommandRunning(),
+  notify: async () => {
+    if (process.platform !== 'win32') return;
+    const { toastScript, toastOff } = await import('../src/studio-alerts.js');
+    if (toastOff()) return;
+    const { execFile } = await import('node:child_process');
+    const script = toastScript('UEFNMCP updated', 'The background client restarts within a minute. UEFN stays open.', undefined, { tag: 'uefnmcp-update' });
+    const encoded = Buffer.from(script, 'utf16le').toString('base64');
+    await new Promise(resolve => execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-EncodedCommand', encoded],
+      { windowsHide: true, timeout: 5000 }, () => resolve()));
+  },
   restart: async () => {
     const { spawn } = await import('node:child_process');
     const { fileURLToPath } = await import('node:url');
@@ -35,4 +47,9 @@ const selfUpdate = createPresenceSelfUpdate({
   },
   log,
 });
-setTimeout(() => { void selfUpdate(); setInterval(() => { void selfUpdate(); }, SELF_UPDATE_TICK_MS); }, SELF_UPDATE_FIRST_MS);
+const runSelfUpdate = async () => {
+  const { state } = await selfUpdate();
+  // After an update, look again soon so the restart lands inside the grace minute.
+  if (state === 'waiting_grace' || state === 'waiting_command') setTimeout(() => { void runSelfUpdate(); }, SELF_UPDATE_RETRY_MS);
+};
+setTimeout(() => { void runSelfUpdate(); setInterval(() => { void runSelfUpdate(); }, SELF_UPDATE_TICK_MS); }, SELF_UPDATE_FIRST_MS);
