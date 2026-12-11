@@ -12,9 +12,10 @@ const expandedHealth = { ...baseHealth, app_disk_free_gb: 101, app_disk_total_gb
 
 function transport(handle) {
   const sent = [];
+  let token = 'health-transport-fixture';
   const hosted = new PlaytestHostedClient({
     url: 'https://uefnmcp.com/mcp',
-    auth: async () => ({ ok: true, token: 'health-transport-fixture' }),
+    auth: async () => ({ ok: true, token }),
     fetchImpl: async (_url, options) => {
       const rpc = JSON.parse(options.body);
       if (rpc.method === 'notifications/initialized') return new Response(null, { status: 202 });
@@ -24,7 +25,7 @@ function transport(handle) {
       return Response.json({ jsonrpc: '2.0', id: rpc.id, ...handle(rpc.params.arguments) });
     },
   });
-  return { sent, check: machine_id => hosted.checkInMachine({ machine_id }, { healthReport }) };
+  return { sent, rotate: () => { token += '-rotated'; }, check: machine_id => hosted.checkInMachine({ machine_id }, { healthReport }) };
 }
 
 test('expanded health requires a numeric capability from an authenticated check-in for the same PC', async () => {
@@ -36,6 +37,15 @@ test('expanded health requires a numeric capability from an authenticated check-
   await check('A');
   await check('B');
   assert.deepEqual(sent.map(x => x.health), [baseHealth, baseHealth, expandedHealth, baseHealth]);
+});
+
+test('credential rotation requires a new capability receipt before expanded health', async () => {
+  const { check, sent, rotate } = transport(() => success(2));
+  await check('A');
+  await check('A');
+  rotate();
+  await check('A');
+  assert.deepEqual(sent.map(x => x.health), [baseHealth, expandedHealth, baseHealth]);
 });
 
 test('v2 downgrade preserves base health and immediately forgets the old capability', async () => {
