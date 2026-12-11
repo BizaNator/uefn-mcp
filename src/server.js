@@ -2673,18 +2673,21 @@ server.tool(
 
 server.tool(
   'compile_check',
-  'CLIENT -> HOSTED: real Verse compiler verdict WITHOUT the editor (VISL-484). Sends source, files[{path,source}], or local .verse files via paths[] (relative to UEFN_PROJECT_PATH or absolute) to the hosted uefnmcp.com compile_check, which runs Epic verse-lsp against the current Fortnite digests in the cloud and answers in about 10 s with passed / numErrors / errors[{code,file,line,col,message}]. Use it on a machine with no UEFN (iPad, claude.ai, plain Claude Code), or before compile_project to catch errors cheaply. Front end only: no asset reflection, no device bindings, no island build and never a full build - compile_project does that. Metered on your uefnmcp account. First hosted call signs in via the system browser.',
+  'CLIENT -> HOSTED: real Verse compiler verdict WITHOUT the editor (VISL-484). Sends source with an optional name (filename/file aliases; errors then name that file), files[{path,source}], or local .verse files via paths[] (relative to UEFN_PROJECT_PATH or absolute) to the hosted uefnmcp.com compile_check, which runs Epic verse-lsp against the current Fortnite digests in the cloud and answers in about 10 s with passed / numErrors / errors[{code,file,line,col,message}]. Use it on a machine with no UEFN (iPad, claude.ai, plain Claude Code), or before compile_project to catch errors cheaply. Front end only: no asset reflection, no device bindings, no island build and never a full build - compile_project does that. Metered on your uefnmcp account. First hosted call signs in via the system browser.',
   {
-    source: z.string().optional().describe('One Verse file to check (sent as snippet.verse)'),
+    source: z.string().optional().describe('One Verse file to check. Pass name with it so history and errors[{file,line}] use that file. Without name the check is snippet.verse'),
+    name: z.string().optional().describe('File name for a one-file source check, e.g. door_device.verse. History and errors[{file,line}] use this name'),
+    filename: z.string().optional().describe('Alias for name'),
+    file: z.string().optional().describe('Alias for name'),
     files: z.array(z.object({ path: z.string(), source: z.string() })).optional().describe('Several files checked together as one package'),
     paths: z.array(z.string()).optional().describe('Local .verse files to read and send; relative to UEFN_PROJECT_PATH or absolute'),
     kind: z.enum([...COMPILE_CHECK_KINDS]).optional().describe('snippet | module | lesson | forge | mcp-generation (never a full build)'),
     timeout: z.number().optional().describe('Seconds the hosted compiler may take (30-120, default 90)'),
   },
-  async ({ source, files, paths, kind, timeout }) => {
+  async ({ source, name, filename, file, files, paths, kind, timeout }) => {
     try {
       const result = await runCompileCheck(
-        { source, files, paths, kind, timeout },
+        { source, name, filename, file, files, paths, kind, timeout },
         { projectRoot: projectRootFrom(process.env.UEFN_PROJECT_PATH) },
       );
       return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }], isError: !result.ok };
