@@ -227,7 +227,8 @@ export class PlaytestHostedClient {
       const unsupportedNotices = acks !== undefined && /\bnotice_acks\b/.test(message);
       const unsupportedPrivacy = Boolean(privacyFields && /\bprivacy(?:_acks)?\b/.test(message));
       const unsupportedInventory = Array.isArray(inventory) && /\bcapabilities\b/.test(message);
-      if (!(unsupportedNotices || unsupportedPrivacy || unsupportedInventory) ||
+      const unsupportedEditorLog = Boolean(args.editor_log) && /\beditor_log\b/.test(message);
+      if (!(unsupportedNotices || unsupportedPrivacy || unsupportedInventory || unsupportedEditorLog) ||
           !/unrecognized|unknown|unexpected|not allowed|additional propert/i.test(message)) throw error;
       this.#checkinCompatibility = { endpoint: credential.url, retryAt: Date.now() + 5 * 60_000,
         notices: Boolean(compatibility?.notices || unsupportedNotices),
@@ -236,6 +237,8 @@ export class PlaytestHostedClient {
       if (unsupportedNotices) acks = undefined;
       if (unsupportedPrivacy) privacyFields = undefined;
       if (unsupportedInventory) inventory = undefined;
+      // An older server: this minute's editor log lines are dropped, the check-in itself goes through.
+      if (unsupportedEditorLog) delete args.editor_log;
       checkin = await request('studio_machine_checkin_all', fields());
     }
     if (acks !== undefined) {

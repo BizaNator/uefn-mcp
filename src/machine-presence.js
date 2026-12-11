@@ -18,6 +18,9 @@
 //      Studio at that Studio's interval (src/machine-stills.js).
 //   5. Owner-enabled Studio notices use the same authenticated check-in and local Windows
 //      submission receipts (src/studio-notify.js). Opt out: UEFN_STUDIO_NOTIFY=0.
+//   6. While a verified project is open, the new errors, warnings and known-problem lines of
+//      the editor log ride on the check-in to that project's Studio (src/editor-log-stream.js).
+//      Opt out: UEFN_EDITOR_LOG_STREAM=0; the PC owner's pause stops it too.
 // Opt out: UEFN_MACHINE_PRESENCE=0 (all parts), UEFN_HOSTED_EDITOR_RELAY=0 (connector and pictures),
 // UEFN_MACHINE_STILLS=0 (pictures only).
 // Sends no IP address, user name or file path.
@@ -116,6 +119,13 @@ export async function presenceTick(deps = {}) {
       machine_id, label: machine_id.slice(0, 80), client_version: deps.version || '',
       uefn_running: running, ...(before?.state === 'running' && before.project_id ? { project_id: String(before.project_id).slice(0, 63) } : {}),
     };
+    // Editor log lines go only with a project, so the server can hand them to that project's Studio.
+    if (args.project_id && deps.editorLog) {
+      try {
+        const field = deps.editorLog({ paused: deps.privacy ? deps.privacy.allowed('capabilities') === false : false });
+        if (field) args.editor_log = field;
+      } catch { /* the check-in never waits on the log */ }
+    }
     if (deps.hosted.checkInMachine) {
       let replayPending = false;
       try { replayPending = Boolean(deps.receipts?.pending().length); } catch { /* Check-in itself needs no local receipt file. */ }
@@ -127,6 +137,8 @@ export async function presenceTick(deps = {}) {
   } catch (error) {
     checkin = { error: String(error?.message || error).slice(0, 200) };
   }
+  // A failed check-in keeps its editor log lines for the next minute (one batch at most).
+  deps.editorLogSent?.(!checkin?.error);
   // Studio notifications new since this PC's last check-in: one toast each.
   // A command for this PC (open, close, sync, sync_reopen, restart): start it in the background.
   // Remote commands run when the server hands one out, unless this PC opts out (UEFN_MACHINE_COMMANDS=0).
@@ -196,6 +208,17 @@ export async function startMachinePresence(deps = {}) {
     dir: join(privacyRoot, 'machine-privacy'), env, diagnostic: log, tray,
   });
   const capabilities = deps.capabilities || createMachineCapabilityReport({ env });
+  const { createEditorLogStream, editorLogField } = await import('./editor-log-stream.js');
+  const logStream = deps.logStream === undefined ? createEditorLogStream() : deps.logStream;
+  let heldLog;
+  const editorLog = ({ paused }) => {
+    if (paused) { heldLog = undefined; return undefined; }
+    const next = editorLogField(logStream, { env, paused });
+    if (!heldLog) return (heldLog = next);
+    if (next) heldLog = { ...next, lines: [...heldLog.lines, ...next.lines].slice(-200) };
+    return heldLog;
+  };
+  const editorLogSent = ok => { if (ok) heldLog = undefined; };
   let last = '';
   let lastRelay = null;
   let busy = false;
@@ -223,7 +246,7 @@ export async function startMachinePresence(deps = {}) {
       void Promise.resolve().then(() => uploadStill({ ...input, current: () => !stopped && generation === tickGeneration && privacy.allowed('stills') }))
         .then(logStill, () => logStill({ state: 'error' })).finally(() => { stillWork--; });
     };
-    const result = await presenceTick({ ...deps, env, hosted, receipts, signedIn, version, lastRelay, scheduleStill, notifications, privacy, capabilities, checkUefn: deps.checkUefn || (() => uefnRunning()), superviseRelay: deps.superviseRelay || superviseEditorRelay,
+    const result = await presenceTick({ ...deps, env, hosted, receipts, signedIn, version, lastRelay, scheduleStill, notifications, privacy, capabilities, editorLog, editorLogSent, checkUefn: deps.checkUefn || (() => uefnRunning()), superviseRelay: deps.superviseRelay || superviseEditorRelay,
       takeLaunches: (answer, context) => {
         const dispatch = deps.takeLaunches || ((data, binding) => takeCommands(data, {
           ...binding, hosted, receipts, uefnRunning: () => uefnRunning(),

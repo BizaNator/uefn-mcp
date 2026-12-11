@@ -1,3 +1,4 @@
+import { clearEditorLogRun, markEditorLogRun } from './editor-log-stream.js';
 import { randomUUID, createHash } from 'node:crypto';
 import { hostname, homedir } from 'node:os';
 import { hostClockIdentity, clockSample } from './host-clock.js';
@@ -751,6 +752,8 @@ async function startPlaytest(args, deps) {
   if (deps.editorBinding && source === 'uefn' && mode === 'observe') r.rememberEditorFrame = deps.rememberEditorFrame;
   noteEvidenceBudget(r, created);   // returned beside the run by VISL-553/568 Workers
   runs.set(id, r); await persist(r);
+  // The presence process tags live editor log lines with this run until it finishes.
+  markEditorLogRun(id, { env: deps.env || process.env });
   r.task = execute(r, args, scenario, limits, starts, { ...deps, bridge })
     .then(() => finish(r, args, deps), error => finish(r, args, deps, error))
     .catch(async error => { r.state = 'failed'; r.outcome = 'ERROR'; r.syncError = errorText(error); await persist(r).catch(() => {}); });
@@ -1059,6 +1062,7 @@ async function finish(r, args, deps, error) {
   await persist(r, { state });
   r.state = state;
   r.lastFrame = null;
+  clearEditorLogRun(r.run_id, { env: deps.env || process.env });
 }
 
 export async function playtestStatus({ run_id }, deps = {}) {

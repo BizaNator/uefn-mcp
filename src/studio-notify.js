@@ -16,7 +16,7 @@ const MAX_JOURNAL_BYTES = 48 * 1024;
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ORG = /^[A-Za-z0-9_.:-]{1,128}$/;
 const UID = /^[^\s\x00-\x1f\x7f]{1,128}$/;
-const KINDS = new Set(['asset_alert', 'appeal_ready', 'report', 'pc_offline', 'agent_blocked', 'agent_waiting', 'message']);
+const KINDS = new Set(['asset_alert', 'appeal_ready', 'report', 'pc_offline', 'agent_blocked', 'agent_waiting', 'message', 'editor_problem']);
 const digest = values => createHash('sha256').update(JSON.stringify(values)).digest('hex');
 const cursorOK = value => Number.isSafeInteger(value) && value > 0;
 
