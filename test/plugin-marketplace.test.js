@@ -86,6 +86,7 @@ export const COPIED_SKILLS = [
   'uefn-mcp-connectivity/SKILL.md',
   'verse-dependency-audit/SKILL.md',
   'uefn-progression-quests/SKILL.md',
+  'uefn-publishing-package/SKILL.md',
   'uefn-in-island-transactions/SKILL.md',
   'uefn-creator-publishing/SKILL.md',
   'uefn-island-metrics/SKILL.md',
