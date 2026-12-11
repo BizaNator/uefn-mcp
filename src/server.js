@@ -25,6 +25,7 @@ import {
 } from './verse-push-warning.js';
 import { annotateStaleComponents, annotateStaleMcpResult, evidenceFromPushText } from './stale-components.js';
 import { editorPythonRuntime, runEditorPython } from './editor-python-client.js';
+import { withEditorRequestCancellation } from './editor-runtime-lock.js';
 import { withVerifiedEditorRuntime } from './editor-execution-guard.js';
 import { wrapEditorTransaction } from './editor-prelude.js';
 import {
@@ -268,6 +269,23 @@ const micPlayback = { slot: createPlaySlot() };
  *   toolsets: 'all' lists every tool (also UEFN_MCP_TOOLSETS=all). Default is
  *   the always-on core; call list_toolsets / enable_toolset for named groups.
  */
+// Carry MCP cancellation to a queued local editor operation across shared
+// tool helpers. A native request already sent keeps its hold until it settles.
+function editorRequestHandler(callback) {
+  return (...args) => withEditorRequestCancellation(args.at(-1)?.signal, () => callback(...args));
+}
+
+class EditorMcpServer extends McpServer {
+  tool(name, ...args) {
+    const callback = args.pop();
+    return super.tool(name, ...args, editorRequestHandler(callback));
+  }
+
+  registerTool(name, config, callback) {
+    return super.registerTool(name, config, editorRequestHandler(callback));
+  }
+}
+
 export function createUeFnMcpServer(options = {}) {
 
 // moderation_gate: every uploading path asks first (see src/moderation-gate.js).
@@ -283,7 +301,7 @@ function uiGuard(tool) {
   return guard.ok ? null : blockedResult(guard, tool);
 }
 
-const server = new McpServer(
+const server = new EditorMcpServer(
   {
     name: 'uefn-mcp',
     version: CLIENT_VERSION,

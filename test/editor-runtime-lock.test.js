@@ -5,7 +5,7 @@ import { once } from 'node:events';
 import { createInterface } from 'node:readline';
 import test from 'node:test';
 import { readEditorPortRuntime, readEditorRuntime, withVerifiedEditorRuntime } from '../src/editor-execution-guard.js';
-import { activeEditorRuntime, withEditorRuntimeLock } from '../src/editor-runtime-lock.js';
+import { acquireEditorRuntimeMutex, activeEditorRuntime, withEditorRequestCancellation, withEditorRuntimeLock } from '../src/editor-runtime-lock.js';
 
 const first = '1'.repeat(64);
 const second = '2'.repeat(64);
@@ -97,6 +97,12 @@ test('independent clients contend for one runtime mutex and another editor stays
   const other = start(randomBytes(32).toString('hex'));
   assert.equal(await other.line(), 'waiting');
   assert.equal(await other.line(), 'effect-start');
+  const controller = new AbortController();
+  const canceled = withEditorRequestCancellation(controller.signal, () => withEditorRuntimeLock(runtime,
+    () => assert.fail('canceled waiter reached an effect'),
+    { acquire: (id, options) => acquireEditorRuntimeMutex(id, { ...options, executable: powershell }) }));
+  controller.abort(new Error('fixture canceled while waiting'));
+  await assert.rejects(canceled, /fixture canceled/);
   assert.equal(await Promise.race([waiting, Promise.resolve('still-waiting')]), 'still-waiting');
   other.child.stdin.end();
   assert.equal(await other.line(), 'effect-end');

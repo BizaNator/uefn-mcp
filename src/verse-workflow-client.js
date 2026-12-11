@@ -16,7 +16,7 @@
 
 import net from 'net';
 import { readEditorPortRuntime } from './editor-execution-guard.js';
-import { activeEditorRuntime, withEditorRuntimeLock } from './editor-runtime-lock.js';
+import { activeEditorRuntime, editorRequestSignal, withEditorRuntimeLock } from './editor-runtime-lock.js';
 
 const TWO_CRLF = '\r\n\r\n';
 
@@ -98,11 +98,13 @@ export class VerseWorkflowClient {
 
   async _editorRequest(command, params, opts) {
     const id = this.connectedRuntime?.id;
+    const signal = opts.signal ?? editorRequestSignal();
     if (!id) return this._request(command, params, opts);
     return withEditorRuntimeLock(id, async () => {
       if ((await this.runtime())?.id !== id) throw new Error('native_editor_identity_changed');
+      signal?.throwIfAborted();
       return this._request(command, params, opts);
-    }, { signal: opts.signal });
+    }, { signal });
   }
 
   // ---- wire protocol -------------------------------------------------------

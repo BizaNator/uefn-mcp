@@ -4,6 +4,7 @@ import { spawn } from 'node:child_process';
 import { powershellExe, windowsPowerShellEnv } from './epic-update-state.js';
 
 const runtimeLock = new AsyncLocalStorage();
+const editorRequest = new AsyncLocalStorage();
 const RUNTIME_ID = /^[0-9a-f]{64}$/;
 const MAX_WAIT_MS = 10 * 60_000;
 const MUTEX_SCRIPT = String.raw`
@@ -105,12 +106,25 @@ export async function acquireEditorRuntimeMutex(id, { signal, waitMs = MAX_WAIT_
   }
 }
 
+export async function withEditorRequestCancellation(signal, operation) {
+  const scope = { signal };
+  try {
+    return await editorRequest.run(scope, operation);
+  } finally {
+    scope.signal = undefined;
+  }
+}
+
+export function editorRequestSignal() {
+  return editorRequest.getStore()?.signal;
+}
+
 export function activeEditorRuntime() {
   const active = runtimeLock.getStore();
   return active?.held ? active.id : null;
 }
 
-export async function withEditorRuntimeLock(id, operation, { signal, acquire = acquireEditorRuntimeMutex } = {}) {
+export async function withEditorRuntimeLock(id, operation, { signal = editorRequestSignal(), acquire = acquireEditorRuntimeMutex } = {}) {
   signal?.throwIfAborted();
   if (!id) return operation();
   const active = activeEditorRuntime();

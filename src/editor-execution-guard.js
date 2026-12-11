@@ -8,7 +8,7 @@ import { detectProjectIdentity } from './project-identity.js';
 import { editorLogCandidates } from './log-identity.js';
 import { decodePowerShellOutput, powershellExe, windowsPowerShellEnv } from './epic-update-state.js';
 import { assertLoopbackEpicMcpUrl } from './epic-mcp-client.js';
-import { activeEditorRuntime, withEditorRuntimeLock } from './editor-runtime-lock.js';
+import { activeEditorRuntime, editorRequestSignal, withEditorRuntimeLock } from './editor-runtime-lock.js';
 import { EDITOR_PROCESS_NAME } from './editor-dialogs.js';
 
 // [2026.12.09-19.28.33:541][485]LogValkyrie: Opening project 'C:/Projects/Island/Island.uefnproject'
@@ -129,7 +129,7 @@ export async function readEditorPortRuntime(host, port, {
 }
 
 /** Recheck the transport after waiting so a replacement editor never inherits a call. */
-export async function withVerifiedEditorRuntime(read, operation, { signal, expectedRuntimeId, lock = withEditorRuntimeLock } = {}) {
+export async function withVerifiedEditorRuntime(read, operation, { signal = editorRequestSignal(), expectedRuntimeId, lock = withEditorRuntimeLock } = {}) {
   const runtime = await read();
   signal?.throwIfAborted();
   if (expectedRuntimeId && runtime?.id !== expectedRuntimeId) throw new Error('native_editor_identity_changed');
@@ -141,11 +141,13 @@ export async function withVerifiedEditorRuntime(read, operation, { signal, expec
   if (!runtime) return operation();
   return lock(runtime.id, async () => {
     if ((await read())?.id !== runtime.id) throw new Error('native_editor_identity_changed');
+    signal?.throwIfAborted();
     return operation();
   }, { signal });
 }
 
 export async function withEpicEditorRuntime(client, operation) {
+  const signal = editorRequestSignal();
   const runtime = await readEditorRuntime(client, 'uefn');
   const held = activeEditorRuntime();
   if (held) {
@@ -162,6 +164,7 @@ export async function withEpicEditorRuntime(client, operation) {
       await client.connect();
     }
     if ((await readEditorRuntime(client, 'uefn'))?.id !== runtime.id) throw new Error('native_editor_identity_changed');
+    signal?.throwIfAborted();
     return operation();
   });
 }
