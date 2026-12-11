@@ -20,9 +20,10 @@ What it does:
   signed feed. A missing channel feed leaves the installed app in place. When UEFN is open or the client is busy, the app
   displays a 60-second notice and offers “Wait 15 minutes” up to four times. Agents can see the
   countdown in `client_status.pendingRestart`. The update requires the exact editor session to
-  prove its project was saved and then close normally. It waits another 15 minutes when custody,
-  relay work, save proof, or graceful close cannot be confirmed. No automatic response is sent to
-  an editor dialog. A committed attempt can reopen its project once under the installed target version.
+  prove its project was saved and first attempts normal close. On a frozen editor alone, a
+  bounded fallback can terminate the same saved process if custody, the hung native window and
+  unchanged user input are still confirmed. If any proof is unavailable, it waits another 15 minutes.
+  The updater leaves editor dialogs for the user. A committed attempt can reopen its project once under the installed target version.
 
 The app reuses the native client sign-in for this Windows profile. If the app says “Not signed in
 yet,” use your usual native MCP client's first hosted call to sign in in the system browser.

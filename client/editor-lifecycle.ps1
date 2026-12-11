@@ -143,9 +143,7 @@ function New-LifecycleStandingIntent($Project,$Context,[string]$Action,$Target,[
   Write-LifecycleJsonCreateNew $path $intent
   return $path
 }
-function Get-LifecycleIdleSeconds {
-  # Seconds since the last keyboard/mouse input in this interactive session; $null if unknown.
-  try {
+function Initialize-LifecycleInput {
     if (-not ('UefnLifecycleInput' -as [type])) {
       Add-Type -TypeDefinition @'
 using System;
@@ -153,14 +151,42 @@ using System.Runtime.InteropServices;
 public static class UefnLifecycleInput {
   [StructLayout(LayoutKind.Sequential)] public struct LASTINPUTINFO { public uint cbSize; public uint dwTime; }
   [DllImport("user32.dll")] public static extern bool GetLastInputInfo(ref LASTINPUTINFO info);
-  public static double IdleSeconds() {
+  [DllImport("user32.dll")] public static extern bool IsHungAppWindow(IntPtr hwnd);
+  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint processId);
+  [DllImport("kernel32.dll", SetLastError=true)] public static extern bool TerminateProcess(IntPtr process, uint exitCode);
+  public static long InputTick() {
     var i=new LASTINPUTINFO(); i.cbSize=(uint)Marshal.SizeOf(i);
-    if (!GetLastInputInfo(ref i)) return -1;
-    return ((uint)Environment.TickCount - i.dwTime)/1000.0;
+    return GetLastInputInfo(ref i) ? (long)i.dwTime : -1;
+  }
+  public static double IdleSeconds() {
+    long at = InputTick();
+    return at < 0 ? -1 : unchecked((uint)Environment.TickCount - (uint)at)/1000.0;
+  }
+  public static bool TryTerminateFrozen(IntPtr handle, IntPtr hwnd, uint pid, long savedInputTick) {
+    uint actual;
+    if (hwnd == IntPtr.Zero || savedInputTick < 0 ||
+        GetWindowThreadProcessId(hwnd, out actual) == 0 || actual != pid ||
+        !IsHungAppWindow(hwnd) || InputTick() != savedInputTick) return false;
+    return TerminateProcess(handle, 1);
   }
 }
 '@
     }
+}
+
+function Get-LifecycleInputTick {
+  try {
+    Initialize-LifecycleInput
+    $v=[UefnLifecycleInput]::InputTick()
+    if ($v -lt 0) { return $null }
+    return $v
+  } catch { return $null }
+}
+
+function Get-LifecycleIdleSeconds {
+  # Seconds since the last keyboard/mouse input in this interactive session; $null if unknown.
+  try {
+    Initialize-LifecycleInput
     $v=[UefnLifecycleInput]::IdleSeconds()
     if ($v -lt 0) { return $null }
     return $v
@@ -321,6 +347,26 @@ function Send-LifecycleClose($Target) {
   if ($process.StartTime.ToUniversalTime().Ticks.ToString() -cne $Target.startTimeUtcTicks -or $process.Path -ine $Target.exe -or $process.SessionId -ne $Target.sessionId) { throw 'Process changed immediately before normal close' }
   return $process.CloseMainWindow()
 }
+function Test-LifecycleSavedCloseGrace($Watch) { return $Watch.Elapsed.TotalSeconds -ge 15 }
+
+function Stop-LifecycleSavedFrozen($Target,$Controller,$Context,$SavedInputTick) {
+  if ($null -eq $SavedInputTick -or (Get-LifecycleInputTick) -ne $SavedInputTick) { return $false }
+  $current=Get-LifecycleContext
+  if ($current.host -cne $Context.host -or $current.sessionId -ne $Context.sessionId) { return $false }
+  $process=Get-Process -Id $Target.pid -ErrorAction Stop
+  try {
+    # Pin the process handle before validating the process lifetime and the window.
+    $handle=$process.Handle
+    if ($process.StartTime.ToUniversalTime().Ticks.ToString() -cne $Target.startTimeUtcTicks -or
+        $process.Path -ine $Target.exe -or $process.SessionId -ne $Target.sessionId) { return $false }
+    $owner=Get-LifecycleProcessToken $Target.pid
+    if ($owner.UserSid -cne $Controller.UserSid -or $owner.SessionId -ne $Context.sessionId -or
+        $owner.IntegrityLevel -gt $Controller.IntegrityLevel) { return $false }
+    Initialize-LifecycleInput
+    return [UefnLifecycleInput]::TryTerminateFrozen($handle,$process.MainWindowHandle,$Target.pid,$SavedInputTick)
+  } finally { $process.Dispose() }
+}
+
 function Initialize-LifecycleTokenType {
   if (-not ('UefnLifecycleToken' -as [type])) { Add-Type -Path (Join-Path $PSScriptRoot 'editor-launch-token.cs') -ErrorAction Stop }
 }
@@ -415,14 +461,14 @@ function Invoke-LifecycleEnablePython($Config,[string]$ApprovalFile,[string]$Ope
 
 function Invoke-EditorLifecycle {
   param([string]$ProjectPath,[string]$EditorExe,[string]$Action='skip',[string]$ApprovalFile,[string]$OperationId,
-    [int]$TimeoutSec=300,[int]$RelayPort=8765,[int]$VersePort=1962,[switch]$WhatIfOnly,[switch]$UseScheduledTask,[string]$EpicMcpUrl,[switch]$Force,[int]$HumanIdleSec=-1,[switch]$PythonReadinessOnly,[switch]$SaveBeforeClose)
+    [int]$TimeoutSec=300,[int]$RelayPort=8765,[int]$VersePort=1962,[switch]$WhatIfOnly,[switch]$UseScheduledTask,[string]$EpicMcpUrl,[switch]$Force,[int]$HumanIdleSec=-1,[switch]$PythonReadinessOnly,[switch]$SaveBeforeClose,[switch]$AllowSavedHungClose)
   $result=[pscustomobject][ordered]@{ok=$false;status='refused';action=$Action;operationId=$OperationId;projectFile=$ProjectPath;launched=$false;closed=$false;alreadyOpen=$false;pid=$null;sessionId=$null;relay=$false;verseWorkflow=$false;verseVerification='owned_listener_only';existingElevated=$null;existingIntegrityLevel=$null;launchedElevated=$null;launchedIntegrityLevel=$null;projectStartup=$null;projectOpenVerified=$false;uncertain=$false;retryAllowed=$false;error=$null}
   $mutex=$null; $effectAttempted=$false; $intentAttempted=$false; $approval=$null
   $clock=[Diagnostics.Stopwatch]::StartNew()
   try {
     $guid=[guid]::Empty
     if ($Action -cnotin @('skip','launch','relaunch','close') -or -not [guid]::TryParseExact($OperationId,'D',[ref]$guid) -or $OperationId -cne $guid.ToString('D')) { throw 'Invalid action or operationId' }
-    if ($SaveBeforeClose -and ($Action -ne 'close' -or $Force)) { throw 'Verified save requires normal close' }
+    if (($SaveBeforeClose -and ($Action -ne 'close' -or $Force)) -or ($AllowSavedHungClose -and -not $SaveBeforeClose)) { throw 'Verified save requires normal close' }
     if ($TimeoutSec -lt 1 -or $TimeoutSec -gt 600 -or $RelayPort -lt 1 -or $RelayPort -gt 65535 -or $VersePort -lt 1 -or $VersePort -gt 65535 -or $RelayPort -eq $VersePort) { throw 'Invalid bounded timeout or relay/Verse ports; readiness cannot be disabled' }
     $project=Resolve-LifecycleProject $ProjectPath $EditorExe
     $result.projectFile=$project.file
@@ -487,7 +533,7 @@ function Invoke-EditorLifecycle {
     $latest=Read-LifecycleApproval $ApprovalFile $project $context $Action $target
     if (($latest|ConvertTo-Json -Depth 8 -Compress) -cne ($approval|ConvertTo-Json -Depth 8 -Compress)) { throw 'Approval changed during preflight' }
     if ($clock.Elapsed.TotalSeconds -ge $TimeoutSec) { throw 'Deadline elapsed before effects' }
-    $dirtyWatch=$null
+    $dirtyWatch=$null; $savedInputTick=$null
     if ($target) {
       $dirtyWatch=[Diagnostics.Stopwatch]::StartNew()
       if ($Force) {
@@ -500,6 +546,7 @@ function Invoke-EditorLifecycle {
         if ($SaveBeforeClose) {
           Assert-LifecycleIntentStillCurrent $ApprovalFile $approval
           if ($clock.Elapsed.TotalSeconds -ge $TimeoutSec) { throw 'Deadline elapsed before save' }
+          if ($AllowSavedHungClose) { $savedInputTick=Get-LifecycleInputTick }
           $saved=Invoke-LifecycleRelay $RelayPort $target $project ([Math]::Min(10,$TimeoutSec)) $true
           if ($saved.saveVerified -cne $true) { throw 'The exact UEFN project was not verified saved' }
           Assert-LifecycleClean $saved
@@ -519,7 +566,7 @@ function Invoke-EditorLifecycle {
       if (-not $Force -and $dirtyWatch.ElapsedMilliseconds -gt 2000) { throw 'Dirty observation became stale while recording intent; no close allowed' }
       $effectAttempted=$true
       $accepted=Send-LifecycleClose $target
-      if (-not $accepted -and -not $Force) { throw 'Normal close was not accepted; owner must inspect the editor. No retry.' }
+      if (-not $accepted -and -not $Force -and (-not $AllowSavedHungClose -or $null -eq $savedInputTick)) { throw 'Normal close was not accepted; owner must inspect the editor. No retry.' }
       $graceSec=if ($Force) { [Math]::Min(60,[Math]::Max(1,[int]($TimeoutSec/3))) } else { $TimeoutSec }
       $closeWatch=[Diagnostics.Stopwatch]::StartNew(); $killed=$false
       while ($true) {
@@ -529,6 +576,15 @@ function Invoke-EditorLifecycle {
         if ($Force -and -not $killed -and (-not $accepted -or $closeWatch.Elapsed.TotalSeconds -ge $graceSec)) {
           Stop-Process -Id $target.pid -Force -ErrorAction Stop; $killed=$true
           $result | Add-Member -NotePropertyName forceKilled -NotePropertyValue $true -Force
+        }
+        if ($AllowSavedHungClose -and -not $killed -and $null -ne $savedInputTick -and
+            (Test-LifecycleSavedCloseGrace $closeWatch) -and $clock.Elapsed.TotalSeconds -lt $TimeoutSec) {
+          Assert-LifecycleIntentStillCurrent $ApprovalFile $approval
+          $savedTick=$savedInputTick; $savedInputTick=$null # One conditional termination attempt.
+          if ((Get-LifecycleInputTick) -eq $savedTick) {
+            $killed=Stop-LifecycleSavedFrozen $target $controller $context $savedTick
+          }
+          if ($killed) { $result | Add-Member -NotePropertyName savedFrozenTerminated -NotePropertyValue $true -Force }
         }
         if ($clock.Elapsed.TotalSeconds -ge $TimeoutSec) { throw 'Normal close timed out; an unsaved-change dialog may remain. Do not retry.' }
         Wait-LifecyclePause
@@ -542,7 +598,7 @@ function Invoke-EditorLifecycle {
       }
       if ($Action -eq 'close') {
         if ($clock.Elapsed.TotalSeconds -ge $TimeoutSec) { throw 'Operation deadline elapsed before normal close readback completed' }
-        $result.ok=$true; $result.status='closed_normally'; return [pscustomobject]$result
+        $result.ok=$true; $result.status=if ($killed -and $AllowSavedHungClose) { 'closed_saved_frozen' } else { 'closed_normally' }; return [pscustomobject]$result
       }
     }
     if ($clock.Elapsed.TotalSeconds -ge $TimeoutSec) { throw 'Deadline elapsed before launch; approval consumed, no retry' }

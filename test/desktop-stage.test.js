@@ -111,7 +111,7 @@ test('desktop update binds notice, verified close and reopening to one attempt a
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(report().id, a);
   assert.equal(report().state, 'closed');
-  assert.deepEqual(calls.at(-1), { projectPath, action: 'close', saveBeforeClose: true, useScheduledTask: false });
+  assert.deepEqual(calls.at(-1), { projectPath, action: 'close', saveBeforeClose: true, allowSavedHungClose: true, useScheduledTask: false });
   assert.equal(await control('commit', b, '1.2.3'), false);
   assert.equal(await control('reopen', 'read', '1.2.3'), false);
   assert.equal(await control('commit', a, '1.2.3'), true);

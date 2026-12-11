@@ -62,7 +62,7 @@ export async function saveAndClose(deps = {}) {
     const projectFile = await (deps.openProjectFile || openProjectFile)();
     if (!projectFile) return report('failed', 'Could not tell which project UEFN has open.');
     const launch = deps.launchEditor || (await import(pathToFileURL(resolve('src/launch-editor.js')))).launchEditor;
-    const closed = await launch({ projectPath: projectFile, action: 'close', saveBeforeClose: true, useScheduledTask: false });
+    const closed = await launch({ projectPath: projectFile, action: 'close', saveBeforeClose: true, allowSavedHungClose: true, useScheduledTask: false });
     if (!closed?.ok || closed.closed !== true) {
       return report('failed', 'The exact UEFN project could not be saved and closed safely.');
     }
