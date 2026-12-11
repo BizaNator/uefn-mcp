@@ -911,7 +911,10 @@ digest-matched removals to that Studio project. It sends no absolute file
 paths, follows no symlinks, and skips generated digests and unsupported files.
 On hosts that advertise the current limit, files up to 64 KiB are eligible.
 The editor relay status reports eligible and oversized file counts. A scan
-with an oversized file defers removals and preserves previously synced versions. The local sync cache
+with an oversized file defers removals and preserves previously synced versions.
+The Studio accepts up to 8 MiB of authored Verse per project. A project over
+that limit keeps its previously synced state and reports the quota block in
+editor relay status. The local sync cache
 keeps relative paths and hashes for retry and deletion tracking.
 
 Once the local sources match the hosted project manifest, the runner also

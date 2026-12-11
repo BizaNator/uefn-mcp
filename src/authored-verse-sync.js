@@ -9,6 +9,7 @@ const MANIFEST = 'studio_project_verse_manifest';
 const SYNC = 'studio_project_verse_sync';
 const SHARE_GRAPH = 'studio_verse_graph_share';
 const MAX_FILES = 1_000;
+const MAX_PROJECT_BYTES = 8 * 1024 * 1024;
 const MAX_CHANGES = 8;
 const MAX_BYTES = 96 * 1024;
 const RETRY_MS = 5 * 60_000;
@@ -16,6 +17,7 @@ const VERSION = 1;
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const fileHash = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
 const revision = value => Number.isSafeInteger(value) && value >= 0;
+const payloadLimit = error => error?.hosted?.code === 'payload_too_large' || error?.message === 'hosted_http_413';
 
 function parseLocalRecords(rows) {
   if (!Array.isArray(rows) || rows.length > MAX_FILES) return new Map();
@@ -120,11 +122,13 @@ function selectBatch(state, contents, scan) {
 
 /** One sync lane per live relay registration. Queue only this checkout's verified changes. */
 export function createAuthoredVerseSync({ binding, hosted, verify, cacheDir, now = Date.now, scan = scanAuthoredVerse, onStatus = () => {} }) {
-  const { projectPath, org_id, project_id, machine_id, session_nonce } = binding;
+  const { projectPath, org_id, project_id, machine_id, session_nonce, actor_uid } = binding;
   const scope = { org_id, project_id, machine_id, session_nonce };
   const namespace = String(hosted.url || '');
-  // Do not use the reconnecting relay nonce as part of the local receipt identity.
-  const file = cacheDir && namespace ? join(cacheDir, digest([namespace, org_id, project_id, machine_id, projectPath])+'.json') : null;
+  // In-memory content is private to this registered actor, project and relay session.
+  const cache = {};
+  let quotaSignature;
+  let suppressedGraph;
   let busy = false;
   let idleSignature;
   let retryAt = 0;
@@ -142,18 +146,23 @@ export function createAuthoredVerseSync({ binding, hosted, verify, cacheDir, now
   async function shareGraph(local, authored, graph) {
     if (!graph || !fileHash(authored.manifestHash) || !local.complete || local.files.size !== local.observed.size) return true;
     const localHash = digest([...local.files.values()].map(({ path, sha256 }) => [path, sha256]).sort());
-    if (localHash !== authored.manifestHash) return true;
+    if (localHash !== authored.manifestHash || suppressedGraph === localHash) return true;
     if (graph.current?.revision === authored.revision && graph.current?.sha256 === localHash) return true;
     const snapshot = authoredGraphSnapshot(local.files, localHash, now());
     if (String(hosted.url || '') !== namespace || !await verify()) return false;
-    const receipt = await hosted.call(SHARE_GRAPH, {
-      org_id, project_id,
-      request_id: digest([org_id, project_id, authored.revision, localHash, graph.revision]),
-      expected_revision: graph.revision,
-      authored_manifest: { revision: authored.revision, sha256: localHash },
-      snapshot,
-    });
-    if (receipt?.revision !== graph.revision + 1) throw new Error('invalid_verse_graph_receipt');
+    try {
+      const receipt = await hosted.call(SHARE_GRAPH, {
+        ...scope,
+        request_id: digest([org_id, project_id, authored.revision, localHash, graph.revision]),
+        expected_revision: graph.revision,
+        authored_manifest: { revision: authored.revision, sha256: localHash },
+        snapshot,
+      });
+      if (receipt?.revision !== graph.revision + 1) throw new Error('invalid_verse_graph_receipt');
+    } catch (error) {
+      if (!payloadLimit(error)) throw error;
+      suppressedGraph = localHash;
+    }
     return true;
   }
 
@@ -167,12 +176,23 @@ export function createAuthoredVerseSync({ binding, hosted, verify, cacheDir, now
       if (!established && !remote) return;
       established = true;
       const scanLimit = maxFileBytes;
-      const local = await scan(projectPath, { maxFileBytes: scanLimit });
+      const local = await scan(projectPath, { maxFileBytes: scanLimit, cache, now: now() });
       if (!local) return;
-      onStatus({ state: 'ready', eligible_files: local.files.size, oversized_files: local.oversizedFiles,
-        skipped_files: local.observed.size - local.files.size, complete: local.complete, max_file_bytes: scanLimit });
-      const signature = digest([scanLimit, local.complete, [...local.observed].sort(), [...local.skippedPaths].sort(),
+      // The receipt survives a new relay nonce, but never authorizes a different account or checkout.
+      const file = cacheDir && namespace && local.rootIdentity ? join(cacheDir,
+        digest([namespace, org_id, project_id, machine_id, actor_uid, local.rootIdentity])+'.json') : null;
+      const status = { eligible_files: local.files.size, oversized_files: local.oversizedFiles,
+        skipped_files: local.observed.size - local.files.size, complete: local.complete, max_file_bytes: scanLimit,
+        project_bytes: local.projectBytes, max_project_bytes: MAX_PROJECT_BYTES,
+        files_statted: local.stattedFiles, cache_hits: local.cacheHits, bytes_read: local.bytesRead };
+      const signature = digest([local.rootIdentity, scanLimit, local.complete, [...local.observed].sort(), [...local.skippedPaths].sort(),
         [...local.files.values()].map(file => [file.path, file.sha256]).sort()]);
+      if (local.projectBytes > MAX_PROJECT_BYTES || signature === quotaSignature) {
+        onStatus({ ...status, state: 'quota_blocked', complete: false });
+        return;
+      }
+      const complete = local.complete && status.skipped_files === 0;
+      onStatus({ ...status, complete, state: complete ? 'ready' : 'partial' });
       if (signature === idleSignature) return;
       if (String(hosted.url || '') !== namespace || !await verify()) return;
       remote ??= await manifest();
@@ -189,7 +209,16 @@ export function createAuthoredVerseSync({ binding, hosted, verify, cacheDir, now
       state.deletes = deletes;
       await saveState(cacheDir, file, state);
       if (String(hosted.url || '') !== namespace || !await verify()) return;
-      const result = await hosted.call(SYNC, { ...scope, expected_revision: remote.revision, upserts, deletes });
+      let result;
+      try {
+        result = await hosted.call(SYNC, { ...scope, expected_revision: remote.revision, upserts, deletes });
+      } catch (error) {
+        if (!payloadLimit(error)) throw error;
+        // The hosted batch is atomic. Stay idle on this rejected source set until an edit or reconnect.
+        quotaSignature = signature;
+        onStatus({ ...status, state: 'quota_blocked', complete: false });
+        return;
+      }
       if (result?.schema_version !== VERSION || !revision(result.revision) || result.revision < remote.revision) {
         throw new Error('invalid_verse_sync_receipt');
       }

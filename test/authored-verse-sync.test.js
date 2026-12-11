@@ -4,8 +4,9 @@ import * as fs from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { scanAuthoredVerse } from '../src/authored-verse-files.js';
+import { scanAuthoredVerse, VERSE_CONTENT_AUDIT_MS } from '../src/authored-verse-files.js';
 import { createAuthoredVerseSync } from '../src/authored-verse-sync.js';
+import { AUTHORED_GRAPH_SNAPSHOT_BYTES, boundAuthoredGraphSnapshot } from '../src/authored-verse-graph.js';
 
 const hash = text => createHash('sha256').update(text).digest('hex');
 
@@ -60,11 +61,12 @@ function hosting(maxFileBytes, withGraph = false) {
     url: 'https://synthetic.invalid/mcp',
     drop: false,
     dropGraph: false,
+    rejectSource: false,
     async call(tool, input) {
       calls.push({ tool, input });
       assert.equal(input.org_id, 'org_fixture');
       assert.equal(input.project_id, 'project-current');
-      if (tool !== 'studio_verse_graph_share') assert.equal(input.machine_id, 'machine-fixture');
+      assert.equal(input.machine_id, 'machine-fixture');
       if (tool === 'studio_project_verse_manifest') {
         return { schema_version: 1, revision: version, max_file_bytes:maxFileBytes,
           ...(withGraph ? {manifest_sha256:manifestDigest(),graph_revision:graphRevision,graph_authored_manifest:graphManifest} : {}),
@@ -80,6 +82,7 @@ function hosting(maxFileBytes, withGraph = false) {
         return {revision:graphRevision};
       }
       assert.equal(tool, 'studio_project_verse_sync');
+      if (hosted.rejectSource) throw Object.assign(new Error('quota'), { hosted: { code:'payload_too_large' } });
       assert.equal(input.expected_revision, version);
       for (const file of input.upserts) {
         assert.equal(file.sha256, hash(file.text));
@@ -99,7 +102,7 @@ function hosting(maxFileBytes, withGraph = false) {
 
 const binding = (root, nonce = 'nonce-1') => ({
   projectPath: join(root, 'local.uefnproject'), org_id: 'org_fixture', project_id: 'project-current',
-  machine_id: 'machine-fixture', session_nonce: nonce,
+  machine_id: 'machine-fixture', session_nonce: nonce, actor_uid:'fixture-owner',
 });
 
 test('edits and renames are bounded digest deltas with no idle hosted requests', async t => {
@@ -274,6 +277,115 @@ test('an unrelated remote source or incomplete local scan cannot get a matching 
   assert.equal(calls.filter(call=>call.tool==='studio_verse_graph_share').length,0);
 });
 
+test('stable metadata avoids opening idle content, with a bounded periodic content audit', async t => {
+  const {root,put}=await fixture(t);
+  const cache={};
+  let now=1_000;
+  const scan=()=>scanAuthoredVerse(join(root,'local.uefnproject'),{cache,now,maxFileBytes:64*1024});
+  const original='a'.repeat(4_096);
+  await Promise.all(Array.from({length:200},(_,i)=>put('Content/F'+i+'.verse',original)));
+  const first=await scan();
+  assert.equal(first.stattedFiles,200);
+  assert.equal(first.bytesRead,819_200);
+  now+=60_000;
+  const idle=await scan();
+  assert.equal(idle.stattedFiles,200);
+  assert.equal(idle.cacheHits,200);
+  assert.equal(idle.bytesRead,0);
+  const edited=join(root,'Content/F1.verse');
+  const mtime=(await fs.stat(edited)).mtime;
+  await fs.writeFile(edited,'b'.repeat(4_096));
+  await fs.utimes(edited,mtime,mtime);
+  now+=60_000;
+  const afterEdit=await scan();
+  assert.equal(afterEdit.bytesRead,4_096);
+  assert.equal(afterEdit.files.get('content/f1.verse').sha256,hash('b'.repeat(4_096)));
+  await fs.rename(join(root,'Content/F2.verse'),join(root,'Content/New.verse'));
+  now+=60_000;
+  const afterRename=await scan();
+  assert.equal(afterRename.bytesRead,4_096);
+  assert.equal(afterRename.files.has('content/f2.verse'),false);
+  assert.ok(afterRename.files.has('content/new.verse'));
+  now+=VERSE_CONTENT_AUDIT_MS;
+  const periodic=await scan();
+  assert.equal(periodic.cacheHits,0);
+  assert.equal(periodic.bytesRead,819_200);
+});
+
+test('scope receipt ownership cannot cross a replacement working directory or account', async t => {
+  const {root,put,cacheDir}=await fixture(t);
+  const {hosted,files,calls}=hosting();
+  await put('Content/Main.verse','main := 1');
+  await createAuthoredVerseSync({binding:binding(root),hosted,cacheDir,verify:()=>true})();
+  await fs.rm(join(root,'Content/Main.verse'));
+  await createAuthoredVerseSync({binding:{...binding(root),actor_uid:'someone-else'},hosted,cacheDir,verify:()=>true})();
+  assert.equal(files.has('content/main.verse'),true);
+  await fs.rename(root,root+'-old');
+  await put('local.uefnproject','{}');
+  await createAuthoredVerseSync({binding:binding(root),hosted,cacheDir,verify:()=>true})();
+  assert.equal(files.has('content/main.verse'),true);
+  assert.equal(calls.filter(call=>call.tool==='studio_project_verse_sync').length,1);
+});
+
+test('a known 8 MiB project overflow never publishes partial writes, then a shrink can sync', async t => {
+  const {root,put,cacheDir}=await fixture(t);
+  const {hosted,calls}=hosting(64*1024,true);
+  const status=[];
+  const tick=createAuthoredVerseSync({binding:binding(root),hosted,cacheDir,verify:()=>true,onStatus:v=>status.push(v)});
+  await Promise.all(Array.from({length:129},(_,i)=>put('Content/F'+i+'.verse','x'.repeat(65_536))));
+  await tick();
+  await tick();
+  assert.equal(calls.length,1); // Capability read only.
+  assert.equal(status.at(-1).state,'quota_blocked');
+  assert.equal(status.at(-1).max_project_bytes,8*1024*1024);
+  assert.ok(status.at(-1).project_bytes>status.at(-1).max_project_bytes);
+  await fs.rm(join(root,'Content/F0.verse'));
+  await tick();
+  assert.equal(calls.at(-1).tool,'studio_project_verse_sync');
+});
+
+test('an authoritative quota denial suppresses unchanged re-POSTs and allows a changed file', async t => {
+  const {root,put,cacheDir}=await fixture(t);
+  const {hosted,calls}=hosting();
+  const status=[];
+  const tick=createAuthoredVerseSync({binding:binding(root),hosted,cacheDir,verify:()=>true,onStatus:v=>status.push(v)});
+  await put('Content/Main.verse','main := 1');
+  hosted.rejectSource=true;
+  await tick();
+  await tick();
+  assert.equal(calls.length,2);
+  assert.equal(status.at(-1).state,'quota_blocked');
+  hosted.rejectSource=false;
+  await put('Content/Main.verse','main := 2');
+  await tick();
+  assert.equal(calls.length,4);
+  assert.equal(calls.at(-1).input.upserts[0].text,'main := 2');
+});
+
+test('serialized graph stays under the byte cap at maximum node, edge and finding counts', () => {
+  for (const label of ['a'.repeat(80), 'α"\\'.repeat(25)]) {
+    const index = count=>Array.from({length:count},(_,i)=>i);
+    const nodes=index(300).map(id=>({id:id+1,kind:'class',label}));
+    const edges=index(600).map(i=>({src:i%300+1,dst:(i+1)%300+1,relation:'uses_type',resolution:'resolved'}));
+    const full = {source_revision:{kind:'sha256',value:hash('large')}, graph:{nodes,edges,truncated:false},
+      audit:{truncated:false,cycle_count:100,rule_violation_count:100,unreachable_under_policy_count:100,
+        ambiguous_count:100,unknown_frontier_count:100,
+        cycles:index(100).map(()=>({level:'class',member_count:42,weakest_link:'guessed'})),
+        rule_violations:index(100).map(()=>({from:label,to:label,relation:'uses_type',resolution:'resolved'})),
+        unreachable_under_policy:index(100).map(()=>label),
+        ambiguous:index(100).map(()=>({from:label,name:label,relation:'uses_type'})),
+        unknown_frontier:index(100).map(()=>({name:label,count:42}))}};
+    assert.ok(Buffer.byteLength(JSON.stringify(full))>AUTHORED_GRAPH_SNAPSHOT_BYTES);
+    const bounded=boundAuthoredGraphSnapshot(full);
+    assert.ok(Buffer.byteLength(JSON.stringify(bounded))<=AUTHORED_GRAPH_SNAPSHOT_BYTES);
+    assert.ok(bounded.graph.truncated || bounded.audit.truncated);
+    assert.equal(bounded.audit.unknown_frontier_count,100);
+    assert.deepEqual(bounded.source_revision,{kind:'sha256',value:hash('large')});
+    const ids=new Set(bounded.graph.nodes.map(node=>node.id));
+    assert.ok(bounded.graph.edges.every(edge=>ids.has(edge.src) && ids.has(edge.dst)));
+  }
+});
+
 test('the normal presence supervisor only sends authorship for its connected, proven island', async t => {
   const { root, put, base } = await fixture(t);
   await put('Content/Main.verse', 'main := 12');
@@ -286,7 +398,7 @@ test('the normal presence supervisor only sends authorship for its connected, pr
   let registration;
   hosted.call = async function (tool,args) {
     if (tool === 'project_identify') return {found:true,org_id:'org_fixture',project:{canonical_id:'project-current'}};
-    if (tool === 'editor_relay_register') { registration = args; return {catalog_sha256:'hash'}; }
+    if (tool === 'editor_relay_register') { registration = args; return {catalog_sha256:'hash',actor_uid:'fixture-owner'}; }
     if (tool === 'editor_relay_poll') return {command:null};
     return record.call(hosted,tool,args);
   };

@@ -102,10 +102,11 @@ export async function startEditorRelay(args = {}, deps = {}) {
       allowed: new Set(catalog.map(t => key(t.toolset, t.tool))),
       runtime, coordinated: Boolean(runtime && registered.editor_dispatch_coordinated === true),
     };
-    if (engine === 'uefn' && localProjectPath && secureVerseEndpoint(hosted.url)) {
+    if (engine === 'uefn' && localProjectPath && secureVerseEndpoint(hosted.url)
+        && typeof registered.actor_uid === 'string' && registered.actor_uid && registered.actor_uid !== 'beta') {
       const env = deps.env || process.env;
       r.authoredVerseTick = createAuthoredVerseSync({
-        binding: { ...scope, machine_id, session_nonce, projectPath: localProjectPath },
+        binding: { ...scope, machine_id, session_nonce, actor_uid: registered.actor_uid, projectPath: localProjectPath },
         hosted,
         cacheDir: join(env.LOCALAPPDATA || homedir(), 'uefn-mcp', 'authored-verse-sync'),
         onStatus: value => { r.authoredVerseStatus = value; },
