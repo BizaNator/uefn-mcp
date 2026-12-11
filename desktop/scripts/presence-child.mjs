@@ -91,7 +91,9 @@ export async function reopenAfterUpdate(deps = {}) {
 export function createUpdateControl(stop, deps = {}) {
   const env = deps.env || process.env;
   const now = deps.now || Date.now;
+  const monotonic = deps.monotonic || (() => performance.now());
   let notice;
+  let armedAt;
   let closing = false;
   let closedId;
   const validVersion = version => /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/.test(version || '');
@@ -100,6 +102,7 @@ export function createUpdateControl(stop, deps = {}) {
     if (!/^[a-f0-9-]{36}$/.test(id)) return false;
     if (operation === 'notice') {
       if (closing || argument !== '60') return false;
+      armedAt = monotonic();
       notice = { id, kind: 'desktop_update', deadline_ms: now() + 60_000,
         note: 'UEFNMCP is updating. Finish or pause your editor work before the deadline.' };
       writeJson(noticeFile(env), notice);
@@ -117,7 +120,7 @@ export function createUpdateControl(stop, deps = {}) {
     }
     if (operation === 'close') {
       // Refuse an expired, postponed, or replayed notice before touching the editor.
-      if (closing || notice?.id !== id || now() < notice.deadline_ms || now() > notice.deadline_ms + 10_000 ||
+      if (closing || notice?.id !== id || monotonic() - armedAt < 60_000 || monotonic() - armedAt > 70_000 ||
           !stop.parkForDesktopMaintenance?.()) return false;
       closing = true;
       notice = undefined;

@@ -75,13 +75,14 @@ test('desktop update binds notice, verified close and reopening to one attempt a
   t.after(() => rmSync(env.LOCALAPPDATA, { recursive: true, force: true }));
   const calls = [];
   let now = Date.now();
+  let elapsed = 0;
   let park = false;
   let verified = false;
   const projectPath = 'C:/Islands/Demo/Demo.uefnproject';
   const a = '00000000-0000-4000-8000-000000000001';
   const b = '00000000-0000-4000-8000-000000000002';
   const control = child.createUpdateControl({ parkForDesktopMaintenance: () => park }, {
-    env, now: () => now, uefnRunning: async () => true,
+    env, now: () => now, monotonic: () => elapsed, uefnRunning: async () => true,
     openProjectFile: async () => projectPath,
     launchEditor: async options => { calls.push(options); return { ok: verified, closed: verified }; },
   });
@@ -89,13 +90,15 @@ test('desktop update binds notice, verified close and reopening to one attempt a
   const { pendingRestartNotice } = await import('../src/client-status.js');
   assert.equal(await control('notice', a, '60'), true);
   assert.equal(pendingRestartNotice({ env, now }).pendingRestart.seconds_left, 60);
-  assert.equal(await control('close', a), false);
+  now += 60_000;
+  assert.equal(await control('close', a), false, 'wall-clock movement cannot skip the minute');
   assert.equal(await control('clear', a), true);
   now += 60_000;
   assert.equal(await control('close', a), false);
 
   assert.equal(await control('notice', b, '60'), true);
   now += 60_000;
+  elapsed += 60_000;
   assert.equal(await control('close', b), false);
   assert.deepEqual(calls, []);
   park = true;
@@ -106,6 +109,7 @@ test('desktop update binds notice, verified close and reopening to one attempt a
 
   assert.equal(await control('notice', a, '60'), true);
   now += 60_000;
+  elapsed += 60_000;
   verified = true;
   assert.equal(await control('close', a), true);
   assert.equal(await control('close', a), false);

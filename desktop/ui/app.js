@@ -50,7 +50,7 @@ function drawCountdown() {
   $('countdown').hidden = !countdown;
   if (!countdown) return;
   const left = Math.max(0, Math.ceil((countdown.deadline_ms - Date.now()) / 1000));
-  $('countdown-words').textContent = left ? `UEFNMCP updates in ${left} seconds` : 'UEFNMCP is updating now';
+  $('countdown-words').textContent = left ? `UEFNMCP updates in ${left} seconds` : 'Checking whether UEFN can close safely';
   $('delay-update').hidden = !countdown.delays_left || !left;
 }
 setInterval(drawCountdown, 500);

@@ -432,8 +432,15 @@ async fn close_uefn_with_notice(app: &AppHandle, state: &State, version: &Option
             return give_up(Some("The update notice could not be delivered."));
         }
     }
+    let Some(window) = app.get_webview_window("settings") else {
+        return give_up(Some("The update notice could not be displayed."));
+    };
+    if window.show().and_then(|_| window.unminimize()).is_err() {
+        return give_up(Some("The update notice could not be displayed."));
+    }
+    let _ = window.request_user_attention(Some(tauri::UserAttentionType::Informational));
+    let announced = Instant::now();
     set_update(app, "closing", version.clone());
-    show_settings(app);
     loop {
         tokio_sleep(Duration::from_millis(500)).await;
         let mut shared = state.lock().unwrap();
@@ -447,10 +454,17 @@ async fn close_uefn_with_notice(app: &AppHandle, state: &State, version: &Option
             drop(shared);
             return give_up(None);
         }
-        if client::now_ms() >= countdown.deadline_ms { break; }
+        if announced.elapsed().as_secs() >= UPDATE_NOTICE_SECS as u64 { break; }
     }
     let _ = std::fs::remove_file(client::data_dir().join("desktop-update-close.json"));
-    if !state.lock().unwrap().client.update_step(&format!("close {attempt}")) {
+    let close_admitted = {
+        let mut shared = state.lock().unwrap();
+        !shared.quitting && shared.settings.channel == channel &&
+            (manual || shared.settings.auto_update) &&
+            (!shared.delay_asked || shared.delays_used >= UPDATE_DELAYS) &&
+            shared.client.update_step(&format!("close {attempt}"))
+    };
+    if !close_admitted {
         return give_up(Some("The client could not confirm admission for a verified close. The update tries again in 15 minutes."));
     }
     let started = Instant::now();
