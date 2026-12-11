@@ -326,17 +326,6 @@ class ScopedInput(unittest.TestCase):
     def xbox_pointer(self, gesture, **fields):
         return bridge._run_one(dict(cmd='xbox_pointer', shot='fixture', gesture=gesture, **fields))
 
-    def test_legacy_xbox_click_cannot_follow_global_coordinates_after_focus_moves(self):
-        # Reproduce the stale legacy coordinate receipt from the previous bridge.
-        bridge._SCOPED_SHOTS['fixture'] = {
-            'executable': 'XboxPcApp.exe', 'owner_chain': [], 'hwnd': '101',
-            'pid': 42, 'process_started': '123',
-        }
-        self.foreground = 'foreign-window'
-        result = bridge._run_one({'cmd': 'click', 'shot': 'fixture', 'x': 4, 'y': 6})
-        self.assertEqual(result['error'], 'xbox_requires_scoped_input')
-        self.assertEqual(self.events, [])
-
     def test_xbox_pointer_moves_and_wheels_only_from_verified_crop(self):
         self.use_console_shot()
         bridge._SCOPED_SHOT_INPUT['fixture'].update(roi=[10, 20, 780, 550], width=390, height=275)

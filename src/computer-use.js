@@ -17,7 +17,7 @@ import { closeSync, constants, fstatSync, openSync, readSync, realpathSync } fro
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { callBridge } from './cu-bridge-client.js';
-import { isReadOnlyXboxShot, captureWindow, captureWindowSelector } from './window-capture.js';
+import { captureWindow, captureWindowSelector } from './window-capture.js';
 import { isComputerUseConflict, scheduleComputerUseRetry } from './pending-retries.js';
 export { DEFAULT_MAX_EDGE } from './window-capture.js';
 
@@ -118,7 +118,6 @@ export async function cuScreenshot(options = {}) {
 
 export async function cuClick({ x, y, button = 'left', clicks = 1, shot, window, timeoutMs = 15_000 } = {}) {
   try {
-    if (isReadOnlyXboxShot(shot)) throw new Error('xbox_input_requires_bridge_v11');
     if (xboxPointerShot(shot)) {
       shot = shot.slice(XBOX_POINTER_SHOT.length);
       if (!/^w[a-zA-Z0-9-]{1,80}$/.test(shot)) throw new Error('invalid_shot');
@@ -138,7 +137,6 @@ export async function cuClick({ x, y, button = 'left', clicks = 1, shot, window,
 
 export async function cuMove({ x, y, duration = 0, shot, signal, timeoutMs = 15_000 } = {}) {
   try {
-    if (isReadOnlyXboxShot(shot)) throw new Error('xbox_input_requires_bridge_v11');
     if (xboxPointerShot(shot)) return await scopedXboxPointer('move', shot, { x, y, duration }, { signal, timeoutMs });
     return textResult(yieldOrResult('cu_move', await callBridge(compact({ cmd: 'move', x, y, duration, shot }), { timeoutMs }))); }
   catch (err) { return errResult(err); }
@@ -176,7 +174,6 @@ export function scrollRequest({ amount, x, y, shot }) {
 
 export async function cuScroll({ amount, x, y, shot, signal, timeoutMs = 15_000 } = {}) {
   try {
-    if (isReadOnlyXboxShot(shot)) throw new Error('xbox_input_requires_bridge_v11');
     if (xboxPointerShot(shot)) {
       const { amount: delta } = scrollRequest({ amount });
       return await scopedXboxPointer('scroll', shot, { x, y, amount: delta }, { signal, timeoutMs });
@@ -194,7 +191,6 @@ export async function cuScroll({ amount, x, y, shot, signal, timeoutMs = 15_000 
 
 export async function cuDrag({ x1, y1, x2, y2, button = 'left', duration = 0.25, shot, signal, timeoutMs = 20_000 } = {}) {
   try {
-    if (isReadOnlyXboxShot(shot)) throw new Error('xbox_input_requires_bridge_v11');
     if (xboxPointerShot(shot)) return await scopedXboxPointer('drag', shot, { x1, y1, x2, y2, button, duration }, { signal, timeoutMs });
     return textResult(yieldOrResult('cu_drag', await callBridge(compact({ cmd: 'drag', x1, y1, x2, y2, button, duration, shot }), { timeoutMs }))); }
   catch (err) { return errResult(err); }
