@@ -72,7 +72,7 @@ import zlib
 
 # Bumped whenever behaviour changes. init_unreal.py replaces a running bridge whose
 # version is lower than the deployed script's, and doctor.ps1 / client_status report it.
-BRIDGE_VERSION = 9
+BRIDGE_VERSION = 10
 
 HOST = "127.0.0.1"
 PORT = int(os.environ.get("CU_BRIDGE_PORT") or 8766)
@@ -1229,6 +1229,8 @@ def _do_window_screenshot(req):
             "scale": round(scale, 6), "origin": [x, y], "shot": sid, "print_mode": print_mode,
             "dialogs": [] if console_capture else _other_windows(windows, identity),
             "base64": base64.b64encode(data).decode("ascii")}
+    if console_capture:
+        result["xbox_input_scoped"] = True
     return result
 
 
