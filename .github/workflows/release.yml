@@ -30,9 +30,9 @@ jobs:
           '
           ZIP="uefn-mcp-client-${TAG}.zip"
           mkdir -p dist
-          # Tracked files only, minus tests and CI config. Files sit at the zip root.
+          # Keep the source-only relay candidate out of installable release ZIPs.
           git ls-files -z \
-            | grep -zv -E '^(test/|\.github/)' \
+            | grep -zv -E '^(test/|client/relay-v2/|\.github/)' \
             | xargs -0 zip -q -X "dist/${ZIP}"
           printf '%s\n' "${TAG}" > dist/VERSION
           (cd dist && zip -q -X "${ZIP}" VERSION && rm VERSION)
