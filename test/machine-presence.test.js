@@ -165,37 +165,66 @@ test('a machine command opens the matching local project once and reports back w
   assert.equal(await findLocalProject('nothing-here', opts), null);
 });
 
-test('sync and reopen closes the editor normally, runs p4 sync in the island folder, reopens, and reports each step', async () => {
+test('sync and reopen closes the editor normally, syncs only the mapped island folder once UEFN is closed, reopens, and reports each step', async () => {
   const { takeCommands, runMachineCommand } = await import('../src/machine-launch.js');
   const reports = [];
   const hosted = { call: async (name, args) => { reports.push(args); return {}; } };
   const calls = [];
   const file = '/islands/City/City.uefnproject';
+  let open = true;
   const deps = {
-    hosted, uefnRunning: async () => true, find: async () => file,
-    launch: async opts => { calls.push(['editor', opts.action, opts.force === true]); return { ok: true }; },
-    p4: async (cmd, opts) => { calls.push(['p4', cmd, opts.cwd]); return { ok: true }; },
+    hosted, uefnRunning: async () => open, find: async () => file,
+    launch: async opts => { calls.push(['editor', opts.action, opts.force === true]); if (opts.action === 'close') open = false; return { ok: true }; },
+    p4: async (cmd, opts) => { calls.push(['p4', cmd, opts.cwd, ...(opts.paths || [])]); return { ok: true, stdout: cmd === 'where' ? '//depot/City/... //ws/City/... /islands/City/...' : '' }; },
   };
   const answer = { studios: [{ org_id: 'org_a', ok: true, command: { command_id: '22222222-2222-4222-8222-222222222222', command: 'sync_reopen', project_id: 'City' } }] };
   await takeCommands(answer, deps).done;
-  assert.deepEqual(calls, [['editor', 'close', false], ['p4', 'sync', '/islands/City'], ['editor', 'launch', false]]);
+  assert.deepEqual(calls, [['editor', 'close', false], ['p4', 'where', '/islands/City', '/islands/City/...'], ['p4', 'sync', '/islands/City', '/islands/City/...'], ['editor', 'launch', false]]);
   assert.deepEqual(reports.map(r => [r.outcome, r.step]), [['working', 'closing'], ['working', 'syncing'], ['working', 'opening'], ['done', undefined]]);
   // A save prompt keeps the editor open: the close fails, nothing is synced, and the prompt is never answered.
-  calls.length = 0;
+  calls.length = 0; open = true;
   const blocked = await runMachineCommand({ command: 'sync', projectFile: file }, { ...deps, launch: async opts => { calls.push(['editor', opts.action, opts.force === true]); return { ok: false, error: 'UEFN is asking to save C:\\Users\\me\\x' }; } });
   assert.equal(blocked.ok, false);
   assert.deepEqual(calls, [['editor', 'close', false]]);
   assert.doesNotMatch(blocked.note, /Users/);
-  // sync with the editor already closed: only p4 sync, and it stays closed.
-  calls.length = 0;
-  const closed = await runMachineCommand({ command: 'sync', projectFile: file }, { ...deps, uefnRunning: async () => false });
-  assert.deepEqual([closed.ok, calls], [true, [['p4', 'sync', '/islands/City']]]);
+  // The close says ok but UEFN is still running: nothing is synced.
+  calls.length = 0; open = true;
+  const lingering = await runMachineCommand({ command: 'sync', projectFile: file }, { ...deps, launch: async opts => { calls.push(['editor', opts.action]); return { ok: true }; } });
+  assert.deepEqual([lingering.ok, lingering.note, calls.some(c => c[1] === 'sync')], [false, 'UEFN is still open, so nothing was synced.', false]);
+  // The island folder is not in the Perforce workspace: nothing is synced.
+  calls.length = 0; open = false;
+  const unmapped = await runMachineCommand({ command: 'sync', projectFile: file }, { ...deps, p4: async (cmd, opts) => { calls.push(['p4', cmd]); return cmd === 'where' ? { ok: false, stderr: '/islands/City/... - file(s) not in client view.' } : { ok: true }; } });
+  assert.deepEqual([unmapped.ok, calls], [false, [['p4', 'where']]]);
+  // sync with the editor already closed: only the scoped p4 sync, and it stays closed.
+  calls.length = 0; open = false;
+  const closed = await runMachineCommand({ command: 'sync', projectFile: file }, deps);
+  assert.deepEqual([closed.ok, calls.map(c => c[1])], [true, ['where', 'sync']]);
   // p4 failing stops before reopening.
-  calls.length = 0;
-  const p4fail = await runMachineCommand({ command: 'sync_reopen', projectFile: file }, { ...deps, uefnRunning: async () => false, p4: async () => ({ ok: false, stderr: 'Perforce password (P4PASSWD) invalid or unset.' }) });
+  calls.length = 0; open = false;
+  const p4fail = await runMachineCommand({ command: 'sync_reopen', projectFile: file }, { ...deps, p4: async cmd => (cmd === 'where' ? { ok: true, stdout: 'mapped' } : { ok: false, stderr: 'Perforce password (P4PASSWD) invalid or unset.' }) });
   assert.deepEqual([p4fail.ok, p4fail.note, calls.length], [false, 'Perforce password (P4PASSWD) invalid or unset.', 0]);
   // close on a closed editor is refused.
   assert.equal((await runMachineCommand({ command: 'close', projectFile: file }, { ...deps, uefnRunning: async () => false })).note, 'UEFN is not open on this PC.');
+});
+
+test('the hosted project id p-<guid without dashes> finds the native project, and a second Studio command in one check-in is answered, not dropped', async () => {
+  const { takeCommands, findLocalProject, nativeGuid } = await import('../src/machine-launch.js');
+  assert.equal(nativeGuid('p-0b0e6a4611114222833394445555666b'), '0b0e6a4611114222833394445555666b');
+  assert.equal(nativeGuid('{0B0E6A46-1111-4222-8333-94445555666B}'), '0b0e6a4611114222833394445555666b');
+  assert.equal(nativeGuid('overruled'), null);
+  const file = '/p/B/B.uefnproject';
+  const opts = { folders: ['/p/B'], find: () => file, read: () => JSON.stringify({ ProjectId: '{0B0E6A46-1111-4222-8333-94445555666B}' }) };
+  assert.equal(await findLocalProject('p-0b0e6a4611114222833394445555666b', opts), file);
+  const reports = [];
+  const hosted = { call: async (name, args) => { reports.push(args); return {}; } };
+  const answer = { studios: [
+    { org_id: 'org_a', ok: true, command: { command_id: '33333333-3333-4333-8333-333333333333', command: 'open', project_id: 'City' } },
+    { org_id: 'org_b', ok: true, command: { command_id: '44444444-4444-4444-8444-444444444444', command: 'close', project_id: null } },
+  ] };
+  await takeCommands(answer, { hosted, uefnRunning: async () => false, find: async () => '/p/City/City.uefnproject', launch: async () => ({ ok: true }) }).done;
+  const other = reports.find(r => r.org_id === 'org_b');
+  assert.deepEqual([other.command_id, other.outcome], ['44444444-4444-4444-8444-444444444444', 'failed']);
+  assert.equal(reports.filter(r => r.org_id === 'org_a').at(-1).outcome, 'done');
 });
 
 test('a command in the check-in runs only when this PC opts in with UEFN_MACHINE_COMMANDS=1', async () => {

@@ -15,6 +15,17 @@ import { findProjectFile, normalizeGuid, parseProjectFile } from './project-iden
 
 const norm = value => String(value || '').trim().toLowerCase().replace(/[{}]/g, '');
 
+/**
+ * The native project GUID (32 hex digits, as normalizeGuid writes it) behind a project id:
+ * a GUID in any spelling, or the hosted form p-<32 hex digits>. Other ids give null.
+ */
+export function nativeGuid(projectId) {
+  const direct = normalizeGuid(projectId);
+  if (direct) return direct;
+  const hex = /^p-([0-9a-f]{32})$/i.exec(String(projectId || '').trim())?.[1];
+  return hex ? normalizeGuid(hex) || null : null;
+}
+
 /** Folders that may hold an island: the ones UEFN logs say it opened, then Documents\Fortnite Projects\*. */
 export async function localIslandFolders({ env = process.env, logs, list = readdirSync } = {}) {
   const out = [];
@@ -39,7 +50,7 @@ export async function findLocalProject(projectId, { folders, find = findProjectF
     if (!file) continue;
     let claim;
     try { claim = parseProjectFile(read(file), file); } catch { continue; }
-    const guid = normalizeGuid(projectId);
+    const guid = nativeGuid(projectId);
     if (guid && claim.uefn_project_id === guid) return file;
     if ([claim.island_code, claim.name, basename(folder)].some(v => v && norm(v) === wanted)) return file;
   }
@@ -92,11 +103,19 @@ export async function runMachineCommand({ command, projectFile }, deps) {
   }
   if (command === 'sync' || command === 'sync_reopen') {
     if (!projectFile) return { ok: false, steps, note: 'No island folder on this PC to sync.' };
+    // Sync only the island folder, and only once Perforce maps it and the editor is really closed.
+    const scope = `${dirname(projectFile)}${projectFile.includes('\\') ? '\\' : '/'}...`;
+    let mapped;
+    try { mapped = await deps.p4('where', { cwd: dirname(projectFile), paths: [scope] }); } catch (error) { mapped = { ok: false, error: error?.message }; }
+    if (!mapped?.ok || !String(mapped.stdout || '').trim() || /not in client view|not under client/i.test(`${mapped.stdout} ${mapped.stderr}`)) {
+      return { ok: false, steps, note: 'This island folder is not in the Perforce workspace, so nothing was synced.' };
+    }
+    if (await deps.uefnRunning()) return { ok: false, steps, note: 'UEFN is still open, so nothing was synced.' };
     await progress('syncing');
     const beat = setInterval(() => { void progress('syncing'); }, PROGRESS_EVERY_MS);
     let synced;
     try {
-      synced = await deps.p4('sync', { cwd: dirname(projectFile), timeoutMs: P4_SYNC_TIMEOUT_MS });
+      synced = await deps.p4('sync', { cwd: dirname(projectFile), paths: [scope], timeoutMs: P4_SYNC_TIMEOUT_MS });
     } catch (error) {
       synced = { ok: false, error: error?.message };
     } finally {
@@ -122,8 +141,14 @@ let running = false;
  */
 export function takeCommands(checkin, deps) {
   const studios = Array.isArray(checkin?.studios) ? checkin.studios : [];
-  const asked = studios.find(s => s?.ok && s.command?.command_id && s.command?.command);
+  const all = studios.filter(s => s?.ok && s.command?.command_id && s.command?.command);
+  const asked = all[0];
   if (!asked) return { state: 'none' };
+  // One command at a time per PC: any other Studio's command in the same check-in is answered, never left as sent.
+  for (const other of all.slice(1)) {
+    void deps.hosted.call('studio_machine_command_report', { org_id: other.org_id, command_id: other.command.command_id, outcome: 'failed',
+      note: 'This PC took a command from another Studio at the same time. Ask again.' }).catch(() => {});
+  }
   const { command_id, command, project_id } = asked.command;
   const report = (outcome, extra = {}) => deps.hosted.call('studio_machine_command_report', {
     org_id: asked.org_id, command_id, outcome, ...extra, ...(extra.note ? { note: String(extra.note).slice(0, 200) } : {}),
