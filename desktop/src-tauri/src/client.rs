@@ -33,8 +33,9 @@ pub fn data_dir() -> PathBuf {
 }
 
 /// What the child's save-and-close of UEFN reached: running | closed | failed, and a note.
-pub fn close_report() -> Option<(String, String)> {
+pub fn close_report(attempt: i64) -> Option<(String, String)> {
     let value: Value = serde_json::from_slice(&std::fs::read(data_dir().join("desktop-update-close.json")).ok()?).ok()?;
+    if value.get("attempt")?.as_i64()? != attempt { return None; }
     Some((value.get("state")?.as_str()?.to_string(), value.get("note").and_then(Value::as_str).unwrap_or("").to_string()))
 }
 

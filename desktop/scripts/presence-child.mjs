@@ -83,12 +83,13 @@ export function answerSavePrompts(deps = {}) {
  * Save everything that is unsaved and close UEFN the normal way. Work is never thrown away: when
  * the save cannot run and UEFN asks about unsaved work, the close fails and the update waits.
  */
-export async function saveAndClose(deps = {}) {
+const abandoned = new Set();
+export async function saveAndClose(deps = {}, attempt = 0) {
   const env = deps.env || process.env;
-  const report = (state, note) => writeJson(closeFile(env), { state, note: note || '', at: Date.now() });
+  const report = (state, note) => writeJson(closeFile(env), { attempt, state, note: note || '', at: Date.now() });
   report('running');
   try {
-    const running = deps.uefnRunning || (await import(pathToFileURL(resolve('src/uefn-running.js')))).uefnRunning;
+    const running = deps.uefnRunning || (await import(pathToFileURL(resolve('src/machine-presence.js')))).uefnRunning;
     if (!await running({ failClosed: true })) return report('closed');
     const projectFile = await (deps.openProjectFile || openProjectFile)();
     if (!projectFile) return report('failed', 'Could not tell which project UEFN has open.');
@@ -103,8 +104,10 @@ export async function saveAndClose(deps = {}) {
     let closed;
     try { closed = await launch({ projectPath: projectFile, action: 'close' }); } finally { await stopAnswering(); }
     if (!closed?.ok) return report('failed', saved ? 'UEFN did not close.' : 'UEFN did not close. It may be asking to save work.');
-    writeJson(reopenFile(env), { projectFile, at: Date.now() });
+    writeJson(reopenFile(env), { attempt, projectFile, at: Date.now() });
     report('closed');
+    // The app gave up on this attempt while UEFN was closing: no update follows, so open it again now.
+    if (abandoned.has(attempt)) await reopenAfterUpdate(deps);
   } catch {
     report('failed', 'UEFN could not be closed.');
   }
@@ -134,7 +137,12 @@ export async function handleUpdateControl(operation, argument, deps = {}) {
     return true;
   }
   if (operation === 'close') {
-    void saveAndClose(deps);
+    void saveAndClose(deps, Number(argument));
+    return true;
+  }
+  if (operation === 'abandon') {
+    abandoned.add(Number(argument));
+    rmSync(noticeFile(env), { force: true });
     return true;
   }
   if (operation === 'reopen') {
@@ -153,7 +161,7 @@ async function run() {
   let chain = Promise.resolve();
   let stopping = false;
   control.on('line', line => {
-    const update = /^(\d{1,12}) (notice|clear|close|reopen)(?: (\d{1,4}))?$/.exec(line);
+    const update = /^(\d{1,12}) (notice|clear|close|reopen|abandon)(?: (\d{1,14}))?$/.exec(line);
     if (update) {
       void handleUpdateControl(update[2], update[3] || '0').catch(() => false)
         .then(ok => process.stdout.write(update[1] + (ok ? ' ok\n' : ' busy\n')));

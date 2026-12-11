@@ -321,11 +321,13 @@ async fn run_update(app: &AppHandle, manual: bool) {
 /// UEFN is open or the client is busy. Tell the person and the agent, wait a minute (the person can
 /// put it off), have the client save and close UEFN, then stop the client. True when it stopped.
 async fn close_uefn_with_notice(app: &AppHandle, state: &State, version: &Option<String>) -> bool {
+    // One number ties the notice, the close, its report and the reopen to this try.
+    let attempt = client::now_ms();
     let give_up = |words: Option<&str>| {
         {
             let mut shared = state.lock().unwrap();
             shared.countdown = None;
-            shared.client.update_step("clear");
+            shared.client.update_step(&format!("abandon {attempt}"));
             if let Some(words) = words { shared.client_notice = Some(words.into()); }
         }
         set_update(app, "ready", version.clone());
@@ -357,13 +359,13 @@ async fn close_uefn_with_notice(app: &AppHandle, state: &State, version: &Option
         if shared.now_asked || client::now_ms() >= countdown.deadline_ms { break; }
     }
     let _ = std::fs::remove_file(client::data_dir().join("desktop-update-close.json"));
-    if !state.lock().unwrap().client.update_step("close") {
+    if !state.lock().unwrap().client.update_step(&format!("close {attempt}")) {
         return give_up(Some("The client did not answer, so UEFN stayed open. The update tries again in 15 minutes."));
     }
     let started = Instant::now();
     loop {
         tokio_sleep(Duration::from_secs(1)).await;
-        match client::close_report() {
+        match client::close_report(attempt) {
             Some((state, _)) if state == "closed" => break,
             Some((state, note)) if state == "failed" => {
                 return give_up(Some(&format!("{note} The update tries again in 15 minutes.")));

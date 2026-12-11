@@ -81,4 +81,4 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "${GITHUB_REF_NAME}" dist-desktop/* --title "UEFNMCP for Windows ${GITHUB_REF_NAME#desktop-v}" --generate-notes --verify-tag
+        run: gh release create "${GITHUB_REF_NAME}" dist-desktop/* --title "UEFNMCP for Windows ${GITHUB_REF_NAME#desktop-v}" --generate-notes --verify-tag --latest=false

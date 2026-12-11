@@ -70,6 +70,8 @@ test('the hands-off update saves and closes UEFN, never drops unsaved work, and 
   const read = file => JSON.parse(readFileSync(file, 'utf8'));
   const calls = [];
   const pressed = [];
+  const { uefnRunning } = await import('../src/machine-presence.js');
+  assert.equal(typeof uefnRunning, 'function');
   const deps = { env, promptPollMs: 5, getEditorDialogs: async () => ({ dialogs: [] }), pressEnter: async hwnd => { pressed.push(hwnd); return true; }, uefnRunning: async () => true, openProjectFile: async () => 'C:\\Islands\\Demo\\Demo.uefnproject',
     runEditorPython: async () => { calls.push('save'); return { result: { remaining: 0 } }; },
     launchEditor: async opts => { calls.push(opts.action); return { ok: true }; } };
@@ -102,6 +104,14 @@ test('the hands-off update saves and closes UEFN, never drops unsaved work, and 
     launchEditor: async () => { await new Promise(done => setTimeout(done, 40)); return { ok: true }; } });
   assert.ok(pressed.length >= 1 && pressed.every(hwnd => hwnd === 4242));
   assert.equal(read(child.closeFile(env)).state, 'closed');
+
+  // The app gave up on an attempt while UEFN was still closing: it is opened again, and the report names the attempt.
+  calls.length = 0;
+  await child.handleUpdateControl('abandon', '77', deps);
+  await child.saveAndClose(deps, 77);
+  assert.deepEqual(calls, ['save', 'close', 'launch']);
+  assert.equal(read(child.closeFile(env)).attempt, 77);
+  assert.equal(existsSync(child.reopenFile(env)), false);
 
   await child.handleUpdateControl('clear', '0', deps);
   assert.deepEqual(pendingRestartNotice({ env }), {});
