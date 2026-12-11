@@ -310,7 +310,6 @@ impl Drop for UpdateGuard {
 
 /// Download and verify the release before asking the owned child to park and stop.
 async fn run_update(app: &AppHandle, manual: bool) {
-    use tauri_plugin_updater::UpdaterExt;
     let Some(key) = option_env!("UEFNMCP_UPDATER_PUBKEY").filter(|key| !key.is_empty()) else {
         set_update(app, "off", None);
         return;
@@ -368,6 +367,8 @@ async fn run_update(app: &AppHandle, manual: bool) {
 async fn find_channel_update(
     app: &AppHandle, key: &str, selected: &str,
 ) -> Result<Option<tauri_plugin_updater::Update>, ()> {
+    use tauri_plugin_updater::UpdaterExt;
+
     let allowed: &[&str] = match selected {
         "alpha" => &["alpha", "beta", "release"],
         "beta" => &["beta", "release"],
