@@ -34,7 +34,7 @@ export async function callBridge(payload, { timeoutMs = 30_000, host = HOST, por
       fn(arg);
     };
     const timer = setTimeout(
-      () => finish(reject, new Error(`CU bridge timed out after ${timeoutMs}ms — is uefn_cu_bridge.py running on ${host}:${port}?`)),
+      () => finish(reject, Object.assign(new Error(`CU bridge timed out after ${timeoutMs}ms — is uefn_cu_bridge.py running on ${host}:${port}?`), { code: 'bridge_timeout' })),
       timeoutMs
     );
     sock.on('connect', () => {
@@ -53,7 +53,7 @@ export async function callBridge(payload, { timeoutMs = 30_000, host = HOST, por
     sock.on('end', () => { if (!done) finish(reject, new Error('bridge_response_incomplete')); });
     sock.on('error', (e) => finish(
       reject,
-      new Error(`Cannot reach CU bridge ${host}:${port} — is uefn_cu_bridge.py running in the interactive desktop session? (${e.code || e.message})`)
+      Object.assign(new Error(`Cannot reach CU bridge ${host}:${port} — is uefn_cu_bridge.py running in the interactive desktop session? (${e.code || e.message})`), { code: 'bridge_unreachable' })
     ));
   });
 }
