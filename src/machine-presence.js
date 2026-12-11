@@ -112,7 +112,7 @@ export async function presenceTick(deps = {}) {
     checkin = { error: String(error?.message || error).slice(0, 200) };
   }
   // Studio notifications new since this PC's last check-in: one toast each.
-  // A command for this PC (open, close, sync, sync_reopen): start it in the background.
+  // A command for this PC (open, close, sync, sync_reopen, restart): start it in the background.
   // Remote commands run when the server hands one out, unless this PC opts out (UEFN_MACHINE_COMMANDS=0).
   const launch = deps.takeLaunches && !checkin?.error && env.UEFN_MACHINE_COMMANDS !== '0' &&
     (deps.privacy?.allowed('remote_commands') ?? true) ? deps.takeLaunches(checkin, commandContext) : null;
