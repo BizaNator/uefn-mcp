@@ -466,7 +466,7 @@ On a **Windows** box with **Node 18+** and UEFN, run:
 irm https://uefnmcp.com/install.ps1 | iex
 ```
 
-The installer downloads the latest [public client release](https://github.com/BizaNator/uefn-mcp/releases)
+The installer downloads the latest release from the [public repository](https://github.com/BizaNator/uefn-mcp/releases)
 and verifies its ZIP against the release's `SHA256SUMS` before installing.
 Use `-UseGit` to clone instead. Git is also the fallback when GitHub reports
 that no public release exists. Existing Git checkouts still update with
