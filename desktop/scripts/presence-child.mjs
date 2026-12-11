@@ -51,6 +51,34 @@ export function openProjectFile({ run = execFile, platform = process.platform } 
   });
 }
 
+/** Enter on a UEFN dialog: Save is the default button of the unsaved-work prompt. */
+export function pressEnter(hwnd, { run = execFile } = {}) {
+  const handle = Number(hwnd);
+  if (!Number.isSafeInteger(handle) || handle <= 0) return Promise.resolve(false);
+  const script = `Add-Type -Namespace U -Name W -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h); [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);'; $h=[IntPtr]${handle}; [void][U.W]::SetForegroundWindow($h); [void][U.W]::PostMessage($h,0x100,[IntPtr]13,[IntPtr]0); [void][U.W]::PostMessage($h,0x101,[IntPtr]13,[IntPtr]0)`;
+  return new Promise(done => run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script],
+    { timeout: 20_000, windowsHide: true }, error => done(!error)));
+}
+
+/** While UEFN closes, answer its unsaved-work prompt with Save (owner, 11 Dec 2026). Returns a stop function. */
+export function answerSavePrompts(deps = {}) {
+  let stopped = false;
+  let answered = 0;
+  const loop = async () => {
+    const dialogs = deps.getEditorDialogs || (await import(pathToFileURL(resolve('src/editor-dialogs.js')))).getEditorDialogs;
+    while (!stopped && answered < 5) {
+      await new Promise(done => setTimeout(done, deps.promptPollMs ?? 2_000));
+      if (stopped) break;
+      const found = await dialogs({}).catch(() => null);
+      const prompt = (found?.dialogs || []).find(dialog => dialog?.id === 'save-content'
+        || /^(Save Content|Select Content to Save)$/i.test(String(dialog?.title || '')));
+      if (prompt && await (deps.pressEnter || pressEnter)(prompt.hwnd)) answered++;
+    }
+  };
+  const done = loop().catch(() => {});
+  return async () => { stopped = true; await done; return answered; };
+}
+
 /**
  * Save everything that is unsaved and close UEFN the normal way. Work is never thrown away: when
  * the save cannot run and UEFN asks about unsaved work, the close fails and the update waits.
@@ -71,7 +99,9 @@ export async function saveAndClose(deps = {}) {
       saved = Number(result?.result?.remaining ?? result?.RESULT?.remaining ?? result?.remaining) === 0;
     } catch { /* No editor connector yet: the normal close below still refuses to drop unsaved work. */ }
     const launch = deps.launchEditor || (await import(pathToFileURL(resolve('src/launch-editor.js')))).launchEditor;
-    const closed = await launch({ projectPath: projectFile, action: 'close' });
+    const stopAnswering = answerSavePrompts(deps);
+    let closed;
+    try { closed = await launch({ projectPath: projectFile, action: 'close' }); } finally { await stopAnswering(); }
     if (!closed?.ok) return report('failed', saved ? 'UEFN did not close.' : 'UEFN did not close. It may be asking to save work.');
     writeJson(reopenFile(env), { projectFile, at: Date.now() });
     report('closed');

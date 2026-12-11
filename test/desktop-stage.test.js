@@ -69,7 +69,8 @@ test('the hands-off update saves and closes UEFN, never drops unsaved work, and 
   const env = { LOCALAPPDATA: mkdtempSync(join(tmpdir(), 'desk-update-')) };
   const read = file => JSON.parse(readFileSync(file, 'utf8'));
   const calls = [];
-  const deps = { env, uefnRunning: async () => true, openProjectFile: async () => 'C:\\Islands\\Demo\\Demo.uefnproject',
+  const pressed = [];
+  const deps = { env, promptPollMs: 5, getEditorDialogs: async () => ({ dialogs: [] }), pressEnter: async hwnd => { pressed.push(hwnd); return true; }, uefnRunning: async () => true, openProjectFile: async () => 'C:\\Islands\\Demo\\Demo.uefnproject',
     runEditorPython: async () => { calls.push('save'); return { result: { remaining: 0 } }; },
     launchEditor: async opts => { calls.push(opts.action); return { ok: true }; } };
 
@@ -95,6 +96,12 @@ test('the hands-off update saves and closes UEFN, never drops unsaved work, and 
   assert.equal(failed.state, 'failed');
   assert.match(failed.note, /asking to save/);
   assert.equal(existsSync(child.reopenFile(env)), false);
+
+  // UEFN shows its unsaved-work prompt during the close: it is answered with Save.
+  await child.saveAndClose({ ...deps, getEditorDialogs: async () => ({ dialogs: [{ id: 'save-content', title: 'Save Content', hwnd: 4242 }] }),
+    launchEditor: async () => { await new Promise(done => setTimeout(done, 40)); return { ok: true }; } });
+  assert.ok(pressed.length >= 1 && pressed.every(hwnd => hwnd === 4242));
+  assert.equal(read(child.closeFile(env)).state, 'closed');
 
   await child.handleUpdateControl('clear', '0', deps);
   assert.deepEqual(pendingRestartNotice({ env }), {});

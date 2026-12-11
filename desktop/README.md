@@ -19,7 +19,8 @@ What it does:
   60 second notice with "Wait 15 minutes" (up to four times) and "Update now", and writes
   `%LOCALAPPDATA%\uefn-mcp\update-notice.json`, which agents read as `client_status.pendingRestart`.
   Then the client saves every unsaved package, closes UEFN the normal way, the app installs, restarts
-  and reopens the project. Unsaved work is never dropped: if UEFN still asks to save, the close fails
+  and reopens the project. If UEFN shows its unsaved-work prompt during the close, the client answers it with Save (Enter on
+  the prompt). Unsaved work is never dropped: if the prompt is still there at the end, the close fails
   and the update tries again in 15 minutes.
 
 The app reuses the native client sign-in for this Windows profile. If the app says “Not signed in
