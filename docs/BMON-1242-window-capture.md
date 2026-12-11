@@ -109,13 +109,13 @@ explicit selector, pass all three fields from a prior shot: `hwnd`, `pid`, and
 `process_started`. Multiple eligible processes or tied windows require a
 selector. Title text cannot establish app identity.
 
-The Xbox response carries `capture_version: 1`, `backend: "printwindow"`,
-and `capture_only: true`. Its `window` includes the full selector plus
+The Xbox response carries `capture_version: 1` and `backend: "printwindow"`.
+Its `window` includes the full selector plus
 `executable`, `window_class`, `owner_chain`, `cloaked`, and `package_family`.
-Capture leaves the foreground alone. Xbox shot IDs support window-local
-recapture and refuse every `window_input` action with `console_capture_only`.
-Console controller support requires the separate reviewed BMON-1311 and
-BMON-1313 contracts.
+Capture leaves the foreground alone. From bridge v9, Xbox shot IDs support
+window-local recapture and accept `window_input` and `window_click` (controller,
+click, key and text), under the same identity, foreground and hit-test guards as
+other windows.
 
 Dragoncrew witnessed window-only Xbox Remote Play capture through an
 `ApplicationFrameWindow`. The bridge accepts that class only for the Windows
@@ -123,7 +123,7 @@ system Application Frame Host with one distinct visible app content window
 owned by an approved Xbox executable and Gaming App package. The host and
 child identities are rechecked after capture. A matching title, a generic
 frame, another package or ambiguous child ownership is insufficient. The
-frame remains capture-only, like the directly owned Xbox app window.
+From bridge v9 the frame accepts input, like the directly owned Xbox app window.
 
 References: [Windows window cloaking](https://learn.microsoft.com/en-us/windows/win32/api/dwmapi/ne-dwmapi-dwmwindowattribute),
 [installed package identity](https://learn.microsoft.com/en-us/windows/win32/api/appmodel/nf-appmodel-getpackagefamilyname),

@@ -86,7 +86,7 @@ class Capture(unittest.TestCase):
         with patch.object(bridge, '_WIN', True), patch.object(bridge, 'desktop_problem', lambda: None, create=True):
             result = bridge._run_one({'cmd':'screenshot','monitor':'all'})
         self.assertFalse(result['ok']); self.assertIn('scoped_capture_required', result['error'])
-    def test_console_app_windows_are_exact_targets_and_never_supply_legacy_click_coordinates(self):
+    def test_console_app_windows_are_exact_targets_and_supply_click_coordinates(self):
         apps = [
             ('xbox', 'XboxPcApp.exe', 'Microsoft.GamingApp_8wekyb3d8bbwe'),
             ('xbox', 'XboxPcAppCE.exe', 'Microsoft.GamingApp_8wekyb3d8bbwe'),
@@ -98,11 +98,10 @@ class Capture(unittest.TestCase):
                 out = bridge._do_window_screenshot({'target': target})
                 self.assertEqual(out['window'], self.w)
                 self.assertEqual(out['backend'], 'printwindow')
-                self.assertIs(out['capture_only'], True)
-                with self.assertRaisesRegex(ValueError, 'unknown shot id'):
-                    bridge._point({'shot': out['shot'], 'x': 0, 'y': 0})
+                self.assertNotIn('capture_only', out)
+                bridge._point({'shot': out['shot'], 'x': 0, 'y': 0})
 
-    def test_xbox_frame_host_requires_distinct_packaged_child_and_never_grants_input(self):
+    def test_xbox_frame_host_requires_distinct_packaged_child(self):
         child = dict(hwnd='211', pid=43, process_started='456', executable='XboxPcApp.exe',
                      package_family='Microsoft.GamingApp_8wekyb3d8bbwe')
         self.w.update(executable='ApplicationFrameHost.exe', window_class='ApplicationFrameWindow',
@@ -110,11 +109,8 @@ class Capture(unittest.TestCase):
         selector = {key: self.w[key] for key in ('hwnd', 'pid', 'process_started')}
         out = bridge._do_window_screenshot({'target': 'xbox', 'window': selector})
         self.assertEqual(out['window']['hosted_app'], child)
-        self.assertIs(out['capture_only'], True)
-        with self.assertRaisesRegex(ValueError, 'console_capture_only'):
-            bridge._do_window_input({'shot': out['shot'], 'window': selector})
-        with self.assertRaisesRegex(ValueError, 'console_capture_only'):
-            bridge._do_window_click({'shot': out['shot'], 'window': selector, 'x': 0, 'y': 0})
+        self.assertNotIn('capture_only', out)
+        bridge._point({'shot': out['shot'], 'x': 0, 'y': 0})
         for wrong in [dict(child, package_family='Other.App'), dict(child, executable='Other.exe'),
                       dict(child, pid=self.w['pid']), dict(child, hwnd=self.w['hwnd'])]:
             self.w['hosted_app'] = wrong

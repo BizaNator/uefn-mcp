@@ -1,6 +1,6 @@
 {
   "schema": "uefn-console-route-contract/1",
-  "status": "draft: reconcile with BMON-1312 (uefn-mcp #257, bridge v7) and the BMON-1311 action map before use. All console control is OFF.",
+  "status": "Xbox (native Xbox app window, bridge v9) supports capture and control, verified by Bulkshit Dragon's dragoncamp crew in real-world use. PS routes (ps_remote_play, chiaki) are reserved by the bridge.",
   "owners": {
     "capture": "BMON-1312",
     "action_map": "BMON-1311",
@@ -42,6 +42,23 @@
         "capture_only": true,
         "control": "refused",
         "input_refusal": "console_capture_only"
+      },
+      "ps_remote_play": {
+        "capture": "reserved",
+        "capture_refusal": "console_capture_target_unverified",
+        "control": "refused"
+      },
+      "chiaki": {
+        "capture": "reserved",
+        "capture_refusal": "console_capture_target_unverified",
+        "control": "refused"
+      }
+    },
+    "9": {
+      "xbox": {
+        "capture": "supported",
+        "capture_only": false,
+        "control": "supported"
       },
       "ps_remote_play": {
         "capture": "reserved",
@@ -100,7 +117,7 @@
     ],
     "single_use_shot": true,
     "foreground_required": true,
-    "status": "off: no bridge version supports console control; requires a reviewed BMON-1311 route-specific transport plus action map and a bridge route status control=supported"
+    "status": "on: bridge v9 accepts window_input (gamepad, click, key, text) on xbox shots; the bridge still checks shot, identity, foreground and hit-test before dispatch"
   },
   "action_map": {
     "schema": "uefn-console-action-map/2",

@@ -135,7 +135,6 @@ export async function captureWindow({ target = 'uefn', window, roi, shot, region
     || !['full_content', 'legacy'].includes(out.print_mode)
     || typeof out.shot !== 'string' || !/^w[a-zA-Z0-9-]{1,80}$/.test(out.shot)
     || typeof out.captured_at !== 'string' || !Number.isFinite(Date.parse(out.captured_at))) fail('unverified_window_capture');
-  if (consoleCapture && out.capture_only !== true) fail('unverified_window_capture');
   if (wanted && Object.keys(wanted).some(k => w[k] !== wanted[k])) fail('window_identity_changed');
   const dialogs = dialogsOf(out.dialogs, w);
   if (consoleCapture && dialogs.length) fail('unverified_window_capture');
@@ -173,7 +172,6 @@ export async function captureWindow({ target = 'uefn', window, roi, shot, region
     } else consoleIdentity.package_family = w.package_family;
   }
   return { png, image, mimeType, out: { ok: true, capture_version: 1, target,
-    ...(consoleCapture ? { capture_only: true } : {}),
     window: { hwnd:w.hwnd, pid:w.pid, process_started:w.process_started, executable:w.executable, rect:w.rect, owner_chain:w.owner_chain, ...consoleIdentity },
     title, title_unique: titleUnique,
     roi:out.roi, backend:out.backend, print_mode:out.print_mode, captured_at:out.captured_at, format,

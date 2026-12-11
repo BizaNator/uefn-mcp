@@ -72,7 +72,7 @@ import zlib
 
 # Bumped whenever behaviour changes. init_unreal.py replaces a running bridge whose
 # version is lower than the deployed script's, and doctor.ps1 / client_status report it.
-BRIDGE_VERSION = 8
+BRIDGE_VERSION = 9
 
 HOST = "127.0.0.1"
 PORT = int(os.environ.get("CU_BRIDGE_PORT") or 8766)
@@ -1180,9 +1180,8 @@ def _do_window_screenshot(req):
         raise ValueError("capture_output_too_large")
     x, y = rect[0] + roi[0], rect[1] + roi[1]
     sid = "w" + uuid.uuid4().hex
-    capture_only = target in CONSOLE_CAPTURE_TARGETS
-    if not capture_only:
-        _SHOTS.add(x, y, scale, sid=sid)
+    console_capture = target in CONSOLE_CAPTURE_TARGETS
+    _SHOTS.add(x, y, scale, sid=sid)
     digest = hashlib.sha256(data).hexdigest()
     _SCOPED_SHOTS[sid] = identity
     _SCOPED_SHOT_INPUT[sid] = {"captured_monotonic": captured_monotonic,
@@ -1201,10 +1200,8 @@ def _do_window_screenshot(req):
             "backend": "printwindow", "captured_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
             "sha256": digest, "format": "png", "width": ow, "height": oh, "bytes": len(data),
             "scale": round(scale, 6), "origin": [x, y], "shot": sid, "print_mode": print_mode,
-            "dialogs": [] if capture_only else _other_windows(windows, identity),
+            "dialogs": [] if console_capture else _other_windows(windows, identity),
             "base64": base64.b64encode(data).decode("ascii")}
-    if capture_only:
-        result["capture_only"] = True
     return result
 
 
@@ -1380,7 +1377,7 @@ def _dispatch_gamepad(req):
     except ValueError:
         raise ValueError("invalid_gamepad_request")
     target = _capture_target(identity) if isinstance(identity, dict) else None
-    if (target not in CAPTURE_TARGETS or identity.get("executable") != CAPTURE_TARGETS[target]
+    if (target not in SCREENSHOT_TARGETS or identity.get("executable") != _capture_executable(identity, target)
             or type(captured) not in (float, int)
             or not _integer(req["ms"], 1, 2000)):
         raise ValueError("invalid_gamepad_request")
@@ -1450,8 +1447,6 @@ def _do_window_input_inner(req):
         raise ValueError("window_target_mismatch")
     if any(identity.get(key) != value for key, value in selector.items()):
         raise ValueError("window_identity_changed")
-    if target in CONSOLE_CAPTURE_TARGETS:
-        raise ValueError("console_capture_only")
 
     def guard():
         _guard_input_window(identity, target)
@@ -1556,9 +1551,7 @@ def _do_window_click(req):
     if "window" in req and _selector(req["window"]) != selector:
         raise ValueError("window_identity_changed")
     target = shot["target"]
-    if target in CONSOLE_CAPTURE_TARGETS:
-        raise ValueError("console_capture_only")
-    if CAPTURE_TARGETS.get(target) != identity["executable"]:
+    if target not in SCREENSHOT_TARGETS or identity.get("executable") != _capture_executable(identity, target):
         raise ValueError("window_target_mismatch")
     owned_popup = target == "uefn" and bool(identity["owner_chain"])
     if target == "uefn":

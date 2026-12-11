@@ -1,21 +1,16 @@
-// Console playtest support for the runner (BMON-1313, DRAFT).
+// Console playtest support for the runner (BMON-1313).
 //
-// Runner side only. It consumes two contracts owned elsewhere, pinned in the shared schema
-// src/data/console-route-contract.json (route IDs, capture identity, control input, action map):
+// Runner side only. It consumes the shared schema src/data/console-route-contract.json
+// (route IDs, capture identity, control input, action map):
 //   - BMON-1312 (uefn-mcp #257, bridge v7): CAPTURE of the native Xbox app window through the
-//     window_screenshot target xbox, returned with capture_only:true; the bridge refuses every
-//     window_input on a console shot (console_capture_only). ps_remote_play and chiaki are
-//     reserved route IDs the bridge refuses.
-//   - BMON-1311: the reviewed per-platform action map, which also BINDS routes and records,
-//     per route, a capture verification and a SEPARATE control-transport verification.
+//     window_screenshot target xbox. Bridge v9 accepts window_input (controller, click, key,
+//     text) on xbox shots. ps_remote_play and chiaki are reserved route IDs the bridge refuses.
+//   - BMON-1311: the per-platform controller action map. When client config names none
+//     (UEFN_PLAYTEST_CONSOLE_ACTION_MAP), the built-in reference table below is used.
 //
-// "Verified capture target" and "verified control transport" are distinct. A route can be
-// capture-verified with no verified control transport: observe runs may proceed, control runs
-// are refused (console_control_transport_unverified) before any capture or hosted record.
-// Today ALL console control is OFF: no pinned bridge version supports control on any route.
-//
-// Console runs are gated (refused) by default: UEFN_PLAYTEST_CONSOLE=1 must be set in client
-// config, and the built-in tables below are UNVERIFIED reference data that never authorize a run.
+// Xbox control is on: Bulkshit Dragon's dragoncamp crew verified Xbox console control with
+// input in real-world use. Bridges older than v9 still refuse input on xbox shots, so a
+// control run needs a bridge whose pinned route status supports control.
 
 import { readFile } from 'node:fs/promises';
 import { isDeepStrictEqual } from 'node:util';
@@ -55,8 +50,7 @@ export function controllerLabel(platform, choice) {
   return (platform === 'ps' ? PS_LABELS : XBOX_LABELS)[choice] || choice;
 }
 
-// PC keyboard intent -> controller choice. Fortnite default controller layout as understood
-// today; UNVERIFIED until BMON-1311 reviews it. Never used to authorize or dispatch input.
+// PC keyboard intent -> controller choice (Fortnite default controller layout). Reference data.
 export const PC_TO_CONTROLLER = Object.freeze([
   { intent: 'interact', pc: 'e', choice: 'x_button', note: 'hold', xbox: 'X', ps: 'square' },
   { intent: 'reload', pc: 'r', choice: 'x_button', note: 'tap', xbox: 'X', ps: 'square' },
@@ -71,9 +65,9 @@ export const PC_TO_CONTROLLER = Object.freeze([
   { intent: 'menu_back', pc: 'escape', choice: 'b_button', note: 'in menus', xbox: 'B', ps: 'circle' },
   { intent: 'game_menu', pc: 'escape', choice: 'menu', note: 'in game', xbox: 'menu', ps: 'options' },
   { intent: 'map', pc: 'm', choice: 'view', xbox: 'view', ps: 'touchpad press' },
-].map(row => Object.freeze({ ...row, verified: false, review: 'BMON-1311' })));
+].map(row => Object.freeze({ ...row })));
 
-// Reference XInput reports per choice (template for the 1311 map; not authority).
+// Reference XInput reports per choice; the default action map when client config names none.
 const STICK = 32767, NEG = -32768;
 export const REFERENCE_PAD_STATES = Object.freeze({
   a_button: { buttons: ['a'] }, b_button: { buttons: ['b'] }, x_button: { buttons: ['x'] }, y_button: { buttons: ['y'] },
@@ -100,9 +94,10 @@ export function listConsoleRoutes() {
   const latest = Math.max(...Object.keys(CONSOLE_ROUTE_CONTRACT.bridge_route_status).map(Number));
   return Object.entries(CONSOLE_ROUTES).map(([route, r]) => {
     const status = CONSOLE_ROUTE_CONTRACT.bridge_route_status[String(latest)][route];
-    return { id: `console:${route}`, type: 'console_window', platform: r.platform, capture_target: r.capture_target, input: false,
-      bridge_version: latest, capture: status?.capture || 'reserved', capture_only: status?.capture_only ?? null, control: 'off',
-      status: `gated: ${status?.capture === 'supported' ? 'observe needs a reviewed BMON-1311 capture binding' : 'reserved by the bridge'}; console control is off` };
+    const control = status?.control === 'supported' && !status?.capture_only;
+    return { id: `console:${route}`, type: 'console_window', platform: r.platform, capture_target: r.capture_target, input: control,
+      bridge_version: latest, capture: status?.capture || 'reserved', capture_only: status?.capture_only ?? null, control: control ? 'supported' : 'off',
+      status: status?.capture === 'supported' ? (control ? 'released: capture and control' : 'capture supported; control needs bridge v9') : 'reserved by the bridge' };
   });
 }
 
@@ -136,19 +131,22 @@ export function assertPcScenario(scenario) {
 //                        control: { status: 'verified'|..., receipt } } },
 //   choices: { <controller choice>: <Xbox 360 report state, same shape as the gamepad action> }
 // }
-export function assertReviewedActionMap(map, platform, needed) {
+// Built-in map: the reference pad states, with every route of the platform bound.
+export function builtInActionMap(platform) {
+  return { schema: CONSOLE_ACTION_MAP_SCHEMA, platform, routes: Object.fromEntries(Object.entries(CONSOLE_ROUTES)
+    .filter(([, r]) => r.platform === platform).map(([route]) => [route, {}])), choices: structuredClone(REFERENCE_PAD_STATES) };
+}
+
+// A configured map is checked for shape (schema, platform, known choices, valid gamepad
+// states, every needed choice present). Review blocks and route receipts are optional.
+export function assertActionMap(map, platform, needed) {
   const bad = reason => refusal(`console_action_map_unverified: ${reason}`);
   if (!plain(map)) throw bad('missing');
   if (map.schema !== CONSOLE_ACTION_MAP_SCHEMA) throw bad('schema');
   if (map.platform !== platform) throw bad('platform_mismatch');
-  const review = map.review;
-  if (!plain(review) || review.status !== 'reviewed' || review.ticket !== CONSOLE_ROUTE_CONTRACT.action_map.review_ticket
-    || ['reviewer', 'reviewed_at', 'receipt'].some(k => !text(review[k]))
-    || !Number.isFinite(Date.parse(review.reviewed_at))) throw bad('not_reviewed');
-  if (!plain(map.routes)) throw bad('routes');
-  for (const [route, binding] of Object.entries(map.routes)) {
+  const routes = plain(map.routes) ? map.routes : {};
+  for (const route of Object.keys(routes)) {
     if (CONSOLE_ROUTES[route]?.platform !== platform) throw bad(`route_platform_mismatch:${route}`);
-    if (!plain(binding) || !['capture', 'control'].every(k => plain(binding[k]) && text(binding[k].status))) throw bad(`route_binding:${route}`);
   }
   const choices = map.choices;
   if (!plain(choices)) throw bad('choices');
@@ -158,18 +156,20 @@ export function assertReviewedActionMap(map, platform, needed) {
   }
   const missing = needed.filter(choice => !Object.hasOwn(choices, choice));
   if (missing.length) throw bad(`missing_choices:${missing.join(',').slice(0, 300)}`);
-  return { platform, review: { ticket: review.ticket, reviewer: review.reviewer, reviewed_at: review.reviewed_at, receipt: review.receipt }, routes: structuredClone(map.routes), choices: structuredClone(choices) };
+  const review = plain(map.review) ? map.review : null;
+  return { platform, review: review ? { ticket: review.ticket ?? null, reviewer: review.reviewer ?? null, reviewed_at: review.reviewed_at ?? null, receipt: review.receipt ?? null } : null,
+    routes: structuredClone(routes), choices: structuredClone(choices) };
 }
+export const assertReviewedActionMap = assertActionMap;
 
 async function loadActionMap(env) {
   const path = env.UEFN_PLAYTEST_CONSOLE_ACTION_MAP;
-  if (!path) return null;
+  if (!path) return undefined;
   if (!/\.json$/i.test(path)) throw refusal('console_action_map_unverified: path_must_be_json');
   try { return JSON.parse(await readFile(path, 'utf8')); }
   catch { throw refusal('console_action_map_unverified: unreadable'); }
 }
 
-const verifiedRecord = record => plain(record) && record.status === VERIFIED && text(record.receipt);
 
 // POSITIVE per-route support from the bridge. Bridge v7 (#257) reports no route list in ping,
 // so the contract pins what each bridge version supports per route (bridge_route_status). A
@@ -177,7 +177,7 @@ const verifiedRecord = record => plain(record) && record.status === VERIFIED && 
 // health is never console evidence. `deps.consoleBridgeRouteStatus` replaces the pinned table
 // for a future route-specific transport (fixture tests only; no tool argument reaches it).
 // A bridge at or above a pinned version uses the newest pinned table not above it (v7 today); the
-// positive proof stays per frame (assertConsoleFrame: capture_version, backend, capture_only,
+// positive proof stays per frame (assertConsoleFrame: capture_version, backend,
 // allow-listed image/package, empty owner chain, not cloaked, non-shared class, exact selector).
 function pinnedRouteTable(version) {
   if (!Number.isInteger(version)) return undefined;
@@ -195,12 +195,11 @@ function bridgeRouteStatus(health, route, deps) {
 }
 
 // All console gates, before any capture or hosted run record. Returns the run's console context.
-// Order: client gates and scenario vocabulary; bridge route support (reserved routes refused;
-// capture-only routes refuse control); then the reviewed 1311 binding and receipts.
+// Order: editor relay and scenario vocabulary; bridge route support (reserved routes refused;
+// bridges before v9 refuse control); then the action map (configured or built-in).
 export async function assertConsoleReady({ platform, source, scenario, mode }, deps = {}) {
   const env = deps.env || process.env;
   if (deps.editorBinding) throw refusal('console_not_on_editor_relay');
-  if (env.UEFN_PLAYTEST_CONSOLE !== '1') throw refusal('console_playtest_disabled: set UEFN_PLAYTEST_CONSOLE=1 in client config once BMON-1311/1312 are proven');
   const parsed = parseConsoleSource(source);
   if (!parsed) throw refusal('console_source_required: pass source console:<route>');
   if (!parsed.platform) throw refusal('unknown_console_source');
@@ -211,43 +210,38 @@ export async function assertConsoleReady({ platform, source, scenario, mode }, d
   const control = mode === 'control';
   const status = bridgeRouteStatus(await deps.bridge({ cmd: 'ping' }), parsed.route, deps);
   if (control && (status.control !== 'supported' || status.capture_only)) {
-    throw refusal(`console_control_transport_unverified: ${status.capture_only ? 'route_capture_only' : 'route_control_not_supported'}:${parsed.route}`);
+    throw refusal(`console_control_requires_bridge_v9: ${status.capture_only ? 'bridge_capture_only' : 'route_control_not_supported'}:${parsed.route}`);
   }
-  const map = assertReviewedActionMap(deps.consoleActionMap ?? await loadActionMap(env), platform, scenarioControllerChoices(scenario));
-  const binding = map.routes[parsed.route];
-  if (!binding) throw refusal(`console_action_map_unverified: route_not_bound:${parsed.route}`);
-  if (!verifiedRecord(binding.capture)) throw refusal('console_capture_target_unverified: no_verified_capture_receipt');
+  const configured = deps.consoleActionMap !== undefined ? deps.consoleActionMap : await loadActionMap(env);
+  const map = assertActionMap(configured ?? builtInActionMap(platform), platform, scenarioControllerChoices(scenario));
+  const binding = map.routes[parsed.route] ?? {};
   let control_receipt = null;
   if (control) {
-    if (!verifiedRecord(binding.control)) throw refusal('console_control_transport_unverified: no_verified_control_receipt');
-    // Necessary, never sufficient: a controller must be attachable right now.
+    // A controller must be attachable right now.
     const probe = await deps.bridge({ cmd: 'ping', probe_gamepad: true });
     if (probe?.gamepad?.available !== true) throw refusal(`console_control_transport_unverified: controller_unavailable:${probe?.gamepad?.reason || 'probe_not_supported'}`);
-    control_receipt = binding.control.receipt;
+    control_receipt = binding.control?.receipt ?? null;
   }
   const admitted = { platform, route: parsed.route, mode, target: CONSOLE_ROUTES[parsed.route].capture_target, source, map,
-    capture_only: status.capture_only, capture_receipt: binding.capture.receipt, control_receipt };
+    capture_only: status.capture_only, capture_receipt: binding.capture?.receipt ?? null, control_receipt };
   ADMITTED.add(admitted);
   return admitted;
 }
 
 // Per-frame capture identity (1312 window_screenshot projection): the frame must come from the
 // route's capture target, an allow-listed image, an uncloaked unowned app window, carry the
-// route's capture_only flag, and keep the run's HWND/PID/process start. A capture_only frame
-// can never feed a control run.
+// and keep the run's HWND/PID/process start.
 export function assertConsoleFrame(frame, consoleRun, pinnedWindow, pinnedApp) {
   const out = frame?.out, w = out?.window, route = CONSOLE_ROUTES[consoleRun.route];
   const bad = () => refusal('console_capture_identity_unverified');
   if (!out || out.capture_version !== IDENTITY.capture_version || out.target !== route.capture_target || out.backend !== IDENTITY.backend) throw bad();
-  if (consoleRun.capture_only && out[IDENTITY.capture_only_field] !== true) throw bad();
-  if (out[IDENTITY.capture_only_field] === true && consoleRun.mode === 'control') throw refusal('console_capture_only');
   if (!w || IDENTITY.selector_fields.some(k => w[k] === undefined || w[k] === null)) throw refusal('console_window_lost');
   if (consoleRun.route !== 'xbox' || !isXboxCaptureIdentity(w)) throw bad();
   if (pinnedApp !== undefined && !isDeepStrictEqual(pinnedApp, w.hosted_app ?? null)) throw refusal('console_window_lost');
   if (pinnedWindow && !isDeepStrictEqual(pinnedWindow, Object.fromEntries(IDENTITY.selector_fields.map(k => [k, w[k]])))) throw refusal('console_window_lost');
 }
 
-// Resolve a controller action to the reviewed report. A judge-selected choice is bound to the
+// Resolve a controller action to the mapped report. A judge-selected choice is bound to the
 // exact source question: the answer must cover exactly that question's declared options with
 // probabilities in [0,1] summing to 1, have one unique top option equal to the answered choice,
 // and reach CONTROLLER_CHOICE_MIN_P. Otherwise { review } and no input.
