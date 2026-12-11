@@ -182,7 +182,7 @@ export class PlaytestHostedClient {
   }
   /** Use the exact check-in credential to identify and report any delivered command. */
   #checkinCompatibility;
-  async checkInMachine(args, { replayPending = false, notifications, privacy, capabilityReport } = {}) {
+  async checkInMachine(args, { replayPending = false, notifications, privacy, capabilityReport, editorLog } = {}) {
     await this.connect();
     await this.#authorize();
     const credential = { token: this.#token, session: this.session, url: String(this.url) };
@@ -190,6 +190,12 @@ export class PlaytestHostedClient {
       jsonrpc: '2.0', id: this.id++, method: 'tools/call', params: { name, arguments: fields },
     }, { credential }).then(unwrapHostedResult);
     const endpoint = new URL(credential.url);
+    let account;
+    const identify = async () => {
+      account ??= fetchWhoami(whoamiUrlFor(credential.url), credential.token, this.fetch, this.timeoutMs);
+      return (await account).uid;
+    };
+    const matchesRegistration = matches => matches(credential.url, credential.token, identify);
     const checkinScope = (notifications || privacy || capabilityReport) && !this.#caller && endpoint.protocol === 'https:'
       && !endpoint.username && !endpoint.password && !endpoint.search && !endpoint.hash && /^\/mcp\/?$/.test(endpoint.pathname)
       ? { endpoint: credential.url, credentialKey: createHash('sha256').update(credential.token).digest('hex'), machineId: args.machine_id }
@@ -214,9 +220,23 @@ export class PlaytestHostedClient {
         inventory = privacy?.allowed('capabilities') === false ? [] : capabilityReport();
       }
     } catch { /* Keep presence independent of local inventory probes. */ }
+    const officialLogEndpoint = !this.#caller && ['uefnmcp.com', 'verseisland.com'].includes(endpoint.hostname)
+      && endpoint.protocol === 'https:' && !endpoint.port && !endpoint.username && !endpoint.password
+      && !endpoint.search && !endpoint.hash && /^\/mcp\/?$/.test(endpoint.pathname);
+    let logField;
+    if (editorLog) {
+      try {
+        if (officialLogEndpoint && !compatibility?.editorLog && privacy?.allowed('capabilities') !== false) {
+          logField = await editorLog.prepare(matchesRegistration);
+          if (privacy?.allowed('capabilities') === false) { editorLog.suspend(); logField = undefined; }
+        } else editorLog.suspend();
+      } catch { editorLog.suspend(); }
+    }
+    const { editor_log: _unscopedLog, ...presenceFields } = args;
     const fields = () => ({
-      ...args, ...privacyFields, ...(acks === undefined ? {} : { notice_acks: acks }),
+      ...presenceFields, ...privacyFields, ...(acks === undefined ? {} : { notice_acks: acks }),
       ...(Array.isArray(inventory) ? { capabilities: inventory } : {}),
+      ...(logField ? { editor_log: logField } : {}),
     });
     let checkin;
     try {
@@ -227,16 +247,28 @@ export class PlaytestHostedClient {
       const unsupportedNotices = acks !== undefined && /\bnotice_acks\b/.test(message);
       const unsupportedPrivacy = Boolean(privacyFields && /\bprivacy(?:_acks)?\b/.test(message));
       const unsupportedInventory = Array.isArray(inventory) && /\bcapabilities\b/.test(message);
-      if (!(unsupportedNotices || unsupportedPrivacy || unsupportedInventory) ||
+      const unsupportedEditorLog = Boolean(logField) && /\beditor_log\b/.test(message)
+        && /-32602|invalid (?:arguments|params)|input validation error/i.test(message);
+      if (!(unsupportedNotices || unsupportedPrivacy || unsupportedInventory || unsupportedEditorLog) ||
           !/unrecognized|unknown|unexpected|not allowed|additional propert/i.test(message)) throw error;
       this.#checkinCompatibility = { endpoint: credential.url, retryAt: Date.now() + 5 * 60_000,
         notices: Boolean(compatibility?.notices || unsupportedNotices),
         privacy: Boolean(compatibility?.privacy || unsupportedPrivacy),
-        inventory: Boolean(compatibility?.inventory || unsupportedInventory) };
+        inventory: Boolean(compatibility?.inventory || unsupportedInventory),
+        editorLog: Boolean(compatibility?.editorLog || unsupportedEditorLog) };
       if (unsupportedNotices) acks = undefined;
       if (unsupportedPrivacy) privacyFields = undefined;
       if (unsupportedInventory) inventory = undefined;
+      // Retry only a strict argument rejection that happened before dispatch.
+      if (unsupportedEditorLog) { editorLog.suspend(); logField = undefined; }
       checkin = await request('studio_machine_checkin_all', fields());
+    }
+    if (logField) {
+      if (!checkin?.editor_log || checkin.editor_log.skipped === 'unsupported') {
+        this.#checkinCompatibility = { ...this.#checkinCompatibility, endpoint: credential.url,
+          retryAt: Date.now() + 5 * 60_000, editorLog: true };
+        editorLog.suspend();
+      } else editorLog.accept(logField, checkin.editor_log);
     }
     if (acks !== undefined) {
       void Promise.resolve().then(() => notifications.accept(checkin, checkinScope)).catch(() => {});
@@ -244,16 +276,11 @@ export class PlaytestHostedClient {
     if (privacyFields) {
       try { await privacy.accept(checkin, checkinScope); } catch { /* Keep the check-in usable. */ }
     }
-    let account;
-    const identify = async () => {
-      account ??= fetchWhoami(whoamiUrlFor(credential.url), credential.token, this.fetch, this.timeoutMs);
-      return (await account).uid;
-    };
     const stillEndpoint = new URL(credential.url);
     const secureStills = !this.#caller && stillEndpoint.protocol === 'https:' && !stillEndpoint.username
       && !stillEndpoint.password && /^\/mcp\/?$/.test(stillEndpoint.pathname);
     const stillContext = !secureStills ? {} : {
-      matchesRegistration: matches => matches(credential.url, credential.token, identify),
+      matchesRegistration,
       identifyStillProject: fields => request('project_identify', fields),
       sendStill: fields => request('studio_machine_still_upload', fields),
     };
