@@ -46,14 +46,14 @@ jobs:
           UEFNMCP_UPDATER_PUBKEY: ${{ vars.UEFNMCP_UPDATER_PUBKEY }}
           UEFNMCP_DESKTOP_ALPHA_SIGNING: ${{ vars.UEFNMCP_DESKTOP_ALPHA_SIGNING }}
           UEFNMCP_DESKTOP_BETA_SIGNING: ${{ vars.UEFNMCP_DESKTOP_BETA_SIGNING }}
-        run: python3 desktop/scripts/preview-sign.py prepare --source "$GITHUB_WORKSPACE" --stage "$RUNNER_TEMP/desktop-candidate"
+        run: python3 .github/desktop-preview-signer/preview-sign.py prepare --source "$GITHUB_WORKSPACE" --stage "$RUNNER_TEMP/desktop-candidate"
 
       - name: Sign opaque installer bytes and verify with the updater key
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
           UEFNMCP_UPDATER_PUBKEY: ${{ vars.UEFNMCP_UPDATER_PUBKEY }}
-        run: python3 desktop/scripts/preview-sign.py sign --source "$GITHUB_WORKSPACE" --stage "$RUNNER_TEMP/desktop-candidate"
+        run: python3 .github/desktop-preview-signer/preview-sign.py sign --source "$GITHUB_WORKSPACE" --stage "$RUNNER_TEMP/desktop-candidate"
 
       - name: Keep the verified installer as a PR test artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

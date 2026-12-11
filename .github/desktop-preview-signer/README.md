@@ -8,4 +8,4 @@ The existing TAURI_SIGNING_PRIVATE_KEY, TAURI_SIGNING_PRIVATE_KEY_PASSWORD and U
 
 For the first rollout, land this signer on the default branch before the approved unsigned #310 run completes. GitHub loads workflow_run receivers from that branch. While the default branch has no Desktop build workflow, only #310 with the exact reviewed unsigned recipe pinned in the signer is eligible. After Desktop lands, future PR recipes must match the default-branch file. A stale run, moved head or ambiguous artifact is refused. Use a fresh unsigned run if a prior run already retained an artifact.
 
-Run the metadata and archive tests locally with PYTHONDONTWRITEBYTECODE=1 python3 desktop/scripts/test-preview-sign.py.
+Run the metadata and archive tests locally with PYTHONDONTWRITEBYTECODE=1 python3 .github/desktop-preview-signer/test-preview-sign.py.
