@@ -23,6 +23,7 @@ class ScopedInput(unittest.TestCase):
             '_input_window_at_point_root': lambda x, y: self.foreground,
             '_input_modifiers_down': lambda: False,
             '_input_mouse_buttons_down': lambda: False,
+            '_input_mouse_capture_root': lambda: None,
             '_input_post_close': lambda hwnd: self.events.append(('close', hwnd)),
             'key_event': lambda vk, up=False: self.events.append(('key', vk, up)),
             'unicode_event': lambda unit, up=False: self.events.append(('text', unit, up)),
@@ -325,6 +326,37 @@ class ScopedInput(unittest.TestCase):
 
     def xbox_pointer(self, gesture, **fields):
         return bridge._run_one(dict(cmd='xbox_pointer', shot='fixture', gesture=gesture, **fields))
+
+    def test_legacy_xbox_pointer_actions_validate_target_and_preserve_old_shot(self):
+        self.use_console_shot()
+        shot = bridge._SCOPED_SHOT_INPUT["fixture"]
+        shot.update(roi=[10, 20, 780, 550], width=390, height=275)
+        self.clock += 45
+        moves = [
+            (dict(cmd="click", x=5, y=6), "clicked"),
+            (dict(cmd="move", x=5, y=6), "pos"),
+            (dict(cmd="scroll", x=5, y=6, clicks=1), "at"),
+            (dict(cmd="drag", x1=5, y1=6, x2=7, y2=8, duration=0), "from"),
+        ]
+        with patch.dict(bridge._XBOX_LEGACY_SHOTS, {"fixture": shot}), patch.object(
+                bridge, "M_WHEEL", 0x800, create=True), patch.object(
+                bridge, "_mouse", lambda flags, data=None: self.events.append((flags, data))):
+            for action, field in moves:
+                request = dict(action, shot="fixture")
+                with self.subTest(command=action["cmd"]):
+                    self.foreground = "900"
+                    answer = bridge._run_one(request)
+                    self.assertEqual(answer["error"], "window_focus_changed", answer)
+                    self.assertEqual(self.events, [])
+                    self.foreground = self.identity["hwnd"]
+                    answer = bridge._run_one(request)
+                    self.assertEqual(answer.get(field), [-80, 82], answer)
+                    self.assertTrue(self.events)
+                    self.events.clear()
+            self.assertTrue(self.xbox_pointer("move", x=5, y=6)["ok"])
+            self.assertEqual(self.xbox_pointer("move", x=5, y=6)["error"], "shot_stale")
+            result = bridge._run_one({"cmd": "move", "shot": "fixture", "x": 5, "y": 6})
+            self.assertEqual(result["pos"], [-80, 82])
 
     def test_xbox_pointer_moves_and_wheels_only_from_verified_crop(self):
         self.use_console_shot()
