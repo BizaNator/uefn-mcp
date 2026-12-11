@@ -14,7 +14,10 @@
 //   3. When a person in the Portal or an agent of this account sent this PC a command (open,
 //      close, p4 sync with the editor closed, or sync and reopen), the check-in answer says so
 //      once; src/machine-launch.js runs it with the local launcher and p4 and reports each step.
-// Opt out: UEFN_MACHINE_PRESENCE=0 (both parts) or UEFN_HOSTED_EDITOR_RELAY=0 (connector only).
+//   4. A verified, unlocked UEFN project can send an editor-window picture to its own
+//      Studio at that Studio's interval (src/machine-stills.js).
+// Opt out: UEFN_MACHINE_PRESENCE=0 (all parts), UEFN_HOSTED_EDITOR_RELAY=0 (connector and pictures),
+// UEFN_MACHINE_STILLS=0 (pictures only).
 // Sends no IP address, user name or file path.
 import { closeSync, mkdirSync, openSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir, hostname, tmpdir } from 'node:os';
@@ -104,6 +107,14 @@ export async function presenceTick(deps = {}) {
   const relay = running
     ? await deps.superviseRelay().catch(error => ({ state: 'error', error: String(error?.message || error).slice(0, 200) }))
     : { state: 'uefn_closed' };
+  // Wait for a check-in that announced this same canonical project before
+  // scheduling a picture. Capture/upload never owns the presence tick.
+  if (before?.state === 'running' && relay?.state === 'running'
+    && before.project_id === relay.project_id && before.org_id === relay.org_id
+    && (!launch || launch.state === 'none')) {
+    deps.scheduleStill?.({ checkin, relay, machine_id, matchesRegistration: commandContext?.matchesRegistration,
+      identifyStillProject: commandContext?.identifyStillProject, sendStill: commandContext?.sendStill });
+  }
   return { state: 'ok', machine_id, relay, checkin, ...(launch && launch.state !== 'none' ? { launch: launch.state } : {}) };
 }
 
@@ -113,10 +124,11 @@ export async function startMachinePresence(deps = {}) {
   if (env.UEFN_MACHINE_PRESENCE === '0') return null;
   const lock = deps.lock || { take: () => takePresenceLock(), release: () => releasePresenceLock() };
   if (!lock.take()) return null;
-  const { superviseEditorRelay } = await import('./editor-hosted-relay.js');
+  const { superviseEditorRelay, withTimedEditor } = await import('./editor-hosted-relay.js');
   const { takeCommands } = await import('./machine-launch.js');
   const { PlaytestHostedClient } = await import('./playtest-hosted.js');
   const { resolveHostedAccessToken } = await import('./hosted-mcp-client.js');
+  const { createStillUploader, captureEditorStill } = await import('./machine-stills.js');
   const hosted = deps.hosted || new PlaytestHostedClient();
   const receipts = deps.receipts || createMachineCommandReceipts({
     path: join(env.LOCALAPPDATA || homedir(), 'uefn-mcp', 'machine-command-receipts.json'),
@@ -127,13 +139,33 @@ export async function startMachinePresence(deps = {}) {
   let version = '';
   try { version = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version || ''; } catch { /* unknown */ }
   const log = deps.log || (line => { try { process.stderr.write(`[uefn-mcp presence] ${line}\n`); } catch { /* ignore */ } });
+  const uploadStill = deps.uploadStill || createStillUploader({ env,
+    capture: (routing, matchesRegistration, identifyStillProject, permitted) => withTimedEditor(routing, matchesRegistration, identifyStillProject,
+      async timedEditor => {
+        const { captureWindow } = await import('./window-capture.js');
+        if (!permitted()) throw new Error('timed_editor_cancelled');
+        return captureEditorStill(captureWindow, timedEditor);
+      }) });
   let last = '';
   let lastRelay = null;
   let busy = false;
+  let generation = 0;
+  let stopped = false;
+  let stillState = '';
   const tick = async () => {
     if (busy) return { state: 'busy' }; // a slow minute never stacks a second pass
     busy = true;
-    const result = await presenceTick({ ...deps, env, hosted, receipts, signedIn, version, lastRelay, checkUefn: deps.checkUefn || (() => uefnRunning()), superviseRelay: deps.superviseRelay || superviseEditorRelay,
+    const tickGeneration = ++generation;
+    const scheduleStill = input => {
+      void uploadStill({ ...input, current: () => !stopped && generation === tickGeneration })
+        .then(({ state }) => {
+          if (!['busy', 'waiting_retry'].includes(state) && state !== stillState) {
+            stillState = state;
+            if (state === 'capture_failed' || state === 'upload_failed') log(`stills=${state}`);
+          }
+        }).catch(() => log('stills=error'));
+    };
+    const result = await presenceTick({ ...deps, env, hosted, receipts, signedIn, version, lastRelay, scheduleStill, checkUefn: deps.checkUefn || (() => uefnRunning()), superviseRelay: deps.superviseRelay || superviseEditorRelay,
       takeLaunches: deps.takeLaunches || ((answer, context) => takeCommands(answer, {
         ...context, hosted, receipts, uefnRunning: () => uefnRunning(),
         launch: async opts => (await import('./launch-editor.js')).launchEditor(opts),
@@ -148,7 +180,7 @@ export async function startMachinePresence(deps = {}) {
   await tick();
   const timer = setInterval(() => { void tick(); }, deps.intervalMs || PRESENCE_INTERVAL_MS);
   timer.unref?.();
-  const stop = () => { clearInterval(timer); lock.release(); };
+  const stop = () => { stopped = true; clearInterval(timer); lock.release(); };
   process.once?.('exit', stop);
   return stop;
 }

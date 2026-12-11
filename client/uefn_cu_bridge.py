@@ -58,6 +58,7 @@ import hashlib
 import math
 import datetime
 import ntpath
+import re
 import uuid
 import os
 import socket
@@ -74,7 +75,7 @@ import zlib
 # version is lower than the deployed script's, and doctor.ps1 / client_status report it.
 BRIDGE_VERSION = 12
 # Lets the launcher replace older builds of the same wire protocol.
-BRIDGE_BUILD = "managed-fortnite-gameplay-intent"
+BRIDGE_BUILD = "timed-uefn-editor-stills"
 
 HOST = "127.0.0.1"
 PORT = int(os.environ.get("CU_BRIDGE_PORT") or 8766)
@@ -1181,7 +1182,7 @@ def _gameplay_guards(raw, pixels, width, height):
 
 
 def _do_window_screenshot(req):
-    if set(req) - {"cmd", "target", "window", "roi", "shot", "max_edge", "capture_timeout", "gameplay_guards"}:
+    if set(req) - {"cmd", "target", "window", "roi", "shot", "max_edge", "capture_timeout", "gameplay_guards", "timed_editor"}:
         raise ValueError("scoped_capture_required")
     target = req.get("target", "uefn")
     if isinstance(target, str) and target in DISABLED_CONSOLE_CAPTURE_TARGETS:
@@ -1192,6 +1193,16 @@ def _do_window_screenshot(req):
     timeout = req.get("capture_timeout", CAPTURE_TIMEOUT_S)
     if type(timeout) not in (int, float) or not 1 <= timeout <= 30:
         raise ValueError("invalid_capture_bounds")
+    timed = req.get("timed_editor")
+    if "timed_editor" in req:
+        if (target != "uefn" or set(req) & {"window", "roi", "shot", "gameplay_guards"}
+                or not isinstance(timed, dict) or set(timed) != {"pid", "process_started"}
+                or not _integer(timed["pid"], 1, 0xffffffff)
+                or not isinstance(timed["process_started"], str)
+                or not re.fullmatch(r"[1-9][0-9]{0,19}", timed["process_started"])):
+            raise ValueError("invalid_timed_editor")
+        if not _WIN or desktop_problem():
+            raise ValueError("timed_editor_desktop_unavailable")
     expected = req.get("window")
     if expected is not None:
         _selector(expected)
@@ -1209,6 +1220,10 @@ def _do_window_screenshot(req):
             raise ValueError("window_target_mismatch")
     else:
         windows = _list_capture_windows(target)
+        if timed is not None:
+            windows = [(window, title) for window, title in windows
+                       if _is_main_title(title or "")
+                       and all(window.get(key) == value for key, value in timed.items())]
         identity = _choose_capture_window(windows, target)
     executable = _capture_executable(identity, target)
     if executable is None:
@@ -1231,8 +1246,12 @@ def _do_window_screenshot(req):
             raise ValueError("shot_stale")
     _same_capture_window(identity, target)
     captured_monotonic = time.monotonic()
+    if timed is not None and desktop_problem():
+        raise ValueError("timed_editor_desktop_unavailable")
     bgra, ow, oh, scale, print_mode = _capture_window_pixels(identity, roi, edge, timeout)
     _same_capture_window(identity, target)
+    if timed is not None and desktop_problem():
+        raise ValueError("timed_editor_desktop_unavailable")
     if (scale, ow, oh) != window_capture_size(roi[2], roi[3], edge) or len(bgra) != ow * oh * 4 or print_mode not in PRINT_MODES:
         raise ValueError("invalid_capture_pixels")
     if capture_blank_reason(bgra, ow, oh):
@@ -1270,6 +1289,8 @@ def _do_window_screenshot(req):
             "scale": round(scale, 6), "origin": [x, y], "shot": sid, "print_mode": print_mode,
             "dialogs": [] if console_capture else _other_windows(windows, identity),
             "base64": base64.b64encode(data).decode("ascii")}
+    if timed is not None:
+        result["timed_editor"] = True
     if gameplay_guards is not None:
         result["gameplay_guards"] = True
     if console_capture:

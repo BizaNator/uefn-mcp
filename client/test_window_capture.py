@@ -82,6 +82,26 @@ class Capture(unittest.TestCase):
         return painted(w, h), w, h, scale, 'full_content'
     def run_capture(self, **req):
         return bridge._run_one(dict(cmd='window_screenshot', **req))
+    def test_timed_editor_pins_process_and_rejects_locked_desktop_before_or_after_paint(self):
+        selector = {key: self.w[key] for key in ('pid', 'process_started')}
+        foreign = dict(self.w, hwnd='999', pid=self.w['pid'] + 1)
+        with patch.object(bridge, '_WIN', True), patch.object(bridge, '_list_capture_windows',
+                return_value=[(foreign, MAIN_TITLE), (self.w, MAIN_TITLE)]):
+            with patch.object(bridge, 'desktop_problem', return_value=None, create=True):
+                out = bridge._do_window_screenshot({'timed_editor': selector})
+                self.assertTrue(out['timed_editor'])
+                self.assertEqual(out['window']['hwnd'], self.w['hwnd'])
+                with self.assertRaisesRegex(ValueError, 'window_missing'):
+                    bridge._do_window_screenshot({'timed_editor': dict(selector, process_started='1')})
+            with patch.object(bridge, 'desktop_problem', return_value='locked', create=True):
+                with self.assertRaisesRegex(ValueError, 'timed_editor_desktop_unavailable'):
+                    bridge._do_window_screenshot({'timed_editor': selector})
+            self.assertEqual(len(self.calls), 1)
+            with patch.object(bridge, 'desktop_problem', side_effect=[None, None, 'locked'], create=True):
+                with self.assertRaisesRegex(ValueError, 'timed_editor_desktop_unavailable'):
+                    bridge._do_window_screenshot({'timed_editor': selector})
+            self.assertEqual(len(self.calls), 2)
+
     def test_legacy_screenshot_refuses_before_desktop_capture(self):
         with patch.object(bridge, '_WIN', True), patch.object(bridge, 'desktop_problem', lambda: None, create=True):
             result = bridge._run_one({'cmd':'screenshot','monitor':'all'})

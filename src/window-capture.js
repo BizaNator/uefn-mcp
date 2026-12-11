@@ -100,7 +100,7 @@ function dialogsOf(list, window) {
   });
 }
 
-export async function captureWindow({ target = 'uefn', window, roi, shot, gameplayGuards, region, monitor, maxEdge = DEFAULT_MAX_EDGE,
+export async function captureWindow({ target = 'uefn', window, roi, shot, gameplayGuards, timedEditor, region, monitor, maxEdge = DEFAULT_MAX_EDGE,
   format = 'png', quality = DEFAULT_JPEG_QUALITY, captureTimeout, timeoutMs = 30000 } = {}) {
   if (!WINDOW_CAPTURE_TARGETS.includes(target) || region !== undefined || monitor !== undefined) fail('scoped_capture_required');
   const consoleCapture = Object.hasOwn(CONSOLE_IMAGES, target);
@@ -113,6 +113,11 @@ export async function captureWindow({ target = 'uefn', window, roi, shot, gamepl
   const wanted = window === undefined ? undefined : captureWindowSelector(window);
   if (consoleCapture && wanted && (!wanted.pid || !wanted.process_started)) fail('window_capture_requires_full_identity');
   if (wanted) req.window = wanted;
+  if (timedEditor !== undefined) {
+    if (target !== 'uefn' || wanted || roi || shot || gameplayGuards || !integer(timedEditor?.pid, 1, 0xffffffff)
+      || !decimal(timedEditor?.process_started)) fail('invalid_timed_editor');
+    req.timed_editor = { pid: timedEditor.pid, process_started: timedEditor.process_started };
+  }
   if (roi !== undefined) req.roi = roi;
   if (shot !== undefined) req.shot = shot;
   if (captureTimeout !== undefined) req.capture_timeout = captureTimeout;
@@ -128,6 +133,8 @@ export async function captureWindow({ target = 'uefn', window, roi, shot, gamepl
   }
   if (gameplayGuards !== undefined && out.gameplay_guards !== true) fail('fortnite_gameplay_guards_unverified');
   const w = out.window;
+  if (timedEditor && (out.timed_editor !== true || w?.pid !== timedEditor.pid
+    || w?.process_started !== timedEditor.process_started || w?.owner_chain?.length !== 0)) fail('unverified_timed_editor');
   const imageMatches = consoleCapture ? isXboxCaptureIdentity(w) : w?.executable === CAPTURE_EXECUTABLES[target];
   if (out.capture_version !== 1 || out.target !== target || out.backend !== 'printwindow'
     || !w || !imageMatches || !decimal(w.hwnd) || !integer(w.pid, 1, 0xffffffff) || !decimal(w.process_started)

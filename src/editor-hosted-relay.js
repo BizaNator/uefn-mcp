@@ -8,7 +8,7 @@ import { hostname, homedir } from 'node:os';
 import { join, normalize } from 'node:path';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { currentCaller } from './request-context.js';
-import { currentProjectIdentity, detectProjectIdentity } from './project-identity.js';
+import { currentProjectIdentity, detectProjectIdentity, normalizeGuid } from './project-identity.js';
 import { PlaytestHostedClient, redactEvidence } from './playtest-hosted.js';
 import { editorRelayTransport } from './editor-relay-hints.js';
 import { createAuthoredVerseSync } from './authored-verse-sync.js';
@@ -93,14 +93,17 @@ export async function startEditorRelay(args = {}, deps = {}) {
       ...pathProof, onVerifiedPath: path => { localProjectPath = path; },
     });
     const session_nonce = randomUUID();
-    const registered = await hosted.call('editor_relay_register', {
+    const registrationArgs = {
       ...scope, machine_id, session_nonce, catalog, ...(runtime ? { editor_runtime_id: runtime.id } : {}),
-    });
+    };
+    const { registered, matchesRegistration } = hosted.registerEditorRelay
+      ? await hosted.registerEditorRelay(registrationArgs)
+      : { registered: await hosted.call('editor_relay_register', registrationArgs) };
     const r = {
       requested: String(args.project_id), scope, hosted, client, identity, engine, catalog, machine_id, session_nonce,
       catalog_sha256: registered.catalog_sha256, owner: owner(), state: 'running', completed: 0, stop: false,
       allowed: new Set(catalog.map(t => key(t.toolset, t.tool))),
-      runtime, coordinated: Boolean(runtime && registered.editor_dispatch_coordinated === true),
+      runtime, localProjectPath, pathProof, matchesRegistration, runDeps: deps, coordinated: Boolean(runtime && registered.editor_dispatch_coordinated === true),
     };
     if (engine === 'uefn' && localProjectPath && secureVerseEndpoint(hosted.url)
         && typeof registered.actor_uid === 'string' && registered.actor_uid && registered.actor_uid !== 'beta') {
@@ -297,6 +300,41 @@ export async function superviseEditorRelay(deps = {}) {
   }
   if (!project_id) return { state: 'no_project_open' };
   return startEditorRelay({ project_id, org_id: env.UEFN_HOSTED_ORG_ID, machine_id: env.UEFN_HOSTED_MACHINE_ID || hostname() }, { ...deps, supervised: true });
+}
+
+/** A private, local-only capture admission for the exact project and check-in bearer. */
+export async function withTimedEditor(routing, matchesRegistration, identifyStillProject, capture) {
+  const r = active;
+  const current = () => r && active === r && !r.stop && r.state === 'running';
+  if (currentCaller() || !current() || r.owner !== owner() || r.engine !== 'uefn'
+      || !r.runtime || !r.localProjectPath || !r.matchesRegistration
+      || r.machine_id !== routing.machine_id || r.scope.org_id !== routing.org_id
+      || r.scope.project_id !== routing.project_id) return null;
+
+  const onDiskGuid = path => detectProjectIdentity({ env: { UEFN_PROJECT_PATH: path }, editor: null })?.uefn_project_id;
+  const guid = onDiskGuid(r.localProjectPath);
+  if (!guid) return null;
+  const verify = async () => {
+    if (!current()) return false;
+    await assertFreshEditor(r.client, r.identity);
+    await assertDispatchRuntime(r, r.runDeps.runtimeProbe);
+    const path = await verifiedEditorProjectPath(r.client, r.pathProof);
+    const comparable = value => process.platform === 'win32' ? normalize(value).toLowerCase() : normalize(value);
+    return current() && path && comparable(path) === comparable(r.localProjectPath) && onDiskGuid(path) === guid;
+  };
+  // Refuse closed/replaced listeners before hosted work, without refreshing the
+  // shared native MCP session outside its capability lock.
+  await assertDispatchRuntime(r, r.runDeps.runtimeProbe);
+  if (!current() || !await matchesRegistration(r.matchesRegistration)) return null;
+  const resolved = await identifyStillProject({ org_id: routing.org_id, project_id: routing.project_id });
+  if (!current() || resolved?.found !== true || resolved.org_id !== routing.org_id
+      || resolved.project?.canonical_id !== routing.project_id || resolved.project.merged_into
+      || normalizeGuid(resolved.project.uefn_project_id) !== guid) return null;
+  return withEditorCapabilityLock(r.client.url, () => lockDispatchRuntime(r, r.runDeps, async () => {
+    if (!await verify()) return null;
+    const frame = await capture({ pid: r.client.instance.processId, process_started: r.runtime.fileTime });
+    return await verify() ? { ...frame, current } : null;
+  }));
 }
 
 export async function linkEditorFrame(args) {
