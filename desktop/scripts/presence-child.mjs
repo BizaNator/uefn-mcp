@@ -206,11 +206,37 @@ export function createUpdateControl(stop, deps = {}) {
   };
 }
 
+/** Legacy fallback targets the one confirmed idle v1.0.21 resident. */
+export async function takeOverInstalledClient({ env = process.env, run = execFile, platform = process.platform } = {}) {
+  if (platform !== 'win32' || !env.LOCALAPPDATA || env.UEFN_MACHINE_PRESENCE === '0') return null;
+  const dir = dataDir(env);
+  let held;
+  try {
+    held = Number(readFileSync(join(dir, 'presence.lock'), 'utf8').trim());
+    if (JSON.parse(readFileSync(join(dir, 'desktop-presence-capability.json'), 'utf8'))) return null;
+  } catch (error) { if (error.code !== 'ENOENT') return null; }
+  if (!Number.isInteger(held) || held <= 0 || held > 0x7fffffff || held === process.pid) return null;
+  return new Promise(done => run('powershell.exe', ['-NoProfile', '-NonInteractive', '-File',
+    resolve('client/desktop-legacy-presence.ps1'), '-Holder', String(held)],
+  { env, timeout: 20_000, windowsHide: true, maxBuffer: 4096 }, (error, stdout) => {
+    try {
+      const proof = error ? null : JSON.parse(String(stdout));
+      done(proof?.pid === held ? proof : null);
+    } catch { done(null); }
+  }));
+}
+
 async function run() {
   const { startMachinePresence } = await import(pathToFileURL(resolve('src/machine-presence.js')));
-  const { requestDesktopPresenceHandoff, migrateDesktopPresenceAutostart } =
+  const { requestDesktopPresenceHandoff, migrateDesktopPresenceAutostart, recordLegacyDesktopPresenceRelease } =
     await import(pathToFileURL(resolve('src/presence-desktop-handoff.js')));
-  const previous = await requestDesktopPresenceHandoff().catch(() => null);
+  let previous = await requestDesktopPresenceHandoff().catch(() => null);
+  if (!previous) {
+    const legacy = await takeOverInstalledClient().catch(() => null);
+    if (legacy) {
+      try { previous = recordLegacyDesktopPresenceRelease(legacy); } catch { /* startup stays unchanged */ }
+    }
+  }
   const stop = await startMachinePresence({ tray: true });
   if (!stop) return;
   if (previous) void migrateDesktopPresenceAutostart(previous);
