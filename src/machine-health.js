@@ -11,7 +11,7 @@ const LIMITS = Object.freeze({
   cpu_pct: 100, ram_pct: 100, gpu_pct: 100, disk_free_gb: 1_000_000, disk_total_gb: 1_000_000, temp_c: 150,
 });
 const CPU_TIMES = ['user', 'nice', 'sys', 'irq', 'idle'];
-const GIB = 1024 ** 3;
+const GB = 1_000_000_000;
 const MINUTE = 60_000;
 
 // Round and project again at the transport boundary. No extra properties survive.
@@ -124,7 +124,7 @@ export function createMachineHealthReport({ env = process.env, platform = proces
     if (!root) return {};
     const s = await (deps.statfs ?? statfs)(root);
     if (!(s.bsize > 0 && s.blocks > 0 && s.bavail >= 0 && s.bavail <= s.blocks)) return {};
-    return cleanHealth({ disk_free_gb: s.bavail * s.bsize / GIB, disk_total_gb: s.blocks * s.bsize / GIB });
+    return cleanHealth({ disk_free_gb: s.bavail * s.bsize / GB, disk_total_gb: s.blocks * s.bsize / GB });
   }, { clock, interval: 5 * MINUTE, maxAge: 6 * MINUTE });
   const gpu = backgroundProbe(async () => {
     const file = await nvidiaSmiPath(env, deps.access ?? access);

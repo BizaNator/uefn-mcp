@@ -48,7 +48,7 @@ test('Windows probes leave the heartbeat ready, use only one driver subprocess, 
     statfs: async root => {
       assert.equal(root,'C:\\');
       diskCalls++;
-      return { bavail: 100 * 1024 ** 2, bsize: 1024, blocks: 1000 * 1024 ** 2 };
+      return { bavail: 100_000_000, bsize: 1000, blocks: 1_000_000_000 };
     },
     access: async file => assert.equal(file, 'C:\\Windows\\System32\\nvidia-smi.exe'),
     execFile: (file, args, opts, done) => {

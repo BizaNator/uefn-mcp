@@ -54,7 +54,7 @@ Windows first-run: `irm https://uefnmcp.com/install.ps1 | iex` then one stdio
   hosted playtest in the same project (`src/editor-log-stream.js`). Pause stops collections.
   Set `UEFN_EDITOR_LOG_STREAM=0` to opt this PC out.
   Signed Windows presence can also send CPU, RAM and GPU utilization and GPU temperature with a
-  supported NVIDIA driver. Disk capacity uses GiB from the Windows system volume when it holds the
+  supported NVIDIA driver. Disk capacity uses decimal GB from the Windows system volume when it holds the
   user profile. Missing readings are omitted. No device names or paths are sent. The PC privacy
   pause stops health reporting. Set `UEFN_MACHINE_HEALTH=0` to opt out. An omitted report expires
   after ten minutes from its latest accepted check-in.
