@@ -30,15 +30,21 @@ export function createMachineCommandReceipts({ path, now = Date.now } = {}) {
   }
   function save(key, fingerprint, terminal) {
     const time = now();
-    const next = new Map([...load()].filter(([, receipt]) => receipt.until > time));
+    const prior = load();
+    const next = new Map([...prior].filter(([, receipt]) => receipt.until > time));
     if (!next.has(key) && next.size >= MAX_RECEIPTS) throw new Error('Machine command receipt file is full.');
     next.set(key, { fingerprint, until: time + RETRY_WINDOW_MS, ...(terminal ? { terminal } : {}) });
     if (path) {
-      mkdirSync(dirname(path), { recursive: true });
       const tmp = `${path}.${process.pid}.tmp`;
       try {
+        mkdirSync(dirname(path), { recursive: true });
         writeFileSync(tmp, JSON.stringify([...next]), { mode: 0o600, flush: true });
         renameSync(tmp, path);
+      } catch (error) {
+        // A previously persisted start still fences a restarted process. Keep
+        // the known terminal outcome for immediate retries in this process.
+        if (terminal && prior.get(key)?.fingerprint === fingerprint) records = next;
+        throw error;
       } finally {
         try { rmSync(tmp, { force: true }); } catch { /* original write failure is more informative */ }
       }

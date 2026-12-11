@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync, readFileSync, existsSync, rmSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, readFileSync, existsSync, mkdirSync, renameSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { presenceTick, takePresenceLock, releasePresenceLock, uefnRunning, startMachinePresence } from '../src/machine-presence.js';
@@ -316,4 +316,34 @@ test('a two-Studio check-in reports the other sent command busy without failing 
   assert.equal(takeCommands({ studios: [second] }, deps).state, 'replayed');
   assert.equal(opens, 1);
   assert.deepEqual(reports.filter(row => row.org_id === 'org_a').map(row => row.outcome), ['working', 'done']);
+});
+
+test('a terminal disk failure does not change the known receipt or repeat the local action', async t => {
+  const { takeCommands } = await import('../src/machine-launch.js');
+  const folder = mkdtempSync(join(tmpdir(), 'machine-command-write-fault-'));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  const directory = join(folder, 'journal');
+  mkdirSync(directory);
+  const path = join(directory, 'receipts.json');
+  const command_id = '66666666-6666-4666-8666-666666666666';
+  const answer = { studios: [{ org_id: 'org_a', ok: true, command: { command_id, command: 'open' } }] };
+  let actions = 0;
+  const reports = [];
+  const deps = {
+    accountUid: 'account-1', receipts: createMachineCommandReceipts({ path }),
+    uefnRunning: async () => false, folders: ['/synthetic'], findFile: () => '/synthetic/project.uefnproject',
+    launch: async () => {
+      actions++;
+      renameSync(directory, join(folder, 'backup'));
+      writeFileSync(directory, 'the journal directory is temporarily unavailable');
+      return { ok: true };
+    },
+    report: async fields => { reports.push(fields); },
+  };
+  await takeCommands(answer, deps).done;
+  const repeated = takeCommands(answer, deps);
+  assert.equal(repeated.state, 'replayed');
+  await repeated.done;
+  assert.equal(actions, 1);
+  assert.deepEqual(reports.map(row => row.outcome), ['working', 'done', 'done']);
 });
