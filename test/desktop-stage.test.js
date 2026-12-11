@@ -21,6 +21,7 @@ test('app, installer and Rust package versions agree, and the app never asks a p
   const config = JSON.parse(read('src-tauri/tauri.conf.json'));
   assert.equal(config.version, JSON.parse(read('package.json')).version);
   assert.match(read('src-tauri/Cargo.toml'), new RegExp(`^version = "${config.version}"$`, 'm'));
+  assert.equal(config.plugins.updater.requireSignedVersion, true);
   assert.deepEqual(config.plugins.updater.endpoints, ['https://uefnmcp.com/download/desktop/latest.json']);
   const capability = JSON.parse(read('src-tauri/capabilities/default.json'));
   assert.deepEqual(capability.windows, ['settings']); // the chat window loads the Portal and gets no commands
@@ -154,7 +155,7 @@ test('a build publishes its exact installer first and then only its own channel 
   await assert.rejects(publish({ dir: 'out', channel: 'release', key: 'k', ...io }), /not a release build/);
   await assert.rejects(publish({ dir: 'out', channel: 'beta', key: '', ...io }), /PUBLISH_KEY/);
   let traversed = false;
-  await assert.rejects(publish({ dir: 'out', channel: 'beta', key: 'k', ...io, read: () => feed.replace(installer, '../private-file') ,
+  await assert.rejects(publish({ dir: 'out', channel: 'beta', key: 'k', ...io, read: () => feed.replace(installer, '../private-file'),
     send: async () => { traversed = true; return new Response('{}'); } }), /exact signed installer/);
   assert.equal(traversed, false);
   await assert.rejects(publish({ dir: 'out', channel: 'beta', key: 'k', ...io, send: async () => new Response('no', { status: 401 }) }), /installer: 401/);

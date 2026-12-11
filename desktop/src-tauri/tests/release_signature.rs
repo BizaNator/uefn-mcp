@@ -16,5 +16,10 @@ fn installer_matches_release_key() {
     let signature = String::from_utf8(STANDARD.decode(target["signature"].as_str().unwrap()).unwrap()).unwrap();
     let installer = fs::read(dir.join(name)).unwrap();
     assert!(installer == fs::read(dir.join("UEFNMCP-setup.exe")).unwrap(), "stable installer differs from signed bytes");
-    PublicKey::decode(&key).unwrap().verify(&installer, &Signature::decode(&signature).unwrap(), true).unwrap();
+    let signature = Signature::decode(&signature).unwrap();
+    PublicKey::decode(&key).unwrap().verify(&installer, &signature, true).unwrap();
+    let signed_versions: Vec<_> = signature.trusted_comment().split('\t')
+        .filter_map(|field| field.strip_prefix("version:")).collect();
+    assert_eq!(signed_versions, [feed["version"].as_str().unwrap()]);
+
 }
