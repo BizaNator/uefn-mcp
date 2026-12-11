@@ -8,12 +8,13 @@ import { fileURLToPath } from 'node:url';
 
 export const DOWNLOAD_BASE = 'https://uefnmcp.com/download/desktop/';
 
-export function latestJson({ version, installer, signature, now = new Date() }) {
+export function latestJson({ version, installer, signature, notes, now = new Date() }) {
   if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error('version must be x.y.z');
   if (!/^[A-Za-z0-9._-]+-setup\.exe$/.test(installer)) throw new Error('unexpected installer name');
   if (!signature.trim()) throw new Error('the installer is not signed');
   return {
     version,
+    ...(notes ? { notes } : {}),
     pub_date: now.toISOString(),
     platforms: { 'windows-x86_64': { signature: signature.trim(), url: DOWNLOAD_BASE + encodeURIComponent(installer) } },
   };
@@ -25,9 +26,11 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const installer = readdirSync(nsis).find(name => name.endsWith('-setup.exe'));
   if (!installer) throw new Error('no installer in ' + nsis);
   const version = JSON.parse(readFileSync(new URL('../src-tauri/tauri.conf.json', import.meta.url), 'utf8')).version;
-  const feed = latestJson({ version, installer, signature: readFileSync(join(nsis, installer + '.sig'), 'utf8') });
+  const feed = latestJson({ version, installer, signature: readFileSync(join(nsis, installer + '.sig'), 'utf8'),
+    notes: process.env.UEFNMCP_RELEASE_NOTES });
   mkdirSync(out, { recursive: true });
   copyFileSync(join(nsis, installer), join(out, installer));
+  copyFileSync(join(nsis, installer + '.sig'), join(out, installer + '.sig'));
   // A stable name for the download page; the versioned name is what the feed points at.
   copyFileSync(join(nsis, installer), join(out, 'UEFNMCP-setup.exe'));
   writeFileSync(join(out, 'latest.json'), JSON.stringify(feed, null, 2) + '\n');

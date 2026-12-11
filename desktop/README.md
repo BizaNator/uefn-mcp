@@ -60,10 +60,11 @@ needs no administrator prompt. It is not Microsoft-signed, so Windows SmartScree
 publisher" once on install.
 
 CI (`.github/workflows/desktop.yml`) signs every build (owner, 11 Dec 2026): pull requests, manual
-runs and `desktop-v<version>` tags all produce the signed installer and `latest.json` when the
-repository has the secrets `TAURI_SIGNING_PRIVATE_KEY` and (optional)
-`TAURI_SIGNING_PRIVATE_KEY_PASSWORD` and the variable `UEFNMCP_UPDATER_PUBKEY`. GitHub gives a pull
-request from a fork no secrets, so that one builds a plain installer with no updater. A tag must
+runs and `desktop-v<version>` tags all produce the signed installer, its `.sig` and `latest.json`
+with the secrets `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` (the dedicated
+UEFNMCP update key). Its public half is `plugins.updater.pubkey` in `tauri.conf.json`, which CI also
+bakes in as `UEFNMCP_UPDATER_PUBKEY`. A build without the private key fails; for a local unsigned
+build pass `--config '{"bundle":{"createUpdaterArtifacts":false}}'`. A tag must
 match the app version and point to a commit on main, fails without the key, and attaches the files to
 a GitHub release. Tauri verifies the update against its baked-in key. Windows SmartScreen publisher
 trust remains separate.

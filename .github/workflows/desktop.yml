@@ -39,12 +39,28 @@ jobs:
         working-directory: desktop
       - run: cargo test --locked
         working-directory: desktop/src-tauri
-      - run: npx tauri build
+      # Owner decision (11 Dec 2026, 3:48 PM CT): every build is signed, pull requests included.
+      # The update key is the dedicated UEFNMCP Tauri key; its public half is in tauri.conf.json.
+      - name: Build and sign the Tauri update artifact
         working-directory: desktop
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          UEFNMCP_RELEASE_NOTES: UEFNMCP for Windows, build ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          test -n "$TAURI_SIGNING_PRIVATE_KEY"
+          export UEFNMCP_UPDATER_PUBKEY="$(node -p "require('./src-tauri/tauri.conf.json').plugins.updater.pubkey")"
+          test -n "$UEFNMCP_UPDATER_PUBKEY"
+          npx tauri build
+          node scripts/make-latest.mjs src-tauri/target/release/bundle ../dist-desktop
+          test -s ../dist-desktop/latest.json
+          ls -l ../dist-desktop
       - uses: actions/upload-artifact@v4
         with:
-          name: uefnmcp-desktop-unsigned
-          path: desktop/src-tauri/target/release/bundle/nsis/*-setup.exe
+          name: uefnmcp-desktop-signed
+          path: dist-desktop/*
           if-no-files-found: error
 
   signed-release:
@@ -84,12 +100,12 @@ jobs:
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-          UEFNMCP_UPDATER_PUBKEY: ${{ vars.UEFNMCP_UPDATER_PUBKEY }}
         run: |
           set -euo pipefail
           test -n "$TAURI_SIGNING_PRIVATE_KEY"
+          export UEFNMCP_UPDATER_PUBKEY="$(node -p "require('./src-tauri/tauri.conf.json').plugins.updater.pubkey")"
           test -n "$UEFNMCP_UPDATER_PUBKEY"
-          npx tauri build --config '{"bundle":{"createUpdaterArtifacts":true}}'
+          npx tauri build
           node scripts/make-latest.mjs src-tauri/target/release/bundle ../dist-desktop
       - name: Attach installer and updater feed to the protected tag
         shell: bash
