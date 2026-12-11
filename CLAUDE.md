@@ -43,6 +43,9 @@ Windows first-run: `irm https://uefnmcp.com/install.ps1 | iex` then one stdio
   connector up with no agent app open. One presence process per user
   (lock in `%LOCALAPPDATA%\uefn-mcp`); it never opens the browser. Opt out:
   `-NoBackgroundPresence` or `UEFN_MACHINE_PRESENCE=0`. `src/machine-presence.js`.
+  While UEFN is open the same process sends one picture of the UEFN editor window
+  (never the whole screen) at each Studio's Timed pictures interval for the Machines
+  page (`src/machine-stills.js`, through the `:8766` bridge); `UEFN_MACHINE_STILLS=0` opts a PC out.
   Remote commands are on at the server (owner, 10 Dec 2026) and on the PC
   unless it sets `UEFN_MACHINE_COMMANDS=0`; the same process runs machine commands from any Studio member (a person
   on Machines or an agent with hosted `studio_machine_command`) unless the PC

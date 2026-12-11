@@ -14,7 +14,10 @@
 //   3. When a person in the Portal or an agent of this account sent this PC a command (open,
 //      close, p4 sync with the editor closed, or sync and reopen), the check-in answer says so
 //      once; src/machine-launch.js runs it with the local launcher and p4 and reports each step.
-// Opt out: UEFN_MACHINE_PRESENCE=0 (both parts) or UEFN_HOSTED_EDITOR_RELAY=0 (connector only).
+//   4. While UEFN is open, one picture of the UEFN editor window goes to each Studio that
+//      asks for one, at that Studio's interval (src/machine-stills.js), for its Machines page.
+// Opt out: UEFN_MACHINE_PRESENCE=0 (all parts), UEFN_HOSTED_EDITOR_RELAY=0 (connector only),
+// UEFN_MACHINE_STILLS=0 (pictures only).
 // Sends no IP address, user name or file path.
 import { closeSync, mkdirSync, openSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir, hostname, tmpdir } from 'node:os';
@@ -104,7 +107,13 @@ export async function presenceTick(deps = {}) {
   const relay = running
     ? await deps.superviseRelay().catch(error => ({ state: 'error', error: String(error?.message || error).slice(0, 200) }))
     : { state: 'uefn_closed' };
-  return { state: 'ok', machine_id, relay, checkin, ...(launch && launch.state !== 'none' ? { launch: launch.state } : {}) };
+  // The timed picture goes after the connector so a slow capture never delays the check-in or a command.
+  const still = deps.uploadStill
+    ? await deps.uploadStill({ checkin, running: running || relay?.state === 'running', machine_id })
+      .catch(error => ({ state: 'error', error: String(error?.message || error).slice(0, 120) }))
+    : null;
+  return { state: 'ok', machine_id, relay, checkin, ...(launch && launch.state !== 'none' ? { launch: launch.state } : {}),
+    ...(still ? { still } : {}) };
 }
 
 /** Start presence in this process when it can hold the lock. Returns a stop function, or null. */
@@ -117,6 +126,7 @@ export async function startMachinePresence(deps = {}) {
   const { takeCommands } = await import('./machine-launch.js');
   const { PlaytestHostedClient } = await import('./playtest-hosted.js');
   const { resolveHostedAccessToken } = await import('./hosted-mcp-client.js');
+  const { createStillUploader, captureEditorStill } = await import('./machine-stills.js');
   const hosted = deps.hosted || new PlaytestHostedClient();
   const receipts = deps.receipts || createMachineCommandReceipts({
     path: join(env.LOCALAPPDATA || homedir(), 'uefn-mcp', 'machine-command-receipts.json'),
@@ -127,13 +137,15 @@ export async function startMachinePresence(deps = {}) {
   let version = '';
   try { version = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version || ''; } catch { /* unknown */ }
   const log = deps.log || (line => { try { process.stderr.write(`[uefn-mcp presence] ${line}\n`); } catch { /* ignore */ } });
+  const uploadStill = deps.uploadStill || createStillUploader({ hosted, env,
+    capture: async () => captureEditorStill((await import('./window-capture.js')).captureWindow) });
   let last = '';
   let lastRelay = null;
   let busy = false;
   const tick = async () => {
     if (busy) return { state: 'busy' }; // a slow minute never stacks a second pass
     busy = true;
-    const result = await presenceTick({ ...deps, env, hosted, receipts, signedIn, version, lastRelay, checkUefn: deps.checkUefn || (() => uefnRunning()), superviseRelay: deps.superviseRelay || superviseEditorRelay,
+    const result = await presenceTick({ ...deps, env, hosted, receipts, signedIn, version, lastRelay, uploadStill, checkUefn: deps.checkUefn || (() => uefnRunning()), superviseRelay: deps.superviseRelay || superviseEditorRelay,
       takeLaunches: deps.takeLaunches || ((answer, context) => takeCommands(answer, {
         ...context, hosted, receipts, uefnRunning: () => uefnRunning(),
         launch: async opts => (await import('./launch-editor.js')).launchEditor(opts),
@@ -141,7 +153,8 @@ export async function startMachinePresence(deps = {}) {
       .catch(error => ({ state: 'error', error: String(error?.message || error) }))
       .finally(() => { busy = false; });
     if (result.relay) lastRelay = result.relay;
-    const line = `${result.state}${result.relay?.state ? ` relay=${result.relay.state}` : ''}${result.checkin?.error ? ` checkin_error=${result.checkin.error}` : result.checkin?.checked_in != null ? ` studios=${result.checkin.checked_in}` : ''}`;
+    const stillWord = result.still && !['not_due', 'uploaded'].includes(result.still.state) ? ` stills=${result.still.state}${result.still.error ? `:${result.still.error}` : ''}` : '';
+    const line = `${result.state}${result.relay?.state ? ` relay=${result.relay.state}` : ''}${stillWord}${result.checkin?.error ? ` checkin_error=${result.checkin.error}` : result.checkin?.checked_in != null ? ` studios=${result.checkin.checked_in}` : ''}`;
     if (line !== last) { log(line); last = line; }
     return result;
   };
