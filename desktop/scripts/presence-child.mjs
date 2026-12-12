@@ -226,6 +226,34 @@ export async function takeOverInstalledClient({ env = process.env, run = execFil
   }));
 }
 
+/**
+ * The PowerShell install's sign-in entry, left behind when its resident was already gone at takeover
+ * (closed by hand, or a restart), still starts the old client at the next sign-in and never the app.
+ * Once this child holds presence, point that stock entry at the app. A sign-in entry the owner turned
+ * off, or any entry that is not the stock PowerShell presence line, is left alone.
+ */
+export async function adoptSignInEntry({ env = process.env, run = execFile, platform = process.platform } = {}) {
+  const app = env.UEFN_DESKTOP_APP_EXE;
+  if (platform !== 'win32' || !app || !env.LOCALAPPDATA) return false;
+  const encode = value => Buffer.from(value, 'utf8').toString('base64');
+  const script = [
+    '$ErrorActionPreference="Stop"',
+    '$run=[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey("Software\\Microsoft\\Windows\\CurrentVersion\\Run",$true)',
+    '$policy=[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey("Software\\UEFN-MCP\\MachinePrivacy")',
+    '$name="UEFN-MCP-Presence"',
+    `$after=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${encode('"' + app.replace(/"/g, '') + '" --hidden')}'))`,
+    `$lock=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${encode(join(dataDir(env), 'presence.lock'))}'))`,
+    `if ((Get-Content -Raw -LiteralPath $lock).Trim() -cne '${process.pid}') { exit 0 }`,
+    'if (!$run -or ($policy -and $policy.GetValue("AutostartOff") -eq 1)) { exit 0 }',
+    '$now=[string]$run.GetValue($name)',
+    "$stock='^powershell\\.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -Command \"& ''[^'']+[\\\\/]node(\\.exe)?'' ''[^'']+[\\\\/]scripts[\\\\/]presence\\.mjs''\"$'",
+    'if ($now -match $stock) { $run.SetValue($name,$after); if ($run.GetValue($name) -ceq $after) { "adopted" } }',
+  ].join('; ');
+  return new Promise(done => run('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand',
+    Buffer.from(script, 'utf16le').toString('base64')],
+  { env, timeout: 20_000, windowsHide: true, maxBuffer: 1024 }, (error, stdout) => done(!error && String(stdout).trim() === 'adopted')));
+}
+
 async function run() {
   const { startMachinePresence } = await import(pathToFileURL(resolve('src/machine-presence.js')));
   const { requestDesktopPresenceHandoff, migrateDesktopPresenceAutostart, recordLegacyDesktopPresenceRelease } =
@@ -240,6 +268,7 @@ async function run() {
   const stop = await startMachinePresence({ tray: true });
   if (!stop) return;
   if (previous) void migrateDesktopPresenceAutostart(previous);
+  else void adoptSignInEntry().catch(() => false);
   const keepAlive = setInterval(() => {}, 1 << 30);
   const control = createInterface({ input: process.stdin });
   let chain = Promise.resolve();

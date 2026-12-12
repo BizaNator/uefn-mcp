@@ -313,3 +313,26 @@ test('legacy fallback delegates a bounded holder PID only and defers a cooperati
   assert.equal(await takeOverInstalledClient({ env: { ...env, UEFN_MACHINE_PRESENCE: '0' }, run, platform: 'win32' }), null);
   assert.equal(calls, 1);
 });
+
+test('the app adopts the stock PowerShell sign-in entry once it holds presence', async () => {
+  const { adoptSignInEntry } = await import('../desktop/scripts/presence-child.mjs');
+  const env = { LOCALAPPDATA: 'C:\\Local', UEFN_DESKTOP_APP_EXE: 'C:\\Local\\UEFNMCP\\uefnmcp-desktop.exe' };
+  const calls = [];
+  const run = answer => (command, args, options, done) => {
+    calls.push({ command, script: Buffer.from(args.at(-1), 'base64').toString('utf16le'), options });
+    done(null, answer);
+  };
+  assert.equal(await adoptSignInEntry({ env, run: run('adopted\r\n'), platform: 'win32' }), true);
+  const { script, options } = calls[0];
+  assert.ok(script.includes('$policy.GetValue("AutostartOff") -eq 1)) { exit 0 }'));
+  assert.ok(script.includes(`-cne '${process.pid}') { exit 0 }`));
+  assert.ok(script.includes('if ($now -match $stock) { $run.SetValue($name,$after)'));
+  assert.equal(options.windowsHide, true);
+  const stock = new RegExp(/\$stock='(.*)'; if/.exec(script)[1].replaceAll("''", "'"));
+  assert.ok(stock.test(`powershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -Command "& 'C:\\Program Files\\nodejs\\node.exe' 'C:\\Users\\a\\AppData\\Local\\uefn-mcp\\scripts\\presence.mjs'"`));
+  assert.ok(!stock.test('"C:\\Local\\UEFNMCP\\uefnmcp-desktop.exe" --hidden'));
+  assert.ok(!stock.test('powershell.exe -Command "& something else"'));
+  assert.equal(await adoptSignInEntry({ env, run: run(''), platform: 'win32' }), false);
+  assert.equal(await adoptSignInEntry({ env, run: run('adopted'), platform: 'linux' }), false);
+  assert.equal(await adoptSignInEntry({ env: { LOCALAPPDATA: 'C:\\Local' }, run: run('adopted'), platform: 'win32' }), false);
+});

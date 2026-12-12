@@ -94,7 +94,7 @@ export function windowsAutostart({ env=process.env, run=promisify(execFile), ent
     const ask = `$current = $profile.OpenSubKey($runPath); if ($current -and (${match})) { "on" } else { "off" }`;
     const script = Buffer.from([PS_PREFIX, write, ask].filter(Boolean).join('; '),'utf16le').toString('base64');
     const executable = win32.join(env.SystemRoot || 'C:\\Windows','System32','WindowsPowerShell','v1.0','powershell.exe');
-    const { stdout } = await run(executable,['-NoProfile','-NonInteractive','-EncodedCommand',script],{windowsHide:true,timeout:3000,maxBuffer:4096});
+    const { stdout } = await run(executable,['-NoProfile','-NonInteractive','-EncodedCommand',script],{windowsHide:true,timeout:10000,maxBuffer:4096});
     const observed = String(stdout).trim();
     if (observed !== 'on' && observed !== 'off') throw Error('autostart_unverified');
     const enabled = observed === 'on';
