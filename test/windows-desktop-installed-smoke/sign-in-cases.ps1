@@ -41,6 +41,16 @@ $foreign = $stockFormat -f $nodePath,$foreignScript
 $modified = $stock + ' '
 $expectedApp = '"{0}" --hidden' -f $appPath
 $disabledApproval = [byte[]](3,0,0,0,1,0,0,0,0,0,0,0)
+$winPowerShell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+$currentUserPolicy = (& $winPowerShell -NoProfile -NonInteractive -Command 'Get-ExecutionPolicy -Scope CurrentUser').Trim()
+if ($currentUserPolicy -notin @('Undefined','Restricted','AllSigned','RemoteSigned','Unrestricted','Bypass','Default')) {
+    throw 'The fixture could not read the current-user Windows PowerShell policy.'
+}
+$processPolicy = $env:PSExecutionPolicyPreference
+function Set-FixturePowerShellPolicy([string]$policy) {
+    & $winPowerShell -NoProfile -NonInteractive -Command "`$ErrorActionPreference = 'Stop'; Set-ExecutionPolicy $policy -Scope CurrentUser -Force"
+    if ($LASTEXITCODE -ne 0) { throw 'The fixture could not set its disposable PowerShell policy.' }
+}
 $cases = @(
     @{Label='standard installed sign-in'; Initial=$stock; Expected=$expectedApp},
     @{Label='verified custom legacy install'; Initial=$custom; Expected=$expectedApp},
@@ -48,7 +58,8 @@ $cases = @(
     @{Label='disabled in Windows Startup Apps'; Initial=$stock; Expected=$stock; Approval=$disabledApproval},
     @{Label='no existing value'; Initial=$null; Expected=$null},
     @{Label='same-shaped unrelated script'; Initial=$foreign; Expected=$foreign},
-    @{Label='modified startup value'; Initial=$modified; Expected=$modified}
+    @{Label='modified startup value'; Initial=$modified; Expected=$modified},
+    @{Label='explicit restrictive PowerShell policy'; Initial=$stock; Expected=$stock; Restricted=$true}
 )
 $failures = @()
 try {
@@ -67,10 +78,17 @@ try {
         Set-FixtureRegistryValue $policyKey 'AutostartOff' $case.Off 'DWord'
         Set-FixtureRegistryValue $approvedKey $startupValue $case.Approval 'Binary'
         Set-FixtureRegistryValue $runRegistry $startupValue $case.Initial 'String'
-        $app = Start-Process -FilePath $appPath -WorkingDirectory $installDir -PassThru
-        $deadline = [DateTime]::UtcNow.AddSeconds(25)
+        $app = $null
         $residentReady = $false
         try {
+            if ($case.Restricted) {
+                Remove-Item Env:PSExecutionPolicyPreference -ErrorAction SilentlyContinue
+                Set-FixturePowerShellPolicy 'Restricted'
+                $effective = (& $winPowerShell -NoProfile -NonInteractive -Command 'Get-ExecutionPolicy').Trim()
+                if ($effective -cne 'Restricted') { throw 'The installed test child did not inherit a restrictive policy.' }
+            }
+            $app = Start-Process -FilePath $appPath -WorkingDirectory $installDir -PassThru
+            $deadline = [DateTime]::UtcNow.AddSeconds(25)
             do {
                 if ($app.HasExited) { throw 'Installed Desktop exited during migration.' }
                 if (Get-OwnedResident) {
@@ -95,8 +113,48 @@ try {
         } catch {
             $failures += $case.Label
             Write-Host "Installed HKCU FAIL: $($case.Label): $($_.Exception.Message)"
-        } finally { Stop-FixtureApp }
+        } finally {
+            try { Stop-FixtureApp } finally {
+                if ($case.Restricted) {
+                    Set-FixturePowerShellPolicy $currentUserPolicy
+                    $env:PSExecutionPolicyPreference = $processPolicy
+                }
+            }
+        }
     }
+
+    # The first try sees an absent entry. A later stock entry must be adopted by the same
+    # owned child at the first scheduled retry, without exiting Desktop or invoking the entry.
+    $label = 'delayed eligible startup entry adopts in the same Desktop child'
+    Set-FixtureRegistryValue $runRegistry $startupValue $null 'String'
+    $app = $null
+    try {
+        $started = [Diagnostics.Stopwatch]::StartNew()
+        $app = Start-Process -FilePath $appPath -WorkingDirectory $installDir -PassThru
+        $initialResident = $null
+        while (!$initialResident -and !$app.HasExited -and $started.Elapsed.TotalSeconds -lt 25) {
+            $initialResident = Get-OwnedResident
+            if (!$initialResident) { Start-Sleep -Milliseconds 250 }
+        }
+        if (!$initialResident) { throw 'The installed resident did not take custody before the first retry.' }
+        Start-Sleep -Seconds 30
+        if ($null -ne (Read-RegistryValue $runRegistry $startupValue)) { throw 'Adoption created an absent startup entry.' }
+        Set-FixtureRegistryValue $runRegistry $startupValue $stock 'String'
+        do {
+            if ($app.HasExited -or $initialResident.HasExited) { throw 'Registration changed only after a fixture process restarted.' }
+            $actual = Read-RegistryValue $runRegistry $startupValue
+            if ($actual -ceq $expectedApp) { break }
+            if ($actual -cne $stock) { throw 'Adoption wrote an unexpected registration.' }
+            Start-Sleep -Milliseconds 500
+        } while ($started.Elapsed.TotalSeconds -lt 155)
+        if ($actual -cne $expectedApp -or $started.Elapsed.TotalSeconds -lt 115) {
+            throw 'Expected the installed two-minute retry to adopt the exact stock value.'
+        }
+        Write-Host "$([int]$started.Elapsed.TotalSeconds)s Installed HKCU PASS: $label"
+    } catch {
+        $failures += $label
+        Write-Host "Installed HKCU FAIL: ${label}: $($_.Exception.Message)"
+    } finally { Stop-FixtureApp }
 } finally {
     Set-FixtureRegistryValue $runRegistry $startupValue $null 'String'
     Set-FixtureRegistryValue $policyKey 'AutostartOff' $null 'DWord'

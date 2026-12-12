@@ -138,11 +138,11 @@ export function recordLegacyDesktopPresenceRelease(previous, {
 
 /** Change only the prior standard startup entry, after Desktop has acquired custody. */
 export async function migrateDesktopPresenceAutostart(capability, {
-  env = process.env, platform = process.platform, invoke = promisify(execFile), pid = process.pid,
+  env = process.env, platform = process.platform, invoke = promisify(execFile), pid = process.pid, signal, timeout = 2500,
 } = {}) {
   const dir = profile(env);
   const app = env.UEFN_DESKTOP_APP_EXE;
-  if (platform !== 'win32' || !dir || !app || !capability || !validPid(pid) || !validPid(capability.pid) || capability.app !== app ||
+  if (platform !== 'win32' || signal?.aborted || !dir || !app || !capability || !validPid(pid) || !validPid(capability.pid) || capability.app !== app ||
       capability.childPid !== pid || lockPid(dir) !== pid ||
       typeof capability.node !== 'string' || typeof capability.launcher !== 'string') return false;
   const receipt = read(dir, receiptName);
@@ -170,7 +170,7 @@ export async function migrateDesktopPresenceAutostart(capability, {
   ].join('; ');
   try {
     const { stdout } = await invoke(powerShell(env), ['-NoProfile', '-NonInteractive', '-EncodedCommand',
-      Buffer.from(script, 'utf16le').toString('base64')], { env, timeout: 2500, maxBuffer: 1024, windowsHide: true });
+      Buffer.from(script, 'utf16le').toString('base64')], { env, signal, timeout, maxBuffer: 1024, windowsHide: true });
     return String(stdout).trim() === 'migrated';
   } catch { return false; }
 }
