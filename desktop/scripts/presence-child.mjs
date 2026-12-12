@@ -66,7 +66,11 @@ async function holdEditorRuntime(id, operation) {
  */
 export async function saveAndClose(deps = {}) {
   const env = deps.env || process.env;
-  const report = (state, note) => writeJson(closeFile(env), { id: deps.id, state, note: note || '', at: Date.now() });
+  // `reason` is the lifecycle's own fixed status word, kept so a failed update close can be diagnosed on the PC.
+  const report = (state, note, reason) => writeJson(closeFile(env), {
+    id: deps.id, state, note: note || '', at: Date.now(),
+    ...(typeof reason === 'string' && /^[a-z0-9_]{1,64}$/.test(reason) ? { reason } : {}),
+  });
   report('running');
   try {
     const running = deps.uefnRunning || (await import(pathToFileURL(resolve('src/machine-presence.js')))).uefnRunning;
@@ -116,7 +120,8 @@ export async function saveAndClose(deps = {}) {
         return report('failed', 'UEFN rejected the save. A second confirmed failure may close it and lose unsaved changes.');
       }
       update?.record(undefined);
-      return report('failed', 'The exact UEFN project could not be saved and closed safely.');
+      return report('failed', 'The exact UEFN project could not be saved and closed safely.',
+        closed ? closed.status || closed.error || 'refused' : 'runtime_changed');
     }
     update?.record(undefined);
     writeJson(reopenFile(env), { id: deps.id, projectFile, at: Date.now(), version: null });
