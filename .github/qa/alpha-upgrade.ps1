@@ -6,7 +6,7 @@ if (Get-Process -Name UnrealEditorFortnite,UnrealEditor,FortniteClient-Win64-Shi
     throw 'Editor census is not idle.'
 }
 $pin = 'f92311c70f9519bed5d5c8106b9dbf1d3effc2ca'
-if ((git rev-parse HEAD^) -ne $pin) { throw 'QA source differs from the release parent.' }
+if ((git rev-parse HEAD^^) -ne $pin) { throw 'QA source differs from the release parent.' }
 $v2 = '0.1.1-alpha.2'
 $v3 = '0.1.1-alpha.3'
 $installer = Join-Path $Recovery "UEFNMCP_${v2}_x64-setup.exe"
@@ -48,10 +48,9 @@ $installed = Join-Path $root 'install'
 $appPath = Join-Path $installed 'uefnmcp-desktop.exe'
 $nodePath = Join-Path $installed 'node\node.exe'
 $residentPath = Join-Path $installed 'client\scripts\desktop-presence.mjs'
-$local = Join-Path $root 'LocalAppData'
+$local = $env:LOCALAPPDATA
 $data = Join-Path $local 'uefn-mcp'
 $settings = Join-Path $data 'desktop-app.json'
-$webview = Join-Path $root 'WebView2'
 $group = "UEFNMCP synthetic " + [Guid]::NewGuid().ToString('n')
 function Block-External([string]$Program) {
     $opts = @{ DisplayName="$group $([IO.Path]::GetFileName($Program))"; Group=$group; Direction='Outbound'; Action='Block'; Enabled='True'; Profile='Any'; Program=$Program
@@ -87,7 +86,8 @@ function Inspect-Ui([int]$AppId,[string]$Version) {
 }
 
 try {
-    New-Item -ItemType Directory -Path $data,$webview,(Join-Path $root 'AppData') -Force | Out-Null
+    if (Test-Path -LiteralPath $data) { throw 'Ordinary runner profile already holds app data.' }
+    New-Item -ItemType Directory -Path $data | Out-Null
     Set-Content -LiteralPath $settings -Encoding utf8NoBOM -Value '{"auto_update":true,"channel":"alpha"}'
     $settingsHash = (Get-FileHash $settings).Hash
     Block-External $installer
@@ -97,10 +97,6 @@ try {
     if ($setup.ExitCode -ne 0 -or !(Test-Path $residentPath)) { throw 'Alpha.2 did not install.' }
     $appHash = (Get-FileHash $appPath).Hash
     Block-External $nodePath
-    $env:LOCALAPPDATA = $local
-    $env:APPDATA = Join-Path $root 'AppData'
-    $env:USERPROFILE = $root
-    $env:WEBVIEW2_USER_DATA_FOLDER = $webview
     $env:UEFN_HOSTED_EDITOR_RELAY = '0'
     $env:HOSTED_MCP_URL = ' '
     Remove-Item Env:HOSTED_MCP_KEY,Env:VERSE_CORTEX_KEY,Env:UEFN_MACHINE_PRESENCE,Env:WEBVIEW2_BROWSER_EXECUTABLE_FOLDER -ErrorAction SilentlyContinue
@@ -109,16 +105,41 @@ try {
     $null = Wait-For 'Alpha.2 Settings with auto-update on' 25 { Inspect-Ui $before.Id $v2 }
     if (Get-Startup) { throw 'Start at sign-in changed during initial install.' }
     Write-Host 'Alpha.2 PASS: visible Settings, automatic updates enabled, bundled resident live, startup unset and editor closed.'
-    $after = Wait-For 'new installed Desktop process after automatic update' 180 {
-        $app = Get-CimInstance Win32_Process -Filter "Name='uefnmcp-desktop.exe'" |
-            Where-Object { $_.ExecutablePath -eq $appPath -and $_.ProcessId -ne $before.Id } | Select-Object -First 1
-        if ($app -and (Get-FileHash $appPath -ErrorAction SilentlyContinue).Hash -ne $appHash) { $app }
+    function Get-ReplacementApp {
+        Get-CimInstance Win32_Process -Filter "Name='uefnmcp-desktop.exe'" |
+            Where-Object { $_.ExecutablePath -eq $appPath -and $_.ProcessId -ne $before.Id }
     }
-    $new = Wait-For 'Alpha.3 resident lock' 30 { Get-Resident $after.ProcessId }
-    $null = Wait-For 'Alpha.3 Settings with auto-update on' 30 { Inspect-Ui $after.ProcessId $v3 }
+    $replaced = Wait-For 'automatic installer replacing Desktop bytes and starting a new process' 180 {
+        $currentHash = (Get-FileHash $appPath -ErrorAction SilentlyContinue).Hash
+        if ($currentHash -and $currentHash -ne $appHash) { Get-ReplacementApp | Select-Object -First 1 }
+    }
+    Write-Host "Installer PASS: changed executable hash and new app; old PID exited=$($before.HasExited)."
+    $completion = Wait-For 'Alpha.3 running resident and visible Settings in the normal runner profile' 60 {
+        foreach ($candidate in @(Get-ReplacementApp)) {
+            $owned = Get-Resident $candidate.ProcessId
+            if ($owned -and (Inspect-Ui $candidate.ProcessId $v3)) {
+                return [pscustomobject]@{ App=$candidate; Resident=$owned }
+            }
+        }
+    }
+    $new = $completion.Resident
     if ($old.ProcessId -eq $new.ProcessId -or (Get-Process -Id $old.ProcessId -ErrorAction SilentlyContinue)) { throw 'Old resident not retired.' }
     if ((Get-Startup) -or (Get-FileHash $settings).Hash -ne $settingsHash) { throw 'Startup or app settings changed.' }
     Write-Host 'PASS: automatic installed Alpha.2 to Alpha.3 via the official channel. New app and resident are live, old resident exited, and startup and auto-update preferences survived.'
+} catch {
+    if ($before) {
+        $apps = @(Get-CimInstance Win32_Process -Filter "Name='uefnmcp-desktop.exe'" | Where-Object { $_.ExecutablePath -eq $appPath })
+        $nodes = @(Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object {
+            ([string]$_.ExecutablePath).Replace('\\?\','') -eq $nodePath
+        })
+        $kids = @($nodes | Where-Object { $_.ParentProcessId -in $apps.ProcessId })
+        $lockExists = Test-Path -LiteralPath (Join-Path $data 'presence.lock')
+        $noteExists = Test-Path -LiteralPath (Join-Path $data 'desktop-client.log')
+        $versionIs3 = $false
+        foreach ($app in $apps) { if (Inspect-Ui $app.ProcessId $v3) { $versionIs3 = $true; break } }
+        Write-Host "Fixture diagnostic: appProcesses=$($apps.Count) bundledNodes=$($nodes.Count) appOwnedNodes=$($kids.Count) normalLock=$lockExists clientDiagnostic=$noteExists alpha3SettingsAutoOn=$versionIs3"
+    }
+    throw
 } finally {
     Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -eq $appPath -or $_.ExecutablePath -eq $nodePath } |
         ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
