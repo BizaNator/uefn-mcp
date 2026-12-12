@@ -1,8 +1,8 @@
 {
-  "version": null,
-  "client_version": null,
-  "source": null,
-  "installer_sha256": null,
-  "signature_sha256": null,
-  "updater_public_key_sha256": null
+  "version": "0.1.1-alpha.6",
+  "client_version": "1.0.28",
+  "source": "5f53d60e9fb4937b7ad822fcd0153aa2d927e118",
+  "installer_sha256": "3891ba4ec47fd79a041d4ac60adff3e1cc27b538a793f3a1d86f340ee545308d",
+  "signature_sha256": "bfc76b92056f3907a32d5566592ecb578bb4587d8662c6181b6b6b44d4b9d0e7",
+  "updater_public_key_sha256": "c136f17764fa542e7d769a1426df2859e612124a2ab04214c2f2e6681e7c24ee"
 }
