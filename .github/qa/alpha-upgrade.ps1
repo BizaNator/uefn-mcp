@@ -6,18 +6,29 @@ if (Get-Process -Name 'UnrealEditorFortnite*','UnrealEditor','FortniteClient-Win
 }
 $approved = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'alpha-upgrade-pin.json') -Raw | ConvertFrom-Json
 $base = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'alpha-upgrade-base.json') -Raw | ConvertFrom-Json
-$oldVersion = '0.1.1-alpha.8'
+$oldVersion = '0.1.1-alpha.9'
 $oldClient = '1.0.30'
 $target = [string]$approved.version
 $newClient = [string]$approved.client_version
 $source = [string]$approved.source
 $keyHash = 'c136f17764fa542e7d769a1426df2859e612124a2ab04214c2f2e6681e7c24ee'
-if ($target -cne '0.1.1-alpha.9' -or $source -cnotmatch '^[a-f0-9]{40}$' -or
-    $newClient -cne '1.0.30' -or $approved.installer_sha256 -cnotmatch '^[a-f0-9]{64}$' -or
+if ($target -cne '0.1.1-alpha.10' -or $source -cnotmatch '^[a-f0-9]{40}$' -or
+    $newClient -cne '1.0.31' -or $approved.installer_sha256 -cnotmatch '^[a-f0-9]{64}$' -or
     $approved.resident_sha256 -cnotmatch '^[a-f0-9]{64}$' -or $approved.resident_source_sha256 -cnotmatch '^[a-f0-9]{64}$' -or
-    $base.resident_sha256 -cnotmatch '^[a-f0-9]{64}$' -or $base.resident_sha256 -ceq $approved.resident_sha256 -or
+    $base.resident_sha256 -cnotmatch '^[a-f0-9]{64}$' -or
     $approved.feed_sha256 -cnotmatch '^[a-f0-9]{64}$' -or $approved.signature_sha256 -cnotmatch '^[a-f0-9]{64}$' -or $approved.updater_public_key_sha256 -cne $keyHash) {
     throw 'Official target verification is required before this fixture can run.'
+}
+$trackedPayload = @{
+    'src/machine-presence.js' = $approved.client_files.'src/machine-presence.js'
+    'src/machine-launch.js' = $approved.client_files.'src/machine-launch.js'
+    'src/editor-hosted-relay.js' = $approved.client_files.'src/editor-hosted-relay.js'
+}
+foreach ($file in $trackedPayload.Keys) {
+    $pin = $trackedPayload[$file]
+    if ($pin.windows_sha256 -cnotmatch '^[a-f0-9]{64}$' -or $pin.source_and_ordinary_sha256 -cnotmatch '^[a-f0-9]{64}$') {
+        throw "Official payload parity is required for $file."
+    }
 }
 $feedRoot = 'https://uefnmcp.com/download/desktop'
 $oldFile = "UEFNMCP_${oldVersion}_x64-setup.exe"
@@ -25,17 +36,17 @@ $oldRelease = Invoke-RestMethod "https://github.com/BizaNator/uefn-mcp/releases/
 if ($oldRelease.version -cne $oldVersion -or $oldRelease.source -cne $base.source -or
     $oldRelease.updater_public_key_sha256 -cne $keyHash -or $oldRelease.sha256.$oldFile -cne $base.installer_sha256 -or
     $oldRelease.sha256."$oldFile.sig" -cne $base.signature_sha256) {
-    throw 'Official Alpha.8 release receipt differs from the verified base.'
+    throw 'Official Alpha.9 release receipt differs from the verified base.'
 }
 $oldSignature = Join-Path $env:RUNNER_TEMP "$oldFile.sig"
 Invoke-WebRequest "https://github.com/BizaNator/uefn-mcp/releases/download/desktop-v$oldVersion/$oldFile.sig" -TimeoutSec 35 -OutFile $oldSignature
 if ((Get-FileHash -LiteralPath $oldSignature).Hash.ToLowerInvariant() -cne $base.signature_sha256) {
-    throw 'Unverified Alpha.8 detached signature.'
+    throw 'Unverified Alpha.9 detached signature.'
 }
 $installer = Join-Path $env:RUNNER_TEMP $oldFile
 Invoke-WebRequest "$feedRoot/alpha/$oldFile" -MaximumRedirection 0 -TimeoutSec 45 -OutFile $installer
 if ((Get-FileHash -LiteralPath $installer).Hash.ToLowerInvariant() -cne $base.installer_sha256) {
-    throw 'Public Alpha.8 installer differs from the verified base.'
+    throw 'Public Alpha.9 installer differs from the verified base.'
 }
 $feedResponse = Invoke-WebRequest "$feedRoot/alpha/latest.json" -MaximumRedirection 0 -TimeoutSec 20
 $feedHash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($feedResponse.RawContentStream.ToArray())).ToLowerInvariant()
@@ -63,7 +74,7 @@ try {
     if ((Get-FileHash -LiteralPath $verifyPath).Hash.ToLowerInvariant() -cne $approved.installer_sha256) {
         throw 'Public Alpha installer bytes differ from the protected release.'
     }
-    Write-Host "Pinned public $target and exact public signed Alpha.8 base verified."
+    Write-Host "Pinned public $target and exact public signed Alpha.9 base verified."
 } finally {
     if (Test-Path -LiteralPath $verifyPath) { Remove-Item -LiteralPath $verifyPath }
 }
@@ -158,14 +169,14 @@ try {
     New-Item -ItemType Directory -Path $data | Out-Null
     Set-Content -LiteralPath $settings -Encoding utf8NoBOM -Value '{"auto_update":true,"channel":"alpha"}'
     $settingsHash = (Get-FileHash $settings).Hash
-    Write-Timing 'setup_alpha8_start'
+    Write-Timing 'setup_alpha9_start'
     Block-External $installer
     foreach ($exe in $runtimes) { Block-External $exe.FullName }
     $setup = Start-Process -FilePath $installer -ArgumentList ("/S /NS /D=" + $installed) -PassThru
     if (!$setup.WaitForExit(60000)) { $setup.Kill(); throw 'Initial installation timed out.' }
-    if ($setup.ExitCode -ne 0 -or !(Test-Path $residentPath) -or !(Test-PackagedClient $oldClient)) { throw 'Alpha.8 did not install with the expected resident version.' }
+    if ($setup.ExitCode -ne 0 -or !(Test-Path $residentPath) -or !(Test-PackagedClient $oldClient)) { throw 'Alpha.9 did not install with the expected resident version.' }
     if ((Get-FileHash -LiteralPath $residentPath).Hash.ToLowerInvariant() -cne $base.resident_sha256) {
-        throw 'Installed Alpha.8 diagnostic child differs from the exact official base.'
+        throw 'Installed Alpha.9 diagnostic child differs from the exact official base.'
     }
     $appHash = (Get-FileHash $appPath).Hash
     Block-External $nodePath
@@ -173,13 +184,13 @@ try {
     $env:HOSTED_MCP_URL = ' '
     Remove-Item Env:HOSTED_MCP_KEY,Env:VERSE_CORTEX_KEY,Env:UEFN_MACHINE_PRESENCE -ErrorAction SilentlyContinue
     Remove-Item Env:WEBVIEW2_BROWSER_EXECUTABLE_FOLDER,Env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS,Env:WEBVIEW2_CHANNEL_SEARCH_KIND,Env:WEBVIEW2_RELEASE_CHANNELS,Env:WEBVIEW2_RELEASE_CHANNEL_PREFERENCE,Env:WEBVIEW2_USER_DATA_FOLDER,Env:WEBVIEW2_WAIT_FOR_SCRIPT_DEBUGGER,Env:WEBVIEW2_PIPE_FOR_SCRIPT_DEBUGGER -ErrorAction SilentlyContinue
-    Write-Timing 'alpha8_app_launch'
+    Write-Timing 'alpha9_app_launch'
     $before = Start-Process -FilePath $appPath -WorkingDirectory $installed -PassThru
-    $old = Wait-For 'Alpha.8 resident lock' 25 { Get-Resident $before.Id }
-    $null = Wait-For 'Alpha.8 Settings with auto-update on' 25 { Inspect-Ui $before.Id $oldVersion $oldClient }
-    Write-Timing 'alpha8_settings_and_owned_resident'
+    $old = Wait-For 'Alpha.9 resident lock' 25 { Get-Resident $before.Id }
+    $null = Wait-For 'Alpha.9 Settings with auto-update on' 25 { Inspect-Ui $before.Id $oldVersion $oldClient }
+    Write-Timing 'alpha9_settings_and_owned_resident'
     if (Get-Startup) { throw 'Start at sign-in changed during initial install.' }
-    Write-Host 'Alpha.8 PASS: visible Settings, automatic updates enabled, bundled resident live, startup unset and editor closed.'
+    Write-Host 'Alpha.9 PASS: visible Settings, automatic updates enabled, bundled resident live, startup unset and editor closed.'
     function Get-ReplacementApp {
         Get-CimInstance Win32_Process -Filter "Name='uefnmcp-desktop.exe'" |
             Where-Object { $_.ExecutablePath -eq $appPath -and $_.ProcessId -ne $before.Id }
@@ -203,14 +214,26 @@ try {
     }
     $childHash = (Get-FileHash -LiteralPath $residentPath).Hash.ToLowerInvariant()
     if ($childHash -cne $approved.resident_sha256) {
-        throw 'Installed Alpha.9 diagnostic child bytes differ from the official Windows archive.'
+        throw 'Installed Alpha.10 diagnostic child bytes differ from the official Windows archive.'
     }
     $residentSource = [IO.File]::ReadAllText($residentPath).Replace("`r`n", "`n")
     $sourceHash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($residentSource))).ToLowerInvariant()
     if ($sourceHash -cne $approved.resident_source_sha256) {
-        throw 'Installed Alpha.9 diagnostic child differs from reviewed source after CRLF normalization.'
+        throw 'Installed Alpha.10 diagnostic child differs from reviewed source after CRLF normalization.'
     }
     Write-Host "Installed diagnostic child exact Windows SHA-256: $childHash; reviewed LF source: $sourceHash."
+    foreach ($file in ($trackedPayload.Keys | Sort-Object)) {
+        $pin = $trackedPayload[$file]
+        $path = Join-Path $installed "client/$file"
+        $raw = (Get-FileHash -LiteralPath $path).Hash.ToLowerInvariant()
+        $normalizedText = [IO.File]::ReadAllText($path).Replace("`r`n", "`n")
+        $normalized = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($normalizedText))).ToLowerInvariant()
+        if ($raw -cne $pin.windows_sha256 -or $normalized -cne $pin.source_and_ordinary_sha256) {
+            throw "Installed payload bytes or normalized reviewed/public source differ for $file."
+        }
+        Write-Host "Installed payload ${file}: Windows SHA-256 $raw; ordinary ZIP/reviewed source $normalized."
+    }
+
     Start-Sleep -Seconds 2
     $apps = @(Get-CimInstance Win32_Process -Filter "Name='uefnmcp-desktop.exe'" | Where-Object { $_.ExecutablePath -eq $appPath })
     if ($apps.Count -ne 1 -or $apps[0].ProcessId -ne $completion.App.ProcessId) {

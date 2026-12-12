@@ -1,11 +1,25 @@
 {
-  "version": "0.1.1-alpha.9",
-  "client_version": "1.0.30",
-  "source": "b786bf650ba6c81ac9459d3a844352c0b44429ce",
-  "installer_sha256": "d165083ecc28da92d8cb4f1db4415ab7af2fa99fb311a165a584277f43ea8cf0",
-  "signature_sha256": "3d0670b41314157a8f499bef09641f398a7e4d5b2fc980e50d3f067813dc643e",
-  "feed_sha256": "3d80e4a4ece44e9d304d8160554e01b03e43da936b89605736105c723bb7b7cd",
+  "version": "0.1.1-alpha.10",
+  "client_version": "1.0.31",
+  "source": "44b31f245b3243059e1f092621a9b0445b0b7e2e",
+  "installer_sha256": "df12e348649870fc9cffcbe6b0879838003d91a622bb5eb403fb0264404dab53",
+  "signature_sha256": "a69ab01c464ede818651c6832eb34b5ab433c25e96d2c4ab9bac60badd6a3e11",
+  "feed_sha256": "6511057cfe7264a5e49bd32ca7292da97b413df4a45534127ebbc71fdfd26228",
   "updater_public_key_sha256": "c136f17764fa542e7d769a1426df2859e612124a2ab04214c2f2e6681e7c24ee",
   "resident_sha256": "663c1b9914bc30a903609761f1bb92af587372a22da41d16c740930c30c48825",
-  "resident_source_sha256": "49b517ac776f4bf2106fef3f6ef7a1beb16829025e447247ac30eacd6305b0fd"
+  "resident_source_sha256": "49b517ac776f4bf2106fef3f6ef7a1beb16829025e447247ac30eacd6305b0fd",
+  "client_files": {
+    "src/machine-presence.js": {
+      "windows_sha256": "49a0f11f6f5f632e291625d9a767c833e5e6410dbfbb66b1d0cc8187f9df289d",
+      "source_and_ordinary_sha256": "e54f13d81dede428a0c5f3651ab2a027e4eb85d7ab74b24175fe57bedbfbc466"
+    },
+    "src/machine-launch.js": {
+      "windows_sha256": "16583cbd45cea91b79b837646255207813b5be5db91175ee84410645e25a808b",
+      "source_and_ordinary_sha256": "46e6ba8b2ab229622c2932134ad7d76a8521c5d4faa405e1f9f907163b46ac6e"
+    },
+    "src/editor-hosted-relay.js": {
+      "windows_sha256": "63ba1adc2c5a138372415eef4d22676952bea728abfa4b8d51bbb23ce8f79fe1",
+      "source_and_ordinary_sha256": "136aea85c4d00b9aeccd98266a45756998d3ce7635dae03acdc254c913a01382"
+    }
+  }
 }
