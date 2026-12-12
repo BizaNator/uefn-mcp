@@ -1,7 +1,7 @@
-name: Disposable automatic update from public Alpha.7 to Alpha.8
+name: Disposable automatic update from public Alpha.8 to Alpha.9
 on:
   push:
-    branches: [vi-cloud/qa-official-alpha7-alpha8]
+    branches: [vi-cloud/qa-official-alpha8-alpha9]
 permissions:
   actions: read
   contents: read
