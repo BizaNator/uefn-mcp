@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "The local settings window only. The chat window loads uefnmcp.com and gets no app commands.",
+  "description": "The local settings window only. The chat and ship windows load hosted content and get no app commands.",
   "windows": ["settings"],
   "permissions": ["core:default"]
 }
