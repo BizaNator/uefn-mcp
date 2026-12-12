@@ -128,12 +128,13 @@ async function attach({ port, fetchImpl }) {
 
 const SETTINGS_STATE = '(' + (async () => {
   if (!window.__TAURI__?.core?.invoke) return null;
-  const words = document.getElementById('words')?.textContent;
+  const visibleVersion = document.getElementById('update-words')?.textContent;
   const chat = document.querySelector('[data-open="chat"]');
-  if (!chat || !words || words === 'Starting') return null;
+  if (!chat || !visibleVersion?.startsWith('Version ')) return null;
   const state = await window.__TAURI__.core.invoke('get_state');
   const { left, top, width, height } = chat.getBoundingClientRect();
-  if (!width || !height) return null;
+  if (!width || !height || !visibleVersion.startsWith('Version ' + state.app_version) ||
+      !document.querySelector('[data-privacy=autostart]')?.disabled) return null;
   return { app: state.app_version, client: state.client_version, signedIn: state.view.signed_in,
     autoUpdate: state.settings.auto_update,
     x: left + width / 2, y: top + height / 2 };

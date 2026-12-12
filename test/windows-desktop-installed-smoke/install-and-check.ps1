@@ -63,6 +63,7 @@ $installerPath = (Resolve-Path -LiteralPath $Installer).Path
 $uninstallerPath = Join-Path $installDir 'uninstall.exe'
 $ruleGroup = 'UEFNMCP smoke ' + [Guid]::NewGuid().ToString('N')
 $app = $null
+$launchTask = $null
 
 function Block-NonLoopback([string]$Program) {
     $ruleOptions = @{
@@ -110,6 +111,34 @@ function Get-OwnedResident {
     }
 }
 
+function Start-OwnedStandardApp([string]$TaskName, [int]$Port) {
+    $launcher = Join-Path $PSScriptRoot 'start-fixture-app.ps1'
+    $arguments = '-NoProfile -NonInteractive -File "' + $launcher + '" -FixtureRoot "' + $fixtureRoot + '" -Port ' + $Port
+    $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+    $principal = New-ScheduledTaskPrincipal -UserId $identity.Name -LogonType Interactive -RunLevel Limited
+    $action = New-ScheduledTaskAction -Execute (Get-Process -Id $PID).Path -Argument $arguments
+    $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::FromMinutes(3))
+    Register-ScheduledTask -TaskName $TaskName -Action $action -Principal $principal -Settings $settings | Out-Null
+    Start-ScheduledTask -TaskName $TaskName
+    $receipt = Join-Path $fixtureRoot 'standard-launch.json'
+    $deadline = [DateTime]::UtcNow.AddSeconds(20)
+    while ([DateTime]::UtcNow -lt $deadline) {
+        if (Test-Path -LiteralPath $receipt -PathType Leaf) {
+            $launch = Get-Content -Raw -LiteralPath $receipt | ConvertFrom-Json
+            if ($launch.standard_user -ne $true) { throw 'The runner did not grant a standard Windows launch token.' }
+            $appPid = [int]$launch.pid
+            $process = Get-CimInstance Win32_Process -Filter "ProcessId = $appPid"
+            if ($process.ExecutablePath -ne $appPath -or $process.SessionId -ne (Get-Process -Id $PID).SessionId) {
+                throw 'The standard launch did not start the exact installed executable in this Windows session.'
+            }
+            return Get-Process -Id $appPid
+        }
+        Start-Sleep -Milliseconds 250
+    }
+    $result = (Get-ScheduledTaskInfo -TaskName $TaskName).LastTaskResult
+    throw "The standard-user launch made no receipt (task result $result)."
+}
+
 function Test-BundledNodeScript([string]$Path) {
     $start = [Diagnostics.ProcessStartInfo]::new($nodePath)
     $start.ArgumentList.Add($Path)
@@ -154,14 +183,6 @@ try {
     $portReservation.Start()
     $port = $portReservation.LocalEndpoint.Port
     $portReservation.Stop()
-    $env:LOCALAPPDATA = Join-Path $profileDir 'LocalAppData'
-    $env:APPDATA = Join-Path $profileDir 'AppData'
-    $env:USERPROFILE = $profileDir
-    $env:HOSTED_MCP_URL = ' '
-    Remove-Item Env:HOSTED_MCP_KEY, Env:VERSE_CORTEX_KEY, Env:UEFN_MACHINE_PRESENCE, Env:WEBVIEW2_BROWSER_EXECUTABLE_FOLDER -ErrorAction SilentlyContinue
-    $env:UEFN_HOSTED_EDITOR_RELAY = '0'
-    $env:WEBVIEW2_USER_DATA_FOLDER = $webviewUserData
-    $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-address=127.0.0.1 --remote-debugging-port=$port --disable-background-networking --no-proxy-server --host-resolver-rules=""MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE tauri.localhost, EXCLUDE ipc.localhost"""
     $probeScript = Join-Path $fixtureRoot 'node-path-probe.mjs'
     Set-Content -LiteralPath $probeScript -Encoding utf8NoBOM -Value 'console.log("offline-node-script");'
     $ordinary = Test-BundledNodeScript $probeScript
@@ -169,7 +190,9 @@ try {
     Write-Host "Bundled Node drive argv. Ordinary exit=$($ordinary.ExitCode), token=$($ordinary.Token); verbatim exit=$($extended.ExitCode), token=$($extended.Token), EISDIR=$($extended.EISDIR)."
     if ($ordinary.ExitCode -ne 0 -or !$ordinary.Token) { throw 'The bundled Node could not run the offline control script.' }
 
-    $app = Start-Process -FilePath $appPath -WorkingDirectory $installDir -PassThru
+    $launchTask = 'UEFNMCP installed smoke ' + [Guid]::NewGuid().ToString('N')
+    $app = Start-OwnedStandardApp -TaskName $launchTask -Port $port
+    Write-Host 'The isolated installed app launched with the standard user token.'
     $residentOk = $false
     $deadline = [DateTime]::UtcNow.AddSeconds(22)
     while ([DateTime]::UtcNow -lt $deadline -and !$app.HasExited) {
@@ -231,6 +254,9 @@ try {
             $app.Kill()
             $null = $app.WaitForExit(5000)
             if ($ownedChild -and !$ownedChild.WaitForExit(18000)) { $ownedChild.Kill() }
+        }
+        if ($launchTask -and (Get-ScheduledTask -TaskName $launchTask -ErrorAction SilentlyContinue)) {
+            Unregister-ScheduledTask -TaskName $launchTask -Confirm:$false
         }
         if (Test-Path -LiteralPath $uninstallerPath -PathType Leaf) {
             Block-NonLoopback $uninstallerPath
