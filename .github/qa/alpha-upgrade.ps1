@@ -155,6 +155,7 @@ try {
     $env:HOSTED_MCP_URL = ' '
     Remove-Item Env:HOSTED_MCP_KEY,Env:VERSE_CORTEX_KEY,Env:UEFN_MACHINE_PRESENCE -ErrorAction SilentlyContinue
     Remove-Item Env:WEBVIEW2_BROWSER_EXECUTABLE_FOLDER,Env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS,Env:WEBVIEW2_CHANNEL_SEARCH_KIND,Env:WEBVIEW2_RELEASE_CHANNELS,Env:WEBVIEW2_RELEASE_CHANNEL_PREFERENCE,Env:WEBVIEW2_USER_DATA_FOLDER,Env:WEBVIEW2_WAIT_FOR_SCRIPT_DEBUGGER,Env:WEBVIEW2_PIPE_FOR_SCRIPT_DEBUGGER -ErrorAction SilentlyContinue
+    Write-Timing 'alpha2_app_launch'
     $before = Start-Process -FilePath $appPath -WorkingDirectory $installed -PassThru
     $old = Wait-For 'Alpha.2 resident lock' 25 { Get-Resident $before.Id }
     $null = Wait-For 'Alpha.2 Settings with auto-update on' 25 { Inspect-Ui $before.Id $v2 $oldClient }
