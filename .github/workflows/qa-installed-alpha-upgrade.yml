@@ -1,7 +1,7 @@
-name: Disposable automatic update to the corrected Alpha
+name: Disposable automatic update from public Alpha.6 to Alpha.7
 on:
   push:
-    branches: [vi-cloud/qa-corrected-alpha-idle]
+    branches: [vi-cloud/qa-official-alpha6-alpha7]
 permissions:
   actions: read
   contents: read
@@ -14,13 +14,6 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
-      - uses: actions/download-artifact@v4
-        with:
-          name: uefnmcp-desktop-pr-verified-48902781403-1
-          run-id: 48904088801
-          repository: BizaNator/uefn-mcp
-          github-token: ${{ github.token }}
-          path: ${{ runner.temp }}/signed-recovery
       - name: Verify the installed automatic update
         shell: pwsh
-        run: ./.github/qa/alpha-upgrade.ps1 -Recovery "$env:RUNNER_TEMP/signed-recovery"
+        run: ./.github/qa/alpha-upgrade.ps1

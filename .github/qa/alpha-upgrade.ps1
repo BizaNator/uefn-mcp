@@ -1,4 +1,3 @@
-param([Parameter(Mandatory)][string]$Recovery)
 $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or !$env:RUNNER_TEMP) { throw 'Disposable runner required.' }
 if ((Get-Process -Id $PID).SessionId -eq 0 -or ![Environment]::UserInteractive) { throw 'Interactive runner required.' }
@@ -6,26 +5,36 @@ if (Get-Process -Name 'UnrealEditorFortnite*','UnrealEditor','FortniteClient-Win
     throw 'Editor census is not idle.'
 }
 $approved = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'alpha-upgrade-pin.json') -Raw | ConvertFrom-Json
-$v2 = '0.1.1-alpha.2'
-$oldClient = '1.0.25'
+$base = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'alpha-upgrade-base.json') -Raw | ConvertFrom-Json
+$oldVersion = '0.1.1-alpha.6'
+$oldClient = '1.0.28'
 $target = [string]$approved.version
 $newClient = [string]$approved.client_version
 $source = [string]$approved.source
 $keyHash = 'c136f17764fa542e7d769a1426df2859e612124a2ab04214c2f2e6681e7c24ee'
-if ($target -cnotmatch '^0\.1\.1-alpha\.(?:[6-9]|[1-9][0-9]+)$' -or $source -cnotmatch '^[a-f0-9]{40}$' -or
-    $newClient -cnotmatch '^[0-9]+\.[0-9]+\.[0-9]+$' -or $approved.installer_sha256 -cnotmatch '^[a-f0-9]{64}$' -or
+if ($target -cne '0.1.1-alpha.7' -or $source -cnotmatch '^[a-f0-9]{40}$' -or
+    $newClient -cne '1.0.29' -or $approved.installer_sha256 -cnotmatch '^[a-f0-9]{64}$' -or
     $approved.signature_sha256 -cnotmatch '^[a-f0-9]{64}$' -or $approved.updater_public_key_sha256 -cne $keyHash) {
     throw 'Official target verification is required before this fixture can run.'
 }
-$installer = Join-Path $Recovery "UEFNMCP_${v2}_x64-setup.exe"
-$receipt = Get-Content -Raw (Join-Path $Recovery 'receipt.json') | ConvertFrom-Json
-if ($receipt.verified -ne $true -or $receipt.version -cne $v2 -or
-    $receipt.head_sha -cne 'f9239ab08b42a0038cad91fa4fc70fe804f1e77b' -or
-    (Get-Item -LiteralPath $installer).Length -ne 27696408 -or
-    (Get-FileHash -LiteralPath $installer).Hash.ToLowerInvariant() -cne 'e5a58a2f4843c93ebe3f7cb08fa29252b048f255bed86a883a217ee18386b66c') {
-    throw 'Unexpected signed Alpha.2 recovery artifact.'
-}
 $feedRoot = 'https://uefnmcp.com/download/desktop'
+$oldFile = "UEFNMCP_${oldVersion}_x64-setup.exe"
+$oldRelease = Invoke-RestMethod "https://github.com/BizaNator/uefn-mcp/releases/download/desktop-v$oldVersion/release-receipt.json" -TimeoutSec 20
+if ($oldRelease.version -cne $oldVersion -or $oldRelease.source -cne $base.source -or
+    $oldRelease.updater_public_key_sha256 -cne $keyHash -or $oldRelease.sha256.$oldFile -cne $base.installer_sha256 -or
+    $oldRelease.sha256."$oldFile.sig" -cne $base.signature_sha256) {
+    throw 'Official Alpha.6 release receipt differs from the verified base.'
+}
+$oldSignature = Join-Path $env:RUNNER_TEMP "$oldFile.sig"
+Invoke-WebRequest "https://github.com/BizaNator/uefn-mcp/releases/download/desktop-v$oldVersion/$oldFile.sig" -TimeoutSec 35 -OutFile $oldSignature
+if ((Get-FileHash -LiteralPath $oldSignature).Hash.ToLowerInvariant() -cne $base.signature_sha256) {
+    throw 'Unverified Alpha.6 detached signature.'
+}
+$installer = Join-Path $env:RUNNER_TEMP $oldFile
+Invoke-WebRequest "$feedRoot/alpha/$oldFile" -MaximumRedirection 0 -TimeoutSec 45 -OutFile $installer
+if ((Get-FileHash -LiteralPath $installer).Hash.ToLowerInvariant() -cne $base.installer_sha256) {
+    throw 'Public Alpha.6 installer differs from the verified base.'
+}
 $feed = Invoke-RestMethod "$feedRoot/alpha/latest.json" -MaximumRedirection 0 -TimeoutSec 20
 $platform = $feed.platforms.'windows-x86_64'
 $release = Invoke-RestMethod "https://github.com/BizaNator/uefn-mcp/releases/download/desktop-v$target/release-receipt.json" -TimeoutSec 20
@@ -48,7 +57,7 @@ try {
     if ((Get-FileHash -LiteralPath $verifyPath).Hash.ToLowerInvariant() -cne $approved.installer_sha256) {
         throw 'Public Alpha installer bytes differ from the protected release.'
     }
-    Write-Host "Pinned public $target and exact signed Alpha.2 recovery verified."
+    Write-Host "Pinned public $target and exact public signed Alpha.6 base verified."
 } finally {
     if (Test-Path -LiteralPath $verifyPath) { Remove-Item -LiteralPath $verifyPath }
 }
@@ -143,25 +152,25 @@ try {
     New-Item -ItemType Directory -Path $data | Out-Null
     Set-Content -LiteralPath $settings -Encoding utf8NoBOM -Value '{"auto_update":true,"channel":"alpha"}'
     $settingsHash = (Get-FileHash $settings).Hash
-    Write-Timing 'setup_alpha2_start'
+    Write-Timing 'setup_alpha6_start'
     Block-External $installer
     foreach ($exe in $runtimes) { Block-External $exe.FullName }
     $setup = Start-Process -FilePath $installer -ArgumentList ("/S /NS /D=" + $installed) -PassThru
     if (!$setup.WaitForExit(60000)) { $setup.Kill(); throw 'Initial installation timed out.' }
-    if ($setup.ExitCode -ne 0 -or !(Test-Path $residentPath) -or !(Test-PackagedClient $oldClient)) { throw 'Alpha.2 did not install with the expected resident version.' }
+    if ($setup.ExitCode -ne 0 -or !(Test-Path $residentPath) -or !(Test-PackagedClient $oldClient)) { throw 'Alpha.6 did not install with the expected resident version.' }
     $appHash = (Get-FileHash $appPath).Hash
     Block-External $nodePath
     $env:UEFN_HOSTED_EDITOR_RELAY = '0'
     $env:HOSTED_MCP_URL = ' '
     Remove-Item Env:HOSTED_MCP_KEY,Env:VERSE_CORTEX_KEY,Env:UEFN_MACHINE_PRESENCE -ErrorAction SilentlyContinue
     Remove-Item Env:WEBVIEW2_BROWSER_EXECUTABLE_FOLDER,Env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS,Env:WEBVIEW2_CHANNEL_SEARCH_KIND,Env:WEBVIEW2_RELEASE_CHANNELS,Env:WEBVIEW2_RELEASE_CHANNEL_PREFERENCE,Env:WEBVIEW2_USER_DATA_FOLDER,Env:WEBVIEW2_WAIT_FOR_SCRIPT_DEBUGGER,Env:WEBVIEW2_PIPE_FOR_SCRIPT_DEBUGGER -ErrorAction SilentlyContinue
-    Write-Timing 'alpha2_app_launch'
+    Write-Timing 'alpha6_app_launch'
     $before = Start-Process -FilePath $appPath -WorkingDirectory $installed -PassThru
-    $old = Wait-For 'Alpha.2 resident lock' 25 { Get-Resident $before.Id }
-    $null = Wait-For 'Alpha.2 Settings with auto-update on' 25 { Inspect-Ui $before.Id $v2 $oldClient }
-    Write-Timing 'alpha2_settings_and_owned_resident'
+    $old = Wait-For 'Alpha.6 resident lock' 25 { Get-Resident $before.Id }
+    $null = Wait-For 'Alpha.6 Settings with auto-update on' 25 { Inspect-Ui $before.Id $oldVersion $oldClient }
+    Write-Timing 'alpha6_settings_and_owned_resident'
     if (Get-Startup) { throw 'Start at sign-in changed during initial install.' }
-    Write-Host 'Alpha.2 PASS: visible Settings, automatic updates enabled, bundled resident live, startup unset and editor closed.'
+    Write-Host 'Alpha.6 PASS: visible Settings, automatic updates enabled, bundled resident live, startup unset and editor closed.'
     function Get-ReplacementApp {
         Get-CimInstance Win32_Process -Filter "Name='uefnmcp-desktop.exe'" |
             Where-Object { $_.ExecutablePath -eq $appPath -and $_.ProcessId -ne $before.Id }
@@ -193,7 +202,7 @@ try {
     }
     if ((Get-Startup) -or (Get-FileHash $settings).Hash -ne $settingsHash) { throw 'Startup or app settings changed.' }
     Write-Timing 'new_settings_and_owned_resident'
-    Write-Host "PASS: automatic installed $v2 to $target via the official Alpha channel. New Settings and packaged client $newClient are live. The old app and resident exited, one resident owns the lock, and startup, channel and automatic-update preferences survived."
+    Write-Host "PASS: automatic installed $oldVersion to $target via the official Alpha channel. New Settings and packaged client $newClient are live. The old app and resident exited, one resident owns the lock, and startup, channel and automatic-update preferences survived."
 } catch {
     if ($before) {
         $apps = @(Get-CimInstance Win32_Process -Filter "Name='uefnmcp-desktop.exe'" | Where-Object { $_.ExecutablePath -eq $appPath })
