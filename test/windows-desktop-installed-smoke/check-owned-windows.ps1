@@ -2,7 +2,8 @@
 param(
     [Parameter(Mandatory)][int]$AppPid,
     [Parameter(Mandatory)][string]$ExpectedApp,
-    [Parameter(Mandatory)][string]$ExpectedClient
+    [Parameter(Mandatory)][string]$ExpectedClient,
+    [Parameter(Mandatory)][string]$SettingsPath
 )
 
 $ErrorActionPreference = 'Stop'
@@ -14,6 +15,23 @@ public static class OwnedWindowResponse {
     [DllImport("user32.dll", SetLastError = true)]
     private static extern IntPtr SendMessageTimeout(IntPtr window, uint message,
         UIntPtr wParam, IntPtr lParam, uint flags, uint timeout, out UIntPtr result);
+    [DllImport("user32.dll")]
+    public static extern bool PostMessage(IntPtr window, uint message, UIntPtr wParam, IntPtr lParam);
+    [DllImport("user32.dll")]
+    private static extern int GetWindowRgn(IntPtr window, IntPtr region);
+    [DllImport("gdi32.dll")]
+    private static extern IntPtr CreateRectRgn(int x1, int y1, int x2, int y2);
+    [DllImport("gdi32.dll")]
+    private static extern bool PtInRegion(IntPtr region, int x, int y);
+    [DllImport("gdi32.dll")]
+    private static extern bool DeleteObject(IntPtr region);
+    public static bool HasClickableCenterOnly(IntPtr window, int width, int height) {
+        IntPtr region = CreateRectRgn(0, 0, 0, 0);
+        try {
+            return GetWindowRgn(window, region) > 1
+                && !PtInRegion(region, 1, 1) && PtInRegion(region, width / 2, height / 2);
+        } finally { DeleteObject(region); }
+    }
     public static bool Responds(IntPtr window) {
         UIntPtr ignored;
         // An ordinary WM_NULL checks the message loop without changing window state.
@@ -73,3 +91,34 @@ if ($chatHandle -eq $settingsHandle -or ![OwnedWindowResponse]::Responds([IntPtr
     throw 'The app did not keep separate responsive Settings and Chat windows.'
 }
 Write-Host 'The actual Settings Chat control opened a separate visible window. Both app-owned windows responded.'
+
+function Find-Ship {
+    $all = [System.Windows.Automation.AutomationElement]::RootElement.FindAll([System.Windows.Automation.TreeScope]::Children, $processCondition)
+    $all | Where-Object { $_.Current.Name -like 'UEFNMCP ship*' -and !$_.Current.IsOffscreen } | Select-Object -First 1
+}
+$ship = Wait-ForOwnedUI 'an installed signed-out ship' {
+    $candidate = Find-Ship
+    if ($candidate -and (Find-Control $candidate 'Sign in to UEFNMCP' ([System.Windows.Automation.ControlType]::Hyperlink))) { $candidate }
+}
+$shipHandle = [IntPtr]$ship.Current.NativeWindowHandle
+$bounds = $ship.Current.BoundingRectangle
+if (![OwnedWindowResponse]::HasClickableCenterOnly($shipHandle, [int]$bounds.Width, [int]$bounds.Height)) {
+    throw 'The collapsed overlay does not let clicks through its transparent corner.'
+}
+Write-Host 'Installed signed-out Ship loaded its public login link and its transparent corner passes pointer hits.'
+$link = Find-Control $ship 'Sign in to UEFNMCP' ([System.Windows.Automation.ControlType]::Hyperlink)
+$action = $null
+if (!$link.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$action)) { throw 'Ship sign-in link has no Invoke pattern.' }
+([System.Windows.Automation.InvokePattern]$action).Invoke()
+Wait-ForOwnedUI 'the expanded in-app sign-in page' {
+    $current = Find-Ship
+    if ($current -and [IntPtr]$current.Current.NativeWindowHandle -eq $shipHandle -and
+        $current.Current.BoundingRectangle.Height -gt 3 * $bounds.Height) { $current }
+} | Out-Null
+Write-Host 'Invoking the sign-in link expanded the same app-owned ship window. No provider was selected.'
+if (![OwnedWindowResponse]::PostMessage($shipHandle, 16, [UIntPtr]::Zero, [IntPtr]::Zero)) { throw 'Could not request close.' }
+Wait-ForOwnedUI 'closed Ship and saved preference' {
+    if (!(Find-Ship) -and (Test-Path -LiteralPath $SettingsPath) -and
+        (Get-Content -LiteralPath $SettingsPath -Raw | ConvertFrom-Json).ship -eq $false) { $true }
+} | Out-Null
+Write-Host 'Closing the ship removed its window and saved the off preference.'

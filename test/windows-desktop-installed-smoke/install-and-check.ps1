@@ -144,7 +144,9 @@ try {
     New-Item -ItemType Directory -Path $dataDir, $webviewUserData, (Join-Path $profileDir 'AppData') -Force | Out-Null
     Set-Content -LiteralPath (Join-Path $dataDir 'desktop-app.json') -Encoding utf8NoBOM -Value '{"auto_update":false,"channel":"release"}'
     Block-NonLoopback $installerPath
-    foreach ($runtime in $runtimeExecutables) { Block-NonLoopback $runtime }
+    # This disposable variant renders only publicly accessible, signed-out Portal content.
+    # Keep the installer, updater, and bundled client blocked.
+
     # NSIS requires /D last and unquoted. In silent mode the app only auto-launches with /R.
     Invoke-OwnedInstaller $installerPath ("/S /NS /D=" + $installDir) 'Silent installation'
     foreach ($file in @($appPath, $nodePath, $residentScript)) {
@@ -192,7 +194,7 @@ try {
     Write-Host 'The fixture WebView2 runtime uses a firewall-guarded executable.'
     $automation = Join-Path $PSScriptRoot 'check-owned-windows.ps1'
     $windowsPowerShell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-    $arguments = "-NoProfile -NonInteractive -File `"$automation`" -AppPid $($app.Id) -ExpectedApp $sourceAppVersion -ExpectedClient $sourceClientVersion"
+    $arguments = "-NoProfile -NonInteractive -File `"$automation`" -AppPid $($app.Id) -ExpectedApp $sourceAppVersion -ExpectedClient $sourceClientVersion -SettingsPath `"$(Join-Path $dataDir 'desktop-app.json')`""
     $checker = Start-Process -FilePath $windowsPowerShell -ArgumentList $arguments -NoNewWindow -PassThru
     if (!$checker.WaitForExit(60000)) {
         $checker.Kill()
