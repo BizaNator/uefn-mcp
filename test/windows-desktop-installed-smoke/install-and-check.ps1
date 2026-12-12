@@ -31,10 +31,29 @@ $runtimeKeys = @(
 )
 $versions = @($runtimeKeys | ForEach-Object { Read-RegistryValue $_ 'pv' } |
     Where-Object { $_ -match '^\d+\.\d+\.\d+\.\d+$' -and $_ -ne '0.0.0.0' })
-$runtimeParent = Join-Path ([Environment]::GetEnvironmentVariable('ProgramFiles(x86)')) 'Microsoft\EdgeWebView\Application'
-$runtimeExecutables = @($versions | ForEach-Object { Join-Path (Join-Path $runtimeParent $_) 'msedgewebview2.exe' } |
-    Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Sort-Object -Unique)
-if (!$runtimeExecutables.Count) {
+# An existing override could select an executable or profile outside the guarded paths.
+foreach ($hive in @('HKLM:', 'HKCU:')) {
+    foreach ($setting in @('BrowserExecutableFolder', 'ReleaseChannels', 'ChannelSearchKind', 'AdditionalBrowserArguments', 'UserDataFolder')) {
+        $key = "$hive\SOFTWARE\Policies\Microsoft\Edge\WebView2\$setting"
+        if (Test-Path -LiteralPath $key) {
+            $policy = Get-Item -LiteralPath $key
+            try {
+                if ($policy.ValueCount) { throw 'The runner already has a WebView2 launch policy override.' }
+            } finally { $policy.Dispose() }
+        }
+    }
+}
+$runtimeRoots = @([Environment]::GetEnvironmentVariable('ProgramFiles(x86)'), $env:ProgramFiles, $env:LOCALAPPDATA) |
+    Where-Object { $_ } | ForEach-Object { Join-Path $_ 'Microsoft\EdgeWebView\Application' } | Sort-Object -Unique
+$runtimeExecutables = @(foreach ($root in $runtimeRoots) {
+    if (!(Test-Path -LiteralPath $root -PathType Container)) { continue }
+    foreach ($folder in (Get-ChildItem -LiteralPath $root -Directory | Where-Object { $_.Name -match '^\d+\.\d+\.\d+\.\d+$' })) {
+        $image = Join-Path $folder.FullName 'msedgewebview2.exe'
+        if (Test-Path -LiteralPath $image -PathType Leaf) { $image }
+    }
+})
+$registeredRuntime = @($runtimeExecutables | Where-Object { (Split-Path (Split-Path $_ -Parent) -Leaf) -in $versions })
+if (!$registeredRuntime.Count) {
     throw 'An existing Evergreen WebView2 Runtime is required. The smoke does not download it.'
 }
 $repo = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../..')).Path
@@ -111,6 +130,15 @@ function Get-OwnedResident {
 }
 
 
+function Assert-ProtectedWebviewRuntime {
+    $ownedRuntimes = @(Get-CimInstance Win32_Process -Filter "Name = 'msedgewebview2.exe'" | Where-Object {
+        ([string]$_.CommandLine).Contains($webviewUserData, [StringComparison]::OrdinalIgnoreCase)
+    })
+    if (!$ownedRuntimes.Count -or ($ownedRuntimes | Where-Object { $_.ExecutablePath -notin $runtimeExecutables })) {
+        throw 'The fixture WebView2 process is unavailable or outside the guarded runtime images.'
+    }
+}
+
 try {
     New-Item -ItemType Directory -Path $dataDir, $webviewUserData, (Join-Path $profileDir 'AppData') -Force | Out-Null
     Set-Content -LiteralPath (Join-Path $dataDir 'desktop-app.json') -Encoding utf8NoBOM -Value '{"auto_update":false,"channel":"release"}'
@@ -129,7 +157,10 @@ try {
     $env:APPDATA = Join-Path $profileDir 'AppData'
     $env:USERPROFILE = $profileDir
     $env:HOSTED_MCP_URL = ' '
-    Remove-Item Env:HOSTED_MCP_KEY, Env:VERSE_CORTEX_KEY, Env:UEFN_MACHINE_PRESENCE, Env:WEBVIEW2_BROWSER_EXECUTABLE_FOLDER, Env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS -ErrorAction SilentlyContinue
+    Remove-Item Env:HOSTED_MCP_KEY, Env:VERSE_CORTEX_KEY, Env:UEFN_MACHINE_PRESENCE -ErrorAction SilentlyContinue
+    Remove-Item Env:WEBVIEW2_BROWSER_EXECUTABLE_FOLDER, Env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS, Env:WEBVIEW2_CHANNEL_SEARCH_KIND, Env:WEBVIEW2_RELEASE_CHANNEL_PREFERENCE, Env:WEBVIEW2_WAIT_FOR_SCRIPT_DEBUGGER, Env:WEBVIEW2_PIPE_FOR_SCRIPT_DEBUGGER -ErrorAction SilentlyContinue
+    # 1 selects the stable Evergreen WebView2 Runtime.
+    $env:WEBVIEW2_RELEASE_CHANNELS = '1'
     $env:UEFN_HOSTED_EDITOR_RELAY = '0'
     $env:WEBVIEW2_USER_DATA_FOLDER = $webviewUserData
     $app = Start-Process -FilePath $appPath -WorkingDirectory $installDir -PassThru
@@ -157,6 +188,8 @@ try {
     if ($startupAfter -ne $existingStartup) { throw 'The fixture changed the Start at sign-in setting.' }
     Write-Host 'Start at sign-in remains unset.'
 
+    Assert-ProtectedWebviewRuntime
+    Write-Host 'The fixture WebView2 runtime uses a firewall-guarded executable.'
     $automation = Join-Path $PSScriptRoot 'check-owned-windows.ps1'
     $windowsPowerShell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
     $arguments = "-NoProfile -NonInteractive -File `"$automation`" -AppPid $($app.Id) -ExpectedApp $sourceAppVersion -ExpectedClient $sourceClientVersion"
@@ -166,6 +199,7 @@ try {
         throw 'The installed UI did not respond within the smoke timeout.'
     }
     if ($checker.ExitCode -ne 0) { throw 'The installed Settings or Chat smoke check failed.' }
+    Assert-ProtectedWebviewRuntime
     if (!$residentOk -or !(Get-OwnedResident)) { throw 'The installed resident did not hold a live fixture lock.' }
 } finally {
     try {
