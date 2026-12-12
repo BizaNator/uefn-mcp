@@ -148,7 +148,31 @@ test('desktop signing runs only on protected release tags and preserves the Node
   assert.match(signed, /merge-base --is-ancestor/);
   assert.match(signed, /github-release\.mjs attach/);
   const release = await readFile(new URL('../desktop/scripts/github-release.mjs', import.meta.url), 'utf8');
-  assert.match(release, /'--verify-tag', '--latest=false'/);
+  assert.match(release, /git\/ref\/tags/);
+  assert.match(release, /make_latest=false/);
+  assert.match(release, /'--latest=false'/);
+});
+
+test('protected retry validates recovered bytes without rebuilding, resealing, or replacing them', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const workflow = await readFile(new URL('../.github/workflows/desktop.yml', import.meta.url), 'utf8');
+  const steps = workflow.split('  signed-release:')[1].split(/^ {6}- /m);
+  const step = prefix => steps.find(text => text.startsWith(prefix));
+  const gate = "steps.retry.outputs.bundle == '0' && steps.recovery.outputs.restored == '0'";
+  for (const prefix of [
+    'run: node desktop/scripts/stage-client.mjs', 'name: Bundled client smoke', 'run: npm ci',
+    'run: cargo test --locked', 'name: Build and sign the Tauri update artifact',
+    'name: Seal provenance and checksums', 'uses: actions/upload-artifact@v4',
+  ]) {
+    assert.equal(step(prefix)?.match(/^ {8}if: (.+)$/m)?.[1], gate, prefix);
+  }
+  for (const prefix of ['name: Verify the actual installer', 'name: Check immutable release provenance',
+    'name: Attach or verify the immutable GitHub release']) {
+    assert.ok(step(prefix), prefix);
+    assert.doesNotMatch(step(prefix), /^ {8}if:/m, prefix);
+  }
+  assert.equal(step('uses: actions/download-artifact@v4')?.match(/^ {8}if: (.+)$/m)?.[1], "steps.retry.outputs.bundle == '1'");
+  assert.equal(step('name: Recover the exact bundle')?.match(/^ {8}if: (.+)$/m)?.[1], "steps.retry.outputs.bundle == '0'");
 });
 
 test('a build publishes its exact installer first and then only its own channel feed', async () => {

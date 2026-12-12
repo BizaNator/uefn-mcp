@@ -108,21 +108,21 @@ jobs:
           [[ "$restored" == 0 || "$restored" == 1 ]]
           echo "restored=$restored" >> "$GITHUB_OUTPUT"
       - run: node desktop/scripts/stage-client.mjs
-        if: steps.recovery.outputs.restored == '0'
+        if: steps.retry.outputs.bundle == '0' && steps.recovery.outputs.restored == '0'
       - name: Bundled client smoke
-        if: steps.recovery.outputs.restored == '0'
+        if: steps.retry.outputs.bundle == '0' && steps.recovery.outputs.restored == '0'
         shell: bash
         run: |
           cd desktop/src-tauri/resources
           ./node/node.exe --input-type=module -e "await import('./client/src/machine-presence.js'); await import('./client/src/machine-privacy.js'); console.log('client loads')"
       - run: npm ci
-        if: steps.recovery.outputs.restored == '0'
+        if: steps.retry.outputs.bundle == '0' && steps.recovery.outputs.restored == '0'
         working-directory: desktop
       - run: cargo test --locked
-        if: steps.recovery.outputs.restored == '0'
+        if: steps.retry.outputs.bundle == '0' && steps.recovery.outputs.restored == '0'
         working-directory: desktop/src-tauri
       - name: Build and sign the Tauri update artifact
-        if: steps.recovery.outputs.restored == '0'
+        if: steps.retry.outputs.bundle == '0' && steps.recovery.outputs.restored == '0'
         working-directory: desktop
         shell: bash
         env:
@@ -142,7 +142,7 @@ jobs:
           UEFNMCP_DESKTOP_DIST: ../../dist-desktop
         run: cargo test --locked --test release_signature -- --ignored
       - name: Seal provenance and checksums
-        if: steps.recovery.outputs.restored == '0'
+        if: steps.retry.outputs.bundle == '0' && steps.recovery.outputs.restored == '0'
         shell: bash
         env:
           VERSION: ${{ steps.release.outputs.version }}
@@ -157,7 +157,7 @@ jobs:
           UEFNMCP_UPDATER_PUBKEY: ${{ vars.UEFNMCP_UPDATER_PUBKEY }}
         run: node desktop/scripts/release-bundle.mjs verify dist-desktop "$VERSION" "$SOURCE"
       - uses: actions/upload-artifact@v4
-        if: steps.retry.outputs.bundle == '0'
+        if: steps.retry.outputs.bundle == '0' && steps.recovery.outputs.restored == '0'
         with:
           name: desktop-signed-release
           path: dist-desktop/*
