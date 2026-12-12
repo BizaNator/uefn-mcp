@@ -280,7 +280,7 @@ test('only a confirmed responsive save rejection at least 15 minutes earlier arm
 
 test('Desktop startup requests cooperative handoff before it can migrate a legacy registration', () => {
   const startup = readFileSync(new URL('../desktop/scripts/presence-child.mjs', import.meta.url), 'utf8').split('async function run()')[1];
-  assert.match(startup, /await requestDesktopPresenceHandoff\(\)[\s\S]*await startMachinePresence[\s\S]*if \(!stop\) return;[\s\S]*if \(previous\) void migrateDesktopPresenceAutostart\(previous\)/);
+  assert.match(startup, /await requestDesktopPresenceHandoff\(\)[\s\S]*await startMachinePresence[\s\S]*beforeActivate: \(\) => \(previous \? migrateDesktopPresenceAutostart\(previous\) : adoptSignInEntry\(\)\)/);
   assert.doesNotMatch(startup, /taskkill|Stop-Process/);
   assert.ok(clientFiles(['client/desktop-presence-peer.ps1']).includes('client/desktop-presence-peer.ps1'));
 });
@@ -319,19 +319,17 @@ test('the app adopts the stock PowerShell sign-in entry once it holds presence',
   const env = { LOCALAPPDATA: 'C:\\Local', UEFN_DESKTOP_APP_EXE: 'C:\\Local\\UEFNMCP\\uefnmcp-desktop.exe' };
   const calls = [];
   const run = answer => (command, args, options, done) => {
-    calls.push({ command, script: Buffer.from(args.at(-1), 'base64').toString('utf16le'), options });
+    calls.push({ command, args, options });
     done(null, answer);
   };
   assert.equal(await adoptSignInEntry({ env, run: run('adopted\r\n'), platform: 'win32' }), true);
-  const { script, options } = calls[0];
-  assert.ok(script.includes('$policy.GetValue("AutostartOff") -eq 1)) { exit 0 }'));
-  assert.ok(script.includes(`-cne '${process.pid}') { exit 0 }`));
-  assert.ok(script.includes('if ($now -match $stock) { $run.SetValue($name,$after)'));
+  const { command, args, options } = calls[0];
+  assert.match(command, /System32.*WindowsPowerShell.*powershell\.exe$/);
+  assert.match(args[3], /desktop-adopt-startup\.ps1$/);
+  assert.deepEqual(args.slice(4), ['-Application', env.UEFN_DESKTOP_APP_EXE, '-ChildId', String(process.pid)]);
   assert.equal(options.windowsHide, true);
-  const stock = new RegExp(/\$stock='(.*)'; if/.exec(script)[1].replaceAll("''", "'"));
-  assert.ok(stock.test(`powershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -Command "& 'C:\\Program Files\\nodejs\\node.exe' 'C:\\Users\\a\\AppData\\Local\\uefn-mcp\\scripts\\presence.mjs'"`));
-  assert.ok(!stock.test('"C:\\Local\\UEFNMCP\\uefnmcp-desktop.exe" --hidden'));
-  assert.ok(!stock.test('powershell.exe -Command "& something else"'));
+  assert.equal(options.timeout, 20_000);
+  assert.ok(clientFiles(['client/desktop-adopt-startup.ps1']).includes('client/desktop-adopt-startup.ps1'));
   assert.equal(await adoptSignInEntry({ env, run: run(''), platform: 'win32' }), false);
   assert.equal(await adoptSignInEntry({ env, run: run('adopted'), platform: 'linux' }), false);
   assert.equal(await adoptSignInEntry({ env: { LOCALAPPDATA: 'C:\\Local' }, run: run('adopted'), platform: 'win32' }), false);

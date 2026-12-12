@@ -160,7 +160,7 @@ function Update-Tray {
   if ($state -eq 'paused' -and -not $paused) { $state = 'ok' }
   if ($state -notin @('ok','paused','limited','trouble')) { $state = 'signed_out' }
   if ($script:pending -and $p) {
-    if ($s.trayRequest -eq $script:pending.id -and $p.($script:pending.field) -eq $script:pending.value) { $script:pending = $null }
+    if ($s.trayRequest -eq $script:pending.id -and $s.trayOutcome -ne 'failed' -and $p.($script:pending.field) -eq $script:pending.value) { $script:pending = $null }
     elseif ($s.trayRequest -eq $script:pending.id -or (Now-Ms) -ge $script:pending.expires) {
       $script:pending = $null
       $words = 'Local change could not be confirmed'

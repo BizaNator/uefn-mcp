@@ -163,6 +163,43 @@ test('tray owner action is scoped, blocks a pending restriction, and commits on 
   incoming.scope=current.scope;
   assert.equal(p.allowed('stills'),false);
   assert.equal((await p.prepare(scope)).privacy.stills,false);
+  assert.equal(current.trayOutcome,'applied');
+});
+
+test('failed tray startup write reports failure even when the previous read was on',async t=>{
+  const {open}=fixture(t);
+  let current, incoming;
+  const tray={clear(){current=undefined;},publish(value){current=value;},request(){return incoming;}};
+  const p=open({tray,autostart:async desired=>{
+    if (desired!==undefined) throw Error('registry unavailable');
+    return true;
+  }});
+  await p.prepare(scope);
+  await p.accept(response(),scope);
+  incoming={scope:current.scope, request_id:id(4), patch:{autostart:true}};
+  await p.prepare(scope);
+  assert.equal(current.trayRequest,id(4));
+  assert.equal(current.trayOutcome,'failed');
+  assert.equal(current.privacy.autostart,true);
+});
+
+test('Desktop startup status uses the app command and never enables without a target',async()=>{
+  const scripts=[];
+  const run=async(_exe,args)=>{
+    scripts.push(Buffer.from(args.at(-1),'base64').toString('utf16le'));
+    return {stdout:'off'};
+  };
+  const missing=windowsAutostart({env:{UEFN_MACHINE_TRAY:'app'},run});
+  assert.equal(await missing(),false);
+  await assert.rejects(missing(true),/desktop_autostart_target_unavailable/);
+  assert.deepEqual(scripts,[]);
+  const desktop=windowsAutostart({env:{UEFN_DESKTOP_APP_EXE:'C:\\Apps\\UEFNMCP.exe'},run});
+  assert.equal(await desktop(),false);
+  assert.match(scripts[0], /GetValue\(\$runName\) -ceq \$cmd/);
+  assert.match(scripts[0], /StartupApproved/);
+  assert.doesNotMatch(scripts[0], /SetValue/);
+  await assert.rejects(desktop(true),/autostart_unverified/);
+  assert.ok(scripts[1].indexOf('StartupApproved') < scripts[1].indexOf('SetValue'));
 });
 
 test('known corrupt persisted settings fail closed instead of resetting commands and stills to on',async t=>{

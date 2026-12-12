@@ -80,19 +80,32 @@ const defaultEntry = (env = process.env) => {
 /** Read the actual HKCU Run entry. Setting it affects future sign-ins in this profile only. */
 export function windowsAutostart({ env=process.env, run=promisify(execFile), entry=defaultEntry(env) }={}) {
   return async desired => {
+    const desktop = env.UEFN_MACHINE_TRAY === 'app' || Boolean(env.UEFN_DESKTOP_APP_EXE);
+    if (desktop && !env.UEFN_DESKTOP_APP_EXE && desired !== false) {
+      if (desired === true) throw Error('desktop_autostart_target_unavailable');
+      return false;
+    }
     const encoded = Buffer.from(entry, 'utf8').toString('base64');
+    const command = `$cmd = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String('${encoded}'))`;
+    const optedOut = desktop && desired === undefined ?
+      '$policy = $profile.OpenSubKey($policyPath); if ($policy -and $policy.GetValue("AutostartOff") -eq 1) { "off"; exit 0 }' : '';
+    const approval = desktop && desired !== false ? [
+      '$approved = $profile.OpenSubKey("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run")',
+      '$stamp = $null; if ($approved) { $stamp = $approved.GetValue($runName) }',
+      'if ($null -ne $stamp -and ($stamp -isnot [byte[]] -or $stamp.Length -ne 12 -or $stamp[0] -ne 2)) { "off"; exit 0 }',
+    ].join('; ') : '';
     const write = desired === undefined ? '' : desired ? [
       '$run = $profile.CreateSubKey($runPath)',
-      `$cmd = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String('${encoded}'))`,
       '$run.SetValue($runName, $cmd)',
       '$profile.CreateSubKey($policyPath).DeleteValue("AutostartOff", $false)',
     ].join('; ') : [
       '$profile.CreateSubKey($policyPath).SetValue("AutostartOff", 1)',
       '$run = $profile.OpenSubKey($runPath, $true); if ($run) { $run.DeleteValue($runName, $false) }',
     ].join('; ');
-    const match = desired === true ? '$current.GetValue($runName) -ceq $cmd' : '$null -ne $current.GetValue($runName)';
+    const match = desired === true || (desktop && desired === undefined)
+      ? '$current.GetValue($runName) -ceq $cmd' : '$null -ne $current.GetValue($runName)';
     const ask = `$current = $profile.OpenSubKey($runPath); if ($current -and (${match})) { "on" } else { "off" }`;
-    const script = Buffer.from([PS_PREFIX, write, ask].filter(Boolean).join('; '),'utf16le').toString('base64');
+    const script = Buffer.from([PS_PREFIX, optedOut, approval, command, write, ask].filter(Boolean).join('; '),'utf16le').toString('base64');
     const executable = win32.join(env.SystemRoot || 'C:\\Windows','System32','WindowsPowerShell','v1.0','powershell.exe');
     const { stdout } = await run(executable,['-NoProfile','-NonInteractive','-EncodedCommand',script],{windowsHide:true,timeout:10000,maxBuffer:4096});
     const observed = String(stdout).trim();
@@ -125,7 +138,9 @@ export function createMachinePrivacy({ dir, env=process.env, platform=process.pl
   };
   const hasLocalPolicy = () => { try { return statSync(dir).isDirectory(); } catch { return false; } };
   const stop = () => { active=undefined; account=undefined; conflict=false; local=undefined; statePath=undefined; scopeToken=undefined; tray?.clear(); };
-  const publishTray = () => { if (local) tray?.publish({ scope: scopeToken, privacy: policy(), trayRequest: local.trayRequest }); };
+  const publishTray = () => {
+    if (local) tray?.publish({ scope: scopeToken, privacy: policy(), trayRequest: local.trayRequest, trayOutcome: local.trayOutcome });
+  };
   function reconcile() {
     const previous = local.report;
     const value = policy();
@@ -169,13 +184,16 @@ export function createMachinePrivacy({ dir, env=process.env, platform=process.pl
         booleanFields.some(key=>Object.hasOwn(normalized,key) && typeof normalized[key]!=='boolean') ||
         Object.hasOwn(normalized,'paused_until') && normalized.paused_until!==null &&
           (!instant(normalized.paused_until) || normalized.paused_until>now()+MAX_PAUSE_MS)) return;
+    let outcome = 'failed';
     try {
       if (!await apply(normalized,request_id,scope)) return;
       local.last={request_id,requested_at:now()};
+      outcome = 'applied';
     } catch { log('privacy_apply_failed'); }
     if (!matches(scope) || !local) return;
     delete local.intent;
     local.trayRequest=request_id;
+    local.trayOutcome=outcome;
     persist();
     publishTray();
   }
