@@ -55,12 +55,14 @@ public static class UefnLifecycleSession {
   return @{host=[Environment]::MachineName;sessionId=$session}
 }
 
-# Each process read may take up to 15 s: on a loaded PC (EROS, 11 Dec 2026: CPU at 100%, about 1,090
-# processes) every WMI read took about 5 s, so a 3 s limit failed every save-and-close while the
-# editor ran. The operation clock below still bounds the whole census.
-function Get-LifecycleInventory($Clock,[int]$TimeoutSec,[int]$ProbeTimeoutSec=15) {
+function Get-LifecycleProcesses {
   $names=@('UnrealEditorFortnite-Win64-Shipping','UnrealEditor','FortniteClient-Win64-Shipping','FortniteLauncher','CrashReportClientEditor','CrashReportClient','nxcrashsrv')
-  foreach ($process in @(Get-Process -ErrorAction Stop | Where-Object { $names -contains $_.ProcessName })) {
+  Get-Process -ErrorAction Stop | Where-Object { $names -contains $_.ProcessName }
+}
+
+# A busy PC may need several seconds per WMI read. Every read shares the operation clock.
+function Get-LifecycleInventory($Clock,[int]$TimeoutSec,[int]$ProbeTimeoutSec=15) {
+  foreach ($process in @(Get-LifecycleProcesses)) {
     $probeSec=$ProbeTimeoutSec
     if ($Clock) {
       $remaining=$TimeoutSec-$Clock.Elapsed.TotalSeconds
@@ -332,12 +334,32 @@ function Get-LifecycleCompanions([int]$EditorPid,$Clock,[int]$TimeoutSec) {
   return @(@(Get-LifecycleInventory $Clock $TimeoutSec) | Where-Object { (Test-LifecycleCompanion $_) -and [string]$_.commandLine -match ('(?:^|\s)-MONITOR='+$EditorPid+'(?=\s|$)') })
 }
 function Get-LifecycleCensus([bool]$EditorsOnly,$Clock,[int]$TimeoutSec,[int]$ProbeTimeoutSec=15) {
+  Select-LifecycleCensus @(Get-LifecycleInventory $Clock $TimeoutSec $ProbeTimeoutSec) $EditorsOnly
+}
+function Select-LifecycleCensus($Inventory,[bool]$EditorsOnly) {
   # Monitoring crash reporters are companions and never count. Adopted (forced
   # recovery) custody only tracks editor processes, so a leftover game client
   # does not block closing a lost editor either.
-  $all=@(@(Get-LifecycleInventory $Clock $TimeoutSec $ProbeTimeoutSec) | Where-Object { -not (Test-LifecycleCompanion $_) })
+  $all=@($Inventory | Where-Object { -not (Test-LifecycleCompanion $_) })
   if (-not $EditorsOnly) { return $all }
   return @($all | Where-Object { $_.name -eq 'UnrealEditorFortnite-Win64-Shipping' })
+}
+function Assert-LifecycleCloseRoster($Inventory,$Target) {
+  # Detect a new or reused process after the WMI census without allowing WMI to age the dirty proof.
+  $known=@{}
+  foreach ($entry in $Inventory) { $known[[int]$entry.pid]=$entry }
+  $targetAlive=$false
+  foreach ($process in @(Get-LifecycleProcesses)) {
+    $process.Refresh()
+    if ($process.HasExited) { continue }
+    $prior=$known[$process.Id]
+    if (-not $prior -or $process.SessionId -ne $prior.sessionId -or
+        $process.StartTime.ToUniversalTime().Ticks.ToString() -cne $prior.startTimeUtcTicks) {
+      throw 'Process roster changed after close census'
+    }
+    if ($process.Id -eq $Target.pid) { $targetAlive=$true }
+  }
+  if (-not $targetAlive) { throw 'Exact editor exited after close census' }
 }
 function Get-LifecycleCensusSummary($Inventory) {
   return ,@(@($Inventory) | ForEach-Object { [ordered]@{pid=$_.pid;name=$_.name;sessionId=$_.sessionId;commandLine=$_.commandLine} })
@@ -623,7 +645,6 @@ function Invoke-EditorLifecycle {
     if ($clock.Elapsed.TotalSeconds -ge $TimeoutSec) { throw 'Deadline elapsed before effects' }
     $dirtyWatch=$null; $savedInputTick=$null
     if ($target) {
-      $dirtyWatch=[Diagnostics.Stopwatch]::StartNew()
       if ($Force) {
         # Force: a hung, relay-less or dirty editor is still closed (graceful first, then killed).
         $result | Add-Member -NotePropertyName forced -NotePropertyValue $true -Force
@@ -640,14 +661,13 @@ function Invoke-EditorLifecycle {
           }
         }
         if (-not (Test-LifecycleOwnedListener $RelayPort $target.pid)) { throw 'Exact editor does not own the Python relay; dirty state unknown. Pass force=true to close it anyway.' }
-        # One actual read, after file/intent preflight. Its observation must remain at
-        # most two seconds old through the adjacent census and normal close decision.
         if ($SaveBeforeClose) {
           Assert-LifecycleIntentStillCurrent $ApprovalFile $approval
-          if ($clock.Elapsed.TotalSeconds -ge $TimeoutSec) { throw 'Deadline elapsed before save' }
+          $remainingSec=$TimeoutSec-$clock.Elapsed.TotalSeconds
+          if ($remainingSec -le 0) { throw 'Deadline elapsed before save' }
           if ($AllowSavedHungClose) { $savedInputTick=Get-LifecycleInputTick }
           try {
-            $saved=Invoke-LifecycleRelay $RelayPort $target $project ([Math]::Min(10,$TimeoutSec)) $true
+            $saved=Invoke-LifecycleRelay $RelayPort $target $project ([Math]::Min(10,[Math]::Ceiling($remainingSec))) $true
           } catch {
             if (-not $DesktopUpdateRecovery -or $null -eq $updateInputTick -or (Get-LifecycleOwnedWindowState $target) -ne 2) { throw }
             $effectAttempted=$true
@@ -672,12 +692,17 @@ function Invoke-EditorLifecycle {
             throw 'The exact UEFN project was not verified saved'
           }
           Assert-LifecycleClean $saved
-          $dirtyWatch.Restart()
         }
-        Assert-LifecycleClean (Invoke-LifecycleRelay $RelayPort $target $project ([Math]::Min(2,$TimeoutSec)))
       }
-      $closeCensus=@(Get-LifecycleCensus $adopted $clock $TimeoutSec)
-      if ($closeCensus.Count -ne 1 -or -not (Test-LifecycleExactProcess $closeCensus[0] $target)) { throw 'Process changed after dirty observation' }
+      $closeInventory=@(Get-LifecycleInventory $clock $TimeoutSec)
+      $closeCensus=@(Select-LifecycleCensus $closeInventory $adopted)
+      if ($closeCensus.Count -ne 1 -or -not (Test-LifecycleExactProcess $closeCensus[0] $target)) { throw 'Process changed before close verification' }
+      if (-not $Force) {
+        $remainingSec=$TimeoutSec-$clock.Elapsed.TotalSeconds
+        if ($remainingSec -le 0) { throw 'Operation deadline elapsed before dirty observation' }
+        $dirtyWatch=[Diagnostics.Stopwatch]::StartNew()
+        Assert-LifecycleClean (Invoke-LifecycleRelay $RelayPort $target $project ([Math]::Min(2,[Math]::Ceiling($remainingSec))))
+      }
     }
     Assert-LifecycleIntentStillCurrent $ApprovalFile $approval
     if ($clock.Elapsed.TotalSeconds -ge $TimeoutSec -or (-not $Force -and $dirtyWatch -and $dirtyWatch.ElapsedMilliseconds -gt 2000)) { throw 'Close observation or operation deadline is stale; no effects allowed' }
@@ -686,7 +711,9 @@ function Invoke-EditorLifecycle {
     if ($target) {
       Assert-LifecycleIntentStillCurrent $ApprovalFile $approval
       if ($DesktopUpdateRecovery) { Assert-LifecycleDesktopAdmission $target $DesktopUpdateAttempt $DesktopUpdateVersion }
+      if (-not $Force) { Assert-LifecycleCloseRoster $closeInventory $target }
       if (-not $Force -and $dirtyWatch.ElapsedMilliseconds -gt 2000) { throw 'Dirty observation became stale while recording intent; no close allowed' }
+      if ($clock.Elapsed.TotalSeconds -ge $TimeoutSec) { throw 'Operation deadline elapsed before close' }
       $effectAttempted=$true
       $accepted=Send-LifecycleClose $target
       if (-not $accepted -and -not $Force -and (-not $AllowSavedHungClose -or $null -eq $savedInputTick)) { throw 'Normal close was not accepted; owner must inspect the editor. No retry.' }
@@ -696,6 +723,7 @@ function Invoke-EditorLifecycle {
         $remaining=@(Get-LifecycleCensus $adopted $clock $TimeoutSec)
         if ($remaining.Count -eq 0) { break }
         if ($remaining.Count -ne 1 -or -not (Test-LifecycleExactProcess $remaining[0] $target)) { throw 'Process custody changed while awaiting normal exit' }
+        if ($clock.Elapsed.TotalSeconds -ge $TimeoutSec) { throw 'Normal close timed out; an unsaved-change dialog may remain. Do not retry.' }
         if ($Force -and -not $killed -and (-not $accepted -or $closeWatch.Elapsed.TotalSeconds -ge $graceSec)) {
           Stop-Process -Id $target.pid -Force -ErrorAction Stop; $killed=$true
           $result | Add-Member -NotePropertyName forceKilled -NotePropertyValue $true -Force
@@ -710,7 +738,6 @@ function Invoke-EditorLifecycle {
           }
           if ($killed) { $result | Add-Member -NotePropertyName savedFrozenTerminated -NotePropertyValue $true -Force }
         }
-        if ($clock.Elapsed.TotalSeconds -ge $TimeoutSec) { throw 'Normal close timed out; an unsaved-change dialog may remain. Do not retry.' }
         Wait-LifecyclePause
       }
       $result.closed=$true
