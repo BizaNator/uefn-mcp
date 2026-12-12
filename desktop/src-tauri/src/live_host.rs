@@ -52,8 +52,10 @@ fn bar_view(app: &AppHandle) -> Value {
 
 #[tauri::command]
 pub fn get_live(app: AppHandle, window: WebviewWindow) -> Result<Value, String> {
+    eprintln!("fixture: get_live invoked");
     local_window(&window, &["live"])?;
     if window.url().map_err(|_| "app_only")?.path() != "/live.html" {
+        eprintln!("fixture: get_live rejected its local route");
         return Err("app_only".into());
     }
     app.state::<State>().lock().unwrap().live.bar_heartbeat = Some(Instant::now());
@@ -164,7 +166,12 @@ fn policy(app: &AppHandle, revision: u64, require_bar: bool) -> crate::live_sess
     let input = privacy.and_then(|p| p.get("remote_commands")).and_then(Value::as_bool).unwrap_or(false);
     let recent_bar = shared.live.bar_heartbeat.is_some_and(|time| time.elapsed() <= Duration::from_secs(1));
     drop(shared);
-    let end = end.or_else(|| (require_bar && (!recent_bar || !bar_visible(app))).then_some("bar_unavailable"));
+    let end = end.or_else(|| {
+        if !require_bar { return None; }
+        let visible = bar_visible(app);
+        eprintln!("fixture: bar heartbeat={recent_bar} actual_visibility={visible}");
+        (!recent_bar || !visible).then_some("bar_unavailable")
+    });
     Policy { end, input: end.is_none() && input }
 }
 

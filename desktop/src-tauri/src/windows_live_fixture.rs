@@ -137,6 +137,8 @@ pub fn run() {
                     report(&receipts, "paused-result.json", &counts, muted);
                     client::atomic_write(&published, &original).unwrap();
                     let result = live_host::serve_connected(&handle, 0, &mut socket, &mut FixtureScreen(counts.clone()));
+                    eprintln!("fixture: serve_connected ended {result}");
+                    report(&receipts, "native-end.json", &counts, result);
                     peer.join().unwrap();
                     assert_eq!(result, "stopped_at_pc");
                     assert_eq!(counts.effects.load(SeqCst), 1);
