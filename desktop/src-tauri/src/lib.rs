@@ -309,8 +309,9 @@ pub fn show_portal(app: &AppHandle, page: Option<tauri::Url>) {
         url.scheme() == "https" && url.host_str() == Some("uefnmcp.com") && url.port().is_none()
             && (url.path() == "/portal" || url.path().starts_with("/portal/"))
     });
+    let url = page.unwrap_or_else(|| format!("{PORTAL}/messages").parse().expect("fixed address"));
     if let Some(window) = app.get_webview_window("chat") {
-        if let Some(url) = page {
+        if window.url().ok().as_ref() != Some(&url) {
             let _ = window.navigate(url);
         }
         let _ = window.show();
@@ -318,9 +319,8 @@ pub fn show_portal(app: &AppHandle, page: Option<tauri::Url>) {
         let _ = window.set_focus();
         return;
     }
-    let url = page.unwrap_or_else(|| format!("{PORTAL}/messages").parse().expect("fixed address"));
     let _ = WebviewWindowBuilder::new(app, "chat", WebviewUrl::External(url))
-        .title("UEFNMCP")
+        .title("UEFNMCP chat")
         .inner_size(460.0, 720.0)
         .min_inner_size(360.0, 480.0)
         .build();
@@ -618,8 +618,11 @@ pub fn run() {
                     api.prevent_close();
                     let _ = window.hide();
                 } else if window.label() == "ship" {
-                    // The ship is turned off from the tray or the settings window, not closed.
                     api.prevent_close();
+                    let app = window.app_handle().clone();
+                    tauri::async_runtime::spawn(async move {
+                        let _ = set_ship_shown(&app, false);
+                    });
                 }
             }
         })
