@@ -16,19 +16,25 @@ function New-FakeProcess($Id,$Name,[bool]$ExitsOnRefresh,[bool]$Gone) {
   $p | Add-Member -MemberType ScriptMethod -Name Refresh -Value { if ($this.ExitsOnRefresh -or $this.Gone) { $this.HasExited=$true } }
   return $p
 }
-function Invoke-RealInventory($Fakes,$Clock,[int]$TimeoutSec,[int]$ProbeTimeoutSec=3) {
+function Invoke-RealInventory($Fakes,$Clock,[int]$TimeoutSec,[int]$ProbeTimeoutSec=-1,[int]$ReadSeconds=0) {
   $script:Fakes=$Fakes
   function Get-Process { param($Name,$Id,$ErrorAction) return $script:Fakes }
   function Get-CimInstance { param($ClassName,$Filter,$OperationTimeoutSec,$ErrorAction)
     $script:LastProbeTimeout=$OperationTimeoutSec
+    if ($ReadSeconds -gt 0) {
+      $script:ProbeTimes+=@($OperationTimeoutSec)
+      $Clock.Elapsed=$Clock.Elapsed.Add([TimeSpan]::FromSeconds([Math]::Min($ReadSeconds,$OperationTimeoutSec)))
+      if ($ReadSeconds -gt $OperationTimeoutSec) { throw 'Fixture WMI timed out' }
+    }
     $id=[int]($Filter -replace '\D','')
     $f=@($script:Fakes | Where-Object Id -eq $id)[0]
     if ($f.Gone) { return $null }
     return [pscustomobject]@{ExecutablePath="C:\x\$($f.ProcessName).exe";CommandLine="`"C:\x\$($f.ProcessName).exe`"";SessionId=4}
   }
-  try { return @(& $script:RealInventory $Clock $TimeoutSec $ProbeTimeoutSec) } finally { Remove-Item Function:Get-Process,Function:Get-CimInstance }
+  try { if ($ProbeTimeoutSec -lt 0) { return @(& $script:RealInventory $Clock $TimeoutSec) }; return @(& $script:RealInventory $Clock $TimeoutSec $ProbeTimeoutSec) } finally { Remove-Item Function:Get-Process,Function:Get-CimInstance }
 }
 $inv=@(Invoke-RealInventory @((New-FakeProcess 10 'UnrealEditorFortnite-Win64-Shipping' $false $false),(New-FakeProcess 11 'CrashReportClientEditor' $true $false)))
+Check ($script:LastProbeTimeout -eq 15) 'the default process read limit is too short for a loaded PC'
 Check ($inv.Count -eq 1 -and $inv[0].pid -eq 10) "a process exiting mid-census was not treated as absent: $($inv|ConvertTo-Json -Compress)"
 $inv=@(Invoke-RealInventory @((New-FakeProcess 11 'CrashReportClientEditor' $false $true)))
 Check ($inv.Count -eq 0) 'a process gone before its CIM read was not treated as absent'
@@ -36,6 +42,18 @@ $null=Invoke-RealInventory @((New-FakeProcess 10 'UnrealEditorFortnite-Win64-Shi
   Elapsed=[TimeSpan]::FromMilliseconds(8500)
 } 10 15
 Check ($script:LastProbeTimeout -eq 2) 'slow startup census did not respect the remaining operation budget'
+$busy=@((New-FakeProcess 10 'UnrealEditorFortnite-Win64-Shipping' $false $false),
+        (New-FakeProcess 11 'CrashReportClientEditor' $false $false))
+$script:ProbeTimes=@(); $failed=$false
+try { $null=Invoke-RealInventory $busy @{Elapsed=[TimeSpan]::Zero} 11 3 5 } catch { $failed=$true }
+Check ($failed -and ($script:ProbeTimes -join ',') -eq '3') 'the old three-second probe did not reproduce the slow-read refusal'
+$script:ProbeTimes=@()
+$inv=@(Invoke-RealInventory $busy @{Elapsed=[TimeSpan]::Zero} 11 -1 5)
+Check ($inv.Count -eq 2 -and ($script:ProbeTimes -join ',') -eq '11,6') 'slow census did not share one deadline'
+$busy+=@(New-FakeProcess 12 'FortniteLauncher' $false $false)
+$script:ProbeTimes=@(); $failed=$false
+try { $null=Invoke-RealInventory $busy @{Elapsed=[TimeSpan]::Zero} 11 -1 5 } catch { $failed=$true }
+Check ($failed -and ($script:ProbeTimes -join ',') -eq '11,6,1') 'slow census started a second operation budget'
 
 function Test-StartedProcessProof {
   # Use this inert test shell as the OS-observed process. Stub its desktop token
@@ -108,10 +126,20 @@ try {
   function Get-LifecycleContext { $script:ContextCalls++; if ($script:ContextDelayAt -eq $script:ContextCalls) { [Threading.Thread]::Sleep($script:ContextDelay) }; return @{ host='fixture-host'; sessionId=4 } }
   function Get-LifecycleInventory {
     $script:Census++
+    if ($script:CensusFailAt -eq $script:Census) { throw 'Fixture process custody unavailable' }
     if ($script:StartCalls -gt 0 -and $script:CensusUnavailableAfterStart) { throw 'Fixture WMI deadline elapsed' }
     if ($script:CensusDelayAt -eq $script:Census) { [Threading.Thread]::Sleep(2100) }
     if ($script:Race -and $script:Census -gt 1) { return @(@{pid=77;startTimeUtcTicks='999';exe=$editor;sessionId=4;commandLine=('"'+$editor+'" "'+$project+'"');name='UnrealEditorFortnite-Win64-Shipping'}) }
     return $script:Processes
+  }
+  function Get-LifecycleProcesses {
+    foreach ($row in $script:Processes) {
+      $process=New-FakeProcess $row.pid $row.name $false $false
+      $process.StartTime=[DateTime]::new([long]$row.startTimeUtcTicks,[DateTimeKind]::Utc)
+      $process.SessionId=$row.sessionId
+      $process
+    }
+    if ($script:LateProcess) { New-FakeProcess 96 'UnrealEditorFortnite-Win64-Shipping' $false $false }
   }
   function Test-LifecycleStartedProcess($Started,$Project,$Profile) {
     return $script:ProofOfLife -and $Started.pid -eq 88 -and $Profile.sessionId -eq 4
@@ -144,6 +172,8 @@ try {
   }
   function Invoke-LifecycleRelay($Port,$Target,$Project,$TimeoutSec,[bool]$SaveBeforeClose=$false) {
     $script:RelayCalls++
+    if (-not $SaveBeforeClose -and $script:DirtyProbeDelay) { [Threading.Thread]::Sleep($script:DirtyProbeDelay) }
+    if (-not $SaveBeforeClose -and $script:DirtyAfterSave) { $script:Dirty=@('/Game/EditedAfterSave') }
     if ($script:RelayFailure) { throw 'relay request timed out; do not resend' }
     if ($SaveBeforeClose) {
       $script:SaveCalls++
@@ -196,6 +226,7 @@ try {
     $script:Processes=@(@{pid=77;startTimeUtcTicks=$runtimeStart.Ticks.ToString();exe=$editor;sessionId=4;commandLine=('"'+$editor+'" "'+$project+'"');name='UnrealEditorFortnite-Win64-Shipping'})
     $script:Census=0; $script:Race=$false; $script:RelayCalls=0; $script:SaveCalls=0; $script:SaveConfirmed=$false; $script:SaveRejected=$false; $script:WindowState=1; $script:RecoveryCalls=0; $script:AdmissionChecks=0; $script:Revoked=$false; $script:FrozenCalls=0; $script:StopCalls=0; $script:ElapsedFallback=$false; $script:Frozen=$false; $script:UnknownInput=$false; $script:ChangedInput=$false; $script:CloseCalls=0; $script:StartCalls=0
     $script:CensusUnavailableAfterStart=$false; $script:ProofOfLife=$false
+    $script:CensusFailAt=0; $script:LateProcess=$false; $script:DirtyProbeDelay=0; $script:DirtyAfterSave=$false
     $script:Dirty=@(); $script:Queue=0; $script:RelayFailure=$false; $script:Listener=$true
     $script:CloseExit=$true; $script:CloseAccepted=$true; $script:StartFailure=$false; $script:RelayReady=$true; $script:EnableCalls=0; $script:EnableFailure=$false; $script:ReadinessOnlyReceived=$null; $script:NoRelayAfterReadiness=$false; $script:CloseDelay=0; $script:ContextCalls=0; $script:ContextDelayAt=0; $script:ContextDelay=700; $script:CensusDelayAt=0; $script:NewProcessTicks='888'; $script:StartMode='ok'
     $script:Approval=Join-Path $script:Fixture ('approval-'+[guid]::NewGuid()+'.json')
@@ -340,6 +371,23 @@ try {
   function Stop-Process { param([int]$Id,[switch]$Force,$ErrorAction) $script:StopCalls++; $script:Processes=@() }
   # Force has no dirty observation, so a slow census must not trip the 2 s dirty-staleness guard.
   Reset-Case; $script:Processes=@($editorOk,$companion); $script:CensusDelayAt=3; $r=Invoke-EditorLifecycle -ProjectPath $project -EditorExe $editor -Action close -OperationId ([guid]::NewGuid().ToString()) -TimeoutSec 10 -RelayPort 8765 -VersePort 1962 -Force; Check ($r.ok -and $r.closed) "slow census blocked a forced close: $($r|ConvertTo-Json -Compress -Depth 5)"; $count++
+  function Run-CloseTiming([int]$TimeoutSec=10,[switch]$Save) {
+    Invoke-EditorLifecycle -ProjectPath $project -EditorExe $editor -Action close -OperationId ([guid]::NewGuid().ToString()) -TimeoutSec $TimeoutSec -RelayPort 8765 -VersePort 1962 -SaveBeforeClose:$Save -AllowSavedHungClose:$Save -DesktopUpdateRecovery:$Save -DesktopUpdateAttempt 00000000-0000-4000-8000-000000000077 -DesktopUpdateVersion 0.1.1-alpha.1 -ExpectedEditorPid 77 -ExpectedStartFileTime $runtimeStart.ToFileTimeUtc().ToString()
+  }
+  Reset-Case; $script:CensusDelayAt=3; $r=Run-CloseTiming
+  Check ($r.ok -and $r.closed -and $script:RelayCalls -eq 1 -and $script:CloseCalls -eq 1) "slow final census blocked normal close: $($r.error)"; $count++
+  Reset-Case; $script:CensusDelayAt=3; $script:SaveConfirmed=$true; $r=Run-CloseTiming -Save
+  Check ($r.ok -and $r.closed -and $script:SaveCalls -eq 1 -and $script:RelayCalls -eq 2 -and $script:CloseCalls -eq 1) "slow final census blocked Desktop save-then-close: $($r.error)"; $count++
+  Reset-Case; $script:CensusDelayAt=3; $r=Run-CloseTiming -TimeoutSec 2
+  Check (-not $r.ok -and $r.error -match 'deadline' -and $script:RelayCalls -eq 0 -and $script:CloseCalls -eq 0) 'expired census continued to dirty observation or close'; $count++
+  Reset-Case; $script:CensusFailAt=3; $r=Run-CloseTiming
+  Check (-not $r.ok -and $r.error -match 'custody unavailable' -and $script:CloseCalls -eq 0 -and $script:StopCalls -eq 0) 'unavailable WMI permitted close or stop'; $count++
+  Reset-Case; $script:LateProcess=$true; $r=Run-CloseTiming
+  Check (-not $r.ok -and $r.error -match 'roster changed' -and $script:CloseCalls -eq 0) 'new process after final census allowed close'; $count++
+  Reset-Case; $script:SaveConfirmed=$true; $script:DirtyAfterSave=$true; $r=Run-CloseTiming -Save
+  Check (-not $r.ok -and $r.error -match 'dirty' -and $script:SaveCalls -eq 1 -and $script:CloseCalls -eq 0) 'edit after save escaped the fresh dirty proof'; $count++
+  Reset-Case; $script:DirtyProbeDelay=2100; $r=Run-CloseTiming
+  Check (-not $r.ok -and $r.error -match 'stale' -and $script:CloseCalls -eq 0) 'stale dirty proof allowed close'; $count++
   Remove-Item Env:UEFN_LIFECYCLE_JOURNAL_DIR
   Reset-Case; Write-Approval; $r=Invoke-EditorLifecycle -ProjectPath $project -EditorExe $editor -Action relaunch -ApprovalFile $script:Approval -OperationId ([guid]::NewGuid().ToString()) -WhatIfOnly; Check ($r.status -eq 'read_only_no_effects' -and $script:CloseCalls -eq 0 -and $script:RelayCalls -eq 0) 'WhatIf was not inert'; $count++
   Reset-Case; Write-Approval; $script:Listener=$false; $r=Run-Case; Check (-not $r.ok -and $script:CloseCalls -eq 0 -and $script:RelayCalls -eq 0) 'unknown relay ownership allowed close'; $count++
