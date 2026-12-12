@@ -1,8 +1,9 @@
 {
-  "version": "0.1.1-alpha.7",
-  "client_version": "1.0.29",
-  "source": "396baed35a8c79d4e05bebc87390c6aba7be80b4",
-  "installer_sha256": "3cba6b6f073db74ead44f8380c7642a66790ed325443dd75235f46c6b2c0b88d",
-  "signature_sha256": "818399bc1c0127948561b21dd746c05f708844ea0004967fafd2d65582090707",
+  "version": "0.1.1-alpha.8",
+  "client_version": "1.0.30",
+  "source": "a7ae3b040554234ad2eb394e9842254910fd0362",
+  "installer_sha256": "f25853ec65e96bb1ca8233d38791e3d365764d972a0c1a8f81685be0e4f75696",
+  "signature_sha256": "8bdc717b5a3771060fa089120d9b7bd773b69645f13e12fbac3648270579e79c",
+  "feed_sha256": "d90829cea8c9a6c147d6c0ebab4cc5404fca2c6817ff2cb9a22294804797853f",
   "updater_public_key_sha256": "c136f17764fa542e7d769a1426df2859e612124a2ab04214c2f2e6681e7c24ee"
 }

@@ -6,15 +6,15 @@ if (Get-Process -Name 'UnrealEditorFortnite*','UnrealEditor','FortniteClient-Win
 }
 $approved = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'alpha-upgrade-pin.json') -Raw | ConvertFrom-Json
 $base = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'alpha-upgrade-base.json') -Raw | ConvertFrom-Json
-$oldVersion = '0.1.1-alpha.6'
-$oldClient = '1.0.28'
+$oldVersion = '0.1.1-alpha.7'
+$oldClient = '1.0.29'
 $target = [string]$approved.version
 $newClient = [string]$approved.client_version
 $source = [string]$approved.source
 $keyHash = 'c136f17764fa542e7d769a1426df2859e612124a2ab04214c2f2e6681e7c24ee'
-if ($target -cne '0.1.1-alpha.7' -or $source -cnotmatch '^[a-f0-9]{40}$' -or
-    $newClient -cne '1.0.29' -or $approved.installer_sha256 -cnotmatch '^[a-f0-9]{64}$' -or
-    $approved.signature_sha256 -cnotmatch '^[a-f0-9]{64}$' -or $approved.updater_public_key_sha256 -cne $keyHash) {
+if ($target -cne '0.1.1-alpha.8' -or $source -cnotmatch '^[a-f0-9]{40}$' -or
+    $newClient -cne '1.0.30' -or $approved.installer_sha256 -cnotmatch '^[a-f0-9]{64}$' -or
+    $approved.feed_sha256 -cnotmatch '^[a-f0-9]{64}$' -or $approved.signature_sha256 -cnotmatch '^[a-f0-9]{64}$' -or $approved.updater_public_key_sha256 -cne $keyHash) {
     throw 'Official target verification is required before this fixture can run.'
 }
 $feedRoot = 'https://uefnmcp.com/download/desktop'
@@ -23,24 +23,28 @@ $oldRelease = Invoke-RestMethod "https://github.com/BizaNator/uefn-mcp/releases/
 if ($oldRelease.version -cne $oldVersion -or $oldRelease.source -cne $base.source -or
     $oldRelease.updater_public_key_sha256 -cne $keyHash -or $oldRelease.sha256.$oldFile -cne $base.installer_sha256 -or
     $oldRelease.sha256."$oldFile.sig" -cne $base.signature_sha256) {
-    throw 'Official Alpha.6 release receipt differs from the verified base.'
+    throw 'Official Alpha.7 release receipt differs from the verified base.'
 }
 $oldSignature = Join-Path $env:RUNNER_TEMP "$oldFile.sig"
 Invoke-WebRequest "https://github.com/BizaNator/uefn-mcp/releases/download/desktop-v$oldVersion/$oldFile.sig" -TimeoutSec 35 -OutFile $oldSignature
 if ((Get-FileHash -LiteralPath $oldSignature).Hash.ToLowerInvariant() -cne $base.signature_sha256) {
-    throw 'Unverified Alpha.6 detached signature.'
+    throw 'Unverified Alpha.7 detached signature.'
 }
 $installer = Join-Path $env:RUNNER_TEMP $oldFile
 Invoke-WebRequest "$feedRoot/alpha/$oldFile" -MaximumRedirection 0 -TimeoutSec 45 -OutFile $installer
 if ((Get-FileHash -LiteralPath $installer).Hash.ToLowerInvariant() -cne $base.installer_sha256) {
-    throw 'Public Alpha.6 installer differs from the verified base.'
+    throw 'Public Alpha.7 installer differs from the verified base.'
 }
-$feed = Invoke-RestMethod "$feedRoot/alpha/latest.json" -MaximumRedirection 0 -TimeoutSec 20
+$feedResponse = Invoke-WebRequest "$feedRoot/alpha/latest.json" -MaximumRedirection 0 -TimeoutSec 20
+$feedHash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($feedResponse.RawContentStream.ToArray())).ToLowerInvariant()
+if ($feedHash -cne $approved.feed_sha256) { throw 'Canonical Alpha feed bytes changed after approval.' }
+$feed = $feedResponse.Content | ConvertFrom-Json
 $platform = $feed.platforms.'windows-x86_64'
 $release = Invoke-RestMethod "https://github.com/BizaNator/uefn-mcp/releases/download/desktop-v$target/release-receipt.json" -TimeoutSec 20
 $alphaInstaller = "UEFNMCP_${target}_x64-setup.exe"
 $signatureHash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::ASCII.GetBytes([string]$platform.signature))).ToLowerInvariant()
 if ($feed.version -cne $target -or $platform.url -cne "$feedRoot/alpha/$alphaInstaller" -or $release.source -cne $source -or
+    $release.version -cne $target -or
     $release.updater_public_key_sha256 -cne $keyHash -or $release.sha256.$alphaInstaller -cne $approved.installer_sha256 -or
     $release.sha256."$alphaInstaller.sig" -cne $approved.signature_sha256 -or $signatureHash -cne $approved.signature_sha256) {
     throw 'Official Alpha manifest or protected receipt differs from the approved public readback.'
@@ -57,7 +61,7 @@ try {
     if ((Get-FileHash -LiteralPath $verifyPath).Hash.ToLowerInvariant() -cne $approved.installer_sha256) {
         throw 'Public Alpha installer bytes differ from the protected release.'
     }
-    Write-Host "Pinned public $target and exact public signed Alpha.6 base verified."
+    Write-Host "Pinned public $target and exact public signed Alpha.7 base verified."
 } finally {
     if (Test-Path -LiteralPath $verifyPath) { Remove-Item -LiteralPath $verifyPath }
 }
@@ -152,25 +156,25 @@ try {
     New-Item -ItemType Directory -Path $data | Out-Null
     Set-Content -LiteralPath $settings -Encoding utf8NoBOM -Value '{"auto_update":true,"channel":"alpha"}'
     $settingsHash = (Get-FileHash $settings).Hash
-    Write-Timing 'setup_alpha6_start'
+    Write-Timing 'setup_alpha7_start'
     Block-External $installer
     foreach ($exe in $runtimes) { Block-External $exe.FullName }
     $setup = Start-Process -FilePath $installer -ArgumentList ("/S /NS /D=" + $installed) -PassThru
     if (!$setup.WaitForExit(60000)) { $setup.Kill(); throw 'Initial installation timed out.' }
-    if ($setup.ExitCode -ne 0 -or !(Test-Path $residentPath) -or !(Test-PackagedClient $oldClient)) { throw 'Alpha.6 did not install with the expected resident version.' }
+    if ($setup.ExitCode -ne 0 -or !(Test-Path $residentPath) -or !(Test-PackagedClient $oldClient)) { throw 'Alpha.7 did not install with the expected resident version.' }
     $appHash = (Get-FileHash $appPath).Hash
     Block-External $nodePath
     $env:UEFN_HOSTED_EDITOR_RELAY = '0'
     $env:HOSTED_MCP_URL = ' '
     Remove-Item Env:HOSTED_MCP_KEY,Env:VERSE_CORTEX_KEY,Env:UEFN_MACHINE_PRESENCE -ErrorAction SilentlyContinue
     Remove-Item Env:WEBVIEW2_BROWSER_EXECUTABLE_FOLDER,Env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS,Env:WEBVIEW2_CHANNEL_SEARCH_KIND,Env:WEBVIEW2_RELEASE_CHANNELS,Env:WEBVIEW2_RELEASE_CHANNEL_PREFERENCE,Env:WEBVIEW2_USER_DATA_FOLDER,Env:WEBVIEW2_WAIT_FOR_SCRIPT_DEBUGGER,Env:WEBVIEW2_PIPE_FOR_SCRIPT_DEBUGGER -ErrorAction SilentlyContinue
-    Write-Timing 'alpha6_app_launch'
+    Write-Timing 'alpha7_app_launch'
     $before = Start-Process -FilePath $appPath -WorkingDirectory $installed -PassThru
-    $old = Wait-For 'Alpha.6 resident lock' 25 { Get-Resident $before.Id }
-    $null = Wait-For 'Alpha.6 Settings with auto-update on' 25 { Inspect-Ui $before.Id $oldVersion $oldClient }
-    Write-Timing 'alpha6_settings_and_owned_resident'
+    $old = Wait-For 'Alpha.7 resident lock' 25 { Get-Resident $before.Id }
+    $null = Wait-For 'Alpha.7 Settings with auto-update on' 25 { Inspect-Ui $before.Id $oldVersion $oldClient }
+    Write-Timing 'alpha7_settings_and_owned_resident'
     if (Get-Startup) { throw 'Start at sign-in changed during initial install.' }
-    Write-Host 'Alpha.6 PASS: visible Settings, automatic updates enabled, bundled resident live, startup unset and editor closed.'
+    Write-Host 'Alpha.7 PASS: visible Settings, automatic updates enabled, bundled resident live, startup unset and editor closed.'
     function Get-ReplacementApp {
         Get-CimInstance Win32_Process -Filter "Name='uefnmcp-desktop.exe'" |
             Where-Object { $_.ExecutablePath -eq $appPath -and $_.ProcessId -ne $before.Id }
