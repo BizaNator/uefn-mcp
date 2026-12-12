@@ -216,8 +216,8 @@ export async function startMachinePresence(deps = {}) {
   if (deps.beforeAcquire) {
     await deps.beforeAcquire();
     if (!lock.take()) return null;
-    await deps.beforeActivate?.();
   }
+  await deps.beforeActivate?.();
   let tray;
   if (deps.tray !== false && env.UEFN_MACHINE_TRAY !== '0') {
     try { tray = startPrivacyTray({ dir: join(privacyRoot, 'machine-privacy-tray'), env }); } catch { log('privacy_tray_unavailable'); }

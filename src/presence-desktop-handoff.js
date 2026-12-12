@@ -157,13 +157,16 @@ export async function migrateDesktopPresenceAutostart(capability, {
     '$run=[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey("Software\\Microsoft\\Windows\\CurrentVersion\\Run",$true)',
     '$policy=[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey("Software\\UEFN-MCP\\MachinePrivacy")',
     '$name="UEFN-MCP-Presence"',
+    '$approval=[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run")',
+    '$state=$null; if ($approval) { $state=$approval.GetValue($name) }',
+    'if ($null -ne $state -and ($state -isnot [byte[]] -or $state.Length -ne 12 -or $state[0] -ne 2)) { exit 0 }',
     `$before=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${encode(prior)}'))`,
     `$after=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${encode('"' + app + '" --hidden')}'))`,
     `$lock=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${encode(join(dir, 'presence.lock'))}'))`,
     `$receipt=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${encode(join(dir, receiptName))}'))`,
     `$proof=Get-Content -Raw -LiteralPath $receipt | ConvertFrom-Json`,
     `if ($proof.id -cne '${receipt.id}' -or $proof.token -cne '${receipt.token}' -or $proof.oldPid -ne ${receipt.oldPid} -or $proof.childPid -ne ${pid} -or (Get-Content -Raw -LiteralPath $lock).Trim() -cne '${pid}') { exit 0 }`,
-    'if ($run -and (!$policy -or $policy.GetValue("AutostartOff") -ne 1) -and $run.GetValue($name) -ceq $before) { $run.SetValue($name,$after); if ($run.GetValue($name) -ceq $after) { "migrated" } }',
+    'if ($run -and (!$policy -or $policy.GetValue("AutostartOff") -ne 1) -and $run.GetValue($name, $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames) -ceq $before -and $run.GetValueKind($name) -eq [Microsoft.Win32.RegistryValueKind]::String) { $run.SetValue($name,$after); if ($run.GetValue($name) -ceq $after) { "migrated" } }',
   ].join('; ');
   try {
     const { stdout } = await invoke(powerShell(env), ['-NoProfile', '-NonInteractive', '-EncodedCommand',
