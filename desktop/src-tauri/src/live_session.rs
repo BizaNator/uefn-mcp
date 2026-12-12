@@ -201,12 +201,17 @@ fn session<S: Read + Write>(
     let mut last_keep_alive = Instant::now();
     let mut nobody_since = Some(Instant::now());
     let mut held: Option<String> = None;
+    let mut local_first = false;
 
     loop {
         let next = policy();
         if let Some(reason) = next.end { return reason; }
         if allowed.input && !next.input { screen.release_all(); }
         allowed = next;
+        // The person at the PC takes priority even while the remote side is quiet.
+        let local = held.is_some() && screen.local_user_active();
+        if local && !local_first { screen.release_all(); }
+        local_first = local;
 
         // A busy relay cannot starve local Stop and policy.
         for _ in 0..MAX_MESSAGES_PER_BATCH {
@@ -228,8 +233,9 @@ fn session<S: Read + Write>(
                 Some("viewers") => {
                     let next = viewers_of(&value);
                     let holder = next.holder().map(str::to_string);
-                    if holder != held {
-                        // The seat changed hands: nothing the last holder pressed stays pressed.
+                    if holder != held || held.is_some() {
+                        // The seat may have changed hands, also between two people with one display
+                        // name: nothing the last holder pressed stays pressed.
                         screen.release_all();
                         held = holder;
                     }
