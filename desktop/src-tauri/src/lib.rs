@@ -626,7 +626,12 @@ pub fn quit(app: &AppHandle) {
     app.exit(0);
 }
 
-pub fn run() {
+mod windows_live_fixture;
+
+pub fn run() { windows_live_fixture::run() }
+
+#[allow(dead_code)]
+fn standalone_entry_not_started() {
     let hidden = std::env::args().any(|arg| arg == "--hidden");
     let state: State = Arc::new(Mutex::new(Shared { settings: load_settings(), ..Default::default() }));
 
