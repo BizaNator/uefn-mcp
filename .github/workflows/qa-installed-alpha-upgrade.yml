@@ -1,19 +1,19 @@
-name: Disposable installed Alpha.2 to Alpha.3
+name: Disposable automatic update to the corrected Alpha
 on:
   push:
-    branches: [vi-cloud/qa-alpha3-installed-upgrade]
+    branches: [vi-cloud/qa-corrected-alpha-idle]
 permissions:
   actions: read
   contents: read
 jobs:
   upgrade:
     runs-on: windows-latest
-    timeout-minutes: 9
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          fetch-depth: 3
+          ref: ${{ github.sha }}
       - uses: actions/download-artifact@v4
         with:
           name: uefnmcp-desktop-pr-verified-48902781403-1

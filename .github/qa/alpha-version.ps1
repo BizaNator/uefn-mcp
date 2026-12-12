@@ -1,4 +1,4 @@
-param([Parameter(Mandatory)][int]$AppId,[Parameter(Mandatory)][string]$Version)
+param([Parameter(Mandatory)][int]$AppId,[Parameter(Mandatory)][string]$Version,[Parameter(Mandatory)][string]$ClientVersion)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
 function Inspect-Ui([int]$AppId,[string]$Version) {
@@ -19,6 +19,11 @@ function Inspect-Ui([int]$AppId,[string]$Version) {
             $auto = $window.FindFirst($T::Descendants,$P::new($A::NameProperty,'Install updates automatically'))
         }
         if (!$versionEl -or !$auto -or !$versionEl.Current.Name.StartsWith("Version $Version")) { return }
+        $client = $window.FindFirst($T::Descendants,$P::new($A::AutomationIdProperty,'client-words'))
+        if (!$client) {
+            $client = $window.FindFirst($T::Descendants,$P::new($A::NameProperty,"Client $ClientVersion is running"))
+        }
+        if (!$client -or $client.Current.Name -cne "Client $ClientVersion is running") { return }
         $pattern = $null
         if ($auto.TryGetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern,[ref]$pattern)) {
             return $pattern.Current.ToggleState -eq [System.Windows.Automation.ToggleState]::On
