@@ -562,3 +562,35 @@ test('a hosted Lore sync reports the actual backend without changing the legacy 
     ['done', undefined, 'Synced with Lore.'],
   ]);
 });
+
+test('only a verified start is reported as started, with no editor census or launch replay', async () => {
+  const { takeCommands, STARTED_WITHOUT_READINESS } = await import('../src/machine-launch.js');
+  const reports = [];
+  const hosted = { call: async (name, args) => { reports.push(args); return {}; } };
+  const ask = n => ({ studios: [{ org_id: 'org_a', ok: true, command: { command_id: `${n}2222222-2222-4222-8222-222222222222`, command: 'open', project_id: 'City' } }] });
+  const uncertain = { ok: false, status: 'outcome_unknown_do_not_retry', launched: true, pid: 51160, uncertain: true, error: 'Timed out ' };
+  let launches = 0;
+  let probes = 0;
+  const deps = launch => ({
+    hosted, accountUid: 'account-2', find: async () => 'C:\\Users\\me\\City\\City.uefnproject',
+    launch: async () => { launches++; return launch; },
+    uefnRunning: async () => { probes++; return false; },
+  });
+  const started = deps({ ...uncertain, launchStartedVerified: true });
+  await takeCommands(ask(1), started).done;
+  assert.deepEqual([reports.at(-1).outcome, reports.at(-1).note], ['done', STARTED_WITHOUT_READINESS]);
+  const replay = takeCommands(ask(1), started);
+  assert.equal(replay.state, 'replayed');
+  await replay.done;
+  assert.deepEqual([reports.at(-1).outcome, reports.at(-1).note], ['done', STARTED_WITHOUT_READINESS]);
+  assert.equal(launches, 1);
+  assert.equal(probes, 1);
+  // An unverified PID is ambiguous even when an unrelated editor is now running.
+  await takeCommands(ask(2), deps(uncertain)).done;
+  assert.equal(reports.at(-1).outcome, 'failed');
+  await takeCommands(ask(3), deps({ ...uncertain, launched: null, pid: null })).done;
+  assert.equal(reports.at(-1).outcome, 'failed');
+  await takeCommands(ask(4), deps({ ...uncertain, launched: false })).done;
+  assert.equal(reports.at(-1).outcome, 'failed');
+  assert.equal(probes, 4);
+});

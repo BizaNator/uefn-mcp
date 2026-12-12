@@ -146,10 +146,19 @@ export async function runMachineCommand({ command, projectFile, projectId }, dep
   }
   await progress('opening', syncBackend);
   const opened = await deps.launch({ projectPath: projectFile, action: 'launch' });
-  if (!opened?.ok) return { ok: false, steps, note: shortReason(opened?.error, 'The editor did not start.') };
+  if (!opened?.ok) {
+    // The helper verified its own editor process. Project readiness remains a separate outcome.
+    if (opened?.launchStartedVerified === true) {
+      steps.push('started');
+      return { ok: false, startedOnly: true, steps, note: STARTED_WITHOUT_READINESS };
+    }
+    return { ok: false, steps, note: shortReason(opened?.error, 'The editor did not start.') };
+  }
   steps.push('opened');
   return { ok: true, steps, ...(syncBackend === 'lore' ? { syncBackend } : {}) };
 }
+
+export const STARTED_WITHOUT_READINESS = 'UEFN started. Project readiness could not be verified.';
 
 let running;
 /** True while this process runs a machine command (open, close, sync, ...). */
@@ -258,7 +267,8 @@ function takeCommand(asked, deps, receipts, key, scope) {
           outcome: 'working', step, ...(backend === 'lore' ? { note: 'Syncing with Lore.' } : {}),
         }),
       });
-      if (result.ok) terminal = { outcome: 'done', ...(result.syncBackend === 'lore' ? { note: 'Synced with Lore.' } : {}) };
+      if (result.startedOnly) terminal = { outcome: 'done', note: STARTED_WITHOUT_READINESS };
+      else if (result.ok) terminal = { outcome: 'done', ...(result.syncBackend === 'lore' ? { note: 'Synced with Lore.' } : {}) };
       else if (knownNotes.has(result.note)) terminal = { outcome: 'failed', note: result.note };
     } catch { /* Retain the ambiguous outcome without retrying the editor action. */ }
     try { receipts.save(key, fingerprint, terminal, delivery); } catch { /* The started marker still fences a restart. */ }

@@ -55,10 +55,17 @@ public static class UefnLifecycleSession {
   return @{host=[Environment]::MachineName;sessionId=$session}
 }
 
-function Get-LifecycleInventory {
+function Get-LifecycleInventory($Clock,[int]$TimeoutSec,[int]$ProbeTimeoutSec=3) {
   $names=@('UnrealEditorFortnite-Win64-Shipping','UnrealEditor','FortniteClient-Win64-Shipping','FortniteLauncher','CrashReportClientEditor','CrashReportClient','nxcrashsrv')
   foreach ($process in @(Get-Process -ErrorAction Stop | Where-Object { $names -contains $_.ProcessName })) {
-    $cim=Get-CimInstance -ClassName Win32_Process -Filter "ProcessId = $($process.Id)" -OperationTimeoutSec 3 -ErrorAction Stop
+    $probeSec=$ProbeTimeoutSec
+    if ($Clock) {
+      $remaining=$TimeoutSec-$Clock.Elapsed.TotalSeconds
+      if ($remaining -le 0) { throw 'Operation deadline elapsed during process census' }
+      $probeSec=[int][Math]::Min($probeSec,[Math]::Ceiling($remaining))
+    }
+    $cim=Get-CimInstance -ClassName Win32_Process -Filter "ProcessId = $($process.Id)" -OperationTimeoutSec $probeSec -ErrorAction Stop
+    if ($Clock -and $Clock.Elapsed.TotalSeconds -ge $TimeoutSec) { throw 'Operation deadline elapsed during process census' }
     # A process that exited during the census is absent, not a custody conflict
     # (dev machine run 2026-11-17: the crash reporter exits a few seconds after a forced kill).
     $process.Refresh()
@@ -318,14 +325,14 @@ function Test-LifecycleCompanion($Process) {
   # (dev machine run 2026-11-17). It is the editor's companion, never an independent editor.
   return ($Process.name -like 'CrashReportClient*' -and [string]$Process.commandLine -match '(?:^|\s)-MONITOR=\d+(?=\s|$)')
 }
-function Get-LifecycleCompanions([int]$EditorPid) {
-  return @(@(Get-LifecycleInventory) | Where-Object { (Test-LifecycleCompanion $_) -and [string]$_.commandLine -match ('(?:^|\s)-MONITOR='+$EditorPid+'(?=\s|$)') })
+function Get-LifecycleCompanions([int]$EditorPid,$Clock,[int]$TimeoutSec) {
+  return @(@(Get-LifecycleInventory $Clock $TimeoutSec) | Where-Object { (Test-LifecycleCompanion $_) -and [string]$_.commandLine -match ('(?:^|\s)-MONITOR='+$EditorPid+'(?=\s|$)') })
 }
-function Get-LifecycleCensus([bool]$EditorsOnly) {
+function Get-LifecycleCensus([bool]$EditorsOnly,$Clock,[int]$TimeoutSec,[int]$ProbeTimeoutSec=3) {
   # Monitoring crash reporters are companions and never count. Adopted (forced
   # recovery) custody only tracks editor processes, so a leftover game client
   # does not block closing a lost editor either.
-  $all=@(@(Get-LifecycleInventory) | Where-Object { -not (Test-LifecycleCompanion $_) })
+  $all=@(@(Get-LifecycleInventory $Clock $TimeoutSec $ProbeTimeoutSec) | Where-Object { -not (Test-LifecycleCompanion $_) })
   if (-not $EditorsOnly) { return $all }
   return @($all | Where-Object { $_.name -eq 'UnrealEditorFortnite-Win64-Shipping' })
 }
@@ -402,7 +409,7 @@ function Assert-LifecycleDesktopAdmission($Target,[string]$Attempt,[string]$Vers
 }
 
 function Complete-LifecycleEmergencyClose($Target,$Controller,$Context,$Approval,$ApprovalFile,$OperationId,$Clock,$TimeoutSec,$InputTick,[int]$State,[string]$DesktopUpdateAttempt,[string]$DesktopUpdateVersion) {
-  $current=@(Get-LifecycleCensus $false)
+  $current=@(Get-LifecycleCensus $false $Clock $TimeoutSec)
   if ($current.Count -ne 1 -or -not (Test-LifecycleExactProcess $current[0] $Target)) { throw 'Editor changed before automatic recovery' }
   Assert-LifecycleIntentStillCurrent $ApprovalFile $Approval
   if ($Clock.Elapsed.TotalSeconds -ge $TimeoutSec) { throw 'Automatic recovery deadline elapsed' }
@@ -410,7 +417,7 @@ function Complete-LifecycleEmergencyClose($Target,$Controller,$Context,$Approval
   Assert-LifecycleDesktopAdmission $Target $DesktopUpdateAttempt $DesktopUpdateVersion
   if (-not (Stop-LifecycleScopedWindow $Target $Controller $Context $InputTick $State $DesktopUpdateAttempt $DesktopUpdateVersion)) { throw 'The editor window or user activity changed before automatic recovery' }
   while ($Clock.Elapsed.TotalSeconds -lt $TimeoutSec) {
-    $remaining=@(Get-LifecycleCensus $false)
+    $remaining=@(Get-LifecycleCensus $false $Clock $TimeoutSec)
     if ($remaining.Count -eq 0) { return }
     if ($remaining.Count -ne 1 -or -not (Test-LifecycleExactProcess $remaining[0] $Target)) { throw 'Unexpected editor after automatic recovery' }
     Wait-LifecyclePause
@@ -467,6 +474,24 @@ function Start-LifecycleProcess($Project,[string]$EditorExe,$Profile) {
   finally { $process.Dispose() }
 }
 
+# A process we started may outlive a failed readiness probe. Observe its
+# original life and desktop token without invoking WMI or adopting another editor.
+function Test-LifecycleStartedProcess($Started,$Project,$Profile) {
+  $process=$null
+  try {
+    $process=Get-Process -Id $Started.pid -ErrorAction Stop
+    $null=$process.Handle
+    if ($process.HasExited -or $process.Id -ne $Started.pid -or $process.Path -ine $Project.exe -or
+        $process.StartTime.ToUniversalTime().Ticks.ToString() -cne $Started.startTimeUtcTicks -or
+        $process.SessionId -ne $Started.sessionId -or $Started.sessionId -ne $Profile.sessionId) { return $false }
+    $token=Get-LifecycleProcessToken $Started.pid
+    $process.Refresh()
+    return (-not $process.HasExited -and $token.UserSid -ceq $Profile.userSid -and
+      $token.SessionId -eq $Profile.sessionId -and (Test-LifecycleMediumToken $token))
+  } catch { return $false }
+  finally { if ($process) { $process.Dispose() } }
+}
+
 function Resolve-LifecyclePythonEnable([string]$EpicMcpUrl) {
   if (-not $EpicMcpUrl) { $EpicMcpUrl=$env:UEFN_EPIC_MCP_URL }
   if (-not $EpicMcpUrl) { $EpicMcpUrl='http://127.0.0.1:8010/mcp' }
@@ -513,8 +538,9 @@ function Invoke-LifecycleEnablePython($Config,[string]$ApprovalFile,[string]$Ope
 function Invoke-EditorLifecycle {
   param([string]$ProjectPath,[string]$EditorExe,[string]$Action='skip',[string]$ApprovalFile,[string]$OperationId,
     [int]$TimeoutSec=300,[int]$RelayPort=8765,[int]$VersePort=1962,[switch]$WhatIfOnly,[switch]$UseScheduledTask,[string]$EpicMcpUrl,[switch]$Force,[int]$HumanIdleSec=-1,[switch]$PythonReadinessOnly,[switch]$SaveBeforeClose,[switch]$AllowSavedHungClose,[switch]$DesktopUpdateRecovery,[switch]$SecondDesktopSaveFailure,[string]$DesktopUpdateAttempt,[string]$DesktopUpdateVersion,[int]$ExpectedEditorPid,[string]$ExpectedStartFileTime)
-  $result=[pscustomobject][ordered]@{ok=$false;status='refused';action=$Action;operationId=$OperationId;projectFile=$ProjectPath;launched=$false;closed=$false;alreadyOpen=$false;pid=$null;sessionId=$null;relay=$false;verseWorkflow=$false;verseVerification='owned_listener_only';existingElevated=$null;existingIntegrityLevel=$null;launchedElevated=$null;launchedIntegrityLevel=$null;projectStartup=$null;projectOpenVerified=$false;uncertain=$false;retryAllowed=$false;error=$null}
+  $result=[pscustomobject][ordered]@{ok=$false;status='refused';action=$Action;operationId=$OperationId;projectFile=$ProjectPath;launched=$false;closed=$false;alreadyOpen=$false;pid=$null;sessionId=$null;relay=$false;verseWorkflow=$false;verseVerification='owned_listener_only';existingElevated=$null;existingIntegrityLevel=$null;launchedElevated=$null;launchedIntegrityLevel=$null;projectStartup=$null;projectOpenVerified=$false;launchStartedVerified=$false;uncertain=$false;retryAllowed=$false;error=$null}
   $mutex=$null; $effectAttempted=$false; $intentAttempted=$false; $approval=$null
+  $started=$null; $readinessUnavailable=$false
   $clock=[Diagnostics.Stopwatch]::StartNew()
   try {
     $guid=[guid]::Empty
@@ -532,7 +558,7 @@ function Invoke-EditorLifecycle {
     $mutex=Enter-LifecycleMutex
     $controller=Get-LifecycleProcessToken $PID
     if ($controller.SessionId -ne $context.sessionId) { throw 'Lifecycle controller token is outside the active desktop session' }
-    $inventory=@(Get-LifecycleCensus $false)
+    $inventory=@(Get-LifecycleCensus $false $clock $TimeoutSec)
     $target=$null; $adopted=$false
     if ($inventory.Count -gt 0) {
       if ($inventory.Count -eq 1 -and (Test-LifecycleProjectProcess $inventory[0] $project $context)) {
@@ -562,7 +588,7 @@ function Invoke-EditorLifecycle {
       if (-not (Test-LifecycleOwnedListener $RelayPort $target.pid) -or -not (Test-LifecycleOwnedListener $VersePort $target.pid)) { throw 'Existing editor is not verified healthy; launch never closes an existing editor' }
       $state=Invoke-LifecycleRelay $RelayPort $target $project ([Math]::Min(10,$TimeoutSec))
       Assert-LifecycleClean $state
-      $fresh=@(Get-LifecycleCensus $adopted)
+      $fresh=@(Get-LifecycleCensus $adopted $clock $TimeoutSec)
       if ($fresh.Count -ne 1 -or -not (Test-LifecycleExactProcess $fresh[0] $target)) { throw 'Process changed during readiness observation' }
       if ($clock.Elapsed.TotalSeconds -ge $TimeoutSec) { throw 'Operation deadline elapsed during existing editor verification' }
       $result.ok=$true; $result.alreadyOpen=$true; $result.relay=$true; $result.verseWorkflow=$true; $result.projectOpenVerified=$true; $result.status='already_open_verified'
@@ -587,7 +613,7 @@ function Invoke-EditorLifecycle {
     if (($freshProject|ConvertTo-Json -Depth 8 -Compress) -cne ($project|ConvertTo-Json -Depth 8 -Compress)) { throw 'Project prerequisites changed during preflight' }
     $freshContext=Get-LifecycleContext
     if ($freshContext.host -cne $context.host -or $freshContext.sessionId -ne $context.sessionId) { throw 'Interactive custody changed during preflight' }
-    $fresh=@(Get-LifecycleCensus $adopted)
+    $fresh=@(Get-LifecycleCensus $adopted $clock $TimeoutSec)
     if (($target -and ($fresh.Count -ne 1 -or -not (Test-LifecycleExactProcess $fresh[0] $target))) -or (-not $target -and $fresh.Count -ne 0)) { throw 'Final process census does not match approval' }
     $latest=Read-LifecycleApproval $ApprovalFile $project $context $Action $target
     if (($latest|ConvertTo-Json -Depth 8 -Compress) -cne ($approval|ConvertTo-Json -Depth 8 -Compress)) { throw 'Approval changed during preflight' }
@@ -647,7 +673,7 @@ function Invoke-EditorLifecycle {
         }
         Assert-LifecycleClean (Invoke-LifecycleRelay $RelayPort $target $project ([Math]::Min(2,$TimeoutSec)))
       }
-      $closeCensus=@(Get-LifecycleCensus $adopted)
+      $closeCensus=@(Get-LifecycleCensus $adopted $clock $TimeoutSec)
       if ($closeCensus.Count -ne 1 -or -not (Test-LifecycleExactProcess $closeCensus[0] $target)) { throw 'Process changed after dirty observation' }
     }
     Assert-LifecycleIntentStillCurrent $ApprovalFile $approval
@@ -664,7 +690,7 @@ function Invoke-EditorLifecycle {
       $graceSec=if ($Force) { [Math]::Min(60,[Math]::Max(1,[int]($TimeoutSec/3))) } else { $TimeoutSec }
       $closeWatch=[Diagnostics.Stopwatch]::StartNew(); $killed=$false
       while ($true) {
-        $remaining=@(Get-LifecycleCensus $adopted)
+        $remaining=@(Get-LifecycleCensus $adopted $clock $TimeoutSec)
         if ($remaining.Count -eq 0) { break }
         if ($remaining.Count -ne 1 -or -not (Test-LifecycleExactProcess $remaining[0] $target)) { throw 'Process custody changed while awaiting normal exit' }
         if ($Force -and -not $killed -and (-not $accepted -or $closeWatch.Elapsed.TotalSeconds -ge $graceSec)) {
@@ -688,7 +714,7 @@ function Invoke-EditorLifecycle {
       if ($killed -and $Force) {
         # A manually forced editor leaves its crash reporter running (it would report a crash). Stop it too.
         # Best effort: the editor is already gone, so a census race here must not turn a done close into unknown.
-        try { foreach ($companion in @(Get-LifecycleCompanions $target.pid)) { Stop-Process -Id $companion.pid -Force -ErrorAction SilentlyContinue } }
+        try { foreach ($companion in @(Get-LifecycleCompanions $target.pid $clock $TimeoutSec)) { Stop-Process -Id $companion.pid -Force -ErrorAction SilentlyContinue } }
         catch { $result | Add-Member -NotePropertyName companionCleanupError -NotePropertyValue $_.Exception.Message -Force }
       }
       if ($Action -eq 'close') {
@@ -702,20 +728,23 @@ function Invoke-EditorLifecycle {
     $launchProject=Resolve-LifecycleProject $ProjectPath $EditorExe
     if (($launchProject|ConvertTo-Json -Depth 8 -Compress) -cne ($project|ConvertTo-Json -Depth 8 -Compress)) { throw 'Project prerequisites changed before launch' }
     $launchContext=Get-LifecycleContext
-    if ($launchContext.host -cne $context.host -or $launchContext.sessionId -ne $context.sessionId -or @(Get-LifecycleCensus $adopted).Count -ne 0) { throw 'Launch absence or interactive session changed' }
+    if ($launchContext.host -cne $context.host -or $launchContext.sessionId -ne $context.sessionId -or @(Get-LifecycleCensus $adopted $clock $TimeoutSec).Count -ne 0) { throw 'Launch absence or interactive session changed' }
     Assert-LifecycleIntentStillCurrent $ApprovalFile $approval
     if ($clock.Elapsed.TotalSeconds -ge $TimeoutSec) { throw 'Operation deadline elapsed at final launch boundary' }
     $effectAttempted=$true
     $result.projectStartup=Set-LifecycleProjectStartup $project $launchProfile $enableConfig $OperationId
     Assert-LifecycleIntentStillCurrent $ApprovalFile $approval
-    if (@(Get-LifecycleCensus $adopted).Count -ne 0 -or $clock.Elapsed.TotalSeconds -ge $TimeoutSec) { throw 'Process custody or deadline changed while preparing the startup INI; no editor was launched' }
+    if (@(Get-LifecycleCensus $adopted $clock $TimeoutSec).Count -ne 0 -or $clock.Elapsed.TotalSeconds -ge $TimeoutSec) { throw 'Process custody or deadline changed while preparing the startup INI; no editor was launched' }
     $started=Start-LifecycleProcess $project $project.exe $launchProfile
     $newId=$started.pid
     $result.launched=$true; $result.pid=$newId
     if ($newId -le 0 -or $started.sessionId -ne $context.sessionId -or $started.startTimeUtcTicks -notmatch '^[1-9][0-9]*$') { throw 'Started process identity could not be anchored' }
     $launched=$null; $enableAttempted=$false; $launchRecorded=$false
     while ($clock.Elapsed.TotalSeconds -lt $TimeoutSec) {
-      $current=@(Get-LifecycleCensus $adopted)
+      # Give a loaded PC a longer WMI read only while observing our launch.
+      $readinessUnavailable=$true
+      $current=@(Get-LifecycleCensus $adopted $clock $TimeoutSec 15)
+      $readinessUnavailable=$false
       if ($current.Count -ne 1 -or $current[0].pid -ne $newId -or $current[0].startTimeUtcTicks -cne $started.startTimeUtcTicks -or -not (Test-LifecycleProjectProcess $current[0] $project $context)) {
         $result | Add-Member -NotePropertyName census -NotePropertyValue (Get-LifecycleCensusSummary $current) -Force
         $result | Add-Member -NotePropertyName startedPid -NotePropertyValue $newId -Force
@@ -741,7 +770,7 @@ function Invoke-EditorLifecycle {
       if ($relayListening -and (Test-LifecycleOwnedListener $VersePort $newId)) { break }
       if (-not $relayListening -and -not $enableAttempted -and (Test-LifecycleOwnedListener $enableConfig.port $newId)) {
         # Only our exact new process may receive the bounded readiness/enable helper.
-        $enableCensus=@(Get-LifecycleCensus $adopted); $enableContext=Get-LifecycleContext
+        $enableCensus=@(Get-LifecycleCensus $adopted $clock $TimeoutSec 15); $enableContext=Get-LifecycleContext
         if ($enableCensus.Count -ne 1 -or -not (Test-LifecycleExactProcess $enableCensus[0] $launched) -or $enableContext.sessionId -ne $context.sessionId -or $enableContext.host -cne $context.host) { throw 'Process custody changed before Python enable' }
         Assert-LifecycleIntentStillCurrent $ApprovalFile $approval
         $enableAttempted=$true
@@ -751,11 +780,17 @@ function Invoke-EditorLifecycle {
       Wait-LifecyclePause
     }
     $left=[int][Math]::Floor($TimeoutSec-$clock.Elapsed.TotalSeconds)
+    $readinessUnavailable=(-not $launched -or $left -lt 1)
     if (-not $launched -or $left -lt 1 -or -not (Test-LifecycleOwnedListener $RelayPort $newId) -or -not (Test-LifecycleOwnedListener $VersePort $newId)) { throw 'Startup readiness deadline elapsed; process may remain open. No retry.' }
     Assert-LifecycleClean (Invoke-LifecycleRelay $RelayPort $launched $project ([Math]::Min(10,$left)))
-    $last=@(Get-LifecycleCensus $adopted)
+    $readinessUnavailable=$true
+    $last=@(Get-LifecycleCensus $adopted $clock $TimeoutSec 15)
+    $readinessUnavailable=$false
     if ($last.Count -ne 1 -or -not (Test-LifecycleExactProcess $last[0] $launched)) { throw 'Process changed during final readiness observation' }
-    if ($clock.Elapsed.TotalSeconds -ge $TimeoutSec) { throw 'Operation deadline elapsed during final readiness verification' }
+    if ($clock.Elapsed.TotalSeconds -ge $TimeoutSec) {
+      $readinessUnavailable=$true
+      throw 'Operation deadline elapsed during final readiness verification'
+    }
     $result.ok=$true; $result.relay=$true; $result.verseWorkflow=$true; $result.projectOpenVerified=$true; $result.status='launched_python_verified'
   } catch {
     $result.error=$_.Exception.Message
@@ -772,13 +807,22 @@ function Invoke-EditorLifecycle {
         $status=if ($disposition -ceq 'verified') { 'cleanup_failed' } else { 'rollback_failed' }
         $detail=$_.Exception.Message
         $result.projectStartup=[pscustomobject]@{iniPath=$startup.iniPath;changed=$true;backupPath=$startup.backupPath;status=$status;error=$detail}
-        if ($disposition -ceq 'rollback') { $result.error+=' Startup INI rollback could not be confirmed: '+$detail }
+        if ($disposition -ceq 'rollback') {
+          $readinessUnavailable=$false
+          $result.error+=' Startup INI rollback could not be confirmed: '+$detail
+        }
       }
     }
-    try { Exit-LifecycleMutex $mutex } catch { $result.ok=$false; $result.uncertain=$true; $result.status='outcome_unknown_do_not_retry'; $result.error='Lifecycle mutex release failed: '+$_.Exception.Message }
+    if ($readinessUnavailable -and $Action -ceq 'launch' -and $result.launched -and
+        (Test-LifecycleStartedProcess $started $project $launchProfile)) {
+      $result.launchStartedVerified=$true
+      $result.sessionId=$started.sessionId
+      $result.launchedElevated=$false
+    }
+    try { Exit-LifecycleMutex $mutex } catch { $result.ok=$false; $result.launchStartedVerified=$false; $result.uncertain=$true; $result.status='outcome_unknown_do_not_retry'; $result.error='Lifecycle mutex release failed: '+$_.Exception.Message }
     if ($intentAttempted) {
       try { Write-LifecycleOutcomeJournal $approval $result }
-      catch { $result.ok=$false; $result.uncertain=$true; $result.status='outcome_unknown_do_not_retry'; $result.error='Outcome journal could not be durably recorded; do not retry: '+$_.Exception.Message }
+      catch { $result.ok=$false; $result.launchStartedVerified=$false; $result.uncertain=$true; $result.status='outcome_unknown_do_not_retry'; $result.error='Outcome journal could not be durably recorded; do not retry: '+$_.Exception.Message }
     }
   }
   return [pscustomobject]$result
