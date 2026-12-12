@@ -64,6 +64,25 @@ for (const [label,fields] of [
 test('nonzero helper exit is not hidden by a success marker',async t=>{
  const opts=fixture(t);const r=await launchEditor({...opts,spawn:childResult([],1)});assert.equal(r.ok,false);
 });
+test('started evidence survives only on an exact non-ready launch receipt', async t => {
+  const opts = fixture(t);
+  const started = { ok: false, uncertain: true, status: 'outcome_unknown_do_not_retry',
+    launchStartedVerified: true, launchedElevated: false, projectOpenVerified: false, relay: false, verseWorkflow: false };
+  const good = await launchEditor({ ...opts, spawn: childResult([], 1, started) });
+  assert.equal(good.launchStartedVerified, true);
+  assert.equal(good.ok, false);
+  assert.equal(good.retryAllowed, false);
+  for (const fields of [
+    { operationId: 'elsewhere' }, { pid: null }, { sessionId: 0 }, { alreadyOpen: true },
+    { launched: false }, { closed: true }, { launchedElevated: true }, { projectOpenVerified: true },
+    { launchStartedVerified: false },
+  ]) {
+    const bad = await launchEditor({ ...opts, spawn: childResult([], 1, { ...started, ...fields }) });
+    assert.equal(bad.launchStartedVerified, false);
+    assert.equal(bad.ok, false);
+    assert.equal(bad.retryAllowed, false);
+  }
+});
 test('unsupported skipRelay and invalid deadlines refuse before child launch',async t=>{
  for(const extra of [{skipRelay:true},{relayPort:0},{timeoutSec:Infinity},{timeoutSec:-1},{timeoutSec:0},{timeoutSec:36000}]){
  const opts=fixture(t);let calls=0;const r=await launchEditor({...opts,...extra,spawn:()=>{calls++;throw Error('unexpected')}});assert.equal(r.ok,false);assert.equal(calls,0);

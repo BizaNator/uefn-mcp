@@ -147,11 +147,10 @@ export async function runMachineCommand({ command, projectFile, projectId }, dep
   await progress('opening', syncBackend);
   const opened = await deps.launch({ projectPath: projectFile, action: 'launch' });
   if (!opened?.ok) {
-    // The launch helper stops watching at its deadline. On a slow PC or a large project the editor
-    // it started is still loading then: that open happened, so it is not reported as a failure.
-    if (opened?.launched === true && Number.isInteger(opened.pid) && opened.pid > 0 && await deps.uefnRunning()) {
+    // The helper verified its own editor process. Project readiness remains a separate outcome.
+    if (opened?.launchStartedVerified === true) {
       steps.push('started');
-      return { ok: true, steps, note: STARTED_STILL_LOADING, ...(syncBackend === 'lore' ? { syncBackend } : {}) };
+      return { ok: false, startedOnly: true, steps, note: STARTED_WITHOUT_READINESS };
     }
     return { ok: false, steps, note: shortReason(opened?.error, 'The editor did not start.') };
   }
@@ -159,7 +158,7 @@ export async function runMachineCommand({ command, projectFile, projectId }, dep
   return { ok: true, steps, ...(syncBackend === 'lore' ? { syncBackend } : {}) };
 }
 
-export const STARTED_STILL_LOADING = 'UEFN started. The project was still loading when the check ended.';
+export const STARTED_WITHOUT_READINESS = 'UEFN started. Project readiness could not be verified.';
 
 let running;
 /** True while this process runs a machine command (open, close, sync, ...). */
@@ -268,10 +267,8 @@ function takeCommand(asked, deps, receipts, key, scope) {
           outcome: 'working', step, ...(backend === 'lore' ? { note: 'Syncing with Lore.' } : {}),
         }),
       });
-      if (result.ok) {
-        const note = result.note === STARTED_STILL_LOADING ? STARTED_STILL_LOADING : result.syncBackend === 'lore' ? 'Synced with Lore.' : '';
-        terminal = { outcome: 'done', ...(note ? { note } : {}) };
-      }
+      if (result.startedOnly) terminal = { outcome: 'done', note: STARTED_WITHOUT_READINESS };
+      else if (result.ok) terminal = { outcome: 'done', ...(result.syncBackend === 'lore' ? { note: 'Synced with Lore.' } : {}) };
       else if (knownNotes.has(result.note)) terminal = { outcome: 'failed', note: result.note };
     } catch { /* Retain the ambiguous outcome without retrying the editor action. */ }
     try { receipts.save(key, fingerprint, terminal, delivery); } catch { /* The started marker still fences a restart. */ }

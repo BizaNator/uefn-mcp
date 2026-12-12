@@ -16,21 +16,49 @@ function New-FakeProcess($Id,$Name,[bool]$ExitsOnRefresh,[bool]$Gone) {
   $p | Add-Member -MemberType ScriptMethod -Name Refresh -Value { if ($this.ExitsOnRefresh -or $this.Gone) { $this.HasExited=$true } }
   return $p
 }
-function Invoke-RealInventory($Fakes) {
+function Invoke-RealInventory($Fakes,$Clock,[int]$TimeoutSec,[int]$ProbeTimeoutSec=3) {
   $script:Fakes=$Fakes
   function Get-Process { param($Name,$Id,$ErrorAction) return $script:Fakes }
   function Get-CimInstance { param($ClassName,$Filter,$OperationTimeoutSec,$ErrorAction)
+    $script:LastProbeTimeout=$OperationTimeoutSec
     $id=[int]($Filter -replace '\D','')
     $f=@($script:Fakes | Where-Object Id -eq $id)[0]
     if ($f.Gone) { return $null }
     return [pscustomobject]@{ExecutablePath="C:\x\$($f.ProcessName).exe";CommandLine="`"C:\x\$($f.ProcessName).exe`"";SessionId=4}
   }
-  try { return @(& $script:RealInventory) } finally { Remove-Item Function:Get-Process,Function:Get-CimInstance }
+  try { return @(& $script:RealInventory $Clock $TimeoutSec $ProbeTimeoutSec) } finally { Remove-Item Function:Get-Process,Function:Get-CimInstance }
 }
 $inv=@(Invoke-RealInventory @((New-FakeProcess 10 'UnrealEditorFortnite-Win64-Shipping' $false $false),(New-FakeProcess 11 'CrashReportClientEditor' $true $false)))
 Check ($inv.Count -eq 1 -and $inv[0].pid -eq 10) "a process exiting mid-census was not treated as absent: $($inv|ConvertTo-Json -Compress)"
 $inv=@(Invoke-RealInventory @((New-FakeProcess 11 'CrashReportClientEditor' $false $true)))
 Check ($inv.Count -eq 0) 'a process gone before its CIM read was not treated as absent'
+$null=Invoke-RealInventory @((New-FakeProcess 10 'UnrealEditorFortnite-Win64-Shipping' $false $false)) @{
+  Elapsed=[TimeSpan]::FromMilliseconds(8500)
+} 10 15
+Check ($script:LastProbeTimeout -eq 2) 'slow startup census did not respect the remaining operation budget'
+
+function Test-StartedProcessProof {
+  # Use this inert test shell as the OS-observed process. Stub its desktop token
+  # since the disposable CI account need not have the same integrity as a Studio PC.
+  $process=Get-Process -Id $PID -ErrorAction Stop
+  $started=@{pid=$PID;startTimeUtcTicks=$process.StartTime.ToUniversalTime().Ticks.ToString();sessionId=$process.SessionId}
+  $profile=@{userSid='fixture-owner';sessionId=$process.SessionId}
+  $project=@{exe=$process.Path}
+  $process.Dispose()
+  $token=@{UserSid=$profile.userSid;SessionId=$profile.sessionId;Elevated=$false;IntegrityLevel=0x2000}
+  function Get-LifecycleProcessToken([int]$Id) { Check ($Id -eq $PID) 'start proof probed an unrelated PID'; return $token }
+  Check (Test-LifecycleStartedProcess $started $project $profile) 'same live executable, PID lifetime, session and owner did not verify'
+  $later=$started.Clone(); $later.startTimeUtcTicks=([long]$started.startTimeUtcTicks+1).ToString()
+  Check (-not (Test-LifecycleStartedProcess $later $project $profile)) 'same PID with a changed lifetime verified'
+  $foreign=$started.Clone(); $foreign.sessionId=$started.sessionId+1
+  Check (-not (Test-LifecycleStartedProcess $foreign $project $profile)) 'another session verified'
+  Check (-not (Test-LifecycleStartedProcess $started @{exe='unrelated-executable'} $profile)) 'another executable verified'
+  $token.UserSid='other-owner'
+  Check (-not (Test-LifecycleStartedProcess $started $project $profile)) 'another user verified'
+  $token.UserSid=$profile.userSid; $token.Elevated=$true
+  Check (-not (Test-LifecycleStartedProcess $started $project $profile)) 'elevated replacement verified'
+}
+Test-StartedProcessProof
 $failure=''; function Get-CimNull { }
 try {
   $script:Fakes=@((New-FakeProcess 12 'UnrealEditorFortnite-Win64-Shipping' $false $false))
@@ -78,7 +106,16 @@ try {
   $resolved=Complete-LifecycleProjectStartup $startupProbe $startupProfile $echoConfig $startupId $prepared 'rollback'
   Check ($resolved.status -ceq 'restored' -and -not (Test-Path -LiteralPath $prepared.iniPath)) 'startup rollback CLI did not restore original absence'
   function Get-LifecycleContext { $script:ContextCalls++; if ($script:ContextDelayAt -eq $script:ContextCalls) { [Threading.Thread]::Sleep($script:ContextDelay) }; return @{ host='fixture-host'; sessionId=4 } }
-  function Get-LifecycleInventory { $script:Census++; if ($script:CensusDelayAt -eq $script:Census) { [Threading.Thread]::Sleep(2100) }; if ($script:Race -and $script:Census -gt 1) { return @(@{pid=77;startTimeUtcTicks='999';exe=$editor;sessionId=4;commandLine=('"'+$editor+'" "'+$project+'"');name='UnrealEditorFortnite-Win64-Shipping'}) }; return $script:Processes }
+  function Get-LifecycleInventory {
+    $script:Census++
+    if ($script:StartCalls -gt 0 -and $script:CensusUnavailableAfterStart) { throw 'Fixture WMI deadline elapsed' }
+    if ($script:CensusDelayAt -eq $script:Census) { [Threading.Thread]::Sleep(2100) }
+    if ($script:Race -and $script:Census -gt 1) { return @(@{pid=77;startTimeUtcTicks='999';exe=$editor;sessionId=4;commandLine=('"'+$editor+'" "'+$project+'"');name='UnrealEditorFortnite-Win64-Shipping'}) }
+    return $script:Processes
+  }
+  function Test-LifecycleStartedProcess($Started,$Project,$Profile) {
+    return $script:ProofOfLife -and $Started.pid -eq 88 -and $Profile.sessionId -eq 4
+  }
   function Enter-LifecycleMutex { return @{fixture=$true} }
   function Exit-LifecycleMutex($Mutex) { }
   function Resolve-LifecyclePythonEnable { return @{url='http://127.0.0.1:8010/mcp';port=8010;node='fixture-node';helper='fixture-helper'} }
@@ -158,6 +195,7 @@ try {
   function Reset-Case {
     $script:Processes=@(@{pid=77;startTimeUtcTicks=$runtimeStart.Ticks.ToString();exe=$editor;sessionId=4;commandLine=('"'+$editor+'" "'+$project+'"');name='UnrealEditorFortnite-Win64-Shipping'})
     $script:Census=0; $script:Race=$false; $script:RelayCalls=0; $script:SaveCalls=0; $script:SaveConfirmed=$false; $script:SaveRejected=$false; $script:WindowState=1; $script:RecoveryCalls=0; $script:AdmissionChecks=0; $script:Revoked=$false; $script:FrozenCalls=0; $script:StopCalls=0; $script:ElapsedFallback=$false; $script:Frozen=$false; $script:UnknownInput=$false; $script:ChangedInput=$false; $script:CloseCalls=0; $script:StartCalls=0
+    $script:CensusUnavailableAfterStart=$false; $script:ProofOfLife=$false
     $script:Dirty=@(); $script:Queue=0; $script:RelayFailure=$false; $script:Listener=$true
     $script:CloseExit=$true; $script:CloseAccepted=$true; $script:StartFailure=$false; $script:RelayReady=$true; $script:EnableCalls=0; $script:EnableFailure=$false; $script:ReadinessOnlyReceived=$null; $script:NoRelayAfterReadiness=$false; $script:CloseDelay=0; $script:ContextCalls=0; $script:ContextDelayAt=0; $script:ContextDelay=700; $script:CensusDelayAt=0; $script:NewProcessTicks='888'; $script:StartMode='ok'
     $script:Approval=Join-Path $script:Fixture ('approval-'+[guid]::NewGuid()+'.json')
@@ -240,6 +278,18 @@ try {
   $env:UEFN_LIFECYCLE_JOURNAL_DIR=Join-Path $script:Fixture 'journal'
   Reset-Case; $r=Run-NoApproval; Check ($r.ok -and $r.closed -and $r.launched -and $script:CloseCalls -eq 1 -and $script:StartCalls -eq 1) "no-approval relaunch failed: $($r|ConvertTo-Json -Compress)"; Check (@(Get-ChildItem -LiteralPath $env:UEFN_LIFECYCLE_JOURNAL_DIR -Filter '*.result.json').Count -ge 1) 'no-approval outcome journal missing'; $count++
   Reset-Case; $script:Processes=@(); $r=Run-NoApproval 'launch'; Check ($r.ok -and $r.launched -and $script:StartCalls -eq 1) 'no-approval launch failed'; $count++
+  Reset-Case; $script:Processes=@(); $script:CensusUnavailableAfterStart=$true; $script:ProofOfLife=$true
+  $r=Run-NoApproval 'launch'
+  Check (-not $r.ok -and $r.launchStartedVerified -and -not $r.projectOpenVerified -and -not $r.retryAllowed -and $r.sessionId -eq 4 -and $script:StartCalls -eq 1) 'lost startup census did not preserve the exact started-only result'
+  $count++
+  Reset-Case; $script:Processes=@(); $script:CensusUnavailableAfterStart=$true
+  $r=Run-NoApproval 'launch'
+  Check (-not $r.ok -and -not $r.launchStartedVerified -and -not $r.retryAllowed -and $script:StartCalls -eq 1) 'lost original process was treated as started'
+  $count++
+  Reset-Case; $script:Processes=@(); $script:RelayReady=$false; $script:NoRelayAfterReadiness=$true; $script:ProofOfLife=$true
+  $r=Run-NoApproval 'launch'
+  Check (-not $r.ok -and $r.launchStartedVerified -and -not $r.projectOpenVerified -and -not $r.retryAllowed -and $script:StartCalls -eq 1) 'readiness deadline erased the proven launch or caused another attempt'
+  $count++
   Reset-Case; $r=Run-NoApproval; Check ($r.ok -and $r.closed -and $script:IniCalls -eq 1 -and $script:IniDisposition -eq 'verified' -and $r.projectStartup.status -eq 'verified' -and $null -eq $r.projectStartup.backupPath -and $r.launchedIntegrityLevel -eq 0x2000) 'relaunch did not clean the startup backup after verifying editor integrity'; $count++
   Reset-Case; $r=Run-NoApproval 'close'; Check ($r.ok -and $script:IniCalls -eq 0) 'close wrote startup preferences'; $count++
   Reset-Case; $r=Run-NoApproval 'launch'; Check ($r.ok -and $r.alreadyOpen -and $script:IniCalls -eq 0) 'already-open observation wrote startup preferences'; $count++
@@ -274,7 +324,7 @@ try {
   $lostOtherSession=@{pid=69;startTimeUtcTicks='669';exe=$editor;sessionId=5;commandLine=('"'+$editor+'"');name='UnrealEditorFortnite-Win64-Shipping'}
   Reset-Case; $script:Processes=@($lostOtherSession); $r=Run-NoApproval 'close' -Force; Check (-not $r.ok -and $script:CloseCalls -eq 0) 'force closed an editor in another session'; $count++
   Reset-Case; $script:Processes=@($lost); $r=Run-NoApproval 'relaunch' -Force; Check ($r.ok -and $r.closed -and $r.launched -and $r.adopted -and $r.pid -eq 88 -and $script:StartCalls -eq 1) "force relaunch did not recover a lost editor: $($r|ConvertTo-Json -Compress -Depth 5)"; $count++
-  Reset-Case; $script:Processes=@(); $script:StartMode='noproject'; $r=Run-NoApproval 'launch'; Check (-not $r.ok -and $r.uncertain -and $r.error -match 'without the project' -and $r.startedPid -eq 88 -and @($r.census).Count -eq 1) "editor started without the project was not diagnosed: $($r|ConvertTo-Json -Compress -Depth 5)"; $count++
+  Reset-Case; $script:Processes=@(); $script:StartMode='noproject'; $script:ProofOfLife=$true; $r=Run-NoApproval 'launch'; Check (-not $r.ok -and -not $r.launchStartedVerified -and $r.uncertain -and $r.error -match 'without the project' -and $r.startedPid -eq 88 -and @($r.census).Count -eq 1) "editor started without the project was not diagnosed: $($r|ConvertTo-Json -Compress -Depth 5)"; $count++
   Reset-Case; $script:Processes=@(); $script:StartMode='handoff'; $r=Run-NoApproval 'launch'; Check (-not $r.ok -and $r.uncertain -and $r.error -match 'handoff' -and $r.census[0].pid -eq 91) "launcher handoff was not diagnosed: $($r|ConvertTo-Json -Compress -Depth 5)"; $count++
   # Dev machine run 2026-11-17: every UEFN launch starts CrashReportClientEditor -MONITOR=<editor pid>; it is a companion.
   $editorOk=@{pid=77;startTimeUtcTicks='777';exe=$editor;sessionId=4;commandLine=('"'+$editor+'" "'+$project+'"');name='UnrealEditorFortnite-Win64-Shipping'}

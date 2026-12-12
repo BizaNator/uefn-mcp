@@ -117,7 +117,7 @@ export function parseRelaunchResult({ stdout = '', stderr = '', exitCode = 0 } =
   const lines = String(stdout).split(/\r?\n/).filter(l => l.startsWith('UEFN_LIFECYCLE_RESULT='));
   const unknown = error => ({ ok:false, uncertain:true, launched:null, closed:null,
     alreadyOpen:false, pid:null, sessionId:null, relay:false, verseWorkflow:false,
-    retryAllowed:false, error, exitCode, log });
+    launchStartedVerified:false, retryAllowed:false, error, exitCode, log });
   if (lines.length !== 1) return unknown('Missing or duplicate lifecycle result; reconcile the retained operation before another attempt.');
   let doc;
   try { doc = JSON.parse(lines[0].slice('UEFN_LIFECYCLE_RESULT='.length)); }
@@ -141,7 +141,12 @@ export function parseRelaunchResult({ stdout = '', stderr = '', exitCode = 0 } =
       && doc.projectOpenVerified !== false && doc.launchedElevated !== true
       && Number.isInteger(doc.pid) && doc.pid > 0 && Number.isInteger(doc.sessionId) && doc.sessionId > 0;
   const ok = exitCode === 0 && doc.ok === true && doc.uncertain === false && ready;
-  return { ...doc, ok, retryAllowed:false, exitCode, log,
+  const launchStartedVerified = expected.action === 'launch' && exitCode === 1 && consistent &&
+    doc.status === 'outcome_unknown_do_not_retry' && doc.ok === false && doc.uncertain &&
+    doc.launchStartedVerified === true && doc.launched && !doc.alreadyOpen && doc.launchedElevated === false &&
+    doc.projectOpenVerified === false && doc.relay === false && doc.verseWorkflow === false &&
+    Number.isSafeInteger(doc.pid) && doc.pid > 0 && Number.isSafeInteger(doc.sessionId) && doc.sessionId > 0;
+  return { ...doc, ok, launchStartedVerified, retryAllowed:false, exitCode, log,
     error: ok ? null : (doc.error || 'Lifecycle did not establish verified readiness.') };
 }
 
