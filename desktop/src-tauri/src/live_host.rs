@@ -31,6 +31,7 @@ pub struct LiveState {
     #[serde(skip)]
     pub stop: bool,
     #[serde(skip)]
+    #[allow(dead_code)]
     bar_heartbeat: Option<Instant>,
     #[serde(skip)]
     pub revision: u64,
@@ -138,7 +139,7 @@ pub(crate) fn revokes_live(pending: &client::Pending) -> bool {
 
 /// What the owner allows at this moment.
 #[cfg(windows)]
-fn policy(app: &AppHandle, revision: u64, require_bar: bool) -> crate::live_session::Policy {
+fn policy(app: &AppHandle, revision: u64) -> crate::live_session::Policy {
     use crate::live_session::Policy;
     let state = app.state::<State>();
     let mut shared = state.lock().unwrap();
@@ -162,31 +163,7 @@ fn policy(app: &AppHandle, revision: u64, require_bar: bool) -> crate::live_sess
         None
     };
     let input = privacy.and_then(|p| p.get("remote_commands")).and_then(Value::as_bool).unwrap_or(false);
-    let recent_bar = shared.live.bar_heartbeat.is_some_and(|time| time.elapsed() <= Duration::from_secs(1));
-    drop(shared);
-    let end = end.or_else(|| (require_bar && (!recent_bar || !bar_visible(app))).then_some("bar_unavailable"));
     Policy { end, input: end.is_none() && input }
-}
-
-#[cfg(windows)]
-fn bar_visible(app: &AppHandle) -> bool {
-    use windows_sys::Win32::Foundation::{POINT, RECT};
-    use windows_sys::Win32::UI::WindowsAndMessaging::{GetWindowRect, IsChild, WindowFromPoint};
-
-    let Some(window) = app.get_webview_window("live") else { return false };
-    if !window.is_visible().unwrap_or(false) || window.is_minimized().unwrap_or(true) { return false; }
-    let Ok(hwnd) = window.hwnd() else { return false };
-    let hwnd = hwnd.0 as _;
-    let mut rect = RECT { left: 0, top: 0, right: 0, bottom: 0 };
-    if unsafe { GetWindowRect(hwnd, &mut rect) } == 0 || rect.right <= rect.left || rect.bottom <= rect.top {
-        return false;
-    }
-    // The bundled bar puts Stop at the right. Do not keep a session if another window covers it.
-    let hit = unsafe { WindowFromPoint(POINT {
-        x: rect.right - ((rect.right - rect.left) / 12).max(1),
-        y: rect.top + (rect.bottom - rect.top) / 2,
-    }) };
-    hit == hwnd || unsafe { IsChild(hwnd, hit) != 0 }
 }
 
 #[cfg(windows)]
@@ -274,7 +251,7 @@ fn serve(app: &AppHandle, offer: crate::live_session::Offer) -> &'static str {
         shared.live.bar_heartbeat = None;
         shared.live.revision
     };
-    if let Some(reason) = policy(app, revision, false).end {
+    if let Some(reason) = policy(app, revision).end {
         return reason;
     }
     let mut socket = match connect(&address, &offer.ticket) {
@@ -302,22 +279,17 @@ pub(crate) fn serve_connected<S: std::io::Read + std::io::Write>(
     socket: &mut tungstenite::WebSocket<S>,
     screen: &mut dyn crate::live_session::Screen,
 ) -> &'static str {
-    if let Some(reason) = policy(app, revision, false).end { return reason; }
+    if let Some(reason) = policy(app, revision).end { return reason; }
     {
         let state = app.state::<State>();
         let mut shared = state.lock().unwrap();
         shared.live.words = crate::live_session::Watching::default().words();
     }
-    if !show_bar(app) { return "bar_unavailable"; }
-    let start = Instant::now();
-    while policy(app, revision, true).end == Some("bar_unavailable") {
-        if start.elapsed() > Duration::from_secs(3) { return "bar_unavailable"; }
-        std::thread::sleep(Duration::from_millis(25));
-    }
-    if let Some(reason) = policy(app, revision, true).end { return reason; }
+    // The bar is a courtesy for whoever sits at the PC. A session never depends on it (owner, 11 Dec 2026).
+    let _ = show_bar(app);
     app.state::<State>().lock().unwrap().live.active = true;
     refresh(app);
-    crate::live_session::run(socket, screen, &mut || policy(app, revision, true), &mut |people| set_words(app, people.words()))
+    crate::live_session::run(socket, screen, &mut || policy(app, revision), &mut |people| set_words(app, people.words()))
 }
 
 /// Waits for offers for as long as the app runs. One session at a time.
