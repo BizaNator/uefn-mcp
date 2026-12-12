@@ -96,6 +96,9 @@ Windows first-run: `irm https://uefnmcp.com/install.ps1 | iex` then one stdio
   window, Portal chat window, the floating ship (the Portal dock on the desktop, `/portal/ship`) and signed updates. It starts presence with `UEFN_MACHINE_TRAY=app`
   (the app draws the tray from the same state and request files, no PowerShell icon) and
   `UEFN_DESKTOP_APP_EXE` (the sign-in entry starts the app with `--hidden`). Read `desktop/README.md`.
+  Live view: a signed-in person in the PC's Studio can watch the desktop and take the mouse and keyboard
+  from Machines; the app streams out to the hosted relay only, shows a bar with who is watching and Stop,
+  stores nothing, and agents never get this path. "Allow live view" in the app turns it off.
 - Client checkout auto-updates on stdio boot when safe (clean `main`,
   behind). Windows background presence also checks while idle, with no
   UEFN process, live relay, pending command receipt or capture. The check

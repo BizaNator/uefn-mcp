@@ -14,9 +14,13 @@
 //! The app itself never calls the hosted service and holds no credential: sign-in stays with the client.
 
 mod client;
-#[cfg(test)] // Live-view prototypes stay out of distributed builds pending a separate authorization review.
-#[allow(dead_code)]
+#[cfg_attr(not(windows), allow(dead_code))]
 mod live;
+#[cfg_attr(not(windows), allow(dead_code))]
+mod live_session;
+mod live_host;
+#[cfg(windows)]
+mod live_win;
 mod ship;
 mod tray;
 
@@ -48,6 +52,8 @@ pub struct AppSettings {
     pub channel: String,
     /// The floating ship in the corner of the desktop.
     pub ship: bool,
+    /// People in this PC's Studios may watch its screen, and control it, from the Portal.
+    pub live_view: bool,
 }
 
 /// The feed of a channel. Release keeps the plain address; the others have their own folder.
@@ -79,7 +85,7 @@ impl Default for AppSettings {
             Some(suffix) if suffix.starts_with("beta.") => "beta",
             _ => "release",
         };
-        Self { auto_update: true, channel: channel.into(), ship: true }
+        Self { auto_update: true, channel: channel.into(), ship: true, live_view: true }
     }
 }
 
@@ -98,6 +104,7 @@ pub struct Shared {
     /// Delays already taken for the update that is waiting.
     pub delays_used: u8,
     pub delay_asked: bool,
+    pub live: live_host::LiveState,
 }
 
 /// The notice before UEFN is saved and closed for an update.
@@ -158,6 +165,7 @@ pub fn snapshot(app: &AppHandle) -> Value {
         "update": shared.update,
         "client_notice": shared.client_notice,
         "countdown": shared.countdown,
+        "live": shared.live,
     })
 }
 
@@ -184,7 +192,26 @@ fn set_privacy(app: AppHandle, window: WebviewWindow, field: String, value: Valu
         let mut shared = state.lock().unwrap();
         let published = shared.client.read_state();
         let pending = shared.client.request_privacy(&published, &field, value)?;
+        if live_host::revokes_live(&pending) {
+            shared.live.revision = shared.live.revision.wrapping_add(1);
+        }
         shared.pending = Some(pending);
+    }
+    refresh(&app);
+    Ok(snapshot(&app))
+}
+
+/// "Allow live view": off ends a session that is open and refuses new ones.
+#[tauri::command]
+fn set_live_view(app: AppHandle, window: WebviewWindow, on: bool) -> Result<Value, String> {
+    settings_window(&window)?;
+    {
+        let state = app.state::<State>();
+        let mut shared = state.lock().unwrap();
+        let settings = AppSettings { live_view: on, ..shared.settings.clone() };
+        save_settings(&settings)?;
+        shared.settings = settings;
+        if !on { shared.live.revision = shared.live.revision.wrapping_add(1); }
     }
     refresh(&app);
     Ok(snapshot(&app))
@@ -609,7 +636,8 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(state)
         .invoke_handler(tauri::generate_handler![
-            get_state, set_privacy, set_auto_update, restart_client, open_portal, open_chat, check_update, delay_update, set_channel, set_ship
+            get_state, set_privacy, set_auto_update, restart_client, open_portal, open_chat, check_update, delay_update, set_channel, set_ship, set_live_view,
+            live_host::get_live, live_host::stop_live_view, live_host::resume_live_view
         ])
         .on_window_event(|window, event| {
             // Closing a window leaves the app in the tray; Quit is in the tray menu.
@@ -617,6 +645,10 @@ pub fn run() {
                 if window.label() == "settings" {
                     api.prevent_close();
                     let _ = window.hide();
+                } else if window.label() == "live" {
+                    // Closing the bar is a Stop: a session never runs without it on screen.
+                    api.prevent_close();
+                    live_host::stop(window.app_handle());
                 } else if window.label() == "ship" {
                     api.prevent_close();
                     let app = window.app_handle().clone();
@@ -636,6 +668,7 @@ pub fn run() {
                 shared.client.start();
             }
             reopen_soon(&handle);
+            live_host::watch(handle.clone());
             if handle.state::<State>().lock().unwrap().settings.ship {
                 ship::show(&handle);
             }
