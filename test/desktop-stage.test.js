@@ -153,26 +153,48 @@ test('desktop signing runs only on protected release tags and preserves the Node
   assert.match(release, /'--latest=false'/);
 });
 
-test('protected retry validates recovered bytes without rebuilding, resealing, or replacing them', async () => {
+test('protected release rebuilds only fresh bytes and archives verified GitHub recovery', async () => {
   const { readFile } = await import('node:fs/promises');
   const workflow = await readFile(new URL('../.github/workflows/desktop.yml', import.meta.url), 'utf8');
   const steps = workflow.split('  signed-release:')[1].split(/^ {6}- /m);
-  const step = prefix => steps.find(text => text.startsWith(prefix));
-  const gate = "steps.retry.outputs.bundle == '0' && steps.recovery.outputs.restored == '0'";
-  for (const prefix of [
+  const step = prefix => {
+    const found = steps.find(text => text.startsWith(prefix));
+    assert.ok(found, prefix);
+    return found;
+  };
+  const condition = prefix => step(prefix).match(/^ {8}if: (.+)$/m)?.[1];
+  const rebuilds = [
     'run: node desktop/scripts/stage-client.mjs', 'name: Bundled client smoke', 'run: npm ci',
     'run: cargo test --locked', 'name: Build and sign the Tauri update artifact',
-    'name: Seal provenance and checksums', 'uses: actions/upload-artifact@v4',
-  ]) {
-    assert.equal(step(prefix)?.match(/^ {8}if: (.+)$/m)?.[1], gate, prefix);
-  }
+    'name: Seal provenance and checksums',
+  ];
+  const gate = "steps.retry.outputs.bundle == '0' && steps.recovery.outputs.restored == '0'";
+  for (const prefix of rebuilds) assert.equal(condition(prefix), gate, prefix);
   for (const prefix of ['name: Verify the actual installer', 'name: Check immutable release provenance',
     'name: Attach or verify the immutable GitHub release']) {
-    assert.ok(step(prefix), prefix);
-    assert.doesNotMatch(step(prefix), /^ {8}if:/m, prefix);
+    assert.equal(condition(prefix), undefined, prefix);
   }
-  assert.equal(step('uses: actions/download-artifact@v4')?.match(/^ {8}if: (.+)$/m)?.[1], "steps.retry.outputs.bundle == '1'");
-  assert.equal(step('name: Recover the exact bundle')?.match(/^ {8}if: (.+)$/m)?.[1], "steps.retry.outputs.bundle == '0'");
+
+  const download = condition('uses: actions/download-artifact@v4');
+  const recover = condition('name: Recover the exact bundle');
+  const upload = condition('uses: actions/upload-artifact@v4');
+  assert.equal(download, "steps.retry.outputs.bundle == '1'");
+  assert.equal(recover, "steps.retry.outputs.bundle == '0'");
+  assert.equal(upload, "steps.retry.outputs.bundle == '0'");
+
+  for (const [scenario, bundle, restored, expected] of [
+    ['fresh build', '0', '0', [false, true, true, true]],
+    ['same-run artifact', '1', undefined, [true, false, false, false]],
+    ['GitHub release recovery', '0', '1', [false, true, false, true]],
+  ]) {
+    const values = { 'steps.retry.outputs.bundle': bundle, 'steps.recovery.outputs.restored': restored };
+    const runs = expression => expression.split(' && ').every(clause => {
+      const [, key, value] = /^([\w.]+) == '([01])'$/.exec(clause);
+      // Exercise the observed coercion when a skipped step has no output.
+      return Number(values[key] ?? '') === Number(value);
+    });
+    assert.deepEqual([download, recover, condition(rebuilds[0]), upload].map(runs), expected, scenario);
+  }
 });
 
 test('a build publishes its exact installer first and then only its own channel feed', async () => {
