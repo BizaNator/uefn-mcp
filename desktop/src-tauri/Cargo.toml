@@ -1,6 +1,6 @@
 [package]
 name = "uefnmcp-desktop"
-version = "0.1.1-alpha.10"
+version = "0.1.1-alpha.11"
 description = "UEFNMCP for Windows: tray, settings, chat and signed updates around the UEFNMCP client"
 authors = ["Biloxi Studios Inc."]
 edition = "2021"
