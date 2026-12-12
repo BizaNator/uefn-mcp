@@ -60,6 +60,61 @@ pub struct Paths {
     pub script: PathBuf,
 }
 
+/// Node's main-module resolver rejects the verbatim drive prefix. Strip it only
+/// from a fully rooted drive path that has the same meaning without the prefix.
+#[cfg(any(windows, test))]
+fn ordinary_drive_start(units: &[u16]) -> Option<usize> {
+    const PREFIX: [u16; 4] = [92, 92, 63, 92];
+    let drive = *units.get(4)?;
+    if !units.starts_with(&PREFIX) || drive > 127 || !(drive as u8).is_ascii_alphabetic()
+        || units.get(5..7) != Some(&[58, 92])
+    {
+        return None;
+    }
+    if units[7..].split(|unit| *unit == 92).any(|part|
+        part.contains(&47) || part.contains(&58) || part.last().is_some_and(|unit| matches!(*unit, 32 | 46))
+    ) {
+        return None;
+    }
+    Some(PREFIX.len())
+}
+
+fn node_path(path: &Path) -> PathBuf {
+    #[cfg(windows)]
+    {
+        use std::ffi::OsString;
+        use std::os::windows::ffi::{OsStrExt, OsStringExt};
+        let units: Vec<u16> = path.as_os_str().encode_wide().collect();
+        if let Some(start) = ordinary_drive_start(&units) {
+            return PathBuf::from(OsString::from_wide(&units[start..]));
+        }
+    }
+    path.to_path_buf()
+}
+
+fn client_working_dir(path: &Path) -> PathBuf {
+    let ordinary = node_path(path);
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        if ordinary.as_os_str().encode_wide().count() >= 260 {
+            return path.to_path_buf();
+        }
+    }
+    ordinary
+}
+
+fn write_client_diagnostic(message: &'static [u8]) {
+    // Store one fixed diagnostic, never child output, command lines, or paths.
+    if std::env::var_os("LOCALAPPDATA").is_none() {
+        return;
+    }
+    let dir = data_dir();
+    if std::fs::create_dir_all(&dir).is_ok() {
+        let _ = atomic_write(&dir.join("desktop-client.log"), message);
+    }
+}
+
 pub fn locate(app: &AppHandle) -> Paths {
     #[cfg(debug_assertions)]
     if let Some(dir) = std::env::var_os("UEFNMCP_CLIENT_DIR") {
@@ -117,14 +172,15 @@ impl Supervisor {
         }
         let script = &self.paths.script;
         if !script.is_file() {
+            write_client_diagnostic(b"Client entry point missing.\n");
             self.ended = Some(Instant::now());
             self.failures += 1;
             return;
         }
         let mut command = Command::new(&self.paths.node);
         command
-            .arg(script)
-            .current_dir(&self.paths.client)
+            .arg(node_path(script))
+            .current_dir(client_working_dir(&self.paths.client))
             .env("UEFN_MACHINE_TRAY", "app")
             // The bundled client is replaced by the app's own updater, never by a git pull.
             .env("UEFN_MCP_AUTO_UPDATE", "0")
@@ -135,7 +191,7 @@ impl Supervisor {
             .stderr(Stdio::null());
         if let Ok(exe) = std::env::current_exe() {
             // "Start at sign-in" then starts the app (hidden), which starts the client.
-            command.env("UEFN_DESKTOP_APP_EXE", exe);
+            command.env("UEFN_DESKTOP_APP_EXE", node_path(&exe));
         }
         #[cfg(windows)]
         {
@@ -144,6 +200,7 @@ impl Supervisor {
         }
         match command.spawn() {
             Ok(mut child) => {
+                write_client_diagnostic(b"Bundled client process started.\n");
                 let (send, receive) = mpsc::sync_channel(4);
                 if let Some(output) = child.stdout.take() {
                     std::thread::spawn(move || {
@@ -156,6 +213,7 @@ impl Supervisor {
                 self.child = Some(child);
             }
             Err(_) => {
+                write_client_diagnostic(b"Could not start the bundled client.\n");
                 self.ended = Some(Instant::now());
                 self.failures += 1;
             }
@@ -241,7 +299,10 @@ impl Supervisor {
                     }
                     return;
                 }
-                _ => {
+                result => {
+                    if !matches!(result, Ok(Some(status)) if status.success()) {
+                        write_client_diagnostic(b"Bundled client exited unexpectedly.\n");
+                    }
                     self.child = None;
                     self.replies = None;
                     self.ended = Some(Instant::now());
@@ -415,6 +476,21 @@ mod tests {
     fn published(status: &str, remote: bool, paused: Option<i64>) -> Option<Value> {
         Some(json!({ "scope": "s", "status": status, "studios": 2, "trayRequest": "old",
             "privacy": { "autostart": true, "remote_commands": remote, "stills": true, "paused_until": paused } }))
+    }
+
+    #[test]
+    fn node_gets_an_ordinary_drive_path_without_losing_utf16() {
+        let plain = |text: &str| {
+            let units: Vec<u16> = text.encode_utf16().collect();
+            String::from_utf16_lossy(&units[ordinary_drive_start(&units).unwrap_or(0)..])
+        };
+        assert_eq!(plain(r"\\?\C:\Users\명\UEFNMCP"), r"C:\Users\명\UEFNMCP");
+        let long = format!(r"C:\{}\scripts\desktop-presence.mjs", "long\\".repeat(75));
+        assert_eq!(plain(&format!(r"\\?\{long}")), long);
+        for path in [r"C:\Users\a", r"\\?\UNC\server\share", r"\\server\share",
+            r"\\?\C:relative", r"\\?\1:\no", r"\\?\C:\name.\script", r"\\?\C:\..\script", "/opt/uefnmcp"] {
+            assert_eq!(plain(path), path);
+        }
     }
 
     #[test]
