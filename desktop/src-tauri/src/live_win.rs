@@ -279,3 +279,27 @@ fn mouse_input(dx: i32, dy: i32, flags: u32, wheel: i32) -> INPUT {
     input.Anonymous.mi.mouseData = wheel as _;
     input
 }
+
+/// This PC's screen, mouse and keyboard as one session uses them.
+#[derive(Default)]
+pub struct WinScreen {
+    injector: Injector,
+}
+
+impl crate::live_session::Screen for WinScreen {
+    fn state(&self) -> &'static str {
+        screen_state()
+    }
+    fn capture(&mut self) -> Result<Frame, &'static str> {
+        capture()
+    }
+    fn local_user_active(&self) -> bool {
+        self.injector.local_user_active()
+    }
+    fn play(&mut self, message: &FromViewer) {
+        self.injector.play(message);
+    }
+    fn release_all(&mut self) {
+        self.injector.release_all();
+    }
+}

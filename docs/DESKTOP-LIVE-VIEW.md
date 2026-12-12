@@ -94,6 +94,16 @@ entered), and three buttons that never move: Take over, Hand back, Close. The iO
 session and adds push notices. Questions that need no screen ("OK to restart UEFN?") are answered
 from the notice or the watch and never open the view.
 
+## Built (step 1, Dec 12 2026)
+
+Hosted relay, the Portal page and the app session are built. The exact messages are in
+`desktop/src-tauri/src/live.rs` (PC and viewer) and the hosted `live-hub.ts` (who is watching, who
+holds control). Differences from the sketch below: the PC learns of a session on its next check-in
+only (not over the editor relay socket), it connects with a one-session ticket from that check-in
+answer instead of its account credential, control uses the PC's operator seat from the Portal page,
+the switch on the PC is "Allow live view" in the app (not yet on Machines or in the tray), Stop at
+the PC closes live view for 15 minutes, and the Activity line is not written yet.
+
 ## Protocol (step 1)
 
 Session: `POST /mcp-api/machines/live` by a signed-in person `{ org_id, machine_id }` answers a

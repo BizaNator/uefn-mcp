@@ -193,6 +193,9 @@ impl Supervisor {
             // "Start at sign-in" then starts the app (hidden), which starts the client.
             command.env("UEFN_DESKTOP_APP_EXE", node_path(&exe));
         }
+        // Only this app can stream the screen, so only its client tells the hosted side it can.
+        #[cfg(windows)]
+        command.env("UEFN_DESKTOP_LIVE_VIEW", "1");
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;

@@ -148,7 +148,8 @@ export async function presenceTick(deps = {}) {
         accept: deps.editorLog.accept,
         suspend: deps.editorLog.suspend,
       } : undefined;
-      ({ checkin, ...commandContext } = await deps.hosted.checkInMachine(args, { replayPending, notifications: deps.notifications, privacy: deps.privacy, capabilityReport: deps.capabilities, editorLog, healthReport: deps.health }));
+      ({ checkin, ...commandContext } = await deps.hosted.checkInMachine(args, { replayPending, notifications: deps.notifications, privacy: deps.privacy, capabilityReport: deps.capabilities, editorLog, healthReport: deps.health, liveView: Boolean(deps.liveView) }));
+      try { deps.liveView?.(commandContext.liveSession); } catch { /* A live view hand-off never breaks presence. */ }
       rememberSharedOperatorPC({ endpoint: commandContext.ownerEndpoint, machineId: machine_id, checkin });
     } else {
       checkin = await deps.hosted.call('studio_machine_checkin_all', args);
@@ -232,6 +233,15 @@ export async function startMachinePresence(deps = {}) {
   const logStream = deps.logStream === undefined ? createEditorLogStream() : deps.logStream;
   const editorLog = createEditorLogDelivery(logStream, { env });
   const editorLogAuthority = deps.editorLogAuthority || localEditorLogAuthority;
+  // Live view: only the desktop app streams. A waiting session is handed to it as one short-lived file.
+  const liveView = deps.liveView !== undefined ? deps.liveView
+    : env.UEFN_MACHINE_TRAY === 'app' && env.UEFN_DESKTOP_LIVE_VIEW === '1' ? session => {
+      if (!session?.ticket || !session.session_id) return;
+      const path = join(privacyRoot, 'live-session.json');
+      const next = path + '.' + process.pid + '.tmp';
+      writeFileSync(next, JSON.stringify({ ...session, written_at: Date.now() }));
+      renameSync(next, path);
+    } : undefined;
   let last = '';
   let lastRelay = null;
   let busy = false;
@@ -259,7 +269,7 @@ export async function startMachinePresence(deps = {}) {
       void Promise.resolve().then(() => uploadStill({ ...input, current: () => !stopped && generation === tickGeneration && privacy.allowed('stills') }))
         .then(logStill, () => logStill({ state: 'error' })).finally(() => { stillWork--; });
     };
-    const result = await presenceTick({ ...deps, env, hosted, receipts, signedIn, version, lastRelay, scheduleStill, notifications, privacy, capabilities, health, editorLog, editorLogAuthority, checkUefn: deps.checkUefn || (() => uefnRunning()), superviseRelay: deps.superviseRelay || superviseEditorRelay,
+    const result = await presenceTick({ ...deps, env, hosted, receipts, signedIn, version, lastRelay, scheduleStill, notifications, privacy, capabilities, health, editorLog, editorLogAuthority, liveView, checkUefn: deps.checkUefn || (() => uefnRunning()), superviseRelay: deps.superviseRelay || superviseEditorRelay,
       takeLaunches: (answer, context) => {
         const dispatch = deps.takeLaunches || ((data, binding) => takeCommands(data, {
           ...binding, hosted, receipts, uefnRunning: () => uefnRunning(),

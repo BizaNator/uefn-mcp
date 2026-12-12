@@ -24,7 +24,7 @@ test('app, installer and Rust package versions agree, and the app never asks a p
   assert.equal(config.plugins.updater.requireSignedVersion, true);
   assert.deepEqual(config.plugins.updater.endpoints, ['https://uefnmcp.com/download/desktop/latest.json']);
   const capability = JSON.parse(read('src-tauri/capabilities/default.json'));
-  assert.deepEqual(capability.windows, ['settings']); // the chat window loads the Portal and gets no commands
+  assert.deepEqual(capability.windows, ['settings', 'live']); // both are the app's own bundled pages; the chat and ship windows load the Portal and get no commands
 });
 
 test('the updater feed points at uefnmcp.com and refuses an unsigned installer', async () => {

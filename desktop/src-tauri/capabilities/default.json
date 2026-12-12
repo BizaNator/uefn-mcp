@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "The local settings window only. The chat and ship windows load hosted content and get no app commands.",
-  "windows": ["settings"],
+  "description": "The app's own bundled pages only: the settings window and the live view bar. The chat and ship windows load hosted content and get no app commands.",
+  "windows": ["settings", "live"],
   "permissions": ["core:default"]
 }
