@@ -216,7 +216,8 @@ export async function takeOverInstalledClient({ env = process.env, run = execFil
     if (JSON.parse(readFileSync(join(dir, 'desktop-presence-capability.json'), 'utf8'))) return null;
   } catch (error) { if (error.code !== 'ENOENT') return null; }
   if (!Number.isInteger(held) || held <= 0 || held > 0x7fffffff || held === process.pid) return null;
-  return new Promise(done => run('powershell.exe', ['-NoProfile', '-NonInteractive', '-File',
+  // Windows ships with scripts turned off for a normal user; these are the app's own bundled files.
+  return new Promise(done => run('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File',
     resolve('client/desktop-legacy-presence.ps1'), '-Holder', String(held)],
   { env, timeout: 20_000, windowsHide: true, maxBuffer: 4096 }, (error, stdout) => {
     try {
@@ -236,9 +237,35 @@ export async function adoptSignInEntry({ env = process.env, run = execFile, plat
   const app = env.UEFN_DESKTOP_APP_EXE;
   if (platform !== 'win32' || !app || !env.LOCALAPPDATA) return false;
   const powershell = win32.join(env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
-  return new Promise(done => run(powershell, ['-NoProfile', '-NonInteractive', '-File',
+  return new Promise(done => run(powershell, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File',
     resolve('client/desktop-adopt-startup.ps1'), '-Application', app, '-ChildId', String(process.pid)],
-  { env, timeout: 20_000, windowsHide: true, maxBuffer: 1024 }, (error, stdout) => done(!error && String(stdout).trim() === 'adopted')));
+  { env, timeout: 60_000, windowsHide: true, maxBuffer: 1024 }, (error, stdout) => done(!error && String(stdout).trim() === 'adopted')));
+}
+
+/** The minutes after start at which a sign-in entry that was not adopted is tried again. */
+export const ADOPT_RETRY_MINUTES = [2, 10, 30];
+
+/**
+ * The first try runs while the PC is at its busiest (an update just installed, UEFN reopening), and
+ * on a loaded PC it can end without adopting. A PC left on the old entry starts the old client at
+ * the next sign-in instead of the app, so the same check runs a few more times. It changes nothing
+ * once the entry is the app's, was turned off, or is not the stock line.
+ */
+export function retrySignInEntry({ adopt = adoptSignInEntry, minutes = ADOPT_RETRY_MINUTES, schedule = setTimeout } = {}) {
+  let cancelled = false;
+  const timers = [];
+  const attempt = index => {
+    if (cancelled || index >= minutes.length) return;
+    const timer = schedule(async () => {
+      if (cancelled) return;
+      const adopted = await Promise.resolve().then(adopt).catch(() => false);
+      if (!adopted) attempt(index + 1);
+    }, minutes[index] * 60_000);
+    timer?.unref?.();
+    timers.push(timer);
+  };
+  attempt(0);
+  return () => { cancelled = true; for (const timer of timers) clearTimeout(timer); };
 }
 
 async function run() {
@@ -252,11 +279,14 @@ async function run() {
       try { previous = recordLegacyDesktopPresenceRelease(legacy); } catch { /* startup stays unchanged */ }
     }
   }
+  let adopted = true;
   const stop = await startMachinePresence({
     tray: true,
-    beforeActivate: () => (previous ? migrateDesktopPresenceAutostart(previous) : adoptSignInEntry()).catch(() => false),
+    beforeActivate: () => (previous ? migrateDesktopPresenceAutostart(previous) : adoptSignInEntry()).catch(() => false)
+      .then(done => { adopted = done; return done; }),
   });
   if (!stop) return;
+  if (!adopted && !previous) retrySignInEntry();
   const keepAlive = setInterval(() => {}, 1 << 30);
   const control = createInterface({ input: process.stdin });
   let chain = Promise.resolve();

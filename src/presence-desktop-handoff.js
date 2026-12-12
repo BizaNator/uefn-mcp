@@ -34,7 +34,7 @@ const profile = env => env.LOCALAPPDATA && join(env.LOCALAPPDATA, 'uefn-mcp');
 
 async function verifyDesktopPeer(request, env, invoke = promisify(execFile)) {
   try {
-    const { stdout } = await invoke(powerShell(env), ['-NoProfile', '-NonInteractive', '-File', peerScript,
+    const { stdout } = await invoke(powerShell(env), ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', peerScript,
       '-DesktopChild', String(request.childPid), '-DesktopApp', String(request.appPid), '-DesktopExecutable', request.app],
     { env, timeout: 2500, maxBuffer: 1024, windowsHide: true });
     return String(stdout).trim() === 'verified';
