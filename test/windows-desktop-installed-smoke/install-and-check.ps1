@@ -161,7 +161,7 @@ try {
     $windowsPowerShell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
     $arguments = "-NoProfile -NonInteractive -File `"$automation`" -AppPid $($app.Id) -ExpectedApp $sourceAppVersion -ExpectedClient $sourceClientVersion"
     $checker = Start-Process -FilePath $windowsPowerShell -ArgumentList $arguments -NoNewWindow -PassThru
-    if (!$checker.WaitForExit(50000)) {
+    if (!$checker.WaitForExit(60000)) {
         $checker.Kill()
         throw 'The installed UI did not respond within the smoke timeout.'
     }

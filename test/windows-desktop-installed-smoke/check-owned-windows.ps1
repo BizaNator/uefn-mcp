@@ -60,6 +60,7 @@ $chatButton = Wait-ForOwnedUI 'Settings version, client state, and Chat control'
 if (![OwnedWindowResponse]::Responds([IntPtr]$settingsHandle)) { throw 'Installed Settings did not respond.' }
 Write-Host 'Installed Settings displayed the expected app and running client versions.'
 
+if (Find-OwnedWindow 'UEFNMCP chat') { throw 'Chat was already visible before invoking the Settings control.' }
 $invoke = $null
 if (!$chatButton.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$invoke)) {
     throw 'The installed Settings Chat control cannot be invoked.'
