@@ -16,7 +16,7 @@ function New-FakeProcess($Id,$Name,[bool]$ExitsOnRefresh,[bool]$Gone) {
   $p | Add-Member -MemberType ScriptMethod -Name Refresh -Value { if ($this.ExitsOnRefresh -or $this.Gone) { $this.HasExited=$true } }
   return $p
 }
-function Invoke-RealInventory($Fakes,$Clock,[int]$TimeoutSec,[int]$ProbeTimeoutSec=3) {
+function Invoke-RealInventory($Fakes,$Clock,[int]$TimeoutSec,[int]$ProbeTimeoutSec=-1) {
   $script:Fakes=$Fakes
   function Get-Process { param($Name,$Id,$ErrorAction) return $script:Fakes }
   function Get-CimInstance { param($ClassName,$Filter,$OperationTimeoutSec,$ErrorAction)
@@ -26,9 +26,10 @@ function Invoke-RealInventory($Fakes,$Clock,[int]$TimeoutSec,[int]$ProbeTimeoutS
     if ($f.Gone) { return $null }
     return [pscustomobject]@{ExecutablePath="C:\x\$($f.ProcessName).exe";CommandLine="`"C:\x\$($f.ProcessName).exe`"";SessionId=4}
   }
-  try { return @(& $script:RealInventory $Clock $TimeoutSec $ProbeTimeoutSec) } finally { Remove-Item Function:Get-Process,Function:Get-CimInstance }
+  try { if ($ProbeTimeoutSec -lt 0) { return @(& $script:RealInventory $Clock $TimeoutSec) }; return @(& $script:RealInventory $Clock $TimeoutSec $ProbeTimeoutSec) } finally { Remove-Item Function:Get-Process,Function:Get-CimInstance }
 }
 $inv=@(Invoke-RealInventory @((New-FakeProcess 10 'UnrealEditorFortnite-Win64-Shipping' $false $false),(New-FakeProcess 11 'CrashReportClientEditor' $true $false)))
+Check ($script:LastProbeTimeout -eq 15) 'the default process read limit is too short for a loaded PC'
 Check ($inv.Count -eq 1 -and $inv[0].pid -eq 10) "a process exiting mid-census was not treated as absent: $($inv|ConvertTo-Json -Compress)"
 $inv=@(Invoke-RealInventory @((New-FakeProcess 11 'CrashReportClientEditor' $false $true)))
 Check ($inv.Count -eq 0) 'a process gone before its CIM read was not treated as absent'

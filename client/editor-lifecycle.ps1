@@ -55,7 +55,10 @@ public static class UefnLifecycleSession {
   return @{host=[Environment]::MachineName;sessionId=$session}
 }
 
-function Get-LifecycleInventory($Clock,[int]$TimeoutSec,[int]$ProbeTimeoutSec=3) {
+# Each process read may take up to 15 s: on a loaded PC (EROS, 11 Dec 2026: CPU at 100%, about 1,090
+# processes) every WMI read took about 5 s, so a 3 s limit failed every save-and-close while the
+# editor ran. The operation clock below still bounds the whole census.
+function Get-LifecycleInventory($Clock,[int]$TimeoutSec,[int]$ProbeTimeoutSec=15) {
   $names=@('UnrealEditorFortnite-Win64-Shipping','UnrealEditor','FortniteClient-Win64-Shipping','FortniteLauncher','CrashReportClientEditor','CrashReportClient','nxcrashsrv')
   foreach ($process in @(Get-Process -ErrorAction Stop | Where-Object { $names -contains $_.ProcessName })) {
     $probeSec=$ProbeTimeoutSec
@@ -328,7 +331,7 @@ function Test-LifecycleCompanion($Process) {
 function Get-LifecycleCompanions([int]$EditorPid,$Clock,[int]$TimeoutSec) {
   return @(@(Get-LifecycleInventory $Clock $TimeoutSec) | Where-Object { (Test-LifecycleCompanion $_) -and [string]$_.commandLine -match ('(?:^|\s)-MONITOR='+$EditorPid+'(?=\s|$)') })
 }
-function Get-LifecycleCensus([bool]$EditorsOnly,$Clock,[int]$TimeoutSec,[int]$ProbeTimeoutSec=3) {
+function Get-LifecycleCensus([bool]$EditorsOnly,$Clock,[int]$TimeoutSec,[int]$ProbeTimeoutSec=15) {
   # Monitoring crash reporters are companions and never count. Adopted (forced
   # recovery) custody only tracks editor processes, so a leftover game client
   # does not block closing a lost editor either.
