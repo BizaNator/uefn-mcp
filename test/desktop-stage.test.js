@@ -44,9 +44,10 @@ test('the updater feed points at uefnmcp.com and refuses an unsigned installer',
 test('the desktop control pipe refuses incompatible or busy presence before any stop', async () => {
   const { handleControl } = await import('../desktop/scripts/presence-child.mjs');
   let stops = 0;
+  const lifetime = [];
   let idle = false;
   let parked = false;
-  const stop = Object.assign(() => { stops++; }, {
+  const stop = Object.assign(() => { stops++; lifetime.push('release'); }, {
     parkForUpdate: async () => { parked = idle; return parked; },
     recheckUpdateIdle: async () => parked && idle,
     resumeAfterUpdate: () => { parked = false; },
@@ -62,8 +63,9 @@ test('the desktop control pipe refuses incompatible or busy presence before any 
   assert.equal(parked, false);
   idle = true;
   assert.equal(await handleControl(stop, 'park'), true);
-  assert.equal(await handleControl(stop, 'stop'), true);
+  assert.equal(await handleControl(stop, 'stop', () => lifetime.push('cancel')), true);
   assert.equal(stops, 1);
+  assert.deepEqual(lifetime, ['cancel', 'release']);
 });
 
 test('desktop update binds notice, verified close and reopening to one attempt and version', async t => {
@@ -326,7 +328,7 @@ test('only a confirmed responsive save rejection at least 15 minutes earlier arm
 
 test('Desktop startup requests cooperative handoff before it can migrate a legacy registration', () => {
   const startup = readFileSync(new URL('../desktop/scripts/presence-child.mjs', import.meta.url), 'utf8').split('async function run()')[1];
-  assert.match(startup, /await requestDesktopPresenceHandoff\(\)[\s\S]*await startMachinePresence[\s\S]*beforeActivate: \(\) => \(previous \? migrateDesktopPresenceAutostart\(previous\) : adoptSignInEntry\(\)\)/);
+  assert.match(startup, /await requestDesktopPresenceHandoff\(\)[\s\S]*await startMachinePresence[\s\S]*if \(!stop\) return;[\s\S]*retrySignInEntry\(\{ adopt: options => previous\s*\? migrateDesktopPresenceAutostart\(previous, options\)\s*: adoptSignInEntry\(options\)/);
   assert.doesNotMatch(startup, /taskkill|Stop-Process/);
   assert.ok(clientFiles(['client/desktop-presence-peer.ps1']).includes('client/desktop-presence-peer.ps1'));
 });
@@ -348,8 +350,8 @@ test('legacy fallback delegates a bounded holder PID only and defers a cooperati
     assert.equal(file, 'powershell.exe');
     assert.equal(args.at(-2), '-Holder');
     assert.equal(args.at(-1), '4242');
-    assert.deepEqual(args.slice(2, 4), ['-ExecutionPolicy', 'Bypass']);
-    assert.match(args[5], /desktop-legacy-presence[.]ps1$/);
+    assert.deepEqual(args.slice(0, 3), ['-NoProfile', '-NonInteractive', '-File']);
+    assert.match(args[3], /desktop-legacy-presence[.]ps1$/);
     assert.equal(options.timeout, 20_000);
     done(null, JSON.stringify({ pid: 4242, node: 'node.exe', launcher: 'presence.mjs' }));
   };
@@ -372,9 +374,9 @@ test('the app adopts the stock PowerShell sign-in entry once it holds presence',
   assert.equal(await adoptSignInEntry({ env, run: run('adopted\r\n'), platform: 'win32' }), true);
   const { command, args, options } = calls[0];
   assert.match(command, /System32.*WindowsPowerShell.*powershell\.exe$/);
-  assert.deepEqual(args.slice(2, 5), ['-ExecutionPolicy', 'Bypass', '-File']); // Windows ships with scripts off
-  assert.match(args[5], /desktop-adopt-startup\.ps1$/);
-  assert.deepEqual(args.slice(6), ['-Application', env.UEFN_DESKTOP_APP_EXE, '-ChildId', String(process.pid)]);
+  assert.deepEqual(args.slice(0, 3), ['-NoProfile', '-NonInteractive', '-File']);
+  assert.match(args[3], /desktop-adopt-startup\.ps1$/);
+  assert.deepEqual(args.slice(4), ['-Application', env.UEFN_DESKTOP_APP_EXE, '-ChildId', String(process.pid)]);
   assert.equal(options.windowsHide, true);
   assert.equal(options.timeout, 60_000);
   assert.ok(clientFiles(['client/desktop-adopt-startup.ps1']).includes('client/desktop-adopt-startup.ps1'));
@@ -383,24 +385,68 @@ test('the app adopts the stock PowerShell sign-in entry once it holds presence',
   assert.equal(await adoptSignInEntry({ env: { LOCALAPPDATA: 'C:\\Local' }, run: run('adopted'), platform: 'win32' }), false);
 });
 
-test('a sign-in entry that was not adopted at start is tried again, then left alone', async () => {
-  const { retrySignInEntry, ADOPT_RETRY_MINUTES } = await import('../desktop/scripts/presence-child.mjs');
-  const waits = [];
-  const queue = [];
-  const schedule = (work, ms) => { waits.push(ms); queue.push(work); return {}; };
-  let answers = [false, true];
-  let tries = 0;
-  retrySignInEntry({ adopt: async () => { tries++; return answers.shift(); }, schedule });
-  while (queue.length) await queue.shift()();
-  assert.equal(tries, 2, 'stops once the entry is the app\'s');
-  assert.deepEqual(waits, [2 * 60_000, 10 * 60_000]);
-  answers = [];
-  tries = 0;
-  retrySignInEntry({ adopt: async () => { tries++; throw new Error('busy'); }, schedule });
-  while (queue.length) await queue.shift()();
-  assert.equal(tries, ADOPT_RETRY_MINUTES.length, 'a PC that never adopts is not asked forever');
-  const cancel = retrySignInEntry({ adopt: async () => { tries++; return false; }, schedule });
-  cancel();
-  await queue.shift()();
-  assert.equal(tries, ADOPT_RETRY_MINUTES.length);
+test('sign-in adoption retries at 2, 10 and 30 minutes independent of attempt duration', async () => {
+  const { retrySignInEntry } = await import('../desktop/scripts/presence-child.mjs');
+  const run = async success => {
+    const starts = [];
+    let current = 0;
+    let pending;
+    const schedule = (work, delay) => (pending = { work, at: current + delay });
+    retrySignInEntry({
+      now: () => current, schedule,
+      adopt: async ({ timeout }) => {
+        starts.push(current);
+        assert.equal(timeout, 60_000);
+        current += 55_000;
+        return starts.length === success;
+      },
+    });
+    await Promise.resolve();
+    while (pending) {
+      const { work, at } = pending;
+      pending = undefined;
+      current = at;
+      await work();
+    }
+    return starts;
+  };
+  assert.deepEqual(await run(2), [0, 2 * 60_000]);
+  assert.deepEqual(await run(Infinity), [0, 2 * 60_000, 10 * 60_000, 30 * 60_000]);
+});
+
+test('sign-in adoption cancels queued work and a running helper and expires during an interrupted schedule', async () => {
+  const { retrySignInEntry } = await import('../desktop/scripts/presence-child.mjs');
+  let time = 0;
+  let pending;
+  let starts = 0;
+  const timers = {
+    now: () => time,
+    schedule: (work, delay) => (pending = { work, delay }),
+    cancelTimer: timer => { assert.equal(timer, pending); pending = undefined; },
+  };
+  const stopWaiting = retrySignInEntry({ ...timers, adopt: async () => { starts++; return false; } });
+  await Promise.resolve();
+  assert.equal(pending.delay, 120_000);
+  stopWaiting();
+  assert.equal(pending, undefined);
+  assert.equal(starts, 1);
+
+  let signal;
+  const stopRunning = retrySignInEntry({ ...timers, adopt: async options => {
+    signal = options.signal;
+    return new Promise(done => signal.addEventListener('abort', () => done(false), { once: true }));
+  } });
+  stopRunning();
+  await Promise.resolve();
+  assert.equal(signal.aborted, true);
+  assert.equal(pending, undefined);
+
+  retrySignInEntry({ ...timers, adopt: async () => { starts++; return false; } });
+  await Promise.resolve();
+  time = 31 * 60_000;
+  const { work } = pending;
+  pending = undefined;
+  await work();
+  assert.equal(starts, 2, 'a delayed timer cannot start a helper after the deadline');
+  assert.equal(pending, undefined);
 });

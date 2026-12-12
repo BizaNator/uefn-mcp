@@ -6,13 +6,14 @@ import { homedir } from 'node:os';
 import { join, resolve, win32 } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-export async function handleControl(stop, operation) {
+export async function handleControl(stop, operation, beforeStop = () => {}) {
   if (operation === 'resume') {
     stop.resumeAfterUpdate?.();
     return true;
   }
   if (operation === 'park') return (await stop.parkForUpdate?.()) === true;
   if (operation === 'stop' && (await stop.recheckUpdateIdle?.()) === true) {
+    beforeStop();
     stop();
     return true;
   }
@@ -216,8 +217,7 @@ export async function takeOverInstalledClient({ env = process.env, run = execFil
     if (JSON.parse(readFileSync(join(dir, 'desktop-presence-capability.json'), 'utf8'))) return null;
   } catch (error) { if (error.code !== 'ENOENT') return null; }
   if (!Number.isInteger(held) || held <= 0 || held > 0x7fffffff || held === process.pid) return null;
-  // Windows ships with scripts turned off for a normal user; these are the app's own bundled files.
-  return new Promise(done => run('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File',
+  return new Promise(done => run('powershell.exe', ['-NoProfile', '-NonInteractive', '-File',
     resolve('client/desktop-legacy-presence.ps1'), '-Holder', String(held)],
   { env, timeout: 20_000, windowsHide: true, maxBuffer: 4096 }, (error, stdout) => {
     try {
@@ -233,39 +233,49 @@ export async function takeOverInstalledClient({ env = process.env, run = execFil
  * Once this child holds presence, point that stock entry at the app. A sign-in entry the owner turned
  * off, or any entry that is not the stock PowerShell presence line, is left alone.
  */
-export async function adoptSignInEntry({ env = process.env, run = execFile, platform = process.platform } = {}) {
+const SIGN_IN_ATTEMPT_MS = 60_000;
+
+export async function adoptSignInEntry({
+  env = process.env, run = execFile, platform = process.platform, signal, timeout = SIGN_IN_ATTEMPT_MS,
+} = {}) {
   const app = env.UEFN_DESKTOP_APP_EXE;
-  if (platform !== 'win32' || !app || !env.LOCALAPPDATA) return false;
+  if (platform !== 'win32' || !app || !env.LOCALAPPDATA || signal?.aborted) return false;
   const powershell = win32.join(env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
-  return new Promise(done => run(powershell, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File',
+  return new Promise(done => run(powershell, ['-NoProfile', '-NonInteractive', '-File',
     resolve('client/desktop-adopt-startup.ps1'), '-Application', app, '-ChildId', String(process.pid)],
-  { env, timeout: 60_000, windowsHide: true, maxBuffer: 1024 }, (error, stdout) => done(!error && String(stdout).trim() === 'adopted')));
+  { env, signal, timeout, windowsHide: true, maxBuffer: 1024 }, (error, stdout) => done(!error && String(stdout).trim() === 'adopted')));
 }
 
-/** The minutes after start at which a sign-in entry that was not adopted is tried again. */
-export const ADOPT_RETRY_MINUTES = [2, 10, 30];
+/** Retry at these offsets from the first attempt while this resident owns presence. */
+const signInRetryOffsets = [2, 10, 30].map(minutes => minutes * 60_000);
 
-/**
- * The first try runs while the PC is at its busiest (an update just installed, UEFN reopening), and
- * on a loaded PC it can end without adopting. A PC left on the old entry starts the old client at
- * the next sign-in instead of the app, so the same check runs a few more times. It changes nothing
- * once the entry is the app's, was turned off, or is not the stock line.
- */
-export function retrySignInEntry({ adopt = adoptSignInEntry, minutes = ADOPT_RETRY_MINUTES, schedule = setTimeout } = {}) {
-  let cancelled = false;
-  const timers = [];
-  const attempt = index => {
-    if (cancelled || index >= minutes.length) return;
-    const timer = schedule(async () => {
-      if (cancelled) return;
-      const adopted = await Promise.resolve().then(adopt).catch(() => false);
-      if (!adopted) attempt(index + 1);
-    }, minutes[index] * 60_000);
-    timer?.unref?.();
-    timers.push(timer);
+export function retrySignInEntry({
+  adopt = adoptSignInEntry, now = () => performance.now(), schedule = setTimeout, cancelTimer = clearTimeout,
+} = {}) {
+  const started = now();
+  const deadline = started + signInRetryOffsets.at(-1) + SIGN_IN_ATTEMPT_MS;
+  const controller = new AbortController();
+  let timer;
+  async function attempt(next) {
+    const timeout = Math.min(SIGN_IN_ATTEMPT_MS, Math.floor(deadline - now()));
+    if (controller.signal.aborted || timeout <= 0) return;
+    try {
+      if (await adopt({ signal: controller.signal, timeout })) return;
+    } catch { /* A temporary failure may be retried while this child still owns presence. */ }
+    const elapsed = now() - started;
+    const nextIndex = signInRetryOffsets.findIndex((offset, index) => index >= next && offset > elapsed);
+    if (controller.signal.aborted || nextIndex < 0) return;
+    timer = schedule(() => {
+      timer = undefined;
+      return attempt(nextIndex + 1);
+    }, signInRetryOffsets[nextIndex] - elapsed);
+    timer.unref?.();
+  }
+  void attempt(0);
+  return () => {
+    controller.abort();
+    if (timer !== undefined) cancelTimer(timer);
   };
-  attempt(0);
-  return () => { cancelled = true; for (const timer of timers) clearTimeout(timer); };
 }
 
 async function run() {
@@ -279,16 +289,14 @@ async function run() {
       try { previous = recordLegacyDesktopPresenceRelease(legacy); } catch { /* startup stays unchanged */ }
     }
   }
-  let adopted = true;
-  const stop = await startMachinePresence({
-    tray: true,
-    beforeActivate: () => (previous ? migrateDesktopPresenceAutostart(previous) : adoptSignInEntry()).catch(() => false)
-      .then(done => { adopted = done; return done; }),
-  });
+  const stop = await startMachinePresence({ tray: true });
   if (!stop) return;
-  if (!adopted && !previous) retrySignInEntry();
   const keepAlive = setInterval(() => {}, 1 << 30);
   const control = createInterface({ input: process.stdin });
+  const cancelAdoption = process.platform === 'win32' ? retrySignInEntry({ adopt: options => previous
+    ? migrateDesktopPresenceAutostart(previous, options)
+    : adoptSignInEntry(options) }) : () => {};
+  process.once('exit', cancelAdoption);
   let chain = Promise.resolve();
   let stopping = false;
   const updateControl = createUpdateControl(stop);
@@ -304,7 +312,7 @@ async function run() {
     chain = chain.then(async () => {
       if (stopping) return;
       const [, id, operation] = match;
-      const ok = await handleControl(stop, operation).catch(() => false);
+      const ok = await handleControl(stop, operation, cancelAdoption).catch(() => false);
       stopping = ok && operation === 'stop';
       process.stdout.write(id + (ok ? ' ok\n' : ' busy\n'), () => {
         if (stopping) process.exit(0);
@@ -312,6 +320,7 @@ async function run() {
     });
   });
   control.on('close', () => {
+    cancelAdoption();
     // Keep a live editor's resident intact if the parent disappears; stop cleanly at idle.
     if (stopping) return;
     const timer = setInterval(async () => {
