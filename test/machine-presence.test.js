@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync, readFileSync, existsSync, mkdirSync, renameSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { presenceTick, takePresenceLock, releasePresenceLock, uefnRunning, startMachinePresence } from '../src/machine-presence.js';
+import { presenceTick, takePresenceLock, releasePresenceLock, probeUefnRunning, uefnRunning, startMachinePresence } from '../src/machine-presence.js';
 import { createMachineCommandReceipts, machineCommandKey, machineCommandPayload } from '../src/machine-command-receipts.js';
 import { PlaytestHostedClient } from '../src/playtest-hosted.js';
 import { superviseEditorRelay, stopEditorRelay, editorRelayStatus } from '../src/editor-hosted-relay.js';
@@ -21,13 +21,58 @@ test('a tick checks this PC in to every Studio, UEFN open or not, and sends no p
   assert.deepEqual(hosted.calls, [['studio_machine_checkin_all', { machine_id: 'EROS', label: 'EROS', client_version: '1.0.0', uefn_running: false }]]);
   // UEFN closed: no connector attempt, the check-in still goes out.
   assert.equal(result.relay.state, 'uefn_closed');
-  // With the connector running last minute, the open project goes along and UEFN reads as open.
+  // With the process and connector still running, include the relay project.
   const second = hostedSpy();
-  await presenceTick({ env: {}, signedIn: async () => true, hosted: second, machineId: 'EROS', checkUefn: async () => false,
+  await presenceTick({ env: {}, signedIn: async () => true, hosted: second, machineId: 'EROS', checkUefn: async () => true,
     lastRelay: { state: 'running', project_id: 'city' }, superviseRelay: async () => ({ state: 'running', project_id: 'city' }) });
   assert.equal(second.calls[0][1].uefn_running, true);
   assert.equal(second.calls[0][1].project_id, 'city');
   assert.doesNotMatch(JSON.stringify([hosted.calls, second.calls]), /[\\/]Users[\\/]|C:\\\\|LOCALAPPDATA/);
+});
+
+test('confirmed closure clears the cached running relay and indeterminate probes preserve safe admission', async () => {
+  const hosted = hostedSpy();
+  const lastRelay = { state: 'running', engine: 'uefn', org_id: 'fixture-studio', machine_id: 'fixture-pc', project_id: 'city' };
+  let probes = 0, retired = 0, supervised = 0, stills = 0, suspended = 0;
+  const tick = (checkUefn, lastUefnRunning) => presenceTick({
+    env: {}, signedIn: async () => true, hosted, lastRelay, lastUefnRunning, machineId: lastRelay.machine_id,
+    checkUefn: async () => { probes++; return checkUefn(); },
+    retireClosedRelay: () => { retired++; },
+    superviseRelay: async () => { supervised++; return lastRelay; },
+    scheduleStill: () => { stills++; },
+    editorLog: { suspend: () => { suspended++; } },
+  });
+  const unknown = await tick(() => { throw new Error('process census unavailable'); }, true);
+  assert.equal(unknown.uefn_running, true);
+  assert.equal(hosted.calls[0][1].project_id, 'city');
+  const closed = await tick(() => false, true);
+  assert.equal(closed.relay.state, 'uefn_closed');
+  assert.equal(closed.uefn_running, false);
+  assert.equal(hosted.calls[1][1].uefn_running, false);
+  assert.equal(hosted.calls[1][1].project_id, undefined);
+  assert.deepEqual([supervised, retired, stills, suspended], [1, 1, 1, 1]);
+  const stillClosed = await tick(() => null, closed.uefn_running);
+  assert.equal(stillClosed.relay.state, 'uefn_unknown');
+  assert.equal(stillClosed.uefn_running, true, 'a failed census cannot refresh a closed report');
+  assert.equal(hosted.calls[2][1].project_id, undefined);
+  const coldUnknown = await presenceTick({ env: {}, hosted, signedIn: async () => true, checkUefn: async () => null,
+    superviseRelay: () => assert.fail('no automatic attach after a cold unknown probe') });
+  assert.equal(coldUnknown.relay.state, 'uefn_unknown');
+  assert.equal(hosted.calls[3][1].uefn_running, true);
+  assert.equal(retired, 1);
+  assert.equal(probes, 3);
+});
+
+test('a delivered Open takes fresh process evidence before launch', async () => {
+  const { runMachineCommand } = await import('../src/machine-launch.js');
+  const command = { command: 'open', projectFile: 'fixture.uefnproject' };
+  const open = (observed, launch) => runMachineCommand(command, {
+    probeUefnRunning: async () => observed, uefnRunning: () => assert.fail('Open must use the strict census'), launch,
+  });
+  const noLaunch = () => assert.fail('Open requires a confirmed closed editor');
+  assert.match((await open(null, noLaunch)).note, /Could not verify/);
+  assert.match((await open(true, noLaunch)).note, /already open/);
+  assert.equal((await open(false, async ({ action }) => { assert.equal(action, 'launch'); return { ok: true }; })).ok, true);
 });
 
 test('a tick never signs in by itself, and the opt-out stops everything', async () => {
@@ -83,6 +128,22 @@ test('UEFN detection reads the editor process on Windows only', async () => {
   const run = (_cmd, _args, _opts, cb) => cb(null, '"UnrealEditorFortnite-Win64-Shipping.exe","4242"');
   assert.equal(await uefnRunning({ platform: 'win32', run }), true);
   assert.equal(await uefnRunning({ platform: 'win32', run: (_c, _a, _o, cb) => cb(null, 'INFO: No tasks are running') }), false);
+});
+
+test('a complete Windows process census distinguishes closed from indeterminate', async () => {
+  const census = (error, output) => (_cmd, args, options, callback) => {
+    assert.deepEqual(args, ['/NH', '/FO', 'CSV']);
+    assert.equal(options.timeout, 10_000);
+    callback(error, output);
+  };
+  const other = '"explorer.exe","42","Console","1","5,000 K"';
+  assert.equal(await probeUefnRunning({ platform: 'win32', run: census(null, other) }), false);
+  assert.equal(await probeUefnRunning({ platform: 'win32', run: census(null, other + '\r\n"UnrealEditorFortnite-Win64-Shipping.exe","77","Console","1","6,000 K"') }), true);
+  assert.equal(await probeUefnRunning({ platform: 'win32', run: census(null, '') }), null);
+  assert.equal(await probeUefnRunning({ platform: 'win32', run: census(null, 'malformed output') }), null);
+  const failed = census(new Error('timed out'), other);
+  assert.equal(await probeUefnRunning({ platform: 'win32', run: failed }), null);
+  assert.equal(await uefnRunning({ platform: 'win32', run: failed, failClosed: true }), true);
 });
 
 test('the connector supervisor waits for a project, leaves an operator stop alone, and honours the opt-out', async () => {

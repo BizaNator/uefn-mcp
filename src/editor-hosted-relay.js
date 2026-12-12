@@ -79,6 +79,11 @@ export function parkEditorRelayForDesktopMaintenance() {
   return true;
 }
 
+/** A confirmed local UEFN exit may drain the idle supervised connector until the next open. */
+export function retireClosedEditorRelay() {
+  if (active?.engine === 'uefn') parkEditorRelayForDesktopMaintenance();
+}
+
 export function stopEditorRelay() {
   if (active && active.owner !== owner()) throw new Error('relay_caller_mismatch');
   if (active) {
