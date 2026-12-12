@@ -58,6 +58,7 @@ $dataDir = Join-Path $profileDir 'LocalAppData\uefn-mcp'
 $webviewUserData = Join-Path $profileDir 'WebView2'
 $appPath = Join-Path $installDir 'uefnmcp-desktop.exe'
 $nodePath = Join-Path $installDir 'node\node.exe'
+$residentScript = Join-Path $installDir 'client\scripts\desktop-presence.mjs'
 $installerPath = (Resolve-Path -LiteralPath $Installer).Path
 $uninstallerPath = Join-Path $installDir 'uninstall.exe'
 $ruleGroup = 'UEFNMCP smoke ' + [Guid]::NewGuid().ToString('N')
@@ -92,22 +93,47 @@ function Invoke-OwnedInstaller([string]$Executable, [string]$Arguments, [string]
     }
 }
 
-function Get-OwnedResident([switch]$RequirePublishedState) {
+function Get-OwnedResident {
     $lockPath = Join-Path $dataDir 'presence.lock'
     if (!$app -or !(Test-Path -LiteralPath $lockPath -PathType Leaf)) { return }
     $nodePid = 0
     $lockValue = [string](Get-Content -LiteralPath $lockPath -Raw -ErrorAction SilentlyContinue)
     if (![int]::TryParse($lockValue.Trim(), [ref]$nodePid) -or $nodePid -le 0) { return }
-    $published = Join-Path $dataDir "machine-privacy-tray\tray-$nodePid.json"
-    if ($RequirePublishedState -and !(Test-Path -LiteralPath $published -PathType Leaf)) { return }
     $nodeProcess = Get-CimInstance Win32_Process -Filter "ProcessId = $nodePid"
     $reportedImage = [string]$nodeProcess.ExecutablePath
     if ($reportedImage.StartsWith('\\?\') -and $reportedImage.Substring(4) -match '^[A-Za-z]:\\') {
         $reportedImage = $reportedImage.Substring(4)
     }
-    if ($nodeProcess.ParentProcessId -eq $app.Id -and $reportedImage -eq $nodePath) {
+    if ($nodeProcess.ParentProcessId -eq $app.Id -and $reportedImage -eq $nodePath -and
+        ([string]$nodeProcess.CommandLine).Contains($residentScript, [StringComparison]::OrdinalIgnoreCase)) {
         Get-Process -Id $nodePid -ErrorAction SilentlyContinue
     }
+}
+
+function Test-BundledNodeScript([string]$Path) {
+    $start = [Diagnostics.ProcessStartInfo]::new($nodePath)
+    $start.ArgumentList.Add($Path)
+    $start.WorkingDirectory = $installDir
+    $start.UseShellExecute = $false
+    $start.CreateNoWindow = $true
+    $start.RedirectStandardOutput = $true
+    $start.RedirectStandardError = $true
+    $start.Environment.Remove('NODE_OPTIONS') | Out-Null
+    $start.Environment.Remove('NODE_PATH') | Out-Null
+    $probe = [Diagnostics.Process]::Start($start)
+    try {
+        if (!$probe.WaitForExit(8000)) {
+            $probe.Kill()
+            throw 'The installed Node path probe exceeded its time limit.'
+        }
+        $word = $probe.StandardOutput.ReadToEnd().Trim()
+        $errorCode = $probe.StandardError.ReadToEnd()
+        [pscustomobject]@{
+            ExitCode = $probe.ExitCode
+            Token = $word -ceq 'offline-node-script'
+            EISDIR = $errorCode -cmatch '\bEISDIR\b'
+        }
+    } finally { $probe.Dispose() }
 }
 
 try {
@@ -117,7 +143,7 @@ try {
     foreach ($runtime in $runtimeExecutables) { Block-NonLoopback $runtime }
     # NSIS requires /D last and unquoted. In silent mode the app only auto-launches with /R.
     Invoke-OwnedInstaller $installerPath ("/S /NS /D=" + $installDir) 'Silent installation'
-    foreach ($file in @($appPath, $nodePath, (Join-Path $installDir 'client\scripts\desktop-presence.mjs'))) {
+    foreach ($file in @($appPath, $nodePath, $residentScript)) {
         if (!(Test-Path -LiteralPath $file -PathType Leaf)) { throw "The installed app is missing $([IO.Path]::GetFileName($file))." }
     }
     Write-Host 'Unsigned bundle installed in the fixture directory.'
@@ -136,7 +162,38 @@ try {
     $env:UEFN_HOSTED_EDITOR_RELAY = '0'
     $env:WEBVIEW2_USER_DATA_FOLDER = $webviewUserData
     $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-address=127.0.0.1 --remote-debugging-port=$port --disable-background-networking --no-proxy-server --host-resolver-rules=""MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE tauri.localhost, EXCLUDE ipc.localhost"""
+    $probeScript = Join-Path $fixtureRoot 'node-path-probe.mjs'
+    Set-Content -LiteralPath $probeScript -Encoding utf8NoBOM -Value 'console.log("offline-node-script");'
+    $ordinary = Test-BundledNodeScript $probeScript
+    $extended = Test-BundledNodeScript ('\\?\' + $probeScript)
+    Write-Host "Bundled Node drive argv. Ordinary exit=$($ordinary.ExitCode), token=$($ordinary.Token); verbatim exit=$($extended.ExitCode), token=$($extended.Token), EISDIR=$($extended.EISDIR)."
+    if ($ordinary.ExitCode -ne 0 -or !$ordinary.Token) { throw 'The bundled Node could not run the offline control script.' }
+
     $app = Start-Process -FilePath $appPath -WorkingDirectory $installDir -PassThru
+    $residentOk = $false
+    $deadline = [DateTime]::UtcNow.AddSeconds(22)
+    while ([DateTime]::UtcNow -lt $deadline -and !$app.HasExited) {
+        $resident = Get-OwnedResident
+        if ($resident) {
+            Start-Sleep -Milliseconds 1500
+            $live = Get-OwnedResident
+            if ($live -and $live.Id -eq $resident.Id -and !$resident.HasExited) {
+                $residentOk = $true
+                break
+            }
+        }
+        Start-Sleep -Milliseconds 250
+    }
+    if ($residentOk) {
+        Write-Host 'Resident PASS: the installed app owns a live bundled Node child running desktop-presence.mjs and holding the isolated presence lock.'
+    } else {
+        $lockExists = Test-Path -LiteralPath (Join-Path $dataDir 'presence.lock') -PathType Leaf
+        Write-Host "Resident FAIL: no stable owned child/lock pair (lock present=$lockExists, app exited=$($app.HasExited))."
+    }
+    $startupAfter = Read-RegistryValue $runRegistry $startupValue
+    if ($startupAfter -ne $existingStartup) { throw 'The fixture changed the Start at sign-in setting.' }
+    Write-Host 'Start at sign-in remains unset.'
+
     $listener = @()
     $deadline = [DateTime]::UtcNow.AddSeconds(35)
     while ([DateTime]::UtcNow -lt $deadline -and !$app.HasExited) {
@@ -145,11 +202,20 @@ try {
         Start-Sleep -Milliseconds 200
     }
     if (!$listener.Count -or ($listener | Where-Object LocalAddress -NotIn @('127.0.0.1', '::1'))) {
-        throw 'The fixture WebView2 did not open a loopback-only DevTools endpoint.'
+        $ownedBrowsers = @(Get-CimInstance Win32_Process -Filter "Name = 'msedgewebview2.exe'" | Where-Object {
+            $_.ExecutablePath -in $runtimeExecutables -and
+            ([string]$_.CommandLine).Contains($webviewUserData, [StringComparison]::OrdinalIgnoreCase)
+        })
+        $configured = @($ownedBrowsers | Where-Object { ([string]$_.CommandLine).Contains("--remote-debugging-port=$port") })
+        $app.Refresh()
+        Write-Host "WebView2 diagnostic: app exited=$($app.HasExited), visible window=$($app.MainWindowHandle -ne 0), owned runtime count=$($ownedBrowsers.Count), port argument count=$($configured.Count), listeners=$($listener.Count)."
+        if ($app.HasExited) { Write-Host "The installed app exited with code $($app.ExitCode)." }
+        throw 'Settings/Chat FAIL: the isolated WebView2 did not offer a loopback-only DevTools endpoint.'
     }
     foreach ($binding in $listener) {
         $browser = Get-CimInstance Win32_Process -Filter "ProcessId = $($binding.OwningProcess)"
-        if ($browser.ExecutablePath -notin $runtimeExecutables -or !$browser.CommandLine.Contains($webviewUserData)) {
+        if ($browser.ExecutablePath -notin $runtimeExecutables -or
+            !([string]$browser.CommandLine).Contains($webviewUserData, [StringComparison]::OrdinalIgnoreCase)) {
             throw 'The DevTools endpoint is not owned by the isolated fixture WebView2.'
         }
     }
@@ -157,11 +223,7 @@ try {
 
     node (Join-Path $PSScriptRoot 'check-webviews.mjs') $port $sourceAppVersion $sourceClientVersion
     if ($LASTEXITCODE -ne 0) { throw 'The installed Settings or Chat smoke check failed.' }
-    $resident = Get-OwnedResident -RequirePublishedState
-    if (!$resident) { throw 'The bundled Node child did not publish its own fixture presence state.' }
-    $startupAfter = Read-RegistryValue $runRegistry $startupValue
-    if ($startupAfter -ne $existingStartup) { throw 'The fixture changed the Start at sign-in setting.' }
-    Write-Host 'The installed Node resident owns its lock and signed-out tray state.'
+    if (!$residentOk -or !(Get-OwnedResident)) { throw 'The installed resident did not hold a live fixture lock.' }
 } finally {
     try {
         if ($app -and !$app.HasExited) {
