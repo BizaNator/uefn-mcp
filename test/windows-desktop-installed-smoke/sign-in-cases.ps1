@@ -29,17 +29,21 @@ if ((Read-RegistryValue $runRegistry $startupValue) -or
     ($null -ne (Read-RegistryValue $approvedKey $startupValue))) {
     throw 'Migration fixture expects a disposable HKCU with no existing UEFN-MCP startup settings.'
 }
+$customLegacy = Join-Path $profileDir 'Custom install UEFN MCP'
 $legacyScript = Join-Path $dataDir 'scripts\presence.mjs'
+$customScript = Join-Path $customLegacy 'scripts\presence.mjs'
 $foreignScript = Join-Path $profileDir 'Department\unrelated-app\scripts\presence.mjs'
 # Source the exact ordinary installer command grammar, with only sandboxed paths.
 $stockFormat = 'powershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -Command "& ''{0}'' ''{1}''"'
 $stock = $stockFormat -f $nodePath,$legacyScript
+$custom = $stockFormat -f $nodePath,$customScript
 $foreign = $stockFormat -f $nodePath,$foreignScript
 $modified = $stock + ' '
 $expectedApp = '"{0}" --hidden' -f $appPath
 $disabledApproval = [byte[]](3,0,0,0,1,0,0,0,0,0,0,0)
 $cases = @(
     @{Label='standard installed sign-in'; Initial=$stock; Expected=$expectedApp},
+    @{Label='verified custom legacy install'; Initial=$custom; Expected=$expectedApp},
     @{Label='explicit opt-out with legacy value'; Initial=$stock; Expected=$stock; Off=1},
     @{Label='disabled in Windows Startup Apps'; Initial=$stock; Expected=$stock; Approval=$disabledApproval},
     @{Label='no existing value'; Initial=$null; Expected=$null},
@@ -48,11 +52,17 @@ $cases = @(
 )
 $failures = @()
 try {
-    New-Item -ItemType Directory -Path (Split-Path $legacyScript),(Split-Path $foreignScript) -Force | Out-Null
-    # Neither legacy entry is launched. Harmless files establish realistic path existence only.
-    foreach ($scriptPath in @($legacyScript,$foreignScript)) {
-        Set-Content -LiteralPath $scriptPath -Encoding utf8NoBOM -Value 'process.exit(0);'
+    # Stage authentic shipped provenance without running a legacy instance.
+    $clientDir = Join-Path $installDir 'client'
+    foreach ($root in @($dataDir,$customLegacy)) {
+        foreach ($file in @('package.json','VERSION','scripts\presence.mjs','src\machine-presence.js')) {
+            $target = Join-Path $root $file
+            New-Item -ItemType Directory -Path (Split-Path $target) -Force | Out-Null
+            Copy-Item -LiteralPath (Join-Path $clientDir $file) -Destination $target
+        }
     }
+    New-Item -ItemType Directory -Path (Split-Path $foreignScript) -Force | Out-Null
+    Set-Content -LiteralPath $foreignScript -Encoding utf8NoBOM -Value 'process.exit(0);'
     foreach ($case in $cases) {
         Set-FixtureRegistryValue $policyKey 'AutostartOff' $case.Off 'DWord'
         Set-FixtureRegistryValue $approvedKey $startupValue $case.Approval 'Binary'
