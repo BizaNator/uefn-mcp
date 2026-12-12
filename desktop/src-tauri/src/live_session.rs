@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tungstenite::{Message, WebSocket};
 
-use crate::live::{admit, Frame, FromViewer, Stream, ToViewer};
+use crate::live::{admit, Frame, FromViewer, Monitor, Stream, ToViewer};
 
 /// The only relay a session is ever opened to.
 const RELAY_HOST: &str = "uefnmcp.com";
@@ -86,6 +86,10 @@ pub trait Screen {
     /// "ok", or what Windows is showing that no app may see.
     fn state(&self) -> &'static str;
     fn capture(&mut self) -> Result<Frame, &'static str>;
+    /// The monitor in the last picture and every monitor a viewer may pick.
+    fn screens(&self) -> (u32, Vec<Monitor>) { (0, Vec::new()) }
+    /// Show this monitor from the next picture on. An unknown one changes nothing.
+    fn choose(&mut self, _id: u32) {}
     fn local_user_active(&self) -> bool;
     fn play(&mut self, message: &FromViewer);
     fn release_all(&mut self);
@@ -203,6 +207,7 @@ fn session<S: Read + Write>(
     let mut last_keep_alive = Instant::now();
     let mut nobody_since = Some(Instant::now());
     let mut failing_since: Option<Instant> = None;
+    let mut shown: (u32, Vec<Monitor>) = (0, Vec::new());
     let mut held: Option<String> = None;
     let mut local_first = false;
 
@@ -255,6 +260,14 @@ fn session<S: Read + Write>(
                 Some("bye") => return "closed_by_relay",
                 _ => {
                     let Ok(input) = serde_json::from_value::<FromViewer>(value) else { continue };
+                    if let FromViewer::Screen { id } = input {
+                        // Nothing pressed on one monitor stays pressed while another is shown.
+                        screen.release_all();
+                        screen.choose(id);
+                        stream.refresh();
+                        next_frame_ms = 0;
+                        continue;
+                    }
                     if let FromViewer::Ack { seq } = input {
                         while let Some((oldest, at)) = sent.front().copied() {
                             if oldest > seq {
@@ -338,9 +351,11 @@ fn session<S: Read + Write>(
                 continue;
             }
         };
-        if (frame.width, frame.height) != size {
+        let (current, monitors) = screen.screens();
+        if (frame.width, frame.height) != size || (current, &monitors) != (shown.0, &shown.1) {
             size = (frame.width, frame.height);
-            if send(socket, &ToViewer::Hello { w: size.0, h: size.1, privacy_mode: false }).is_err() {
+            shown = (current, monitors.clone());
+            if send(socket, &ToViewer::Hello { w: size.0, h: size.1, privacy_mode: false, screen: current, screens: monitors }).is_err() {
                 return "connection_lost";
             }
             stream.refresh();
@@ -431,6 +446,7 @@ mod tests {
         locked: bool,
         local_user: bool,
         too_large: bool,
+        monitor: u32,
         played: Vec<String>,
         released: u32,
     }
@@ -442,7 +458,14 @@ mod tests {
         fn capture(&mut self) -> Result<Frame, &'static str> {
             if self.too_large { return Err("unsupported_screen_size"); }
             self.tick = self.tick.wrapping_add(40);
-            Ok(Frame { width: 256, height: 128, bgrx: vec![self.tick; 256 * 128 * 4] })
+            let width = if self.monitor == 2 { 128 } else { 256 };
+            Ok(Frame { width, height: 128, bgrx: vec![self.tick; width as usize * 128 * 4] })
+        }
+        fn screens(&self) -> (u32, Vec<Monitor>) {
+            (self.monitor.max(1), vec![Monitor { id: 1, w: 256, h: 128, main: true }, Monitor { id: 2, w: 128, h: 128, main: false }])
+        }
+        fn choose(&mut self, id: u32) {
+            if (1..=2).contains(&id) { self.monitor = id; }
         }
         fn local_user_active(&self) -> bool {
             self.local_user
@@ -513,6 +536,38 @@ mod tests {
     }
 
     #[test]
+    fn a_viewer_who_only_watches_can_pick_another_monitor() {
+        let mut screen = Fake::default();
+        let mut asked = 0;
+        let (reason, _) = with_relay(
+            |socket| {
+                socket.send(Message::text(r#"{"t":"viewers","list":[{"name":"Brandon","control":false}],"holder":null,"pc":true}"#)).unwrap();
+                assert_eq!(text(socket)["t"], "state");
+                let hello = text(socket);
+                assert_eq!((hello["w"].as_u64(), hello["screen"].as_u64()), (Some(256), Some(1)));
+                assert_eq!(hello["screens"], serde_json::json!([{ "id": 1, "w": 256, "h": 128, "main": true }, { "id": 2, "w": 128, "h": 128, "main": false }]));
+                let (header, _) = frame(socket);
+                socket.send(Message::text(format!(r#"{{"t":"ack","seq":{}}}"#, header["seq"]))).unwrap();
+                socket.send(Message::text(r#"{"t":"screen","id":9}"#)).unwrap();
+                socket.send(Message::text(r#"{"t":"screen","id":2}"#)).unwrap();
+                loop {
+                    let message = text(socket);
+                    if message["t"] == "frame" { let _ = socket.read(); continue; }
+                    assert_eq!(message, serde_json::json!({ "t": "hello", "w": 128, "h": 128, "privacy_mode": false, "screen": 2,
+                        "screens": [{ "id": 1, "w": 256, "h": 128, "main": true }, { "id": 2, "w": 128, "h": 128, "main": false }] }));
+                    break;
+                }
+                let (header, _) = frame(socket);
+                assert_eq!(header["full"], true);
+            },
+            &mut screen,
+            &mut || { asked += 1; Policy { end: (asked > 400).then_some("paused_at_pc"), input: true } },
+        );
+        assert!(matches!(reason, "paused_at_pc" | "connection_lost" | "closed_by_relay"), "{reason}");
+        assert_eq!(screen.monitor, 2);
+    }
+
+    #[test]
     fn nothing_is_sent_until_someone_watches_and_input_needs_the_seat() {
         let (done, finished) = mpsc::channel::<()>();
         let mut screen = Fake::default();
@@ -523,7 +578,8 @@ mod tests {
                 let state = text(socket);
                 assert_eq!(state["t"], "state");
                 assert_eq!(state["screen"], "ok");
-                assert_eq!(text(socket), serde_json::json!({ "t": "hello", "w": 256, "h": 128, "privacy_mode": false }));
+                let hello = text(socket);
+                assert_eq!((&hello["t"], &hello["w"], &hello["h"], &hello["privacy_mode"]), (&serde_json::json!("hello"), &serde_json::json!(256), &serde_json::json!(128), &serde_json::json!(false)));
                 let (header, length) = frame(socket);
                 assert_eq!(header["full"], true);
                 assert_eq!(header["bytes"].as_array().unwrap().iter().map(|n| n.as_u64().unwrap() as usize).sum::<usize>(), length);
