@@ -23,7 +23,7 @@ export async function handleControl(stop, operation, beforeStop = () => {}) {
 const dataDir = (env = process.env) => join(env.LOCALAPPDATA || homedir(), 'uefn-mcp');
 /** Agents read this through client_status: the app will save and close UEFN at `deadline_ms`. */
 export const noticeFile = env => join(dataDir(env), 'update-notice.json');
-/** What the save-and-close reached: { state: running | closed | failed, note }. The app polls it. */
+/** What the save-and-close reached. Optional failure reason is a fixed local diagnostic. */
 export const closeFile = env => join(dataDir(env), 'desktop-update-close.json');
 /** The project that was open when the update closed UEFN, reopened once after the app restarts. */
 export const reopenFile = env => join(dataDir(env), 'desktop-update-reopen.json');
@@ -66,11 +66,11 @@ async function holdEditorRuntime(id, operation) {
  */
 export async function saveAndClose(deps = {}) {
   const env = deps.env || process.env;
-  // `reason` is the lifecycle's own fixed status word, kept so a failed update close can be diagnosed on the PC.
+  // Failure reasons are fixed below; lifecycle error text never enters this receipt.
   const report = (state, note, reason) => writeJson(closeFile(env), {
-    id: deps.id, state, note: note || '', at: Date.now(),
-    ...(typeof reason === 'string' && /^[a-z0-9_]{1,64}$/.test(reason) ? { reason } : {}),
+    id: deps.id, state, note: note || '', at: Date.now(), ...(reason ? { reason } : {}),
   });
+  let awaitingRuntimeLock = false;
   report('running');
   try {
     const running = deps.uefnRunning || (await import(pathToFileURL(resolve('src/machine-presence.js')))).uefnRunning;
@@ -79,23 +79,33 @@ export async function saveAndClose(deps = {}) {
       return true;
     }
     const projectFile = await (deps.openProjectFile || openProjectFile)();
-    if (!projectFile) return report('failed', 'Could not tell which project UEFN has open.');
+    if (!projectFile) return report('failed', 'Could not tell which project UEFN has open.', 'project_unverified');
     const launch = deps.launchEditor || (await import(pathToFileURL(resolve('src/launch-editor.js')))).launchEditor;
     const readRuntime = deps.readRuntime || ownEditorRuntime;
     const runtime = await readRuntime();
-    if (!runtime) return report('failed', 'The current editor lifetime could not be verified.');
+    if (!runtime) return report('failed', 'The current editor lifetime could not be verified.', 'runtime_unverified');
     const update = deps.update;
     const retry = update?.retry;
     const same = retry?.runtime === runtime.id && retry.projectFile === projectFile &&
       retry.version === update?.version && retry.attempt !== deps.id;
     const elapsed = same ? update.monotonic() - retry.at : Infinity;
     if (same && elapsed >= 0 && elapsed < SAVE_RETRY_MS) {
-      return report('failed', 'The confirmed save failure is waiting for its 15-minute retry.');
+      return report('failed', 'The confirmed save failure is waiting for its 15-minute retry.', 'save_retry_wait');
     }
     // Block ordinary editor tools for this exact runtime until save and close finish.
+    let blockedReason;
+    awaitingRuntimeLock = true;
     const closed = await (deps.holdRuntime || holdEditorRuntime)(runtime.id, async () => {
-      if ((await readRuntime())?.id !== runtime.id) return null;
-      if (update && !update.valid()) return null;
+      awaitingRuntimeLock = false;
+      const observed = await readRuntime();
+      if (observed?.id !== runtime.id) {
+        blockedReason = observed?.id ? 'runtime_changed' : 'runtime_unverified';
+        return null;
+      }
+      if (update && !update.valid()) {
+        blockedReason = 'admission_invalidated';
+        return null;
+      }
       const recovery = update && {
         desktopUpdateRecovery: true,
         secondDesktopSaveFailure: same && elapsed >= SAVE_RETRY_MS && elapsed <= 2 * 60 * 60_000,
@@ -117,18 +127,22 @@ export async function saveAndClose(deps = {}) {
     if (!closed?.ok || closed.closed !== true) {
       if (update && closed?.status === 'save_failed_responsive' && closed.uncertain === false) {
         update.record({ runtime: runtime.id, projectFile, version: update.version, attempt: deps.id, at: update.monotonic() });
-        return report('failed', 'UEFN rejected the save. A second confirmed failure may close it and lose unsaved changes.');
+        return report('failed', 'UEFN rejected the save. A second confirmed failure may close it and lose unsaved changes.', 'save_failed_responsive');
       }
       update?.record(undefined);
-      return report('failed', 'The exact UEFN project could not be saved and closed safely.',
-        closed ? closed.status || closed.error || 'refused' : 'runtime_changed');
+      const reason = blockedReason ?? (closed?.uncertain === false && closed.status !== 'outcome_unknown_do_not_retry'
+        ? (closed.status === 'save_failed_responsive' ? 'save_failed_responsive' : 'refused')
+        : 'outcome_unknown_do_not_retry');
+      return report('failed', 'The exact UEFN project could not be saved and closed safely.', reason);
     }
     update?.record(undefined);
     writeJson(reopenFile(env), { id: deps.id, projectFile, at: Date.now(), version: null });
     report('closed');
     return true;
-  } catch {
-    report('failed', 'UEFN could not be closed.');
+  } catch (error) {
+    const reason = awaitingRuntimeLock && error?.message === 'editor_runtime_busy'
+      ? 'editor_runtime_busy' : 'outcome_unknown_do_not_retry';
+    report('failed', 'UEFN could not be closed.', reason);
   }
 }
 
