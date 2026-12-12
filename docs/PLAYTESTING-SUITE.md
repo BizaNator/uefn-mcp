@@ -122,6 +122,17 @@ It also requires the live Epic instance's process and project identity, resolved
 to the matching hosted project/organization. Calls recheck that exact instance
 and live schema; an endpoint alone or a project override cannot bypass this bind.
 
+If registration reports that the connector needs a proven editor runtime, run
+`node scripts/editor-relay-doctor.mjs` from a client installation that includes
+the command, under the same Windows account, working directory, and editor
+endpoint configuration as the connector. Leave the editor and listener as they
+are. Share only the JSON result. The command initializes Epic MCP on loopback
+and checks the Windows proof once. It does not register a connector, invoke an
+editor tool, or send the result anywhere. `verified` covers this local proof
+at the time of the check. The project's hosted authorization is a separate check.
+If the result is `probe_timed_out`, `stage` identifies the last check that started,
+which may have timed out or completed just before the deadline.
+
 Hosted native tools require a reserved `_relay` object alongside native arguments:
 
 ```json

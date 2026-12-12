@@ -60,70 +60,133 @@ export async function processStartedAt(pid, { platform = process.platform, run =
 
 // Verify that the OS listener belongs to the MCP-advertised editor, retaining the
 // process handle while checking listener ownership to detect an exit or PID reuse.
+const HOST_KEY_PATTERN = String.raw`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`;
+const EMPTY_HOST_KEY = '00000000-0000-0000-0000-000000000000';
 const READ_EDITOR_RUNTIME = String.raw`
 $ErrorActionPreference = 'Stop'
+$diagnostic = $env:UEFN_RELAY_DIAG -eq '1'
+function Stage([string]$name) {
+    if ($diagnostic) { Write-Output "stage:$name" }
+}
+function Refuse([string]$name) {
+    if ($diagnostic) { Write-Output "refused:$name" }
+    exit 1
+}
 $port = [int]$env:UEFN_RELAY_PORT
 $target = [int]$env:UEFN_RELAY_PID
 if ($target -eq 0) {
+    Stage 'listener_lookup'
     $owners = @(Get-NetTCPConnection -State Listen -LocalPort $port | Select-Object -ExpandProperty OwningProcess -Unique)
-    if ($owners.Count -ne 1) { exit 1 }
+    if ($owners.Count -ne 1) { Refuse 'listener_owner_unverified' }
     $target = [int]$owners[0]
 }
+Stage 'process_lookup'
 $observed = Get-Process -Id $target
-if ($observed.ProcessName -ne '${EDITOR_PROCESS_NAME}' -or $observed.SessionId -le 0) { exit 1 }
+if ($observed.ProcessName -ne '${EDITOR_PROCESS_NAME}') { Refuse 'unexpected_process' }
+if ($observed.SessionId -le 0) { Refuse 'noninteractive_session' }
+Stage 'process_identity'
 $null = $observed.Handle
 $ticks = $observed.StartTime.ToUniversalTime().Ticks
+Stage 'listener_lookup'
 $listeners = @(Get-NetTCPConnection -State Listen -LocalPort $port)
+Stage 'listener_owner'
 $observed.Refresh()
-if ($observed.HasExited -or $listeners.Count -eq 0 -or @($listeners | Where-Object OwningProcess -ne $observed.Id).Count -ne 0) { exit 1 }
+if ($observed.HasExited) { Refuse 'process_exited' }
+if ($listeners.Count -eq 0 -or @($listeners | Where-Object OwningProcess -ne $observed.Id).Count -ne 0) { Refuse 'listener_owner_unverified' }
+Stage 'local_host_identity'
 $registry = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::LocalMachine, [Microsoft.Win32.RegistryView]::Registry64)
 $key = $registry.OpenSubKey('SOFTWARE\Microsoft\Cryptography')
-@{pid = $target; start_ticks = $ticks.ToString(); host_key = [string]$key.GetValue('MachineGuid')} | ConvertTo-Json -Compress
+$hostKey = [string]$key.GetValue('MachineGuid')
+if ($diagnostic) {
+    if ($ticks -lt 621355968000010000 -or $ticks.ToString() -notmatch '^[1-9][0-9]{17}$') { Refuse 'process_start_unverified' }
+    if ($hostKey -notmatch '${HOST_KEY_PATTERN}' -or $hostKey -eq '${EMPTY_HOST_KEY}') { Refuse 'host_identity_unverified' }
+    Write-Output 'result:verified'
+    exit 0
+}
+@{pid = $target; start_ticks = $ticks.ToString(); host_key = $hostKey} | ConvertTo-Json -Compress
 `;
-const HOST_KEY = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const HOST_KEY = new RegExp(HOST_KEY_PATTERN, 'i');
+
+const PROBE_STAGES = new Set(['process_lookup', 'process_identity', 'listener_lookup', 'listener_owner', 'local_host_identity']);
+const PROBE_REFUSALS = new Set(['unexpected_process', 'noninteractive_session', 'process_exited', 'listener_owner_unverified', 'process_start_unverified', 'host_identity_unverified']);
+
+function probeFailure(error) {
+  const output = error?.stdout === undefined ? '' : decodePowerShellOutput(error.stdout);
+  const marks = output.split(/\r?\n/);
+  const refusal = marks.findLast(line => line.startsWith('refused:'))?.slice(8);
+  if (PROBE_REFUSALS.has(refusal)) return { status: refusal };
+  const seen = marks.findLast(line => line.startsWith('stage:'))?.slice(6);
+  const stage = PROBE_STAGES.has(seen) ? seen : 'windows_probe';
+  const status = error?.code === 'ENOENT' ? 'probe_unavailable'
+    : error?.killed === true && error?.signal === 'SIGTERM' ? 'probe_timed_out' : 'probe_read_failed';
+  return { status, stage };
+}
 
 /** Return derived identity only for a proven Windows UEFN listener. */
 export async function readEditorRuntime(client, engine, options) {
+  return editorRuntime(client, engine, options, false);
+}
+
+/** Report the exact guard's result without deriving or returning an editor identity. */
+export async function checkEditorRuntimeProof(client, options) {
+  return editorRuntime(client, 'uefn', options, true);
+}
+
+async function editorRuntime(client, engine, options, diagnostic) {
+  const fail = status => diagnostic ? { status } : null;
   const pid = client.instance?.processId;
-  if (engine !== 'uefn' || !Number.isInteger(pid) || pid <= 0 || pid > 0x7fffffff) return null;
+  if (engine !== 'uefn' || !Number.isInteger(pid) || pid <= 0 || pid > 0x7fffffff) return fail('editor_pid_unavailable');
   try {
     const url = new URL(assertLoopbackEpicMcpUrl(client.url));
-    return await readEditorPortRuntime(url.hostname, Number(url.port || (url.protocol === 'https:' ? '443' : '80')),
-      { ...options, expectedPid: pid });
-  } catch { return null; }
+    return await editorPortRuntime(url.hostname, Number(url.port || (url.protocol === 'https:' ? '443' : '80')),
+      { ...options, expectedPid: pid }, diagnostic);
+  } catch { return fail('invalid_loopback_endpoint'); }
 }
 
 /** Borrow the same identity for the editor's own Python and Verse listeners. */
-export async function readEditorPortRuntime(host, port, {
+export async function readEditorPortRuntime(host, port, options) {
+  return editorPortRuntime(host, port, options, false);
+}
+
+async function editorPortRuntime(host, port, {
   expectedPid, platform = process.platform, run = promisify(execFile),
-} = {}) {
-  if (platform !== 'win32' || !Number.isInteger(port) || port < 1 || port > 65535) return null;
+} = {}, diagnostic = false) {
+  const fail = status => diagnostic ? { status } : null;
+  if (platform !== 'win32') return fail('unsupported_platform');
+  if (!Number.isInteger(port) || port < 1 || port > 65535) return fail('invalid_loopback_endpoint');
   try {
     // Reuse the URL loopback policy. A forwarded listener is still refused by
     // the OS process-name/ownership check below.
     const endpoint = host === '::1' ? '[::1]' : host;
-    if (typeof endpoint !== 'string' || !/^(?:localhost|127\.\d+\.\d+\.\d+|\[::1\])$/i.test(endpoint)) return null;
+    if (typeof endpoint !== 'string' || !/^(?:localhost|127\.\d+\.\d+\.\d+|\[::1\])$/i.test(endpoint)) return fail('invalid_loopback_endpoint');
     assertLoopbackEpicMcpUrl('http://' + endpoint + ':' + port);
     const { stdout } = await run(powershellExe(process.env, platform), [
       '-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(READ_EDITOR_RUNTIME, 'utf16le').toString('base64'),
-    ], { env: windowsPowerShellEnv(process.env, { UEFN_RELAY_PID: String(expectedPid || 0), UEFN_RELAY_PORT: String(port) }),
-      encoding: 'buffer', timeout: 10_000, maxBuffer: 2048, windowsHide: true });
-    const { pid, start_ticks, host_key } = JSON.parse(decodePowerShellOutput(stdout));
+    ], { env: windowsPowerShellEnv(process.env, {
+      UEFN_RELAY_PID: String(expectedPid || 0), UEFN_RELAY_PORT: String(port), UEFN_RELAY_DIAG: diagnostic ? '1' : '0',
+    }), encoding: 'buffer', timeout: 10_000, maxBuffer: 2048, windowsHide: true });
+    const output = decodePowerShellOutput(stdout).trim();
+    if (diagnostic) {
+      return output.split(/\r?\n/).at(-1) === 'result:verified'
+        ? { status: 'verified' } : { status: 'probe_output_unverified' };
+    }
+    const { pid, start_ticks, host_key } = JSON.parse(output);
     const owner = pid ?? expectedPid;
     if (!Number.isInteger(owner) || owner <= 0 || owner > 0x7fffffff ||
-        (expectedPid !== undefined && owner !== expectedPid) ||
-        typeof start_ticks !== 'string' || !/^[1-9][0-9]{17}$/.test(start_ticks) ||
-        typeof host_key !== 'string' || !HOST_KEY.test(host_key) || host_key === '00000000-0000-0000-0000-000000000000') return null;
+        (expectedPid !== undefined && owner !== expectedPid)) return fail('listener_owner_unverified');
+    if (typeof start_ticks !== 'string' || !/^[1-9][0-9]{17}$/.test(start_ticks)) return fail('process_start_unverified');
+    if (typeof host_key !== 'string' || !HOST_KEY.test(host_key) || host_key === EMPTY_HOST_KEY) return fail('host_identity_unverified');
+    const ticks = BigInt(start_ticks);
+    const startedAt = Number((ticks - 621355968000000000n) / 10_000n);
+    if (startedAt <= 0) return fail('process_start_unverified');
 
     // Registry identity is a private local key. The digest is scoped to this process
     // creation, so it is shared across connectors without disclosing a host identifier.
     const id = createHmac('sha256', Buffer.from(host_key.replaceAll('-', ''), 'hex'))
       .update(`uefn-editor-relay-runtime/v1\0${owner}\0${start_ticks}`).digest('hex');
-    const ticks = BigInt(start_ticks);
-    const startedAt = Number((ticks - 621355968000000000n) / 10_000n);
     const fileTime = String(ticks - 504911232000000000n);
-    return startedAt > 0 ? { id, pid: owner, startedAt, fileTime } : null;
-  } catch { return null; }
+    return { id, pid: owner, startedAt, fileTime };
+  } catch (error) { return diagnostic ? probeFailure(error) : null; }
 }
 
 /** Recheck the transport after waiting so a replacement editor never inherits a call. */
