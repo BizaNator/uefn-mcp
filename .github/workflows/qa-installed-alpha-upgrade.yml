@@ -1,0 +1,26 @@
+name: Disposable installed Alpha.2 to Alpha.3
+on:
+  push:
+    branches: [vi-cloud/qa-alpha3-installed-upgrade]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  upgrade:
+    runs-on: windows-latest
+    timeout-minutes: 9
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/download-artifact@v4
+        with:
+          name: uefnmcp-desktop-pr-verified-48902781403-1
+          run-id: 48904088801
+          repository: BizaNator/uefn-mcp
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/signed-recovery
+      - name: Verify the installed automatic update
+        shell: pwsh
+        run: ./.github/qa/alpha-upgrade.ps1 -Recovery "$env:RUNNER_TEMP/signed-recovery"
