@@ -134,8 +134,9 @@ function Assert-ProtectedWebviewRuntime {
     $ownedRuntimes = @(Get-CimInstance Win32_Process -Filter "Name = 'msedgewebview2.exe'" | Where-Object {
         ([string]$_.CommandLine).Contains($webviewUserData, [StringComparison]::OrdinalIgnoreCase)
     })
-    if (!$ownedRuntimes.Count -or ($ownedRuntimes | Where-Object { $_.ExecutablePath -notin $runtimeExecutables })) {
-        throw 'The fixture WebView2 process is unavailable or outside the guarded runtime images.'
+    if (!$ownedRuntimes.Count) { throw 'The fixture WebView2 runtime did not start.' }
+    if ($ownedRuntimes | Where-Object { $_.ExecutablePath -notin $runtimeExecutables }) {
+        throw 'The fixture WebView2 runtime is outside the guarded runtime images.'
     }
 }
 
@@ -158,9 +159,8 @@ try {
     $env:USERPROFILE = $profileDir
     $env:HOSTED_MCP_URL = ' '
     Remove-Item Env:HOSTED_MCP_KEY, Env:VERSE_CORTEX_KEY, Env:UEFN_MACHINE_PRESENCE -ErrorAction SilentlyContinue
-    Remove-Item Env:WEBVIEW2_BROWSER_EXECUTABLE_FOLDER, Env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS, Env:WEBVIEW2_CHANNEL_SEARCH_KIND, Env:WEBVIEW2_RELEASE_CHANNEL_PREFERENCE, Env:WEBVIEW2_WAIT_FOR_SCRIPT_DEBUGGER, Env:WEBVIEW2_PIPE_FOR_SCRIPT_DEBUGGER -ErrorAction SilentlyContinue
-    # 1 selects the stable Evergreen WebView2 Runtime.
-    $env:WEBVIEW2_RELEASE_CHANNELS = '1'
+    # Use WebView2's normal preference for its installed Evergreen Runtime.
+    Remove-Item Env:WEBVIEW2_BROWSER_EXECUTABLE_FOLDER, Env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS, Env:WEBVIEW2_CHANNEL_SEARCH_KIND, Env:WEBVIEW2_RELEASE_CHANNELS, Env:WEBVIEW2_RELEASE_CHANNEL_PREFERENCE, Env:WEBVIEW2_WAIT_FOR_SCRIPT_DEBUGGER, Env:WEBVIEW2_PIPE_FOR_SCRIPT_DEBUGGER -ErrorAction SilentlyContinue
     $env:UEFN_HOSTED_EDITOR_RELAY = '0'
     $env:WEBVIEW2_USER_DATA_FOLDER = $webviewUserData
     $app = Start-Process -FilePath $appPath -WorkingDirectory $installDir -PassThru
