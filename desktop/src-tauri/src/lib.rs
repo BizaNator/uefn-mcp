@@ -192,6 +192,9 @@ fn set_privacy(app: AppHandle, window: WebviewWindow, field: String, value: Valu
         let mut shared = state.lock().unwrap();
         let published = shared.client.read_state();
         let pending = shared.client.request_privacy(&published, &field, value)?;
+        if live_host::revokes_live(&pending) {
+            shared.live.revision = shared.live.revision.wrapping_add(1);
+        }
         shared.pending = Some(pending);
     }
     refresh(&app);
@@ -208,6 +211,7 @@ fn set_live_view(app: AppHandle, window: WebviewWindow, on: bool) -> Result<Valu
         let settings = AppSettings { live_view: on, ..shared.settings.clone() };
         save_settings(&settings)?;
         shared.settings = settings;
+        if !on { shared.live.revision = shared.live.revision.wrapping_add(1); }
     }
     refresh(&app);
     Ok(snapshot(&app))

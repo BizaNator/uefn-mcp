@@ -7,6 +7,8 @@
 
 #![cfg_attr(not(windows), allow(dead_code, unused_imports))]
 
+use std::time::{Duration, Instant};
+
 use serde::Serialize;
 use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
@@ -28,6 +30,10 @@ pub struct LiveState {
     pub stopped_until: Option<i64>,
     #[serde(skip)]
     pub stop: bool,
+    #[serde(skip)]
+    bar_heartbeat: Option<Instant>,
+    #[serde(skip)]
+    pub revision: u64,
 }
 
 /// Only the app's own bundled pages may ask for this.
@@ -47,6 +53,10 @@ fn bar_view(app: &AppHandle) -> Value {
 #[tauri::command]
 pub fn get_live(app: AppHandle, window: WebviewWindow) -> Result<Value, String> {
     local_window(&window, &["live"])?;
+    if window.url().map_err(|_| "app_only")?.path() != "/live.html" {
+        return Err("app_only".into());
+    }
+    app.state::<State>().lock().unwrap().live.bar_heartbeat = Some(Instant::now());
     Ok(bar_view(&app))
 }
 
@@ -63,9 +73,12 @@ pub fn stop(app: &AppHandle) {
         let state = app.state::<State>();
         let mut shared = state.lock().unwrap();
         shared.live.stop = true;
+        shared.live.revision = shared.live.revision.wrapping_add(1);
         shared.live.stopped_until = Some(client::now_ms() + STOP_FOR_MS);
     }
-    hide_bar(app);
+    if let Some(window) = app.get_webview_window("live") {
+        let _ = window.hide();
+    }
     refresh(app);
 }
 
@@ -80,9 +93,7 @@ pub fn resume_live_view(app: AppHandle, window: WebviewWindow) -> Result<Value, 
 
 /// The bar at the top of the screen: who is watching, and Stop. Always on top, never focused.
 fn show_bar(app: &AppHandle) -> bool {
-    if let Some(window) = app.get_webview_window("live") {
-        return window.show().is_ok();
-    }
+    if app.get_webview_window("live").is_some() { return false; }
     let built = WebviewWindowBuilder::new(app, "live", WebviewUrl::App("live.html".into()))
         .title("UEFNMCP live view")
         .inner_size(BAR.0, BAR.1)
@@ -94,17 +105,20 @@ fn show_bar(app: &AppHandle) -> bool {
         .visible(false)
         .build();
     let Ok(window) = built else { return false };
-    if let Ok(Some(monitor)) = window.primary_monitor() {
-        let scale = monitor.scale_factor();
-        let left = monitor.position().x as f64 + (monitor.size().width as f64 - BAR.0 * scale) / 2.0;
-        let _ = window.set_position(tauri::PhysicalPosition::new(left.max(0.0) as i32, monitor.position().y));
+    let Ok(Some(monitor)) = window.primary_monitor() else { return false };
+    let scale = monitor.scale_factor();
+    let area = monitor.work_area();
+    if (area.size.width as f64) < BAR.0 * scale || (area.size.height as f64) < BAR.1 * scale {
+        return false;
     }
-    window.show().is_ok()
+    let left = area.position.x as f64 + (area.size.width as f64 - BAR.0 * scale) / 2.0;
+    window.set_position(tauri::PhysicalPosition::new(left.round() as i32, area.position.y)).is_ok()
+        && window.show().is_ok()
 }
 
 fn hide_bar(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("live") {
-        let _ = window.hide();
+        let _ = window.destroy();
     }
 }
 
@@ -114,9 +128,17 @@ fn set_words(app: &AppHandle, words: String) {
     let _ = app.emit_to("live", "live", bar_view(app));
 }
 
+pub(crate) fn revokes_live(pending: &client::Pending) -> bool {
+    match pending.field.as_str() {
+        "paused_until" => pending.value.is_i64(),
+        "remote_commands" | "stills" => pending.value == Value::Bool(false),
+        _ => false,
+    }
+}
+
 /// What the owner allows at this moment.
 #[cfg(windows)]
-fn policy(app: &AppHandle) -> crate::live_session::Policy {
+fn policy(app: &AppHandle, revision: u64, require_bar: bool) -> crate::live_session::Policy {
     use crate::live_session::Policy;
     let state = app.state::<State>();
     let mut shared = state.lock().unwrap();
@@ -127,33 +149,114 @@ fn policy(app: &AppHandle) -> crate::live_session::Policy {
     let published = shared.client.read_state();
     let privacy = published.as_ref().and_then(|value| value.get("privacy"));
     let paused = privacy.and_then(|p| p.get("paused_until")).and_then(Value::as_i64).is_some_and(|until| until > now);
-    let end = if shared.quitting || shared.live.stop {
+    let pending = shared.pending.as_ref().is_some_and(revokes_live);
+    let stills = privacy.and_then(|p| p.get("stills")).and_then(Value::as_bool) == Some(true);
+    let online = published.as_ref().and_then(|p| p.get("status")).and_then(Value::as_str) == Some("ok");
+    let end = if shared.quitting || shared.live.stop || shared.live.revision != revision {
         Some("stopped_at_pc")
     } else if !shared.settings.live_view {
         Some("off_at_pc")
-    } else if shared.live.stopped_until.is_some() || paused || privacy.is_none() {
+    } else if shared.live.stopped_until.is_some() || paused || pending || !stills || !online || shared.client.status() != "running" {
         Some("paused_at_pc")
     } else {
         None
     };
     let input = privacy.and_then(|p| p.get("remote_commands")).and_then(Value::as_bool).unwrap_or(false);
-    Policy { end, input }
+    let recent_bar = shared.live.bar_heartbeat.is_some_and(|time| time.elapsed() <= Duration::from_secs(1));
+    drop(shared);
+    let end = end.or_else(|| (require_bar && (!recent_bar || !bar_visible(app))).then_some("bar_unavailable"));
+    Policy { end, input: end.is_none() && input }
 }
 
 #[cfg(windows)]
-fn connect(address: &str, ticket: &str) -> Result<tungstenite::WebSocket<tungstenite::stream::MaybeTlsStream<std::net::TcpStream>>, &'static str> {
-    use std::time::Duration;
+fn bar_visible(app: &AppHandle) -> bool {
+    use windows_sys::Win32::Foundation::{POINT, RECT};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetWindowRect, IsChild, WindowFromPoint};
+
+    let Some(window) = app.get_webview_window("live") else { return false };
+    if !window.is_visible().unwrap_or(false) || window.is_minimized().unwrap_or(true) { return false; }
+    let Ok(hwnd) = window.hwnd() else { return false };
+    let hwnd = hwnd.0 as _;
+    let mut rect = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+    if unsafe { GetWindowRect(hwnd, &mut rect) } == 0 || rect.right <= rect.left || rect.bottom <= rect.top {
+        return false;
+    }
+    // The bundled bar puts Stop at the right. Do not keep a session if another window covers it.
+    let hit = unsafe { WindowFromPoint(POINT {
+        x: rect.right - ((rect.right - rect.left) / 12).max(1),
+        y: rect.top + (rect.bottom - rect.top) / 2,
+    }) };
+    hit == hwnd || unsafe { IsChild(hwnd, hit) != 0 }
+}
+
+#[cfg(windows)]
+struct RelayIo {
+    stream: std::net::TcpStream,
+    deadline: Option<Instant>,
+}
+
+#[cfg(windows)]
+impl RelayIo {
+    fn timeout(&self, regular: Duration) -> std::io::Result<Duration> {
+        match self.deadline {
+            Some(deadline) => deadline.checked_duration_since(Instant::now())
+                .filter(|left| !left.is_zero())
+                .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::TimedOut)),
+            None => Ok(regular),
+        }
+    }
+}
+
+#[cfg(windows)]
+impl std::io::Read for RelayIo {
+    fn read(&mut self, bytes: &mut [u8]) -> std::io::Result<usize> {
+        self.stream.set_read_timeout(Some(self.timeout(Duration::from_millis(15))?))?;
+        std::io::Read::read(&mut self.stream, bytes)
+    }
+}
+
+#[cfg(windows)]
+impl std::io::Write for RelayIo {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.stream.set_write_timeout(Some(self.timeout(Duration::from_millis(150))?))?;
+        std::io::Write::write(&mut self.stream, bytes)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> { std::io::Write::flush(&mut self.stream) }
+}
+
+#[cfg(windows)]
+fn connect(address: &str, ticket: &str) -> Result<tungstenite::WebSocket<tungstenite::stream::MaybeTlsStream<RelayIo>>, &'static str> {
+    use std::net::{TcpStream, ToSocketAddrs};
     use tungstenite::stream::MaybeTlsStream;
-    // Already installed by another part of the app is fine.
-    #[allow(deprecated)]
+
+    let url = tauri::Url::parse(address).map_err(|_| "bad_offer")?;
+    if url.scheme() != "wss" || url.host_str() != Some("uefnmcp.com") || url.port().is_some()
+        || !url.username().is_empty() || url.password().is_some() || url.path() != "/mcp-api/machines/live/pc" {
+        return Err("bad_offer");
+    }
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let addresses = ("uefnmcp.com", 443).to_socket_addrs().map_err(|_| "connection_failed")?;
+    let stream = addresses.take(4).find_map(|candidate| {
+        let left = deadline.checked_duration_since(Instant::now())?;
+        TcpStream::connect_timeout(&candidate, left).ok()
+    }).ok_or("connection_failed")?;
+
     let _ = rustls::crypto::ring::default_provider().install_default();
     let request = tungstenite::client::ClientRequestBuilder::new(address.parse().map_err(|_| "bad_offer")?)
         .with_sub_protocol(crate::live_session::PROTOCOL)
         .with_sub_protocol(ticket);
-    let (socket, _) = tungstenite::connect(request).map_err(|_| "connection_failed")?;
-    let MaybeTlsStream::Rustls(stream) = socket.get_ref() else { return Err("connection_failed") };
-    stream.sock.set_read_timeout(Some(Duration::from_millis(15))).map_err(|_| "connection_failed")?;
-    stream.sock.set_write_timeout(Some(Duration::from_secs(15))).map_err(|_| "connection_failed")?;
+    let config = tungstenite::protocol::WebSocketConfig::default()
+        .max_message_size(Some(8 * 1024))
+        .max_frame_size(Some(8 * 1024));
+    // This upgrades the connected stream once. An HTTP redirect never receives the ticket.
+    let (mut socket, response) = tungstenite::client_tls_with_config(request, RelayIo { stream, deadline: Some(deadline) }, Some(config), None)
+        .map_err(|_| "connection_failed")?;
+    if response.headers().get("sec-websocket-protocol").and_then(|v| v.to_str().ok()) != Some(crate::live_session::PROTOCOL) {
+        return Err("protocol_unverified");
+    }
+    let MaybeTlsStream::Rustls(stream) = socket.get_mut() else { return Err("connection_failed") };
+    stream.sock.deadline = None;
     Ok(socket)
 }
 
@@ -164,46 +267,57 @@ fn serve(app: &AppHandle, offer: crate::live_session::Offer) -> &'static str {
         Ok(address) => address,
         Err(reason) => return reason,
     };
-    app.state::<State>().lock().unwrap().live.stop = false;
-    let refused = policy(app).end.is_some();
-    // The viewer is told at once when the owner said no; nothing is captured for that.
-    if !refused && !show_bar(app) {
-        return "bar_unavailable";
+    let revision = {
+        let state = app.state::<State>();
+        let mut shared = state.lock().unwrap();
+        shared.live.stop = false;
+        shared.live.bar_heartbeat = None;
+        shared.live.revision
+    };
+    if let Some(reason) = policy(app, revision, false).end {
+        return reason;
     }
     let mut socket = match connect(&address, &offer.ticket) {
         Ok(socket) => socket,
-        Err(reason) => {
-            hide_bar(app);
-            return reason;
-        }
+        Err(reason) => return reason,
     };
-    if !refused {
-        {
-            let state = app.state::<State>();
-            let mut shared = state.lock().unwrap();
-            shared.live.active = true;
-            shared.live.words = crate::live_session::Watching::default().words();
-        }
-        let _ = app.emit_to("live", "live", bar_view(app));
-        refresh(app);
-    }
-    let mut screen = crate::live_win::WinScreen::default();
-    let reason = crate::live_session::run(
-        &mut socket,
-        &mut screen,
-        &mut || policy(app),
-        &mut |people| set_words(app, people.words()),
-    );
+    let reason = serve_connected(app, revision, &mut socket, &mut crate::live_win::WinScreen::default());
     {
         let state = app.state::<State>();
         let mut shared = state.lock().unwrap();
         shared.live.active = false;
-        shared.live.stop = false;
+        shared.live.bar_heartbeat = None;
         shared.live.words.clear();
     }
     hide_bar(app);
     refresh(app);
     reason
+}
+
+/// Run only after an authorized socket and the bundled Stop bar are both ready.
+#[cfg(windows)]
+pub(crate) fn serve_connected<S: std::io::Read + std::io::Write>(
+    app: &AppHandle,
+    revision: u64,
+    socket: &mut tungstenite::WebSocket<S>,
+    screen: &mut dyn crate::live_session::Screen,
+) -> &'static str {
+    if let Some(reason) = policy(app, revision, false).end { return reason; }
+    {
+        let state = app.state::<State>();
+        let mut shared = state.lock().unwrap();
+        shared.live.words = crate::live_session::Watching::default().words();
+    }
+    if !show_bar(app) { return "bar_unavailable"; }
+    let start = Instant::now();
+    while policy(app, revision, true).end == Some("bar_unavailable") {
+        if start.elapsed() > Duration::from_secs(3) { return "bar_unavailable"; }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    if let Some(reason) = policy(app, revision, true).end { return reason; }
+    app.state::<State>().lock().unwrap().live.active = true;
+    refresh(app);
+    crate::live_session::run(socket, screen, &mut || policy(app, revision, true), &mut |people| set_words(app, people.words()))
 }
 
 /// Waits for offers for as long as the app runs. One session at a time.

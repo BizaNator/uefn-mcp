@@ -121,6 +121,9 @@ fn request(app: &AppHandle, field: &str, value: Value) {
         let mut shared = state.lock().unwrap();
         let published = shared.client.read_state();
         if let Ok(pending) = shared.client.request_privacy(&published, field, value) {
+            if crate::live_host::revokes_live(&pending) {
+                shared.live.revision = shared.live.revision.wrapping_add(1);
+            }
             shared.pending = Some(pending);
         }
     }

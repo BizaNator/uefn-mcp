@@ -33,7 +33,7 @@ const ACK_GIVEN_UP_MS: u64 = 5_000;
 const KEEP_ALIVE: Duration = Duration::from_secs(20);
 /// With nobody watching, the relay closes the session; the PC does not hold it open longer either.
 const NOBODY_WATCHING: Duration = Duration::from_secs(150);
-const POLICY_EVERY: Duration = Duration::from_millis(500);
+const MAX_MESSAGES_PER_BATCH: usize = 16;
 
 /// What the client's check-in was handed for this PC.
 #[derive(Clone, Debug, Deserialize)]
@@ -72,7 +72,7 @@ impl Offer {
         if self.hub.is_empty() || self.hub.len() > 512 || self.hub.chars().any(char::is_control) {
             return Err("bad_offer");
         }
-        if now_ms - self.written_at > OFFER_FRESH_MS || self.written_at - now_ms > 60_000 {
+        if now_ms.saturating_sub(self.written_at) > OFFER_FRESH_MS || self.written_at.saturating_sub(now_ms) > 60_000 {
             return Err("stale_offer");
         }
         Ok(format!("wss://{RELAY_HOST}{PC_SOCKET_PATH}?h={}&s={}", query_value(&self.hub), query_value(&self.session_id)))
@@ -189,32 +189,27 @@ fn session<S: Read + Write>(
     let started = Instant::now();
     let now_ms = || started.elapsed().as_millis() as u64;
     let mut allowed = policy();
-    if let Some(reason) = allowed.end {
-        return reason;
-    }
-    let first = match screen.capture() {
-        Ok(frame) => frame,
-        Err(_) if screen.state() != "ok" => Frame { width: 0, height: 0, bgrx: Vec::new() },
-        Err(_) => return "capture_failed",
-    };
-    let mut size = (first.width, first.height);
-    if send(socket, &ToViewer::Hello { w: size.0, h: size.1, privacy_mode: false }).is_err() {
-        return "connection_lost";
-    }
+    if let Some(reason) = allowed.end { return reason; }
+    // Wait for an authenticated viewer before copying any pixels.
+    let mut size = (0, 0);
 
     let mut stream = Stream::default();
     let mut people = Watching::default();
     let mut sent: VecDeque<(u64, u64)> = VecDeque::new();
     let mut shown_state = "";
     let mut next_frame_ms = 0u64;
-    let mut last_policy = Instant::now();
     let mut last_keep_alive = Instant::now();
     let mut nobody_since = Some(Instant::now());
     let mut held: Option<String> = None;
 
     loop {
-        // What the relay and the viewers say.
-        loop {
+        let next = policy();
+        if let Some(reason) = next.end { return reason; }
+        if allowed.input && !next.input { screen.release_all(); }
+        allowed = next;
+
+        // A busy relay cannot starve local Stop and policy.
+        for _ in 0..MAX_MESSAGES_PER_BATCH {
             let message = match socket.read() {
                 Ok(message) => message,
                 Err(error) if waiting(&error) => break,
@@ -264,27 +259,25 @@ fn session<S: Read + Write>(
                         continue;
                     }
                     // The relay passes input from the person in control only; the PC still checks its own rules.
-                    if !allowed.input || shown_state != "ok" {
+                    let next = policy();
+                    if let Some(reason) = next.end { return reason; }
+                    if allowed.input && !next.input { screen.release_all(); }
+                    allowed = next;
+                    if !allowed.input || shown_state != "ok" || screen.state() != "ok" {
+                        screen.release_all();
                         continue;
                     }
-                    if admit(&input, stream.seq(), held.is_some(), screen.local_user_active(), size).is_ok() {
+                    if screen.local_user_active() {
+                        screen.release_all();
+                        continue;
+                    }
+                    if admit(&input, stream.seq(), held.is_some(), false, size).is_ok() {
                         screen.play(&input);
                     }
                 }
             }
         }
 
-        if last_policy.elapsed() >= POLICY_EVERY {
-            last_policy = Instant::now();
-            let next = policy();
-            if let Some(reason) = next.end {
-                return reason;
-            }
-            if allowed.input && !next.input {
-                screen.release_all();
-            }
-            allowed = next;
-        }
         if nobody_since.is_some_and(|since| since.elapsed() >= NOBODY_WATCHING) {
             return "no_viewer";
         }
@@ -325,6 +318,7 @@ fn session<S: Read + Write>(
         if state != "ok" {
             continue;
         }
+        if let Some(reason) = policy().end { return reason; }
         let frame = match screen.capture() {
             Ok(frame) => frame,
             Err(_) => continue, // the screen changed under the copy (a display switched); the next try decides
@@ -347,6 +341,8 @@ fn session<S: Read + Write>(
             next_frame_ms = 0;
             continue;
         }
+        if let Some(reason) = policy().end { return reason; }
+        if screen.state() != "ok" { continue; }
         let ToViewer::Frame { seq, .. } = &packet.header else { continue };
         let seq = *seq;
         let mut bytes = Vec::with_capacity(total);
@@ -491,11 +487,11 @@ mod tests {
         let mut stop = false;
         let (reason, seen) = with_relay(
             move |socket| {
-                assert_eq!(text(socket), serde_json::json!({ "t": "hello", "w": 256, "h": 128, "privacy_mode": false }));
                 socket.send(Message::text(r#"{"t":"viewers","list":[{"name":"Brandon","control":false}],"holder":null,"pc":true}"#)).unwrap();
                 let state = text(socket);
                 assert_eq!(state["t"], "state");
                 assert_eq!(state["screen"], "ok");
+                assert_eq!(text(socket), serde_json::json!({ "t": "hello", "w": 256, "h": 128, "privacy_mode": false }));
                 let (header, length) = frame(socket);
                 assert_eq!(header["full"], true);
                 assert_eq!(header["bytes"].as_array().unwrap().iter().map(|n| n.as_u64().unwrap() as usize).sum::<usize>(), length);
@@ -543,7 +539,6 @@ mod tests {
         let mut asked = 0;
         let (reason, _) = with_relay(
             |socket| {
-                assert_eq!(text(socket)["t"], "hello");
                 socket.send(Message::text(r#"{"t":"viewers","list":[{"name":"Brandon","control":true}],"holder":"Brandon","pc":true}"#)).unwrap();
                 assert_eq!(text(socket), serde_json::json!({ "t": "state", "screen": "locked", "holder": "Brandon" }));
                 socket.send(Message::text(r#"{"t":"key","seq":0,"code":65,"down":true}"#)).unwrap();
@@ -552,11 +547,12 @@ mod tests {
             &mut screen,
             &mut || {
                 asked += 1;
-                Policy { end: (asked > 3).then_some("paused_at_pc"), input: true }
+                Policy { end: (asked > 20).then_some("paused_at_pc"), input: true }
             },
         );
         assert_eq!(reason, "paused_at_pc");
         assert!(screen.played.is_empty());
+        assert_eq!(screen.tick, 0, "locked desktop was not captured");
     }
 
     #[test]
