@@ -60,13 +60,23 @@ pub struct Paths {
     pub script: PathBuf,
 }
 
+/// Tauri gives the resource folder in Windows' long form (`\\?\C:\...`), because it resolves links
+/// in the app's own path. Node cannot load a script from that form (it fails on `lstat 'C:'`), so
+/// the client would end at once on every start. Hand Node the ordinary drive path instead.
+pub fn plain_path(path: PathBuf) -> PathBuf {
+    match path.to_str().and_then(|text| text.strip_prefix(r"\\?\")) {
+        Some(rest) if rest.as_bytes().get(1) == Some(&b':') => PathBuf::from(rest),
+        _ => path,
+    }
+}
+
 pub fn locate(app: &AppHandle) -> Paths {
     #[cfg(debug_assertions)]
     if let Some(dir) = std::env::var_os("UEFNMCP_CLIENT_DIR") {
         return Paths { node: PathBuf::from("node"), client: PathBuf::from(dir),
             script: PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../scripts/presence-child.mjs") };
     }
-    let resources = app.path().resource_dir().unwrap_or_default();
+    let resources = plain_path(app.path().resource_dir().unwrap_or_default());
     let node = resources.join("node").join(if cfg!(windows) { "node.exe" } else { "node" });
     let client = resources.join("client");
     let script = client.join("scripts").join("desktop-presence.mjs");
@@ -132,7 +142,8 @@ impl Supervisor {
             .env_remove("NODE_PATH")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null());
+            // What the client last said, so a client that will not start can be diagnosed.
+            .stderr(std::fs::File::create(data_dir().join("desktop-client.log")).map(Stdio::from).unwrap_or_else(|_| Stdio::null()));
         if let Ok(exe) = std::env::current_exe() {
             // "Start at sign-in" then starts the app (hidden), which starts the client.
             command.env("UEFN_DESKTOP_APP_EXE", exe);
@@ -415,6 +426,15 @@ mod tests {
     fn published(status: &str, remote: bool, paused: Option<i64>) -> Option<Value> {
         Some(json!({ "scope": "s", "status": status, "studios": 2, "trayRequest": "old",
             "privacy": { "autostart": true, "remote_commands": remote, "stills": true, "paused_until": paused } }))
+    }
+
+    #[test]
+    fn node_gets_an_ordinary_drive_path() {
+        let plain = |text: &str| plain_path(PathBuf::from(text)).to_string_lossy().into_owned();
+        assert_eq!(plain(r"\\?\C:\Users\a\AppData\Local\UEFNMCP"), r"C:\Users\a\AppData\Local\UEFNMCP");
+        assert_eq!(plain(r"C:\Users\a"), r"C:\Users\a");
+        assert_eq!(plain(r"\\?\UNC\server\share"), r"\\?\UNC\server\share");
+        assert_eq!(plain("/opt/uefnmcp"), "/opt/uefnmcp");
     }
 
     #[test]
