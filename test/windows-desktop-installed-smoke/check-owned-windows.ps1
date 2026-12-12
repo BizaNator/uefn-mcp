@@ -113,7 +113,8 @@ if (!$link.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Patte
 Wait-ForOwnedUI 'the expanded in-app sign-in page' {
     $current = Find-Ship
     if ($current -and [IntPtr]$current.Current.NativeWindowHandle -eq $shipHandle -and
-        $current.Current.BoundingRectangle.Height -gt 3 * $bounds.Height) { $current }
+        $current.Current.BoundingRectangle.Height -gt 3 * $bounds.Height -and
+        (Find-Control $current 'Continue with Discord' ([System.Windows.Automation.ControlType]::Button))) { $current }
 } | Out-Null
 Write-Host 'Invoking the sign-in link expanded the same app-owned ship window. No provider was selected.'
 if (![OwnedWindowResponse]::PostMessage($shipHandle, 16, [UIntPtr]::Zero, [IntPtr]::Zero)) { throw 'Could not request close.' }
