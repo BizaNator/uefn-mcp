@@ -36,6 +36,11 @@
     <label class="switch"><input type="checkbox" data-privacy="autostart"><span>Start at sign-in</span><small>UEFNMCP starts with Windows, in the tray.</small></label>
     <label class="switch"><input type="checkbox" data-privacy="remote_commands"><span>Allow remote open, close and sync</span><small>People and agents in your Studios can open, close and sync UEFN on this PC.</small></label>
     <label class="switch"><input type="checkbox" data-privacy="stills"><span>Take timed pictures</span><small>A picture of the UEFN window goes to that project's Studio while a project is open.</small></label>
+    <label class="switch"><input type="checkbox" id="live-view"><span>Allow live view</span><small>Signed-in people in your Studios can watch this PC's screen from the Portal, and use its mouse and keyboard if remote open, close and sync is allowed. A bar at the top of the screen says who is watching and has a Stop button. Nothing is recorded.</small></label>
+    <div class="row" id="live-row" hidden>
+      <span id="live-words"></span>
+      <button id="live-button"></button>
+    </div>
     <div class="row" id="pause-row">
       <span>Pause commands and pictures</span>
       <span class="buttons">

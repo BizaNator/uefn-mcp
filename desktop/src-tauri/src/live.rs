@@ -127,6 +127,16 @@ impl Pace {
         LEVELS[self.level]
     }
 
+    /// One step lighter, for a picture that came out too big. False at the lightest level.
+    pub fn lighter(&mut self) -> bool {
+        let moved = self.level + 1 < LEVELS.len();
+        if moved {
+            self.level += 1;
+            self.good = 0;
+        }
+        moved
+    }
+
     /// `ack_ms`: the time from sending a frame to the viewer's acknowledgement of it.
     /// Returns true when the level changed (the next frame must then be a full one).
     pub fn acknowledged(&mut self, ack_ms: u64) -> bool {
@@ -249,6 +259,11 @@ pub struct Packet {
 impl Stream {
     pub fn seq(&self) -> u64 {
         self.seq
+    }
+
+    /// The next packet is a whole picture: a viewer joined, or the screen changed size.
+    pub fn refresh(&mut self) {
+        self.force_full = true;
     }
 
     pub fn acknowledged(&mut self, ack_ms: u64) {

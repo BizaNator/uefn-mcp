@@ -195,7 +195,7 @@ export class PlaytestHostedClient {
   /** Use the exact check-in credential to identify and report any delivered command. */
   #checkinCompatibility;
   #expandedHealthScope;
-  async checkInMachine(args, { replayPending = false, notifications, privacy, capabilityReport, editorLog, healthReport } = {}) {
+  async checkInMachine(args, { replayPending = false, notifications, privacy, capabilityReport, editorLog, healthReport, liveView = false } = {}) {
     await this.connect();
     await this.#authorize();
     const credential = { token: this.#token, session: this.session, url: String(this.url) };
@@ -262,12 +262,16 @@ export class PlaytestHostedClient {
         } else healthReport.suspend?.();
       } catch { /* Leave a failed health sample out of the signed check-in. */ }
     }
-    const { editor_log: _unscopedLog, health: _unscopedHealth, ...presenceFields } = args;
+    const { editor_log: _unscopedLog, health: _unscopedHealth, live_view: _unscopedLive, ...presenceFields } = args;
+    // Live view: only the desktop app can stream, only to the official endpoint, never while this PC is paused.
+    let live = Boolean(liveView) && officialTelemetryEndpoint && !compatibility?.liveView
+      && privacy?.allowed('remote_commands') !== false && privacy?.allowed('stills') !== false;
     const fields = () => ({
       ...presenceFields, ...privacyFields, ...(acks === undefined ? {} : { notice_acks: acks }),
       ...(Array.isArray(inventory) ? { capabilities: inventory } : {}),
       ...(logField ? { editor_log: logField } : {}),
       ...(health ? { health } : {}),
+      ...(live ? { live_view: true } : {}),
     });
     const retryLegacy = error => {
       // A strict legacy argument validator must explicitly reject the optional field before dispatch.
@@ -278,14 +282,17 @@ export class PlaytestHostedClient {
       const unsupportedEditorLog = Boolean(logField) && /\beditor_log\b/.test(message)
         && /-32602|invalid (?:arguments|params)|input validation error/i.test(message);
       const unsupportedHealth = Boolean(health) && healthValidationFailure(error, message);
-      if (!(unsupportedNotices || unsupportedPrivacy || unsupportedInventory || unsupportedEditorLog || unsupportedHealth) ||
+      const unsupportedLive = live && /\blive_view\b/.test(message);
+      if (!(unsupportedNotices || unsupportedPrivacy || unsupportedInventory || unsupportedEditorLog || unsupportedHealth || unsupportedLive) ||
           !/unrecognized|unknown|unexpected|not allowed|additional propert/i.test(message)) throw error;
       this.#checkinCompatibility = { endpoint: credential.url, retryAt: Date.now() + 5 * 60_000,
         notices: Boolean(compatibility?.notices || unsupportedNotices),
         privacy: Boolean(compatibility?.privacy || unsupportedPrivacy),
         inventory: Boolean(compatibility?.inventory || unsupportedInventory),
         editorLog: Boolean(compatibility?.editorLog || unsupportedEditorLog),
-        health: Boolean(compatibility?.health || unsupportedHealth) };
+        health: Boolean(compatibility?.health || unsupportedHealth),
+        liveView: Boolean(compatibility?.liveView || unsupportedLive) };
+      if (unsupportedLive) live = false;
       if (unsupportedNotices) acks = undefined;
       if (unsupportedPrivacy) privacyFields = undefined;
       if (unsupportedInventory) inventory = undefined;
@@ -331,6 +338,10 @@ export class PlaytestHostedClient {
       identifyStillProject: fields => request('project_identify', fields),
       sendStill: fields => request('studio_machine_still_upload', fields),
     };
+    // A waiting live view session is for the desktop app alone; it never reaches a tool result.
+    const liveSession = live && checkin?.live && typeof checkin.live === 'object' ? checkin.live : undefined;
+    if (checkin && Object.hasOwn(checkin, 'live')) delete checkin.live;
+    if (liveSession) stillContext.liveSession = { ...liveSession, origin: new URL(credential.url).origin };
     const ownerEndpoint = !this.#caller && checkin?.studios?.some(studio => typeof studio.operator_seat_managed === 'boolean')
       ? credential.url : undefined;
     if (!replayPending && !checkin?.studios?.some(studio => studio?.ok && studio.command?.command_id)) {

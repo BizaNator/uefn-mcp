@@ -37,6 +37,20 @@ function render(state) {
   $('auto-update').checked = state.settings.auto_update;
   $('channel').value = state.settings.channel;
   $('ship').checked = state.settings.ship;
+  $('live-view').checked = state.settings.live_view;
+  const live = state.live || {};
+  const stopped = live.stopped_until && live.stopped_until > Date.now();
+  $('live-row').hidden = !live.active && !stopped;
+  if (live.active) {
+    $('live-words').textContent = live.words || 'Live view is open';
+    $('live-button').textContent = 'Stop';
+    $('live-button').dataset.do = 'stop_live_view';
+  } else if (stopped) {
+    $('live-words').textContent = 'Live view was stopped here. It is allowed again at ' +
+      new Date(live.stopped_until).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    $('live-button').textContent = 'Allow again now';
+    $('live-button').dataset.do = 'resume_live_view';
+  }
   $('update-words').textContent = updateWords(state.update, state.app_version);
   $('check-update').hidden = state.update.state === 'off';
   $('check-update').disabled = ['checking', 'installing'].includes(state.update.state);
@@ -67,6 +81,8 @@ for (const button of document.querySelectorAll('[data-pause]')) {
 $('resume').addEventListener('click', () => call('set_privacy', { field: 'paused_until', value: null }));
 $('auto-update').addEventListener('change', event => call('set_auto_update', { on: event.target.checked }));
 $('ship').addEventListener('change', event => call('set_ship', { on: event.target.checked }));
+$('live-view').addEventListener('change', event => call('set_live_view', { on: event.target.checked }));
+$('live-button').addEventListener('click', event => call(event.target.dataset.do));
 $('channel').addEventListener('change', event => call('set_channel', { channel: event.target.value }));
 $('check-update').addEventListener('click', () => call('check_update'));
 $('delay-update').addEventListener('click', () => call('delay_update'));

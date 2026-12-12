@@ -104,9 +104,29 @@ UEFNMCP_CLIENT_DIR=/path/to/uefn-mcp cargo run
 
 Presence only publishes tray state on Windows, so elsewhere the window shows "Starting".
 
+## Live view
+
+A signed-in person in one of this PC's Studios can open "Live view" on its Machines card and watch
+the whole desktop, and take the mouse and keyboard. The client says at check-in that this PC can
+stream (`UEFN_DESKTOP_LIVE_VIEW=1`, set by the app, Windows only); the answer carries a waiting
+session, which the client leaves in `%LOCALAPPDATA%\uefn-mcp\live-session.json` for the app. The app
+connects out to `wss://uefnmcp.com/mcp-api/machines/live/pc` and nowhere else, and streams changed
+tiles as JPEGs (`src-tauri/src/live.rs`, `live_session.rs`, `live_host.rs`, `live_win.rs`).
+
+- A bar at the top of the screen says who is watching or controlling, with Stop. No bar, no session.
+  Stop (or closing the bar) ends the session and keeps live view closed for 15 minutes.
+- "Allow live view" in the settings window turns it off. The PC's pause ends a session too.
+- A viewer's mouse and keyboard reach the PC only while "Allow remote open, close and sync" is on,
+  the viewer holds control, the picture they aimed at is fresh, and nobody is using the PC.
+- The lock screen and administrator prompts are not shown and cannot be driven.
+- Nothing is stored: no frame is written to disk here or on the hosted side.
+- Agents never get this path.
+
+A session starts on the PC's next check-in, so opening it can take up to a minute.
+
 ## Not here yet
 
-Live view, remote control and take over.
+The video route (smooth, with sound), a per-app Privacy mode, and the hand-back note to an agent.
 
 ## Taking over from the PowerShell install
 

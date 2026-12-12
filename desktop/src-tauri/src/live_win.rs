@@ -13,7 +13,12 @@ use windows_sys::Win32::Graphics::Gdi::{
     BitBlt, CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GdiFlush, GetDC, ReleaseDC,
     SelectObject, BITMAPINFO, BITMAPINFOHEADER, CAPTUREBLT, DIB_RGB_COLORS, SRCCOPY,
 };
-use windows_sys::Win32::System::StationsAndDesktops::{CloseDesktop, OpenInputDesktop};
+use windows_sys::Win32::Foundation::HANDLE;
+use windows_sys::Win32::System::StationsAndDesktops::{
+    CloseDesktop, GetProcessWindowStation, GetThreadDesktop, GetUserObjectInformationW, OpenInputDesktop,
+    DESKTOP_READOBJECTS, UOI_NAME,
+};
+use windows_sys::Win32::System::Threading::GetCurrentThreadId;
 use windows_sys::Win32::System::SystemInformation::GetTickCount;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     GetLastInputInfo, SendInput, INPUT, INPUT_KEYBOARD, INPUT_MOUSE, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE,
@@ -53,23 +58,37 @@ pub fn desktop() -> Desktop {
     }
 }
 
-/// "ok", or "secure_screen" while the lock screen or an administrator prompt is up.
+fn named_object(handle: HANDLE, name: &str) -> bool {
+    let mut buffer = [0u16; 64];
+    let mut needed = 0;
+    if handle.is_null() || unsafe {
+        GetUserObjectInformationW(handle, UOI_NAME, buffer.as_mut_ptr().cast(), size_of::<[u16; 64]>() as u32, &mut needed)
+    } == 0 { return false; }
+    let length = buffer.iter().position(|unit| *unit == 0).unwrap_or(buffer.len());
+    String::from_utf16(&buffer[..length]).is_ok_and(|value| value.eq_ignore_ascii_case(name))
+}
+
+/// Only the ordinary input desktop of the application's interactive station is eligible.
 pub fn screen_state() -> &'static str {
     unsafe {
-        let input = OpenInputDesktop(0, 0, DESKTOP_SWITCHDESKTOP);
-        if input.is_null() {
+        if !named_object(GetProcessWindowStation(), "WinSta0")
+            || !named_object(GetThreadDesktop(GetCurrentThreadId()), "Default") {
             return "secure_screen";
         }
+        let input = OpenInputDesktop(0, 0, DESKTOP_SWITCHDESKTOP | DESKTOP_READOBJECTS);
+        if input.is_null() { return "secure_screen"; }
+        let ordinary = named_object(input, "Default");
         CloseDesktop(input);
-        "ok"
+        if ordinary { "ok" } else { "secure_screen" }
     }
 }
 
 /// One picture of the whole desktop with the mouse pointer drawn in.
 pub fn capture() -> Result<Frame, &'static str> {
+    if screen_state() != "ok" { return Err("secure_screen"); }
     let area = desktop();
-    if area.w <= 0 || area.h <= 0 {
-        return Err("no_screen");
+    if area.w <= 0 || area.h <= 0 || i64::from(area.w) * i64::from(area.h) > 16_777_216 {
+        return Err("unsupported_screen_size");
     }
     unsafe {
         let screen = GetDC(null_mut());
@@ -155,7 +174,7 @@ impl Injector {
         let mut last: LASTINPUTINFO = unsafe { zeroed() };
         last.cbSize = size_of::<LASTINPUTINFO>() as u32;
         if unsafe { GetLastInputInfo(&mut last) } == 0 {
-            return false;
+            return true;
         }
         let now = unsafe { GetTickCount() };
         if now.wrapping_sub(last.dwTime) > LOCAL_USER_QUIET_MS {
@@ -261,11 +280,11 @@ impl Injector {
     }
 
     fn send(&mut self, input: INPUT) {
+        if screen_state() != "ok" { return; }
         unsafe {
-            SendInput(1, &input, size_of::<INPUT>() as i32);
-            let mut last: LASTINPUTINFO = zeroed();
-            last.cbSize = size_of::<LASTINPUTINFO>() as u32;
-            self.last_sent_tick = Some(if GetLastInputInfo(&mut last) != 0 { last.dwTime } else { GetTickCount() });
+            if SendInput(1, &input, size_of::<INPUT>() as i32) == 1 {
+                self.last_sent_tick = Some(GetTickCount());
+            }
         }
     }
 }
@@ -278,4 +297,30 @@ fn mouse_input(dx: i32, dy: i32, flags: u32, wheel: i32) -> INPUT {
     input.Anonymous.mi.dwFlags = flags;
     input.Anonymous.mi.mouseData = wheel as _;
     input
+}
+
+/// This PC's screen, mouse and keyboard as one session uses them.
+#[derive(Default)]
+pub struct WinScreen {
+    injector: Injector,
+}
+
+impl crate::live_session::Screen for WinScreen {
+    fn state(&self) -> &'static str {
+        screen_state()
+    }
+    fn capture(&mut self) -> Result<Frame, &'static str> {
+        capture()
+    }
+    fn local_user_active(&self) -> bool {
+        self.injector.local_user_active()
+    }
+    fn play(&mut self, message: &FromViewer) {
+        if screen_state() == "ok" && !self.injector.local_user_active() {
+            self.injector.play(message);
+        }
+    }
+    fn release_all(&mut self) {
+        self.injector.release_all();
+    }
 }

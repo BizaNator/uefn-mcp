@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>UEFNMCP live view</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body { margin: 0; display: flex; align-items: center; gap: 10px; padding: 0 8px 0 14px; overflow: hidden; user-select: none;
+    background: #0A0E1C; color: #E8ECF8; border: 1px solid #FFA64D; border-top: 0; font: 13.5px/1.2 "Segoe UI", system-ui, sans-serif; }
+  .lamp { width: 10px; height: 10px; border-radius: 50%; background: #FFA64D; flex: none; animation: beat 1.6s ease-in-out infinite; }
+  @keyframes beat { 50% { opacity: .35; } }
+  @media (prefers-reduced-motion: reduce) { .lamp { animation: none; } }
+  #words { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  button { font: inherit; font-weight: 600; color: #0A0E1C; background: #FFA64D; border: 0; border-radius: 7px; padding: 6px 16px; cursor: pointer; }
+  button:hover { background: #FFC07F; }
+  button:focus-visible { outline: 2px solid #E8ECF8; outline-offset: 2px; }
+</style>
+</head>
+<body>
+<span class="lamp" aria-hidden="true"></span>
+<span id="words" role="status">Live view is open</span>
+<button id="stop">Stop</button>
+<script src="live.js"></script>
+</body>
+</html>
