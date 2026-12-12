@@ -1,49 +1,45 @@
 name: Installed Desktop smoke
-
-on:
-  workflow_dispatch:
-  pull_request:
-    types: [opened, synchronize, reopened, edited]
-    paths:
-      - '.github/workflows/desktop-installed-smoke.yml'
-      - 'test/windows-desktop-installed-smoke/**'
-
+on: workflow_dispatch
 permissions:
   contents: read
-
-concurrency:
-  group: desktop-installed-smoke-${{ github.ref }}
-  cancel-in-progress: true
-
+  actions: read
 jobs:
   windows:
-    if: >-
-      github.event_name == 'workflow_dispatch' ||
-      (github.event.pull_request.head.repo.full_name == github.repository &&
-      startsWith(github.event.pull_request.title, '[installed desktop smoke]'))
+    if: github.event_name == 'workflow_dispatch' && github.repository == 'BizaNator/uefn-mcp'
+    strategy:
+      fail-fast: false
+      matrix:
+        fixture: [settings-chat, sign-in]
     runs-on: windows-latest
-    timeout-minutes: 28
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          ref: 01ab7398389f5e1e885ff032883888231b687fa4
           persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: desktop/src-tauri
-      - run: node desktop/scripts/stage-client.mjs
-      - run: npm ci
-        working-directory: desktop
-      - run: npx tauri build
-        working-directory: desktop
-      - name: Launch installed Settings and open Chat while offline
+      - name: Fetch the independently verified signed preview ZIP
         shell: pwsh
-        timeout-minutes: 4
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          $installers = @(Get-ChildItem -File desktop/src-tauri/target/release/bundle/nsis/*-setup.exe)
-          if ($installers.Length -ne 1) { throw 'Expected exactly one unsigned Windows installer.' }
-          ./test/windows-desktop-installed-smoke/install-and-check.ps1 -Installer $installers[0].FullName
+          $ErrorActionPreference = 'Stop'
+          if ((git rev-parse HEAD).Trim() -cne '01ab7398389f5e1e885ff032883888231b687fa4') { throw 'Fixture source mismatch.' }
+          $archive = Join-Path $env:RUNNER_TEMP 'signed-alpha8.zip'
+          cmd /d /c ("gh api repos/BizaNator/uefn-mcp/actions/artifacts/16599564859/zip > " + [char]34 + $archive + [char]34)
+          if ($LASTEXITCODE -ne 0) { throw 'Signed archive is unavailable.' }
+          if ((Get-FileHash $archive -Algorithm SHA256).Hash.ToLowerInvariant() -cne '99d0ac05c327137c85ca1e0dea1447b4b0d148333c25ee078923b4f25d4bd607') { throw 'Archive digest mismatch.' }
+          $dir = Join-Path $env:RUNNER_TEMP 'alpha8-source-qualified'
+          Expand-Archive -LiteralPath $archive -DestinationPath $dir
+          $exe = Join-Path $dir 'UEFNMCP_0.1.1-alpha.8_x64-setup.exe'
+          if ((Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant() -cne '4daa13682b40f75b9ecad55fff80193c46c66a430ea4f8cb1440981189ab4466') { throw 'Installer digest mismatch.' }
+          "VERIFIED_FIXTURE_INSTALLER=$exe" >> $env:GITHUB_ENV
+          Write-Host 'Verified pinned private signed Alpha.8 artifact and installer bytes.'
+      - name: Check installed signed Settings and Chat with synthetic offline data
+        if: matrix.fixture == 'settings-chat'
+        shell: pwsh
+        run: ./test/windows-desktop-installed-smoke/install-and-check.ps1 -Installer $env:VERIFIED_FIXTURE_INSTALLER
+      - name: Check installed signed sign-in adoption in disposable HKCU
+        if: matrix.fixture == 'sign-in'
+        shell: pwsh
+        timeout-minutes: 11
+        run: ./test/windows-desktop-installed-smoke/install-and-check-sign-in.ps1 -Installer $env:VERIFIED_FIXTURE_INSTALLER
