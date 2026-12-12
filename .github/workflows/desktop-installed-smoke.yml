@@ -28,7 +28,22 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
-      - name: Test the exact existing unsigned package
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri
+      - run: node desktop/scripts/stage-client.mjs
+      - run: npm ci
+        working-directory: desktop
+      - run: npx tauri build
+        working-directory: desktop
+      - name: Launch installed Settings and open Chat while offline
         shell: pwsh
-        timeout-minutes: 5
-        run: ./test/windows-desktop-installed-smoke/reuse-exact-unsigned-for-qualification.ps1
+        timeout-minutes: 4
+        run: |
+          $installers = @(Get-ChildItem -File desktop/src-tauri/target/release/bundle/nsis/*-setup.exe)
+          if ($installers.Length -ne 1) { throw 'Expected exactly one unsigned Windows installer.' }
+          ./test/windows-desktop-installed-smoke/install-and-check.ps1 -Installer $installers[0].FullName
