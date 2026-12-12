@@ -58,7 +58,8 @@ public static class UefnLifecycleSession {
 function Get-LifecycleInventory {
   $names=@('UnrealEditorFortnite-Win64-Shipping','UnrealEditor','FortniteClient-Win64-Shipping','FortniteLauncher','CrashReportClientEditor','CrashReportClient','nxcrashsrv')
   foreach ($process in @(Get-Process -ErrorAction Stop | Where-Object { $names -contains $_.ProcessName })) {
-    $cim=Get-CimInstance -ClassName Win32_Process -Filter "ProcessId = $($process.Id)" -OperationTimeoutSec 3 -ErrorAction Stop
+    # Every WMI read took about 5 seconds on a loaded Studio PC (11 Dec 2026); 3 seconds failed each time.
+    $cim=Get-CimInstance -ClassName Win32_Process -Filter "ProcessId = $($process.Id)" -OperationTimeoutSec 15 -ErrorAction Stop
     # A process that exited during the census is absent, not a custody conflict
     # (dev machine run 2026-11-17: the crash reporter exits a few seconds after a forced kill).
     $process.Refresh()

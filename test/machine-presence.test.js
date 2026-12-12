@@ -562,3 +562,24 @@ test('a hosted Lore sync reports the actual backend without changing the legacy 
     ['done', undefined, 'Synced with Lore.'],
   ]);
 });
+
+test('an editor that started but was still loading at the launch deadline is reported as opened, not failed', async () => {
+  const { takeCommands, STARTED_STILL_LOADING } = await import('../src/machine-launch.js');
+  const reports = [];
+  const hosted = { call: async (name, args) => { reports.push(args); return {}; } };
+  const ask = n => ({ studios: [{ org_id: 'org_a', ok: true, command: { command_id: `${n}2222222-2222-4222-8222-222222222222`, command: 'open', project_id: 'City' } }] });
+  const uncertain = { ok: false, status: 'outcome_unknown_do_not_retry', launched: true, pid: 51160, uncertain: true, error: 'Timed out ' };
+  const deps = (launch, after) => {
+    let asked = 0;
+    return { hosted, accountUid: 'account-2', find: async () => 'C:\\Users\\me\\City\\City.uefnproject', launch: async () => launch, uefnRunning: async () => asked++ > 0 && after };
+  };
+  await takeCommands(ask(1), deps(uncertain, true)).done;
+  assert.deepEqual([reports.at(-1).outcome, reports.at(-1).note], ['done', STARTED_STILL_LOADING]);
+  // The editor is gone again, or the helper never started one: still a failure.
+  await takeCommands(ask(2), deps(uncertain, false)).done;
+  assert.equal(reports.at(-1).outcome, 'failed');
+  await takeCommands(ask(3), deps({ ...uncertain, launched: null, pid: null }, true)).done;
+  assert.equal(reports.at(-1).outcome, 'failed');
+  await takeCommands(ask(4), deps({ ...uncertain, launched: false }, true)).done;
+  assert.equal(reports.at(-1).outcome, 'failed');
+});
