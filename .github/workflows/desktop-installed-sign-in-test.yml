@@ -1,0 +1,38 @@
+name: Installed Desktop HKCU qualification
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    paths:
+      - '.github/workflows/desktop-installed-sign-in-test.yml'
+      - 'test/windows-desktop-installed-smoke/*sign-in*.ps1'
+permissions:
+  contents: read
+jobs:
+  windows:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: windows-latest
+    timeout-minutes: 28
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri
+      - run: node desktop/scripts/stage-client.mjs
+      - run: npm ci
+        working-directory: desktop
+      - run: npx tauri build
+        working-directory: desktop
+      - name: Verify installed sign-in adoption through disposable HKCU
+        shell: pwsh
+        timeout-minutes: 9
+        run: |
+          $installers = @(Get-ChildItem -File desktop/src-tauri/target/release/bundle/nsis/*-setup.exe)
+          if ($installers.Length -ne 1) { throw 'Expected exactly one unsigned Windows installer.' }
+          ./test/windows-desktop-installed-smoke/install-and-check-sign-in.ps1 -Installer $installers[0].FullName

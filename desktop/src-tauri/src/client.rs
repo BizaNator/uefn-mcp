@@ -1,7 +1,7 @@
 //! The Node client the app runs, and the two small files it shares with it.
 //!
 //! presence (src/machine-privacy.js `startPrivacyTray`) writes `tray-<pid>.json`:
-//!   { scope, privacy: { autostart, remote_commands, stills, paused_until }, trayRequest, status, studios }
+//!   { scope, privacy: { autostart, remote_commands, stills, paused_until }, trayRequest, trayOutcome, status, studios }
 //! and reads `tray-<pid>.request.json`:
 //!   { scope, request_id, patch }
 //! A request is only honoured for the scope presence published, so nothing here can act for another account.
@@ -444,11 +444,12 @@ pub fn view(published: &Option<Value>, pending: &mut Option<Pending>, client: &'
 
     // A switch the owner just changed: say so until presence confirms it on its next signed check-in.
     if let (Some(change), Some(state_value)) = (pending.clone(), published.as_ref()) {
-        let applied = state_value.get("trayRequest").and_then(Value::as_str) == Some(change.id.as_str());
+        let completed = state_value.get("trayRequest").and_then(Value::as_str) == Some(change.id.as_str());
+        let failed = state_value.get("trayOutcome").and_then(Value::as_str) == Some("failed");
         let shown = privacy.and_then(|p| p.get(&change.field)).cloned().unwrap_or(Value::Null);
-        if applied && shown == change.value {
+        if completed && !failed && shown == change.value {
             *pending = None;
-        } else if applied || change.since.elapsed() >= CONFIRM_WITHIN {
+        } else if completed || change.since.elapsed() >= CONFIRM_WITHIN {
             *pending = None;
             words = "The change could not be confirmed".into();
         } else {
@@ -520,6 +521,15 @@ mod tests {
         refused.as_mut().unwrap()["trayRequest"] = json!("new");
         let mut pending = Some(change);
         assert_eq!(view(&refused, &mut pending, "running").words, "The change could not be confirmed");
+
+        let mut failed = published("ok", true, None);
+        failed.as_mut().unwrap()["trayRequest"] = json!("new");
+        failed.as_mut().unwrap()["trayOutcome"] = json!("failed");
+        let mut pending = Some(Pending {
+            field: "autostart".into(), value: json!(true), id: "new".into(), since: Instant::now(),
+        });
+        assert_eq!(view(&failed, &mut pending, "running").words, "The change could not be confirmed");
+        assert!(pending.is_none());
     }
 
     #[test]

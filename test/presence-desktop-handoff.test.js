@@ -78,7 +78,7 @@ test('registration migration is an exact existing-value compare-and-swap and hon
   writeFileSync(receiptPath, JSON.stringify({ id: descriptor.id, token: descriptor.token, oldPid: 77, childPid: 88 }));
   assert.equal(await migrateDesktopPresenceAutostart(descriptor, options), true);
   assert.match(program, /AutostartOff[^;]*-ne 1/);
-  assert.match(program, /GetValue\(\$name\) -ceq \$before/);
+  assert.match(program, /GetValue\(\$name, \$null, \[Microsoft\.Win32\.RegistryValueOptions\]::DoNotExpandEnvironmentNames\) -ceq \$before/);
   assert.match(program, /Get-Content -Raw -LiteralPath \$lock/);
   assert.doesNotMatch(program, /CreateSubKey|DeleteValue/);
   assert.equal(await migrateDesktopPresenceAutostart(null, { ...f.client, invoke }), false);

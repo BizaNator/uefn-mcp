@@ -3,7 +3,7 @@ import { createInterface } from 'node:readline';
 import { execFile } from 'node:child_process';
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join, resolve, win32 } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 export async function handleControl(stop, operation) {
@@ -226,6 +226,21 @@ export async function takeOverInstalledClient({ env = process.env, run = execFil
   }));
 }
 
+/**
+ * The PowerShell install's sign-in entry, left behind when its resident was already gone at takeover
+ * (closed by hand, or a restart), still starts the old client at the next sign-in and never the app.
+ * Once this child holds presence, point that stock entry at the app. A sign-in entry the owner turned
+ * off, or any entry that is not the stock PowerShell presence line, is left alone.
+ */
+export async function adoptSignInEntry({ env = process.env, run = execFile, platform = process.platform } = {}) {
+  const app = env.UEFN_DESKTOP_APP_EXE;
+  if (platform !== 'win32' || !app || !env.LOCALAPPDATA) return false;
+  const powershell = win32.join(env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  return new Promise(done => run(powershell, ['-NoProfile', '-NonInteractive', '-File',
+    resolve('client/desktop-adopt-startup.ps1'), '-Application', app, '-ChildId', String(process.pid)],
+  { env, timeout: 20_000, windowsHide: true, maxBuffer: 1024 }, (error, stdout) => done(!error && String(stdout).trim() === 'adopted')));
+}
+
 async function run() {
   const { startMachinePresence } = await import(pathToFileURL(resolve('src/machine-presence.js')));
   const { requestDesktopPresenceHandoff, migrateDesktopPresenceAutostart, recordLegacyDesktopPresenceRelease } =
@@ -237,9 +252,11 @@ async function run() {
       try { previous = recordLegacyDesktopPresenceRelease(legacy); } catch { /* startup stays unchanged */ }
     }
   }
-  const stop = await startMachinePresence({ tray: true });
+  const stop = await startMachinePresence({
+    tray: true,
+    beforeActivate: () => (previous ? migrateDesktopPresenceAutostart(previous) : adoptSignInEntry()).catch(() => false),
+  });
   if (!stop) return;
-  if (previous) void migrateDesktopPresenceAutostart(previous);
   const keepAlive = setInterval(() => {}, 1 << 30);
   const control = createInterface({ input: process.stdin });
   let chain = Promise.resolve();
