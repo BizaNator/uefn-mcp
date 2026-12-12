@@ -10,8 +10,9 @@ use std::mem::{size_of, zeroed};
 use std::ptr::null_mut;
 
 use windows_sys::Win32::Graphics::Gdi::{
-    BitBlt, CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GdiFlush, GetDC, ReleaseDC,
-    SelectObject, BITMAPINFO, BITMAPINFOHEADER, CAPTUREBLT, DIB_RGB_COLORS, SRCCOPY,
+    BitBlt, CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GdiFlush, GetDC, GetMonitorInfoW,
+    MonitorFromWindow, ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER, CAPTUREBLT, DIB_RGB_COLORS,
+    MONITORINFO, MONITOR_DEFAULTTOPRIMARY, SRCCOPY,
 };
 use windows_sys::Win32::Foundation::HANDLE;
 use windows_sys::Win32::System::StationsAndDesktops::{
@@ -27,7 +28,7 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_VIRTUALDESK, MOUSEEVENTF_WHEEL,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    DrawIconEx, GetCursorInfo, GetIconInfo, GetSystemMetrics, CURSORINFO, CURSOR_SHOWING, DI_NORMAL, ICONINFO,
+    DrawIconEx, GetCursorInfo, GetForegroundWindow, GetIconInfo, GetSystemMetrics, CURSORINFO, CURSOR_SHOWING, DI_NORMAL, ICONINFO,
     SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
 };
 
@@ -58,6 +59,35 @@ pub fn desktop() -> Desktop {
     }
 }
 
+/// The most pixels one picture may hold. A copy is four bytes a pixel, several times a second.
+const MAX_PICTURE_PIXELS: i64 = 16_777_216;
+
+/// Whether an area is small enough to copy as one picture.
+pub fn fits(area: Desktop) -> bool {
+    area.w > 0 && area.h > 0 && i64::from(area.w) * i64::from(area.h) <= MAX_PICTURE_PIXELS
+}
+
+/// The monitor that holds the window in use, or the main monitor when no window is.
+fn active_monitor() -> Option<Desktop> {
+    unsafe {
+        let monitor = MonitorFromWindow(GetForegroundWindow(), MONITOR_DEFAULTTOPRIMARY);
+        if monitor.is_null() { return None; }
+        let mut info: MONITORINFO = zeroed();
+        info.cbSize = size_of::<MONITORINFO>() as u32;
+        if GetMonitorInfoW(monitor, &mut info) == 0 { return None; }
+        let edge = info.rcMonitor;
+        Some(Desktop { x: edge.left, y: edge.top, w: edge.right - edge.left, h: edge.bottom - edge.top })
+    }
+}
+
+/// The part of the desktop a session shows: every monitor together while that fits in one picture,
+/// otherwise the monitor in use. A PC with many large monitors would otherwise show nothing at all.
+pub fn shown_area() -> Desktop {
+    let whole = desktop();
+    if fits(whole) { return whole; }
+    active_monitor().unwrap_or(whole)
+}
+
 fn named_object(handle: HANDLE, name: &str) -> bool {
     let mut buffer = [0u16; 64];
     let mut needed = 0;
@@ -83,11 +113,11 @@ pub fn screen_state() -> &'static str {
     }
 }
 
-/// One picture of the whole desktop with the mouse pointer drawn in.
+/// One picture of the shown area with the mouse pointer drawn in.
 pub fn capture() -> Result<Frame, &'static str> {
     if screen_state() != "ok" { return Err("secure_screen"); }
-    let area = desktop();
-    if area.w <= 0 || area.h <= 0 || i64::from(area.w) * i64::from(area.h) > 16_777_216 {
+    let area = shown_area();
+    if !fits(area) {
         return Err("unsupported_screen_size");
     }
     unsafe {
@@ -189,7 +219,7 @@ impl Injector {
 
     /// Plays one message that `live::admit` already let through. Coordinates are frame pixels.
     pub fn play(&mut self, message: &FromViewer) {
-        let area = desktop();
+        let area = shown_area();
         match message {
             FromViewer::Ack { .. } => {}
             FromViewer::Pointer { x, y, buttons, .. } => {
@@ -259,11 +289,12 @@ impl Injector {
     }
 
     fn mouse(&mut self, area: Desktop, x: i32, y: i32, flags: u32, wheel: i32) {
-        // Absolute mouse input runs 0..65535 across all monitors together.
-        let across = |value: i32, size: i32| ((value as i64 * 65_535) / (size.max(2) as i64 - 1)) as i32;
+        // Absolute mouse input runs 0..65535 across all monitors together; the picture may be one of them.
+        let whole = desktop();
+        let across = |value: i32, size: i32| ((value as i64 * 65_535) / (size.max(2) as i64 - 1)).clamp(0, 65_535) as i32;
         let input = mouse_input(
-            across(x, area.w),
-            across(y, area.h),
+            across(area.x - whole.x + x.clamp(0, area.w.max(1) - 1), whole.w),
+            across(area.y - whole.y + y.clamp(0, area.h.max(1) - 1), whole.h),
             flags | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK,
             wheel,
         );

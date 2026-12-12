@@ -34,6 +34,8 @@ const KEEP_ALIVE: Duration = Duration::from_secs(20);
 /// With nobody watching, the relay closes the session; the PC does not hold it open longer either.
 const NOBODY_WATCHING: Duration = Duration::from_secs(150);
 const MAX_MESSAGES_PER_BATCH: usize = 16;
+/// Screen copies that keep failing this long end the session with a reason.
+const CAPTURE_GIVEN_UP: Duration = Duration::from_secs(10);
 
 /// What the client's check-in was handed for this PC.
 #[derive(Clone, Debug, Deserialize)]
@@ -200,6 +202,7 @@ fn session<S: Read + Write>(
     let mut next_frame_ms = 0u64;
     let mut last_keep_alive = Instant::now();
     let mut nobody_since = Some(Instant::now());
+    let mut failing_since: Option<Instant> = None;
     let mut held: Option<String> = None;
     let mut local_first = false;
 
@@ -326,8 +329,14 @@ fn session<S: Read + Write>(
         }
         if let Some(reason) = policy().end { return reason; }
         let frame = match screen.capture() {
-            Ok(frame) => frame,
-            Err(_) => continue, // the screen changed under the copy (a display switched); the next try decides
+            Ok(frame) => { failing_since = None; frame }
+            // A picture this PC can never make ends the session with a reason instead of a black page.
+            Err("unsupported_screen_size") => return "capture_failed",
+            // The screen changed under the copy (a display switched): the next tries decide, for a while.
+            Err(_) => {
+                if failing_since.get_or_insert_with(Instant::now).elapsed() >= CAPTURE_GIVEN_UP { return "capture_failed"; }
+                continue;
+            }
         };
         if (frame.width, frame.height) != size {
             size = (frame.width, frame.height);
@@ -421,6 +430,7 @@ mod tests {
         tick: u8,
         locked: bool,
         local_user: bool,
+        too_large: bool,
         played: Vec<String>,
         released: u32,
     }
@@ -430,6 +440,7 @@ mod tests {
             if self.locked { "secure_screen" } else { "ok" }
         }
         fn capture(&mut self) -> Result<Frame, &'static str> {
+            if self.too_large { return Err("unsupported_screen_size"); }
             self.tick = self.tick.wrapping_add(40);
             Ok(Frame { width: 256, height: 128, bgrx: vec![self.tick; 256 * 128 * 4] })
         }
@@ -485,6 +496,21 @@ mod tests {
     }
 
     const OPEN: Policy = Policy { end: None, input: true };
+
+    #[test]
+    fn a_screen_that_cannot_be_copied_ends_the_session_with_a_reason() {
+        let mut screen = Fake { too_large: true, ..Fake::default() };
+        let (reason, _) = with_relay(
+            |socket| {
+                socket.send(Message::text(r#"{"t":"viewers","list":[{"name":"Brandon","control":false}],"holder":null,"pc":true}"#)).unwrap();
+                assert_eq!(text(socket)["t"], "state");
+                assert_eq!(text(socket), serde_json::json!({ "t": "bye", "reason": "capture_failed" }));
+            },
+            &mut screen,
+            &mut || Policy { end: None, input: true },
+        );
+        assert_eq!(reason, "capture_failed");
+    }
 
     #[test]
     fn nothing_is_sent_until_someone_watches_and_input_needs_the_seat() {

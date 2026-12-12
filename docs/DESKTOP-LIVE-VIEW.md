@@ -59,6 +59,9 @@ written.
 
 - Any PC in a Studio shows its whole desktop to the people of that Studio who may watch it. A
   blocked agent is as often stuck on a web sign-in or a project folder as on UEFN.
+- A desktop too large for one picture (more than 16,777,216 pixels across all monitors) shows the
+  monitor that holds the window in use. A screen the app cannot copy ends the session with
+  `capture_failed`; it never leaves the viewer on a black page.
 - "Privacy mode" is one more switch on the PC, off by default. On, a viewer sees only the windows of
   the allowed apps (the list `window-capture.js` already has: UEFN, Fortnite, the Epic launcher,
   Lore, P4V, OBS, VS Code) and everything else is blanked.
