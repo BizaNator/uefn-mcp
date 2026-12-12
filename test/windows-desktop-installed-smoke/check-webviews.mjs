@@ -130,12 +130,12 @@ const SETTINGS_STATE = '(' + (async () => {
   if (!window.__TAURI__?.core?.invoke) return null;
   const words = document.getElementById('words')?.textContent;
   const chat = document.querySelector('[data-open="chat"]');
-  if (!chat || words !== 'Not signed in yet') return null;
+  if (!chat || !words) return null;
   const state = await window.__TAURI__.core.invoke('get_state');
   const { left, top, width, height } = chat.getBoundingClientRect();
   if (!width || !height) return null;
   return { app: state.app_version, client: state.client_version, signedIn: state.view.signed_in,
-    clientStatus: state.view.client, autoUpdate: state.settings.auto_update,
+    clientStatus: state.view.client, autoUpdate: state.settings.auto_update, renderedSignedOut: words === 'Not signed in yet',
     x: left + width / 2, y: top + height / 2 };
 }).toString() + ')()';
 
@@ -157,22 +157,34 @@ export async function checkWebviews({ port, expectedApp, expectedClient, fetchIm
     return response.result?.value;
   }
   try {
-    const settings = await until('bundled Settings and its signed-out resident state', async () => {
+    const settings = await until('bundled Settings IPC', async () => {
       for (const session of browser.sessions) {
         const url = await evalIn(session, 'location.href');
         if (!SETTINGS.test(url)) continue;
         const snapshot = await evalIn(session, SETTINGS_STATE);
-        if (snapshot?.clientStatus === 'running') return { session, snapshot };
+        if (snapshot) return { session, snapshot };
       }
       return null;
-    }, 35_000);
+    }, 20_000);
     assert.equal(settings.snapshot.app, expectedApp);
     assert.equal(settings.snapshot.client, expectedClient);
     assert.equal(settings.snapshot.signedIn, false);
     assert.equal(settings.snapshot.autoUpdate, false);
+    console.log('Installed Settings rendered with the expected app and client versions.');
+    let lastClientState = settings.snapshot.clientStatus;
+    const ready = await until('the installed signed-out resident', async () => {
+      const snapshot = await evalIn(settings.session, SETTINGS_STATE);
+      lastClientState = snapshot?.clientStatus;
+      return snapshot?.renderedSignedOut && snapshot.clientStatus === 'running' ? snapshot : null;
+    }, 25_000).catch(error => {
+      if (['running', 'restarting', 'stopped', 'missing'].includes(lastClientState)) {
+        console.error('Last installed client state: ' + lastClientState);
+      }
+      throw error;
+    });
     for (const type of ['mousePressed', 'mouseReleased']) {
       await browser.send('Input.dispatchMouseEvent', {
-        type, x: settings.snapshot.x, y: settings.snapshot.y, button: 'left', clickCount: 1,
+        type, x: ready.x, y: ready.y, button: 'left', clickCount: 1,
         buttons: type === 'mousePressed' ? 1 : 0,
       }, settings.session);
     }

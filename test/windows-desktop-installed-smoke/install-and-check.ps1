@@ -11,7 +11,15 @@ if ((Get-Process -Id $PID).SessionId -eq 0 -or ![Environment]::UserInteractive) 
 $runRegistry = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 $uninstallKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\UEFNMCP'
 $startupValue = 'UEFN-MCP-Presence'
-$existingStartup = Get-ItemPropertyValue -LiteralPath $runRegistry -Name $startupValue -ErrorAction SilentlyContinue
+
+function Read-RegistryValue([string]$Key, [string]$Name) {
+    if (Test-Path -LiteralPath $Key) {
+        $registry = Get-Item -LiteralPath $Key
+        try { $registry.GetValue($Name) } finally { $registry.Dispose() }
+    }
+}
+
+$existingStartup = Read-RegistryValue $runRegistry $startupValue
 if ((Test-Path -LiteralPath $uninstallKey) -or $existingStartup) {
     throw 'The disposable runner already has UEFNMCP registered.'
 }
@@ -21,9 +29,8 @@ $runtimeKeys = @(
     "HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\$runtimeGuid",
     "HKCU:\SOFTWARE\Microsoft\EdgeUpdate\Clients\$runtimeGuid"
 )
-$versions = @($runtimeKeys | ForEach-Object {
-    (Get-ItemProperty -LiteralPath $_ -Name pv -ErrorAction SilentlyContinue).pv
-} | Where-Object { $_ -match '^\d+\.\d+\.\d+\.\d+$' -and $_ -ne '0.0.0.0' })
+$versions = @($runtimeKeys | ForEach-Object { Read-RegistryValue $_ 'pv' } |
+    Where-Object { $_ -match '^\d+\.\d+\.\d+\.\d+$' -and $_ -ne '0.0.0.0' })
 $runtimeParent = Join-Path ([Environment]::GetEnvironmentVariable('ProgramFiles(x86)')) 'Microsoft\EdgeWebView\Application'
 $runtimeExecutables = @($versions | ForEach-Object { Join-Path (Join-Path $runtimeParent $_) 'msedgewebview2.exe' } |
     Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Sort-Object -Unique)
@@ -94,7 +101,11 @@ function Get-OwnedResident([switch]$RequirePublishedState) {
     $published = Join-Path $dataDir "machine-privacy-tray\tray-$nodePid.json"
     if ($RequirePublishedState -and !(Test-Path -LiteralPath $published -PathType Leaf)) { return }
     $nodeProcess = Get-CimInstance Win32_Process -Filter "ProcessId = $nodePid"
-    if ($nodeProcess.ParentProcessId -eq $app.Id -and $nodeProcess.ExecutablePath -eq $nodePath) {
+    $reportedImage = [string]$nodeProcess.ExecutablePath
+    if ($reportedImage.StartsWith('\\?\') -and $reportedImage.Substring(4) -match '^[A-Za-z]:\\') {
+        $reportedImage = $reportedImage.Substring(4)
+    }
+    if ($nodeProcess.ParentProcessId -eq $app.Id -and $reportedImage -eq $nodePath) {
         Get-Process -Id $nodePid -ErrorAction SilentlyContinue
     }
 }
@@ -109,6 +120,7 @@ try {
     foreach ($file in @($appPath, $nodePath, (Join-Path $installDir 'client\scripts\desktop-presence.mjs'))) {
         if (!(Test-Path -LiteralPath $file -PathType Leaf)) { throw "The installed app is missing $([IO.Path]::GetFileName($file))." }
     }
+    Write-Host 'Unsigned bundle installed in the fixture directory.'
     Block-NonLoopback $appPath
     Block-NonLoopback $nodePath
 
@@ -141,12 +153,13 @@ try {
             throw 'The DevTools endpoint is not owned by the isolated fixture WebView2.'
         }
     }
+    Write-Host 'Isolated WebView2 DevTools verified on loopback.'
 
     node (Join-Path $PSScriptRoot 'check-webviews.mjs') $port $sourceAppVersion $sourceClientVersion
     if ($LASTEXITCODE -ne 0) { throw 'The installed Settings or Chat smoke check failed.' }
     $resident = Get-OwnedResident -RequirePublishedState
     if (!$resident) { throw 'The bundled Node child did not publish its own fixture presence state.' }
-    $startupAfter = Get-ItemPropertyValue -LiteralPath $runRegistry -Name $startupValue -ErrorAction SilentlyContinue
+    $startupAfter = Read-RegistryValue $runRegistry $startupValue
     if ($startupAfter -ne $existingStartup) { throw 'The fixture changed the Start at sign-in setting.' }
     Write-Host 'The installed Node resident owns its lock and signed-out tray state.'
 } finally {
