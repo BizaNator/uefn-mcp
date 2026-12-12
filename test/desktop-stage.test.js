@@ -81,6 +81,7 @@ test('desktop update binds notice, verified close and reopening to one attempt a
   let park = false;
   let verified = false;
   let hold = false;
+  let invalidate = false;
   const fileTime = "134168400000000000";
   const projectPath = 'C:/Islands/Demo/Demo.uefnproject';
   const a = '00000000-0000-4000-8000-000000000001';
@@ -92,7 +93,10 @@ test('desktop update binds notice, verified close and reopening to one attempt a
     holdRuntime: async (id, operation) => {
       assert.equal(id, 'exact-editor');
       hold = true;
-      try { return await operation(); } finally { hold = false; }
+      try {
+        if (invalidate) assert.equal(await control('invalidate', 'read'), true);
+        return await operation();
+      } finally { hold = false; }
     },
     launchEditor: async options => {
       if (options.action === 'close') assert.equal(hold, true);
@@ -121,6 +125,16 @@ test('desktop update binds notice, verified close and reopening to one attempt a
   assert.equal(report().state, 'failed');
   assert.equal(await control('commit', b, '1.2.3'), false);
 
+  invalidate = true;
+  assert.equal(await control('notice', b, '60'), true);
+  elapsed += 60_000;
+  assert.equal(await control('close', b, '1.2.3'), true);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(report().reason, 'admission_invalidated');
+  assert.equal(report().note, 'The exact UEFN project could not be saved and closed safely.');
+  assert.equal(calls.length, 1);
+
+  invalidate = false;
   assert.equal(await control('notice', a, '60'), true);
   now += 60_000;
   elapsed += 60_000;
@@ -130,6 +144,8 @@ test('desktop update binds notice, verified close and reopening to one attempt a
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(report().id, a);
   assert.equal(report().state, 'closed');
+  assert.equal(report().note, '');
+  assert.equal(report().reason, undefined);
   assert.deepEqual(calls.at(-1), { projectPath, action: 'close', saveBeforeClose: true, allowSavedHungClose: true, expectedEditorPid: 77, expectedStartFileTime: fileTime, useScheduledTask: false,
     desktopUpdateRecovery: true, secondDesktopSaveFailure: false, desktopUpdateAttempt: a, desktopUpdateVersion: '1.2.3' });
   assert.equal(await control('commit', b, '1.2.3'), false);
@@ -257,23 +273,41 @@ test('an unverified save or replacement editor never triggers a force-close retr
   const env = { LOCALAPPDATA: mkdtempSync(join(tmpdir(), 'desk-frozen-')) };
   t.after(() => rmSync(env.LOCALAPPDATA, { recursive: true, force: true }));
   const calls = [];
+  let status = 'outcome_unknown_do_not_retry';
   const runtime = { id: 'r1', pid: 77, fileTime: '134000000000000000' };
   const deps = { env, id: 'attempt', uefnRunning: async () => true, openProjectFile: async () => 'C:/Islands/Demo/Demo.uefnproject',
     readRuntime: async () => runtime, holdRuntime: async (_id, work) => work(),
     launchEditor: async opts => {
       calls.push(opts.force ? 'force' : 'save-close');
       assert.equal(opts.expectedEditorPid, 77);
-      return { ok: false, closed: false };
+      return { ok: false, closed: false, status, uncertain: false };
     } };
+  const report = () => JSON.parse(readFileSync(child.closeFile(env), 'utf8'));
+  const ownerNote = 'The exact UEFN project could not be saved and closed safely.';
   await child.saveAndClose(deps);
   assert.deepEqual(calls, ['save-close']);
-  assert.equal(JSON.parse(readFileSync(child.closeFile(env), 'utf8')).state, 'failed');
+  assert.equal(report().state, 'failed');
+  assert.equal(report().note, ownerNote);
+  assert.equal(report().reason, 'outcome_unknown_do_not_retry');
+
+  status = 'private_account_marker';
+  await child.saveAndClose(deps);
+  assert.equal(report().note, ownerNote);
+  assert.equal(report().reason, 'refused');
 
   calls.length = 0;
   let reads = 0;
   await child.saveAndClose({ ...deps, readRuntime: async () => (++reads > 1 ? { ...runtime, id: 'r2' } : runtime) });
   assert.deepEqual(calls, []);
-  assert.equal(JSON.parse(readFileSync(child.closeFile(env), 'utf8')).state, 'failed');
+  assert.equal(report().state, 'failed');
+  assert.equal(report().note, ownerNote);
+  assert.equal(report().reason, 'runtime_changed');
+
+  reads = 0;
+  await child.saveAndClose({ ...deps, readRuntime: async () => (++reads > 1 ? null : runtime) });
+  assert.deepEqual(calls, []);
+  assert.equal(report().note, ownerNote);
+  assert.equal(report().reason, 'runtime_unverified');
 });
 
 test('only a confirmed responsive save rejection at least 15 minutes earlier arms another attempt', async t => {
@@ -307,8 +341,13 @@ test('only a confirmed responsive save rejection at least 15 minutes earlier arm
   };
   await attempt(1);
   assert.equal(seen.desktopUpdateVersion, '1.2.3');
+  const confirmed = JSON.parse(readFileSync(child.closeFile(env), 'utf8'));
+  assert.equal(confirmed.state, 'failed');
+  assert.equal(confirmed.reason, 'save_failed_responsive');
+  assert.equal(confirmed.note, 'UEFN rejected the save. A second confirmed failure may close it and lose unsaved changes.');
   await attempt(2); // only one minute elapsed, even when "Install now" initiated it.
   assert.deepEqual(calls, [false]);
+  assert.equal(JSON.parse(readFileSync(child.closeFile(env), 'utf8')).reason, 'save_retry_wait');
   elapsed += 13 * 60_000;
   status = 'refused';
   await attempt(3);
