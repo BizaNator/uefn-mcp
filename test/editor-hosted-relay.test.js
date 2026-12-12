@@ -9,7 +9,7 @@ import { editorRelayTransport } from '../src/editor-relay-hints.js';
 import { PlaytestHostedClient } from '../src/playtest-hosted.js';
 import { schemaSha256 } from '../src/epic-native-tools.js';
 import { readEditorRuntime } from '../src/editor-execution-guard.js';
-import { startEditorRelay, stopEditorRelay, editorRelayStatus, relayCatalog, superviseEditorRelay, withTimedEditor } from '../src/editor-hosted-relay.js';
+import { startEditorRelay, stopEditorRelay, editorRelayStatus, relayCatalog, superviseEditorRelay, retireClosedEditorRelay, withTimedEditor } from '../src/editor-hosted-relay.js';
 const discovery = { ok: true, endpoint: 'http://127.0.0.1:8010/mcp', identity: { instance: { processId: 42, projectName: 'City' }, serverInfo: { name: 'Epic' } }, catalog: { toolsets: [{ name: 'Test.Tools', described: true, tools: [{ name: 'Test.Tools.Act', inputSchema: { type: 'object', properties: {} } }] }] } };
 const schema = discovery.catalog.toolsets[0].tools[0].inputSchema;
 const makeClient = (act, connect) => ({ url: discovery.endpoint, instance: discovery.identity.instance, serverInfo: discovery.identity.serverInfo, connect: connect || (async () => {}), request: async (method, args) => { if (method === 'tools/list') return { tools: [{ name: 'describe_toolset' }, { name: 'call_tool' }] }; if (args.name === 'describe_toolset') return { structuredContent: { tools: discovery.catalog.toolsets[0].tools } }; return act(); } });
@@ -246,7 +246,7 @@ test('relay autostart uses the island name or the editor log, and waits for the 
   assert.equal(tries, 1);
 });
 
-async function socketFixture(t, { legacy = false, loseReceipt = false } = {}) {
+async function socketFixture(t, { legacy = false, loseReceipt = false, supervised = false, beforeNativeResult } = {}) {
   const server = new WebSocketServer({
     host: '127.0.0.1', port: 0,
     path: legacy ? '/mcp/editor-relay/notifications' : '/mcp/editor-relay/notifications/v2',
@@ -314,16 +314,21 @@ async function socketFixture(t, { legacy = false, loseReceipt = false } = {}) {
       return Response.json({ jsonrpc: '2.0', id: message.id, result });
     },
   });
-  const client = makeClient(async () => { calls.native++; return { content: [{ type: 'text', text: 'fixture result' }] }; });
+  const client = makeClient(async () => {
+    calls.native++;
+    await beforeNativeResult?.();
+    return { content: [{ type: 'text', text: 'fixture result' }] };
+  });
   const transportClock = legacy ? {
     now: () => performance.now() * 100,
     setTimer: (fn, delay) => setTimeout(fn, delay / 100),
     random: () => 0.5,
   } : undefined;
-  const started = await startEditorRelay({ project_id: 'city', machine_id: 'fixture-machine' }, {
-    hosted, client, discover: async () => discovery, transportClock,
+  const start = () => startEditorRelay({ project_id: 'city', machine_id: 'fixture-machine' }, {
+    hosted, client, discover: async () => discovery, transportClock, supervised,
   });
-  return { connections, attempts, calls, requests, started, auth, command };
+  const started = await start();
+  return { connections, attempts, calls, requests, started, auth, command, start };
 }
 
 async function waitFor(predicate, timeout = 5000) {
@@ -331,6 +336,30 @@ async function waitFor(predicate, timeout = 5000) {
   while (!predicate() && Date.now() < end) await new Promise(resolve => setTimeout(resolve, 5));
   assert.ok(predicate(), 'fixture condition did not occur within its deadline');
 }
+
+test('a confirmed editor exit drains only an idle supervised connector and allows another attach', async t => {
+  let finish;
+  const nativeResult = new Promise(resolve => { finish = resolve; });
+  const f = await socketFixture(t, { supervised: true, beforeNativeResult: () => nativeResult });
+  t.after(finish);
+  await waitFor(() => f.connections.length === 1);
+  f.connections[0].socket.send(JSON.stringify({ type: 'command', command: f.command }));
+  await waitFor(() => f.calls.native === 1);
+  retireClosedEditorRelay();
+  assert.equal(editorRelayStatus().stop_requested, false, 'keep the existing custody completion path');
+  finish();
+  await waitFor(() => editorRelayStatus().completed === 1);
+  assert.equal(f.calls.receipts.length, 1);
+  assert.equal(f.calls.receipts[0].status, 'completed');
+  retireClosedEditorRelay();
+  assert.equal((await done()).state, 'stopped');
+  const next = await f.start();
+  assert.equal(next.state, 'running');
+  await waitFor(() => f.connections.length === 2);
+  const registered = f.requests.filter(row => row.name === 'editor_relay_register');
+  assert.equal(registered.length, 2);
+  assert.notEqual(registered[0].args.session_nonce, registered[1].args.session_nonce);
+});
 
 test('v2 receives commands and repeats only a lost receipt over HTTPS', async t => {
   const f = await socketFixture(t, { loseReceipt: true });

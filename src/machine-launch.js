@@ -91,7 +91,8 @@ export async function projectFileFor(projectId, deps = {}) {
 export async function runMachineCommand({ command, projectFile, projectId }, deps) {
   if (!MACHINE_COMMANDS.includes(command)) return { ok: false, note: 'Unknown command.' };
   const progress = deps.progress || (() => {});
-  const open = await deps.uefnRunning();
+  const open = await (command === 'open' ? deps.probeUefnRunning || deps.uefnRunning : deps.uefnRunning)();
+  if (command === 'open' && open == null) return { ok: false, note: 'Could not verify whether UEFN is open on this PC.' };
   if (command === 'open' && open) return { ok: false, note: 'UEFN is already open on this PC.' };
   if (command === 'close' && !open) return { ok: false, note: 'UEFN is not open on this PC.' };
   if (!projectFile && command !== 'sync') return { ok: false, note: 'That project is not on this PC.' };
@@ -169,6 +170,7 @@ const busyReceipt = { outcome: 'failed', note: 'This PC is already running a com
 const knownNotes = new Set([
   'Unknown command.',
   'UEFN is already open on this PC.',
+  'Could not verify whether UEFN is open on this PC.',
   'UEFN is not open on this PC.',
   'That project is not on this PC.',
   'No island folder on this PC to sync.',
