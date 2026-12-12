@@ -163,14 +163,24 @@ impl Pace {
 #[derive(Debug, Serialize, PartialEq)]
 #[serde(tag = "t", rename_all = "snake_case")]
 pub enum ToViewer {
-    Hello { w: u32, h: u32, privacy_mode: bool },
+    /// `screen` is the monitor in the picture and `screens` every monitor a viewer may pick, left to right.
+    Hello { w: u32, h: u32, privacy_mode: bool, screen: u32, screens: Vec<Monitor> },
     Frame { seq: u64, scale: u32, full: bool, rects: Vec<Rect>, bytes: Vec<u32> },
     /// ok | locked | elevation: what the PC can show right now.
     State { screen: &'static str, holder: Option<String> },
     Bye { reason: &'static str },
 }
 
-/// What a viewer may send. Everything but `Ack` is honoured only while that viewer holds the seat.
+/// One monitor of the PC as a viewer's picker shows it. `id` counts from 1, left to right.
+#[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
+pub struct Monitor {
+    pub id: u32,
+    pub w: u32,
+    pub h: u32,
+    pub main: bool,
+}
+
+/// What a viewer may send. Everything but `Ack` and `Screen` is honoured only while that viewer holds the seat.
 #[derive(Debug, Deserialize, PartialEq)]
 #[serde(tag = "t", rename_all = "snake_case")]
 pub enum FromViewer {
@@ -182,6 +192,8 @@ pub enum FromViewer {
     Key { seq: u64, code: u16, down: bool },
     /// Typed or pasted text, as from a phone's text box. At most 512 characters a message.
     Text { seq: u64, value: String },
+    /// Show this monitor. Anyone watching may ask: it changes the picture, never the PC.
+    Screen { id: u32 },
 }
 
 impl FromViewer {
@@ -192,13 +204,14 @@ impl FromViewer {
             | Self::Wheel { seq, .. }
             | Self::Key { seq, .. }
             | Self::Text { seq, .. } => *seq,
+            Self::Screen { .. } => 0,
         }
     }
 }
 
 /// The input a session lets through, or the reason it is dropped. Pure, so the rules are tested here.
 pub fn admit(message: &FromViewer, latest_seq: u64, holds_seat: bool, local_user_active: bool, size: (u32, u32)) -> Result<(), &'static str> {
-    if matches!(message, FromViewer::Ack { .. }) {
+    if matches!(message, FromViewer::Ack { .. } | FromViewer::Screen { .. }) {
         return Ok(());
     }
     if !holds_seat {
@@ -236,7 +249,7 @@ pub fn admit(message: &FromViewer, latest_seq: u64, holds_seat: bool, local_user
                 return Err("out_of_range");
             }
         }
-        FromViewer::Ack { .. } => {}
+        FromViewer::Ack { .. } | FromViewer::Screen { .. } => {}
     }
     Ok(())
 }
@@ -387,8 +400,9 @@ mod tests {
         let parsed: FromViewer = serde_json::from_str(r#"{"t":"pointer","seq":3,"x":5,"y":6,"buttons":1}"#).unwrap();
         assert_eq!(parsed, FromViewer::Pointer { seq: 3, x: 5, y: 6, buttons: 1 });
         assert!(serde_json::from_str::<FromViewer>(r#"{"t":"run","cmd":"x"}"#).is_err());
-        let hello = serde_json::to_string(&ToViewer::Hello { w: 2, h: 1, privacy_mode: false }).unwrap();
-        assert_eq!(hello, r#"{"t":"hello","w":2,"h":1,"privacy_mode":false}"#);
+        assert_eq!(serde_json::from_str::<FromViewer>(r#"{"t":"screen","id":2}"#).unwrap(), FromViewer::Screen { id: 2 });
+        let hello = serde_json::to_string(&ToViewer::Hello { w: 2, h: 1, privacy_mode: false, screen: 1, screens: vec![Monitor { id: 1, w: 2, h: 1, main: true }] }).unwrap();
+        assert_eq!(hello, r#"{"t":"hello","w":2,"h":1,"privacy_mode":false,"screen":1,"screens":[{"id":1,"w":2,"h":1,"main":true}]}"#);
     }
 
     #[test]

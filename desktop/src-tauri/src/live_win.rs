@@ -1,4 +1,4 @@
-//! Live view, step 1: what only Windows can do. Capture of the whole desktop, the mouse pointer drawn
+//! Live view, step 1: what only Windows can do. Capture of one monitor (the main one unless a viewer picks another), the mouse pointer drawn
 //! into it, the viewer's input played back, and the two facts a session has to know about the PC:
 //! whether a person is using it right now and whether Windows is showing a screen no app may see.
 //!
@@ -10,10 +10,12 @@ use std::mem::{size_of, zeroed};
 use std::ptr::null_mut;
 
 use windows_sys::Win32::Graphics::Gdi::{
-    BitBlt, CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GdiFlush, GetDC, ReleaseDC,
-    SelectObject, BITMAPINFO, BITMAPINFOHEADER, CAPTUREBLT, DIB_RGB_COLORS, SRCCOPY,
+    BitBlt, CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, EnumDisplayMonitors, GdiFlush, GetDC,
+    GetMonitorInfoW, ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER, CAPTUREBLT, DIB_RGB_COLORS, HDC,
+    HMONITOR, MONITORINFO, SRCCOPY,
 };
-use windows_sys::Win32::Foundation::HANDLE;
+use windows_sys::core::BOOL;
+use windows_sys::Win32::Foundation::{HANDLE, LPARAM, RECT};
 use windows_sys::Win32::System::StationsAndDesktops::{
     CloseDesktop, GetProcessWindowStation, GetThreadDesktop, GetUserObjectInformationW, OpenInputDesktop,
     DESKTOP_READOBJECTS, UOI_NAME,
@@ -37,6 +39,7 @@ use crate::live::{Frame, FromViewer};
 const LOCAL_USER_QUIET_MS: u32 = 3_000;
 /// The access right a normal app loses while Windows shows the lock screen or an administrator prompt.
 const DESKTOP_SWITCHDESKTOP: u32 = 0x0100;
+const MONITORINFOF_PRIMARY: u32 = 1;
 
 /// Left, top, width and height of every monitor together, in desktop pixels.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -56,6 +59,58 @@ pub fn desktop() -> Desktop {
             h: GetSystemMetrics(SM_CYVIRTUALSCREEN),
         }
     }
+}
+
+/// The most pixels one picture may hold. A copy is four bytes a pixel, several times a second.
+const MAX_PICTURE_PIXELS: i64 = 16_777_216;
+/// The most monitors a viewer's picker lists.
+const MAX_DISPLAYS: usize = 8;
+
+/// Whether an area is small enough to copy as one picture.
+pub fn fits(area: Desktop) -> bool {
+    area.w > 0 && area.h > 0 && i64::from(area.w) * i64::from(area.h) <= MAX_PICTURE_PIXELS
+}
+
+/// One monitor: where it sits on the desktop and whether it is the main one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Display {
+    pub area: Desktop,
+    pub main: bool,
+}
+
+unsafe extern "system" fn collect(monitor: HMONITOR, _: HDC, _: *mut RECT, list: LPARAM) -> BOOL {
+    let list = &mut *(list as *mut Vec<Display>);
+    let mut info: MONITORINFO = zeroed();
+    info.cbSize = size_of::<MONITORINFO>() as u32;
+    if GetMonitorInfoW(monitor, &mut info) != 0 {
+        let edge = info.rcMonitor;
+        list.push(Display {
+            area: Desktop { x: edge.left, y: edge.top, w: edge.right - edge.left, h: edge.bottom - edge.top },
+            main: info.dwFlags & MONITORINFOF_PRIMARY != 0,
+        });
+    }
+    1
+}
+
+/// Every monitor that fits in one picture, left to right then top to bottom, at most `MAX_DISPLAYS`.
+/// A viewer names one by its place in this list, counted from 1.
+pub fn displays() -> Vec<Display> {
+    let mut list: Vec<Display> = Vec::new();
+    unsafe {
+        EnumDisplayMonitors(null_mut(), std::ptr::null(), Some(collect), &mut list as *mut Vec<Display> as LPARAM);
+    }
+    list.retain(|display| fits(display.area));
+    list.sort_by_key(|display| (display.area.x, display.area.y));
+    list.truncate(MAX_DISPLAYS);
+    list
+}
+
+/// The place in `list`, from 1, of the monitor a session shows: the chosen one while it exists,
+/// otherwise the main monitor, otherwise the first.
+pub fn shown(list: &[Display], chosen: Option<u32>) -> Option<u32> {
+    if list.is_empty() { return None; }
+    if let Some(id) = chosen.filter(|id| *id >= 1 && (*id as usize) <= list.len()) { return Some(id); }
+    Some(list.iter().position(|display| display.main).unwrap_or(0) as u32 + 1)
 }
 
 fn named_object(handle: HANDLE, name: &str) -> bool {
@@ -83,11 +138,10 @@ pub fn screen_state() -> &'static str {
     }
 }
 
-/// One picture of the whole desktop with the mouse pointer drawn in.
-pub fn capture() -> Result<Frame, &'static str> {
+/// One picture of one area of the desktop with the mouse pointer drawn in.
+pub fn capture(area: Desktop) -> Result<Frame, &'static str> {
     if screen_state() != "ok" { return Err("secure_screen"); }
-    let area = desktop();
-    if area.w <= 0 || area.h <= 0 || i64::from(area.w) * i64::from(area.h) > 16_777_216 {
+    if !fits(area) {
         return Err("unsupported_screen_size");
     }
     unsafe {
@@ -188,10 +242,9 @@ impl Injector {
     }
 
     /// Plays one message that `live::admit` already let through. Coordinates are frame pixels.
-    pub fn play(&mut self, message: &FromViewer) {
-        let area = desktop();
+    pub fn play(&mut self, message: &FromViewer, area: Desktop) {
         match message {
-            FromViewer::Ack { .. } => {}
+            FromViewer::Ack { .. } | FromViewer::Screen { .. } => {}
             FromViewer::Pointer { x, y, buttons, .. } => {
                 let mut flags = MOUSEEVENTF_MOVE;
                 for (bit, down, up) in [
@@ -259,11 +312,12 @@ impl Injector {
     }
 
     fn mouse(&mut self, area: Desktop, x: i32, y: i32, flags: u32, wheel: i32) {
-        // Absolute mouse input runs 0..65535 across all monitors together.
-        let across = |value: i32, size: i32| ((value as i64 * 65_535) / (size.max(2) as i64 - 1)) as i32;
+        // Absolute mouse input runs 0..65535 across all monitors together; the picture may be one of them.
+        let whole = desktop();
+        let across = |value: i32, size: i32| ((value as i64 * 65_535) / (size.max(2) as i64 - 1)).clamp(0, 65_535) as i32;
         let input = mouse_input(
-            across(x, area.w),
-            across(y, area.h),
+            across(area.x - whole.x + x.clamp(0, area.w.max(1) - 1), whole.w),
+            across(area.y - whole.y + y.clamp(0, area.h.max(1) - 1), whole.h),
             flags | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK,
             wheel,
         );
@@ -303,6 +357,10 @@ fn mouse_input(dx: i32, dy: i32, flags: u32, wheel: i32) -> INPUT {
 #[derive(Default)]
 pub struct WinScreen {
     injector: Injector,
+    /// The monitor a viewer picked, by its place in `displays()`. None is the main monitor.
+    chosen: Option<u32>,
+    /// What the last picture showed: the monitors then, which one, and its area.
+    last: Option<(Vec<Display>, u32, Desktop)>,
 }
 
 impl crate::live_session::Screen for WinScreen {
@@ -310,14 +368,35 @@ impl crate::live_session::Screen for WinScreen {
         screen_state()
     }
     fn capture(&mut self) -> Result<Frame, &'static str> {
-        capture()
+        let list = displays();
+        // No monitor small enough for one picture: the session ends with a reason.
+        let Some(id) = shown(&list, self.chosen) else { return Err("unsupported_screen_size") };
+        let area = list[id as usize - 1].area;
+        let frame = capture(area)?;
+        self.last = Some((list, id, area));
+        Ok(frame)
+    }
+    fn screens(&self) -> (u32, Vec<crate::live::Monitor>) {
+        let Some((list, id, _)) = &self.last else { return (0, Vec::new()) };
+        let monitors = list.iter().enumerate().map(|(at, display)| crate::live::Monitor {
+            id: at as u32 + 1,
+            w: display.area.w as u32,
+            h: display.area.h as u32,
+            main: display.main,
+        }).collect();
+        (*id, monitors)
+    }
+    fn choose(&mut self, id: u32) {
+        if id >= 1 && id as usize <= displays().len() { self.chosen = Some(id); }
     }
     fn local_user_active(&self) -> bool {
         self.injector.local_user_active()
     }
     fn play(&mut self, message: &FromViewer) {
+        // Input is aimed at the picture the viewer saw, so it lands on the monitor that picture showed.
+        let Some((_, _, area)) = self.last else { return };
         if screen_state() == "ok" && !self.injector.local_user_active() {
-            self.injector.play(message);
+            self.injector.play(message, area);
         }
     }
     fn release_all(&mut self) {
