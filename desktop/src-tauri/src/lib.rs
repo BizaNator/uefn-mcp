@@ -7,7 +7,8 @@
 //!   - it draws the tray icon and the settings window from the state file presence publishes, and
 //!     hands the owner's switches back through the request file, exactly as `scripts/tray.ps1` did
 //!     (`UEFN_MACHINE_TRAY=app` tells presence not to start that script);
-//!   - it opens Messages from the Portal in its own window;
+//!   - it opens Messages from the Portal in its own window, and keeps the Portal's floating ship
+//!     (assistant, chats, alerts) on the desktop;
 //!   - it updates itself from a signed feed.
 //!
 //! The app itself never calls the hosted service and holds no credential: sign-in stays with the client.
@@ -16,6 +17,7 @@ mod client;
 #[cfg(test)] // Live-view prototypes stay out of distributed builds pending a separate authorization review.
 #[allow(dead_code)]
 mod live;
+mod ship;
 mod tray;
 
 use std::sync::{Arc, Mutex};
@@ -44,6 +46,8 @@ pub struct AppSettings {
     pub auto_update: bool,
     /// release | beta | alpha: which update feed this PC follows.
     pub channel: String,
+    /// The floating ship in the corner of the desktop.
+    pub ship: bool,
 }
 
 /// The feed of a channel. Release keeps the plain address; the others have their own folder.
@@ -75,7 +79,7 @@ impl Default for AppSettings {
             Some(suffix) if suffix.starts_with("beta.") => "beta",
             _ => "release",
         };
-        Self { auto_update: true, channel: channel.into() }
+        Self { auto_update: true, channel: channel.into(), ship: true }
     }
 }
 
@@ -248,6 +252,14 @@ async fn open_chat(app: AppHandle, window: WebviewWindow) -> Result<(), String> 
     Ok(())
 }
 
+// Async for the same reason as open_chat: it can build a window.
+#[tauri::command]
+async fn set_ship(app: AppHandle, window: WebviewWindow, on: bool) -> Result<Value, String> {
+    settings_window(&window)?;
+    set_ship_shown(&app, on)?;
+    Ok(snapshot(&app))
+}
+
 #[tauri::command]
 async fn check_update(app: AppHandle, window: WebviewWindow) -> Result<Value, String> {
     settings_window(&window)?;
@@ -288,18 +300,44 @@ pub fn show_settings(app: &AppHandle) {
 /// Messages from the Portal in the app's own window. It keeps its own sign-in, like a browser tab,
 /// and gets none of the app's commands (see capabilities/default.json).
 pub fn show_chat(app: &AppHandle) {
+    show_portal(app, None);
+}
+
+/// The app's Portal window: Messages by default, or the Portal page the ship was asked for.
+pub fn show_portal(app: &AppHandle, page: Option<tauri::Url>) {
+    let page = page.filter(|url| {
+        url.scheme() == "https" && url.host_str() == Some("uefnmcp.com") && url.port().is_none()
+            && (url.path() == "/portal" || url.path().starts_with("/portal/"))
+    });
     if let Some(window) = app.get_webview_window("chat") {
+        if let Some(url) = page {
+            let _ = window.navigate(url);
+        }
         let _ = window.show();
         let _ = window.unminimize();
         let _ = window.set_focus();
         return;
     }
-    let url = format!("{PORTAL}/messages").parse().expect("fixed address");
+    let url = page.unwrap_or_else(|| format!("{PORTAL}/messages").parse().expect("fixed address"));
     let _ = WebviewWindowBuilder::new(app, "chat", WebviewUrl::External(url))
-        .title("UEFNMCP chat")
+        .title("UEFNMCP")
         .inner_size(460.0, 720.0)
         .min_inner_size(360.0, 480.0)
         .build();
+}
+
+/// Show or hide the ship and remember the choice.
+pub fn set_ship_shown(app: &AppHandle, on: bool) -> Result<(), String> {
+    {
+        let state = app.state::<State>();
+        let mut shared = state.lock().unwrap();
+        let settings = AppSettings { ship: on, ..shared.settings.clone() };
+        save_settings(&settings)?;
+        shared.settings = settings;
+    }
+    if on { ship::show(app) } else { ship::hide(app) }
+    refresh(app);
+    Ok(())
 }
 
 /// Bring the tray and any open settings window up to date.
@@ -571,7 +609,7 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(state)
         .invoke_handler(tauri::generate_handler![
-            get_state, set_privacy, set_auto_update, restart_client, open_portal, open_chat, check_update, delay_update, set_channel
+            get_state, set_privacy, set_auto_update, restart_client, open_portal, open_chat, check_update, delay_update, set_channel, set_ship
         ])
         .on_window_event(|window, event| {
             // Closing a window leaves the app in the tray; Quit is in the tray menu.
@@ -579,6 +617,9 @@ pub fn run() {
                 if window.label() == "settings" {
                     api.prevent_close();
                     let _ = window.hide();
+                } else if window.label() == "ship" {
+                    // The ship is turned off from the tray or the settings window, not closed.
+                    api.prevent_close();
                 }
             }
         })
@@ -592,6 +633,9 @@ pub fn run() {
                 shared.client.start();
             }
             reopen_soon(&handle);
+            if handle.state::<State>().lock().unwrap().settings.ship {
+                ship::show(&handle);
+            }
             if !hidden {
                 show_settings(&handle);
             }

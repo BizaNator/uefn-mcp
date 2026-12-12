@@ -19,6 +19,7 @@ pub struct Items {
     autostart: CheckMenuItem<Wry>,
     remote: CheckMenuItem<Wry>,
     stills: CheckMenuItem<Wry>,
+    ship: CheckMenuItem<Wry>,
     pause: Submenu<Wry>,
     resume: MenuItem<Wry>,
     update: MenuItem<Wry>,
@@ -31,6 +32,7 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
     let autostart = check("autostart", "Start at sign-in")?;
     let remote = check("remote_commands", "Allow remote open, close and sync")?;
     let stills = check("stills", "Take timed pictures")?;
+    let ship = CheckMenuItem::with_id(app, "ship", "Show the ship on the desktop", true, true, None::<&str>)?;
     let pause = Submenu::with_id_and_items(
         app,
         "pause",
@@ -46,6 +48,7 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
             &status,
             &item("settings", "Open UEFNMCP")?,
             &item("chat", "Open chat")?,
+            &ship,
             &item("machines", "Open Machines")?,
             &PredefinedMenuItem::separator(app)?,
             &autostart,
@@ -61,7 +64,7 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
             &item("quit", "Quit")?,
         ],
     )?;
-    app.manage(Items { status, autostart, remote, stills, pause, resume, update });
+    app.manage(Items { status, autostart, remote, stills, ship, pause, resume, update });
 
     TrayIconBuilder::with_id("main")
         .icon(Image::from_bytes(ICON_OFF)?)
@@ -90,6 +93,10 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
                     tauri::async_runtime::spawn(async move {
                         crate::run_update_now(&app).await;
                     });
+                }
+                "ship" => {
+                    let now = crate::snapshot(app)["settings"]["ship"].as_bool().unwrap_or(true);
+                    let _ = crate::set_ship_shown(app, !now);
                 }
                 "quit" => quit(app),
                 "resume" => request(app, "paused_until", Value::Null),
@@ -133,6 +140,7 @@ pub fn update(app: &AppHandle, snapshot: &Value) {
         let _ = item.set_checked(flag(name));
         let _ = item.set_enabled(signed_in);
     }
+    let _ = items.ship.set_checked(snapshot["settings"]["ship"].as_bool().unwrap_or(true));
     let _ = items.pause.set_enabled(signed_in && !paused);
     let _ = items.resume.set_enabled(signed_in && paused);
     let update = &snapshot["update"];

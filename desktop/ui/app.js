@@ -36,6 +36,7 @@ function render(state) {
   for (const button of document.querySelectorAll('[data-pause]')) button.disabled = !view.signed_in;
   $('auto-update').checked = state.settings.auto_update;
   $('channel').value = state.settings.channel;
+  $('ship').checked = state.settings.ship;
   $('update-words').textContent = updateWords(state.update, state.app_version);
   $('check-update').hidden = state.update.state === 'off';
   $('check-update').disabled = ['checking', 'installing'].includes(state.update.state);
@@ -65,6 +66,7 @@ for (const button of document.querySelectorAll('[data-pause]')) {
 }
 $('resume').addEventListener('click', () => call('set_privacy', { field: 'paused_until', value: null }));
 $('auto-update').addEventListener('change', event => call('set_auto_update', { on: event.target.checked }));
+$('ship').addEventListener('change', event => call('set_ship', { on: event.target.checked }));
 $('channel').addEventListener('change', event => call('set_channel', { channel: event.target.value }));
 $('check-update').addEventListener('click', () => call('check_update'));
 $('delay-update').addEventListener('click', () => call('delay_update'));

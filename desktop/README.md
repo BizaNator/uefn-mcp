@@ -30,6 +30,14 @@ What it does:
 The app reuses the native client sign-in for this Windows profile. If the app says “Not signed in
 yet,” use your usual native MCP client's first hosted call to sign in in the system browser.
 Presence then uses that profile's saved sign-in. The chat window uses its own Portal web session.
+
+The ship is the Portal's floating saucer on the desktop: a small window that stays on top in the
+bottom-right corner and shows `https://uefnmcp.com/portal/ship`, the same assistant, chats, alerts
+and pop-ups as every Portal page. It shares the chat window's web session, so one sign-in in the app
+covers both. The page names the room it needs in its title (`UEFNMCP ship|closed`, `|pop`, `|open`)
+and the window resizes to match. A Portal link in the ship opens in the app's Portal window, any
+other address opens in the browser, and the ship gets none of the app's commands. Turn it off with
+"Show the ship on the desktop" in the tray menu or the settings window (`src-tauri/src/ship.rs`).
 It never sends browser cookies to the Node client.
 
 If the profile already has a background client running, the app waits for it to release the
