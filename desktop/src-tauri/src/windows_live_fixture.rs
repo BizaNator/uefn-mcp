@@ -68,7 +68,7 @@ fn relay(listener: TcpListener, counts: Arc<Counts>, path: std::path::PathBuf) {
     let (stream, _) = listener.accept().unwrap();
     stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
     let mut socket = tungstenite::accept(stream).unwrap();
-    packet(&mut socket, json!({"t":"viewers","viewers":[{"name":"Fixture Viewer","control":true}]}));
+    packet(&mut socket, json!({"t":"viewers","list":[{"name":"Fixture Viewer","control":true}],"holder":"Fixture Viewer","pc":true}));
     assert_eq!(receive(&mut socket, "state")["screen"], "locked");
     assert_eq!(counts.frames.load(SeqCst), 0);
     assert_eq!(counts.effects.load(SeqCst), 0);
